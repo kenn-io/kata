@@ -9,6 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Choose common cron schedules from the `kata tui` job form's Preset field.
+  The Jobs list shows readable schedule labels, and the detail keeps the raw
+  expression. Custom drafts survive cycling through presets; the time zone
+  stays unchanged. See the [CLI reference](reference/cli.md#daemon-and-diagnostics).
+
 - Read every active project's aliases in one request with `GET /api/v1/projects?include=aliases` (combinable with `stats` and `archived`) on daemon API 0.77.0 or newer. CLI project selection now uses this batch read, removing its per-project `GET /api/v1/projects/{project_id}` loop.
 
 - Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
