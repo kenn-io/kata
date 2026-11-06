@@ -214,6 +214,10 @@ func registerAttachmentHandlers(h huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
+			if resp.ContentLength != e.Size {
+				_ = resp.Body.Close()
+				return nil, attachmentError(502, "attachment_content_invalid")
+			}
 		}
 		typ, disposition := "application/octet-stream", "attachment"
 		if inlineAttachmentType(e.MediaType) {
@@ -226,6 +230,8 @@ func registerAttachmentHandlers(h huma.API, cfg ServerConfig) {
 			if resp.ContentLength >= 0 {
 				hctx.SetHeader("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 			}
+			hctx.SetHeader("X-Docbank-Blob-Hash", resp.Header.Get("X-Docbank-Blob-Hash"))
+			hctx.SetHeader("X-Docbank-Blob-Size", resp.Header.Get("X-Docbank-Blob-Size"))
 			hctx.SetHeader("X-Content-Type-Options", "nosniff")
 			if _, err := io.Copy(hctx.BodyWriter(), resp.Body); err != nil {
 				panic(http.ErrAbortHandler)

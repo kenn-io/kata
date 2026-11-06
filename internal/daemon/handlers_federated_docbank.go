@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -148,6 +150,14 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
+		if err := setContentReleaseValidator(ctx, func() error {
+			// Bypass cached admission: enrollment, binding and host authority can
+			// change while waiting for the next content chunk.
+			_, err := evaluateFederationRequest(ctx, cfg, in.Authorization, project.ID, "pull", federationTransportOperation("federatedDocbankContent"))
+			return err
+		}); err != nil {
+			return nil, err
+		}
 		e := metadata.Attachment{Origin: in.Origin, DocbankVersion: in.VersionID}
 		binding, err := docbankUpstream(ctx, cfg, project.ID)
 		if err != nil {
@@ -159,9 +169,19 @@ func registerFederatedDocbankHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return &huma.StreamResponse{Body: func(hctx huma.Context) {
 			defer func() { _ = resp.Body.Close() }()
+			// The next hop verifies the stream against these again.
+			for _, name := range []string{"X-Docbank-Blob-Hash", "X-Docbank-Blob-Size"} {
+				hctx.SetHeader(name, resp.Header.Get(name))
+			}
 			hctx.SetHeader("Content-Type", "application/octet-stream")
 			hctx.SetHeader("X-Content-Type-Options", "nosniff")
-			if _, err := io.Copy(hctx.BodyWriter(), resp.Body); err != nil {
+			writer := hctx.BodyWriter()
+			n, err := io.Copy(writer, resp.Body)
+			if err == nil && n == 0 {
+				// Release empty headers while signing's request context is alive.
+				_, err = writer.Write(nil)
+			}
+			if err != nil {
 				panic(http.ErrAbortHandler)
 			}
 		}}, nil
@@ -192,16 +212,31 @@ func originDocbankContent(ctx context.Context, cfg ServerConfig, project db.Proj
 		if err := exposedDocbankNode(cfg, node); err != nil {
 			return nil, err
 		}
-		resp, err := cfg.Docbank.Content(ctx, attachment.DocbankVersion)
+		resp, err := cfg.Docbank.OriginContent(ctx, attachment.DocbankVersion)
 		if err != nil {
+			if errors.Is(err, docbank.ErrContentIntegrity) {
+				return nil, attachmentError(502, "attachment_content_invalid")
+			}
 			return nil, docbankError(err, docbankContentErrors)
+		}
+		if resp.ContentLength != version.Size {
+			_ = resp.Body.Close()
+			return nil, attachmentError(502, "attachment_content_invalid")
 		}
 		return resp, nil
 	}
 	if err := checkDocbankOrigin(ctx, cfg, project.ID, binding, attachment.Origin); err != nil {
 		return nil, err
 	}
-	return docbankForwardRequest(ctx, cfg, *binding, http.MethodGet, "versions/"+attachment.DocbankVersion.String()+"/content", url.Values{"project_uid": {project.UID}, "origin": {attachment.Origin}}, nil)
+	resp, err := docbankForwardRequest(ctx, cfg, *binding, http.MethodGet, "versions/"+attachment.DocbankVersion.String()+"/content", url.Values{"project_uid": {project.UID}, "origin": {attachment.Origin}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := docbank.VerifyContentResponse(resp)
+	if err != nil {
+		return nil, attachmentError(502, "attachment_content_invalid")
+	}
+	return verified, nil
 }
 
 func checkDocbankOrigin(ctx context.Context, cfg ServerConfig, projectID int64, binding *db.FederationBinding, origin string) error {
