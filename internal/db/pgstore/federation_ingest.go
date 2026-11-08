@@ -45,6 +45,9 @@ func (s *Store) IngestFederationEvents(
 			}
 			projectUID, projectName, err := requireFederationIngestHub(ctx, tx, params.ProjectID, true)
 			if err != nil {
+				if strings.HasPrefix(input.Event.Type, "cron.workflow.") {
+					return fmt.Errorf("%w: invalid workflow event payload: %v", db.ErrFederationIngestValidation, err)
+				}
 				return err
 			}
 			required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID)
