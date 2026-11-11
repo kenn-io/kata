@@ -230,13 +230,17 @@ func syncFederationOnceWithFence(
 	if hubProjectID == 0 {
 		hubProjectID = binding.HubProjectID
 	}
-	if pushThisTurn && binding.RelayConfig == nil {
+	if pushThisTurn {
 		if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return false, false, err
 		}
 	} else if binding.RelayConfig != nil {
 		if err := store.RecordFederationSyncPullStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return false, false, err
+		}
+	} else if binding.RelayConfig != nil {
+		if err := store.RecordFederationSyncPullStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
+			return false, err
 		}
 	}
 	client, err := NewClient(ctx, hubURL, creds.Token, clientOptsForCredential(opts, creds))
@@ -256,7 +260,7 @@ func syncFederationOnceWithFence(
 	}
 	if binding.RelayConfig != nil {
 		turn := &relaySyncTurn{}
-		if err := syncRelayBinding(ctx, store, binding, hubProjectID, client, onPulledEvents, validateLease, turn, pushThisTurn); err != nil {
+		if err := syncRelayBinding(ctx, store, binding, hubProjectID, client, onPulledEvents, validateLease, turn); err != nil {
 			if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 				return false, false, leaseErr
 			}
