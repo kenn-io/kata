@@ -347,6 +347,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if principal.RelayProtocolVersion == db.RelayProtocolVersion {
+			ctx = db.WithRelayPeerFeatures(ctx, principal.RelayBindingUID, in.EventFeatures)
+			pendingArtifacts, err := cfg.DB.PendingRelayDeliveries(ctx, principal.RelayBindingUID, db.RelayStreamArtifact, 1)
+			if err != nil {
+				return nil, relayTransportError(err)
+			}
 			body, err := buildProjectFederationBody(ctx, cfg.DB, in.ProjectID, false)
 			if err != nil {
 				return nil, err
@@ -358,10 +363,6 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			handshake.BindingUID = principal.RelayBindingUID
 			handshake.ResetEpoch = principal.RelayResetEpoch
 			handshake.ResetRequired, err = relayEnrollmentNeedsReset(ctx, cfg.DB, handshake.BindingUID)
-			if err != nil {
-				return nil, relayTransportError(err)
-			}
-			pendingArtifacts, err := cfg.DB.PendingRelayDeliveries(ctx, principal.RelayBindingUID, db.RelayStreamArtifact, 1)
 			if err != nil {
 				return nil, relayTransportError(err)
 			}

@@ -68,6 +68,16 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	if handshake == nil || handshake.ProtocolVersion != db.RelayProtocolVersion || meta.ProjectUID != project.UID || project.UID != binding.HubProjectUID || handshake.BindingUID != c.BindingUID || handshake.UpstreamInstanceUID != c.UpstreamInstanceUID || handshake.Root.AuthorityUID != c.AuthorityUID || handshake.Root.ProjectUID != project.UID || !slices.Equal(handshake.HubPath, c.HubPath) {
 		return errors.New("relay metadata differs from the pinned project, hop or authority")
 	}
+	ctx = db.WithRelayPeerFeatures(ctx, c.BindingUID, peerFeatures)
+	if reader, ok := store.(db.RelayWorkflowFeatureReader); ok {
+		required, err := reader.RelayWorkflowRequiredFeatures(ctx, project.UID)
+		if err != nil {
+			return err
+		}
+		if err := db.RequireEventFeatures(peerFeatures, required); err != nil {
+			return err
+		}
+	}
 	transitions, err := relayRootTransitionPath(pin, handshake.Root, handshake.RootKeyTransitions)
 	if err != nil {
 		return err
@@ -307,6 +317,9 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 			}
 			if len(batch.Envelopes) == 0 {
 				break
+			}
+			if err := db.CheckRelayBatchFeatures(batch, db.SupportedEventFeatures); err != nil {
+				return err
 			}
 			accepted, err := store.AcceptRelayDeliveries(ctx, c.BindingUID, batch)
 			if err != nil {
