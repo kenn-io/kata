@@ -56,6 +56,11 @@ func TestArgvMemberRemainsRefused(t *testing.T) {
 		require.Error(t, workflow.Validate())
 		require.Error(t, cron.CheckWorkflowSupported(workflow))
 	}
+	_, err := cron.ParseWorkflow([]byte(`{"version":1,"steps":[{"key":"step","kind":"command","command":"true","argv":null}]}`))
+	require.Error(t, err)
+	workflow := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "step", Kind: "command", Command: "true", Argv: []string{}}}}
+	require.Error(t, workflow.Validate())
+	require.Error(t, cron.CheckWorkflowSupported(workflow))
 }
 
 func TestArgvWorkflowContract(t *testing.T) {
