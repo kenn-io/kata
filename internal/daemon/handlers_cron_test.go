@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	stdjson "encoding/json"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func cronHTTP(t *testing.T, env *testenv.Env, method, path string, body any) (int, []byte) {
