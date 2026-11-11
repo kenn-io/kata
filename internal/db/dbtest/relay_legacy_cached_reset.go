@@ -320,3 +320,36 @@ func matchesIssueShortIDRef(ref, shortID string) bool {
 	}
 	return strings.EqualFold(ref, shortID)
 }
+
+// relayOwnerRecords collects the complete ordinary owner replay, including
+// attribution and relay state which are exported separately from project data.
+func relayOwnerRecords(t *testing.T, store db.Storage, filter db.ExportFilter) []db.ImportRecord {
+	t.Helper()
+	ctx := t.Context()
+	records, err := CollectImportRecords(ctx, store, filter)
+	require.NoError(t, err)
+	for record, err := range store.ExportAttribution(ctx, filter) {
+		require.NoError(t, err)
+		records = append(records, record)
+	}
+	for record, err := range store.ExportRelayState(ctx) {
+		require.NoError(t, err)
+		records = append(records, record)
+	}
+	return records
+}
+
+func replaceRelayOwnerMeta(t *testing.T, records []db.ImportRecord, key, value string) []db.ImportRecord {
+	t.Helper()
+	result := append([]db.ImportRecord(nil), records...)
+	found := false
+	for i, record := range result {
+		if meta, ok := record.(*db.MetaKV); ok && meta.Key == key {
+			require.False(t, found)
+			result[i] = &db.MetaKV{Key: key, Value: value}
+			found = true
+		}
+	}
+	require.True(t, found)
+	return result
+}
