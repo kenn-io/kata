@@ -319,7 +319,7 @@ func (a CronSQL) checkFreshRunReferences(ctx context.Context, tx *sql.Tx, projec
 					return err
 				}
 				if err == nil {
-					if _, err := cron.DecodeWorkflow([]byte(workflowDocument)); err != nil {
+					if _, err := cron.DecodeWorkflow([]byte(document)); err != nil {
 						return fmt.Errorf("%w: workflow dependency is unsupported: %v", cron.ErrInvalid, err)
 					}
 				}

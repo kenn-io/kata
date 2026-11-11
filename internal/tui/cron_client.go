@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 	"golang.org/x/mod/semver"
 )
@@ -69,7 +70,7 @@ func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64) ([]gene
 	}
 	wire, callErr := client.ListCronWorkflowsWithResponse(ctx, &generated.ListCronWorkflowsRequestOptions{
 		PathParams: &generated.ListCronWorkflowsPath{ProjectID: projectID},
-	})
+	}, kataclient.CronWorkflowArgvSupport)
 	if wire == nil {
 		return nil, callErr
 	}
@@ -395,6 +396,30 @@ func decodeCronWorkflow(body []byte) (db.CronWorkflow, error) {
 	return db.CronWorkflow{CronDefinition: workflow.CronDefinition, Definition: workflow.Definition.Native()}, nil
 }
 
+// ShowCronWorkflow reads one workflow, archived or not.
+func (c *Client) ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return db.CronWorkflow{}, err
+	}
+	wire, callErr := client.ShowCronWorkflowWithResponse(ctx, &generated.ShowCronWorkflowRequestOptions{
+		PathParams: &generated.ShowCronWorkflowPath{ProjectID: projectID, CronUID: uid},
+	}, kataclient.CronWorkflowArgvSupport)
+	if wire == nil {
+		return db.CronWorkflow{}, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return db.CronWorkflow{}, err
+	}
+	var envelope struct {
+		Workflow jsontext.Value `json:"workflow"`
+	}
+	if err := json.Unmarshal(wire.Body, &envelope); err != nil {
+		return db.CronWorkflow{}, err
+	}
+	return decodeCronWorkflow(envelope.Workflow)
+}
+
 // PutCronWorkflow creates or replaces a workflow. The body reaches the
 // generated type through its own decoder, which keeps option numbers exact.
 func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error {
@@ -413,33 +438,9 @@ func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid strin
 	wire, callErr := client.ReplaceCronWorkflowWithResponse(ctx, &generated.ReplaceCronWorkflowRequestOptions{
 		PathParams: &generated.ReplaceCronWorkflowPath{ProjectID: projectID, CronUID: uid},
 		Body:       &body,
-	})
+	}, kataclient.CronWorkflowArgvSupport)
 	if wire == nil {
 		return callErr
 	}
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
-}
-
-// ShowCronWorkflow reads one workflow, archived or not.
-func (c *Client) ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error) {
-	client, err := c.generatedClient()
-	if err != nil {
-		return db.CronWorkflow{}, err
-	}
-	wire, callErr := client.ShowCronWorkflowWithResponse(ctx, &generated.ShowCronWorkflowRequestOptions{
-		PathParams: &generated.ShowCronWorkflowPath{ProjectID: projectID, CronUID: uid},
-	})
-	if wire == nil {
-		return db.CronWorkflow{}, callErr
-	}
-	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return db.CronWorkflow{}, err
-	}
-	var envelope struct {
-		Workflow jsontext.Value `json:"workflow"`
-	}
-	if err := json.Unmarshal(wire.Body, &envelope); err != nil {
-		return db.CronWorkflow{}, err
-	}
-	return decodeCronWorkflow(envelope.Workflow)
 }

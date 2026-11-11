@@ -328,3 +328,17 @@ func TestCronClientRuntimeRequestsRoundTrip(t *testing.T) {
 	require.Equal(t, db.CronRequestKindCancel, byUID[cancelRequest].Kind)
 	require.Equal(t, runID, *byUID[cancelRequest].RunUID)
 }
+
+func TestCronWorkflowRequestsAdvertiseArgv(t *testing.T) {
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("X-Kata-Event-Features"))
+		http.Error(w, "fixture", http.StatusConflict)
+	}))
+	defer server.Close()
+	c := NewClient(server.URL, server.Client())
+	_, _ = c.ListCronWorkflows(t.Context(), 1)
+	_, _ = c.ShowCronWorkflow(t.Context(), 1, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	_ = c.PutCronWorkflow(t.Context(), 1, "01ARZ3NDEKTSV4RRFFQ69G5FAV", api.PutCronWorkflowBody{})
+	require.Equal(t, []string{"cron_workflow_argv_v1", "cron_workflow_argv_v1", "cron_workflow_argv_v1"}, seen)
+}

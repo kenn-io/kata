@@ -129,6 +129,70 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 	return workflow, CheckWorkflowSupported(workflow)
 }
 
+// Nulls decode to zero values, but cannot pass federation feature
+// classification. Reject them before admitting historical event documents.
+func checkWorkflowNullShapes(input []byte) error {
+	if jsontext.Value(input).Kind() == 'n' {
+		return invalid("workflow definition must be an object")
+	}
+	var document struct {
+		Steps jsontext.Value `json:"steps"`
+	}
+	if err := json.Unmarshal(input, &document); err != nil {
+		return err
+	}
+	if document.Steps.Kind() == 'n' {
+		return invalid("workflow steps must be an array")
+	}
+	if len(document.Steps) == 0 {
+		return nil
+	}
+	var steps []jsontext.Value
+	if err := json.Unmarshal(document.Steps, &steps); err != nil {
+		return err
+	}
+	for _, raw := range steps {
+		if raw.Kind() == 'n' {
+			return invalid("workflow step must be an object")
+		}
+		var step struct {
+			Kind jsontext.Value `json:"kind"`
+		}
+		if err := json.Unmarshal(raw, &step); err != nil {
+			return err
+		}
+		if step.Kind.Kind() == 'n' {
+			return invalid("workflow step kind must be a string")
+		}
+	}
+	return nil
+}
+
+// CheckWorkflowSupported enforces argv rules without revalidating historical
+// authoring rules. It also applies to already-decoded backup records.
+func CheckWorkflowSupported(workflow WorkflowDefinition) error {
+	if workflow.Version != 1 {
+		return invalid("workflow version is not supported")
+	}
+	for _, step := range workflow.Steps {
+		if step.Kind != "argv" {
+			if step.Argv != nil {
+				return invalid("argv member requires argv kind")
+			}
+			continue
+		}
+		if step.Command != "" || step.Prompt != "" || len(step.Argv) == 0 || step.Argv[0] == "" {
+			return invalid("argv step requires a nonempty executable and no command or prompt")
+		}
+		for _, arg := range step.Argv {
+			if strings.ContainsRune(arg, '\x00') {
+				return invalid("argv elements cannot contain NUL")
+			}
+		}
+	}
+	return nil
+}
+
 // Normalize returns the document a typed write persists, retaining decoded
 // values on validation failure and returning no document on decode failure.
 func Normalize[T interface{ Validate() error }](raw []byte, decode func([]byte) (T, error)) (T, jsontext.Value, error) {
