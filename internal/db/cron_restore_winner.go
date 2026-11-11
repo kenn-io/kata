@@ -62,6 +62,14 @@ func ReconcileOwnerCronWorkflowReplay(records []ImportRecord) []ImportRecord {
 			result = append(result, record)
 			continue
 		}
+		if order == 0 && len(row.RawDefinition) != 0 {
+			current := append(jsontext.Value(nil), row.RawDefinition...)
+			original := append(jsontext.Value(nil), latest.document...)
+			if current.Canonicalize() == nil && original.Canonicalize() == nil && string(current) == string(original) {
+				result = append(result, record)
+				continue
+			}
+		}
 		replacement := *row
 		replacement.CronDefinition, replacement.Author = latest.value, row.Author
 		replacement.ID, replacement.ProjectID, replacement.Revision = row.ID, row.ProjectID, row.Revision
