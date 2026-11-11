@@ -421,6 +421,8 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	fresh.WorkflowUID, fresh.WorkflowDefinitionEventUID = nil, nil
 	_, err = store.ObserveCronRun(ctx, fresh)
 	require.ErrorIs(t, err, cron.ErrInvalid, "job-only running must reject held snapshot")
+	var eventsBefore, eventsAfter int
+	require.NoError(t, q.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE project_id=$1`, project.ID).Scan(&eventsBefore))
 	fresh.UID, err = uid.New()
 	require.NoError(t, err)
 	fresh.WorkflowUID, fresh.WorkflowDefinitionEventUID = &workflow.UID, &historicalWorkflowEvent
