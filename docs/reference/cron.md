@@ -453,6 +453,7 @@ options). Workflow-level `options.inputs` declares inputs; see [declared inputs]
 | --- | --- |
 | `key` | Required portable name, unique within the workflow. |
 | `kind` | `command` (requires `command`, no `prompt`) or `prompt` (requires `prompt`, no `command`). |
+| `argv` | Reserved string array; any presence, including `null` or an empty array, is refused until argv steps are enabled. |
 | `after` | Optional keys of earlier steps this step depends on. |
 | `retries` | Optional; 0–100. |
 | `options` | Optional JSON object for the adapter. |

@@ -3,6 +3,8 @@ package cron
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
+	"strings"
 )
 
 // SupportedVersion reports whether this reader understands the definition.
@@ -24,19 +26,99 @@ func DecodeJob(input []byte) (JobDefinition, error) {
 // DecodeWorkflow reads historical documents but refuses unsupported versions
 // and step kinds, including in stored rows.
 func DecodeWorkflow(input []byte) (WorkflowDefinition, error) {
-	workflow, err := DecodeHistoricalWorkflow(input)
+	var workflow WorkflowDefinition
+	err := decode(input, &workflow, DefinitionLimit)
 	if err != nil {
 		return workflow, err
 	}
-	if err := checkWorkflowNullShapes(input); err != nil {
+	if err := CheckWorkflowRawSteps(input); err != nil {
 		return workflow, err
 	}
 	return workflow, CheckWorkflowSupported(workflow)
 }
 
-// DecodeHistoricalWorkflow decodes the bounded shape accepted before the
-// argv and null fences. It is only for retaining owner history, not execution.
+// CheckWorkflowRawSteps checks exact JSON member presence and argv element types.
+// Call it before typed decoding can discard nulls or explicitly empty members.
+func CheckWorkflowRawSteps(input []byte) error {
+	if jsontext.Value(input).Kind() == 'n' {
+		return invalid("workflow definition must be an object")
+	}
+	var document struct {
+		Steps jsontext.Value `json:"steps"`
+	}
+	if err := json.Unmarshal(input, &document); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if document.Steps.Kind() == 'n' {
+		return invalid("workflow steps must be an array")
+	}
+	if len(document.Steps) == 0 {
+		return nil
+	}
+	var steps []jsontext.Value
+	if err := json.Unmarshal(document.Steps, &steps); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	for _, raw := range steps {
+		if err := CheckWorkflowStepJSON(raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckWorkflowStepJSON checks the raw argv shape of one workflow step.
+func CheckWorkflowStepJSON(raw []byte) error {
+	if jsontext.Value(raw).Kind() == 'n' {
+		return invalid("workflow step must be an object")
+	}
+	var step map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &step); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	var kind string
+	if rawKind, ok := step["kind"]; ok {
+		if rawKind.Kind() == 'n' {
+			return invalid("workflow step kind must be a string")
+		}
+		if err := json.Unmarshal(rawKind, &kind); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+	}
+	argv, present := step["argv"]
+	if kind != "argv" {
+		if present {
+			return invalid("argv member requires argv kind")
+		}
+		return nil
+	}
+	if _, ok := step["command"]; ok {
+		return invalid("argv step cannot carry command")
+	}
+	if _, ok := step["prompt"]; ok {
+		return invalid("argv step cannot carry prompt")
+	}
+	if !present || argv.Kind() != '[' {
+		return invalid("argv step requires an array")
+	}
+	var items []jsontext.Value
+	if err := json.Unmarshal(argv, &items); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	for _, item := range items {
+		if item.Kind() != '"' {
+			return invalid("argv elements must be strings")
+		}
+	}
+	return nil
+}
+
+// DecodeHistoricalWorkflow accepts supported workflows and the bounded legacy
+// shapes retained for owner history, without applying modern authoring rules.
 func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
+	if workflow, err := DecodeWorkflow(input); err == nil {
+		return workflow, nil
+	}
 	var workflow WorkflowDefinition
 	if err := decode(input, &workflow, DefinitionLimit); err != nil {
 		return workflow, err
@@ -45,116 +127,6 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 		return workflow, err
 	}
 	return workflow, CheckWorkflowSupported(workflow)
-}
-
-// DecodeHistoricalWorkflow decodes the bounded shape accepted before the
-// argv and null fences. It is only for retaining owner history, not execution.
-func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
-	var workflow WorkflowDefinition
-	err := decode(input, &workflow, DefinitionLimit)
-	return workflow, err
-}
-
-// Nulls decode to zero values, but cannot pass federation feature
-// classification. Reject them before admitting historical event documents.
-func checkWorkflowNullShapes(input []byte) error {
-	if jsontext.Value(input).Kind() == 'n' {
-		return invalid("workflow definition must be an object")
-	}
-	var document struct {
-		Steps jsontext.Value `json:"steps"`
-	}
-	if err := json.Unmarshal(input, &document); err != nil {
-		return err
-	}
-	if document.Steps.Kind() == 'n' {
-		return invalid("workflow steps must be an array")
-	}
-	if len(document.Steps) == 0 {
-		return nil
-	}
-	var steps []jsontext.Value
-	if err := json.Unmarshal(document.Steps, &steps); err != nil {
-		return err
-	}
-	for _, raw := range steps {
-		if raw.Kind() == 'n' {
-			return invalid("workflow step must be an object")
-		}
-		var step struct {
-			Kind jsontext.Value `json:"kind"`
-		}
-		if err := json.Unmarshal(raw, &step); err != nil {
-			return err
-		}
-		if step.Kind.Kind() == 'n' {
-			return invalid("workflow step kind must be a string")
-		}
-	}
-	return nil
-}
-
-// CheckWorkflowSupported rejects reserved kinds without revalidating historical
-// authoring rules. It also applies to already-decoded backup records.
-func CheckWorkflowSupported(workflow WorkflowDefinition) error {
-	for _, step := range workflow.Steps {
-		if step.Kind == "argv" {
-			return invalid("argv workflow steps are not supported")
-		}
-	}
-	return nil
-}
-// Nulls decode to zero values, but cannot pass federation feature
-// classification. Reject them before admitting historical event documents.
-func checkWorkflowNullShapes(input []byte) error {
-	if jsontext.Value(input).Kind() == 'n' {
-		return invalid("workflow definition must be an object")
-	}
-	var document struct {
-		Steps jsontext.Value `json:"steps"`
-	}
-	if err := json.Unmarshal(input, &document); err != nil {
-		return err
-	}
-	if document.Steps.Kind() == 'n' {
-		return invalid("workflow steps must be an array")
-	}
-	if len(document.Steps) == 0 {
-		return nil
-	}
-	var steps []jsontext.Value
-	if err := json.Unmarshal(document.Steps, &steps); err != nil {
-		return err
-	}
-	for _, raw := range steps {
-		if raw.Kind() == 'n' {
-			return invalid("workflow step must be an object")
-		}
-		var step struct {
-			Kind jsontext.Value `json:"kind"`
-		}
-		if err := json.Unmarshal(raw, &step); err != nil {
-			return err
-		}
-		if step.Kind.Kind() == 'n' {
-			return invalid("workflow step kind must be a string")
-		}
-	}
-	return nil
-}
-
-// CheckWorkflowSupported rejects unsupported versions and kinds without
-// revalidating historical authoring rules. It also applies to decoded backups.
-func CheckWorkflowSupported(workflow WorkflowDefinition) error {
-	if workflow.Version != 1 {
-		return invalid("workflow version is not supported")
-	}
-	for _, step := range workflow.Steps {
-		if step.Kind != "command" && step.Kind != "prompt" {
-			return invalid("workflow step kind is not supported")
-		}
-	}
-	return nil
 }
 
 // Normalize returns the document a typed write persists, retaining decoded
