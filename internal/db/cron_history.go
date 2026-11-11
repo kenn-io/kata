@@ -65,7 +65,8 @@ type ObserveCronRun struct {
 	// ReplayOnly returns an authorized exact replay without mutating state.
 	// When the observation is fresh or differs from the stored row, ObserveRun
 	// returns Replayed=false with no error and no written events.
-	ReplayOnly bool
+	ReplayOnly    bool
+	EventFeatures string
 }
 
 // CronRunObservationResult retains the row and exact events of one write.
