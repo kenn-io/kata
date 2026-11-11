@@ -82,3 +82,21 @@ func TestCronFoldWarnsForUnknownHistory(t *testing.T) {
 		require.NotEmpty(t, projection.Warnings)
 	}
 }
+
+func TestArgvCompatReplayDoesNotReviveOlderWorkflow(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		older := cronFoldEvent(t, "workflow", 1, false)
+		newer := cronFoldEvent(t, "workflow", 2, deleted)
+		var payload map[string]jsontext.Value
+		require.NoError(t, json.Unmarshal(newer.Payload, &payload))
+		payload["definition"] = jsontext.Value(`{"version":1,"steps":[{"key":"reserved","kind":"argv"}]}`)
+		var err error
+		newer.Payload, err = json.Marshal(payload)
+		require.NoError(t, err)
+		for _, events := range [][]db.FoldEvent{{older, newer}, {newer, older}} {
+			winner := db.FoldEvents(events).CronWorkflows[foldCronUID]
+			require.Equal(t, newer.UID, winner.DefinitionEventUID)
+			require.Equal(t, deleted, winner.DeletedAt != nil)
+		}
+	}
+}
