@@ -47,6 +47,14 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 	return workflow, CheckWorkflowSupported(workflow)
 }
 
+// DecodeHistoricalWorkflow decodes the bounded shape accepted before the
+// argv and null fences. It is only for retaining owner history, not execution.
+func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
+	var workflow WorkflowDefinition
+	err := decode(input, &workflow, DefinitionLimit)
+	return workflow, err
+}
+
 // Nulls decode to zero values, but cannot pass federation feature
 // classification. Reject them before admitting historical event documents.
 func checkWorkflowNullShapes(input []byte) error {
