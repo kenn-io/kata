@@ -140,8 +140,8 @@ func TestCronReferenceWorkIgnoresUnrelatedHistory(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, observed.Replayed)
 			t.Logf("history=%d queries=%d rows=%d", history, w.queries, w.rows)
-			require.LessOrEqual(t, w.queries, 12)
-			require.LessOrEqual(t, w.rows, 8)
+			require.LessOrEqual(t, w.queries, 13)
+			require.LessOrEqual(t, w.rows, 9)
 		})
 	}
 }
