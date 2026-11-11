@@ -711,6 +711,14 @@ snapshots, adoption, and project merge after replacement. Preserve the backup an
 evidence for recovery with a compatible version. The remaining work for argv
 support is tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
 
+### Adopting standalone projects
+
+A standalone project with any retained argv workflow history, including deleted
+workflows, cannot be adopted into a federation yet. The join fails with HTTP 409
+`unsupported_event_features` before anything changes: the project keeps its
+UID, workflows, and federation credential. Join a new empty project instead and
+recreate the workflows there.
+
 ### Held legacy workflows
 
 Older databases can contain workflows with a reserved `argv` step or a null

@@ -74,16 +74,6 @@ func newReplicaCredentialStore() *replicaCredentialStore {
 	return &replicaCredentialStore{credentials: make(map[string]config.FederationCredential)}
 }
 
-func (s *replicaCredentialStore) ListFederationCredentials(_ context.Context) (map[string]config.FederationCredential, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	result := make(map[string]config.FederationCredential, len(s.credentials))
-	for uid, credential := range s.credentials {
-		result[uid] = credential
-	}
-	return result, s.readErr
-}
-
 func (s *replicaCredentialStore) FederationCredential(
 	_ context.Context, projectUID string,
 ) (config.FederationCredential, bool, error) {
@@ -1400,10 +1390,9 @@ func TestEnsureFederationReplicaClassifiesAtomicRekeyConflictWithoutMutation(t *
 	require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
 	unchanged, projectErr := store.ProjectByID(ctx, project.ID)
 	require.NoError(t, projectErr)
-	assert.Equal(t, replicaHubProjectUID, unchanged.UID)
-	binding, bindingErr := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, bindingErr)
-	assert.False(t, binding.PushEnabled)
+	assert.Equal(t, replicaLocalProjectUID, unchanged.UID)
+	_, bindingErr := store.FederationBindingByProject(ctx, project.ID)
+	assert.ErrorIs(t, bindingErr, db.ErrNotFound)
 	stored, found, credentialErr := credentials.FederationCredential(ctx, project.UID)
 	require.NoError(t, credentialErr)
 	require.True(t, found)
@@ -2643,31 +2632,34 @@ func checkPushChangeWaitsForRunningSync(t *testing.T, actor, replaces string) {
 	assert.Equal(t, actor, got.result.Binding.Actor)
 }
 
-func TestAdoptionRetryRejectsAmbiguousOrphanedCredentials(t *testing.T) {
-	ctx := t.Context()
-	store := openReplicaServiceStore(t)
-	project, err := store.CreateProjectWithUID(ctx, "spoke-project", replicaLocalProjectUID)
-	require.NoError(t, err)
-	credentials := newReplicaCredentialStore()
-	params := replicaServiceParams()
-	params.ProjectName, params.AdoptExisting = project.Name, true
-	params.Credential.Capabilities = "pull,push"
-	credentials.put(project.UID, params.Credential)
-	credentials.rekeyErr = errors.New("injected write failure")
-	_, err = daemon.EnsureFederationReplica(ctx, store, credentials, nil, params)
-	require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialIO)
-	credentials.rekeyErr = nil
-	other := "01HZNQ7VFPK1XGD8R5MABCD4EB"
-	credentials.put(other, params.Credential)
-	_, err = daemon.EnsureFederationReplica(ctx, store, credentials, nil, params)
-	require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
-	for _, key := range []string{project.UID, other} {
-		got, found, readErr := credentials.FederationCredential(ctx, key)
-		require.NoError(t, readErr)
+func TestAdoptionPreflightRefusesArgvBeforeCredentialMutation(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		ctx := t.Context()
+		store := openReplicaServiceStore(t)
+		project, err := store.CreateProjectWithUID(ctx, "spoke-project", replicaLocalProjectUID)
+		require.NoError(t, err)
+		workflow, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "argv", Actor: "worker", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "one", Kind: "argv", Argv: []string{"echo", "", "a b"}}}}})
+		require.NoError(t, err)
+		if deleted {
+			_, err = store.ExecContext(ctx, `UPDATE cron_workflows SET deleted_at=$1 WHERE uid=$2`, "2026-11-08T12:00:00Z", workflow.UID)
+			require.NoError(t, err)
+		}
+		credentials := newReplicaCredentialStore()
+		params := replicaServiceParams()
+		params.ProjectName, params.AdoptExisting = project.Name, true
+		params.Credential.Capabilities = "pull,push"
+		credentials.put(project.UID, params.Credential)
+		_, err = daemon.EnsureFederationReplica(ctx, store, credentials, nil, params)
+		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+		assert.Zero(t, credentials.rekeyCalls, "deleted=%v", deleted)
+		got, found, err := credentials.FederationCredential(ctx, project.UID)
+		require.NoError(t, err)
 		require.True(t, found)
 		assert.Equal(t, params.Credential, got)
+		current, err := store.ProjectByID(ctx, project.ID)
+		require.NoError(t, err)
+		assert.Equal(t, project.UID, current.UID)
+		_, err = store.FederationBindingByProject(ctx, project.ID)
+		assert.ErrorIs(t, err, db.ErrNotFound)
 	}
-	binding, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	assert.False(t, binding.PushEnabled)
 }
