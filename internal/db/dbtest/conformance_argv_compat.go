@@ -357,6 +357,7 @@ func checkArgvDestructiveGuards(t *testing.T, store db.Storage) error {
 			require.NoError(t, json.Unmarshal(event.Payload, &payload))
 			payload["uid"], err = json.Marshal(workflow.UID)
 			require.NoError(t, err)
+			payload["deleted_at"] = payload["updated_at"]
 			raw, err := json.Marshal(payload)
 			require.NoError(t, err)
 			event = newRemoteEvent(t, project, nil, "cron.workflow.deleted", "worker", store.InstanceUID(), event.HLCPhysicalMS, raw)
