@@ -83,7 +83,6 @@ func TestCronFoldWarnsForUnknownHistory(t *testing.T) {
 	}
 }
 
-func TestArgvCompatReplayDoesNotReviveOlderWorkflow(t *testing.T) {
 	for _, deleted := range []bool{false, true} {
 		older := cronFoldEvent(t, "workflow", 1, false)
 		newer := cronFoldEvent(t, "workflow", 2, deleted)
@@ -99,9 +98,7 @@ func TestArgvCompatReplayDoesNotReviveOlderWorkflow(t *testing.T) {
 			require.Equal(t, deleted, winner.DeletedAt != nil)
 		}
 	}
-}
 
-func TestArgvCompatHistoricalNullAndSnapshotClock(t *testing.T) {
 	for _, document := range []string{`null`, `{"steps":null}`, `{"steps":[null]}`, `{"steps":[{"kind":null}]}`} {
 		older := cronFoldEvent(t, "workflow", 1, false)
 		newer := cronFoldEvent(t, "workflow", 2, false)
