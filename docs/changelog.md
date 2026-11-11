@@ -30,6 +30,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   fresh run before launch; existing-run updates and replicated ingest continue.
   `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
   See the [adapter contract](reference/cron.md#adapter-responsibilities).
+- Preview a saved job’s next times with `kata cron job next`. See [Cron](reference/cron.md#preview-saved-jobs).
 
 - Receive hub updates on a direct spoke while its pending push waits for a hub upgrade or an operator to retry a quarantined batch.
 

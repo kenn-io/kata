@@ -2781,7 +2781,8 @@ and revoke the token during teardown.
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
 evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents and retry semantics.
+their own work. See [Cron](cron.md) for bounded documents, retry semantics, and
+[saved job previews](cron.md#preview-saved-jobs).
 For common native child jobs and adapter prompt jobs, use
 [typed creation flags](cron.md#create-with-typed-flags) instead of a JSON file.
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and

@@ -53,6 +53,10 @@ An execution job can invoke a workflow or supply a single prompt, and each execu
 
 Issue responsibility uses Kata's existing `claim`, `assign`, `unassign`, and owner vocabulary, while a federation lease provides exclusive coordination on an issue. Recording a run changes neither ownership nor leases. For details on leases, see [federation leases](../operations/federation.md#leases-and-write-gates).
 
+## Preview saved jobs
+
+Run `kata cron job next <job-uid>` to preview the next three times. Use `--count` to choose 1–100 times, `--from` for an RFC3339 lower bound, and `--json` or `--agent` for machine output. The result includes the observed definition and parent revisions, UTC and local times, and a status. Native jobs use retained delivery progress, so `--from` cannot rewind it. Paused or deleted jobs and closed or deleted parents have no times. An unreadable parent or progress makes the preview unavailable. Adapter cron and once times describe triggers, not guaranteed execution; other adapter triggers are unavailable. The command reads state without reserving or delivering work.
+
 ## Definitions
 
 Both `kata cron job` and `kata cron workflow` support `create`, `list`, `show`, `update`, `edit`, `delete`, and `restore`. These commands return JSON, and creation retains a ULID:
