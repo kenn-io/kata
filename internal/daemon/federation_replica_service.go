@@ -1430,7 +1430,8 @@ func ensureFederationReplicaState(
 		return EnsureFederationReplicaResult{}, err
 	}
 	result, err := ensureReplicaBindingOrAdopt(ctx, store, p)
-	if err != nil && rekey != nil && errors.Is(err, db.ErrUnsupportedEventFeatures) {
+	if err != nil && rekey != nil && (errors.Is(err, db.ErrUnsupportedEventFeatures) ||
+		errors.Is(err, db.ErrFederationIngestValidation)) {
 		if restoreErr := restoreFederationReplicaCredentialRekey(ctx, credentials, *rekey); restoreErr != nil {
 			return result, errors.Join(err, restoreErr)
 		}
