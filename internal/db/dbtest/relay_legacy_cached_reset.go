@@ -69,8 +69,18 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage, writeMeta 
 			require.NoError(t, err)
 			_, err = resets.CreateRelayReset(ctx, binding, signer)
 			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures, "cached content must be checked even when current rows are supported")
+			if tc.held {
+				require.ErrorIs(t, err, db.ErrHeldWorkflowEvidence)
+			} else {
+				require.NotErrorIs(t, err, db.ErrHeldWorkflowEvidence)
+			}
 			_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), binding, db.RelayStreamEvent, 1024)
 			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures, "held checkpoint cannot activate the next epoch")
+			if tc.held {
+				require.ErrorIs(t, err, db.ErrHeldWorkflowEvidence)
+			} else {
+				require.NotErrorIs(t, err, db.ErrHeldWorkflowEvidence)
+			}
 		}
 	}
 	// The stored checkpoint, not current project rows, determines recipient support.
