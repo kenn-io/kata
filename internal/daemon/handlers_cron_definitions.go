@@ -21,7 +21,7 @@ func registerCronDefinitionHandlers(h huma.API, cfg ServerConfig) {
 	registerCronRequestHandlers(h, cfg)
 }
 
-func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID int64, uid string, job bool) error {
+func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID int64, uid string, job bool, features ...string) error {
 	if apiErr, ok := errors.AsType[*api.APIError](err); ok {
 		return apiErr
 	}
@@ -40,7 +40,7 @@ func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID in
 					data["current"] = api.CronJobFrom(current)
 				}
 			} else {
-				if current, readErr := cfg.DB.CronWorkflow(ctx, projectID, uid); readErr == nil {
+				if current, readErr := cfg.DB.CronWorkflow(ctx, projectID, uid); readErr == nil && len(features) > 0 && requireWorkflowReadFeatures(features[0], current.Definition) == nil {
 					data["current"] = api.CronWorkflowFrom(current)
 				}
 			}
@@ -374,7 +374,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		}
 		value, event, err := cfg.DB.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: body.Definition.Native(), Actor: actor, Deleted: deleted})
 		if err != nil {
-			return nil, cronAPIError(ctx, cfg, err, projectID, id, false)
+			return nil, cronAPIError(ctx, cfg, err, projectID, id, false, features)
 		}
 		events := []db.Event{event}
 		cfg.Publish().Events(projectID, events)
@@ -395,7 +395,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		}
 		value, err := cfg.DB.CronWorkflow(ctx, in.ProjectID, in.UID)
 		if err != nil {
-			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false)
+			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false, in.EventFeatures)
 		}
 		if err := requireWorkflowReadFeatures(in.EventFeatures, value.Definition); err != nil {
 			return nil, err
@@ -426,7 +426,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		name, method, suffix string
 		deleted              bool
 	}{{"archive", http.MethodDelete, "", true}, {"restore", http.MethodPost, "/restore", false}} {
-		huma.Register(h, huma.Operation{OperationID: action.name + "CronWorkflow", Method: action.method, Path: path + "/{cron_uid}" + action.suffix}, func(ctx context.Context, in *api.CronDefinitionActionRequest) (*api.CronWorkflowResponse, error) {
+		huma.Register(h, huma.Operation{OperationID: action.name + "CronWorkflow", Method: action.method, Path: path + "/{cron_uid}" + action.suffix}, func(ctx context.Context, in *api.CronWorkflowActionRequest) (*api.CronWorkflowResponse, error) {
 			if _, err := attributedActor(ctx, in.Body.Actor); err != nil {
 				return nil, err
 			}
@@ -435,10 +435,10 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 			}
 			value, err := cfg.DB.CronWorkflow(ctx, in.ProjectID, in.UID)
 			if err != nil {
-				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false)
+				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false, in.EventFeatures)
 			}
 			if err := checkCronLifecycleState(value.CronDefinition, in.Body.ExpectedEventUID, action.deleted); err != nil {
-				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false)
+				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false, in.EventFeatures)
 			}
 			return put(ctx, in.ProjectID, in.UID, api.PutCronWorkflowBody{Actor: in.Body.Actor, Name: value.Name, Definition: api.CronWorkflowDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, false)
 		})
