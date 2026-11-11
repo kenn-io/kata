@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -1389,9 +1390,10 @@ func TestEnsureFederationReplicaClassifiesAtomicRekeyConflictWithoutMutation(t *
 	require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
 	unchanged, projectErr := store.ProjectByID(ctx, project.ID)
 	require.NoError(t, projectErr)
-	assert.Equal(t, replicaLocalProjectUID, unchanged.UID)
-	_, bindingErr := store.FederationBindingByProject(ctx, project.ID)
-	assert.ErrorIs(t, bindingErr, db.ErrNotFound)
+	assert.Equal(t, replicaHubProjectUID, unchanged.UID)
+	binding, bindingErr := store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, bindingErr)
+	assert.False(t, binding.PushEnabled)
 	stored, found, credentialErr := credentials.FederationCredential(ctx, project.UID)
 	require.NoError(t, credentialErr)
 	require.True(t, found)
