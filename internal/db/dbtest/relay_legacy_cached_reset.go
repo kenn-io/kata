@@ -3,10 +3,12 @@ package dbtest
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/json/v2"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
@@ -101,7 +103,7 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage, writeMeta 
 			_, err = resets.CreateRelayReset(ctx, binding, signer)
 			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures, "cached content must be checked even when current rows are supported")
 			if tc.held {
-				require.ErrorIs(t, err, db.ErrHeldWorkflowEvidence)
+				assert.ErrorIs(t, err, db.ErrHeldWorkflowEvidence, "definition %q in %s", tc.definition, section)
 			} else {
 				require.NotErrorIs(t, err, db.ErrHeldWorkflowEvidence)
 			}
@@ -115,10 +117,13 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage, writeMeta 
 			require.Equal(t, beforeEpoch, afterEpoch)
 			require.ElementsMatch(t, beforeDeliveries, afterDeliveries)
 			if tc.held {
-				require.ErrorIs(t, err, db.ErrHeldWorkflowEvidence)
+				assert.ErrorIs(t, err, db.ErrHeldWorkflowEvidence, "definition %q in %s", tc.definition, section)
 			} else {
 				require.NotErrorIs(t, err, db.ErrHeldWorkflowEvidence)
 			}
+			var retained string
+			require.NoError(t, metaReader.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&retained))
+			require.Equal(t, string(raw), retained, "refusal preserves exact signed checkpoint")
 		}
 	}
 	// The stored checkpoint, not current project rows, determines recipient support.
