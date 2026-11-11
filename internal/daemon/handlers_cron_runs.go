@@ -35,6 +35,9 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		out.Body.ProjectUID = project.UID
 		out.Body.ProjectRevision = project.Revision
 		out.Body.EventFeatures = []string{db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}
+		if db.RequireEventFeatures(db.SupportedEventFeatures, db.CronWorkflowArgvEventFeature) == nil {
+			out.Body.EventFeatures = append(out.Body.EventFeatures, db.CronWorkflowArgvEventFeature)
+		}
 		out.Body.Usage = &api.CronUsageSource{Source: "none"}
 		if cfg.AgentsView != nil && cfg.AgentsView.Enabled() {
 			out.Body.Usage.Source = "agentsview"
@@ -89,6 +92,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		observation := in.Body.Native(in.ProjectID, in.RunUID, actor)
+		observation.EventFeatures = in.EventFeatures
 		if in.Body.Summary.HasSessions() {
 			replayCheck := observation
 			replayCheck.ReplayOnly = true

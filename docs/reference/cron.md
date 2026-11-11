@@ -452,8 +452,8 @@ options). Workflow-level `options.inputs` declares inputs; see [declared inputs]
 | Field | Rule |
 | --- | --- |
 | `key` | Required portable name, unique within the workflow. |
-| `kind` | `command` (requires `command`, no `prompt`) or `prompt` (requires `prompt`, no `command`). |
-| `argv` | Reserved string array; any presence, including `null` or an empty array, is refused until argv steps are enabled. |
+| `kind` | `command`, `prompt`, or `argv`. Each requires its matching field. An `argv` step cannot include `command` or `prompt`. |
+| `argv` | For an `argv` step, a non-empty array of strings with a non-empty executable as its first element. Later arguments may be empty. |
 | `after` | Optional keys of earlier steps this step depends on. |
 | `retries` | Optional; 0–100. |
 | `options` | Optional JSON object for the adapter. |
@@ -466,6 +466,23 @@ options). Workflow-level `options.inputs` declares inputs; see [declared inputs]
     "steps": [
       {"key": "check", "kind": "command", "command": "git diff --check"},
       {"key": "test", "kind": "command", "command": "go test ./...", "after": ["check"]}
+    ]
+  }
+}
+```
+
+An `argv` step passes arguments literally. For example, this definition runs a
+program with a single argument containing a space, then explicitly invokes a
+shell for the second step:
+
+```json
+{
+  "name": "literal-arguments",
+  "definition": {
+    "version": 1,
+    "steps": [
+      {"key": "literal", "kind": "argv", "argv": ["printf", "%s", "hello world"]},
+      {"key": "shell", "kind": "argv", "argv": ["sh", "-c", "printf '%s' \"$HOME\""], "after": ["literal"]}
     ]
   }
 }
@@ -665,9 +682,9 @@ local activation behavior against those daemons.
 
 ### Held legacy workflows
 
-Older databases can contain workflows with a reserved `argv` step or a null
-definition, steps array, step, or step kind. Owner backup and restore preserve
-historically decodable documents and their event evidence; JSON formatting may
+Older databases can contain unsupported workflows, including malformed `argv`
+steps or a null definition, steps array, step, or step kind. Owner backup and
+restore preserve historically decodable documents and their event evidence; JSON formatting may
 change. These workflows remain unavailable to adapters and cannot be shown or
 used in new jobs or fresh running observations. Terminal run evidence can still
 reference an exact held revision. Ordinary workflow lists omit held workflows and
