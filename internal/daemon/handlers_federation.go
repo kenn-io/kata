@@ -1986,7 +1986,7 @@ func federationFeatureError(err error) error {
 		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/", nil)
 	}
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
-		return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(), "Upgrade the peer to support the required event features listed in this error", nil)
+		return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(), "Upgrade the peer or client to support the required event features listed in this error and advertise them through X-Kata-Event-Features", nil)
 	}
 	return federationError(err)
 }
