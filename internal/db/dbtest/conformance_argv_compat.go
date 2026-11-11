@@ -171,6 +171,12 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation, "unrepresentable historical document %s must fence replay before SQL", document)
 		require.NoError(t, tx.Rollback())
 	}
+	_, err = q.ExecContext(ctx, `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, `{"version":1,"unexpected":true}`, workflow.UID)
+	require.NoError(t, err)
+	_, err = store.ListCronWorkflows(ctx, db.CronList{ProjectID: project.ID, IncludeDeleted: true})
+	require.Error(t, err, "unrelated decode errors must remain visible")
+	_, err = q.ExecContext(ctx, `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, `{"version":1,"steps":[{"key":"reserved","kind":"argv"}]}`, workflow.UID)
+	require.NoError(t, err)
 	_, err = q.ExecContext(ctx, `UPDATE cron_workflows SET deleted_at=NULL WHERE uid=$1`, workflow.UID)
 	require.NoError(t, err)
 	olderUID, err := uid.New()
