@@ -230,7 +230,7 @@ func syncFederationOnceWithFence(
 	if hubProjectID == 0 {
 		hubProjectID = binding.HubProjectID
 	}
-	if pushThisTurn {
+	if pushThisTurn && binding.RelayConfig == nil {
 		if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return false, false, err
 		}
