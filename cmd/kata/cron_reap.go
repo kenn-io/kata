@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -25,12 +24,7 @@ func newCronReapCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		var project projectRef
-		if strings.TrimSpace(flags.Project) != "" {
-			project, err = resolveProjectSelectorIncludingArchived(a, flags.Project)
-		} else {
-			project, err = resolveProjectArgFlagOrWorkspace(a, nil)
-		}
+		project, err := resolveCronProject(a)
 		if err != nil {
 			return err
 		}
@@ -50,7 +44,7 @@ func newCronReapCmd() *cobra.Command {
 		}
 		run := response.JSON200.Run
 		if apply {
-			if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, "0.77.0", "cron run reap"); err != nil {
+			if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, apiVersionCronReap, "cron run reap"); err != nil {
 				return err
 			}
 			actor, _ := resolveActor(ctx, flags.As, nil)
