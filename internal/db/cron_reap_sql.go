@@ -36,14 +36,13 @@ func (e *CronRunNotStaleError) Unwrap() error { return ErrCronRunNotStale }
 // ReapRun atomically checks current evidence and policy, then emits an ordinary
 // observation attributed to the operator while keeping the starter's identity.
 func (a CronSQL) ReapRun(ctx context.Context, in ReapCronRun) (CronRunObservationResult, error) {
-	in.UID = strings.ToUpper(in.UID)
 	in.Now = in.Now.UTC().Truncate(time.Millisecond)
 	// PostgreSQL JSONB cannot store U+0000. Keep new operator input portable
 	// across backends without changing the existing observation format.
 	if strings.ContainsRune(in.Actor, 0) {
 		return CronRunObservationResult{}, fmt.Errorf("%w: operator actor cannot contain U+0000", cron.ErrInvalid)
 	}
-	if !cronUID(in.UID) || in.ProjectID <= 0 || strings.TrimSpace(in.Actor) == "" || len(in.Actor) > 256 || !utf8.ValidString(in.Actor) || in.Now.IsZero() || in.Now.Year() < 0 || in.Now.Year() > 9999 {
+	if len(in.Actor) > 256 || !utf8.ValidString(in.Actor) || in.Now.IsZero() || in.Now.Year() < 0 || in.Now.Year() > 9999 {
 		return CronRunObservationResult{}, fmt.Errorf("%w: invalid reap request", cron.ErrInvalid)
 	}
 	var out CronRunObservationResult

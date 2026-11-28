@@ -19,7 +19,7 @@ func registerCronReapHandler(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		result, err := cfg.DB.ReapCronRun(ctx, db.ReapCronRun{ProjectID: in.ProjectID, UID: in.RunUID, Actor: actor, ExpectedRevision: in.Body.ExpectedRevision, Force: in.Body.Force, Now: cronNow(cfg)})
+		result, err := cfg.DB.ReapCronRun(ctx, db.ReapCronRun{ProjectID: in.ProjectID, UID: in.RunUID, Actor: actor, ExpectedRevision: in.Body.ExpectedRevision, Force: in.Body.Force, Now: daemonObservationTime(cfg)})
 		if errors.Is(err, db.ErrCronRunNotRunning) {
 			return nil, api.NewError(409, "cron_run_not_running", err.Error(), "refresh the run before retrying", nil)
 		}

@@ -31,7 +31,7 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "example-operator-token", Actor: "operator", AdminActor: db.BootstrapActor})
 	require.NoError(t, err)
 	now := r.Run.UpdatedAt.Add(24 * time.Hour)
-	app := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Broadcaster: env.Broadcaster, CronClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
+	app := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Broadcaster: env.Broadcaster, UIClock: func() time.Time { return now }, Auth: config.AuthConfig{Token: "tok", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, app.Close()) })
 	s := httptest.NewServer(app.Handler())
 	t.Cleanup(s.Close)
@@ -73,7 +73,7 @@ func TestCronReapAuthenticatedOperator(t *testing.T) {
 
 func TestCronReapConflictsAndForce(t *testing.T) {
 	var now time.Time
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.CronClock = func() time.Time { return now } })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
 	p := staleProject(t, env, "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Example job", Actor: "starter", Definition: staleDefinition(t)})
 	require.NoError(t, err)
@@ -100,6 +100,17 @@ func TestCronReapConflictsAndForce(t *testing.T) {
 	status, raw = staleHTTP(t, env, http.MethodPost, path, body)
 	require.Equalf(t, 409, status, "%s", raw)
 	require.Contains(t, string(raw), "cron_run_not_running")
+}
+
+// Malformed run paths have the same not-found behavior for show and reap.
+func TestCronReapMalformedRunMatchesShow(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := staleProject(t, env, "example-project")
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/not-a-uid", p.ID)
+	status, raw := staleHTTP(t, env, http.MethodGet, path, nil)
+	require.Equalf(t, 404, status, "%s", raw)
+	status, raw = staleHTTP(t, env, http.MethodPost, path+"/reap", map[string]any{"actor": "operator", "expected_revision": 1})
+	require.Equalf(t, 404, status, "%s", raw)
 }
 
 type reapFencedStore struct {
