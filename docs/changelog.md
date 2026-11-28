@@ -21,6 +21,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   it is archived, and `a` on a list to show archived definitions. `x` acts on the
   revision you selected, so a concurrent change is refused and nothing changes.
   See the [`kata tui` keys](reference/cli.md#daemon-and-diagnostics).
+- Deduplicate MCP Events webhooks by `webhook-id`: each staged delivery now
+  signs its own message ID instead of reusing `eventId`, and a retry keeps the
+  same ID, including for messages staged before the upgrade. Native MCP
+  `events/subscribe` and refresh refuse a private callback without a trusted
+  grant with `Forbidden` (`-32024`) and `destination_not_allowed`. See
+  [MCP Events webhook delivery](operations/mcp-events.md#deduplicate-by-webhook-id).
 
 **Bug fixes**
 
