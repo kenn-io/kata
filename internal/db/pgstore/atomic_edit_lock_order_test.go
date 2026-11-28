@@ -23,14 +23,58 @@ func pgDatabaseDeadlocks(ctx context.Context, t *testing.T, store *pgstore.Store
 	return deadlocks
 }
 
-// TestEditIssueAtomicSharedTargetDoesNotDeadlockOnLockUpgrade pins that
-// EditIssueAtomic acquires FOR UPDATE on link targets upfront instead of taking
-// FOR SHARE first and later upgrading to FOR UPDATE when bumping revisions.
-// With a shared-to-exclusive upgrade, holding FOR SHARE on the target while
-// EditIssueAtomic runs and then upgrading the holder's lock deadlocks with
-// 40P01 (either failing the unretried holder or incrementing pg_stat_database
-// deadlocks while withSerializableTx silently retries).
-func TestEditIssueAtomicSharedTargetDoesNotDeadlockOnLockUpgrade(t *testing.T) {
+func replaceParentOp(
+	ctx context.Context,
+	t *testing.T,
+	store *pgstore.Store,
+	projectID int64,
+	child db.Issue,
+	newParent db.Issue,
+) func() error {
+	t.Helper()
+	oldParent, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: projectID, Title: "old-parent", Author: "worker",
+	})
+	require.NoError(t, createErr)
+	oldLink, _, linkErr := store.CreateLinkAndEvent(ctx,
+		db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: oldParent.ID, Type: "parent", Author: "worker"},
+		db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: child.ID,
+			FromShortID: child.ShortID, FromUID: child.UID,
+			ToShortID: oldParent.ShortID, ToUID: oldParent.UID, Actor: "worker",
+		},
+	)
+	require.NoError(t, linkErr)
+	return func() error {
+		_, runErr := store.ReplaceParentAndEvents(ctx, db.ReplaceParentAndEventsParams{
+			ExpectedParentLinkID:  oldLink.ID,
+			ExpectedParentIssueID: oldParent.ID,
+			Link: db.CreateLinkParams{
+				FromIssueID: child.ID, ToIssueID: newParent.ID, Type: "parent", Author: "worker",
+			},
+			UnlinkEvent: db.LinkEventParams{
+				EventType: "issue.unlinked", EventIssueID: child.ID,
+				FromShortID: child.ShortID, FromUID: child.UID,
+				ToShortID: oldParent.ShortID, ToUID: oldParent.UID, Actor: "worker",
+			},
+			LinkEvent: db.LinkEventParams{
+				EventType: "issue.linked", EventIssueID: child.ID,
+				FromShortID: child.ShortID, FromUID: child.UID,
+				ToShortID: newParent.ShortID, ToUID: newParent.UID, Actor: "worker",
+			},
+		})
+		return runErr
+	}
+}
+
+// TestSharedTargetLinkWritesDoNotDeadlockOnLockUpgrade pins that
+// EditIssueAtomic and ReplaceParentAndEvents acquire FOR UPDATE on link targets
+// upfront instead of taking FOR SHARE first and later upgrading to FOR UPDATE.
+// With a shared-to-exclusive upgrade, holding FOR SHARE on the target while the
+// write runs and then upgrading the holder's lock deadlocks with 40P01 (either
+// failing the unretried holder or incrementing pg_stat_database deadlocks while
+// withSerializableTx silently retries).
+func TestSharedTargetLinkWritesDoNotDeadlockOnLockUpgrade(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
@@ -47,64 +91,91 @@ func TestEditIssueAtomicSharedTargetDoesNotDeadlockOnLockUpgrade(t *testing.T) {
 
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	source, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "source", Author: "worker",
-	})
-	require.NoError(t, err)
-	target, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "shared-target", Author: "worker",
-	})
-	require.NoError(t, err)
 
-	deadlocksBefore := pgDatabaseDeadlocks(ctx, t, store)
+	cases := []struct {
+		name  string
+		setup func(*testing.T, db.Issue, db.Issue) func() error
+	}{
+		{
+			name: "EditIssueAtomic",
+			setup: func(_ *testing.T, source, target db.Issue) func() error {
+				return func() error {
+					_, runErr := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+						IssueID:                 source.ID,
+						Actor:                   "worker",
+						AddBlocks:               []int64{target.ID},
+						ExpectedLinkProjectUIDs: map[int64]string{target.ID: project.UID},
+					})
+					return runErr
+				}
+			},
+		},
+		{
+			name: "ReplaceParentAndEvents",
+			setup: func(t *testing.T, child, newParent db.Issue) func() error {
+				return replaceParentOp(ctx, t, store, project.ID, child, newParent)
+			},
+		},
+	}
 
-	// Hold FOR SHARE on target (modeling a concurrent reader/validator before
-	// lock upgrade). EditIssueAtomic must block trying to acquire FOR UPDATE on
-	// target without taking FOR SHARE first, so upgrading holder to FOR UPDATE
-	// completes cleanly with zero deadlocks.
-	holder, err := store.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	defer func() { _ = holder.Rollback() }()
-	_, err = holder.ExecContext(ctx, `SELECT 1 FROM issues WHERE id = $1 FOR SHARE`, target.ID)
-	require.NoError(t, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: tc.name + "-source", Author: "worker",
+			})
+			require.NoError(t, createErr)
+			target, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: tc.name + "-shared-target", Author: "worker",
+			})
+			require.NoError(t, createErr)
+			op := tc.setup(t, source, target)
 
-	editErrCh := make(chan error, 1)
-	go func() {
-		_, editErr := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
-			IssueID:                 source.ID,
-			Actor:                   "worker",
-			AddBlocks:               []int64{target.ID},
-			ExpectedLinkProjectUIDs: map[int64]string{target.ID: project.UID},
+			deadlocksBefore := pgDatabaseDeadlocks(ctx, t, store)
+
+			// Hold FOR SHARE on target (modeling a concurrent reader/validator
+			// before lock upgrade). The write must block trying to acquire FOR
+			// UPDATE on target without taking FOR SHARE first, so upgrading
+			// holder to FOR UPDATE completes cleanly with zero deadlocks.
+			holder, beginErr := store.BeginTx(ctx, nil)
+			require.NoError(t, beginErr)
+			defer func() { _ = holder.Rollback() }()
+			_, execErr := holder.ExecContext(ctx, `SELECT 1 FROM issues WHERE id = $1 FOR SHARE`, target.ID)
+			require.NoError(t, execErr)
+
+			opErrCh := make(chan error, 1)
+			go func() {
+				opErrCh <- op()
+			}()
+
+			select {
+			case opErr := <-opErrCh:
+				require.NoError(t, opErr)
+				require.NoError(t, holder.Commit())
+				t.Fatalf("%s completed while holder still held FOR SHARE on target", tc.name)
+			case <-time.After(300 * time.Millisecond): //nolint:kennlint // deadlinetest: absence window; holder holds FOR SHARE on target, so the write stays blocked on FOR UPDATE
+			}
+
+			_, upgradeErr := holder.ExecContext(ctx,
+				`UPDATE issues SET revision = revision + 1 WHERE id = $1`, target.ID)
+			if upgradeErr == nil {
+				upgradeErr = holder.Commit()
+			}
+			opErr := <-opErrCh
+
+			assert.NoError(t, upgradeErr, "holder lock upgrade must not deadlock against %s", tc.name)
+			assert.NoError(t, opErr, "%s must succeed after holder commits", tc.name)
+			require.Equal(t, deadlocksBefore, pgDatabaseDeadlocks(ctx, t, store),
+				"%s lock upgrade must record zero PostgreSQL deadlocks", tc.name)
 		})
-		editErrCh <- editErr
-	}()
-
-	select {
-	case editErr := <-editErrCh:
-		require.NoError(t, editErr)
-		require.NoError(t, holder.Commit())
-		t.Fatal("EditIssueAtomic completed while holder still held FOR SHARE on target")
-	case <-time.After(300 * time.Millisecond): //nolint:kennlint // deadlinetest: absence window; holder holds FOR SHARE on target, so EditIssueAtomic stays blocked on FOR UPDATE
 	}
-
-	_, upgradeErr := holder.ExecContext(ctx,
-		`UPDATE issues SET revision = revision + 1 WHERE id = $1`, target.ID)
-	if upgradeErr == nil {
-		upgradeErr = holder.Commit()
-	}
-	editErr := <-editErrCh
-
-	assert.NoError(t, upgradeErr, "holder lock upgrade must not deadlock against EditIssueAtomic")
-	assert.NoError(t, editErr, "EditIssueAtomic must succeed after holder commits")
-	require.Equal(t, deadlocksBefore, pgDatabaseDeadlocks(ctx, t, store),
-		"EditIssueAtomic lock upgrade must record zero PostgreSQL deadlocks")
 }
 
 // TestLinkWritesFollowProjectBeforeIssueLockOrder pins that EditIssueAtomic,
-// CreateLinkAndEvent, and DeleteLinkAndEvent lock involved projects FOR SHARE
-// before locking issues FOR UPDATE, matching ImportBatch's project-before-issue
-// lock order. Locking issues before projects causes a 40P01 deadlock against a
-// transaction holding projects FOR UPDATE that then locks a target issue.
+// CreateLinkAndEvent, DeleteLinkAndEvent, and ReplaceParentAndEvents lock
+// involved projects FOR SHARE before locking issues FOR UPDATE, matching
+// ImportBatch's project-before-issue lock order. Locking issues before projects
+// causes a 40P01 deadlock against a transaction holding projects FOR UPDATE
+// that then locks a target issue.
 func TestLinkWritesFollowProjectBeforeIssueLockOrder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
@@ -178,6 +249,12 @@ func TestLinkWritesFollowProjectBeforeIssueLockOrder(t *testing.T) {
 					})
 					return runErr
 				}
+			},
+		},
+		{
+			name: "ReplaceParentAndEvents",
+			setup: func(t *testing.T, child, newParent db.Issue) func() error {
+				return replaceParentOp(ctx, t, store, project.ID, child, newParent)
 			},
 		},
 	}

@@ -29,6 +29,11 @@ func (s *Store) ReplaceParentAndEvents(
 		if err := lockProjectAccess(ctx, tx); err != nil {
 			return err
 		}
+		if err := lockIssuesByIDOrderTx(ctx, tx,
+			input.Link.FromIssueID, input.ExpectedParentIssueID, input.Link.ToIssueID,
+		); err != nil {
+			return err
+		}
 		if err := checkLinkEndpointsProjectAccessTx(ctx, tx,
 			input.Link.FromIssueID, input.ExpectedParentIssueID, input.Link.ToIssueID,
 		); err != nil {
@@ -44,11 +49,6 @@ func (s *Store) ReplaceParentAndEvents(
 			return err
 		}
 
-		if err := lockIssuesByIDOrderTx(ctx, tx,
-			input.Link.FromIssueID, input.ExpectedParentIssueID, input.Link.ToIssueID,
-		); err != nil {
-			return err
-		}
 		eventIssue, project, err := lockedIssueTx(ctx, tx, input.Link.FromIssueID, false)
 		if err != nil {
 			return err
