@@ -924,3 +924,72 @@ func TestUndoClientBodyRefusedByContentRevisionSaysBodyChanged(t *testing.T) {
 	require.False(t, outcome.changed)
 	require.Equal(t, "issue body changed since the action", outcome.conflict)
 }
+
+func TestUndoClientRevisionOnlyChangeUsesGenericConflictMessage(t *testing.T) {
+	uid := "01JZ0000000000000000000002"
+	p1, p2, p3 := int64(1), int64(2), int64(3)
+	entry := undoEntry{
+		kind: "priority.set", uid: uid, projectID: 7, revision: 4, instanceUID: "instance-1", actor: "bob",
+		before: Issue{Priority: &p1}, after: Issue{Priority: &p2},
+	}
+
+	// Only revision moved (e.g. another issue linked to this one): report generic issue change.
+	revOnly := newConnectedUndoClient(t, &undoTestAPI{
+		issue: Issue{UID: uid, ProjectID: 7, Priority: &p2, Revision: 5},
+	}).undo(t.Context(), entry, undoOptions{})
+	require.NoError(t, revOnly.err)
+	require.False(t, revOnly.changed)
+	require.Equal(t, "issue changed since the action", revOnly.conflict)
+
+	// Priority itself changed: preserve field-specific conflict message.
+	fieldChanged := newConnectedUndoClient(t, &undoTestAPI{
+		issue: Issue{UID: uid, ProjectID: 7, Priority: &p3, Revision: 5},
+	}).undo(t.Context(), entry, undoOptions{})
+	require.NoError(t, fieldChanged.err)
+	require.False(t, fieldChanged.changed)
+	require.Equal(t, "issue priority changed since the action", fieldChanged.conflict)
+}
+
+func TestUndoHistoryRebasesRevisionAdvancingPriorityLabelAndLinkEntries(t *testing.T) {
+	for _, kind := range []string{"priority.set", "label.add", "label.remove", "link.add"} {
+		t.Run(kind+"/new-daemon", func(t *testing.T) {
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+				},
+				&MutationResp{Issue: &Issue{Revision: 6}},
+			)
+			require.Equal(t, int64(6), m.undoHistory.entries[0].revision)
+		})
+
+		t.Run(kind+"/old-daemon-concurrent-jump", func(t *testing.T) {
+			// A concurrent revision jump on an older daemon must not rebase.
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 4}, revision: 4,
+				},
+				&MutationResp{Issue: &Issue{Revision: 5}},
+			)
+			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
+		})
+
+		t.Run(kind+"/unexpected-jump", func(t *testing.T) {
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+				},
+				&MutationResp{Issue: &Issue{Revision: 7}},
+			)
+			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
+		})
+	}
+}

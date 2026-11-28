@@ -455,3 +455,176 @@ func TestUndoClientBodySaveVersionCheckFailureKeepsHistory(t *testing.T) {
 	require.NotNil(t, resp.undo)
 	require.False(t, resp.undo.unknown, "no write was sent, so the outcome is known")
 }
+
+func runUndoKey(t *testing.T, m Model) Model {
+	t.Helper()
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
+	m = updated.(Model)
+	require.NotNil(t, cmd)
+	if m.undoInFlight {
+		updated, _ = m.Update(cmd())
+		m = updated.(Model)
+	}
+	return m
+}
+
+func recordMutation(m Model, resp *MutationResp) Model {
+	updated, _ := m.Update(mutationDoneMsg{resp: resp})
+	return updated.(Model)
+}
+
+func TestModelRealDaemonConsecutiveUndosOnPriorityLabelsAndLinks(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issueA, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Issue A", Author: "alice"})
+	require.NoError(t, err)
+	issueB, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Issue B", Author: "alice"})
+	require.NoError(t, err)
+
+	client := newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewList
+
+	p1, p2, p3 := int64(1), int64(2), int64(3)
+	resp, err := client.SetPriority(ctx, project.ID, issueA.UID, &p1, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.SetPriority(ctx, project.ID, issueA.UID, &p2, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.SetPriority(ctx, project.ID, issueA.UID, &p3, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.AddLabel(ctx, project.ID, issueA.UID, "urgent", "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.RemoveLabel(ctx, project.ID, issueA.UID, "urgent", "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.AddLink(ctx, project.ID, issueA.UID, LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	require.Len(t, m.undoHistory.entries, 6)
+
+	// Undo link.add
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+	links, err := client.ListLinks(ctx, project.ID, issueA.UID)
+	require.NoError(t, err)
+	require.Empty(t, links)
+
+	// Undo label.remove -> label "urgent" restored
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid label.remove")
+	detail, err := client.GetIssueDetail(ctx, project.ID, issueA.UID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"urgent"}, detail.Issue.Labels)
+
+	// Undo label.add -> labels empty
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid label.add")
+	detail, err = client.GetIssueDetail(ctx, project.ID, issueA.UID)
+	require.NoError(t, err)
+	require.Empty(t, detail.Issue.Labels)
+
+	// Undo three consecutive priority edits: p3 -> p2 -> p1 -> nil
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
+	got, err := env.DB.IssueByUID(ctx, issueA.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, got.Priority)
+	require.Equal(t, p2, *got.Priority)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
+	got, err = env.DB.IssueByUID(ctx, issueA.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, got.Priority)
+	require.Equal(t, p1, *got.Priority)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
+	got, err = env.DB.IssueByUID(ctx, issueA.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Nil(t, got.Priority)
+	require.Empty(t, m.undoHistory.entries)
+}
+
+func TestModelRealDaemonLinkUndoRebasesPeerHistory(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issueA, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Issue A", Author: "alice"})
+	require.NoError(t, err)
+	issueB, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Issue B", Author: "alice"})
+	require.NoError(t, err)
+
+	base := NewClient(env.URL, env.HTTP)
+	client := newConnectedUndoClient(t, base)
+	m := initialModel(Options{})
+	m.api = client
+	m.view = viewList
+
+	// Edit B twice, then link A -> B, then undo the link and both edits on B.
+	p1, p2 := int64(1), int64(2)
+	resp, err := client.SetPriority(ctx, project.ID, issueB.UID, &p1, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.SetPriority(ctx, project.ID, issueB.UID, &p2, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.AddLink(ctx, project.ID, issueA.UID, LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
+	gotB, err := env.DB.IssueByUID(ctx, issueB.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, gotB.Priority)
+	require.Equal(t, p1, *gotB.Priority)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid priority.set")
+	gotB, err = env.DB.IssueByUID(ctx, issueB.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Nil(t, gotB.Priority)
+
+	// External edit on B between link add and link undo must still conflict.
+	resp, err = client.SetPriority(ctx, project.ID, issueB.UID, &p1, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	resp, err = client.AddLink(ctx, project.ID, issueA.UID, LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
+	require.NoError(t, err)
+	m = recordMutation(m, resp)
+
+	_, err = base.Assign(ctx, project.ID, issueB.UID, "bob", "bob")
+	require.NoError(t, err)
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "undid link.add")
+
+	m = runUndoKey(t, m)
+	require.Contains(t, m.toast.text, "skipped undo")
+	require.Contains(t, m.toast.text, "issue changed since the action")
+	gotB, err = env.DB.IssueByUID(ctx, issueB.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, gotB.Priority)
+	require.Equal(t, p1, *gotB.Priority)
+}

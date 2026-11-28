@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-27
+last_edited: 2026-11-28
 ---
 
 # CLI reference
@@ -2413,8 +2413,10 @@ federation lease, reopening an issue closed for a reason other than `done`, and
 switching daemons. Except when restoring a deletion, undo reads the affected
 issue or exact link and refuses an observed conflicting change. It skips that
 history entry without changing the issue, so pressing `u` again reaches earlier
-edits. The revision check also rejects intervening status or owner changes,
-including changes away and back to the same value. These checks are not atomic.
+edits. The revision check also rejects intervening changes to status, owner, priority,
+metadata, labels, or links (including initial links added when creating another
+issue), as well as changes away and back to the same value. These checks are not
+atomic.
 Another client can edit the same field between the read and the undo write. A
 failed write with an uncertain outcome clears the undo history rather than
 risking a second change.

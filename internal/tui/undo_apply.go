@@ -102,8 +102,12 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			out.already = true
 			return out
 		}
-		if !sameStatus(current, &entry.after) || current.Revision != entry.revision {
+		if !sameStatus(current, &entry.after) {
 			out.conflict = "issue status changed since the action"
+			return out
+		}
+		if current.Revision != entry.revision {
+			out.conflict = "issue changed since the action"
 			return out
 		}
 		if current.RecurrenceID != nil || detail.Lease != nil {
@@ -148,8 +152,12 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			out.already = true
 			return out
 		}
-		if !equalStringPtr(current.Owner, entry.after.Owner) || current.Revision != entry.revision {
+		if !equalStringPtr(current.Owner, entry.after.Owner) {
 			out.conflict = "issue owner changed since the action"
+			return out
+		}
+		if current.Revision != entry.revision {
+			out.conflict = "issue changed since the action"
 			return out
 		}
 		owner := ""
@@ -162,8 +170,12 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			out.already = true
 			return out
 		}
-		if !equalInt64Ptr(current.Priority, entry.after.Priority) || current.Revision != entry.revision {
+		if !equalInt64Ptr(current.Priority, entry.after.Priority) {
 			out.conflict = "issue priority changed since the action"
+			return out
+		}
+		if current.Revision != entry.revision {
+			out.conflict = "issue changed since the action"
 			return out
 		}
 		out.resp, out.err = c.KataAPI.SetPriority(ctx, entry.projectID, entry.uid, entry.before.Priority, entry.actor)
@@ -172,8 +184,12 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			out.already = true
 			return out
 		}
-		if current.Body != entry.after.Body || current.Revision != entry.revision {
+		if current.Body != entry.after.Body {
 			out.conflict = "issue body changed since the action"
+			return out
+		}
+		if current.Revision != entry.revision {
+			out.conflict = "issue changed since the action"
 			return out
 		}
 		out.resp, out.err = c.KataAPI.EditBody(ctx, entry.projectID, entry.uid, entry.before.Body, entry.actor, &current.ContentRevision)
@@ -188,8 +204,12 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			out.already = true
 			return out
 		}
-		if !sameDates(current, &entry.after, keys) || current.Revision != entry.revision {
+		if !sameDates(current, &entry.after, keys) {
 			out.conflict = "issue dates changed since the action"
+			return out
+		}
+		if current.Revision != entry.revision {
+			out.conflict = "issue changed since the action"
 			return out
 		}
 		writer, ok := c.KataAPI.(datesAPI)
@@ -250,8 +270,12 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			}
 			return out
 		}
-		if !found || replaced || current.Revision != entry.revision {
+		if !found || replaced {
 			out.conflict = "created link changed since the action"
+			return out
+		}
+		if current.Revision != entry.revision {
+			out.conflict = "issue changed since the action"
 			return out
 		}
 		remover, ok := c.KataAPI.(interface {
