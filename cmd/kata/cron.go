@@ -92,7 +92,7 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 	}
 	if resource == "job" && action == "show" {
 		command.Flags().BoolVar(&options.why, "why", false, "explain live eligibility and the daemon's last dispatch decision")
-		command.Long += "\n--why requires daemon API 0.41.0. Codes include due, idle, disabled, parent_closed, replica and external_adapter. Spokes answer replica; select --daemon <hub-name> for the hub's observation."
+		command.Long += "\n--why requires daemon API " + api.CronDispatchAPIMinVersion + ". Codes include due, idle, disabled, parent_closed, replica and external_adapter. Spokes answer replica; select --daemon <hub-name> for the hub's observation."
 		command.Example += "\n  kata cron job show <uid> --why --json"
 	}
 	if takesUID {
@@ -312,11 +312,6 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if o.why {
-		if err := requireDaemonAPIVersion(daemon.ctx, daemon.client, daemon.baseURL, apiVersionCronDispatchWhy, "cron job show --why"); err != nil {
-			return err
-		}
-	}
 	if o.action == "edit" {
 		return o.edit(cmd.Context(), cmd, daemon, client, project.ID)
 	}
@@ -325,6 +320,9 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		return err
 	}
 	if o.why {
+		if err := requireDaemonAPIVersion(daemon.ctx, daemon.client, daemon.baseURL, api.CronDispatchAPIMinVersion, "cron job show --why"); err != nil {
+			return err
+		}
 		raw, err = o.withDispatch(daemon.ctx, client, project.ID, raw)
 		if err != nil {
 			return err

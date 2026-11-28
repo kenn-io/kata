@@ -9,6 +9,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// CronDispatchAPIMinVersion is the first daemon API version with dispatch explanations.
+const CronDispatchAPIMinVersion = "0.76.0"
+
 // CronJobDefinition is the portable job document exposed by the API.
 type CronJobDefinition struct {
 	Version        int               `json:"version"`

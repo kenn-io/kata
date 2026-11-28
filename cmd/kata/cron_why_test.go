@@ -11,10 +11,17 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+func TestCronJobShowWhyHelpRequiresFeatureVersion(t *testing.T) {
+	out, _, err := executeCronCLI(t, "http://daemon.example", nil, "job", "show", "--help")
+	require.NoError(t, err)
+	require.Contains(t, out, "--why requires daemon API "+api.CronDispatchAPIMinVersion)
+}
 
 func TestCronJobShowWhyAddsOnlyDispatch(t *testing.T) {
 	env := testenv.New(t)
@@ -121,7 +128,7 @@ func TestCronJobShowWhyNativeParentClosed(t *testing.T) {
 
 func TestCronJobShowWhyPreservesDefinitionDecodeError(t *testing.T) {
 	env := testenv.New(t)
-	p, err := env.DB.CreateProject(t.Context(), "example-project")
+	p, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	body := cronCLIJob(t)
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: body.Name, Actor: "operator", Definition: body.Definition.Native()})
@@ -130,6 +137,29 @@ func TestCronJobShowWhyPreservesDefinitionDecodeError(t *testing.T) {
 	require.NoError(t, err)
 	_, _, plainErr := executeCronCLI(t, env.URL, nil, "job", "show", job.UID)
 	_, _, whyErr := executeCronCLI(t, env.URL, nil, "job", "show", job.UID, "--why")
-	require.Error(t, plainErr)
+	require.ErrorContains(t, plainErr, "future_field")
 	require.EqualError(t, whyErr, plainErr.Error())
+	require.Equal(t, ExitValidation, exitCodeForErr(plainErr, true))
+	require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(whyErr, true))
+
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	dispatchCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.75.0"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/dispatch") {
+			dispatchCalls++
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	_, _, oldErr := executeCronCLI(t, server.URL, nil, "job", "show", job.UID, "--why")
+	require.EqualError(t, oldErr, plainErr.Error())
+	require.Equal(t, exitCodeForErr(plainErr, true), exitCodeForErr(oldErr, true))
+	require.Zero(t, dispatchCalls)
 }
