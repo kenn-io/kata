@@ -497,6 +497,9 @@ An adapter with a machine-readable cause for a run's outcome starts `summary.mes
 }
 ```
 
+List and show reads evaluate staleness. Write responses and conflict results
+contain ordinary run evidence; read the run again for a current verdict.
+
 A run becomes stale at `updated_at` plus the current job's positive
 `timeout_seconds` and a 15-minute reporting margin. Without a timeout, including
 workflow-only runs and missing jobs, the deadline is `updated_at` plus 24 hours
@@ -514,9 +517,10 @@ replication catches up or clocks disagree.
 
 An identical observation retry does not refresh `updated_at`. An adapter that
 reports progress must send changed evidence, such as a new summary message.
-The TUI marks these runs `running · stale` and shows the deadline in run detail;
-the TUI uses the server verdict. CLI and MCP reads return the server verdict at request time. Older daemons omit `staleness`, which means
-it was not evaluated. Completed runs omit the field too.
+The TUI uses the server verdict. It marks these runs `running · stale` and shows
+the deadline in run detail. CLI and MCP reads return the server verdict at
+request time. Older daemons omit `staleness` when they have not evaluated it.
+Completed runs omit the field too.
 
 ### Advisory run state machine
 

@@ -22,16 +22,23 @@ func cronRunWithStaleness(ctx context.Context, cfg ServerConfig, run db.CronRunV
 	if run.Status != "running" {
 		return out, nil
 	}
-	var timeout int64
-	if run.JobUID != nil {
-		job, err := cfg.DB.CronJob(ctx, run.ProjectID, *run.JobUID)
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return out, err
-		}
-		timeout = job.Definition.TimeoutSeconds
+	timeout, err := cronJobTimeout(ctx, cfg, run.ProjectID, run.JobUID)
+	if err != nil {
+		return out, err
 	}
 	out.Staleness = cron.Staleness(run.Status, run.UpdatedAt, timeout, cronNow(cfg))
 	return out, nil
+}
+
+func cronJobTimeout(ctx context.Context, cfg ServerConfig, projectID int64, jobUID *string) (int64, error) {
+	if jobUID == nil {
+		return 0, nil
+	}
+	job, err := cfg.DB.CronJob(ctx, projectID, *jobUID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return 0, err
+	}
+	return job.Definition.TimeoutSeconds, nil
 }
 
 func cronRunsWithStaleness(ctx context.Context, cfg ServerConfig, projectID int64, runs []db.CronRunView) ([]api.CronRun, error) {
@@ -43,11 +50,11 @@ func cronRunsWithStaleness(ctx context.Context, cfg ServerConfig, projectID int6
 		if _, ok := timeouts[*run.JobUID]; ok {
 			continue
 		}
-		job, err := cfg.DB.CronJob(ctx, projectID, *run.JobUID)
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
+		timeout, err := cronJobTimeout(ctx, cfg, projectID, run.JobUID)
+		if err != nil {
 			return nil, err
 		}
-		timeouts[*run.JobUID] = job.Definition.TimeoutSeconds
+		timeouts[*run.JobUID] = timeout
 	}
 	now := cronNow(cfg)
 	out := make([]api.CronRun, 0, len(runs))
