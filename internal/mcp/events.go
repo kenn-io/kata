@@ -201,7 +201,9 @@ func (f *eventsForwarder) subscribe(ctx context.Context, params *nativeEventPara
 		return nil, forwardedEventError(err)
 	}
 	deliveryStatus := eventDeliveryStatus(response.DeliveryStatus)
-	if deliveryStatus.LastError == "destination_not_allowed" {
+	switch deliveryStatus.LastError {
+	case "connection_refused", "timeout", "tls_error", "http_4xx", "http_5xx", "challenge_failed":
+	default:
 		deliveryStatus.LastError = ""
 	}
 	// kata.inbox.changed does not replay: a supplied cursor or maxAgeMs is

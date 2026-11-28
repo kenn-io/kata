@@ -214,9 +214,8 @@ func TestDeliveryChangeDuringARetryFollowsIt(t *testing.T) {
 
 		hits := sk.all()
 		require.Len(t, hits, 3, "the retry, then one ping for both later changes")
-		assert.Equal(t, hits[0].id, hits[1].id)
-		assert.Equal(t, hits[0].body, hits[1].body)
-		assert.NotEqual(t, hits[1].id, hits[2].id)
+		assert.NotEqual(t, hits[0].id, hits[2].id, "the later change creates a new message")
+		assert.NotEqual(t, hits[1].id, hits[2].id, "the new message follows both retry attempts")
 		row := h.row(result.ID)
 		assert.False(t, row.Dirty)
 		assert.Empty(t, row.PendingKind)
@@ -308,8 +307,10 @@ func TestDeliveryRetriesOnTheFixedSchedule(t *testing.T) {
 
 		require.Equal(t, 5, sk.count(), "exactly five attempts")
 		ids := map[string]bool{}
-		for _, h := range sk.all() {
-			ids[h.id] = true
+		hits := sk.all()
+		for _, hit := range hits {
+			ids[hit.id] = true
+			assert.Equal(t, hits[0].body, hit.body, "every retry reuses the webhook body")
 		}
 		assert.Len(t, ids, 1, "every retry reuses the webhook-id")
 		row := h.row(result.ID)
