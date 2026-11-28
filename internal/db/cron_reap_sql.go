@@ -36,13 +36,13 @@ func (e *CronRunNotStaleError) Unwrap() error { return ErrCronRunNotStale }
 // ReapRun atomically checks current evidence and policy, then emits an ordinary
 // observation attributed to the operator while keeping the starter's identity.
 func (a CronSQL) ReapRun(ctx context.Context, in ReapCronRun) (CronRunObservationResult, error) {
-	in.Now = in.Now.UTC().Truncate(time.Millisecond)
+	recordedAt := in.Now.UTC().Truncate(time.Millisecond)
 	// PostgreSQL JSONB cannot store U+0000. Keep new operator input portable
 	// across backends without changing the existing observation format.
 	if strings.ContainsRune(in.Actor, 0) {
 		return CronRunObservationResult{}, fmt.Errorf("%w: operator actor cannot contain U+0000", cron.ErrInvalid)
 	}
-	if len(in.Actor) > 256 || !utf8.ValidString(in.Actor) || in.Now.IsZero() || in.Now.Year() < 0 || in.Now.Year() > 9999 {
+	if len(in.Actor) > 256 || !utf8.ValidString(in.Actor) || recordedAt.IsZero() || recordedAt.Year() < 0 || recordedAt.Year() > 9999 {
 		return CronRunObservationResult{}, fmt.Errorf("%w: invalid reap request", cron.ErrInvalid)
 	}
 	var out CronRunObservationResult
@@ -78,7 +78,7 @@ func (a CronSQL) ReapRun(ctx context.Context, in ReapCronRun) (CronRunObservatio
 		if !verdict.Stale && !in.Force {
 			return &CronRunNotStaleError{StaleAt: verdict.StaleAt}
 		}
-		value.Status, value.UpdatedAt, value.Revision = "unknown", in.Now, value.Revision+1
+		value.Status, value.UpdatedAt, value.Revision = "unknown", recordedAt, value.Revision+1
 		if err := validateCronRun(value); err != nil {
 			return err
 		}
@@ -86,7 +86,7 @@ func (a CronSQL) ReapRun(ctx context.Context, in ReapCronRun) (CronRunObservatio
 		if err != nil {
 			return err
 		}
-		if err := writeCronRunRow(ctx, tx, value, false, in.ExpectedRevision, in.Now); err != nil {
+		if err := writeCronRunRow(ctx, tx, value, false, in.ExpectedRevision, recordedAt); err != nil {
 			return err
 		}
 		view, err = a.runView(ctx, tx, value.UID)
