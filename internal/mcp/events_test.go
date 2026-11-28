@@ -90,39 +90,19 @@ func TestResultsCarryCompleteResultType(t *testing.T) {
 }
 
 func TestSubscribeForwardsWireShapeAndScope(t *testing.T) {
-	daemon, client := newRecordingDaemon(t)
-	handler := newTestHTTPHandler(t, client, boundTestScope(t))
-	recorder, wire := serve(handler, currentRequest("events/subscribe", testEventName, eventsRPC("events/subscribe",
-		eventsParams(`"ttlMs":null,"maxAgeMs":5000,"cursor":"c1.x"`))))
-	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	result := wire["result"].(map[string]any)
-	assert.Equal(t, "sub_fixture", result["id"])
-	assert.Contains(t, result, "refreshBefore")
-	assert.Nil(t, result["refreshBefore"])
-	assert.Equal(t, map[string]any{"active": true}, result["deliveryStatus"])
-	// kata.inbox.changed does not replay (SEP-3415): the client's cursor and
-	// maxAgeMs are ignored and the result carries a null cursor.
-	assert.Contains(t, result, "cursor")
-	assert.Nil(t, result["cursor"])
-	assert.Equal(t, false, result["truncated"])
-	calls := daemon.calls()
-	require.Len(t, calls, 1)
-	assert.Equal(t, "/api/v1/mcp-events/subscribe", calls[0].Path)
-	assert.Equal(t, true, calls[0].Body["no_expiry"])
-	assert.NotContains(t, calls[0].Body, "ttl_ms")
-	assert.NotContains(t, calls[0].Body, "max_age_ms")
-	assert.NotContains(t, calls[0].Body, "cursor")
-	assert.Equal(t, map[string]any{"projects": []any{testProjectUID}}, calls[0].Body["forwarder_scope"])
-	assert.Equal(t, map[string]any{"for": "example-agent/worker", "all_projects": true}, calls[0].Body["arguments"],
-		"an omitted MCP selection asks the daemon for every project explicitly")
-}
-
-func TestSubscribeDeliveryStatusPolicyCategory(t *testing.T) {
 	for _, tc := range []struct {
 		category string
-		present  bool
+		want     map[string]any
 	}{
-		{"destination_not_allowed", false}, {"timeout", true},
+		{"", map[string]any{"active": true}},
+		{"destination_not_allowed", map[string]any{"active": true}},
+		{"restored_private_detail", map[string]any{"active": true}},
+		{"connection_refused", map[string]any{"active": true, "lastError": "connection_refused"}},
+		{"timeout", map[string]any{"active": true, "lastError": "timeout"}},
+		{"tls_error", map[string]any{"active": true, "lastError": "tls_error"}},
+		{"http_4xx", map[string]any{"active": true, "lastError": "http_4xx"}},
+		{"http_5xx", map[string]any{"active": true, "lastError": "http_5xx"}},
+		{"challenge_failed", map[string]any{"active": true, "lastError": "challenge_failed"}},
 	} {
 		t.Run(tc.category, func(t *testing.T) {
 			daemon, client := newRecordingDaemon(t)
@@ -131,14 +111,29 @@ func TestSubscribeDeliveryStatusPolicyCategory(t *testing.T) {
 				_, _ = w.Write([]byte(`{"id":"sub_fixture","refresh_before":null,"delivery_status":{"active":true,"last_error":"` + tc.category + `"}}`))
 			}
 			handler := newTestHTTPHandler(t, client, boundTestScope(t))
-			recorder, wire := serve(handler, currentRequest("events/subscribe", testEventName, eventsRPC("events/subscribe", eventsParams(""))))
+			recorder, wire := serve(handler, currentRequest("events/subscribe", testEventName, eventsRPC("events/subscribe",
+				eventsParams(`"ttlMs":null,"maxAgeMs":5000,"cursor":"c1.x"`))))
 			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-			status := wire["result"].(map[string]any)["deliveryStatus"].(map[string]any)
-			if tc.present {
-				assert.Equal(t, tc.category, status["lastError"])
-			} else {
-				assert.NotContains(t, status, "lastError")
-			}
+			result := wire["result"].(map[string]any)
+			assert.Equal(t, "sub_fixture", result["id"])
+			assert.Contains(t, result, "refreshBefore")
+			assert.Nil(t, result["refreshBefore"])
+			assert.Equal(t, tc.want, result["deliveryStatus"])
+			// kata.inbox.changed does not replay (SEP-3415): the client's cursor and
+			// maxAgeMs are ignored and the result carries a null cursor.
+			assert.Contains(t, result, "cursor")
+			assert.Nil(t, result["cursor"])
+			assert.Equal(t, false, result["truncated"])
+			calls := daemon.calls()
+			require.Len(t, calls, 1)
+			assert.Equal(t, "/api/v1/mcp-events/subscribe", calls[0].Path)
+			assert.Equal(t, true, calls[0].Body["no_expiry"])
+			assert.NotContains(t, calls[0].Body, "ttl_ms")
+			assert.NotContains(t, calls[0].Body, "max_age_ms")
+			assert.NotContains(t, calls[0].Body, "cursor")
+			assert.Equal(t, map[string]any{"projects": []any{testProjectUID}}, calls[0].Body["forwarder_scope"])
+			assert.Equal(t, map[string]any{"for": "example-agent/worker", "all_projects": true}, calls[0].Body["arguments"],
+				"an omitted MCP selection asks the daemon for every project explicitly")
 		})
 	}
 }
@@ -234,21 +229,19 @@ func TestMalformedParamsAreInvalidParams(t *testing.T) {
 
 func TestDaemonErrorsMapToTheWireTable(t *testing.T) {
 	for _, tc := range []struct {
-		desc     string
-		status   int
-		code     int
-		data     string
-		name     string
-		wantCode int
+		desc, method string
+		status, code int
+		data, name   string
+		wantCode     int
 	}{
-		{"not found", 404, mcpevents.CodeNotFound, `{"kind":"subscription"}`, "NotFound", 0},
-		{"forbidden", 403, mcpevents.CodeForbidden, `{"reason":"scope"}`, "Forbidden", 0},
-		{"exhausted", 429, mcpevents.CodeResourceExhausted, `{"limit":"subscriptions","max":128}`, "ResourceExhausted", 0},
-		{"unsupported", 400, mcpevents.CodeUnsupported, `{"feature":"deliveryMode"}`, "Unsupported", 0},
-		{"callback", 502, mcpevents.CodeCallbackEndpoint, `{"reason":"timeout"}`, "CallbackEndpointError", 0},
-		{"callback policy", 502, mcpevents.CodeCallbackEndpoint, `{"reason":"destination_not_allowed"}`, "Forbidden", mcpevents.CodeForbidden},
-		{"invalid", 400, mcpevents.CodeInvalidParams, `{"reason":"invalid_secret"}`, "InvalidParams", 0},
-		{"disabled", 503, mcpevents.CodeUnavailable, `{"reason":"events_not_configured"}`, "Unavailable", 0},
+		{"not found", "events/unsubscribe", 404, mcpevents.CodeNotFound, `{"kind":"subscription"}`, "NotFound", mcpevents.CodeNotFound},
+		{"forbidden", "events/unsubscribe", 403, mcpevents.CodeForbidden, `{"reason":"scope"}`, "Forbidden", mcpevents.CodeForbidden},
+		{"exhausted", "events/unsubscribe", 429, mcpevents.CodeResourceExhausted, `{"limit":"subscriptions","max":128}`, "ResourceExhausted", mcpevents.CodeResourceExhausted},
+		{"unsupported", "events/unsubscribe", 400, mcpevents.CodeUnsupported, `{"feature":"deliveryMode"}`, "Unsupported", mcpevents.CodeUnsupported},
+		{"callback", "events/subscribe", 502, mcpevents.CodeCallbackEndpoint, `{"reason":"timeout"}`, "CallbackEndpointError", mcpevents.CodeCallbackEndpoint},
+		{"callback policy", "events/subscribe", 502, mcpevents.CodeCallbackEndpoint, `{"reason":"destination_not_allowed"}`, "Forbidden", mcpevents.CodeForbidden},
+		{"invalid", "events/unsubscribe", 400, mcpevents.CodeInvalidParams, `{"reason":"invalid_secret"}`, "InvalidParams", mcpevents.CodeInvalidParams},
+		{"disabled", "events/unsubscribe", 503, mcpevents.CodeUnavailable, `{"reason":"events_not_configured"}`, "Unavailable", mcpevents.CodeUnavailable},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			daemon, client := newRecordingDaemon(t)
@@ -258,25 +251,17 @@ func TestDaemonErrorsMapToTheWireTable(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":` + itoa(tc.status) + `,"error":{"code":"mcp_events","message":"MCP Events: private detail https://secret.example","data":{"mcp_code":` + itoa(tc.code) + `,"mcp_data":` + tc.data + `}}}`))
 			}
 			handler := newTestHTTPHandler(t, client, boundTestScope(t))
-			method := "events/unsubscribe"
-			if tc.desc == "callback policy" {
-				method = "events/subscribe"
-			}
-			recorder, wire := serve(handler, currentRequest(method, testEventName, eventsRPC(method, eventsParams(""))))
+			recorder, wire := serve(handler, currentRequest(tc.method, testEventName, eventsRPC(tc.method, eventsParams(""))))
 			calls := daemon.calls()
 			require.Len(t, calls, 1)
-			assert.Equal(t, "/api/v1/mcp-"+method, calls[0].Path)
+			assert.Equal(t, "/api/v1/mcp-"+tc.method, calls[0].Path)
 			wantStatus := http.StatusOK
 			if tc.code == mcpevents.CodeInvalidParams {
 				wantStatus = http.StatusBadRequest // the SDK's HTTP mapping of -32602
 			}
 			require.Equal(t, wantStatus, recorder.Code, recorder.Body.String())
 			errObj := wire["error"].(map[string]any)
-			wantCode := tc.code
-			if tc.wantCode != 0 {
-				wantCode = tc.wantCode
-			}
-			assert.InDelta(t, float64(wantCode), errObj["code"], 0.5)
+			assert.InDelta(t, float64(tc.wantCode), errObj["code"], 0.5)
 			assert.Equal(t, tc.name, errObj["message"])
 			wantData := map[string]any{}
 			require.NoError(t, jsonUnmarshal(tc.data, &wantData))
