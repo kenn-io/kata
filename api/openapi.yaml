@@ -7843,7 +7843,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.74.0
+  version: 0.75.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -11219,6 +11219,10 @@ paths:
           required: true
           schema:
             type: string
+        - in: header
+          name: If-Match
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -11256,6 +11260,10 @@ paths:
         - in: path
           name: ref
           required: true
+          schema:
+            type: string
+        - in: header
+          name: If-Match
           schema:
             type: string
       requestBody:
@@ -11473,6 +11481,10 @@ paths:
           required: true
           schema:
             type: string
+        - in: header
+          name: If-Match
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -11548,6 +11560,10 @@ paths:
         - in: path
           name: ref
           required: true
+          schema:
+            type: string
+        - in: header
+          name: If-Match
           schema:
             type: string
       requestBody:
@@ -11626,6 +11642,10 @@ paths:
         - in: path
           name: ref
           required: true
+          schema:
+            type: string
+        - in: header
+          name: If-Match
           schema:
             type: string
       requestBody:
@@ -12209,6 +12229,10 @@ paths:
           required: true
           schema:
             type: string
+        - in: header
+          name: If-Match
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -12260,6 +12284,10 @@ paths:
           required: true
           schema:
             type: string
+        - in: header
+          name: If-Match
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -12307,6 +12335,10 @@ paths:
         - explode: false
           in: query
           name: actor
+          schema:
+            type: string
+        - in: header
+          name: If-Match
           schema:
             type: string
       responses:
@@ -12526,6 +12558,10 @@ paths:
           required: true
           schema:
             type: string
+        - in: header
+          name: If-Match
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -12570,6 +12606,10 @@ paths:
           in: query
           name: actor
           required: true
+          schema:
+            type: string
+        - in: header
+          name: If-Match
           schema:
             type: string
       responses:
