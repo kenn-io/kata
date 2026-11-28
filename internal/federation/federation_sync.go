@@ -583,9 +583,8 @@ func syncDirectSpoke(
 	case awaited:
 		pollReason = "push awaits pull"
 	default:
-		held, miss := hubHoldsPull(ctx, binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(hubProjectID))
-		pollReason = miss
-		if held {
+		pollReason = hubHeldPullMiss(ctx, binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(hubProjectID))
+		if pollReason == "" {
 			interrupted, err := federationPullInterrupted(ctx, store, binding.ProjectID)
 			if err != nil {
 				return err

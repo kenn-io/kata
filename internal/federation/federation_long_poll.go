@@ -138,19 +138,12 @@ func withHubLongPolls(ctx context.Context, polls *hubLongPolls) context.Context 
 	return context.WithValue(ctx, hubLongPollsContextKey{}, polls)
 }
 
-// hubHoldsPull reports whether the hub is holding this binding's poll at
-// cursor, or at an older one, for the same hub address, bearer and hub
-// project, so an ordinary poll now would return an empty page. When it reports
-// false, miss says why, in a short fixed phrase. A poll held for another
+// hubHeldPullMiss returns why no held poll covers the binding, in a short
+// fixed phrase, or "" when the hub is holding this binding's poll at cursor,
+// or at an older one, for the same hub address, bearer and hub project, so an
+// ordinary poll now would return an empty page. A poll held for another
 // target, such as the address before an endpoint change, no longer stands for
 // the binding; it is ended so the watcher polls the current target.
-func hubHoldsPull(ctx context.Context, projectID, cursor int64, target string) (held bool, miss string) {
-	miss = hubHeldPullMiss(ctx, projectID, cursor, target)
-	return miss == "", miss
-}
-
-// hubHeldPullMiss returns why no held poll covers the binding at cursor and
-// target, or "" when one does.
 func hubHeldPullMiss(ctx context.Context, projectID, cursor int64, target string) string {
 	polls, _ := ctx.Value(hubLongPollsContextKey{}).(*hubLongPolls)
 	if polls == nil {
