@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-11-21
+last_edited: 2026-11-28
 ---
 
 # Model Context Protocol server
@@ -385,7 +385,7 @@ every tool up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
 about 23 KB for 20 tools. With every default-available section loaded, it
-grows to about 271 KB for 112 tools, with output schemas accounting for about
+grows to about 271 KB for 113 tools, with output schemas accounting for about
 two thirds. A test keeps these catalogs under 24 KB and 289 KB, including
 every section loader. Detailed storage, team, and token tools require startup
 flags and fall outside these default catalogs.
@@ -395,7 +395,7 @@ flags and fall outside these default catalogs.
 | `kata.load_issue_discovery` | `kata.search`, `kata.list`, `kata.show`, `kata.ready`, `kata.next`, `kata.labels`, `kata.graph` |
 | `kata.load_issue_mutation` | `kata.create`, `kata.edit`, `kata.comment`, `kata.edit_comment`, `kata.claim`, `kata.set_label`, `kata.set_metadata`, `kata.set_schedule`, `kata.set_deadline`, `kata.move` |
 | `kata.load_coordination` | `kata.assign`, `kata.unassign`, `kata.inbox`, `kata.status`, and `kata.event_subscriptions` when the server offers Events |
-| `kata.load_cron` | `kata.cron_capabilities`, `kata.cron_new_uid`, `kata.cron_jobs`, `kata.cron_job`, `kata.cron_job_create`, `kata.cron_job_update`, `kata.cron_job_delete`, `kata.cron_job_restore`, `kata.cron_workflows`, `kata.cron_workflow`, `kata.cron_workflow_create`, `kata.cron_workflow_update`, `kata.cron_workflow_delete`, `kata.cron_workflow_restore`, `kata.cron_runs`, `kata.cron_run`, `kata.cron_run_observe` |
+| `kata.load_cron` | `kata.cron_capabilities`, `kata.cron_new_uid`, `kata.cron_jobs`, `kata.cron_job`, `kata.cron_job_dispatch`, `kata.cron_job_create`, `kata.cron_job_update`, `kata.cron_job_delete`, `kata.cron_job_restore`, `kata.cron_workflows`, `kata.cron_workflow`, `kata.cron_workflow_create`, `kata.cron_workflow_update`, `kata.cron_workflow_delete`, `kata.cron_workflow_restore`, `kata.cron_runs`, `kata.cron_run`, `kata.cron_run_observe` |
 | `kata.load_issue_lifecycle` | `kata.close`, `kata.reopen`, `kata.delete`, `kata.restore`, `kata.purge`, `kata.wait`, `kata.audit_closes` |
 | `kata.load_leases` | `kata.lease_status`, `kata.lease`, `kata.lease_force_release`, `kata.lease_steal` |
 | `kata.load_projects` | `kata.projects`, `kata.project_show`, `kata.project_create`, `kata.project_update`, `kata.project_merge`, `kata.project_remove`, `kata.project_restore`, `kata.project_purge` |
@@ -519,7 +519,7 @@ instead.
 | Purpose | Tools |
 | --- | --- |
 | Discovery and identity | `kata.cron_capabilities`, `kata.cron_new_uid` |
-| Jobs | `kata.cron_jobs`, `kata.cron_job`, `kata.cron_job_create`, `kata.cron_job_update`, `kata.cron_job_delete`, `kata.cron_job_restore` |
+| Jobs | `kata.cron_jobs`, `kata.cron_job`, `kata.cron_job_dispatch`, `kata.cron_job_create`, `kata.cron_job_update`, `kata.cron_job_delete`, `kata.cron_job_restore` |
 | Workflows | `kata.cron_workflows`, `kata.cron_workflow`, `kata.cron_workflow_create`, `kata.cron_workflow_update`, `kata.cron_workflow_delete`, `kata.cron_workflow_restore` |
 | Run evidence | `kata.cron_runs`, `kata.cron_run`, `kata.cron_run_observe` |
 
@@ -528,6 +528,13 @@ scope, and accountable actor. In multi-project modes, pass `project`
 explicitly. Run observations accept the usual per-call `teammate` override,
 and an empty value suppresses the startup default without changing the actor.
 Issue-scoped tokens do not gain project-level cron authority.
+
+Use `kata.cron_job_dispatch` to read a job’s live gate and local observations.
+It calls the daemon diagnostic directly, even for undecodable definitions; `kata cron job show --why` instead preserves the ordinary show decode error.
+It requires daemon API 0.76.0. `observing_since` marks when the recorder began;
+a null `last` means no observation for that job since then, while an absent
+`observing_since` means the server does not record observations. See
+[dispatch explanations](cron.md#dispatch-decisions-and-skipped-occurrences) for the decision details.
 
 Before creating a job or workflow, call `kata.cron_new_uid` and keep the
 returned `uid`. That helper creates and reserves nothing and does not bind the

@@ -1,13 +1,15 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-27
+last_edited: 2026-11-28
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Explain native recurring dispatch with `kata cron job show --why`, inspect retained decisions with `kata daemon logs --cron`, read diagnostic health counters, and use `kata.cron_job_dispatch` through MCP. Requires daemon API 0.76.0.
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
