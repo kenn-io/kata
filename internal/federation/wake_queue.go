@@ -76,3 +76,15 @@ func (q *WakeQueue) take() (woken bool, only map[int64]bool) {
 	q.all, q.projects = false, nil
 	return woken, only
 }
+
+// requeue queues again the wakes of a pass that reached no spoke. only names
+// the projects the pass served; nil or empty means every spoke.
+func (q *WakeQueue) requeue(only map[int64]bool) {
+	if len(only) == 0 {
+		q.WakeAll()
+		return
+	}
+	for projectID := range only {
+		q.WakeProject(projectID)
+	}
+}

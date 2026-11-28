@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,6 +161,84 @@ func TestRunnerKeepsEveryProjectWakeThatArrivesBeforeAPass(t *testing.T) {
 	awaitDebounce(t, debounces)
 	assert.ElementsMatch(t, []int64{a.spoke.ID, b.spoke.ID, a.spoke.ID, b.spoke.ID, c.spoke.ID}, results.since(start),
 		"a wake for every spoke absorbs a later project wake")
+}
+
+// listFailStore fails as many binding listings as the test arms and reports
+// each failure on failed.
+type listFailStore struct {
+	db.Storage
+	failures atomic.Int32
+	failed   chan struct{}
+}
+
+func (s *listFailStore) ListFederationBindings(ctx context.Context) ([]db.FederationBinding, error) {
+	if s.failures.Load() > 0 {
+		s.failures.Add(-1)
+		s.failed <- struct{}{}
+		return nil, errors.New("database unavailable")
+	}
+	return s.Storage.ListFederationBindings(ctx)
+}
+
+func (s *listFailStore) awaitFailure(t *testing.T) {
+	t.Helper()
+	select {
+	case <-s.failed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner did not list its bindings")
+	}
+}
+
+// A pass that a wake started and that cannot list its bindings queues its
+// wakes again once, so the write syncs before the interval. A second failure
+// leaves them for the interval, so a broken database does not keep the runner
+// retrying.
+func TestRunnerRetriesAWakeOnceWhenListingFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// wake wakes project a; it returns the projects the pass serves.
+		wake func(wake *WakeQueue, a, b int64) []int64
+	}{
+		{name: "project wake", wake: func(wake *WakeQueue, a, _ int64) []int64 { wake.WakeProject(a); return []int64{a} }},
+		{name: "wake for every spoke", wake: func(wake *WakeQueue, a, b int64) []int64 { wake.WakeAll(); return []int64{a, b} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := testenv.New(t)
+			spoke := testenv.New(t)
+			t.Setenv("KATA_HOME", t.TempDir())
+			bound := bindSpokeProjects(t, hub.DB, spoke.DB, hub.URL, 2)
+			a, b := bound[0], bound[1]
+
+			wake := NewWakeQueue()
+			results := newSpokeResults()
+			runner, debounces := newWakeRunner(t, spoke, wake, results)
+			store := &listFailStore{Storage: spoke.DB, failed: make(chan struct{}, 2)}
+			runner.DB = store
+			runner.OnError = func(error) {}
+			ctx := t.Context()
+			go func() { _ = runner.Run(ctx) }()
+			results.await(t, a.spoke.ID, b.spoke.ID)
+
+			store.failures.Store(1)
+			served := tc.wake(wake, a.spoke.ID, b.spoke.ID)
+			awaitDebounce(t, debounces).fire <- time.Now()
+			store.awaitFailure(t)
+			awaitDebounce(t, debounces).fire <- time.Now()
+			results.await(t, served...)
+
+			store.failures.Store(2)
+			start := results.len()
+			tc.wake(wake, a.spoke.ID, b.spoke.ID)
+			awaitDebounce(t, debounces).fire <- time.Now()
+			store.awaitFailure(t)
+			awaitDebounce(t, debounces).fire <- time.Now()
+			store.awaitFailure(t)
+			wake.WakeProject(b.spoke.ID)
+			awaitDebounce(t, debounces).fire <- time.Now()
+			results.await(t, b.spoke.ID)
+			assert.Equal(t, []int64{b.spoke.ID}, results.since(start), "a wake whose retry also failed waits for the interval")
+		})
+	}
 }
 
 // listHookStore runs afterList once, right after a pass lists its bindings,

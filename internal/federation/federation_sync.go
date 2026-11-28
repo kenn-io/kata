@@ -1934,12 +1934,7 @@ func (r *Runner) runOnce(
 		return active, nil
 	}()
 	if err != nil {
-		if woken {
-			// The pass reached no spoke, so its wakes are still owed. Queue
-			// them again so they retry after the debounce, not the interval.
-			r.Wake.WakeAll()
-		}
-		return nil, false, nil, err
+		return nil, false, nil, &spokeListingError{err: err, woken: woken}
 	}
 	active := make(map[int64]bool, len(spokes))
 	for _, spoke := range spokes {
@@ -2548,6 +2543,9 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 	// projects it names, and a budgeted turn that left deliveries pending
 	// serves those spokes again at once.
 	var only map[int64]bool
+	// woken reports that wakes started the next pass. retrying reports that
+	// it retries wakes a failed listing queued again.
+	var woken, retrying bool
 	for {
 		if validateLease != nil {
 			if err := validateLease(ctx); err != nil {
@@ -2576,6 +2574,18 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 			<-ctx.Done()
 			return ctx.Err()
 		}
+		listing, listFailed := errors.AsType[*spokeListingError](err)
+		if listFailed && (woken || listing.woken) && !retrying {
+			// The pass reached no spoke, so its wakes are still owed. Queue
+			// them again so they retry after the debounce, not the interval.
+			// A retry that fails too waits for the interval, so a broken
+			// database does not keep the runner retrying.
+			r.Wake.requeue(only)
+			retrying = true
+		} else {
+			retrying = false
+		}
+		woken = false
 		if len(remaining) > 0 {
 			// A budgeted turn left deliveries pending. Serve those spokes again
 			// now instead of after an interval, together with any wake or
@@ -2590,58 +2600,70 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 			case <-polls.changed:
 				only = polls.takeChanged(only)
 			case <-r.Wake.readyC():
-				only = mergeWake(only, r.Wake)
+				only, woken = mergeWake(only, r.Wake)
 			default:
 			}
 			continue
 		}
-		next, err := r.awaitPass(ctx, ticker.C, polls, debounce)
+		next, nextWoken, err := r.awaitPass(ctx, ticker.C, polls, debounce)
 		if err != nil {
 			return err
 		}
-		only = next
+		only, woken = next, nextWoken
 	}
 }
 
+// spokeListingError reports that a pass could not list its spoke bindings, so
+// it reached no spoke. woken reports that the pass took queued wakes.
+type spokeListingError struct {
+	err   error
+	woken bool
+}
+
+func (e *spokeListingError) Error() string { return e.err.Error() }
+
+func (e *spokeListingError) Unwrap() error { return e.err }
+
 // awaitPass waits for the next tick, wake, or held-poll answer and returns
 // the spokes the pass it causes serves; nil or empty means every spoke.
-func (r *Runner) awaitPass(ctx context.Context, tick <-chan time.Time, polls *hubLongPolls, debounce time.Duration) (map[int64]bool, error) {
+// woken reports that a wake caused the pass.
+func (r *Runner) awaitPass(ctx context.Context, tick <-chan time.Time, polls *hubLongPolls, debounce time.Duration) (only map[int64]bool, woken bool, err error) {
 	for {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		case <-tick:
-			return nil, nil
+			return nil, false, nil
 		case <-polls.changed:
-			return polls.takeChanged(nil), nil
+			return polls.takeChanged(nil), false, nil
 		case <-r.Wake.readyC():
 			timer := r.newDebounceTimer(debounce)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return nil, ctx.Err()
+				return nil, false, ctx.Err()
 			case <-timer.C():
 			}
 			if woken, only := r.Wake.take(); woken {
-				return only, nil
+				return only, true, nil
 			}
 		}
 	}
 }
 
-// mergeWake adds the pending wakes to only. A wake for every spoke widens the
-// pass to every spoke.
-func mergeWake(only map[int64]bool, wake *WakeQueue) map[int64]bool {
+// mergeWake adds the pending wakes to only and reports whether any were
+// pending. A wake for every spoke widens the pass to every spoke.
+func mergeWake(only map[int64]bool, wake *WakeQueue) (map[int64]bool, bool) {
 	woken, projects := wake.take()
 	if !woken {
-		return only
+		return only, false
 	}
 	if projects == nil {
-		return nil
+		return nil, true
 	}
 	merged := maps.Clone(only)
 	maps.Copy(merged, projects)
-	return merged
+	return merged, true
 }
 
 // Supplemental proofs use joined credentials without crossing their configured
