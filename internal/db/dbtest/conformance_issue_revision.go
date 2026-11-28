@@ -777,6 +777,47 @@ func checkIssueRevisionLinks(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, a3.Revision+2, a4.Revision)
 	require.Equal(t, b2.Revision+2, b4.Revision)
+
+	// Concurrent EditIssueAtomic calls from different sources targeting the same
+	// shared issue must complete without lock-upgrade deadlocks against the global
+	// event-ordering lock.
+	const sharedTargetSources = 4
+	sources := make([]db.Issue, 0, sharedTargetSources)
+	for range sharedTargetSources {
+		src, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "shared-target-source", Author: "worker",
+		})
+		require.NoError(t, createErr)
+		sources = append(sources, src)
+	}
+	cBeforeShared, err := store.IssueByID(ctx, c.ID)
+	require.NoError(t, err)
+
+	sharedStart := make(chan struct{})
+	sharedErrs := make(chan error, sharedTargetSources)
+	var sharedReady sync.WaitGroup
+	sharedReady.Add(sharedTargetSources)
+	for _, src := range sources {
+		go func(srcIssue db.Issue) {
+			sharedReady.Done()
+			<-sharedStart
+			_, editErr := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+				IssueID:                 srcIssue.ID,
+				Actor:                   "worker",
+				AddBlocks:               []int64{c.ID},
+				ExpectedLinkProjectUIDs: map[int64]string{c.ID: project.UID},
+			})
+			sharedErrs <- editErr
+		}(src)
+	}
+	sharedReady.Wait()
+	close(sharedStart)
+	for range sharedTargetSources {
+		require.NoError(t, <-sharedErrs)
+	}
+	cAfterShared, err := store.IssueByID(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, cBeforeShared.Revision+sharedTargetSources, cAfterShared.Revision)
 	return nil
 }
 

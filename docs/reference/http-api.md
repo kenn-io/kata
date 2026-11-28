@@ -146,7 +146,9 @@ Issue rows track two independent revision counters:
 
 - `revision` advances when an issue's status, owner, priority, metadata, labels,
   or links change (a link write advances both endpoint issues' revisions;
-  replacing a parent also advances the old and new parent).
+  replacing a parent also advances the old and new parent). Creating an issue
+  with initial links advances each linked existing issue's `revision` once; the
+  new issue starts at `1`. Read linked targets again before sending `If-Match`.
 - `content_revision` starts at `0` on a new issue and advances when an edit
   changes the title or body.
 

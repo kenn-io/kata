@@ -991,3 +991,98 @@ func TestCreateIssueWithInitialLinksAdvancesTargetRevisionAndRejectsStaleIfMatch
 		assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
 	}
 }
+
+func TestCreateLinkDuplicateWithMatchingIfMatchSkipsTargetClaimAndReadOnly(t *testing.T) {
+	t.Run("target leased by another actor", func(t *testing.T) {
+		env := testenv.New(t)
+		sourceProject, src := createClaimHubIssueNamed(t, env, "link-dup-src-project")
+		targetProject, dst := createClaimHubIssueNamed(t, env, "link-dup-dst-project")
+		otherTarget, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+			ProjectID: targetProject.ID, Title: "other claimed target", Author: "worker",
+		})
+		require.NoError(t, err)
+		_, _, err = env.DB.CreateLinkAndEvent(t.Context(),
+			db.CreateLinkParams{FromIssueID: src.ID, ToIssueID: dst.ID, Type: "blocks", Author: "worker"},
+			db.LinkEventParams{
+				EventType: "issue.linked", EventIssueID: src.ID,
+				FromShortID: src.ShortID, FromUID: src.UID,
+				ToShortID: dst.ShortID, ToUID: dst.UID, Actor: "worker",
+			})
+		require.NoError(t, err)
+		srcAfter := readIssueRevision(t, env.DB, src.ID)
+
+		// Another actor claims both targets after the first link already exists.
+		acquireClaimGateIssue(t, env, targetProject, dst, "other-holder")
+		acquireClaimGateIssue(t, env, targetProject, otherTarget, "other-holder")
+
+		// Duplicate link with matching If-Match must return 200 changed=false.
+		resp, raw := doRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			issueRoute(sourceProject.ID, src.ShortID, "links"),
+			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + dst.ShortID},
+			map[string]string{"If-Match": revETag(srcAfter.Revision)})
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
+		var dupOut struct {
+			Changed bool `json:"changed"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &dupOut))
+		assert.False(t, dupOut.Changed)
+		assert.Equal(t, srcAfter.Revision, readIssueRevision(t, env.DB, src.ID).Revision)
+
+		// Duplicate link with stale If-Match must still return 412 revision_conflict.
+		resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			issueRoute(sourceProject.ID, src.ShortID, "links"),
+			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + dst.ShortID},
+			map[string]string{"If-Match": revETag(srcAfter.Revision + 5)})
+		assertAPIError(t, resp.StatusCode, raw, http.StatusPreconditionFailed, "revision_conflict")
+
+		// A genuinely new link to the claimed target still returns 409 claim_denied.
+		resp, raw = doRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			issueRoute(sourceProject.ID, src.ShortID, "links"),
+			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + otherTarget.ShortID},
+			map[string]string{"If-Match": revETag(srcAfter.Revision)})
+		assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+	})
+
+	t.Run("target project is a read-only hub replica", func(t *testing.T) {
+		env := testenv.New(t)
+		sourceProject := seedProject(t, env, "local-src-project")
+		targetProject := seedProject(t, env, "replica-dst-project")
+		src, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+			ProjectID: sourceProject.ID, Title: "local src", Author: "worker",
+		})
+		require.NoError(t, err)
+		dst, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+			ProjectID: targetProject.ID, Title: "replica dst", Author: "worker",
+		})
+		require.NoError(t, err)
+		_, _, err = env.DB.CreateLinkAndEvent(t.Context(),
+			db.CreateLinkParams{FromIssueID: src.ID, ToIssueID: dst.ID, Type: "blocks", Author: "worker"},
+			db.LinkEventParams{
+				EventType: "issue.linked", EventIssueID: src.ID,
+				FromShortID: src.ShortID, FromUID: src.UID,
+				ToShortID: dst.ShortID, ToUID: dst.UID, Actor: "worker",
+			})
+		require.NoError(t, err)
+		srcAfter := readIssueRevision(t, env.DB, src.ID)
+
+		// Turn targetProject into a read-only spoke replica (PushEnabled=false).
+		_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+			ProjectID: targetProject.ID, Role: db.FederationRoleSpoke,
+			HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: targetProject.UID,
+			Enabled: true, PushEnabled: false, Actor: "worker",
+		})
+		require.NoError(t, err)
+
+		// Duplicate link with matching If-Match returns 200 changed=false.
+		resp, raw := doRawWithExplicitHeader(t, env.URL, http.MethodPost,
+			issueRoute(sourceProject.ID, src.ShortID, "links"),
+			map[string]any{"actor": "worker", "type": "blocks", "to_ref": targetProject.Name + "#" + dst.ShortID},
+			map[string]string{"If-Match": revETag(srcAfter.Revision)})
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", raw)
+		var dupOut struct {
+			Changed bool `json:"changed"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &dupOut))
+		assert.False(t, dupOut.Changed)
+	})
+}

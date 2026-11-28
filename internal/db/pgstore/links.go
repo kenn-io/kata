@@ -213,35 +213,6 @@ func (s *Store) DeleteLinkAndEvent(
 	return event, err
 }
 
-// VerifyMissingLinkIfMatch atomically checks that issueID is active, writable,
-// and still at ifMatchRev while linkID does not exist.
-func (s *Store) VerifyMissingLinkIfMatch(
-	ctx context.Context,
-	issueID, linkID, ifMatchRev int64,
-) (db.Issue, error) {
-	var issue db.Issue
-	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		current, _, err := lockedIssueTx(ctx, tx, issueID, false)
-		if err != nil {
-			return err
-		}
-		if current.Revision != ifMatchRev {
-			return &db.RevisionConflictError{CurrentRevision: current.Revision}
-		}
-		var existing int64
-		err = tx.QueryRowContext(ctx, `SELECT id FROM links WHERE id = $1`, linkID).Scan(&existing)
-		if err == nil {
-			return db.ErrLinkExists
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return mapSQLError(err, nil)
-		}
-		issue = current
-		return nil
-	})
-	return issue, err
-}
-
 // LinkByID fetches one edge by row identity.
 func (s *Store) LinkByID(ctx context.Context, id int64) (db.Link, error) {
 	return scanLink(s.QueryRowContext(ctx, linkSelect+` WHERE id = $1`, id))

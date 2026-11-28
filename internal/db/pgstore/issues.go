@@ -115,18 +115,15 @@ func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateI
 			}
 		}
 		linkPayloads := make([]db.IssueDocumentLink, 0, len(links))
-		linkedTargetIDs := make([]int64, 0, len(links))
-		if len(links) > 0 {
-			targetLockIDs := make([]int64, 0, len(links))
-			for _, link := range links {
-				targetLockIDs = append(targetLockIDs, link.ToNumber)
-			}
-			// Lock existing target issues in ascending ID order before
-			// inspecting and advancing their revisions to avoid lock-upgrade
-			// and cross-order deadlocks under concurrent issue creations.
-			if err := lockIssuesByIDOrderTx(ctx, tx, targetLockIDs...); err != nil {
-				return err
-			}
+		targetIDs := make([]int64, 0, len(links))
+		for _, link := range links {
+			targetIDs = append(targetIDs, link.ToNumber)
+		}
+		// Lock existing target issues in ascending ID order before
+		// inspecting and advancing their revisions to avoid lock-upgrade
+		// and cross-order deadlocks under concurrent issue creations.
+		if err := lockIssuesByIDOrderTx(ctx, tx, targetIDs...); err != nil {
+			return err
 		}
 		for _, link := range links {
 			var targetID int64
@@ -179,13 +176,12 @@ func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateI
 				fromID, toID, fromUID, toUID, link.Type, effectiveActor); err != nil {
 				return mapSQLError(err, linkConstraintErrors)
 			}
-			linkedTargetIDs = append(linkedTargetIDs, targetID)
 			linkPayloads = append(linkPayloads, db.IssueDocumentLink{
 				Type: link.Type, ToShortID: targetShortID, ToIssueUID: targetUID,
 				Incoming: link.Incoming, Author: effectiveActor,
 			})
 		}
-		if err := bumpIssueRevisionsTx(ctx, tx, linkedTargetIDs); err != nil {
+		if err := bumpIssueRevisionsTx(ctx, tx, targetIDs); err != nil {
 			return err
 		}
 		payload, err := json.Marshal(db.IssueDocumentPayload{

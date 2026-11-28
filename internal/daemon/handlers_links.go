@@ -138,12 +138,17 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 		if ifMatchRev != nil && from.Revision != *ifMatchRev {
 			return nil, issueRevisionConflictError(from.Revision)
 		}
-		if ifMatchRev == nil {
-			if existing, lookupErr := cfg.DB.LinkByEndpoints(ctx, storageFromID, storageToID, in.Body.Type); lookupErr == nil {
-				return mutationLinkResponse(from, existing, canonicalFromPeer, canonicalToPeer, nil, false), nil
-			} else if !errors.Is(lookupErr, db.ErrNotFound) {
-				return nil, internalAPIError(lookupErr)
+		if existing, lookupErr := cfg.DB.LinkByEndpoints(ctx, storageFromID, storageToID, in.Body.Type); lookupErr == nil {
+			if ifMatchRev != nil {
+				cur, curErr := recheckLinkIfMatch(ctx, cfg.DB, from.ID, *ifMatchRev)
+				if curErr != nil {
+					return nil, curErr
+				}
+				from = cur
 			}
+			return mutationLinkResponse(from, existing, canonicalFromPeer, canonicalToPeer, nil, false), nil
+		} else if !errors.Is(lookupErr, db.ErrNotFound) {
+			return nil, internalAPIError(lookupErr)
 		}
 		if err := checkLinkBoundaryBeforeMutation(ctx, cfg.DB, from.ID, to.ID); err != nil {
 			return nil, err
@@ -180,7 +185,14 @@ func createLinkHandler(cfg ServerConfig) func(context.Context, *api.CreateLinkRe
 					"the requested parent is a descendant of this issue", nil)
 			}
 			if existing, perr := cfg.DB.ParentOf(ctx, from.ID); perr == nil {
-				if existing.ToIssueID == to.ID && ifMatchRev == nil {
+				if existing.ToIssueID == to.ID {
+					if ifMatchRev != nil {
+						cur, curErr := recheckLinkIfMatch(ctx, cfg.DB, from.ID, *ifMatchRev)
+						if curErr != nil {
+							return nil, curErr
+						}
+						from = cur
+					}
 					// Replacing with the same parent is a no-op.
 					return mutationLinkResponse(from, existing, canonicalFromPeer, canonicalToPeer, nil, false), nil
 				}
@@ -399,23 +411,11 @@ func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRe
 		link, err := cfg.DB.LinkByID(ctx, in.LinkID)
 		if errors.Is(err, db.ErrNotFound) {
 			if ifMatchRev != nil {
-				verified, verifyErr := cfg.DB.VerifyMissingLinkIfMatch(ctx, from.ID, in.LinkID, *ifMatchRev)
-				if conflict, ok := errors.AsType[*db.RevisionConflictError](verifyErr); ok {
-					return nil, issueRevisionConflictError(conflict.CurrentRevision)
+				cur, curErr := recheckLinkIfMatch(ctx, cfg.DB, from.ID, *ifMatchRev)
+				if curErr != nil {
+					return nil, curErr
 				}
-				if errors.Is(verifyErr, db.ErrLinkExists) {
-					return nil, api.NewError(404, "link_not_found", "link not attached to this issue", "", nil)
-				}
-				if errors.Is(verifyErr, db.ErrNotFound) {
-					return nil, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
-				}
-				if errors.Is(verifyErr, db.ErrFederatedReadOnly) {
-					return nil, federationReadOnlyError(verifyErr)
-				}
-				if verifyErr != nil {
-					return nil, internalAPIError(verifyErr)
-				}
-				from = verified
+				from = cur
 			}
 			// Idempotent: no row → no-op envelope.
 			out := &api.MutationResponse{}
@@ -509,6 +509,25 @@ func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRe
 		out.Body.Changed = true
 		return out, nil
 	}
+}
+
+// recheckLinkIfMatch re-reads the acted-on issue after a link lookup observed
+// a no-op state (duplicate link on create, missing link on delete). Because
+// issue revisions are monotonic and link mutations bump revision in the same
+// transaction that writes or deletes the link row, seeing the same revision
+// after the lookup proves no concurrent mutation invalidated ifMatchRev.
+func recheckLinkIfMatch(ctx context.Context, store db.Storage, issueID, ifMatchRev int64) (db.Issue, error) {
+	cur, err := store.IssueByID(ctx, issueID)
+	if errors.Is(err, db.ErrNotFound) || (err == nil && cur.DeletedAt != nil) {
+		return db.Issue{}, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
+	}
+	if err != nil {
+		return db.Issue{}, internalAPIError(err)
+	}
+	if cur.Revision != ifMatchRev {
+		return db.Issue{}, issueRevisionConflictError(cur.Revision)
+	}
+	return cur, nil
 }
 
 // mutationLinkResponse assembles a CreateLinkResponse from the source issue,

@@ -232,7 +232,6 @@ var alreadyImplemented = map[string]bool{
 	"DesignateInboxProject":                true, // metadata.go
 	"DetachProjectAlias":                   true, // project_lifecycle.go
 	"DeleteLinkAndEvent":                   true, // links.go
-	"VerifyMissingLinkIfMatch":             true, // links.go
 	"DeleteLinkByID":                       true, // links.go
 	"DisableIssueSyncBinding":              true, // issue_sync.go
 	"EditComment":                          true, // comments.go

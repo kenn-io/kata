@@ -18,6 +18,13 @@ func (s *Store) EditIssueAtomic(ctx context.Context, params db.EditIssueAtomicPa
 	var result db.EditIssueAtomicResult
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		result = db.EditIssueAtomicResult{}
+		// Lock the edited issue and every link target FOR UPDATE in ascending
+		// ID order before taking shared locks or the global event-ordering
+		// lock so concurrent edits sharing a target cannot deadlock on a
+		// shared-to-exclusive lock upgrade.
+		if err := lockAtomicEditIssuesTx(ctx, tx, params); err != nil {
+			return err
+		}
 		projectUID, err := issueProjectUIDTx(ctx, tx, params.IssueID)
 		if err != nil {
 			return err
@@ -201,12 +208,12 @@ func validateExpectedLinkProjectUIDsTx(ctx context.Context, tx *sql.Tx, expected
 	slices.Sort(ids)
 	for _, issueID := range ids {
 		var projectUID string
+		// Every issue in expected is already locked FOR UPDATE by lockAtomicEditIssuesTx.
 		err := tx.QueryRowContext(ctx, `
 			SELECT p.uid
 			  FROM issues i
 			  JOIN projects p ON p.id = i.project_id
-			 WHERE i.id = $1
-			 FOR SHARE OF i`, issueID).Scan(&projectUID)
+			 WHERE i.id = $1`, issueID).Scan(&projectUID)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && projectUID != expected[issueID] {
 			return &db.LinkTargetNotFoundError{Number: issueID}
 		}
@@ -217,11 +224,11 @@ func validateExpectedLinkProjectUIDsTx(ctx context.Context, tx *sql.Tx, expected
 	return nil
 }
 
-// requireAddableLinkTargetTx share-locks an add-side link target and its
-// project row and rejects the add when that project is archived. The daemon
-// gates the same condition before the transaction; the shared project lock
-// serializes against RemoveProject's FOR UPDATE so an archival cannot commit
-// between this check and the link insert. Removals never call it.
+// requireAddableLinkTargetTx share-locks an add-side link target's project row
+// and rejects the add when that project is archived. Callers already lock the
+// target issue FOR UPDATE in ascending ID order before invoking this helper;
+// the shared project lock serializes against RemoveProject's FOR UPDATE so an
+// archival cannot commit between this check and the link insert.
 func requireAddableLinkTargetTx(ctx context.Context, tx *sql.Tx, targetID int64) error {
 	var shortID, projectName string
 	var archived bool
@@ -230,7 +237,7 @@ func requireAddableLinkTargetTx(ctx context.Context, tx *sql.Tx, targetID int64)
 		  FROM issues i
 		  JOIN projects p ON p.id = i.project_id
 		 WHERE i.id = $1
-		 FOR SHARE OF i, p`, targetID).Scan(&shortID, &projectName, &archived)
+		 FOR SHARE OF p`, targetID).Scan(&shortID, &projectName, &archived)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &db.LinkTargetNotFoundError{Number: targetID}
 	}
@@ -241,6 +248,39 @@ func requireAddableLinkTargetTx(ctx context.Context, tx *sql.Tx, targetID int64)
 		return &db.LinkTargetArchivedError{Number: targetID, ShortID: shortID, Project: projectName}
 	}
 	return nil
+}
+
+func lockAtomicEditIssuesTx(ctx context.Context, tx *sql.Tx, params db.EditIssueAtomicParams) error {
+	ids := make([]int64, 0, 1+len(params.ExpectedLinkProjectUIDs)+
+		len(params.AddBlocks)+len(params.RemoveBlocks)+
+		len(params.AddBlockedBy)+len(params.RemoveBlockedBy)+
+		len(params.AddRelated)+len(params.RemoveRelated)+3)
+	ids = append(ids, params.IssueID)
+	for issueID := range params.ExpectedLinkProjectUIDs {
+		ids = append(ids, issueID)
+	}
+	if params.SetParent != nil {
+		ids = append(ids, *params.SetParent)
+		var existingParentID int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT to_issue_id FROM links WHERE from_issue_id = $1 AND type = 'parent'`,
+			params.IssueID).Scan(&existingParentID)
+		if err == nil {
+			ids = append(ids, existingParentID)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return mapSQLError(err, nil)
+		}
+	}
+	if params.RemoveParent != nil {
+		ids = append(ids, *params.RemoveParent)
+	}
+	ids = append(ids, params.AddBlocks...)
+	ids = append(ids, params.RemoveBlocks...)
+	ids = append(ids, params.AddBlockedBy...)
+	ids = append(ids, params.RemoveBlockedBy...)
+	ids = append(ids, params.AddRelated...)
+	ids = append(ids, params.RemoveRelated...)
+	return lockIssuesByIDOrderTx(ctx, tx, ids...)
 }
 
 func (s *Store) applyAtomicLinkDeltaTx(

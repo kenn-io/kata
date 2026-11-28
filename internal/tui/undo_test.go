@@ -924,3 +924,28 @@ func TestUndoClientBodyRefusedByContentRevisionSaysBodyChanged(t *testing.T) {
 	require.False(t, outcome.changed)
 	require.Equal(t, "issue body changed since the action", outcome.conflict)
 }
+
+func TestUndoClientRevisionOnlyChangeUsesGenericConflictMessage(t *testing.T) {
+	uid := "01JZ0000000000000000000002"
+	p1, p2, p3 := int64(1), int64(2), int64(3)
+	entry := undoEntry{
+		kind: "priority.set", uid: uid, projectID: 7, revision: 4, instanceUID: "instance-1", actor: "bob",
+		before: Issue{Priority: &p1}, after: Issue{Priority: &p2},
+	}
+
+	// Only revision moved (e.g. another issue linked to this one): report generic issue change.
+	revOnly := newConnectedUndoClient(t, &undoTestAPI{
+		issue: Issue{UID: uid, ProjectID: 7, Priority: &p2, Revision: 5},
+	}).undo(t.Context(), entry, undoOptions{})
+	require.NoError(t, revOnly.err)
+	require.False(t, revOnly.changed)
+	require.Equal(t, "issue changed since the action", revOnly.conflict)
+
+	// Priority itself changed: preserve field-specific conflict message.
+	fieldChanged := newConnectedUndoClient(t, &undoTestAPI{
+		issue: Issue{UID: uid, ProjectID: 7, Priority: &p3, Revision: 5},
+	}).undo(t.Context(), entry, undoOptions{})
+	require.NoError(t, fieldChanged.err)
+	require.False(t, fieldChanged.changed)
+	require.Equal(t, "issue priority changed since the action", fieldChanged.conflict)
+}
