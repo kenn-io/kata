@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net/http/httptrace"
 	"strconv"
@@ -142,33 +143,52 @@ func withHubLongPolls(ctx context.Context, polls *hubLongPolls) context.Context 
 // cursor for the same hub address, bearer and hub project, so an ordinary poll
 // now would return an empty page. A poll held for another target, such as the
 // address before an endpoint change, no longer stands for the binding; it is
-// ended so the watcher polls the current target.
+// ended so the watcher polls the current target. When it reports false, it logs
+// why at debug level, so the plain poll that follows can be explained.
 func hubHoldsPull(ctx context.Context, projectID, cursor int64, target string) bool {
+	reason := hubHeldPullMiss(ctx, projectID, cursor, target)
+	if reason == "" {
+		return true
+	}
+	slog.DebugContext(ctx, "federation pass polls the hub: no held poll covers the binding",
+		"project_id", projectID, "cursor", cursor, "reason", reason)
+	return false
+}
+
+// hubHeldPullMiss returns why no held poll covers the binding at cursor and
+// target, or "" when one does.
+func hubHeldPullMiss(ctx context.Context, projectID, cursor int64, target string) string {
 	polls, _ := ctx.Value(hubLongPollsContextKey{}).(*hubLongPolls)
 	if polls == nil {
-		return false
+		return "held polls off"
 	}
 	polls.mu.Lock()
 	defer polls.mu.Unlock()
 	poll := polls.polls[projectID]
 	if poll == nil {
-		return false
+		return "no watcher"
 	}
 	if poll.held >= 0 {
 		if poll.heldTarget != target {
 			poll.cancelHeld()
-			return false
+			return "held poll for another target"
 		}
-		return poll.held == cursor
+		if poll.held != cursor {
+			return "held poll at another cursor"
+		}
+		return ""
 	}
 	if poll.quietCursor >= 0 && polls.now().Before(poll.quietUntil) {
 		if poll.quietTarget != target {
 			poll.quietCursor, poll.quietTarget, poll.quietUntil = -1, "", time.Time{}
-			return false
+			return "quiet answer for another target"
 		}
-		return poll.quietCursor == cursor
+		if poll.quietCursor != cursor {
+			return "quiet answer at another cursor"
+		}
+		return ""
 	}
-	return false
+	return "no poll held"
 }
 
 // passCompleted releases polls that are waiting for the runner to apply what

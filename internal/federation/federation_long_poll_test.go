@@ -1,14 +1,18 @@
 package federation
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -68,6 +72,71 @@ func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) 
 	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
 	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 1 },
 		5*time.Second, 20*time.Millisecond)
+}
+
+// lockedBuffer collects log output written from the runner's goroutines.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// A pass that polls the hub because no held poll covers the binding says why
+// at debug level: a one-off pass holds no polls, and a runner's first pass
+// comes before the binding has a watcher.
+func TestFederationPassLogsWhyNoHeldPollCoversTheBinding(t *testing.T) {
+	logs := &lockedBuffer{}
+	original, output, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() {
+		slog.SetDefault(original)
+		log.SetOutput(output)
+		log.SetFlags(flags)
+	})
+	h := newHubSpokeHarness(t, false)
+	// misses returns, in order, the reasons logged for each pass that polled
+	// the hub for the spoke project.
+	misses := func() []string {
+		logs.mu.Lock()
+		defer logs.mu.Unlock()
+		var reasons []string
+		for line := range bytes.Lines(logs.buf.Bytes()) {
+			var record struct {
+				Level     string `json:"level"`
+				Msg       string `json:"msg"`
+				ProjectID int64  `json:"project_id"`
+				Reason    string `json:"reason"`
+			}
+			require.NoError(t, json.Unmarshal(line, &record))
+			if record.Msg == "federation pass polls the hub: no held poll covers the binding" && record.ProjectID == h.spokeProject.ID {
+				require.Equal(t, "DEBUG", record.Level)
+				reasons = append(reasons, record.Reason)
+			}
+		}
+		return reasons
+	}
+
+	require.NoError(t, (&Runner{DB: h.spokeDB}).RunOnce(t.Context()))
+	require.Equal(t, []string{"held polls off"}, misses())
+
+	turns := make(chan int64, 1)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnSpokeResult: func(id int64, _ error) {
+		select {
+		case turns <- id:
+		default:
+		}
+	}})
+	select {
+	case <-turns:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner's first pass did not finish")
+	}
+	require.Equal(t, []string{"held polls off", "no watcher"}, misses())
 }
 
 // front starts a server that sends each request to serve along with a proxy
