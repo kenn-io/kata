@@ -649,7 +649,7 @@ func (m *federationMaterialization) prepareLinks(ctx context.Context, tx *sql.Tx
 			continue
 		}
 		row := existing[oldKey]
-		if row.author == nonEmptyAuthor(state.Author) && (state.CreatedAt == "" || row.createdAt == state.CreatedAt) {
+		if row.author == nonEmptyAuthor(state.Author) && (state.CreatedAt == "" || db.SameFederatedTimestamp(row.createdAt, state.CreatedAt)) {
 			delete(existing, oldKey)
 			delete(m.links.Links, key)
 		}
