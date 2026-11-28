@@ -949,3 +949,58 @@ func TestUndoClientRevisionOnlyChangeUsesGenericConflictMessage(t *testing.T) {
 	require.False(t, fieldChanged.changed)
 	require.Equal(t, "issue priority changed since the action", fieldChanged.conflict)
 }
+
+func TestUndoHistoryRebasesRevisionAdvancingPriorityLabelAndLinkEntries(t *testing.T) {
+	for _, kind := range []string{"priority.set", "label.add", "label.remove", "link.add"} {
+		t.Run(kind+"/new-daemon", func(t *testing.T) {
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+				},
+				&MutationResp{Issue: &Issue{Revision: 6}},
+			)
+			require.Equal(t, int64(6), m.undoHistory.entries[0].revision)
+		})
+
+		t.Run(kind+"/old-daemon", func(t *testing.T) {
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 4}, revision: 4,
+				},
+				&MutationResp{Issue: &Issue{Revision: 4}},
+			)
+			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
+
+			// A concurrent revision jump on an older daemon must not rebase.
+			m2 := initialModel(Options{})
+			m2.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m2.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 4}, revision: 4,
+				},
+				&MutationResp{Issue: &Issue{Revision: 5}},
+			)
+			require.Equal(t, int64(4), m2.undoHistory.entries[0].revision)
+		})
+
+		t.Run(kind+"/unexpected-jump", func(t *testing.T) {
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+				},
+				&MutationResp{Issue: &Issue{Revision: 7}},
+			)
+			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
+		})
+	}
+}

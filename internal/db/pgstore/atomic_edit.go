@@ -251,11 +251,12 @@ func requireAddableLinkTargetTx(ctx context.Context, tx *sql.Tx, targetID int64)
 }
 
 func lockAtomicEditIssuesTx(ctx context.Context, tx *sql.Tx, params db.EditIssueAtomicParams) error {
-	ids := make([]int64, 0, 1+len(params.ExpectedLinkProjectUIDs)+
-		len(params.AddBlocks)+len(params.RemoveBlocks)+
-		len(params.AddBlockedBy)+len(params.RemoveBlockedBy)+
-		len(params.AddRelated)+len(params.RemoveRelated)+3)
-	ids = append(ids, params.IssueID)
+	ids := slices.Concat(
+		[]int64{params.IssueID},
+		params.AddBlocks, params.RemoveBlocks,
+		params.AddBlockedBy, params.RemoveBlockedBy,
+		params.AddRelated, params.RemoveRelated,
+	)
 	for issueID := range params.ExpectedLinkProjectUIDs {
 		ids = append(ids, issueID)
 	}
@@ -274,12 +275,6 @@ func lockAtomicEditIssuesTx(ctx context.Context, tx *sql.Tx, params db.EditIssue
 	if params.RemoveParent != nil {
 		ids = append(ids, *params.RemoveParent)
 	}
-	ids = append(ids, params.AddBlocks...)
-	ids = append(ids, params.RemoveBlocks...)
-	ids = append(ids, params.AddBlockedBy...)
-	ids = append(ids, params.RemoveBlockedBy...)
-	ids = append(ids, params.AddRelated...)
-	ids = append(ids, params.RemoveRelated...)
 	return lockIssuesByIDOrderTx(ctx, tx, ids...)
 }
 

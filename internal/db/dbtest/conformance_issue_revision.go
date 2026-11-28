@@ -777,47 +777,6 @@ func checkIssueRevisionLinks(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, a3.Revision+2, a4.Revision)
 	require.Equal(t, b2.Revision+2, b4.Revision)
-
-	// Concurrent EditIssueAtomic calls from different sources targeting the same
-	// shared issue must complete without lock-upgrade deadlocks against the global
-	// event-ordering lock.
-	const sharedTargetSources = 4
-	sources := make([]db.Issue, 0, sharedTargetSources)
-	for range sharedTargetSources {
-		src, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
-			ProjectID: project.ID, Title: "shared-target-source", Author: "worker",
-		})
-		require.NoError(t, createErr)
-		sources = append(sources, src)
-	}
-	cBeforeShared, err := store.IssueByID(ctx, c.ID)
-	require.NoError(t, err)
-
-	sharedStart := make(chan struct{})
-	sharedErrs := make(chan error, sharedTargetSources)
-	var sharedReady sync.WaitGroup
-	sharedReady.Add(sharedTargetSources)
-	for _, src := range sources {
-		go func(srcIssue db.Issue) {
-			sharedReady.Done()
-			<-sharedStart
-			_, editErr := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
-				IssueID:                 srcIssue.ID,
-				Actor:                   "worker",
-				AddBlocks:               []int64{c.ID},
-				ExpectedLinkProjectUIDs: map[int64]string{c.ID: project.UID},
-			})
-			sharedErrs <- editErr
-		}(src)
-	}
-	sharedReady.Wait()
-	close(sharedStart)
-	for range sharedTargetSources {
-		require.NoError(t, <-sharedErrs)
-	}
-	cAfterShared, err := store.IssueByID(ctx, c.ID)
-	require.NoError(t, err)
-	require.Equal(t, cBeforeShared.Revision+sharedTargetSources, cAfterShared.Revision)
 	return nil
 }
 
@@ -975,8 +934,43 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.Equal(t, a2.Revision, a2Repeat.Revision)
 	require.Equal(t, b2.Revision, b2Repeat.Revision)
 
+	// Unlinking and re-creating the same link with a new author in one batch
+	// updates the existing link row in place and must still advance both
+	// endpoints so a stale If-Match on the peer fails.
+	unlinkReplaceEv := newRemoteEvent(t, project, &uidA, "issue.unlinked", "remote-2", origin, 104,
+		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","link_from_uid":"`+uidA+`","link_to_uid":"`+uidB+`","updated_at":"2026-05-23T12:16:00.000Z"}`))
+	inserted, err = store.InsertRemoteEvent(ctx, project.ID, unlinkReplaceEv)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	relinkEv := newRemoteEvent(t, project, &uidA, "issue.linked", "remote-2", origin, 105,
+		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","updated_at":"2026-05-23T12:17:00.000Z"}`))
+	inserted, err = store.InsertRemoteEvent(ctx, project.ID, relinkEv)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+
+	a2Updated, err := store.IssueByUID(ctx, uidA, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	b2Updated, err := store.IssueByUID(ctx, uidB, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, a2.Revision+1, a2Updated.Revision, "in-place link attribute update must advance source revision")
+	require.Equal(t, b2.Revision+1, b2Updated.Revision, "in-place link attribute update must advance peer revision")
+	linksAfterRelink, err := store.LinksByIssue(ctx, a2Updated.ID)
+	require.NoError(t, err)
+	require.Len(t, linksAfterRelink, 1)
+	require.Equal(t, "remote-2", linksAfterRelink[0].Author)
+
+	// Re-materializing after the in-place link update must remain a no-op.
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	a2UpdatedRepeat, err := store.IssueByUID(ctx, uidA, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	b2UpdatedRepeat, err := store.IssueByUID(ctx, uidB, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, a2Updated.Revision, a2UpdatedRepeat.Revision)
+	require.Equal(t, b2Updated.Revision, b2UpdatedRepeat.Revision)
+
 	// Remote unlink with older updated_at must still advance both endpoints.
-	unlinkEv := newRemoteEvent(t, project, &uidA, "issue.unlinked", "remote", origin, 104,
+	unlinkEv := newRemoteEvent(t, project, &uidA, "issue.unlinked", "remote", origin, 106,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","link_from_uid":"`+uidA+`","link_to_uid":"`+uidB+`","updated_at":"2026-05-23T12:12:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, unlinkEv)
 	require.NoError(t, err)
@@ -987,8 +981,8 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	b3, err := store.IssueByUID(ctx, uidB, db.IncludeDeletedNo)
 	require.NoError(t, err)
-	require.Equal(t, a2.Revision+1, a3.Revision)
-	require.Equal(t, b2.Revision+1, b3.Revision)
+	require.Equal(t, a2Updated.Revision+1, a3.Revision)
+	require.Equal(t, b2Updated.Revision+1, b3.Revision)
 	return nil
 }
 

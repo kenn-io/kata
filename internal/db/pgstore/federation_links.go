@@ -223,9 +223,7 @@ from_issue_uid=$3,to_issue_uid=$4,type=$5,author=$6,created_at=COALESCE(NULLIF($
 			if err != nil {
 				return mapSQLError(err, linkConstraintErrors)
 			}
-			if existingRow.fromID != row.fromID || existingRow.toID != row.toID {
-				changedIssues = append(changedIssues, existingRow.fromID, existingRow.toID, row.fromID, row.toID)
-			}
+			changedIssues = append(changedIssues, existingRow.fromID, existingRow.toID, row.fromID, row.toID)
 			continue
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO links(

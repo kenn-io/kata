@@ -2674,9 +2674,7 @@ func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.F
 				row.fromID, row.toID, row.fromUID, row.toUID, row.typ, nonEmptyAuthor(row.author), row.createdAt, existingRow.id); err != nil {
 				return fmt.Errorf("update federated link %s %s->%s: %w", key.Type, key.FromUID, key.ToUID, err)
 			}
-			if existingRow.fromID != row.fromID || existingRow.toID != row.toID {
-				changedIssues = append(changedIssues, existingRow.fromID, existingRow.toID, row.fromID, row.toID)
-			}
+			changedIssues = append(changedIssues, existingRow.fromID, existingRow.toID, row.fromID, row.toID)
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
