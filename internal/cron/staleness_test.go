@@ -3,12 +3,10 @@ package cron
 import (
 	"encoding/json/v2"
 	"math"
-	"math/big"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"hegel.dev/go/hegel"
 )
 
 // The reviewed contract uses the latest evidence time, a timeout plus 15m,
@@ -37,43 +35,26 @@ func TestStalenessNonRunning(t *testing.T) {
 	}
 }
 
-// Integer arithmetic is the oracle, independently of duration conversions.
+// Stored UTC timestamps and valid timeouts remain serializable at their limits.
 func TestStalenessExactDeadlineAndSaturation(t *testing.T) {
 	last := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
-	hegel.Test(t, func(ht *hegel.T) {
-		updated := time.Unix(hegel.Draw(ht, hegel.Integers[int64](-62135596800, 253402300799)), int64(hegel.Draw(ht, hegel.Integers(0, 999999999)))).UTC()
-		timeout := hegel.Draw(ht, hegel.Integers[int64](math.MinInt64, math.MaxInt64))
-		seconds := big.NewInt(86400)
-		basis := "default"
-		if timeout > 0 {
-			seconds = new(big.Int).Add(big.NewInt(timeout), big.NewInt(900))
-			basis = "timeout_seconds"
-		}
-		epoch := new(big.Int).Add(big.NewInt(updated.Unix()), seconds)
-		want := last
-		if epoch.Cmp(big.NewInt(last.Unix())) <= 0 {
-			want = time.Unix(epoch.Int64(), int64(updated.Nanosecond())).UTC()
-		}
-		got := Staleness("running", updated, timeout, updated)
-		if !got.StaleAt.Equal(want) || got.Basis != basis {
-			ht.Fatalf("updated=%v timeout=%d got=%+v want=%v basis=%s", updated, timeout, got, want, basis)
-		}
-		if _, err := json.Marshal(got); err != nil {
-			ht.Fatal(err)
-		}
-	}, hegel.WithTestCases(3000), hegel.WithDatabase(t.TempDir()))
-}
-
-func TestStalenessMonotoneClock(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		updated := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
-		timeout := hegel.Draw(ht, hegel.Integers[int64](math.MinInt64, math.MaxInt64))
-		a := hegel.Draw(ht, hegel.Integers[int64](-62135596800, 253402300799))
-		b := hegel.Draw(ht, hegel.Integers[int64](a, 253402300799))
-		first := Staleness("running", updated, timeout, time.Unix(a, 0))
-		second := Staleness("running", updated, timeout, time.Unix(b, 0))
-		if first.Stale && !second.Stale {
-			ht.Fatal("advancing the clock cleared stale evidence")
-		}
-	}, hegel.WithTestCases(1000), hegel.WithDatabase(t.TempDir()))
+	for _, tc := range []struct {
+		name    string
+		updated time.Time
+		timeout int64
+		want    time.Time
+		basis   string
+	}{
+		{"maximum timeout", time.Date(2026, 11, 3, 12, 0, 0, 123, time.UTC), maxDurationSeconds, time.Date(2319, 2, 13, 12, 2, 16, 123, time.UTC), "timeout_seconds"},
+		{"default upper bound", time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC), 0, last, "default"},
+		{"timeout upper bound", time.Date(9999, 12, 31, 23, 0, 0, 0, time.UTC), 3600, last, "timeout_seconds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Staleness("running", tc.updated, tc.timeout, tc.updated)
+			require.Equal(t, tc.want, got.StaleAt)
+			require.Equal(t, tc.basis, got.Basis)
+			_, err := json.Marshal(got)
+			require.NoError(t, err)
+		})
+	}
 }

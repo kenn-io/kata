@@ -505,8 +505,7 @@ A run becomes stale at `updated_at` plus the current job's positive
 workflow-only runs and missing jobs, the deadline is `updated_at` plus 24 hours
 and `basis` is `default`. Retained job tombstones still supply their timeout.
 Changing a job's timeout changes the warning for existing runs. Deadlines beyond
-the RFC3339 UTC range saturate at its nearest endpoint (`0000-01-01T00:00:00Z`
-or `9999-12-31T23:59:59.999999999Z`).
+`9999-12-31T23:59:59.999999999Z` stop there.
 
 Staleness is an advisory age warning, never a run status or proof a process
 stopped. Reading it changes no evidence, revision, or events. Kata does not stop

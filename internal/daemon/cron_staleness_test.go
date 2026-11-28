@@ -24,7 +24,7 @@ import (
 func TestCronRunStalenessReads(t *testing.T) {
 	var now time.Time
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
-		cfg.CronClock = func() time.Time { return now }
+		cfg.UIClock = func() time.Time { return now }
 	})
 	project := staleProject(t, env, "example-project")
 	definition := staleDefinition(t)
@@ -112,7 +112,7 @@ func TestCronRunStalenessLookupFailures(t *testing.T) {
 	var now time.Time
 	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
 		cfg.DB = stalenessJobFaultStore{cfg.DB, &fault}
-		cfg.CronClock = func() time.Time { return now }
+		cfg.UIClock = func() time.Time { return now }
 	})
 	project := staleProject(t, env, "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Example job", Actor: "worker", Definition: staleDefinition(t)})
@@ -136,7 +136,7 @@ func TestCronRunStalenessLookupFailures(t *testing.T) {
 
 func TestCronWorkflowRunStalenessDefault(t *testing.T) {
 	var now time.Time
-	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.CronClock = func() time.Time { return now } })
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.UIClock = func() time.Time { return now } })
 	project := staleProject(t, env, "example-project")
 	w, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Example flow", Actor: "worker", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}})
 	require.NoError(t, err)

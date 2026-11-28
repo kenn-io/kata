@@ -60,10 +60,11 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, in.RunUID)
 		}
 		out := &api.CronRunResponse{}
-		out.Body.Run, err = cronRunWithStaleness(ctx, cfg, run)
+		runs, err := cronRunsWithStaleness(ctx, cfg, []db.CronRunView{run})
 		if err != nil {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, in.RunUID)
 		}
+		out.Body.Run = runs[0]
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "listCronRuns", Method: http.MethodGet, Path: base + "/runs"}, func(ctx context.Context, in *api.CronRunsRequest) (*api.CronRunsResponse, error) {
@@ -75,7 +76,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, "")
 		}
 		out := &api.CronRunsResponse{}
-		out.Body.Runs, err = cronRunsWithStaleness(ctx, cfg, in.ProjectID, runs)
+		out.Body.Runs, err = cronRunsWithStaleness(ctx, cfg, runs)
 		if err != nil {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, "")
 		}

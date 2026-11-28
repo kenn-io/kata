@@ -3,65 +3,38 @@ package daemon
 import (
 	"context"
 	"errors"
-	"time"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 )
 
-func cronNow(cfg ServerConfig) time.Time {
-	if cfg.CronClock != nil {
-		return cfg.CronClock()
+func cronRunsWithStaleness(ctx context.Context, cfg ServerConfig, runs []db.CronRunView) ([]api.CronRun, error) {
+	type jobKey struct {
+		projectID int64
+		uid       string
 	}
-	return time.Now()
-}
-
-func cronRunWithStaleness(ctx context.Context, cfg ServerConfig, run db.CronRunView) (api.CronRun, error) {
-	out := api.CronRunFrom(run)
-	if run.Status != "running" {
-		return out, nil
-	}
-	timeout, err := cronJobTimeout(ctx, cfg, run.ProjectID, run.JobUID)
-	if err != nil {
-		return out, err
-	}
-	out.Staleness = cron.Staleness(run.Status, run.UpdatedAt, timeout, cronNow(cfg))
-	return out, nil
-}
-
-func cronJobTimeout(ctx context.Context, cfg ServerConfig, projectID int64, jobUID *string) (int64, error) {
-	if jobUID == nil {
-		return 0, nil
-	}
-	job, err := cfg.DB.CronJob(ctx, projectID, *jobUID)
-	if err != nil && !errors.Is(err, db.ErrNotFound) {
-		return 0, err
-	}
-	return job.Definition.TimeoutSeconds, nil
-}
-
-func cronRunsWithStaleness(ctx context.Context, cfg ServerConfig, projectID int64, runs []db.CronRunView) ([]api.CronRun, error) {
-	timeouts := map[string]int64{}
+	timeouts := map[jobKey]int64{}
 	for _, run := range runs {
 		if run.Status != "running" || run.JobUID == nil {
 			continue
 		}
-		if _, ok := timeouts[*run.JobUID]; ok {
+		key := jobKey{run.ProjectID, *run.JobUID}
+		if _, ok := timeouts[key]; ok {
 			continue
 		}
-		timeout, err := cronJobTimeout(ctx, cfg, projectID, run.JobUID)
-		if err != nil {
+		job, err := cfg.DB.CronJob(ctx, run.ProjectID, *run.JobUID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return nil, err
 		}
-		timeouts[*run.JobUID] = timeout
+		timeouts[key] = job.Definition.TimeoutSeconds
 	}
-	now := cronNow(cfg)
+	now := daemonObservationTime(cfg)
 	out := make([]api.CronRun, 0, len(runs))
 	for _, run := range runs {
 		var timeout int64
 		if run.JobUID != nil {
-			timeout = timeouts[*run.JobUID]
+			timeout = timeouts[jobKey{run.ProjectID, *run.JobUID}]
 		}
 		value := api.CronRunFrom(run)
 		value.Staleness = cron.Staleness(run.Status, run.UpdatedAt, timeout, now)
