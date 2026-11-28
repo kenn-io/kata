@@ -530,6 +530,7 @@ and an empty value suppresses the startup default without changing the actor.
 Issue-scoped tokens do not gain project-level cron authority.
 
 Use `kata.cron_job_dispatch` to read a job’s live gate and local observations.
+It calls the daemon diagnostic directly, even for undecodable definitions; `kata cron job show --why` instead preserves the ordinary show decode error.
 It requires daemon API 0.76.0. `observing_since` marks when the recorder began;
 a null `last` means no observation for that job since then, while an absent
 `observing_since` means the server does not record observations. See
