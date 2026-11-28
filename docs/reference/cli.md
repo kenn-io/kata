@@ -2020,6 +2020,7 @@ kata daemon restart [--listen <host:port>] [--insecure-readonly]
 kata daemon reload
 kata daemon local-embeddings [--yes]
 kata daemon logs --hooks [--tail]
+kata daemon logs --cron [--limit N] [--job-uid <job-uid>] [--reason <code>]
 kata health
 kata doctor [--json | --agent] [--workspace <path>] [--project <name>] [--daemon <name>]
 kata whoami
@@ -2722,7 +2723,7 @@ route.
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job list [--include-deleted] --json
-kata cron job show <job-uid> --json
+kata cron job show <job-uid> [--why] --json
 kata cron job edit <job-uid>
 kata cron workflow edit <workflow-uid>
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
