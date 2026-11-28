@@ -8,33 +8,35 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestStandaloneDaemonReportsCronHealth(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "test-token")
 	_, runtime := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
 	client := &http.Client{Timeout: time.Second}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+runtime.Address+"/api/v1/health", nil)
+	require.NoError(t, err)
+	request.Header.Set("Authorization", "Bearer test-token")
 	var body []byte
-	var lastErr error
 	var status int
+	//nolint:kennlint // sleeptest: the first asynchronous sweep requires real database I/O; bounded polling observes its health.
 	ok := assert.Eventually(t, func() bool {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+runtime.Address+"/api/v1/health", nil)
-		if err != nil {
-			return false
-		}
-		request.Header.Set("Authorization", "Bearer test-token")
 		response, err := client.Do(request)
-		if err != nil {
-			lastErr = err
+		if !assert.NoError(t, err) {
 			return false
 		}
 		status = response.StatusCode
-		defer response.Body.Close()
-		body, _ = io.ReadAll(response.Body)
-		return response.StatusCode == http.StatusOK && bytesContainsCron(body)
+		var readErr error
+		body, readErr = io.ReadAll(response.Body)
+		closeErr := response.Body.Close()
+		readOK := assert.NoError(t, readErr)
+		closeOK := assert.NoError(t, closeErr)
+		statusOK := assert.Equal(t, http.StatusOK, status, "health response: %s", body)
+		return readOK && closeOK && statusOK && bytesContainsCron(body)
 	}, 3*time.Second, 50*time.Millisecond)
 	if !ok {
-		t.Fatalf("runtime=%+v status=%d err=%v health response: %s", runtime, status, lastErr, body)
+		t.Fatalf("runtime=%+v status=%d health response: %s", runtime, status, body)
 	}
 }
 
