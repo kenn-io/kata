@@ -190,6 +190,9 @@ type ServerConfig struct {
 	ReconcilerHealth func() ReconcilerHealth
 	LocalEmbeddings  LocalEmbeddings
 
+	// CronRecorder owns daemon-local recurring decisions; nil omits cron health.
+	CronRecorder *CronDispatchRecorder
+
 	// FederationConfigHealth snapshots declarative federation convergence for
 	// /health. Nil means no mappings are configured, so the block is omitted.
 	FederationConfigHealth func() api.FederationConfigHealth

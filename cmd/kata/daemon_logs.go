@@ -21,12 +21,13 @@ import (
 	"go.kenn.io/kata/internal/config"
 )
 
-// daemonLogsCmd registers `kata daemon logs --hooks ...`. The --hooks
-// flag is required in v1; future log streams (broadcaster, audit) can
-// be selected by additional flags without breaking the command shape.
+// daemonLogsCmd reads local hook or cron history.
 func daemonLogsCmd() *cobra.Command {
 	var (
 		hooks      bool
+		cron       bool
+		jobUID     string
+		reason     string
 		tail       bool
 		limit      int
 		failedOnly bool
@@ -35,13 +36,19 @@ func daemonLogsCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "logs",
-		Short: "read daemon logs (hook runs)",
+		Short: "read daemon logs (hook runs or cron decisions)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
 				return err
 			}
-			if !hooks {
-				return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "currently only --hooks is supported"}
+			if hooks == cron {
+				return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "select exactly one of --hooks or --cron"}
+			}
+			if cron && (tail || cmd.Flags().Changed("failed-only") || cmd.Flags().Changed("event-type") || cmd.Flags().Changed("hook-index")) {
+				return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "--tail and hook filters are not supported with --cron"}
+			}
+			if hooks && (cmd.Flags().Changed("job-uid") || cmd.Flags().Changed("reason")) {
+				return &cliError{Kind: kindUsage, ExitCode: ExitUsage, Message: "--job-uid and --reason require --cron"}
 			}
 			// hammer-test finding #7: --limit was silently treated as
 			// "no limit" for 0 / -1, contradicting the help text. Reject
@@ -50,6 +57,9 @@ func daemonLogsCmd() *cobra.Command {
 			// below -1 is meaningless and should fail loudly.
 			if limit <= 0 {
 				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
+			}
+			if cron {
+				return runCronLogOnce(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), limit, jobUID, reason)
 			}
 			if hookIndex < -1 {
 				return &cliError{Message: "--hook-index must be -1 (all) or a non-negative integer", Kind: kindValidation, ExitCode: ExitValidation}
@@ -63,6 +73,9 @@ func daemonLogsCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&hooks, "hooks", false, "show hook run logs")
+	cmd.Flags().BoolVar(&cron, "cron", false, "show cron dispatch history")
+	cmd.Flags().StringVar(&jobUID, "job-uid", "", "filter cron logs by job UID")
+	cmd.Flags().StringVar(&reason, "reason", "", "filter cron logs by dispatch reason")
 	cmd.Flags().BoolVar(&tail, "tail", false, "follow the active runs.jsonl")
 	cmd.Flags().IntVar(&limit, "limit", 100, "maximum matching records (default 100)")
 	cmd.Flags().BoolVar(&failedOnly, "failed-only", false, "show only failed runs (result != ok || exit_code != 0)")
