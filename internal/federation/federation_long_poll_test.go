@@ -60,6 +60,40 @@ func TestFederationRunnerSkipsIntervalPullsWhileTheHubHoldsItsPoll(t *testing.T)
 	assert.LessOrEqual(t, h.pollsWithWait.Load(), int64(3))
 }
 
+// A pass can poll the hub in the moment between two held polls and move the
+// binding's cursor after the watcher has read it, so the next held poll goes
+// out at the older cursor. The hub answers that poll as soon as anything after
+// the older cursor is visible, so later passes still skip the binding's pull.
+func TestFederationRunnerSkipsIntervalPullsWhenItsCursorPassedTheHeldPoll(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	h.holdForever.Store(true)
+	turns := make(chan int64, 4)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 100 * time.Millisecond, OnSpokeResult: func(id int64, _ error) {
+		select {
+		case turns <- id:
+		default:
+		}
+	}})
+	awaitPasses := func(count int) {
+		for range count {
+			select {
+			case <-turns:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the runner stopped its interval passes")
+			}
+		}
+	}
+	awaitPasses(3)
+	require.Equal(t, int64(1), h.pollsWithWait.Load(), "the spoke did not hold one poll at the hub")
+	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+1))
+
+	before := h.pollsWithoutWait.Load()
+	awaitPasses(10)
+	require.Equal(t, before, h.pollsWithoutWait.Load(), "interval passes polled a hub that holds a poll at an older cursor")
+}
+
 func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) {
 	h := newHubSpokeHarness(t, true)
 	h.startRunner(t, 200*time.Millisecond)

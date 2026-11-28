@@ -54,6 +54,9 @@ type hubFront struct {
 	// reached the hub with and without a wait.
 	pollsWithWait    atomic.Int64
 	pollsWithoutWait atomic.Int64
+	// pollsWithoutWaitWhileHeld counts the polls without a wait that reached
+	// the hub while it held a poll or watch from the spoke.
+	pollsWithoutWaitWhileHeld atomic.Int64
 	// watchRequests counts project event watches that reached the hub.
 	watchRequests            atomic.Int64
 	watchRequestsWithWait    atomic.Int64
@@ -178,6 +181,11 @@ func (h *hubSpokeHarness) newFront(tb testing.TB) *hubFront {
 			query := r.URL.Query()
 			if !query.Has("wait") {
 				f.pollsWithoutWait.Add(1)
+				f.heldMu.Lock()
+				if f.held > 0 {
+					f.pollsWithoutWaitWhileHeld.Add(1)
+				}
+				f.heldMu.Unlock()
 			} else {
 				f.pollsWithWait.Add(1)
 				switch {

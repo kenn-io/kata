@@ -579,10 +579,10 @@ func syncDirectSpoke(
 			return err
 		}
 		if !interrupted {
-			// A poll at this cursor is out at the hub, which answers it as
-			// soon as anything new is visible, and that answer wakes the
-			// runner. An ordinary poll now would return an empty page. The
-			// watcher records the pull when the hub answers.
+			// A poll at this cursor, or an older one, is out at the hub,
+			// which answers it as soon as anything new is visible, and that
+			// answer wakes the runner. An ordinary poll now would return an
+			// empty page. The watcher records the pull when the hub answers.
 			return nil
 		}
 	}
