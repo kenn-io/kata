@@ -13,6 +13,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
 
+- Operate cron across a company hub, personal hubs and multiple adapter
+  runtimes with the [team operations guide](operations/cron-teams.md).
+
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
   history in the API, `kata tui` and the web UI shows who deleted it, when and
