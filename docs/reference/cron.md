@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-20
+last_edited: 2026-11-28
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -481,6 +481,55 @@ A new observation uses expected revision 0, while a changed observation requires
 Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
+
+### Stale running runs
+
+`kata cron run list --json` and `kata cron run show <run-uid> --json` include
+`staleness` on running runs:
+
+```json
+{
+  "staleness": {
+    "stale": true,
+    "stale_at": "2026-11-03T14:15:00Z",
+    "basis": "timeout_seconds"
+  }
+}
+```
+
+A run becomes stale at `updated_at` plus the current job's positive
+`timeout_seconds` and a 15-minute reporting margin. Without a timeout, including
+workflow-only runs and missing jobs, the deadline is `updated_at` plus 24 hours
+and `basis` is `default`. Retained job tombstones still supply their timeout.
+Changing a job's timeout changes the warning for existing runs. Deadlines beyond
+the RFC3339 UTC range saturate at its nearest endpoint (`0000-01-01T00:00:00Z`
+or `9999-12-31T23:59:59.999999999Z`).
+
+Staleness is an advisory age warning, never a run status or proof a process
+stopped. Reading it changes no evidence, revision, or events. Kata does not stop
+processes or enforce an execution timeout. The margin allows for reporting
+latency and modest clock skew. Replicas evaluate their local clock and current
+job definition against replicated `updated_at`; verdicts can differ while
+replication catches up or clocks disagree.
+
+An identical observation retry does not refresh `updated_at`. An adapter that
+reports progress must send changed evidence, such as a new summary message.
+The TUI marks these runs `running · stale` and shows the deadline in run detail;
+the TUI uses the server verdict. CLI and MCP reads return the server verdict at request time. Older daemons omit `staleness`, which means
+it was not evaluated. Completed runs omit the field too.
+
+### Advisory run state machine
+
+Adapters should follow these transitions. Kata stores evidence without
+starting processes or enforcing this protocol.
+
+| From | To | Reported by |
+| --- | --- | --- |
+| New run | `running` | Adapter at launch |
+| `running` | `running` with changed evidence | Adapter progress; advances `updated_at` |
+| `running` | `succeeded`, `failed`, `cancelled`, or `unknown` | Adapter after execution |
+| `unknown` | `succeeded`, `failed`, or `cancelled` | Adapter with late evidence and the current revision |
+| Terminal outcome | Any supported status | Store permits it; adapters should preserve a known outcome |
 
 ## Native issue planning dates
 

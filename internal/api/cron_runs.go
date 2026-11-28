@@ -8,11 +8,13 @@ import (
 )
 
 // CronRun is flat, bounded, independently attributed public evidence.
-type CronRun db.CronRunView
+type CronRun struct {
+	db.CronRunView `json:",inline"`
+	Staleness      *cron.RunStaleness `json:"staleness,omitempty"`
+}
 
-// CronRunFrom maps a run as read, with its read-time names, to its public
-// representation.
-func CronRunFrom(value db.CronRunView) CronRun { return CronRun(value) }
+// CronRunFrom maps a run and its read-time names to its public representation.
+func CronRunFrom(value db.CronRunView) CronRun { return CronRun{CronRunView: value} }
 
 // CronProjectRequest scopes a cron operation to one project.
 type CronProjectRequest struct {
