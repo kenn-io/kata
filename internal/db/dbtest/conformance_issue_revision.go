@@ -983,6 +983,70 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, a2Updated.Revision+1, a3.Revision)
 	require.Equal(t, b2Updated.Revision+1, b3.Revision)
+
+	// Disconnecting a project from a shared hub removes cross-project boundary
+	// links and must advance both endpoints' revisions without changing
+	// updated_at so pre-leave If-Match edits are rejected.
+	peerProject, err := store.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: peerProject.ID, Role: db.FederationRoleSpoke,
+		HubURL: "https://daemon.example", HubProjectID: 2, HubProjectUID: peerProject.UID,
+		Enabled: true,
+	})
+	require.NoError(t, err)
+	uidC, err := uid.New()
+	require.NoError(t, err)
+	peerFields := issueDocumentFields(uidC, "remote")
+	peerFields["title"] = "peer-issue-c"
+	peerFields["updated_at"] = "2026-05-23T12:10:00.000Z"
+	peerSnap := newRemoteEvent(t, peerProject, &uidC, "issue.snapshot", "remote", origin, 107, marshalIssueDocument(t, peerFields))
+	inserted, err = store.InsertRemoteEvent(ctx, peerProject.ID, peerSnap)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	crossLinkEv := newRemoteEvent(t, project, &uidA, "issue.linked", "remote", origin, 108,
+		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidC+`","updated_at":"2026-05-23T12:18:00.000Z"}`))
+	inserted, err = store.InsertRemoteEvent(ctx, project.ID, crossLinkEv)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, peerProject.ID))
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+
+	aBeforeLeave, err := store.IssueByUID(ctx, uidA, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	cBeforeLeave, err := store.IssueByUID(ctx, uidC, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	crossLinks, err := store.LinksByIssue(ctx, aBeforeLeave.ID)
+	require.NoError(t, err)
+	require.Len(t, crossLinks, 1)
+
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke,
+		HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: project.UID,
+		Enabled: false,
+	})
+	require.NoError(t, err)
+
+	aAfterLeave, err := store.IssueByUID(ctx, uidA, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	cAfterLeave, err := store.IssueByUID(ctx, uidC, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	crossLinksAfterLeave, err := store.LinksByIssue(ctx, aAfterLeave.ID)
+	require.NoError(t, err)
+	require.Empty(t, crossLinksAfterLeave)
+	require.Equal(t, aBeforeLeave.Revision+1, aAfterLeave.Revision, "federation leave boundary cleanup must advance departing issue revision")
+	require.Equal(t, cBeforeLeave.Revision+1, cAfterLeave.Revision, "federation leave boundary cleanup must advance remaining peer revision")
+	require.True(t, aAfterLeave.UpdatedAt.Equal(aBeforeLeave.UpdatedAt))
+	require.True(t, cAfterLeave.UpdatedAt.Equal(cBeforeLeave.UpdatedAt))
+
+	p2 := int64(2)
+	_, _, _, err = store.UpdatePriorityGuarded(ctx, db.UpdatePriorityParams{
+		IssueID: aAfterLeave.ID, Priority: &p2, Actor: "local", IfMatchRev: &aBeforeLeave.Revision,
+	})
+	var leaveConflict *db.RevisionConflictError
+	require.ErrorAs(t, err, &leaveConflict)
+	require.NotNil(t, leaveConflict)
+	require.Equal(t, aAfterLeave.Revision, leaveConflict.CurrentRevision)
 	return nil
 }
 

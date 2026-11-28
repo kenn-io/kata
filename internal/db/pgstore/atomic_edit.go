@@ -469,6 +469,31 @@ func lockIssuesByIDOrderTx(ctx context.Context, tx *sql.Tx, ids ...int64) error 
 	sorted := slices.Clone(ids)
 	slices.Sort(sorted)
 	sorted = slices.Compact(sorted)
+	// Share-lock involved projects in ascending ID order before taking
+	// exclusive issue locks so link and atomic-edit transactions match
+	// ImportBatch and RemoveProject's project-before-issue lock order.
+	projectRows, err := tx.QueryContext(ctx, `
+		SELECT id
+		  FROM projects
+		 WHERE id IN (SELECT DISTINCT project_id FROM issues WHERE id = ANY($1::bigint[]))
+		 ORDER BY id
+		 FOR SHARE`, sorted)
+	if err != nil {
+		return mapSQLError(err, nil)
+	}
+	for projectRows.Next() {
+		var ignored int64
+		if err := projectRows.Scan(&ignored); err != nil {
+			_ = projectRows.Close()
+			return mapSQLError(err, nil)
+		}
+	}
+	if err := projectRows.Close(); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if err := projectRows.Err(); err != nil {
+		return mapSQLError(err, nil)
+	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id FROM issues WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE`, sorted)
 	if err != nil {

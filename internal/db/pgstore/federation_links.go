@@ -472,11 +472,30 @@ func removeFederatedBoundaryLinksBetweenProjectAndGroup(
 	placeholders, groupArgs := postgresIDPlaceholders(groupProjectIDs, 2)
 	args := append([]any{projectID}, groupArgs...)
 	//nolint:gosec // IN values use generated placeholders with separately bound integer IDs.
-	_, err := tx.ExecContext(ctx, `DELETE FROM links WHERE id IN (
+	rows, err := tx.QueryContext(ctx, `DELETE FROM links WHERE id IN (
 SELECT l.id FROM links l JOIN issues f ON f.id=l.from_issue_id JOIN issues t ON t.id=l.to_issue_id
 WHERE (f.project_id=$1 AND t.project_id IN (`+placeholders+`))
-   OR (t.project_id=$1 AND f.project_id IN (`+placeholders+`)))`, args...)
-	return mapSQLError(err, nil)
+   OR (t.project_id=$1 AND f.project_id IN (`+placeholders+`)))
+RETURNING from_issue_id, to_issue_id`, args...)
+	if err != nil {
+		return mapSQLError(err, nil)
+	}
+	var changedIssues []int64
+	for rows.Next() {
+		var fromID, toID int64
+		if err := rows.Scan(&fromID, &toID); err != nil {
+			_ = rows.Close()
+			return mapSQLError(err, nil)
+		}
+		changedIssues = append(changedIssues, fromID, toID)
+	}
+	if err := rows.Close(); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if err := rows.Err(); err != nil {
+		return mapSQLError(err, nil)
+	}
+	return bumpIssueRevisionsTx(ctx, tx, changedIssues)
 }
 
 func removeIncompatibleFederatedBoundaryLinks(
@@ -489,7 +508,7 @@ func removeIncompatibleFederatedBoundaryLinks(
 	for _, id := range compatibleProjectIDs {
 		compatible[id] = struct{}{}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT l.id,
+	rows, err := tx.QueryContext(ctx, `SELECT l.id, l.from_issue_id, l.to_issue_id,
 CASE WHEN f.project_id=$1 THEN t.project_id ELSE f.project_id END AS peer_project_id
 FROM links l JOIN issues f ON f.id=l.from_issue_id JOIN issues t ON t.id=l.to_issue_id
 JOIN federation_bindings peer_binding ON peer_binding.project_id=CASE
@@ -499,14 +518,16 @@ WHERE f.project_id<>t.project_id AND (f.project_id=$1 OR t.project_id=$1)`, proj
 		return mapSQLError(err, nil)
 	}
 	var stale []int64
+	var changedIssues []int64
 	for rows.Next() {
-		var linkID, peerProjectID int64
-		if err := rows.Scan(&linkID, &peerProjectID); err != nil {
+		var linkID, fromID, toID, peerProjectID int64
+		if err := rows.Scan(&linkID, &fromID, &toID, &peerProjectID); err != nil {
 			_ = rows.Close()
 			return mapSQLError(err, nil)
 		}
 		if _, ok := compatible[peerProjectID]; !ok {
 			stale = append(stale, linkID)
+			changedIssues = append(changedIssues, fromID, toID)
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -520,7 +541,7 @@ WHERE f.project_id<>t.project_id AND (f.project_id=$1 OR t.project_id=$1)`, proj
 			return mapSQLError(err, nil)
 		}
 	}
-	return nil
+	return bumpIssueRevisionsTx(ctx, tx, changedIssues)
 }
 
 func validateFederatedParentGraph(desired map[db.FoldLinkKey]federatedLinkRow) error {

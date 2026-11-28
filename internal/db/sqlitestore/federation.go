@@ -2794,7 +2794,7 @@ func removeFederatedBoundaryLinksBetweenProjectAndGroup(
 	args = append(args, projectID)
 	args = append(args, groupArgs...)
 	//nolint:gosec // IN values use generated ? placeholders with separately bound integer IDs.
-	if _, err := tx.ExecContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 		DELETE FROM links
 		 WHERE id IN (
 			SELECT l.id
@@ -2803,10 +2803,27 @@ func removeFederatedBoundaryLinksBetweenProjectAndGroup(
 			  JOIN issues t ON t.id = l.to_issue_id
 			 WHERE (f.project_id = ? AND t.project_id IN (`+placeholders+`))
 			    OR (t.project_id = ? AND f.project_id IN (`+placeholders+`))
-		 )`, args...); err != nil {
+		 )
+		RETURNING from_issue_id, to_issue_id`, args...)
+	if err != nil {
 		return fmt.Errorf("remove former federation group boundary links: %w", err)
 	}
-	return nil
+	var changedIssues []int64
+	for rows.Next() {
+		var fromID, toID int64
+		if err := rows.Scan(&fromID, &toID); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan removed federation group boundary link: %w", err)
+		}
+		changedIssues = append(changedIssues, fromID, toID)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close removed federation group boundary links: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate removed federation group boundary links: %w", err)
+	}
+	return bumpIssueRevisionsTx(ctx, tx, changedIssues)
 }
 
 func removeIncompatibleFederatedBoundaryLinks(
@@ -2821,6 +2838,8 @@ func removeIncompatibleFederatedBoundaryLinks(
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.id,
+		       l.from_issue_id,
+		       l.to_issue_id,
 		       CASE WHEN f.project_id = ? THEN t.project_id ELSE f.project_id END AS peer_project_id
 		  FROM links l
 		  JOIN issues f ON f.id = l.from_issue_id
@@ -2837,14 +2856,16 @@ func removeIncompatibleFederatedBoundaryLinks(
 		return fmt.Errorf("list incompatible federation boundary links: %w", err)
 	}
 	var stale []int64
+	var changedIssues []int64
 	for rows.Next() {
-		var linkID, peerProjectID int64
-		if err := rows.Scan(&linkID, &peerProjectID); err != nil {
+		var linkID, fromID, toID, peerProjectID int64
+		if err := rows.Scan(&linkID, &fromID, &toID, &peerProjectID); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scan incompatible federation boundary link: %w", err)
 		}
 		if _, ok := compatible[peerProjectID]; !ok {
 			stale = append(stale, linkID)
+			changedIssues = append(changedIssues, fromID, toID)
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -2858,7 +2879,7 @@ func removeIncompatibleFederatedBoundaryLinks(
 			return fmt.Errorf("delete incompatible federation boundary link %d: %w", linkID, err)
 		}
 	}
-	return nil
+	return bumpIssueRevisionsTx(ctx, tx, changedIssues)
 }
 
 func normalizedFederationHubOrigin(raw string) (string, error) {

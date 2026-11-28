@@ -2,7 +2,6 @@ package pgstore_test
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -99,47 +98,139 @@ func TestEditIssueAtomicSharedTargetDoesNotDeadlockOnLockUpgrade(t *testing.T) {
 	assert.NoError(t, editErr, "EditIssueAtomic must succeed after holder commits")
 	require.Equal(t, deadlocksBefore, pgDatabaseDeadlocks(ctx, t, store),
 		"EditIssueAtomic lock upgrade must record zero PostgreSQL deadlocks")
+}
 
-	// Also verify concurrent EditIssueAtomic writers sharing one target incur
-	// zero PostgreSQL deadlocks.
-	const sharedTargetSources = 4
-	sources := make([]db.Issue, 0, sharedTargetSources)
-	for range sharedTargetSources {
-		src, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
-			ProjectID: project.ID, Title: "shared-target-source", Author: "worker",
-		})
-		require.NoError(t, createErr)
-		sources = append(sources, src)
+// TestLinkWritesFollowProjectBeforeIssueLockOrder pins that EditIssueAtomic,
+// CreateLinkAndEvent, and DeleteLinkAndEvent lock involved projects FOR SHARE
+// before locking issues FOR UPDATE, matching ImportBatch's project-before-issue
+// lock order. Locking issues before projects causes a 40P01 deadlock against a
+// transaction holding projects FOR UPDATE that then locks a target issue.
+func TestLinkWritesFollowProjectBeforeIssueLockOrder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
 	}
-	targetBefore, err := store.IssueByID(ctx, target.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+
+	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
+		Schema: "link_project_lock_order_store", SchemaMode: pgstore.SchemaModeBootstrap,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
 
-	start := make(chan struct{})
-	errs := make(chan error, sharedTargetSources)
-	var ready sync.WaitGroup
-	ready.Add(sharedTargetSources)
-	for _, src := range sources {
-		go func(srcIssue db.Issue) {
-			ready.Done()
-			<-start
-			_, runErr := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
-				IssueID:                 srcIssue.ID,
-				Actor:                   "worker",
-				AddBlocks:               []int64{target.ID},
-				ExpectedLinkProjectUIDs: map[int64]string{target.ID: project.UID},
+	cases := []struct {
+		name  string
+		setup func(*testing.T, db.Issue, db.Issue) func() error
+	}{
+		{
+			name: "EditIssueAtomic",
+			setup: func(_ *testing.T, source, target db.Issue) func() error {
+				return func() error {
+					_, runErr := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{
+						IssueID:                 source.ID,
+						Actor:                   "worker",
+						AddBlocks:               []int64{target.ID},
+						ExpectedLinkProjectUIDs: map[int64]string{target.ID: project.UID},
+					})
+					return runErr
+				}
+			},
+		},
+		{
+			name: "CreateLinkAndEvent",
+			setup: func(_ *testing.T, source, target db.Issue) func() error {
+				return func() error {
+					_, _, runErr := store.CreateLinkAndEvent(ctx,
+						db.CreateLinkParams{FromIssueID: source.ID, ToIssueID: target.ID, Type: "blocks", Author: "worker"},
+						db.LinkEventParams{
+							EventType: "issue.linked", EventIssueID: source.ID,
+							FromShortID: source.ShortID, FromUID: source.UID,
+							ToShortID: target.ShortID, ToUID: target.UID, Actor: "worker",
+						},
+					)
+					return runErr
+				}
+			},
+		},
+		{
+			name: "DeleteLinkAndEvent",
+			setup: func(t *testing.T, source, target db.Issue) func() error {
+				t.Helper()
+				link, _, linkErr := store.CreateLinkAndEvent(ctx,
+					db.CreateLinkParams{FromIssueID: source.ID, ToIssueID: target.ID, Type: "blocks", Author: "worker"},
+					db.LinkEventParams{
+						EventType: "issue.linked", EventIssueID: source.ID,
+						FromShortID: source.ShortID, FromUID: source.UID,
+						ToShortID: target.ShortID, ToUID: target.UID, Actor: "worker",
+					},
+				)
+				require.NoError(t, linkErr)
+				return func() error {
+					_, runErr := store.DeleteLinkAndEvent(ctx, link, db.LinkEventParams{
+						EventType: "issue.unlinked", EventIssueID: source.ID,
+						FromShortID: source.ShortID, FromUID: source.UID,
+						ToShortID: target.ShortID, ToUID: target.UID, Actor: "worker",
+					})
+					return runErr
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: tc.name + "-source", Author: "worker",
 			})
-			errs <- runErr
-		}(src)
-	}
-	ready.Wait()
-	close(start)
-	for range sharedTargetSources {
-		require.NoError(t, <-errs)
-	}
+			require.NoError(t, createErr)
+			target, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: tc.name + "-target", Author: "worker",
+			})
+			require.NoError(t, createErr)
+			op := tc.setup(t, source, target)
 
-	targetAfter, err := store.IssueByID(ctx, target.ID)
-	require.NoError(t, err)
-	require.Equal(t, targetBefore.Revision+sharedTargetSources, targetAfter.Revision)
-	require.Equal(t, deadlocksBefore, pgDatabaseDeadlocks(ctx, t, store),
-		"concurrent shared-target EditIssueAtomic calls must record zero PostgreSQL deadlocks")
+			deadlocksBefore := pgDatabaseDeadlocks(ctx, t, store)
+
+			// Hold projects FOR UPDATE (modeling ImportBatch's first lock).
+			// The link write must block on projects FOR SHARE before taking any
+			// issue lock so locking target FOR UPDATE in projectHolder succeeds
+			// with zero deadlocks.
+			projectHolder, beginErr := store.BeginTx(ctx, nil)
+			require.NoError(t, beginErr)
+			defer func() { _ = projectHolder.Rollback() }()
+			_, execErr := projectHolder.ExecContext(ctx,
+				`SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, project.ID)
+			require.NoError(t, execErr)
+
+			opErrCh := make(chan error, 1)
+			go func() {
+				opErrCh <- op()
+			}()
+
+			select {
+			case opErr := <-opErrCh:
+				require.NoError(t, opErr)
+				require.NoError(t, projectHolder.Commit())
+				t.Fatalf("%s completed while projectHolder held projects FOR UPDATE", tc.name)
+			case <-time.After(300 * time.Millisecond): //nolint:kennlint // deadlinetest: absence window; projectHolder holds projects FOR UPDATE, so the link write stays blocked on projects FOR SHARE
+			}
+
+			_, issueLockErr := projectHolder.ExecContext(ctx,
+				`SELECT 1 FROM issues WHERE id = $1 FOR UPDATE`, target.ID)
+			if issueLockErr == nil {
+				issueLockErr = projectHolder.Commit()
+			}
+			opErr := <-opErrCh
+
+			assert.NoError(t, issueLockErr, "project-first holder must lock target issue without deadlocking against %s", tc.name)
+			assert.NoError(t, opErr, "%s must succeed after project-first holder commits", tc.name)
+			require.Equal(t, deadlocksBefore, pgDatabaseDeadlocks(ctx, t, store),
+				"%s against project-first holder must record zero PostgreSQL deadlocks", tc.name)
+		})
+	}
 }

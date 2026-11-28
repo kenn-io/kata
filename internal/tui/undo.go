@@ -318,17 +318,9 @@ func undoExpectedRevision(entry undoEntry) (int64, bool) {
 	switch entry.kind {
 	case "close", "reopen", "owner.assign", "dates":
 		return entry.revision + 1, true
-	case "body.edit":
-		return entry.revision, true
 	case "priority.set", "label.add", "label.remove", "link.add":
-		switch entry.after.Revision - entry.before.Revision {
-		case 0:
-			return entry.revision, true
-		case 1:
-			return entry.revision + 1, true
-		default:
-			return 0, false
-		}
+		delta := entry.after.Revision - entry.before.Revision
+		return entry.revision + delta, delta == 0 || delta == 1
 	default:
 		return entry.revision, true
 	}
