@@ -257,7 +257,14 @@ func TestDaemonErrorsMapToTheWireTable(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":` + itoa(tc.status) + `,"error":{"code":"mcp_events","message":"MCP Events: private detail https://secret.example","data":{"mcp_code":` + itoa(tc.code) + `,"mcp_data":` + tc.data + `}}}`))
 			}
 			handler := newTestHTTPHandler(t, client, boundTestScope(t))
-			recorder, wire := serve(handler, currentRequest("events/unsubscribe", testEventName, eventsRPC("events/unsubscribe", eventsParams(""))))
+			method := "events/unsubscribe"
+			if tc.desc == "callback policy" {
+				method = "events/subscribe"
+			}
+			recorder, wire := serve(handler, currentRequest(method, testEventName, eventsRPC(method, eventsParams(""))))
+			calls := daemon.calls()
+			require.Len(t, calls, 1)
+			assert.Equal(t, "/api/v1/mcp-"+method, calls[0].Path)
 			wantStatus := http.StatusOK
 			if tc.code == mcpevents.CodeInvalidParams {
 				wantStatus = http.StatusBadRequest // the SDK's HTTP mapping of -32602
