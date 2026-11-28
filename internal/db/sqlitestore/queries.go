@@ -660,6 +660,7 @@ func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueP
 	// issue.created event payload: UID is canonical, short_id is the
 	// rendered display value (spec §11).
 	resolvedTargets := make([]createdLinkTarget, 0, len(links))
+	linkedTargetIDs := make([]int64, 0, len(links))
 	for _, l := range links {
 		var (
 			toIssueID       int64
@@ -710,6 +711,10 @@ func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueP
 			fromID, toID, fromID, toID, l.Type, p.Author); err != nil {
 			return 0, db.Event{}, classifyLinkInsertError(err)
 		}
+		linkedTargetIDs = append(linkedTargetIDs, toIssueID)
+	}
+	if err := bumpIssueRevisionsTx(ctx, tx, linkedTargetIDs); err != nil {
+		return 0, db.Event{}, err
 	}
 
 	payload, err := buildIssueCreatedPayload(db.IssueDocumentPayload{

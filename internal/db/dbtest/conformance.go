@@ -466,6 +466,11 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateProject", "InsertRemoteEvent", "IssueByUID", "MaterializeFederatedProject", "UpsertFederationBinding"},
 		run:     checkIssueRevisionFederationParity,
 	},
+	{
+		name:    "issue revision create initial links",
+		methods: []string{"CreateIssue", "CreateProject", "IssueByID", "UpdatePriorityGuarded"},
+		run:     checkIssueRevisionCreateInitialLinks,
+	},
 	{name: "search status", methods: []string{"SearchFTS", "SearchFTSAny"}, run: checkSearchStatus},
 	{name: "lookalike keeps rewritten body duplicate", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkLookalikeKeepsRewrittenBodyDuplicate},
 	{name: "duplicate survives higher word count distractors", methods: []string{"CreateProject", "CreateIssue", "SearchFTSAny"}, run: checkDuplicateSurvivesHigherWordCountDistractors},

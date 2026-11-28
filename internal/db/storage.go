@@ -273,6 +273,7 @@ type Storage interface {
 	CreateLinkAndEvent(ctx context.Context, p CreateLinkParams, ev LinkEventParams) (Link, Event, error)
 	DeleteLinkByID(ctx context.Context, linkID int64) error
 	DeleteLinkAndEvent(ctx context.Context, link Link, ev LinkEventParams) (Event, error)
+	VerifyMissingLinkIfMatch(ctx context.Context, issueID, linkID, ifMatchRev int64) (Issue, error)
 	LinkByID(ctx context.Context, id int64) (Link, error)
 	LinkByEndpoints(ctx context.Context, fromIssueID, toIssueID int64, linkType string) (Link, error)
 	LinksByIssue(ctx context.Context, issueID int64) ([]Link, error)

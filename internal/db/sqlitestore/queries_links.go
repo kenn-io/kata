@@ -624,3 +624,38 @@ func (d *Store) deleteLinkAndEvent(ctx context.Context, link db.Link, ev db.Link
 	}
 	return evt, nil
 }
+
+// VerifyMissingLinkIfMatch atomically checks that issueID is active, writable,
+// and still at ifMatchRev while linkID does not exist.
+func (d *Store) VerifyMissingLinkIfMatch(
+	ctx context.Context,
+	issueID, linkID, ifMatchRev int64,
+) (db.Issue, error) {
+	return retryWrite1(ctx, d, func() (db.Issue, error) {
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return db.Issue{}, fmt.Errorf("begin: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+
+		current, _, err := lookupIssueForEvent(ctx, tx, issueID)
+		if err != nil {
+			return db.Issue{}, err
+		}
+		if current.Revision != ifMatchRev {
+			return db.Issue{}, &db.RevisionConflictError{CurrentRevision: current.Revision}
+		}
+		var existing int64
+		err = tx.QueryRowContext(ctx, `SELECT id FROM links WHERE id = ?`, linkID).Scan(&existing)
+		if err == nil {
+			return db.Issue{}, db.ErrLinkExists
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return db.Issue{}, fmt.Errorf("check missing link: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return db.Issue{}, fmt.Errorf("commit: %w", err)
+		}
+		return current, nil
+	})
+}

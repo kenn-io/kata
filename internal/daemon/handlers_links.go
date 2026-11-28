@@ -398,6 +398,25 @@ func deleteLinkHandler(cfg ServerConfig) func(context.Context, *api.DeleteLinkRe
 
 		link, err := cfg.DB.LinkByID(ctx, in.LinkID)
 		if errors.Is(err, db.ErrNotFound) {
+			if ifMatchRev != nil {
+				verified, verifyErr := cfg.DB.VerifyMissingLinkIfMatch(ctx, from.ID, in.LinkID, *ifMatchRev)
+				if conflict, ok := errors.AsType[*db.RevisionConflictError](verifyErr); ok {
+					return nil, issueRevisionConflictError(conflict.CurrentRevision)
+				}
+				if errors.Is(verifyErr, db.ErrLinkExists) {
+					return nil, api.NewError(404, "link_not_found", "link not attached to this issue", "", nil)
+				}
+				if errors.Is(verifyErr, db.ErrNotFound) {
+					return nil, api.NewError(http.StatusNotFound, "issue_not_found", "issue not found", "", nil)
+				}
+				if errors.Is(verifyErr, db.ErrFederatedReadOnly) {
+					return nil, federationReadOnlyError(verifyErr)
+				}
+				if verifyErr != nil {
+					return nil, internalAPIError(verifyErr)
+				}
+				from = verified
+			}
 			// Idempotent: no row → no-op envelope.
 			out := &api.MutationResponse{}
 			out.Body.Issue = from

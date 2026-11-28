@@ -950,3 +950,90 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.Equal(t, b2.Revision+1, b3.Revision)
 	return nil
 }
+
+func checkIssueRevisionCreateInitialLinks(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	targetA, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "target-a", Author: "worker-a",
+	})
+	require.NoError(t, err)
+	targetB, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "target-b", Author: "worker-a",
+	})
+	require.NoError(t, err)
+
+	// Two initial links to targetA (parent + blocks) plus one to targetB must
+	// advance targetA once, advance targetB once, keep their updated_at intact,
+	// and keep the new issue at starting revision 1.
+	created, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID,
+		Title:     "child-with-links",
+		Author:    "worker-a",
+		Links: []db.InitialLink{
+			{Type: "parent", ToNumber: targetA.ID},
+			{Type: "blocks", ToNumber: targetA.ID},
+			{Type: "related", ToNumber: targetB.ID},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), created.Revision)
+
+	afterA, err := store.IssueByID(ctx, targetA.ID)
+	require.NoError(t, err)
+	afterB, err := store.IssueByID(ctx, targetB.ID)
+	require.NoError(t, err)
+	require.Equal(t, targetA.Revision+1, afterA.Revision)
+	require.True(t, afterA.UpdatedAt.Equal(targetA.UpdatedAt))
+	require.Equal(t, targetB.Revision+1, afterB.Revision)
+	require.True(t, afterB.UpdatedAt.Equal(targetB.UpdatedAt))
+
+	// Stale revision guard on targetA must fail after initial link creation.
+	p1 := int64(1)
+	_, _, _, err = store.UpdatePriorityGuarded(ctx, db.UpdatePriorityParams{
+		IssueID: targetA.ID, Priority: &p1, Actor: "worker-b", IfMatchRev: &targetA.Revision,
+	})
+	var conflict *db.RevisionConflictError
+	require.ErrorAs(t, err, &conflict)
+	require.NotNil(t, conflict)
+	require.Equal(t, afterA.Revision, conflict.CurrentRevision)
+
+	// Concurrent CreateIssue calls linking to the same targets must succeed without deadlock.
+	const creators = 4
+	start := make(chan struct{})
+	errCh := make(chan error, creators)
+	var wg sync.WaitGroup
+	wg.Add(creators)
+	for i := range creators {
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			links := []db.InitialLink{
+				{Type: "blocks", ToNumber: targetA.ID},
+				{Type: "related", ToNumber: targetB.ID},
+			}
+			if idx%2 == 1 {
+				links[0], links[1] = links[1], links[0]
+			}
+			_, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: "concurrent-linker", Author: "worker-race", Links: links,
+			})
+			errCh <- createErr
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errCh)
+	for createErr := range errCh {
+		require.NoError(t, createErr)
+	}
+	finalA, err := store.IssueByID(ctx, targetA.ID)
+	require.NoError(t, err)
+	finalB, err := store.IssueByID(ctx, targetB.ID)
+	require.NoError(t, err)
+	require.Equal(t, afterA.Revision+creators, finalA.Revision)
+	require.Equal(t, afterB.Revision+creators, finalB.Revision)
+	return nil
+}
