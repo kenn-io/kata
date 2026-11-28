@@ -521,6 +521,19 @@ the deadline in run detail. CLI and MCP reads return the server verdict at
 request time. Older daemons omit `staleness` when they have not evaluated it.
 Completed runs omit the field too.
 
+### Reap abandoned evidence
+
+Preview one run before recording an operator decision:
+
+```sh
+kata cron run reap <run-uid> --json
+kata cron run reap <run-uid> --apply --json
+```
+
+Without `--apply`, reap writes nothing. `--force` permits a running run before its deadline; it does not bypass revision checks or authorization. Reap records `unknown` using the current read revision. It preserves the starter, summary and start/end evidence; it does not stop a process. The ordinary `cron.run.observed` event names the operator. Refresh and retry after a conflict. Prefer the project's hub, where observations converge. A late adapter can report the true outcome after refreshing the revision.
+
+The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force`. It requires ordinary project write authorization. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
+
 ### Advisory run state machine
 
 Adapters should follow these transitions. Kata stores evidence without
@@ -531,6 +544,7 @@ starting processes or enforcing this protocol.
 | New run | `running` | Adapter at launch |
 | `running` | `running` with changed evidence | Adapter progress; advances `updated_at` |
 | `running` | `succeeded`, `failed`, `cancelled`, or `unknown` | Adapter after execution |
+| `running` | `unknown` | Operator through `reap` |
 | `unknown` | `succeeded`, `failed`, or `cancelled` | Adapter with late evidence and the current revision |
 | Terminal outcome | Any supported status | Store permits it; adapters should preserve a known outcome |
 
@@ -595,6 +609,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `DELETE` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `archiveCronWorkflow` | `workflow delete` | `cron_workflow_delete` |
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/restore` | `restoreCronWorkflow` | `workflow restore` | `cron_workflow_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
+| `POST` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` | `reapCronRun` | `run reap` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 
