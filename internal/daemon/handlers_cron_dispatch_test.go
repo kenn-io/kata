@@ -206,3 +206,31 @@ func TestCronDispatchExplanationRedactsFailureAndObservation(t *testing.T) {
 		require.NotContains(t, string(raw), "local-sensitive-detail")
 	})
 }
+
+func TestCronDispatchExplanationInvalidOwnerRecipient(t *testing.T) {
+	env := testenv.New(t)
+	p, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Recurring commitment", Author: "operator"})
+	require.NoError(t, err)
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Review", Actor: "operator", Definition: cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 60}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Review"}, Overlap: "allow", Catchup: "all"}})
+	require.NoError(t, err)
+	owner := "owner\x00private"
+	_, _, _, err = env.DB.UpdateOwner(t.Context(), parent.ID, &owner, "operator")
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	for range 2 {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/dispatch", p.ID, job.UID), nil)
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		require.Equalf(t, http.StatusOK, response.Code, "%s", response.Body.String())
+		var body api.CronDispatchExplanation
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+		require.Equal(t, cron.DispatchRecipientInvalid, body.Gate.Reason)
+		require.Equal(t, cron.DispatchRecipientInvalid.PublicDetail(), body.Gate.Detail)
+		require.NotContains(t, response.Body.String(), "private")
+	}
+	require.Empty(t, logs.String(), "expected invalid-state explanations must not flood daemon logs")
+}

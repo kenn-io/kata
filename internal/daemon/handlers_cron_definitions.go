@@ -200,7 +200,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		in.UID = strings.ToUpper(strings.TrimSpace(in.UID))
 		now := time.Now().UTC()
 		gate, err := cfg.DB.ExplainRecurringCron(ctx, in.ProjectID, in.UID, now)
-		if err != nil && !errors.Is(err, cron.ErrInvalid) {
+		if err != nil && gate.Reason == cron.DispatchError {
 			logger := cfg.Logger
 			if logger == nil {
 				logger = slog.Default()
