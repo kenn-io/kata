@@ -166,7 +166,7 @@ func syncFederationOnceWithPulledEvents(
 	binding = current
 	for {
 		pushThisTurn := allowPush && binding.PushEnabled
-		remaining, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, credentialStores...)
+		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, credentialStores...)
 		if err != nil || !remaining {
 			return err
 		}
@@ -181,9 +181,11 @@ func syncFederationOnceWithPulledEvents(
 	}
 }
 
-// syncFederationOnceWithFence runs one sync turn. It reports true when a
+// syncFederationOnceWithFence runs one sync turn. It reports remaining when a
 // relay stream stopped at its turn budget with deliveries still pending, so
 // the caller schedules another turn promptly instead of waiting an interval.
+// It reports pushed when the turn delivered its pending events to the hub,
+// even if the pull after the push failed.
 // pushThisTurn controls whether this invocation may push; binding.PushEnabled
 // remains the durable write capability used to guard destructive resets.
 func syncFederationOnceWithFence(
@@ -196,12 +198,12 @@ func syncFederationOnceWithFence(
 	onPulledEvents func(projectID int64, events []db.Event),
 	validateLease func(context.Context) error,
 	credentialStores ...config.FederationCredentialStore,
-) (bool, error) {
+) (bool, bool, error) {
 	if creds.RelayEnrollmentPending {
-		return false, ErrRelayEnrollmentPending
+		return false, false, ErrRelayEnrollmentPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return false, err
+		return false, false, err
 	}
 	hubURL := creds.HubURL
 	if hubURL == "" {
@@ -213,11 +215,11 @@ func syncFederationOnceWithFence(
 	}
 	if pushThisTurn {
 		if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
-			return false, err
+			return false, false, err
 		}
 	} else if binding.RelayConfig != nil {
 		if err := store.RecordFederationSyncPullStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	client, err := NewClient(ctx, hubURL, creds.Token, clientOptsForCredential(opts, creds))
@@ -225,32 +227,33 @@ func syncFederationOnceWithFence(
 		if !pushThisTurn && binding.RelayConfig == nil {
 			_, startedAt, startErr := startFederationPull(ctx, store, binding.ProjectID)
 			if startErr != nil {
-				return false, errors.Join(err, startErr)
+				return false, false, errors.Join(err, startErr)
 			}
 			at := time.Now().UTC()
 			if at.Before(startedAt) {
 				at = startedAt
 			}
-			return false, recordFederationSyncErrorAt(ctx, store, binding.ProjectID, err, at)
+			return false, false, recordFederationSyncErrorAt(ctx, store, binding.ProjectID, err, at)
 		}
-		return false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+		return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 	}
 	if binding.RelayConfig != nil {
 		turn := &relaySyncTurn{}
 		if err := syncRelayBinding(ctx, store, binding, hubProjectID, client, onPulledEvents, validateLease, turn); err != nil {
 			if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
-				return false, leaseErr
+				return false, false, leaseErr
 			}
 			err = recordRelayUpstreamRejection(ctx, store, binding, err)
-			return false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+			return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 		}
-		return turn.remaining, nil
+		return turn.remaining, true, nil
 	}
 	credentials := config.FederationCredentialStore(config.DefaultFederationCredentialStore())
 	if len(credentialStores) > 0 && credentialStores[0] != nil {
 		credentials = credentialStores[0]
 	}
-	return false, syncDirectSpoke(ctx, store, binding, pushThisTurn, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
+	pushed, err := syncDirectSpoke(ctx, store, binding, pushThisTurn, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
+	return false, pushed, err
 }
 
 // syncDirectSpoke pushes and pulls one ordinary spoke binding to completion.
@@ -552,7 +555,7 @@ func syncDirectSpoke(
 	validateLease func(context.Context) error,
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
-) (retErr error) {
+) (pushed bool, err error) {
 	runStartBinding, awaited := binding, false
 	var pushErr error
 	if pushThisTurn {
@@ -561,19 +564,37 @@ func syncDirectSpoke(
 		err := pushDirectSpoke(ctx, store, &binding, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
 		if awaited = errors.Is(err, db.ErrFederationPushAwaitsPull); err != nil && !awaited {
 			if !isFederationProjectNotEnrolledError(err) {
-				return err
+				return false, err
 			}
 			// The hub moved an issue this push touches into a project the
 			// spoke has not joined. Pull anyway, so hub work keeps arriving
 			// and the move parks the issue. The refusal is still returned.
 			pushErr = err
-			defer func() {
-				if !errors.Is(retErr, pushErr) {
-					retErr = errors.Join(pushErr, retErr)
-				}
-			}()
 		}
 	}
+	pushed = pushThisTurn && pushErr == nil && !awaited
+	err = pullDirectSpoke(ctx, store, binding, runStartBinding, pushErr, awaited, hubProjectID, client, onPulledEvents, validateLease, opts)
+	if pushErr != nil && !errors.Is(err, pushErr) {
+		err = errors.Join(pushErr, err)
+	}
+	return pushed, err
+}
+
+// pullDirectSpoke pulls one ordinary spoke binding after its push. pushErr is
+// a push refusal the pull still runs after, and awaited reports a push that
+// waits for the hub's history.
+func pullDirectSpoke(
+	ctx context.Context,
+	store db.Storage,
+	binding, runStartBinding db.FederationBinding,
+	pushErr error,
+	awaited bool,
+	hubProjectID int64,
+	client *Client,
+	onPulledEvents func(projectID int64, events []db.Event),
+	validateLease func(context.Context) error,
+	opts clientpkg.Opts,
+) error {
 	// pollReason says why this pass polls the hub instead of leaving the
 	// pull to a held poll.
 	var pollReason string
@@ -2229,8 +2250,8 @@ type awaitingMoveSource struct {
 // drain admission refused the turn, and retry fires when it may admit one.
 type spokeTurn struct {
 	remaining bool
-	// pushed reports that the turn's replication finished without error,
-	// even when err holds a failed claim retry.
+	// pushed reports that the turn delivered its pending events to the hub,
+	// even when err holds a failed pull or claim retry.
 	pushed bool
 	err    error
 	denied bool
@@ -2321,11 +2342,11 @@ func pendingMoveSources(ctx context.Context, store db.Storage, projectID int64, 
 }
 
 // runSpoke gives one spoke a sync turn and reports whether that turn stopped
-// at its budget with deliveries still pending. pushed reports that the turn's
-// replication finished without error, even when its claim retries failed. A
-// turn that ends with a
-// retryable hub refusal also returns the retry identity it used, read while
-// the turn still holds the project's sync lock.
+// at its budget with deliveries still pending. pushed reports that the turn
+// delivered its pending events to the hub, even when its pull or claim
+// retries failed. A turn that ends with a retryable hub refusal also returns
+// the retry identity it used, read while the turn still holds the project's
+// sync lock.
 func (r *Runner) runSpoke(
 	ctx context.Context,
 	spoke activeSpokeBinding,
@@ -2397,7 +2418,7 @@ func (r *Runner) runSpoke(
 			r.OnPulledEventsFrom(projectID, events, fork)
 		}
 	}
-	remaining, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
+	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
 	}
@@ -2416,7 +2437,7 @@ func (r *Runner) runSpoke(
 			errs = append(errs, err)
 		}
 	}
-	return remaining, syncErr == nil, identity, errors.Join(errs...)
+	return remaining, pushed, identity, errors.Join(errs...)
 }
 
 // RetryPendingClaimsOnce retries offline spoke claim requests against their

@@ -3,6 +3,11 @@ package federation
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -510,6 +515,65 @@ func TestRunnerWakePushesMoveWhenTheSourceClaimRetryFails(t *testing.T) {
 	wake.WakeAll()
 	awaitDebounce(t, debounces)
 
+	got, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err, "the hub has the issue before the next interval")
+	assert.Equal(t, destination.hub.ID, got.ProjectID, "the hub has the move before the next interval")
+}
+
+// A source whose events reach the hub counts as pushed even when its pull
+// fails afterwards, so the move it unblocks still lands in the same pass.
+func TestRunnerWakePushesMoveWhenTheSourcePullFails(t *testing.T) {
+	hub := testenv.New(t)
+	spoke := testenv.New(t)
+	t.Setenv("KATA_HOME", t.TempDir())
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var sourcePullPath atomic.Value
+	sourcePullPath.Store("")
+	var failPulls atomic.Bool
+	var failedPulls atomic.Int32
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failPulls.Load() && r.Method == http.MethodGet && r.URL.Path == sourcePullPath.Load() && !r.URL.Query().Has("wait") {
+			failedPulls.Add(1)
+			http.Error(w, "pull unavailable", http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	bound := bindSpokeProjects(t, hub.DB, spoke.DB, front.URL, 2)
+	destination, source := bound[0], bound[1]
+	require.Less(t, destination.spoke.ID, source.spoke.ID)
+	sourcePullPath.Store(fmt.Sprintf("/api/v1/projects/%d/federation/events", source.hub.ID))
+
+	wake := NewWakeQueue()
+	results := newSpokeResults()
+	runner, debounces := newWakeRunner(t, spoke, wake, results)
+	runner.OnError = func(error) {}
+	ctx := t.Context()
+	go func() { _ = runner.Run(ctx) }()
+	results.await(t, destination.spoke.ID, source.spoke.ID)
+
+	issue, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.spoke.ID, Title: "moved before its first push", Author: "tester"})
+	require.NoError(t, err)
+	_, err = spoke.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: issue.ID, FromProjectID: source.spoke.ID, ToProjectID: destination.spoke.ID,
+		IfMatchRev: issue.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	// A pull that never finished makes the source pull again in its next
+	// turn, even while the hub holds its poll.
+	require.NoError(t, spoke.DB.RecordFederationSyncPullStarted(ctx, source.spoke.ID, time.Now().UTC()))
+	failPulls.Store(true)
+	wake.WakeAll()
+	awaitDebounce(t, debounces).fire <- time.Now()
+	results.await(t, destination.spoke.ID, source.spoke.ID)
+	// The runner debounces this wake only after the pass ends.
+	wake.WakeAll()
+	awaitDebounce(t, debounces)
+
+	require.Positive(t, failedPulls.Load(), "the source's pull failed")
 	got, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err, "the hub has the issue before the next interval")
 	assert.Equal(t, destination.hub.ID, got.ProjectID, "the hub has the move before the next interval")
