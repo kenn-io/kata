@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -48,9 +50,13 @@ func TestCronDispatchContractObservation(t *testing.T) {
 	initial := read()
 	require.Contains(t, initial, `"observing_since":`)
 	require.Contains(t, initial, `"last":null`)
+	require.Contains(t, initial, `"last_non_idle":null`)
 	candidate := db.RecurringCronCandidate{ProjectID: project.ID, ProjectUID: project.UID, JobUID: job.UID}
 	require.NoError(t, recorder.Record(t.Context(), candidate, db.DispatchRecurringCronOut{Reason: cron.DispatchIdle}, nil, time.Now()))
 	idle := read()
-	require.Contains(t, idle, `"reason":"idle"`)
+	var observed api.CronDispatchExplanation
+	require.NoError(t, json.Unmarshal([]byte(idle), &observed))
+	require.NotNil(t, observed.Last)
+	require.Equal(t, cron.DispatchIdle, observed.Last.Reason)
 	require.Contains(t, idle, `"last_non_idle":null`)
 }

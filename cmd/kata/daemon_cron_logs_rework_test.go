@@ -45,20 +45,10 @@ func TestDaemonCronLogsSkipsUnsupportedRecords(t *testing.T) {
 	require.Equal(t, 5, len(strings.Split(strings.TrimSpace(warnings), "\n")))
 }
 
-func TestDaemonCronLogsTailUnsupported(t *testing.T) {
-	setupHooksDir(t)
-	resetFlags(t)
-	_, _, err := executeRootCapture(t, t.Context(), "daemon", "logs", "--cron", "--tail")
-	var usage *cliError
-	require.ErrorAs(t, err, &usage)
-	require.Equal(t, ExitUsage, usage.ExitCode)
-	require.Contains(t, usage.Message, "tail")
-}
-
 func TestDaemonCronLogsRejectsIncompatibleSelectors(t *testing.T) {
 	setupHooksDir(t)
 	for _, flags := range [][]string{
-		{"--hooks", "--cron"}, {"--cron", "--failed-only"}, {"--cron", "--event-type", "issue.created"},
+		{"--cron", "--tail"}, {"--hooks", "--cron"}, {"--cron", "--failed-only"}, {"--cron", "--event-type", "issue.created"},
 		{"--cron", "--hook-index", "0"}, {"--hooks", "--job-uid", "job"}, {"--hooks", "--reason", "idle"},
 	} {
 		resetFlags(t)
@@ -66,5 +56,8 @@ func TestDaemonCronLogsRejectsIncompatibleSelectors(t *testing.T) {
 		var usage *cliError
 		require.ErrorAs(t, err, &usage, flags)
 		require.Equal(t, ExitUsage, usage.ExitCode, flags)
+		if flags[1] == "--tail" {
+			require.Contains(t, usage.Message, "tail")
+		}
 	}
 }
