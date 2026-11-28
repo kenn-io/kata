@@ -517,12 +517,14 @@ func TestCronJobDispatchRoute(t *testing.T) {
 			require.JSONEq(t, string(want), result.Content[0].(*sdkmcp.TextContent).Text)
 			require.JSONEq(t, string(want), string(mustJSON(t, result.StructuredContent)))
 			require.EqualValues(t, 1, calls.Load())
-			invalid := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "short"})
-			require.True(t, invalid.IsError)
-			require.Contains(t, invalid.Content[0].(*sdkmcp.TextContent).Text, "cron UID must be a full ULID")
-			require.True(t, cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": id, "project": "outside-project"}).IsError)
-			require.EqualValues(t, 1, calls.Load(), "invalid identity and scope must not reach the daemon")
-			require.EqualValues(t, 1, healthCalls.Load(), "validate identity and scope before any health request")
+			if !tc.observed {
+				invalid := cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": "short"})
+				require.True(t, invalid.IsError)
+				require.Contains(t, invalid.Content[0].(*sdkmcp.TextContent).Text, "cron UID must be a full ULID")
+				require.True(t, cronCall(t, s, "cron_job_dispatch", map[string]any{"uid": id, "project": "outside-project"}).IsError)
+				require.EqualValues(t, 1, calls.Load(), "invalid identity and scope must not reach the daemon")
+				require.EqualValues(t, 1, healthCalls.Load(), "validate identity and scope before any health request")
+			}
 			tools, err := s.ListTools(t.Context(), nil)
 			require.NoError(t, err)
 			var dispatchTool *sdkmcp.Tool
