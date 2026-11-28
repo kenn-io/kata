@@ -191,7 +191,6 @@ rejects unknown arguments before sending any request to the callback URL.
 
 To stop delivery immediately, call `events/unsubscribe` with the same `name`
 and `arguments`, and a `delivery` object containing the callback `url`.
-The legacy `mode: "webhook"` field is also accepted.
 
 The callback URL must use HTTPS, and by default every resolved address must be
 publicly routable. For a private-network receiver, operators can configure an
@@ -278,8 +277,7 @@ concurrent challenges for one principal and URL are coalesced.
 Events deliveries follow the Standard Webhooks signature scheme:
 
 - `webhook-id`: identifies the message independently of `eventId`. A terminated
-  notice uses `msg_terminated_…`. Pending deliveries staged before this change
-  retain their original ID through retries.
+  notice uses `msg_terminated_…`.
 - `webhook-timestamp`: holds a fresh Unix-seconds signing time.
 - `webhook-signature`: holds one or more `v1,<base64-signature>` values, each
   computed as HMAC-SHA256 over `webhook-id + "." + webhook-timestamp + "." + body`
