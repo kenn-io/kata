@@ -117,6 +117,32 @@ func TestSubscribeForwardsWireShapeAndScope(t *testing.T) {
 		"an omitted MCP selection asks the daemon for every project explicitly")
 }
 
+func TestSubscribeDeliveryStatusPolicyCategory(t *testing.T) {
+	for _, tc := range []struct {
+		category string
+		present  bool
+	}{
+		{"destination_not_allowed", false}, {"timeout", true},
+	} {
+		t.Run(tc.category, func(t *testing.T) {
+			daemon, client := newRecordingDaemon(t)
+			daemon.reply = func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"sub_fixture","refresh_before":null,"delivery_status":{"active":true,"last_error":"` + tc.category + `"}}`))
+			}
+			handler := newTestHTTPHandler(t, client, boundTestScope(t))
+			recorder, wire := serve(handler, currentRequest("events/subscribe", testEventName, eventsRPC("events/subscribe", eventsParams(""))))
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			status := wire["result"].(map[string]any)["deliveryStatus"].(map[string]any)
+			if tc.present {
+				assert.Equal(t, tc.category, status["lastError"])
+			} else {
+				assert.NotContains(t, status, "lastError")
+			}
+		})
+	}
+}
+
 func TestForwarderScopeFollowsTheScopeMode(t *testing.T) {
 	all := NewAllScope()
 	allowlist, err := NewAllowlistScope([]ProjectIdentity{
@@ -208,19 +234,21 @@ func TestMalformedParamsAreInvalidParams(t *testing.T) {
 
 func TestDaemonErrorsMapToTheWireTable(t *testing.T) {
 	for _, tc := range []struct {
-		desc   string
-		status int
-		code   int
-		data   string
-		name   string
+		desc     string
+		status   int
+		code     int
+		data     string
+		name     string
+		wantCode int
 	}{
-		{"not found", 404, mcpevents.CodeNotFound, `{"kind":"subscription"}`, "NotFound"},
-		{"forbidden", 403, mcpevents.CodeForbidden, `{"reason":"scope"}`, "Forbidden"},
-		{"exhausted", 429, mcpevents.CodeResourceExhausted, `{"limit":"subscriptions","max":128}`, "ResourceExhausted"},
-		{"unsupported", 400, mcpevents.CodeUnsupported, `{"feature":"deliveryMode"}`, "Unsupported"},
-		{"callback", 502, mcpevents.CodeCallbackEndpoint, `{"reason":"timeout"}`, "CallbackEndpointError"},
-		{"invalid", 400, mcpevents.CodeInvalidParams, `{"reason":"invalid_secret"}`, "InvalidParams"},
-		{"disabled", 503, mcpevents.CodeUnavailable, `{"reason":"events_not_configured"}`, "Unavailable"},
+		{"not found", 404, mcpevents.CodeNotFound, `{"kind":"subscription"}`, "NotFound", 0},
+		{"forbidden", 403, mcpevents.CodeForbidden, `{"reason":"scope"}`, "Forbidden", 0},
+		{"exhausted", 429, mcpevents.CodeResourceExhausted, `{"limit":"subscriptions","max":128}`, "ResourceExhausted", 0},
+		{"unsupported", 400, mcpevents.CodeUnsupported, `{"feature":"deliveryMode"}`, "Unsupported", 0},
+		{"callback", 502, mcpevents.CodeCallbackEndpoint, `{"reason":"timeout"}`, "CallbackEndpointError", 0},
+		{"callback policy", 502, mcpevents.CodeCallbackEndpoint, `{"reason":"destination_not_allowed"}`, "Forbidden", mcpevents.CodeForbidden},
+		{"invalid", 400, mcpevents.CodeInvalidParams, `{"reason":"invalid_secret"}`, "InvalidParams", 0},
+		{"disabled", 503, mcpevents.CodeUnavailable, `{"reason":"events_not_configured"}`, "Unavailable", 0},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			daemon, client := newRecordingDaemon(t)
@@ -237,7 +265,11 @@ func TestDaemonErrorsMapToTheWireTable(t *testing.T) {
 			}
 			require.Equal(t, wantStatus, recorder.Code, recorder.Body.String())
 			errObj := wire["error"].(map[string]any)
-			assert.InDelta(t, float64(tc.code), errObj["code"], 0.5)
+			wantCode := tc.code
+			if tc.wantCode != 0 {
+				wantCode = tc.wantCode
+			}
+			assert.InDelta(t, float64(wantCode), errObj["code"], 0.5)
 			assert.Equal(t, tc.name, errObj["message"])
 			wantData := map[string]any{}
 			require.NoError(t, jsonUnmarshal(tc.data, &wantData))

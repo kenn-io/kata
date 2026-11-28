@@ -138,14 +138,18 @@ func TestDeliveryAcknowledgesAPingOn2xx(t *testing.T) {
 		hits := sk.all()
 		require.Len(t, hits, 1)
 		first := hits[0]
-		assert.True(t, strings.HasPrefix(first.id, "evt_"), first.id)
+		assert.True(t, strings.HasPrefix(first.id, "msg_"), first.id)
 		assert.Equal(t, result.ID, first.subscription)
 		assert.Equal(t, "application/json", first.contentType)
 		verifySignature(t, first, testSecret(1))
 		var envelope map[string]any
 		require.NoError(t, json.Unmarshal(first.body, &envelope))
+		eventID, ok := envelope["eventId"].(string)
+		require.True(t, ok)
+		assert.True(t, strings.HasPrefix(eventID, "evt_"), eventID)
+		assert.NotEqual(t, first.id, eventID)
 		assert.Equal(t, map[string]any{
-			"eventId": first.id, "name": mcpevents.EventName, "timestamp": "2026-10-20T12:00:00Z",
+			"eventId": eventID, "name": mcpevents.EventName, "timestamp": "2026-10-20T12:00:00Z",
 			"data": map[string]any{"recipient": "example-user"}, "cursor": nil,
 		}, envelope, "a ping names only the recipient and carries no replay cursor")
 
@@ -211,6 +215,7 @@ func TestDeliveryChangeDuringARetryFollowsIt(t *testing.T) {
 		hits := sk.all()
 		require.Len(t, hits, 3, "the retry, then one ping for both later changes")
 		assert.Equal(t, hits[0].id, hits[1].id)
+		assert.Equal(t, hits[0].body, hits[1].body)
 		assert.NotEqual(t, hits[1].id, hits[2].id)
 		row := h.row(result.ID)
 		assert.False(t, row.Dirty)
