@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -573,17 +574,31 @@ func syncDirectSpoke(
 			}()
 		}
 	}
-	if pushErr == nil && !awaited && hubHoldsPull(ctx, binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(hubProjectID)) {
-		interrupted, err := federationPullInterrupted(ctx, store, binding.ProjectID)
-		if err != nil {
-			return err
-		}
-		if !interrupted {
-			// A poll at this cursor, or an older one, is out at the hub,
-			// which answers it as soon as anything new is visible, and that
-			// answer wakes the runner. An ordinary poll now would return an
-			// empty page. The watcher records the pull when the hub answers.
-			return nil
+	// pollReason says why this pass polls the hub instead of leaving the
+	// pull to a held poll.
+	var pollReason string
+	switch {
+	case pushErr != nil:
+		pollReason = "push refused"
+	case awaited:
+		pollReason = "push awaits pull"
+	default:
+		held, miss := hubHoldsPull(ctx, binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(hubProjectID))
+		pollReason = miss
+		if held {
+			interrupted, err := federationPullInterrupted(ctx, store, binding.ProjectID)
+			if err != nil {
+				return err
+			}
+			if !interrupted {
+				// A poll at this cursor, or an older one, is out at the hub,
+				// which answers it as soon as anything new is visible, and
+				// that answer wakes the runner. An ordinary poll now would
+				// return an empty page. The watcher records the pull when the
+				// hub answers.
+				return nil
+			}
+			pollReason = "pull interrupted"
 		}
 	}
 	hubPull := hubPullRetriesFromContext(ctx)
@@ -614,6 +629,10 @@ func syncDirectSpoke(
 		}
 		return recordFederationSyncErrorAt(ctx, store, binding.ProjectID, pullErr, at)
 	}
+	// An operator logging at debug level can see why a spoke that holds polls
+	// still sent this one.
+	slog.DebugContext(ctx, "federation pass polls the hub",
+		"project_id", binding.ProjectID, "cursor", binding.PullCursorEventID, "reason", pollReason)
 	body, advertised, err := client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, federationPollLimit, 0)
 	if err != nil {
 		return recordPullError(err)

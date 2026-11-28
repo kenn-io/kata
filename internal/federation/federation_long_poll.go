@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"net/http/httptrace"
 	"strconv"
@@ -141,19 +140,13 @@ func withHubLongPolls(ctx context.Context, polls *hubLongPolls) context.Context 
 
 // hubHoldsPull reports whether the hub is holding this binding's poll at
 // cursor, or at an older one, for the same hub address, bearer and hub
-// project, so an ordinary poll now would return an empty page. A poll held for
-// another target, such as the address before an endpoint change, no longer
-// stands for the binding; it is ended so the watcher polls the current target.
-// When it reports false, it logs why at debug level, so the plain poll that
-// follows can be explained.
-func hubHoldsPull(ctx context.Context, projectID, cursor int64, target string) bool {
-	reason := hubHeldPullMiss(ctx, projectID, cursor, target)
-	if reason == "" {
-		return true
-	}
-	slog.DebugContext(ctx, "federation pass polls the hub: no held poll covers the binding",
-		"project_id", projectID, "cursor", cursor, "reason", reason)
-	return false
+// project, so an ordinary poll now would return an empty page. When it reports
+// false, miss says why, in a short fixed phrase. A poll held for another
+// target, such as the address before an endpoint change, no longer stands for
+// the binding; it is ended so the watcher polls the current target.
+func hubHoldsPull(ctx context.Context, projectID, cursor int64, target string) (held bool, miss string) {
+	miss = hubHeldPullMiss(ctx, projectID, cursor, target)
+	return miss == "", miss
 }
 
 // hubHeldPullMiss returns why no held poll covers the binding at cursor and

@@ -108,69 +108,108 @@ func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) 
 		5*time.Second, 20*time.Millisecond)
 }
 
-// lockedBuffer collects log output written from the runner's goroutines.
-type lockedBuffer struct {
+// debugLog collects the default logger's records, debug level included,
+// written from the runner's goroutines.
+type debugLog struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
 }
 
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
+func (l *debugLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
 }
 
-// A pass that polls the hub because no held poll covers the binding says why
-// at debug level: a one-off pass holds no polls, and a runner's first pass
-// comes before the binding has a watcher.
-func TestFederationPassLogsWhyNoHeldPollCoversTheBinding(t *testing.T) {
-	logs := &lockedBuffer{}
+// captureDebugLog sends the default logger to a debugLog at debug level until
+// the test ends.
+func captureDebugLog(t *testing.T) *debugLog {
+	t.Helper()
+	logs := &debugLog{}
 	original, output, flags := slog.Default(), log.Writer(), log.Flags()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() {
+		// Restoring the default handler leaves the standard logger writing
+		// to the replaced one, so restore it too.
 		slog.SetDefault(original)
 		log.SetOutput(output)
 		log.SetFlags(flags)
 	})
+	return logs
+}
+
+// hubPoll is a plain poll a pass sent, as its debug line reports it.
+type hubPoll struct {
+	projectID int64
+	reason    string
+}
+
+// hubPolls returns, in order, the plain polls that passes logged.
+func (l *debugLog) hubPolls(t *testing.T) []hubPoll {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var polls []hubPoll
+	for line := range bytes.Lines(l.buf.Bytes()) {
+		var record struct {
+			Level     string `json:"level"`
+			Msg       string `json:"msg"`
+			ProjectID int64  `json:"project_id"`
+			Reason    string `json:"reason"`
+		}
+		require.NoError(t, json.Unmarshal(line, &record))
+		if record.Msg == "federation pass polls the hub" {
+			require.Equal(t, "DEBUG", record.Level)
+			polls = append(polls, hubPoll{projectID: record.ProjectID, reason: record.Reason})
+		}
+	}
+	return polls
+}
+
+// A pass that sends a plain poll says why at debug level, and a pass that a
+// held poll covers says nothing. A one-off pass holds no polls, a runner's
+// first pass comes before the binding has a watcher, and a pull that started
+// and never finished is retried even while a held poll covers the binding.
+func TestFederationPassLogsWhyItPollsTheHub(t *testing.T) {
+	logs := captureDebugLog(t)
 	h := newHubSpokeHarness(t, false)
-	// misses returns, in order, the reasons logged for each pass that polled
-	// the hub for the spoke project.
-	misses := func() []string {
-		logs.mu.Lock()
-		defer logs.mu.Unlock()
+	reasons := func() []string {
 		var reasons []string
-		for line := range bytes.Lines(logs.buf.Bytes()) {
-			var record struct {
-				Level     string `json:"level"`
-				Msg       string `json:"msg"`
-				ProjectID int64  `json:"project_id"`
-				Reason    string `json:"reason"`
-			}
-			require.NoError(t, json.Unmarshal(line, &record))
-			if record.Msg == "federation pass polls the hub: no held poll covers the binding" && record.ProjectID == h.spokeProject.ID {
-				require.Equal(t, "DEBUG", record.Level)
-				reasons = append(reasons, record.Reason)
+		for _, poll := range logs.hubPolls(t) {
+			if poll.projectID == h.spokeProject.ID {
+				reasons = append(reasons, poll.reason)
 			}
 		}
 		return reasons
 	}
 
 	require.NoError(t, (&Runner{DB: h.spokeDB}).RunOnce(t.Context()))
-	require.Equal(t, []string{"held polls off"}, misses())
+	require.Equal(t, []string{"held polls off"}, reasons())
 
-	turns := make(chan int64, 1)
-	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnSpokeResult: func(id int64, _ error) {
+	h.holdForever.Store(true)
+	turns := make(chan int64, 4)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 100 * time.Millisecond, OnSpokeResult: func(id int64, _ error) {
 		select {
 		case turns <- id:
 		default:
 		}
 	}})
-	select {
-	case <-turns:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the runner's first pass did not finish")
+	awaitPasses := func(count int) {
+		for range count {
+			select {
+			case <-turns:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the runner stopped its interval passes")
+			}
+		}
 	}
-	require.Equal(t, []string{"held polls off", "no watcher"}, misses())
+	awaitPasses(3)
+	require.Equal(t, int64(1), h.pollsWithWait.Load(), "the spoke did not hold one poll at the hub")
+	require.Equal(t, []string{"held polls off", "no watcher"}, reasons())
+
+	require.NoError(t, h.spokeDB.RecordFederationSyncPullStarted(t.Context(), h.spokeProject.ID, time.Now().UTC()))
+	awaitPasses(3)
+	require.Equal(t, []string{"held polls off", "no watcher", "pull interrupted"}, reasons())
 }
 
 // front starts a server that sends each request to serve along with a proxy
