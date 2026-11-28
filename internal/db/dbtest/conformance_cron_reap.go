@@ -118,8 +118,16 @@ func checkCronRunReapRestoredDeadline(t *testing.T, source db.Storage, backend B
 	run, err := restored.CronRun(ctx, target.ID, id)
 	require.NoError(t, err)
 	require.Equal(t, evidenceTime, run.UpdatedAt)
-	deadline := cron.Staleness(run.Status, run.UpdatedAt, job.Definition.TimeoutSeconds, evidenceTime).StaleAt
-	require.True(t, cron.Staleness(run.Status, run.UpdatedAt, job.Definition.TimeoutSeconds, deadline).Stale)
+	staleness := cron.Staleness(run.Status, run.UpdatedAt, job.Definition.TimeoutSeconds, evidenceTime)
+	if staleness == nil {
+		t.Fatal("running cron run has no staleness deadline")
+	}
+	deadline := staleness.StaleAt
+	atDeadline := cron.Staleness(run.Status, run.UpdatedAt, job.Definition.TimeoutSeconds, deadline)
+	if atDeadline == nil {
+		t.Fatal("running cron run has no staleness at its deadline")
+	}
+	require.True(t, atDeadline.Stale)
 	reaped, err := restored.ReapCronRun(ctx, db.ReapCronRun{
 		ProjectID: target.ID, UID: id, Actor: "operator", ExpectedRevision: run.Revision, Now: deadline,
 	})
