@@ -45,6 +45,27 @@ func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	}
 	return cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}}))
 }
+
+const cronDispatchAPIVersion = "0.76.0"
+
+func (h toolHandlers) cronJobDispatch(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.ExplainCronJobDispatchResponse, error) {
+	id, err := cronUID(in.UID)
+	if err != nil {
+		return nil, generated.ExplainCronJobDispatchResponse{}, err
+	}
+	p, err := h.createTarget(ctx, in.Project)
+	if err != nil {
+		return nil, generated.ExplainCronJobDispatchResponse{}, err
+	}
+	supported, err := h.daemonSupportsAPIVersion(ctx, cronDispatchAPIVersion)
+	if err != nil {
+		return nil, generated.ExplainCronJobDispatchResponse{}, err
+	}
+	if !supported {
+		return nil, generated.ExplainCronJobDispatchResponse{}, fmt.Errorf("cron dispatch explanation requires daemon API %s or newer", cronDispatchAPIVersion)
+	}
+	return cronResult(h.options.Client.ExplainCronJobDispatch(ctx, &generated.ExplainCronJobDispatchRequestOptions{PathParams: &generated.ExplainCronJobDispatchPath{ProjectID: p.ID, CronUID: id}}))
+}
 func (h toolHandlers) cronJobCreate(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronJobCreateInput) (*sdkmcp.CallToolResult, generated.ReplaceCronJobResponse, error) {
 	return h.cronPutJob(ctx, in, nil)
 }

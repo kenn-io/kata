@@ -9,7 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Explain native recurring dispatch with `kata cron job show --why`, inspect retained decisions with `kata daemon logs --cron`, and read diagnostic health counters. Requires daemon API 0.76.0.
+- Explain native recurring dispatch with `kata cron job show --why`, inspect retained decisions with `kata daemon logs --cron`, read diagnostic health counters, and use `kata.cron_job_dispatch` through MCP. Requires daemon API 0.76.0.
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
