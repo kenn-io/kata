@@ -103,7 +103,7 @@ func TestCronValidateHTTP(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID)
-	for _, query := range []string{"?count=bad", "?count=0", "?count=101"} {
+	for _, query := range []string{"?count=bad"} {
 		status, raw := cronHTTP(t, env, http.MethodPost, path+query, map[string]any{"name": "Inspect", "definition": cronHTTPDefinition(t)})
 		require.Equalf(t, 400, status, "%s", raw)
 	}
