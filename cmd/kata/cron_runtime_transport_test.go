@@ -60,3 +60,25 @@ func TestCronRuntimeCLIWireBody(t *testing.T) {
 		hegel.Test(t, func(h *hegel.T) { check(h, hegel.Draw(h, hegel.Text())) }, hegel.WithTestCases(200), hegel.WithDatabase(t.TempDir()))
 	})
 }
+
+func TestCronRuntimeCLIIntervalPresenceAndBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		valid       bool
+	}{
+		{"absent", "", true}, {"null", `,"interval_seconds":null`, false},
+		{"zero", `,"interval_seconds":0`, false}, {"below", `,"interval_seconds":9`, false},
+		{"minimum", `,"interval_seconds":10`, true}, {"maximum", `,"interval_seconds":3600`, true},
+		{"above", `,"interval_seconds":3601`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"label":"worker","adapter":"example"` + tc.field + `}`)
+			_, err := (&cronCLIOptions{resource: "runtime", action: "beat"}).decodeRequest(raw)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}

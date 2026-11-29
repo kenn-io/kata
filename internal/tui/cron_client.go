@@ -280,5 +280,8 @@ func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) ([]gener
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
 		return nil, err
 	}
+	if wire.JSON200 == nil {
+		return nil, fmt.Errorf("cron runtime inventory missing from successful response")
+	}
 	return wire.JSON200.Runtimes, nil
 }

@@ -66,7 +66,7 @@ type RuntimeInventoryState struct {
 
 var runtimeToken = regexp.MustCompile(`^[a-z0-9_.-]{1,64}$`)
 
-// NormalizeRuntimeBeat validates the shared direct/forwarded input and owns its slices.
+// NormalizeRuntimeBeat validates a runtime heartbeat and owns its slices.
 // Zero interval and empty state are internal defaults; HTTP rejects explicit zero/null.
 func NormalizeRuntimeBeat(b RuntimeBeat) (RuntimeBeat, error) {
 	invalid := func(field string) (RuntimeBeat, error) {

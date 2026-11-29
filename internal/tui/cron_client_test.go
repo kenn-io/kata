@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json/v2"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -112,4 +113,25 @@ func TestCronJobRecordRefusesDefinitionsItWouldDrop(t *testing.T) {
 	_, err := decodeCronJobRecord([]byte(body))
 	require.ErrorContains(t, err, "newer_member")
 	require.ErrorContains(t, err, "newer kata")
+}
+
+func TestListCronRuntimesNonJSONSuccessUnavailable(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusNoContent} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			called := false
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				require.Equal(t, "/api/v1/projects/1/cron/runtimes", r.URL.Path)
+				w.Header().Set("Content-Type", "text/plain")
+				w.WriteHeader(status)
+				if status == http.StatusOK {
+					_, _ = w.Write([]byte("not JSON"))
+				}
+			})
+			runtimes, err := c.ListCronRuntimes(t.Context(), 1)
+			require.True(t, called)
+			require.Error(t, err)
+			require.Nil(t, runtimes)
+		})
+	}
 }

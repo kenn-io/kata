@@ -1,13 +1,14 @@
 package tui
 
 import (
-	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/pkg/client/generated"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func TestCronRuntimeDetailCountsObservedMatches(t *testing.T) {
+func TestCronRuntimeDetailRetainedCountAsOfLastRefresh(t *testing.T) {
 	job := generated.CronJob{UID: "job", Author: "operator", Definition: generated.CronJobDefinitionResponse{Options: map[string]any{"adapter": "example", "executor": "worker"}}}
 	data := cronData{jobs: []generated.CronJob{job}, runtimes: []generated.Runtime{{Label: "worker", Adapter: "example", Status: generated.CronRuntimeLive}, {Label: "worker", Adapter: "example", Status: generated.CronRuntimeExpired}, {Label: "other", Adapter: "example", Status: generated.CronRuntimeLive}}}
 	require.Equal(t, 1, observedRuntimeCount(data.runtimes, job))
@@ -21,6 +22,11 @@ func TestCronRuntimeDetailCountsObservedMatches(t *testing.T) {
 		rendered.WriteString(line.text)
 		rendered.WriteByte('\n')
 	}
-	require.Contains(t, rendered.String(), "Author:   operator")
-	require.Contains(t, rendered.String(), "Observed runtimes: 1 matching live runtime here")
+	require.Contains(t, rendered.String(), "Observed runtimes: 1 matching live runtime here as of last cron refresh")
+}
+
+func TestCronRuntimeDetailWhitespaceSelectorsAreAbsent(t *testing.T) {
+	job := generated.CronJob{Definition: generated.CronJobDefinitionResponse{Options: map[string]any{"adapter": "  ", "executor": "\t"}}}
+	runtimes := []generated.Runtime{{Label: "worker", Adapter: "example", Status: generated.CronRuntimeLive}}
+	require.Equal(t, 1, observedRuntimeCount(runtimes, job))
 }

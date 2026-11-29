@@ -108,7 +108,7 @@ func (r *CronRuntimeRegistry) beatNormalized(projectID int64, id, actor string, 
 	return v, nil
 }
 
-// List evaluates a coherent copy without holding the lock during job warning evaluation.
+// List evaluates a coherent copy without holding the lock during inventory evaluation.
 func (r *CronRuntimeRegistry) List(projectID int64, daemonVersion string) cron.RuntimeInventory {
 	r.mu.Lock()
 	now := r.clock().UTC()
