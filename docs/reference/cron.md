@@ -126,6 +126,59 @@ kata cron job update <job-uid> --file replacement.json --expected-event-uid <ret
 
 If an intervening write occurred, that guarded retry conflicts. Review the current definition before choosing a newer expected event. A fresh `edit` reads a new base and does not resume the retained draft. If output fails after an accepted save, Kata reports that the definition was saved and keeps the draft for inspection.
 
+### Definition history
+
+Inspect who changed a job or workflow and compare the fields in adjacent
+versions:
+
+```sh
+kata cron job history <job-uid> --diff --json
+kata cron workflow history <workflow-uid> --limit 20 --json
+kata cron job history <job-uid> --before-event-uid <event-uid> --diff --json
+```
+
+History returns locally retained definition envelopes, newest first
+by the definition's hybrid logical clock (HLC), the same clock used to select
+the current document. Each version includes `event_uid`, `operation`, `actor`,
+`definition_hlc`, `name`, `definition`, `updated_at`, optional `deleted_at`,
+and `current`. Deleting and restoring a definition also create versions;
+tombstones remain readable. Only the winning version has `current: true`.
+History can include a retained version that never became current.
+
+A federation snapshot names an existing version, so it does not add another
+edit. History chooses the same document as the fold: the highest definition clock,
+then the earliest event envelope on a tie. An original edit normally remains
+that representative. When a snapshot represents the version, it has
+`operation: "baseline"` and `actor: null`: the snapshot's actor is not
+necessarily the editor.
+Replicas show the baselines and later edits they hold. A hub may retain more
+history; select it with `--daemon <hub-name>`. History can be incomplete even
+on a hub because adoption replaces earlier events with current-state baselines.
+
+`--diff` adds `changes` against the next older available version, comparing
+`name`, `definition`, and deletion state. It excludes clocks, actors and other
+provenance fields. Each change has `op` (`add`, `remove`, or `replace`), an
+RFC 6901 JSON Pointer `path`, and the applicable `before` and `after` values.
+Missing sides are omitted; literal JSON nulls are retained. No differences
+returns `[]`; the oldest available version has `changes: null`. A definition
+that this reader cannot decode or whose version it does not support remains
+visible, but comparisons on either side of it return `changes: null`.
+Arrays compare by index, with tail removals ordered from the highest index.
+Numeric literals are preserved and compared textually, so `1`, `1.0`, and
+`1e0` count as different. Concurrent edits may not be based on one another;
+these diffs compare stored versions rather than reconstructing an actor's patch.
+
+Pages default to 20 versions. The CLI `--limit` accepts 1–100; the HTTP
+`limit` also accepts 0 to select the default of 20. Pass
+`next_before_event_uid` as `--before-event-uid` for the next page. Terminal
+pages omit the cursor. Paging is live across requests; late federated events
+can enter an already visited range. For a diff at a page boundary, the CLI
+reads one additional older version and fails without partial output if that
+read fails. Events with unreadable envelopes are omitted and reported in
+`skipped_event_uids` (the first 20 envelope UIDs in lexical order). A skipped
+winner does not make another version current. No readable envelopes returns
+`versions: []`.
+
 ### Request files
 
 For `create` and `update`, the `--file` body requires both `name` and `definition`. Updates replace the complete definition rather than patching it. Kata trims `name`, which must then be 1 to 256 bytes. When both are given, optional `actor` must match `--as`. Optional `expected_event_uid` applies to `update` only. The `create` and `update` help commands include copyable request bodies:

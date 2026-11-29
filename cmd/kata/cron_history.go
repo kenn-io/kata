@@ -44,15 +44,11 @@ func (o cronCLIOptions) historyPage(ctx context.Context, client *kataclient.Clie
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}
-		return cronHistoryResponse(response.StatusCode, response.Body, err)
+		return cronCLIResponse(response.StatusCode, response.Body, err)
 	}
 	response, err := client.ListCronWorkflowVersionsWithResponse(ctx, &generated.ListCronWorkflowVersionsRequestOptions{PathParams: &generated.ListCronWorkflowVersionsPath{ProjectID: projectID, CronUID: o.identity}, Query: &generated.ListCronWorkflowVersionsQuery{Limit: &limit, BeforeEventUID: &before}})
 	if response == nil {
 		return nil, externalCLITransportError(response, err)
 	}
-	return cronHistoryResponse(response.StatusCode, response.Body, err)
-}
-
-func cronHistoryResponse(status int, raw []byte, err error) ([]byte, error) {
-	return cronCLIResponse(status, raw, err)
+	return cronCLIResponse(response.StatusCode, response.Body, err)
 }
