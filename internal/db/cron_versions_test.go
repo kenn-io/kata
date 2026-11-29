@@ -89,7 +89,10 @@ func TestCronDefinitionVersionsSnapshotPrecedence(t *testing.T) {
 
 func TestCronDefinitionVersionsClockTieBreakers(t *testing.T) {
 	for field := range 4 {
-		old, next := versionTestEvent(t, 1, "job"), versionTestEvent(t, 2, "job")
+		old, next := versionTestEvent(t, 2, "job"), versionTestEvent(t, 1, "job")
+		if field == 3 {
+			old, next = next, old
+		}
 		switch field {
 		case 0:
 			next.HLCPhysicalMS++
@@ -98,8 +101,10 @@ func TestCronDefinitionVersionsClockTieBreakers(t *testing.T) {
 		case 2:
 			next.OriginInstanceUID = "01ARZ3NDEKTSV4RRFFQ69G5FAD"
 		}
-		versions, _ := cronVersionCandidates([]FoldEvent{next, old}, next.UID)
-		require.Equal(t, next.UID, versions[0].EventUID)
+		for _, events := range [][]FoldEvent{{next, old}, {old, next}} {
+			versions, _ := cronVersionCandidates(events, next.UID)
+			require.Equal(t, next.UID, versions[0].EventUID, "field %d", field)
+		}
 	}
 }
 
