@@ -115,6 +115,10 @@ func (h toolHandlers) cronJobValidate(ctx context.Context, _ *sdkmcp.CallToolReq
 			issue["parent_uid"] = parent
 		}
 	}
+	if definition, ok := in.Definition.(map[string]any); ok && definition["enabled"] == nil {
+		// A typed save reads a missing or null `enabled` as false; the daemon requires the member.
+		definition["enabled"] = false
+	}
 	body, err := cronValidationBody(in.CronValidationInput)
 	if err != nil {
 		return nil, nil, err

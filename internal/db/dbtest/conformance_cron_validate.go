@@ -56,6 +56,17 @@ func checkCronValidate(t *testing.T, s db.Storage) error {
 	require.True(t, out.Valid)
 	require.Equal(t, "Review", out.Name)
 	require.Len(t, out.Schedule.Next, 5)
+	// The write route requires `enabled`, so a document without it is not valid here either.
+	var members map[string]any
+	require.NoError(t, json.Unmarshal(raw, &members))
+	delete(members, "enabled")
+	unset := in
+	unset.Raw, err = json.Marshal(members)
+	require.NoError(t, err)
+	out = validate(unset, false)
+	require.False(t, out.Valid)
+	require.Equal(t, "document", out.Errors[0].Stage)
+	require.Contains(t, out.Errors[0].Message, "enabled is required")
 	stored, _, err := s.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: out.Name, Definition: job, Actor: "operator"})
 	require.NoError(t, err)
 	foreign, _, err := s.PutCronJob(ctx, db.PutCronJob{ProjectID: other.ID, Name: "Foreign", Definition: job, Actor: "operator"})

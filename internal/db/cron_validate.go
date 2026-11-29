@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -93,6 +94,15 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 		}
 		if err != nil {
 			return fail("document", err)
+		}
+		if job {
+			// The create route requires `enabled`; the decoded default of false must not hide its absence.
+			var members map[string]jsontext.Value
+			if err := json.Unmarshal(in.Raw, &members); err == nil {
+				if enabled, ok := members["enabled"]; !ok || enabled.Kind() == 'n' {
+					return fail("document", fmt.Errorf("%w: enabled is required", cron.ErrInvalid))
+				}
+			}
 		}
 		// Look up globally to detect collisions, but never expose another project's revision.
 		current, readErr := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(job)+" WHERE uid=$1", in.UID))
