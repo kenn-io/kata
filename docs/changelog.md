@@ -22,6 +22,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   by words and meaning or by words only, and counts the hits beyond them.
   See [search by meaning in the TUI](guide/semantic-search.md#search-by-meaning-in-the-tui).
 
+- Preview and remove old terminal cron run evidence with `kata cron run prune`,
+  and read retained and recorded pruning counts with `kata cron run counts`.
+  Export history first. Deletion requires `--force` and the exact confirmation.
+  Run it on an unbound project or its authority. Replicas rebuild after a
+  nonempty batch. Pruning records survive backup and federation. They count
+  deletion actions, including pruning a restored run again.
+  See [run retention](reference/cron.md#run-retention).
+
 ## 0.24.0
 <small>2026-11-27</small>
 
@@ -839,21 +847,8 @@ sync.
   [offline PostgreSQL index build](development/postgres-migrations.md#schema-45-issue-uid-prefix-index).
 - Fetch the highest-priority ready issue with flat lookup cost as ready queues grow using `kata next` and MCP `kata.next`. SQLite and PostgreSQL walk priority indexes instead of sorting every ready row; PostgreSQL bounds each request and expands it when scheduled issues fill the batch. Daemons with API `0.41.0` or newer return one priority-ordered row per request; older daemons keep the existing selection behavior. Existing stores upgrade to schema 46 through SQLite's JSONL cutover or the [offline PostgreSQL migration](development/postgres-migrations.md#schema-46-ready-priority-indexes).
 - Search references faster in the web UI on large stores; a `q` search now returns only issue references.
-- Preview and remove old terminal cron run evidence with `kata cron run prune`,
-  and read retained and recorded pruning counts with `kata cron run counts`.
-  Export history first. Deletion requires `--force` and the exact confirmation,
-  runs on the owning hub, and makes replicas rebuild. Pruning records survive
-  backup and federation; they count deletion actions, including repeated pruning
-  of a restored run. See [run retention](reference/cron.md#run-retention).
 - Spend 2 REST requests and 1 GraphQL request per 100-issue GitHub status sweep, down from 102 REST requests, while continuing to import upstream closes and reopens. Hosts without the required GraphQL fields keep using REST status reads.
 - Sync GitHub comment history with fewer requests by reading repository-wide comment pages and fetching only recent comments on later polls.
-- Push ordinary issue changes to large SQLite hubs without replaying every
-  unrelated issue. Preparation folds touched issue histories; project-wide
-  changes and move history retain complete replay, and link reconciliation
-  keeps its existing scope.
-
-- Pull shared cron updates faster on large SQLite spokes by replaying cron
-  history without reconciling unrelated issues and their short IDs.
 - Keep local writes responsive on relay hubs. Creating an issue or receiving an
   unrelated snapshot leaves downstream sync incremental unless it can change the
   reset decision. Handshakes and reset downloads check history without holding
