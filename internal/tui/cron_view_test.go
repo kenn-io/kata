@@ -722,17 +722,30 @@ func TestCronRunDetailNamesDeletedDefinitionsAndDisplaysActor(t *testing.T) {
 }
 
 func TestCronRunDetailSessions(t *testing.T) {
-	m := cronFixture(t)
-	m.cron.data.runs[0].Summary.Sessions = []generated.SessionResponse{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001", Step: new("main")}}
-	m.cron.data.runs[0].Summary.SessionsIncomplete = new(true)
-	_, _, lines := cronDetail(m, cronRef{cronRuns, m.cron.data.runs[0].UID})
-	var text strings.Builder
-	for _, line := range lines {
-		text.WriteString(line.text)
+	detail := func(m Model) []string {
+		_, _, lines := cronDetail(m, cronRef{cronRuns, m.cron.data.runs[0].UID})
+		var out []string
+		for _, line := range lines {
+			out = append(out, line.text)
+		}
+		return out
 	}
-	require.Contains(t, text.String(), "claude")
-	require.Contains(t, text.String(), "00000000")
-	require.NotContains(t, text.String(), "00000000-0000-4000-8000-000000000001")
-	require.Contains(t, text.String(), "main")
-	require.Contains(t, text.String(), "incomplete")
+	m := cronFixture(t)
+	summary := &m.cron.data.runs[0].Summary
+	summary.Sessions = []generated.SessionResponse{
+		{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001", Step: new("main")},
+		{Agent: "codex", SessionID: "11111111-1111-4111-8111-111111111111"},
+	}
+	summary.SessionsIncomplete = new(true)
+	lines := detail(m)
+	require.Contains(t, lines, "Sessions:   claude 00000000 · main")
+	require.Contains(t, lines, "            codex 11111111")
+	require.Contains(t, lines, "            incomplete")
+	require.Equal(t, 1, strings.Count(strings.Join(lines, "\n"), "Sessions:"))
+	require.NotContains(t, strings.Join(lines, "\n"), "00000000-0000-4000-8000-000000000001")
+
+	summary.Sessions = nil
+	lines = detail(m)
+	require.Contains(t, lines, "Sessions:   incomplete")
+	require.Equal(t, 1, strings.Count(strings.Join(lines, "\n"), "Sessions:"))
 }
