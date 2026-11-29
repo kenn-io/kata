@@ -134,9 +134,10 @@ The result always prints as JSON, including under `--quiet`. Exit status is
 0 for `valid:true` and 3 for `valid:false`, including revision conflicts.
 The daemon must support API 0.76.0 or later; older daemons produce an upgrade
 message. Validation checks definitions and referenced state, not permission to
-save. Read-only and spoke-authority restrictions can refuse a save after
-`valid:true`, even with unchanged state. Later state or authorization changes
-can also invalidate a save.
+save. A project that is a pull-only spoke returns `valid:true` with a
+`read_only` warning, because a save there is refused. Other authority
+restrictions can also refuse a save after `valid:true`, and later state or
+authorization changes can invalidate one.
 
 The result includes the trimmed `name`, normalized `definition`, `errors`,
 and `warnings`. The definition is null when decoding fails. Errors stop at

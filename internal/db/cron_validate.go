@@ -70,6 +70,13 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 		if _, err := readCronProject(ctx, tx, in.ProjectID); err != nil {
 			return err
 		}
+		// A read-only spoke answers from its replica, so the write gate warns
+		// instead of refusing; the verdict stays about the definition.
+		if err := a.WriteGate(ctx, tx, in.ProjectID); errors.Is(err, ErrFederatedReadOnly) {
+			out.Warnings = append(out.Warnings, CronValidationWarning{Code: "read_only", Message: "project is a read-only spoke replica; saving is refused until push is enabled"})
+		} else if err != nil {
+			return err
+		}
 		if !validCronName(out.Name) {
 			return fail("request", fmt.Errorf("%w: name required (maximum 256 bytes)", cron.ErrInvalid))
 		}
