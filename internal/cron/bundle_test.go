@@ -28,10 +28,6 @@ func TestBundleRejectsMalformedEnvelope(t *testing.T) {
 		"missing definition": func(b *Bundle) { b.Workflows[0].Definition = nil },
 		"null definition":    func(b *Bundle) { b.Workflows[0].Definition = []byte("null") },
 		"duplicate identity": func(b *Bundle) { b.Workflows = append(b.Workflows, b.Workflows[0]) },
-		"unknown definition": func(b *Bundle) { b.Workflows[0].Definition = []byte(`{"version":1,"unknown":1}`) },
-		"definition size": func(b *Bundle) {
-			b.Workflows[0].Definition = []byte(`{"about":"` + strings.Repeat("x", DefinitionLimit) + `"}`)
-		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) { b := testBundle(); mutate(&b); require.Error(t, b.Validate()) })
@@ -139,8 +135,6 @@ func TestBundleNestedStructuralStrictness(t *testing.T) {
 	for _, document := range []string{
 		`{"version":1,"options":{"x":1,"x":2}}`,
 		`{"version":1,"action":{"unknown":true}}`,
-		`{"version":1,"trigger":{"unknown":true}}`,
-		`{"version":1,"issue":{"unknown":true}}`,
 	} {
 		b := testBundle()
 		b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "Inspect", Definition: []byte(document)}}

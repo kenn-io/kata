@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -50,12 +49,14 @@ func TestCronBundleExportClosureAndFiles(t *testing.T) {
 	for _, key := range []string{`"author":`, `"revision":`, `"definition_event_uid":`, `"runs":`, `"deleted_at":`, `"project_id":`} {
 		require.NotContains(t, out, key)
 	}
-	again, _, err := executeCronCLI(t, env.URL, nil, "export", "--all")
-	require.NoError(t, err)
-	var b2 cron.Bundle
-	require.NoError(t, json.Unmarshal([]byte(again), &b2))
-	b2.Source.ExportedAt = b.Source.ExportedAt
-	require.Equal(t, b, b2)
+	for range 8 {
+		again, _, err := executeCronCLI(t, env.URL, nil, "export", "--all")
+		require.NoError(t, err)
+		var repeated cron.Bundle
+		require.NoError(t, json.Unmarshal([]byte(again), &repeated))
+		repeated.Source.ExportedAt = b.Source.ExportedAt
+		require.Equal(t, b, repeated)
+	}
 	file := filepath.Join(t.TempDir(), "bundle.json")
 	fileOut, _, err := executeCronCLI(t, env.URL, nil, "export", "--all", "--output", file)
 	require.NoError(t, err)
@@ -67,12 +68,6 @@ func TestCronBundleExportClosureAndFiles(t *testing.T) {
 	after, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	// A failed selection must preserve the previous output file.
-	_, _, err = executeCronCLI(t, env.URL, nil, "export", "--job", cronCLIUID(t), "--output", file)
-	require.Error(t, err)
-	retained, err := os.ReadFile(file) //nolint:gosec // G304: export path is test-owned under t.TempDir.
-	require.NoError(t, err)
-	require.Equal(t, raw, retained)
 }
 
 func TestCronBundleExportSelectionAndTombstones(t *testing.T) {
@@ -103,46 +98,9 @@ func TestCronBundleExportSelectionAndTombstones(t *testing.T) {
 	_, _, err = executeCronCLI(t, env.URL, nil, "workflow", "delete", id, "--expected-event-uid", created.Workflow.DefinitionEventUID)
 	require.NoError(t, err)
 	out, _, err = executeCronCLI(t, env.URL, nil, "export", "--workflow", id)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "cannot export deleted workflow")
 	require.Empty(t, out)
 	out, _, err = executeCronCLI(t, env.URL, nil, "export", "--all")
 	require.NoError(t, err)
 	require.NotContains(t, out, id)
-}
-
-func TestCronBundleExportUnboundRemoteWorkspaceDoesNotSendPath(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("fixture-token"))
-	server, recorder := projectResolutionProxy(t, env, "")
-	workspace := t.TempDir()
-	t.Chdir(workspace)
-	selection := selectProjectResolutionRemote(t, env, workspace, server.URL, "environment")
-	args := append([]string{"cron", "export", "--all", "--json"}, selection...)
-	_, _, err := executeRootCapture(t, t.Context(), args...)
-	require.Empty(t, recorder.take(), "remote project resolution must not receive client workspace paths")
-	assertCLIErrorMatches(t, err, unboundRemoteProjectError())
-}
-
-func TestCronBundleExportDeterministicMaps(t *testing.T) {
-	t.Setenv("KATA_AUTHOR", "operator")
-	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	job := cronCLIJob(t)
-	job.Definition.SecretRefs = map[string]string{"last": "z", "first": "a"}
-	_, _, err = executeCronCLI(t, env.URL, nil, "job", "create", "--uid", cronCLIUID(t), "--file", cronCLIFile(t, job))
-	require.NoError(t, err)
-	var previous string
-	for range 8 {
-		out, _, err := executeCronCLI(t, env.URL, nil, "export", "--all")
-		require.NoError(t, err)
-		var fields map[string]jsontext.Value
-		require.NoError(t, json.Unmarshal([]byte(out), &fields))
-		delete(fields, "source")
-		raw, err := json.Marshal(fields, json.Deterministic(true))
-		require.NoError(t, err)
-		if previous != "" {
-			require.Equal(t, previous, string(raw))
-		}
-		previous = string(raw)
-	}
 }

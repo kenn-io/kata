@@ -131,7 +131,11 @@ func TestCronBundleExportRejectsFutureJobBeforeFollowingReference(t *testing.T) 
 
 func TestCronBundleExportAllIdentifiesInvalidDefinition(t *testing.T) {
 	for _, kind := range []string{"job", "workflow"} {
-		for _, document := range []string{`{"version":2,"steps":[]}`, `{"version":"invalid"}`, `null`} {
+		future := `{"version":2}`
+		if kind == "workflow" {
+			future = `{"version":2,"steps":[]}`
+		}
+		for _, document := range []string{future, `{"version":"invalid"}`, `null`} {
 			t.Run(kind+document, func(t *testing.T) {
 				project, id := cronCLIUID(t), cronCLIUID(t)
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
