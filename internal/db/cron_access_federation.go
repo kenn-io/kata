@@ -63,4 +63,11 @@ func RequireFederationCronGrant(ctx context.Context, tx Transaction, projectID i
 	return nil
 }
 
+// federationEventNeedsCronGrant reports the event types whose ingest can need
+// a define or observe grant. Every other type passes RequireFederationCronGrant
+// without reading access state.
+func federationEventNeedsCronGrant(kind string) bool {
+	return kind == "cron.run.observed" || kind == "cron.run.snapshot" || isCronDefinitionEvent(kind)
+}
+
 var _ cronAccessQuery = (*sql.Tx)(nil)

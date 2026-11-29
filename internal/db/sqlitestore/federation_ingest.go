@@ -274,6 +274,8 @@ func (d *Store) ingestFederationEventsOnce(
 			return db.FederationIngestResult{}, err
 		}
 		if err := db.ValidateFederationBoundActorPayload(ctx, ev, db.FederationBoundActorCheck{
+			// Only cron events reach this callback. The write lock it takes
+			// is held through commit, so a concurrent grant revocation waits.
 			CronAccess: func(ctx context.Context, event db.RemoteEvent) error {
 				if err := lockProjectAccess(ctx, tx); err != nil {
 					return err

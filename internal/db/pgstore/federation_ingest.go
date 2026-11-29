@@ -247,10 +247,8 @@ func (s *Store) IngestFederationEvents(
 				return err
 			}
 			if err := db.ValidateFederationBoundActorPayload(ctx, event, db.FederationBoundActorCheck{
+				// The transaction fence above already holds the access lock.
 				CronAccess: func(ctx context.Context, event db.RemoteEvent) error {
-					if err := lockProjectAccess(ctx, tx); err != nil {
-						return err
-					}
 					return db.RequireFederationCronGrant(ctx, tx, params.ProjectID, projectUID, boundActor, event)
 				},
 				BoundActor:                      boundActor,
