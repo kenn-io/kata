@@ -508,6 +508,27 @@ Responses contain `run`, the exact committed `events`, and `replayed`. Run listi
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
 
+### Live run cost
+
+Configure [AgentsView usage](configuration.md#agentsview-usage) on the serving
+daemon (API `0.77.0` or later), then run `kata cron run usage <run-uid>`. Add `--json` for the full
+response or `--agent` for agent output. Cost is read on demand and is not
+stored, federated, included in snapshots, or written to run evidence.
+
+A complete total prices every recorded session. A partial total ends in `+`
+and is a floor; the output names unpriced sessions and explains an incomplete
+session list. Unknown means no recorded session could be priced or the recorded
+list is incomplete and empty. Unsupported source versions, upstream failures,
+and an exhausted lookup budget are reported per session. A run with no sessions
+causes no AgentsView request. Zero cost is distinct from missing
+cost. Computed and mixed prices carry `~`.
+
+AgentsView may index a session after the run ends. A missing session is shown
+as “not in AgentsView yet”; `--refresh` bypasses cached results older than ten
+seconds. Kata includes descendant usage and deduplicates matching canonical
+session IDs. If one recorded session is a descendant of another, its cost can
+be counted twice; this is an accepted limitation.
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.
@@ -570,6 +591,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/restore` | `restoreCronWorkflow` | `workflow restore` | `cron_workflow_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 
 `kata.cron_new_uid` generates a UID locally and has no HTTP route.

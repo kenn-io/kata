@@ -68,6 +68,7 @@ from the selected daemon.
 | `daemon.hooks` | Currently loaded hook executable and working-directory availability | Fix the daemon service's PATH or working directory, then explicitly reload/restart it. |
 | `daemon.hook_queue` | Current queue and process-lifetime dropped count | Inspect hook capacity and slow or failing commands. |
 | `daemon.hook_runs` | Failures among scanned runs ended in the last seven days | Inspect `kata daemon logs --hooks` and the hook output on its host. |
+| `daemon.agentsview` | Selected daemon’s on-demand AgentsView usage probe | Check the daemon’s source URL and token; usage supports AgentsView v0.47.0 and v0.48.0. |
 | `daemon.embeddings` | Existing reconciler error and backlog aggregate | Check model/provider credentials and daemon logs. |
 | `daemon.docbank` | The daemon can resolve its `[docbank]` API key, and Docbank answers one read-only request and accepts that key. `local = true` has no key source to check, and a daemon older than API 0.54.0 resolves the key without contacting Docbank. A daemon that has the probe route but cannot answer it also warns | Fix the key source the check names on the daemon host, the `[docbank]` url, or the key Docbank issued; see the [key file rules](../reference/configuration.md#credentials-and-batching). |
 | `daemon.federation` | Declarative mapping convergence | Resolve pending/conflicting mappings and credential origin problems. |
@@ -110,6 +111,11 @@ hidden, embedding configuration stays unknown. Federation health covers
 declarative mapping reconciliation and does not assert hub connectivity or event
 replication health. Missing optional integration aggregates are informational,
 and a skipped prerequisite is also informational, never a successful diagnosis.
+
+The AgentsView check verifies the API version and makes one synthetic usage
+request through the selected daemon. It reports off, ok, unreachable,
+unauthorized, or not AgentsView (including an unsupported API version). The CLI
+does not read the daemon host’s token.
 
 ## Agent output
 

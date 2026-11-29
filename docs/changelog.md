@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See live cost for a recorded cron run with `kata cron run usage` when the serving daemon is configured for AgentsView v0.47.0 or v0.48.0. Doctor checks the configured source.
+
 - Record agent session evidence on cron runs with daemon API `0.76.0` and view
   it in run details. Each observation replaces the summary: omitting sessions
   clears them, so resend sessions and `sessions_incomplete` to keep them. See

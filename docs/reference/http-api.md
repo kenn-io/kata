@@ -15,6 +15,17 @@ To find the endpoint and transport with the same selection rules as the CLI, use
 generated [Go client](go-client.md), which includes discovery. For job and
 workflow resources, see [Cron](cron.md).
 
+## Cron run usage
+
+`GET /api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` reads live
+AgentsView session cost. Ordinary project read authority is required; anonymous
+read-only callers receive `403`. When the source is off, the daemon returns
+`503` with `usage_source_disabled`. A total that cannot fit in a signed 64-bit
+integer returns `502` with `usage_total_overflow`. Responses are private and
+non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
+`none`. Pass `refresh=true` to bypass entries older than ten seconds. See
+[Live run cost](cron.md#live-run-cost) for states and limitations.
+
 ## Search configuration header
 
 When the answering daemon has an embeddings provider, search responses include
@@ -406,6 +417,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.77.0` | Read live cron run usage, discover the configured usage source in cron capabilities, and inspect AgentsView status in doctor diagnostics. See [live run cost](cron.md#live-run-cost). |
 | `0.76.0` | Cron run summaries carry agent sessions and an incomplete marker. |
 | `0.75.0` | Existing-issue write routes (edit, reopen, assign, unassign, priority, labels, and links) accept an optional `If-Match: "rev-N"` precondition header; priority, label, and link changes (on both endpoints, including initial links on issue creation) advance `issues.revision`. |
 | `0.74.0` | Direct-spoke ingest (`POST /api/v1/projects/{project_id}/federation/events:ingest`) accepts optional `partial_not_enrolled=true` and returns optional `refused_events` for events touching issues in unenrolled projects (plus intra-batch dependents) while accepting unrelated events in the same batch. |
