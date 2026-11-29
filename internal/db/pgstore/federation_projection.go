@@ -42,10 +42,6 @@ func (s *Store) enableProjectFederationTx(
 	if err != nil {
 		return db.FederationBinding{}, err
 	}
-	if _, err := db.DecodeCronTallies(project.Metadata); err != nil {
-		return db.FederationBinding{}, err
-	}
-
 	existing, err := scanFederationBinding(tx.QueryRowContext(ctx,
 		federationBindingSelect+` WHERE project_id=$1 FOR UPDATE`, projectID))
 	if err == nil {
@@ -217,10 +213,6 @@ func (s *Store) insertFederationBaselineEventsTx(
 	project db.Project,
 	actor string,
 ) (db.Event, error) {
-	if _, err := db.DecodeCronTallies(project.Metadata); err != nil {
-		return db.Event{}, err
-	}
-
 	payload, err := json.Marshal(struct {
 		ProjectUID  string      `json:"project_uid"`
 		ProjectName string      `json:"project_name"`

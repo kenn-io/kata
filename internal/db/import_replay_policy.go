@@ -304,11 +304,7 @@ func validateImportRecord(record ImportRecord) error {
 		}
 		return nil
 	case *ProjectExport:
-		if err := requireImportPayload(rec, ImportKindProject); err != nil {
-			return err
-		}
-		_, err := DecodeCronTallies(JSONBlob(rec.Metadata))
-		return err
+		return requireImportPayload(rec, ImportKindProject)
 	case *RelayOutboxExport, *RelayInboxExport, *RelayCursorExport:
 		return ValidateRelayDeliveryRecord(record)
 	case *RootKeyPin:

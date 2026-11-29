@@ -21,9 +21,6 @@ const EventTimestampFormat = "2006-01-02T15:04:05.000Z"
 // ProjectMetadataAdoptionPayload encodes existing project metadata as a
 // synthetic from-empty diff for a federation adoption baseline.
 func ProjectMetadataAdoptionPayload(metadata JSONBlob) (string, error) {
-	if _, err := DecodeCronTallies(metadata); err != nil {
-		return "", err
-	}
 	current := map[string]jsontext.Value{}
 	if len(metadata) > 0 {
 		if err := json.Unmarshal([]byte(metadata), &current); err != nil {

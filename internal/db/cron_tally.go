@@ -430,12 +430,6 @@ func sameCronTallyEntry(a, b CronTallyEntry) bool {
 // PreserveCronTallies keeps current root tally values, including recognizable
 // newer versions, while ordinary metadata refolds from event history.
 func PreserveCronTallies(current, folded JSONBlob) (JSONBlob, error) {
-	if _, err := DecodeCronTallies(current); err != nil {
-		return "", err
-	}
-	if _, err := DecodeCronTallies(folded); err != nil {
-		return "", err
-	}
 	local, err := cronTallyMetadataFields(current)
 	if err != nil {
 		return "", err

@@ -26,7 +26,7 @@ func cronAPIError(ctx context.Context, cfg ServerConfig, err error, projectID in
 	case errors.Is(err, db.ErrNotFound):
 		return api.NewError(404, "not_found", "cron not found", "", nil)
 	case errors.Is(err, metadata.ErrInvalidValue):
-		return api.NewError(409, "cron_tally_invalid", err.Error(), "upgrade Kata if the tally version is newer; otherwise restore valid project metadata from backup before retrying", nil)
+		return api.NewError(409, "cron_tally_invalid", err.Error(), "check the recorded tally before retrying", nil)
 	case errors.Is(err, cron.ErrInvalid):
 		return api.NewError(400, "validation", err.Error(), "", nil)
 	case errors.Is(err, db.ErrCronConflict):
