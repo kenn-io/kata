@@ -31,9 +31,9 @@ func (s *cronBundleSelection) flags(cmd *cobra.Command, allowAll bool) {
 		cmd.Flags().BoolVar(&s.all, "all", false, "include all live jobs and workflows")
 	}
 }
-func (s *cronBundleSelection) validate() error {
+func (s *cronBundleSelection) validate(usage string) error {
 	if s.all && len(s.jobs)+len(s.workflows) > 0 || !s.all && len(s.jobs)+len(s.workflows) == 0 {
-		return cronCLIValidation("select --job and/or --workflow, or --all alone")
+		return cronCLIValidation(usage)
 	}
 	for _, list := range [][]string{s.jobs, s.workflows} {
 		for i := range list {
@@ -60,7 +60,7 @@ definitions remain exportable.
 	selection.flags(cmd, true)
 	cmd.Flags().StringVar(&output, "output", "-", "bundle file, or - for stdout")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		if err := selection.validate(); err != nil {
+		if err := selection.validate("select --job and/or --workflow, or --all alone"); err != nil {
 			return err
 		}
 		a, err := dialDaemon(cmd.Context())

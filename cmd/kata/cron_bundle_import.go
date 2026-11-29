@@ -99,7 +99,7 @@ func newCronCopyCmd() *cobra.Command {
 	cmd.Flags().StringVar(&target, "to-project", "", "destination project on the selected daemon")
 	_ = cmd.MarkFlagRequired("to-project")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		if err := selection.validate(); err != nil {
+		if err := selection.validate("select --job and/or --workflow"); err != nil {
 			return err
 		}
 		a, err := dialDaemon(cmd.Context())
