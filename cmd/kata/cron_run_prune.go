@@ -107,7 +107,7 @@ Counts describe this batch. Preview each batch before deleting it.`,
 				return emitJSON(cmd.OutOrStdout(), result)
 			}
 			if result.BaselineRefresh == "failed" {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: federation baseline refresh failed: %s\n", textsafe.Line(result.BaselineRefreshMessage))
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: Pruned %d runs and %d observation events. Federation baseline refresh failed: %s. Preview before pruning again.\n", result.Pruned, result.EventsDeleted, textsafe.Line(result.BaselineRefreshMessage))
 			}
 			if flags.Quiet {
 				return nil

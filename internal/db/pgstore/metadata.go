@@ -164,8 +164,9 @@ func (s *Store) patchProjectMetadata(ctx context.Context, input db.PatchProjectM
 		}
 		if reassertTallies {
 			for key, value := range input.Patch {
-				// From null reasserts every field under the pre-tally recursive fold.
-				diff[key] = metadataKeyDiffPayload{From: jsontext.Value(`null`), To: value}
+				// A non-null scalar source selects whole-value replacement in both folds.
+				// This lets adoption reassert the exact tally, including null members.
+				diff[key] = metadataKeyDiffPayload{From: jsontext.Value(`false`), To: value}
 			}
 		}
 		if len(diff) == 0 {

@@ -39,10 +39,23 @@ func TestCronTallyCodec(t *testing.T) {
 	entry := tallyTestEntry("job", "9007199254740993")
 	value := `{"version":1,"groups":{"job":` + entry + `}}`
 	// All four MaxInt64 statuses are valid: positivity cannot sum into int64.
-	_, err := DecodeCronTallies(tallyTestMetadata(strings.ReplaceAll(strings.ReplaceAll(value, "9007199254740993", "9223372036854775807"), `":0`, `":9223372036854775807`)))
+	maximums := strings.ReplaceAll(strings.ReplaceAll(value, "9007199254740993", "9223372036854775807"), `":0`, `":9223372036854775807`)
+	decoded, err := DecodeCronTallies(tallyTestMetadata(maximums))
 	require.NoError(t, err)
-	_, err = DecodeCronTallies(tallyTestMetadata(strings.ReplaceAll(strings.ReplaceAll(value, "2026-08-01", "0001-01-01"), "2025-01-01", "0001-01-01")))
-	require.NoError(t, err, "year one remains supported alongside year zero")
+	require.Equal(t, CronTallyCounts{
+		Succeeded: math.MaxInt64, Failed: math.MaxInt64, Cancelled: math.MaxInt64, Unknown: math.MaxInt64,
+	}, decoded[tallyTestUID].Groups["job"].Counts)
+	first := time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC)
+	yearOne := strings.ReplaceAll(strings.ReplaceAll(value, "2026-08-01", "0001-01-01"), "2025-01-01", "0001-01-01")
+	decoded, err = DecodeCronTallies(tallyTestMetadata(yearOne))
+	require.NoError(t, err)
+	job, ok := decoded[tallyTestUID].Groups["job"]
+	require.True(t, ok, "year one remains supported alongside year zero")
+	require.True(t, first.Equal(job.CoverageStartedAt))
+	require.True(t, first.Equal(job.OldestCreatedAt))
+	require.True(t, time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC).Equal(job.LastPrunedAt))
+	require.True(t, time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC).Equal(job.NewestCreatedAt))
+	require.Equal(t, CronTallyCounts{Succeeded: 9007199254740993}, job.Counts)
 	invalid := map[string]string{
 		"missing status":    strings.Replace(value, `,"unknown":0`, "", 1),
 		"extra status":      strings.Replace(value, `"unknown":0`, `"unknown":0,"running":1`, 1),

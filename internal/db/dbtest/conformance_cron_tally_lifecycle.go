@@ -474,7 +474,7 @@ func checkCronTallyAdoptionChunk(t *testing.T, store db.Storage) error {
 
 func checkCronTallyEqualSubsetReplay(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	for _, mode := range []string{"subset", "deletion", "changed-union", "whole-equal"} {
+	for _, mode := range []string{"subset", "deletion", "changed-union", "whole-equal", "opaque-object", "newer-object", "newer-replaced", "newer-deleted"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCronTallyFixture(ctx, t, store)
 			job := tallyLifecycleEntry(f, 7)
@@ -485,7 +485,17 @@ func checkCronTallyEqualSubsetReplay(t *testing.T, store db.Storage) error {
 			if mode == "changed-union" {
 				delete(full.Groups, "workflow")
 			}
-			raw, err := json.Marshal(map[string]db.CronTallyValue{db.CronTallyPrefix + job.UID: full}, json.Deterministic(true))
+			key := db.CronTallyPrefix + job.UID
+			newer := mode == "newer-object" || mode == "newer-replaced" || mode == "newer-deleted"
+			fullValue, err := json.Marshal(full, json.Deterministic(true))
+			require.NoError(t, err)
+			if newer {
+				fullValue = []byte(`{"version":2,"groups":{"job":{"count":9007199254740993}}}`)
+			}
+			if mode == "newer-object" {
+				fullValue = []byte(`{"version":2,"groups":{"job":{"count":9007199254740993,"optional":null}}}`)
+			}
+			raw, err := json.Marshal(map[string]jsontext.Value{key: jsontext.Value(fullValue)}, json.Deterministic(true))
 			require.NoError(t, err)
 			_, err = f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, string(raw), f.project.ID)
 			require.NoError(t, err)
@@ -507,9 +517,13 @@ func checkCronTallyEqualSubsetReplay(t *testing.T, store db.Storage) error {
 				require.NoError(t, encodeErr)
 				payload = fmt.Sprintf(`{"diff":{%q:{"from":%s,"to":%s}}}`, db.CronTallyPrefix+job.UID, subset, incoming)
 			case "whole-equal":
-				fullValue, encodeErr := json.Marshal(full)
-				require.NoError(t, encodeErr)
-				payload = fmt.Sprintf(`{"diff":{%q:{"from":null,"to":%s}}}`, db.CronTallyPrefix+job.UID, fullValue)
+				payload = fmt.Sprintf(`{"diff":{%q:{"from":null,"to":%s}}}`, key, fullValue)
+			case "opaque-object", "newer-object":
+				payload = fmt.Sprintf(`{"diff":{%q:{"from":null,"to":{"legacy":true}}}}`, key)
+			case "newer-replaced":
+				payload = fmt.Sprintf(`{"diff":{%q:{"from":null,"to":"old"}}}`, key)
+			case "newer-deleted":
+				payload = fmt.Sprintf(`{"diff":{%q:{"from":"old","to":null}}}`, key)
 			}
 			event := newRemoteEvent(t, f.project, nil, eventType, "operator", spoke, time.Now().UnixMilli()+100, []byte(payload))
 			params := db.FederationIngestParams{ProjectID: f.project.ID, FederationEnrollmentID: grant.Enrollment.ID, SpokeInstanceUID: spoke, BoundActor: "operator", EventFeatures: db.CronEventFeature, AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineComplete, AdoptionBaselineEndSourceEventID: 1, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
@@ -520,7 +534,12 @@ func checkCronTallyEqualSubsetReplay(t *testing.T, store db.Storage) error {
 			require.NoError(t, err)
 			current, err := db.DecodeCronTallies(project.Metadata)
 			require.NoError(t, err)
-			require.Len(t, current[job.UID].Groups, 2, "root retains the union")
+			if newer {
+				require.Equal(t, string(metadata.NormalizeJSON(raw)), string(metadata.NormalizeJSON([]byte(project.Metadata))))
+				require.Contains(t, string(project.Metadata), "9007199254740993")
+			} else {
+				require.Len(t, current[job.UID].Groups, 2, "root retains the union")
+			}
 			read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: f.project.ID, Features: db.CronEventFeature, Limit: 100})
 			require.NoError(t, err)
 			foldEvents := []db.FoldEvent{}
@@ -531,6 +550,10 @@ func checkCronTallyEqualSubsetReplay(t *testing.T, store db.Storage) error {
 			replay, err := db.DecodeCronTallies(db.JSONBlob(projection.ProjectMetadata[f.project.UID]))
 			require.NoError(t, err)
 			require.Equal(t, current, replay, "root-approved pull history must reproduce current authoritative tally union")
+			if newer {
+				require.Equal(t, string(metadata.NormalizeJSON(raw)), string(metadata.NormalizeJSON(projection.ProjectMetadata[f.project.UID])))
+				require.Contains(t, string(projection.ProjectMetadata[f.project.UID]), "9007199254740993")
+			}
 			// Replay the real store output with an independent pre-tally
 			// oracle so changes to today's fold cannot mask compatibility loss.
 			legacyEvents := make([]db.RemoteEvent, 0, len(read.Events))
@@ -539,7 +562,10 @@ func checkCronTallyEqualSubsetReplay(t *testing.T, store db.Storage) error {
 			}
 			legacy, err := json.Marshal(oldPeerMetadata(t, legacyEvents))
 			require.NoError(t, err)
-			require.Equal(t, metadata.NormalizeJSON([]byte(project.Metadata)), metadata.NormalizeJSON(legacy), "pre-tally peers must recover the complete root tally")
+			require.Equal(t, string(metadata.NormalizeJSON([]byte(project.Metadata))), string(metadata.NormalizeJSON(legacy)), "pre-tally peers must recover the complete root tally")
+			if newer {
+				require.Contains(t, string(legacy), "9007199254740993")
+			}
 			correctionCount := 0
 			for _, emitted := range result.Events {
 				if emitted.OriginInstanceUID == store.InstanceUID() && emitted.Type == "project.metadata_updated" {

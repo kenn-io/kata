@@ -350,17 +350,14 @@ func mergeCronTallyMetadata(target, source JSONBlob) (map[string]jsontext.Value,
 	return patch, nil
 }
 
-// CronTallyAdoptionPatch combines a chunk before publishing its single root
-// metadata event. Events have passed ingress validation before duplicate detection;
-// each accepted source remains intact in the event history.
+// CronTallyAdoptionPatch plans corrections after replaying accepted events for
+// one project. Reassert a root value if either metadata fold would change it.
 func CronTallyAdoptionPatch(current JSONBlob, events []RemoteEvent) (map[string]jsontext.Value, error) {
 	if _, err := cronTallyMetadataFields(current); err != nil {
 		return nil, err
 	}
 	patch := map[string]jsontext.Value{}
-	// Replaying immutable adoption records replaces absolute values. Track that
-	// result independently from the non-additive union retained by the root.
-	replay := FoldProjection{ProjectMetadata: map[string]jsontext.Value{}}
+	var replay, legacyReplay jsontext.Value
 	ordered := append([]RemoteEvent(nil), events...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		a, b := ordered[i], ordered[j]
@@ -374,10 +371,18 @@ func CronTallyAdoptionPatch(current JSONBlob, events []RemoteEvent) (map[string]
 		if !touched {
 			continue
 		}
-		if _, found := replay.ProjectMetadata[event.ProjectUID]; !found {
-			replay.ProjectMetadata[event.ProjectUID] = jsontext.Value(current)
+		if replay == nil {
+			replay = jsontext.Value(current)
+			legacyReplay = replay
 		}
-		replay.apply(FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, Type: event.Type, Payload: jsontext.Value(event.Payload)})
+		payload := PayloadMap(event.Payload)
+		if event.Type == "project.federation_enabled" {
+			replay = payload["metadata"]
+			legacyReplay = replay
+		} else {
+			replay = applyProjectMetadataDiff(replay, payload["diff"])
+			legacyReplay = applyMetadataDiff(legacyReplay, payload["diff"])
+		}
 		additions, err := mergeCronTallyMetadata(current, incoming)
 		if err != nil {
 			return nil, err
@@ -389,36 +394,25 @@ func CronTallyAdoptionPatch(current JSONBlob, events []RemoteEvent) (map[string]
 		}
 		current = JSONBlob(encoded)
 	}
-	for _, replayed := range replay.ProjectMetadata {
-		// An opaque source value may replay over a readable root tally. Emit
-		// the root value as a correction so replicas retain the same authority.
-		_, occupied, err := decodeCronTallies(JSONBlob(replayed))
-		if err != nil {
-			return nil, err
+	if replay == nil {
+		return patch, nil
+	}
+	root, err := cronTallyMetadataFields(current)
+	if err != nil {
+		return nil, err
+	}
+	modern := PayloadMap(replay)
+	legacy := PayloadMap(legacyReplay)
+	for key, value := range root {
+		if !strings.HasPrefix(key, CronTallyPrefix) {
+			continue
 		}
-		rootFields, err := cronTallyMetadataFields(current)
-		if err != nil {
-			return nil, err
+		if _, err := decodeCronTallyValue(key, value); err != nil && !isNewerCronTally(key, value) {
+			continue
 		}
-		overlay := map[string]jsontext.Value{}
-		for uid := range occupied {
-			key := CronTallyPrefix + uid
-			if value := rootFields[key]; value != nil {
-				if _, err := decodeCronTallyValue(key, value); err == nil {
-					overlay[key] = value
-					patch[key] = value
-				}
-			}
+		if !jsonRawEqual(modern[key], value) || !jsonRawEqual(legacy[key], value) {
+			patch[key] = value
 		}
-		replayed, err = ApplyMetadataPatch(replayed, overlay)
-		if err != nil {
-			return nil, err
-		}
-		corrections, err := mergeCronTallyMetadata(JSONBlob(replayed), current)
-		if err != nil {
-			return nil, err
-		}
-		maps.Copy(patch, corrections)
 	}
 	return patch, nil
 }

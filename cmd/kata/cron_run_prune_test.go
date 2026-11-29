@@ -3,6 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +63,32 @@ func TestCronRunPruneCLIPreviewAndConfirmation(t *testing.T) {
 	var confirmed db.CronRunPruneResult
 	require.NoError(t, json.Unmarshal([]byte(out), &confirmed))
 	require.False(t, confirmed.DryRun)
+}
+
+func TestCronRunPruneQuietReportsCommittedBatchOnRefreshFailure(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "operator")
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	upstream, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	prunePath := fmt.Sprintf("/api/v1/projects/%d/cron/runs/actions/prune", project.ID)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != prunePath {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"pruned":2,"events_deleted":3,"baseline_refresh":"failed","baseline_refresh_message":"snapshot unavailable"}`)
+	}))
+	t.Cleanup(server.Close)
+	out, diagnostic, err := executeCronCLI(t, server.URL, nil, "run", "prune", "--json=false", "--quiet", "--older-than", "30d", "--force", "--confirm", "PRUNE spoke-project cron runs")
+	require.NoError(t, err)
+	require.Empty(t, out)
+	require.Contains(t, diagnostic, "Pruned 2 runs")
+	require.Contains(t, diagnostic, "snapshot unavailable")
+	require.Contains(t, diagnostic, "Preview before")
 }
 
 func TestCronRunExplicitEmptyFilters(t *testing.T) {
