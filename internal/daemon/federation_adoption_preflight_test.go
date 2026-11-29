@@ -168,7 +168,11 @@ func TestAdoptionRelaySessionsRefusedWithoutHubProbe(t *testing.T) {
 	calls := 0
 	params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { calls++; return nil, nil }
 	_, err = daemon.EnsureFederationReplica(t.Context(), store, newReplicaCredentialStore(), nil, params)
-	require.ErrorIs(t, err, db.ErrFederatedReadOnly)
+	require.ErrorIs(t, err, daemon.ErrFederationReplicaBindingConflict)
+	require.Contains(t, err.Error(), "session evidence")
+	var classified *daemon.FederationReplicaError
+	require.ErrorAs(t, err, &classified)
+	require.Contains(t, classified.Hint(), "compatible direct hub")
 	require.Zero(t, calls)
 	_, err = store.FederationBindingByProject(t.Context(), project.ID)
 	require.ErrorIs(t, err, db.ErrNotFound)

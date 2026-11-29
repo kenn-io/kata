@@ -1313,6 +1313,9 @@ func federationReplicaAPIError(err error) error {
 			"federation binding is not a spoke", "", nil,
 		)
 	}
+	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
+		return federationFeatureError(err)
+	}
 	var serviceErr *FederationReplicaError
 	if !errors.As(err, &serviceErr) {
 		return internalAPIError(err)

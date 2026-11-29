@@ -1228,7 +1228,9 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 			return "", nil, nil
 		}
 		if p.Relay != nil {
-			return "", nil, db.ErrFederatedReadOnly
+			return "", nil, federationReplicaError(ErrFederationReplicaBindingConflict,
+				"adoption baseline contains session evidence and cannot be adopted through a relay",
+				"adopt the project through a compatible direct hub")
 		}
 	}
 	credential, err := adoptionEffectiveCredential(ctx, credentials, p, projectID, store)
