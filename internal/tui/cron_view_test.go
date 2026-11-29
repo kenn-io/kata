@@ -81,6 +81,9 @@ func TestCronLinkFollows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := sendRune(cronFixture(t), tc.tab)
 			m = sendKey(m, tea.KeyEnter)
+			if tc.tab == '2' {
+				m = withJobHistory(m, m.cron.data.runs)
+			}
 			_, _, lines := cronScreen(m)
 			index := slices.IndexFunc(lines, func(line cronLine) bool { return line.target.kind == tc.kind && line.target.uid == tc.uid })
 			require.GreaterOrEqual(t, index, 0)
@@ -179,7 +182,11 @@ func TestCronFreshness(t *testing.T) {
 				}
 				require.Contains(t, stripANSI(m.viewBody()), "Daily summary")
 				require.NotContains(t, stripANSI(m.viewBody()), "no longer in the loaded data")
+				// A job detail also rereads its newest page, ahead of the project read.
 				first := cmd()
+				if batch, ok := first.(tea.BatchMsg); ok {
+					first = batch[len(batch)-1]()
+				}
 				require.Equal(t, 1, a.calls)
 				a.data.jobs[0].Name = "Newest title"
 				m, cmd = updateModel(m, first)
@@ -308,6 +315,7 @@ func TestCronDocumentContentAndCursor(t *testing.T) {
 	p := m.cron.data
 	p.jobs[0].Definition.Action = generated.ActionResponse{Kind: "notify", Recipient: new("reader"), Message: new("Weekly digest\nSecond line")}
 	m = sendKey(m, tea.KeyEnter)
+	m = withJobHistory(m, p.runs)
 	_, _, lines := cronScreen(m)
 	document := ""
 	for _, l := range lines {
@@ -315,7 +323,7 @@ func TestCronDocumentContentAndCursor(t *testing.T) {
 	}
 	require.Contains(t, document, `"recipient": "reader"`)
 	require.Contains(t, document, "Weekly digest\nSecond line")
-	require.Contains(t, document, "Loaded run links · newest 100")
+	require.Contains(t, document, "Run links · 1 loaded run")
 	p.jobs[0].Definition.Action = generated.ActionResponse{
 		Kind: "execute", Prompt: new("Summarize all changes\nInclude follow-up tasks."),
 	}
@@ -362,6 +370,9 @@ type cronReadTestAPI struct {
 	KataAPI
 	data  cronData
 	calls int
+	// pages answers job run reads by job@before_uid; jobReads records them.
+	pages    map[string]cronTestPage
+	jobReads []string
 }
 
 func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) ([]generated.CronJob, error) {
@@ -470,10 +481,15 @@ func TestCronIndependentFailuresAndRetainedRows(t *testing.T) {
 			for _, line := range lines {
 				document += line.text + "\n"
 			}
-			if tc.jobsFail {
+			switch {
+			case tc.jobsFail:
 				require.Contains(t, document, "Used by · unavailable")
 				require.NotContains(t, document, "Used by (0)")
-			} else {
+			case tc.tab == '2':
+				// A job reads its own runs, so the project sample's failure does not apply.
+				require.Contains(t, document, "Loading this job's runs…")
+				require.NotContains(t, document, "Loaded runs · unavailable")
+			default:
 				require.Contains(t, document, "Loaded runs · unavailable")
 				require.NotContains(t, document, "no loaded runs")
 			}
@@ -574,6 +590,7 @@ func TestSnapshot_Cron(t *testing.T) {
 				m = sendRune(m, '3')
 			case "job-detail":
 				m = sendKey(m, tea.KeyEnter)
+				m = withJobHistory(m, m.cron.data.runs)
 			case "run-detail":
 				m = sendRune(m, '3')
 				m = sendKey(m, tea.KeyEnter)

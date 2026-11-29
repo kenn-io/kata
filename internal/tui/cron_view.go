@@ -67,6 +67,8 @@ type cronState struct {
 	conn, scope     uint64
 	form            *cronForm
 	editSeq         uint64
+	history         *cronJobHistory
+	historySeq      uint64
 }
 
 // Synchronize after every update and retain visible records during refresh.
@@ -77,14 +79,15 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 		}
 		m.cron = cronState{tab: m.cron.tab, conn: m.connGen, scope: m.scopeGen}
 	}
-	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 || m.cron.out {
+	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 {
 		return m, nil
 	}
-	if m.cron.data != nil && m.cron.data.events == m.cron.events {
-		return m, nil
+	m, history := m.cronSyncHistory()
+	if m.cron.out || (m.cron.data != nil && m.cron.data.events == m.cron.events) {
+		return m, history
 	}
 	m.cron.out = true
-	return m, m.fetchCron()
+	return m, combineCmds(history, m.fetchCron())
 }
 func (m Model) fetchCron() tea.Cmd {
 	reader, id := m.api, m.scope.projectID
@@ -238,6 +241,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	var cmd tea.Cmd
 	_, _, lines := cronScreen(m)
 	cursor := m.cronCursor()
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
@@ -264,7 +268,9 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return next, cmd
 		}
 	case key == "enter" || key == "l":
-		if len(lines) > 0 && lines[*cursor].target.uid != "" {
+		if len(lines) > 0 && lines[*cursor].target.kind == cronLoadOlder {
+			m, cmd = m.cronReadHistory(lines[*cursor].target.uid, m.cron.history.next)
+		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
 			m.cron.stack = append(m.cron.stack, cronFrame{ref: lines[*cursor].target})
 		}
 	case key == "h" || key == "esc":
@@ -279,9 +285,12 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.cron.filtering = true
 	case key == "r":
 		m.cron.events++
+		if job := m.cronOpenJob(); job != "" {
+			m, cmd = m.cronReadHistory(job, "")
+		}
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
-	return m, nil
+	return m, cmd
 }
 
 func (p cronData) job(uid string) *generated.CronJob {

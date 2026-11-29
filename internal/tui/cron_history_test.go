@@ -38,11 +38,11 @@ func TestCronHistoryObservationCounts(t *testing.T) {
 		counts := map[string]int{}
 		for i, status := range statuses {
 			p.runs = append(p.runs, generated.CronRun{
-				UID: fmt.Sprint(i), JobUID: new("job"), Status: status, OccurrenceKey: new("same-occurrence"),
+				UID: fmt.Sprint(i), WorkflowUID: new("workflow"), Status: status, OccurrenceKey: new("same-occurrence"),
 			})
 			counts[status]++
 		}
-		text, _ := historyDocument(p, cronRef{cronJobs, "job"}, 1000)
+		text, _ := historyDocument(p, cronRef{cronWorkflows, "workflow"}, 1000)
 		if len(statuses) == 0 {
 			if strings.Contains(text, "Sample:") || !strings.Contains(text, "no matching runs in the latest project runs") {
 				ht.Fatalf("wrong empty sample in %q", text)
@@ -61,7 +61,7 @@ func TestCronHistoryObservationCounts(t *testing.T) {
 }
 
 func TestCronHistoryRecordedIdentityAndCreationOrder(t *testing.T) {
-	for _, kind := range []int{cronJobs, cronWorkflows} {
+	for _, kind := range []int{cronWorkflows} {
 		t.Run(cronTabNames[kind], func(t *testing.T) {
 			at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			p := cronData{runs: []generated.CronRun{
@@ -120,14 +120,14 @@ func TestCronHistoryRecordedIdentityAndCreationOrder(t *testing.T) {
 }
 
 func TestCronHistoryUnavailableAndEmpty(t *testing.T) {
-	p := cronData{runs: []generated.CronRun{{UID: "retained", JobUID: new("job"), Status: "succeeded"}}, runsErr: errors.New("read failed")}
-	text, links := historyDocument(p, cronRef{cronJobs, "job"}, 200)
+	p := cronData{runs: []generated.CronRun{{UID: "retained", WorkflowUID: new("workflow"), Status: "succeeded"}}, runsErr: errors.New("read failed")}
+	text, links := historyDocument(p, cronRef{cronWorkflows, "workflow"}, 200)
 	require.Contains(t, text, "Loaded runs · unavailable")
 	require.Contains(t, text, "Run history from the latest 100 project runs")
 	require.NotContains(t, text, "Sample:")
 	require.NotContains(t, text, "no matching")
 	require.Empty(t, links)
-	text, _ = historyDocument(cronData{}, cronRef{cronJobs, "job"}, 200)
+	text, _ = historyDocument(cronData{}, cronRef{cronWorkflows, "workflow"}, 200)
 	require.NotContains(t, text, "Sample:")
 	require.Contains(t, text, "no matching runs in the latest project runs")
 }
@@ -138,17 +138,18 @@ func TestCronHistoryNativeJobHasNoInferredObservations(t *testing.T) {
 	m.cron.data.runs = nil
 	nativeNotify(generated.TriggerResponse{Kind: "interval", IntervalSeconds: new(int64(3600))})(&m.cron.data.jobs[0].Definition)
 	m = sendKey(m, tea.KeyEnter)
+	m = withJobHistory(m, nil)
 	_, _, lines := cronScreen(m)
 	text := cronHistoryLinesText(lines)
 	require.NotContains(t, text, "Sample:")
-	require.Contains(t, text, "no matching runs in the latest project runs")
+	require.Contains(t, text, "No runs recorded for this job")
 	require.NotContains(t, text, "succeeded 1")
 }
 
 func TestCronHistoryNarrowLayout(t *testing.T) {
 	m := cronFixture(t)
 	for _, width := range []int{12, 24, 40, 80, 120} {
-		text, links := historyDocument(*m.cron.data, cronRef{cronJobs, m.cron.data.jobs[0].UID}, width)
+		text, links := historyDocument(*m.cron.data, cronRef{cronWorkflows, m.cron.data.workflows[0].UID}, width)
 		for line := range strings.SplitSeq(text, "\n") {
 			require.LessOrEqual(t, ansi.StringWidth(line), width)
 		}
@@ -173,7 +174,7 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 		wantLinks = append(wantLinks, cronRef{cronRuns, uid})
 	}
 	before := slices.Clone(p.runs)
-	for _, ref := range []cronRef{{cronJobs, "job"}, {cronWorkflows, "workflow"}} {
+	for _, ref := range []cronRef{{cronWorkflows, "workflow"}} {
 		for _, width := range []int{12, 40, 80} {
 			text, links := historyDocument(p, ref, width)
 			// Strip wrapping to check provenance and exact sample text at any width.
@@ -194,7 +195,7 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 }
 
 func TestCronHistoryRefreshAndSelection(t *testing.T) {
-	for _, tab := range []rune{'2', '4'} {
+	for _, tab := range []rune{'4'} {
 		t.Run(string(tab), func(t *testing.T) {
 			m := sendRune(cronFixture(t), tab)
 			m.width = 200

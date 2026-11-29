@@ -23,6 +23,7 @@ type cronAPI interface {
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
 	ListCronRuns(context.Context, int64) ([]generated.CronRun, error)
+	ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error)
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
@@ -96,6 +97,30 @@ func (c *Client) ListCronRuns(ctx context.Context, projectID int64) ([]generated
 		return nil, err
 	}
 	return wire.JSON200.Runs, nil
+}
+
+// ListCronJobRuns reads one page of a job's runs, newest first, older than
+// beforeUID when it is set. It returns the next page's cursor, or "" at the end.
+func (c *Client) ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, "", err
+	}
+	query := &generated.ListCronRunsQuery{JobUID: &jobUID, Limit: &limit}
+	if beforeUID != "" {
+		query.BeforeUID = &beforeUID
+	}
+	wire, callErr := client.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{
+		PathParams: &generated.ListCronRunsPath{ProjectID: projectID},
+		Query:      query,
+	})
+	if wire == nil {
+		return nil, "", callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return nil, "", err
+	}
+	return wire.JSON200.Runs, deref(wire.JSON200.NextBeforeUID), nil
 }
 
 // cronParent is what a native job's parent issue tells the Jobs tab: whether

@@ -2328,10 +2328,16 @@ path, and invalid steps show their number and key. The form keeps drafts,
 confirms before discarding changes, and handles concurrent changes like the job
 form above. Unknown option keys and exact numbers in `options` survive edits.
 
-**Runs** loads the newest 100 observations for the current project, and job and
-workflow details show matching runs from that loaded project history. Run
-details distinguish the recorded definition revision from the current job or
-workflow, including definitions that have changed or disappeared.
+**Runs** loads the newest 100 observations for the current project, and
+workflow details show matching runs from that loaded project history. A job's
+detail reads that job's own runs, 20 at a time and newest first, so it reaches
+runs older than the project's newest 100. Its summary counts exactly the loaded
+pages and says whether older runs remain. Select **Load older runs** and press
+`Enter` to read the next page; if that read fails, the loaded pages stay and
+`Enter` retries the same page. New events refresh the newest page until an older
+page is loaded; press `r` to reload from the newest page. Run details
+distinguish the recorded definition revision from the current job or workflow,
+including definitions that have changed or disappeared.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a
