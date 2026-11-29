@@ -100,3 +100,55 @@ func checkHubAcceptsKnownRunActor(t *testing.T, hub db.Storage) error {
 	require.ErrorIs(t, push(foreign, 3), db.ErrFederationIngestValidation, "a new run must carry the bound actor")
 	return nil
 }
+
+// An old spoke can prepare an update before the hub records sessions, then
+// send it after metadata negotiation. Its later clock must not erase evidence.
+func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
+	ctx := t.Context()
+	project, err := hub.CreateProject(ctx, "hub-session-race")
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	job, _ := nativeFederationDefinitionsAs(t, hub, project, "worker")
+	runUID, err := uid.New()
+	require.NoError(t, err)
+	in := db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}}
+	started, err := hub.ObserveCronRun(ctx, in)
+	require.NoError(t, err)
+	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueDateZoneEventFeature})
+	require.NoError(t, err)
+	oldUpdate := started.Run.CronRun
+	oldUpdate.Revision++
+	oldUpdate.Status = "succeeded"
+	oldUpdate.UpdatedAt = oldUpdate.UpdatedAt.Add(time.Minute)
+	incomplete := true
+	in.ExpectedRevision = started.Run.Revision
+	in.Summary.SessionsIncomplete = &incomplete
+	_, err = hub.ObserveCronRun(ctx, in)
+	require.NoError(t, err)
+	payload, err := json.Marshal(db.NewCronRunObservation(oldUpdate, project.UID))
+	require.NoError(t, err)
+	spokeUID, err := uid.New()
+	require.NoError(t, err)
+	eventUID, err := uid.New()
+	require.NoError(t, err)
+	at := oldUpdate.UpdatedAt.Add(time.Minute)
+	event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: at, HLCPhysicalMS: at.UnixMilli(), Payload: jsontext.Value(payload)}
+	resignNativeEvent(t, &event)
+	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	current, err := hub.CronRun(ctx, project.ID, runUID)
+	require.NoError(t, err)
+	require.True(t, current.Summary.HasSessions())
+	params := db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
+	_, err = hub.IngestFederationEvents(ctx, params)
+	require.NoError(t, err, "capable peers may clear evidence")
+	current, err = hub.CronRun(ctx, project.ID, runUID)
+	require.NoError(t, err)
+	require.False(t, current.Summary.HasSessions())
+	params.EventFeatures = db.CronEventFeature
+	result, err := hub.IngestFederationEvents(ctx, params)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Duplicates)
+	return nil
+}

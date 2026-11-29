@@ -582,3 +582,31 @@ func requireFederationEventFeatures(features string, event Event) (string, error
 	}
 	return required, RequireEventFeatures(features, required)
 }
+
+// RequireCurrentRunSessionFeature protects current evidence from an older
+// direct pusher whose metadata negotiation raced a newer hub observation.
+// Call only for fresh events within the ingest transaction.
+func RequireCurrentRunSessionFeature(ctx context.Context, tx *sql.Tx, projectID int64, features string, event RemoteEvent) error {
+	if RequireEventFeatures(features, CronRunSessionsEventFeature) == nil || (event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot") {
+		return nil
+	}
+	var body struct {
+		UID string `json:"uid"`
+	}
+	if err := json.Unmarshal(event.Payload, &body); err != nil {
+		return err
+	}
+	var summary string
+	err := tx.QueryRowContext(ctx, `SELECT summary_json FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, body.UID).Scan(&summary)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	required, err := runSessionFeature(event.Type, `{"summary":`+summary+`}`)
+	if err != nil {
+		return err
+	}
+	return RequireEventFeatures(features, required)
+}
