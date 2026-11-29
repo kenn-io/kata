@@ -16,7 +16,7 @@ import (
 
 func TestCronBundleHistoricalReadBypassesCurrentSDKShape(t *testing.T) {
 	project, workflow, event := cronCLIUID(t), cronCLIUID(t), cronCLIUID(t)
-	definition := jsontext.Value(`{"version":99,"options":[1,9007199254740993],"steps":[]}`)
+	definition := jsontext.Value(`{"version":1,"options":[1,9007199254740993],"steps":[]}`)
 	_, err := cron.DecodeWorkflow(definition)
 	require.NoError(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -66,4 +66,60 @@ func TestCronBundleHistoricalReadUsesAPIPresence(t *testing.T) {
 	b, err := cron.ParseBundle([]byte(out))
 	require.NoError(t, err)
 	require.JSONEq(t, string(response.Job.Definition), string(b.Jobs[0].Definition))
+}
+
+func TestCronBundleRejectsOversizedDaemonResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.CopyN(w, zeroReader{}, 33<<20)
+	}))
+	t.Cleanup(server.Close)
+	_, _, err := cronBundleHTTP(t.Context(), daemonAPI{baseURL: server.URL, client: server.Client()}, http.MethodGet, "/", nil)
+	require.Error(t, err)
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+func TestCronBundleProjectLoadsResolvedProjectDirectly(t *testing.T) {
+	resetFlags(t)
+	t.Chdir(t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects/resolve":
+			_, _ = io.WriteString(w, `{"project":{"id":7,"name":"spoke-project"}}`)
+		case "/api/v1/projects/7":
+			_, _ = io.WriteString(w, `{"project":{"id":7,"name":"spoke-project","uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV"},"aliases":[]}`)
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	project, err := cronBundleProject(t.Context(), daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()})
+	require.NoError(t, err)
+	require.Equal(t, "01ARZ3NDEKTSV4RRFFQ69G5FAV", project.UID)
+}
+
+func TestCronBundleExportRejectsFutureJobBeforeFollowingReference(t *testing.T) {
+	project, job, workflow := cronCLIUID(t), cronCLIUID(t), cronCLIUID(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/projects":
+			_, _ = fmt.Fprintf(w, `{"projects":[{"id":7,"name":"spoke-project","uid":%q}]}`, project)
+		case "/api/v1/projects/7":
+			_, _ = io.WriteString(w, `{"aliases":[]}`)
+		case "/api/v1/projects/7/cron/jobs/" + job:
+			_, _ = fmt.Fprintf(w, `{"job":{"uid":%q,"name":"future","definition":{"version":2,"action":{"workflow_uid":%q}}}}`, job, workflow)
+		default:
+			t.Errorf("unexpected request before rejecting version: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	out, _, err := executeCronCLI(t, server.URL, nil, "export", "--job", job)
+	require.ErrorContains(t, err, "unsupported job version")
+	require.Empty(t, out)
 }

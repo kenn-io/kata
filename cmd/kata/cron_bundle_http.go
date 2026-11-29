@@ -5,6 +5,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+
+	"go.kenn.io/kata/internal/cron"
 )
 
 // cronBundleHTTP retains the selected daemon's transport, authentication and
@@ -25,7 +27,12 @@ func cronBundleHTTP(ctx context.Context, a daemonAPI, method, path string, body 
 		return 0, nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	raw, err := io.ReadAll(response.Body)
+	// Allow space for API record metadata in addition to the bounded bundle.
+	const responseLimit = 2 * cron.BundleLimit
+	raw, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
+	if err == nil && len(raw) > responseLimit {
+		return response.StatusCode, nil, cronCLIValidation("cron bundle response exceeds size limit")
+	}
 	if err == nil && response.StatusCode >= 300 && response.StatusCode < 400 {
 		err = cronCLIValidation("cron bundle requests do not accept redirects")
 	}

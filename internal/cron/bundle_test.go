@@ -17,7 +17,7 @@ const bundleTestUID = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 const bundleWorkflowUID = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 
 func testBundle() Bundle {
-	return Bundle{Format: "kata.cron.bundle", Version: 1, Source: BundleSource{ProjectUID: bundleTestUID, ProjectName: "source-project", ExportedAt: "2026-11-04T00:00:00Z"}, Jobs: []BundleDefinition{}, Workflows: []BundleDefinition{{UID: bundleWorkflowUID, DefinitionEventUID: bundleTestUID, Name: "Inspect", Definition: jsontext.Value(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`)}}}
+	return Bundle{Format: "kata.cron.bundle", Version: 1, Source: BundleSource{ProjectUID: bundleTestUID, ProjectName: "source-project", ExportedAt: "2026-11-04T00:00:00Z"}, Jobs: []BundleDefinition{}, Workflows: []BundleDefinition{{UID: bundleWorkflowUID, Name: "Inspect", Definition: jsontext.Value(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`)}}}
 }
 
 func TestBundleRejectsMalformedEnvelope(t *testing.T) {
@@ -42,7 +42,7 @@ func TestBundleRejectsMalformedEnvelope(t *testing.T) {
 		"format": func(b *Bundle) { b.Format = "other" }, "version": func(b *Bundle) { b.Version = 2 },
 		"source UID":  func(b *Bundle) { b.Source.ProjectUID = strings.ToLower(bundleTestUID) },
 		"source name": func(b *Bundle) { b.Source.ProjectName = " " }, "timestamp": func(b *Bundle) { b.Source.ExportedAt = "yesterday" },
-		"entry UID": func(b *Bundle) { b.Workflows[0].UID = "bad" }, "event UID": func(b *Bundle) { b.Workflows[0].DefinitionEventUID = "" },
+		"entry UID":          func(b *Bundle) { b.Workflows[0].UID = "bad" },
 		"name":               func(b *Bundle) { b.Workflows[0].Name = strings.Repeat("x", 257) },
 		"missing definition": func(b *Bundle) { b.Workflows[0].Definition = nil },
 		"null definition":    func(b *Bundle) { b.Workflows[0].Definition = []byte("null") },
@@ -59,8 +59,8 @@ func TestBundleRejectsMalformedEnvelope(t *testing.T) {
 
 func TestBundleHistoricalDefinitionsAndKindScopedIdentity(t *testing.T) {
 	b := testBundle()
-	b.Workflows[0].Definition = []byte(`{"version":99,"steps":[]}`)
-	b.Jobs = append(b.Jobs, BundleDefinition{UID: bundleWorkflowUID, DefinitionEventUID: bundleTestUID, Name: "Historical", Definition: []byte(`{"version":99,"action":{"workflow_uid":"` + bundleWorkflowUID + `"}}`)})
+	b.Workflows[0].Definition = []byte(`{"version":1,"steps":[]}`)
+	b.Jobs = append(b.Jobs, BundleDefinition{UID: bundleWorkflowUID, Name: "Historical", Definition: []byte(`{"version":1,"action":{"workflow_uid":"` + bundleWorkflowUID + `"}}`)})
 	require.NoError(t, b.Validate(), "archives use structural read validation, not current write validation")
 	b.Workflows = nil
 	require.ErrorContains(t, b.Validate(), "workflow")
@@ -70,10 +70,10 @@ func TestBundleCountAndEncodedLimit(t *testing.T) {
 	b := testBundle()
 	b.Workflows = nil
 	for i := range 1000 {
-		b.Workflows = append(b.Workflows, BundleDefinition{UID: fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G%04d", i), DefinitionEventUID: bundleTestUID, Name: "Inspect", Definition: []byte(`{"version":1,"steps":[]}`)})
+		b.Workflows = append(b.Workflows, BundleDefinition{UID: fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G%04d", i), Name: "Inspect", Definition: []byte(`{"version":1,"steps":[]}`)})
 	}
 	require.NoError(t, b.Validate())
-	b.Jobs = append(b.Jobs, BundleDefinition{UID: bundleWorkflowUID, DefinitionEventUID: bundleTestUID, Name: "Inspect", Definition: []byte(`{"version":99}`)})
+	b.Jobs = append(b.Jobs, BundleDefinition{UID: bundleWorkflowUID, Name: "Inspect", Definition: []byte(`{"version":1}`)})
 	require.ErrorContains(t, b.Validate(), "1000 definitions")
 	b.Jobs = nil
 	for i := range b.Workflows {
@@ -134,8 +134,8 @@ func TestBundleOpaqueNumericTokensProperty(t *testing.T) {
 		token := fmt.Sprintf("%d", n)
 		spelling := hegel.Draw(ht, hegel.SampledFrom([]string{token, token + ".0", token + "e9999", "-0", "123456789012345678901234567890"}))
 		b := testBundle()
-		b.Workflows[0].Definition = []byte(`{"version":99,"options":{"n":` + spelling + `},"steps":[{"options":{"n":` + spelling + `}}]}`)
-		b.Jobs = []BundleDefinition{{UID: bundleTestUID, DefinitionEventUID: bundleTestUID, Name: "Historical", Definition: []byte(`{"version":99,"options":{"n":` + spelling + `}}`)}}
+		b.Workflows[0].Definition = []byte(`{"version":1,"options":{"n":` + spelling + `},"steps":[{"options":{"n":` + spelling + `}}]}`)
+		b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "Historical", Definition: []byte(`{"version":1,"options":{"n":` + spelling + `}}`)}}
 		raw, err := json.Marshal(b)
 		require.NoError(ht, err)
 		parsed, err := ParseBundle(raw)
@@ -149,7 +149,7 @@ func TestBundleValidationDoesNotMutateProperty(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
 		b := testBundle()
 		text := hegel.Draw(ht, hegel.Text())
-		raw, err := json.Marshal(map[string]any{"version": 99, "about": text})
+		raw, err := json.Marshal(map[string]any{"version": 1, "about": text})
 		require.NoError(ht, err)
 		b.Workflows[0].Definition = raw
 		before, err := json.Marshal(b)
@@ -191,16 +191,16 @@ func TestBundleNameByteBoundsProperty(t *testing.T) {
 
 func TestBundleNestedStructuralStrictness(t *testing.T) {
 	for _, document := range []string{
-		`{"version":99,"options":{"x":1,"x":2}}`,
-		`{"version":99,"action":{"unknown":true}}`,
-		`{"version":99,"trigger":{"unknown":true}}`,
-		`{"version":99,"issue":{"unknown":true}}`,
+		`{"version":1,"options":{"x":1,"x":2}}`,
+		`{"version":1,"action":{"unknown":true}}`,
+		`{"version":1,"trigger":{"unknown":true}}`,
+		`{"version":1,"issue":{"unknown":true}}`,
 	} {
 		b := testBundle()
-		b.Jobs = []BundleDefinition{{UID: bundleTestUID, DefinitionEventUID: bundleTestUID, Name: "Inspect", Definition: []byte(document)}}
+		b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "Inspect", Definition: []byte(document)}}
 		require.ErrorIs(t, b.Validate(), ErrInvalid, document)
 	}
 	b := testBundle()
-	b.Workflows[0].Definition = []byte(`{"version":99,"steps":[{"unknown":true}]}`)
+	b.Workflows[0].Definition = []byte(`{"version":1,"steps":[{"unknown":true}]}`)
 	require.ErrorIs(t, b.Validate(), ErrInvalid)
 }

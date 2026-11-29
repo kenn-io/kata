@@ -36,10 +36,9 @@ type BundleSource struct {
 // BundleDefinition keeps the API document intact, including opaque numbers
 // and historical definitions that no longer satisfy current new-write rules.
 type BundleDefinition struct {
-	UID                string         `json:"uid"`
-	DefinitionEventUID string         `json:"definition_event_uid"`
-	Name               string         `json:"name"`
-	Definition         jsontext.Value `json:"definition"`
+	UID        string         `json:"uid"`
+	Name       string         `json:"name"`
+	Definition jsontext.Value `json:"definition"`
 }
 
 // ParseBundle strictly decodes one bounded archive. New-write validation belongs
@@ -86,28 +85,32 @@ func (b Bundle) Validate() error {
 	}{{"workflow", b.Workflows}, {"job", b.Jobs}} {
 		seen := make(map[string]bool, len(group.entries))
 		for _, entry := range group.entries {
-			if !validUID(entry.UID) || !validUID(entry.DefinitionEventUID) || seen[entry.UID] {
+			if !validUID(entry.UID) || seen[entry.UID] {
 				return invalid("invalid or duplicate " + group.kind + " identity")
 			}
 			seen[entry.UID] = true
 			if name := strings.TrimSpace(entry.Name); name == "" || len(name) > 256 {
 				return invalid("bundle definition name must be 1-256 bytes")
 			}
-			if len(entry.Definition) > DefinitionLimit {
-				return invalid("bundle definition exceeds size limit")
-			}
 			if entry.Definition.Kind() != '{' {
 				return invalid("bundle definition must be an object")
 			}
 			if group.kind == "workflow" {
-				if _, err := DecodeWorkflow(entry.Definition); err != nil {
+				workflow, err := DecodeWorkflow(entry.Definition)
+				if err != nil {
 					return err
+				}
+				if workflow.Version != 1 {
+					return invalid("unsupported workflow version")
 				}
 				workflows[entry.UID] = true
 			} else {
 				job, err := DecodeJob(entry.Definition)
 				if err != nil {
 					return err
+				}
+				if job.Version != 1 {
+					return invalid("unsupported job version")
 				}
 				if ref := job.Action.WorkflowUID; ref != "" && !workflows[ref] {
 					return invalid("bundle is missing workflow " + ref)

@@ -47,7 +47,7 @@ func TestCronBundleExportClosureAndFiles(t *testing.T) {
 	require.Equal(t, ids[0], b.Jobs[0].UID)
 	require.Equal(t, ids[1], b.Jobs[1].UID)
 	require.Contains(t, out, "9007199254740993")
-	for _, key := range []string{`"author":`, `"revision":`, `"runs":`, `"deleted_at":`, `"project_id":`} {
+	for _, key := range []string{`"author":`, `"revision":`, `"definition_event_uid":`, `"runs":`, `"deleted_at":`, `"project_id":`} {
 		require.NotContains(t, out, key)
 	}
 	again, _, err := executeCronCLI(t, env.URL, nil, "export", "--all")

@@ -8,13 +8,14 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	kataclient "go.kenn.io/kata/pkg/client"
+	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -92,7 +93,7 @@ definitions remain exportable.
 }
 
 // Workspace resolution normally needs only the numeric ID. Bundles also carry
-// the immutable project UID, loaded through the ordinary project catalog.
+// the immutable project UID, loaded through the ordinary project read.
 func cronBundleProject(ctx context.Context, a daemonAPI) (projectRef, error) {
 	a.ctx = ctx
 	project, err := resolveProjectArgFlagOrWorkspace(a, nil)
@@ -100,7 +101,24 @@ func cronBundleProject(ctx context.Context, a daemonAPI) (projectRef, error) {
 		return project, err
 	}
 	if project.UID == "" {
-		return resolveProjectSelector(a, strconv.FormatInt(project.ID, 10))
+		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+		if err != nil {
+			return project, err
+		}
+		response, callErr := client.ShowProjectWithResponse(ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: project.ID}})
+		if response == nil {
+			return project, externalCLITransportError(response, callErr)
+		}
+		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			return project, err
+		}
+		var show struct {
+			Project projectRef `json:"project"`
+		}
+		if err := json.Unmarshal(response.Body, &show); err != nil {
+			return project, err
+		}
+		return show.Project, nil
 	}
 	return project, nil
 }
@@ -152,7 +170,7 @@ func cronExportBundle(ctx context.Context, a daemonAPI, project projectRef, sele
 			if record.DeletedAt != nil {
 				return cronCLIValidation(fmt.Sprintf("cannot export deleted %s %s", kind, record.UID))
 			}
-			entry := cron.BundleDefinition{UID: record.UID, DefinitionEventUID: record.DefinitionEventUID, Name: record.Name, Definition: record.Definition}
+			entry := cron.BundleDefinition{UID: record.UID, Name: record.Name, Definition: record.Definition}
 			if kind == "job" {
 				jobs[entry.UID] = entry
 			} else {
@@ -203,6 +221,9 @@ func cronExportBundle(ctx context.Context, a daemonAPI, project projectRef, sele
 		job, err := cron.DecodeJob(jobs[id].Definition)
 		if err != nil {
 			return bundle, err
+		}
+		if job.Version != 1 {
+			return bundle, cronCLIValidation("unsupported job version")
 		}
 		ref := job.Action.WorkflowUID
 		if ref == "" {
