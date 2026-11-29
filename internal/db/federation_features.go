@@ -18,6 +18,9 @@ import (
 // CronEventFeature identifies support for all cron definitions, runs and native delivery state.
 const CronEventFeature = "cron_v1"
 
+// CronRunSessionsEventFeature identifies session-bearing run summaries.
+const CronRunSessionsEventFeature = "cron_run_sessions_v1"
+
 // IssueMoveEventFeature identifies support for moving issues between projects.
 const IssueMoveEventFeature = "issue_move_v1"
 

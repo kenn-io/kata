@@ -720,3 +720,19 @@ func TestCronRunDetailNamesDeletedDefinitionsAndDisplaysActor(t *testing.T) {
 	require.Contains(t, body, "Workflow: Summary flow · no longer defined")
 	require.NotContains(t, body, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
 }
+
+func TestCronRunDetailSessions(t *testing.T) {
+	m := cronFixture(t)
+	m.cron.data.runs[0].Summary.Sessions = []generated.SessionResponse{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001", Step: new("main")}}
+	m.cron.data.runs[0].Summary.SessionsIncomplete = new(true)
+	_, _, lines := cronDetail(m, cronRef{cronRuns, m.cron.data.runs[0].UID})
+	var text strings.Builder
+	for _, line := range lines {
+		text.WriteString(line.text)
+	}
+	require.Contains(t, text.String(), "claude")
+	require.Contains(t, text.String(), "00000000")
+	require.NotContains(t, text.String(), "00000000-0000-4000-8000-000000000001")
+	require.Contains(t, text.String(), "main")
+	require.Contains(t, text.String(), "incomplete")
+}
