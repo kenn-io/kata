@@ -57,6 +57,7 @@ type scenario struct {
 var storageScenarios = []scenario{
 	{name: "cron access team union property", run: checkCronAccessTeamUnionProperty},
 	{name: "cron access backup", runWithBackend: checkCronAccessBackup},
+	{name: "cron access export snapshot", methods: []string{"ExportProjectAccess", "MergeProjects", "SetCronAccessPolicy"}, runWithBackend: checkCronAccessExportSnapshot},
 	{name: "cron access team deletion", run: checkCronAccessTeamDeletion},
 	{name: "cron access project lifecycle", run: checkCronAccessProjectLifecycle},
 	{name: "cron access adoption local", run: checkCronAccessAdoptionLocal},

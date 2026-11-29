@@ -547,7 +547,7 @@ func (s *Store) ExportProjectAccess(ctx context.Context) iter.Seq2[db.ImportReco
 				return
 			}
 		}
-		for record, err := range db.ExportCronAccessPolicies(ctx, s) {
+		for record, err := range db.ExportCronAccessPolicies(ctx, exportQueryFunc(s.exportQueryContext)) {
 			if !yield(record, err) || err != nil {
 				return
 			}
