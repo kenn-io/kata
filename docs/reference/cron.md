@@ -150,9 +150,9 @@ The `kata.cron.bundle` version 1 format contains:
 | --- | --- |
 | `format`, `version` | `"kata.cron.bundle"`, `1` |
 | `source` | `project_uid`, `project_name`, RFC 3339 `exported_at` |
-| `workflows`, `jobs` | Arrays of `uid`, `definition_event_uid`, `name`, `definition` |
+| `workflows`, `jobs` | Arrays of `uid`, `name`, `definition` |
 
-UIDs and definition event UIDs describe the source. The bundle contains no runs,
+UIDs identify the source definitions. The bundle contains no runs,
 authors, revisions, deleted definitions or delivery checkpoints. Definition
 options retain exact numeric tokens. Secret references remain names; inspect
 prompts and opaque options before sharing a file, since these are operator
