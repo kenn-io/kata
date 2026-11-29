@@ -103,17 +103,18 @@ func TestCronCLIHistoryLookahead(t *testing.T) {
 			server := historyStub(t, func(w http.ResponseWriter, r *http.Request) {
 				call := calls.Add(1)
 				assert.Equal(t, fmt.Sprintf("/api/v1/projects/7/cron/%ss/%s/versions", kind, identity), r.URL.Path)
-				assert.Equal(t, "1", r.URL.Query().Get("limit"))
 				if call == 1 {
+					assert.Equal(t, "2", r.URL.Query().Get("limit"))
 					assert.Equal(t, initialCursor, r.URL.Query().Get("before_event_uid"))
 					_, _ = fmt.Fprintf(w, `{"versions":[{"event_uid":%q,"name":"Inspect","definition":{"version":1}}],"next_before_event_uid":%q}`, cursor, cursor)
 					return
 				}
 				assert.Equal(t, int32(2), call)
+				assert.Equal(t, "1", r.URL.Query().Get("limit"))
 				assert.Equal(t, cursor, r.URL.Query().Get("before_event_uid"))
 				_, _ = fmt.Fprintf(w, `{"versions":[{"event_uid":%q,"name":"Earlier","definition":{"version":1}}]}`, older)
 			})
-			out, _, err := executeCronCLI(t, server.URL, nil, kind, "history", identity, "--diff", "--limit", "1", "--before-event-uid", strings.ToLower(initialCursor))
+			out, _, err := executeCronCLI(t, server.URL, nil, kind, "history", identity, "--diff", "--limit", "2", "--before-event-uid", strings.ToLower(initialCursor))
 			require.NoError(t, err)
 			require.Equal(t, int32(2), calls.Load())
 			var page struct {
