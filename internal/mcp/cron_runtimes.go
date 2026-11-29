@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.kenn.io/kata/pkg/client/generated"
 )
