@@ -272,7 +272,9 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case key == "enter" || key == "l":
 		if len(lines) > 0 && lines[*cursor].target.kind == cronLoadOlder {
-			m, cmd = m.cronReadHistory(m.cronTopHistory().next)
+			if h := m.cronTopHistory(); h != nil {
+				m, cmd = m.cronReadHistory(h.next)
+			}
 		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
 			m, cmd = m.cronReadHistory("")
 		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
