@@ -316,7 +316,8 @@ func (o cronImportOptions) importItem(ctx context.Context, a daemonAPI, project 
 	// Existing jobs retain their destination state unless both flags request
 	// the source state. Keep opaque fields as raw JSON for exact confirmation.
 	if kind == "job" && !(o.replace && o.keepEnabled) {
-		var planned, existing map[string]jsontext.Value
+		planned := make(map[string]jsontext.Value)
+		var existing map[string]jsontext.Value
 		if err := json.Unmarshal(entry.Definition, &planned); err != nil {
 			return "conflict", err
 		}
