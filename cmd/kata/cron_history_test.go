@@ -45,17 +45,18 @@ func TestCronCLIHistory(t *testing.T) {
 			}
 			out, _, err := executeCronCLI(t, env.URL, nil, kind, "history", strings.ToLower(identity), "--diff")
 			require.NoError(t, err)
-			require.Contains(t, out, `9007199254740993`)
-			require.Contains(t, out, `9007199254740994`)
-			require.Contains(t, out, `1.000000000000000000001`)
 			var page struct {
 				Versions []struct {
-					Changes jsontext.Value `json:"changes"`
+					Definition jsontext.Value `json:"definition"`
+					Changes    jsontext.Value `json:"changes"`
 				} `json:"versions"`
 				Next string `json:"next_before_event_uid"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(out), &page))
 			require.Len(t, page.Versions, 2)
+			require.Contains(t, string(page.Versions[1].Definition), `9007199254740993`)
+			require.Contains(t, string(page.Versions[0].Definition), `9007199254740994`)
+			require.Contains(t, string(page.Versions[0].Definition), `1.000000000000000000001`)
 			require.Equal(t, `null`, string(page.Versions[1].Changes))
 			require.Empty(t, page.Next)
 			var changes []cron.Change
