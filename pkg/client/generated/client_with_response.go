@@ -3707,9 +3707,6 @@ func (c *Client) GetCronRunUsageWithResponse(ctx context.Context, options *GetCr
 				}
 			}
 		}
-		out.Headers200 = &GetCronRunUsageResp200Headers{
-			CacheControl: resp.Headers.Get("Cache-Control"),
-		}
 		return out, nil
 	default:
 		if len(resp.Content) > 0 {

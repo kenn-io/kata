@@ -79,21 +79,26 @@ func TestLookupSessionStates(t *testing.T) {
 	})
 	// The service passes the recorded agent; the client owns the identity rule.
 	t.Run("returned agent must match recorded agent", func(t *testing.T) {
-		for _, tc := range []struct{ name, returned string }{
-			{"overlapping raw ID", "kilo"},
-			{"empty returned agent", ""},
+		for _, tc := range []struct{ name, returned, cost, want string }{
+			{"overlapping raw ID", "kilo", "1", "agent_mismatch"},
+			{"empty returned agent", "", "1", "unavailable"},
+			{"malformed returned agent", "Bad Agent", "1", "unavailable"},
+			{"mismatch with invalid cost", "kilo", "-1", "unavailable"},
+			{"matching agent", "opencode", "1", "priced"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				client, err := NewClient(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 				require.NoError(t, err)
 				client.http.Transport = usageRoundTripFunc(func(*http.Request) (*http.Response, error) {
-					body := fmt.Sprintf(`{"agent":%q,"session_id":"archive~canonical","has_cost":true,"has_token_data":true,"cost":{"microdollars":1},"cost_source":"reported"}`, tc.returned)
+					body := fmt.Sprintf(`{"agent":%q,"session_id":"archive~canonical","has_cost":true,"has_token_data":true,"cost":{"microdollars":%s},"cost_source":"reported","models":["model"],"total_output_tokens":42}`, tc.returned, tc.cost)
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 				})
 				recorded := "opencode"
 				got, _ := client.lookup(t.Context(), "ses_example", &recorded)
-				require.Equal(t, "unavailable", got.State)
-				require.Nil(t, got.CostMicrodollars)
+				require.Equal(t, tc.want, got.State)
+				if tc.want != "priced" {
+					require.Equal(t, SessionUsage{State: tc.want}, got)
+				}
 			})
 		}
 	})

@@ -12,6 +12,7 @@ export const RunSessionState = {
   ambiguous: 'ambiguous',
   unauthorized: 'unauthorized',
   unavailable: 'unavailable',
+  agent_mismatch: 'agent_mismatch',
   unsupported_version: 'unsupported_version',
   budget_exhausted: 'budget_exhausted',
 } as const

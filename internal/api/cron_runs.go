@@ -102,16 +102,10 @@ type CronUsageSource struct {
 	Source string `json:"source" enum:"none,agentsview"`
 }
 
-// CronUsageRequest requests a live run cost.
-type CronUsageRequest struct {
-	CronRunRequest
-}
-
 // CronUsageCacheControl protects both successful and error responses.
 const CronUsageCacheControl = "private, no-store"
 
 // CronUsageResponse is private because it spends an operator credential.
 type CronUsageResponse struct {
-	CacheControl string `header:"Cache-Control"`
-	Body         agentsview.RunUsage
+	Body agentsview.RunUsage
 }

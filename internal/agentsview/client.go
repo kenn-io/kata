@@ -10,11 +10,12 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // SessionUsage contains only the named facts Kata exposes from AgentsView.
 type SessionUsage struct {
-	State              string   `json:"state" enum:"priced,unpriced,no_usage,not_found,ambiguous,unauthorized,unavailable,unsupported_version,budget_exhausted"`
+	State              string   `json:"state" enum:"priced,unpriced,no_usage,not_found,ambiguous,unauthorized,unavailable,agent_mismatch,unsupported_version,budget_exhausted"`
 	CanonicalSessionID string   `json:"canonical_session_id,omitempty"`
 	CostMicrodollars   *int64   `json:"cost_microdollars,omitempty"`
 	CostSource         string   `json:"cost_source,omitempty"`
@@ -93,7 +94,7 @@ func (c *Client) lookup(ctx context.Context, id string, expectedAgent *string) (
 		UnpricedModels    []string `json:"unpriced_models"`
 		TotalOutputTokens *int64   `json:"total_output_tokens"`
 	}
-	if json.Unmarshal(body, &v) != nil || (expectedAgent != nil && (v.Agent == "" || v.Agent != *expectedAgent)) || v.SessionID == "" || v.HasCost == nil || v.HasTokenData == nil || (v.TotalOutputTokens != nil && *v.TotalOutputTokens < 0) || (v.Cost != nil && v.Cost.Microdollars != nil && *v.Cost.Microdollars < 0) {
+	if json.Unmarshal(body, &v) != nil || (expectedAgent != nil && !transcript.ValidAgent(v.Agent)) || v.SessionID == "" || v.HasCost == nil || v.HasTokenData == nil || (v.TotalOutputTokens != nil && *v.TotalOutputTokens < 0) || (v.Cost != nil && v.Cost.Microdollars != nil && *v.Cost.Microdollars < 0) {
 		return unavailable, resp.StatusCode
 	}
 	result := SessionUsage{CanonicalSessionID: v.SessionID, Models: v.Models, UnpricedModels: v.UnpricedModels, TotalOutputTokens: v.TotalOutputTokens}
@@ -109,6 +110,9 @@ func (c *Client) lookup(ctx context.Context, id string, expectedAgent *string) (
 		result.State = "unpriced"
 	default:
 		result.State = "no_usage"
+	}
+	if expectedAgent != nil && v.Agent != *expectedAgent {
+		return SessionUsage{State: "agent_mismatch"}, resp.StatusCode
 	}
 	return result, resp.StatusCode
 }

@@ -40,7 +40,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 	huma.Register(h, huma.Operation{OperationID: "getCronRunUsage", Method: http.MethodGet, Path: base + "/runs/{run_uid}/usage", Middlewares: huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
 		ctx.SetHeader("Cache-Control", api.CronUsageCacheControl)
 		next(ctx)
-	}}}, func(ctx context.Context, in *api.CronUsageRequest) (*api.CronUsageResponse, error) {
+	}}}, func(ctx context.Context, in *api.CronRunRequest) (*api.CronUsageResponse, error) {
 		if insecureReadonlyRequest(ctx) {
 			return nil, api.NewError(403, "usage_forbidden", "anonymous clients cannot request usage", "", nil)
 		}
@@ -61,7 +61,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(503, "usage_source_disabled", "usage source is disabled", "", nil)
 		}
-		return &api.CronUsageResponse{CacheControl: api.CronUsageCacheControl, Body: usage}, nil
+		return &api.CronUsageResponse{Body: usage}, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "observeCronRun", Method: http.MethodPut, Path: base + "/runs/{run_uid}", MaxBodyBytes: db.CronObservationLimit}, func(ctx context.Context, in *api.ObserveCronRunRequest) (*api.ObserveCronRunResponse, error) {
 		ctx, actor, err := cronWriteContext(ctx, in.Body.Actor)

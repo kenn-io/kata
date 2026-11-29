@@ -1181,16 +1181,11 @@ type ObserveCronRunResp struct {
 	JSONDefault  *ObserveCronRunErrorResponse
 }
 
-type GetCronRunUsageResp200Headers struct {
-	CacheControl string `header:"Cache-Control"`
-}
-
 type GetCronRunUsageResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetCronRunUsageResponse
-	Headers200   *GetCronRunUsageResp200Headers
 	JSONDefault  *GetCronRunUsageErrorResponse
 }
 

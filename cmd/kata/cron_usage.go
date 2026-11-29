@@ -190,6 +190,8 @@ func writeCronUsage(out io.Writer, usage generated.RunUsage) error {
 			desc = "unsupported AgentsView API version"
 		case "budget_exhausted":
 			desc = "usage lookup budget exhausted; retry"
+		case "agent_mismatch":
+			desc = "agent mismatch; check the recorded agent"
 		case "unauthorized":
 			desc = "AgentsView rejected Kata's token"
 		}

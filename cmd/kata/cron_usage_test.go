@@ -64,9 +64,11 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		{generated.RunUsage{State: "partial", CostMicrodollars: &subcent, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &subcent}}}, "Cost: $0.001234+\nThe recorded session list is incomplete; the total may omit usage.\nexample id: $0.001234\n"},
 		{generated.RunUsage{State: "unknown", Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "not_found"}}}, "Cost: unknown\n"},
 		{generated.RunUsage{State: "no_sessions"}, "Cost: no sessions\n"},
+		{generated.RunUsage{State: "unknown", Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "agent_mismatch"}}}, "Cost: unknown\nexample id: agent mismatch; check the recorded agent\n"},
 	} {
 		t.Run(string(tc.usage.State), func(t *testing.T) {
 			var output bytes.Buffer
+			require.NoError(t, validateCronUsage(tc.usage))
 			require.NoError(t, writeCronUsage(&output, tc.usage))
 			require.True(t, strings.HasPrefix(output.String(), tc.want))
 		})

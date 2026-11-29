@@ -131,7 +131,7 @@ func TestUsageCancellationStopsLookup(t *testing.T) {
 	entered := make(chan struct{})
 	service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 	require.NoError(t, err)
-	service.current.client.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
+	service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
 		close(entered)
 		<-r.Context().Done()
 		return nil, r.Context().Err()
@@ -149,7 +149,7 @@ func TestUsageLookupDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 		require.NoError(t, err)
-		service.current.client.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
+		service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
 			<-r.Context().Done()
 			return nil, r.Context().Err()
 		})

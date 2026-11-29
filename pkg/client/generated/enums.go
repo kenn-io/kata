@@ -741,6 +741,7 @@ func (r RelayAckRequestBodyStream) Validate() error {
 type RunSessionState string
 
 const (
+	AgentMismatch               RunSessionState = "agent_mismatch"
 	Ambiguous                   RunSessionState = "ambiguous"
 	BudgetExhausted             RunSessionState = "budget_exhausted"
 	NoUsage                     RunSessionState = "no_usage"
@@ -755,7 +756,7 @@ const (
 // Validate checks if the RunSessionState value is valid
 func (r RunSessionState) Validate() error {
 	switch r {
-	case Ambiguous, BudgetExhausted, NoUsage, NotFound, Priced, RunSessionStateUnauthorized, RunSessionStateUnavailable, Unpriced, UnsupportedVersion:
+	case AgentMismatch, Ambiguous, BudgetExhausted, NoUsage, NotFound, Priced, RunSessionStateUnauthorized, RunSessionStateUnavailable, Unpriced, UnsupportedVersion:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunSessionState value, got: %v", r))

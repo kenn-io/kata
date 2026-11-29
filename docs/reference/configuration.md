@@ -1208,7 +1208,9 @@ token_env = "KATA_AGENTSVIEW_TOKEN"          # optional
 ```
 
 Recorded agent names, including custom names, must match the names used by
-AgentsView for those sessions. A mismatch reports usage as unavailable.
+AgentsView for those sessions. A different valid agent reports an agent mismatch;
+check the recorded agent. An invalid producer identity reports usage as
+unavailable.
 
 An empty `url` turns usage off, even when other keys are set; Kata does not
 resolve the token in that case. The URL may contain a base path, but no

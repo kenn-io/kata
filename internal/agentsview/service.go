@@ -76,15 +76,11 @@ func aggregate(sessions []SessionUsage, incomplete bool) (Total, error) {
 	return result, nil
 }
 
-type generation struct{ client *Client }
-
-func newGeneration(client *Client) *generation { return &generation{client: client} }
-
 // Service owns a single global four-slot limit even across credential reloads.
 type Service struct {
 	mu         sync.RWMutex
 	cfg        config.ResolvedAgentsView
-	current    *generation
+	current    *Client
 	slots      chan struct{}
 	probeSlots chan struct{}
 }
@@ -97,7 +93,7 @@ func NewService(cfg config.ResolvedAgentsView, trustPrivate bool) (*Service, err
 		if err != nil {
 			return nil, err
 		}
-		s.current = newGeneration(client)
+		s.current = client
 	}
 	return s, nil
 }
@@ -121,16 +117,16 @@ func (s *Service) Reload(cfg config.ResolvedAgentsView, trustPrivate bool) (bool
 		return false, err
 	}
 	s.cfg = cfg
-	s.current = newGeneration(client)
+	s.current = client
 	return true, nil
 }
 
 // Usage looks up and aggregates the recorded sessions for a run.
 func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (RunUsage, error) {
 	s.mu.RLock()
-	gen, cfg := s.current, s.cfg
+	client, cfg := s.current, s.cfg
 	s.mu.RUnlock()
-	if gen == nil {
+	if client == nil {
 		return RunUsage{}, ErrDisabled
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -147,7 +143,7 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (
 	entries := *summary.Sessions
 	result.Sessions = make([]RunSession, len(entries))
 	facts := make([]SessionUsage, len(entries))
-	state := gen.bounded(ctx, s.slots, func(ctx context.Context) SessionUsage { return SessionUsage{State: gen.client.versionState(ctx)} }).State
+	state := s.bounded(ctx, func(ctx context.Context) SessionUsage { return SessionUsage{State: client.versionState(ctx)} }).State
 	var wg sync.WaitGroup
 	for i, entry := range entries {
 		wg.Add(1)
@@ -156,8 +152,8 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (
 			link, _ := (transcript.Transcript{Agent: entry.Agent, SessionID: entry.SessionID}).Link(cfg.BrowserURL)
 			fact := SessionUsage{State: state}
 			if state == "" {
-				fact = gen.bounded(ctx, s.slots, func(ctx context.Context) SessionUsage {
-					fact, _ := gen.client.lookup(ctx, entry.SessionID, &entry.Agent)
+				fact = s.bounded(ctx, func(ctx context.Context) SessionUsage {
+					fact, _ := client.lookup(ctx, entry.SessionID, &entry.Agent)
 					return fact
 				})
 			}
@@ -174,7 +170,7 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (
 	return result, nil
 }
 
-func (g *generation) bounded(ctx context.Context, slots chan struct{}, call func(context.Context) SessionUsage) SessionUsage {
+func (s *Service) bounded(ctx context.Context, call func(context.Context) SessionUsage) SessionUsage {
 	failure := func() SessionUsage {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return SessionUsage{State: "budget_exhausted"}
@@ -185,11 +181,11 @@ func (g *generation) bounded(ctx context.Context, slots chan struct{}, call func
 		return failure()
 	}
 	select {
-	case slots <- struct{}{}:
+	case s.slots <- struct{}{}:
 	case <-ctx.Done():
 		return failure()
 	}
-	defer func() { <-slots }()
+	defer func() { <-s.slots }()
 	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	fact := call(lookup)
@@ -202,9 +198,9 @@ func (g *generation) bounded(ctx context.Context, slots chan struct{}, call func
 // Probe performs the operator's explicit on-demand diagnostic, not a startup probe.
 func (s *Service) Probe(ctx context.Context) string {
 	s.mu.RLock()
-	gen := s.current
+	client := s.current
 	s.mu.RUnlock()
-	if gen == nil {
+	if client == nil {
 		return "off"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -215,7 +211,7 @@ func (s *Service) Probe(ctx context.Context) string {
 		return "unreachable"
 	}
 	defer func() { <-s.probeSlots }()
-	return gen.client.Probe(ctx)
+	return client.Probe(ctx)
 }
 
 // SameTarget compares only the configuration that cannot change on reload.

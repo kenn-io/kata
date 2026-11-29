@@ -93,6 +93,7 @@ func TestCronUsageDisabled(t *testing.T) {
 	server.Handler().ServeHTTP(out, req)
 	require.Equal(t, http.StatusServiceUnavailable, out.Code, out.Body.String())
 	require.Contains(t, out.Body.String(), "usage_source_disabled")
+	require.Contains(t, out.Header().Get("Cache-Control"), "no-store")
 }
 
 func TestDoctorAgentsViewSource(t *testing.T) {

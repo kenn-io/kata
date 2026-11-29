@@ -6927,6 +6927,7 @@ components:
             - ambiguous
             - unauthorized
             - unavailable
+            - agent_mismatch
             - unsupported_version
             - budget_exhausted
           type: string
@@ -9808,10 +9809,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunUsage"
           description: OK
-          headers:
-            Cache-Control:
-              schema:
-                type: string
         default:
           content:
             application/json:

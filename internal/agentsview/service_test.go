@@ -129,7 +129,7 @@ func TestUsageLimitsConcurrentRequestsToFour(t *testing.T) {
 		release := make(chan struct{})
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example", BrowserURL: "https://agentsview.example"}, false)
 		require.NoError(t, err)
-		service.current.client.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
+		service.current.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
 			n := active.Add(1)
 			defer active.Add(-1)
 			for {
@@ -171,7 +171,7 @@ func TestUsageAssemblesRecordedSession(t *testing.T) {
 			require.NoError(t, err)
 			id := "ses_example"
 			var path string
-			service.current.client.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
+			service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
 				path = r.URL.Path
 				body := fmt.Sprintf(`{"agent":%q,"session_id":"archive~canonical","has_cost":true,"has_token_data":true,"cost":{"microdollars":1},"cost_source":"reported"}`, tc.returned)
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
@@ -207,7 +207,7 @@ func TestUsageQueueGetsFullLookupDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 		require.NoError(t, err)
-		service.current.client.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
+		service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
 			select {
 			case <-time.After(1500 * time.Millisecond):
 				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
@@ -233,7 +233,7 @@ func TestUsageRequestBudgetExpiresWhileQueued(t *testing.T) {
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 		require.NoError(t, err)
 		var calls atomic.Int32
-		service.current.client.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
+		service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/v1/version" {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"api_version":15}`)), Header: make(http.Header)}, nil
 			}
@@ -314,7 +314,7 @@ func TestUsageRejectsUnsupportedProducerVersion(t *testing.T) {
 func TestProbeIndependentOfUsageSlots(t *testing.T) {
 	service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 	require.NoError(t, err)
-	service.current.client.http.Transport = usageRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+	service.current.http.Transport = usageRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		body := notFoundBody
 		status := 404
 		if r.URL.Path == "/api/v1/version" {
