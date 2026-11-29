@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -95,23 +95,27 @@ func TestCronRunPruneRefreshFailure(t *testing.T) {
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	response, raw := envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"X-Kata-Confirm": "PRUNE example-project cron runs"})
-	require.Equal(t, 500, response.StatusCode, string(raw))
+	require.Equal(t, 200, response.StatusCode, string(raw))
 	runs, err := env.DB.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
 	require.NoError(t, err)
 	require.Len(t, runs, 1, "prune committed before response-only refresh failed")
 	reset, err := env.DB.PurgeResetCheck(t.Context(), before, project.ID)
 	require.NoError(t, err)
 	require.Greater(t, reset, before)
-	// The caller must learn the batch committed, so a retry is not blind.
-	var failure api.ErrorEnvelope
-	require.NoError(t, json.Unmarshal(raw, &failure))
-	require.Equal(t, "cron_prune_refresh_failed", failure.Error.Code)
-	require.Contains(t, failure.Error.Message, "committed")
-	require.Contains(t, failure.Error.Message, "baseline unavailable")
-	require.Contains(t, failure.Error.Hint, "kata cron run counts")
-	require.EqualValues(t, 1, failure.Error.Data["pruned"])
-	require.Positive(t, failure.Error.Data["events_deleted"])
-	require.EqualValues(t, reset, failure.Error.Data["reset_after_event_id"])
+	// Success reports the committed batch even when its refresh needs retry.
+	var result struct {
+		Pruned                 int    `json:"pruned"`
+		EventsDeleted          int    `json:"events_deleted"`
+		ResetAfterEventID      int64  `json:"reset_after_event_id"`
+		BaselineRefresh        string `json:"baseline_refresh"`
+		BaselineRefreshMessage string `json:"baseline_refresh_message"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &result))
+	require.Equal(t, 1, result.Pruned)
+	require.Positive(t, result.EventsDeleted)
+	require.Equal(t, reset, result.ResetAfterEventID)
+	require.Equal(t, "failed", result.BaselineRefresh)
+	require.Contains(t, result.BaselineRefreshMessage, "baseline unavailable")
 	select {
 	case message := <-sub.Ch:
 		require.Equal(t, daemon.StreamKindEvent, message.Kind)
@@ -225,50 +229,58 @@ func (s pruneAuthorityStore) PruneCronRuns(ctx context.Context, in db.PruneCronR
 	return s.Storage.PruneCronRuns(ctx, in)
 }
 
-// Contract: unreadable stored pruning evidence blocks both reads and writes
-// with an actionable conflict, preserving the stored evidence for recovery.
+// Contract: an occupied tally key stays opaque, and its group's evidence is
+// retained while counts and both prune modes remain usable.
 func TestCronRunPruneUnreadableTallies(t *testing.T) {
-	for name, document := range map[string]string{
-		"newer-version": `{"cron.tally.01K00000000000000000000001":{"version":2,"groups":{}}}`,
-		"null":          `{"cron.tally.01K00000000000000000000001":null}`,
-		"lowercase-key": `{"cron.tally.01k00000000000000000000001":null}`,
-	} {
-		t.Run(name, func(t *testing.T) {
+	for _, value := range []string{`"legacy"`, `{"version":2,"groups":{}}`} {
+		t.Run(value, func(t *testing.T) {
 			env, project, path := cronPruneHTTPFixture(t)
-			_, err := env.DB.ExecContext(t.Context(), `UPDATE projects SET metadata=$1 WHERE id=$2`, document, project.ID)
-			require.NoError(t, err)
-			before, err := env.DB.ProjectByID(t.Context(), project.ID)
-			require.NoError(t, err)
 			runs, err := env.DB.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
 			require.NoError(t, err)
-			cursor, err := env.DB.MaxEventID(t.Context())
+			require.Len(t, runs, 2)
+			key := "cron.tally." + *runs[0].JobUID
+			document := fmt.Sprintf(`{%q:%s}`, key, value)
+			_, err = env.DB.ExecContext(t.Context(), `UPDATE projects SET metadata=$1 WHERE id=$2`, document, project.ID)
 			require.NoError(t, err)
-			for _, operation := range []string{"preview", "prune", "counts"} {
-				t.Run(operation, func(t *testing.T) {
-					method, target := http.MethodPost, path
-					var body any = map[string]any{"actor": "operator", "before": time.Now().Add(-48 * time.Hour), "keep": 1, "dry_run": operation == "preview"}
-					if operation == "counts" {
-						method, target, body = http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/counts", project.ID), nil
-					}
-					response, raw := envDoRaw(t, env, method, target, body, map[string]string{"X-Kata-Confirm": "PRUNE example-project cron runs"})
-					require.Equal(t, http.StatusConflict, response.StatusCode, string(raw))
-					var result api.ErrorEnvelope
-					require.NoError(t, json.Unmarshal(raw, &result))
-					require.Equal(t, "cron_tally_invalid", result.Error.Code)
-					require.Contains(t, result.Error.Message, "cron tally")
-					require.Contains(t, result.Error.Hint, "upgrade")
-					require.Contains(t, result.Error.Hint, "restore")
-					after, err := env.DB.ProjectByID(t.Context(), project.ID)
-					require.NoError(t, err)
-					require.Equal(t, before, after)
-					gotRuns, err := env.DB.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
-					require.NoError(t, err)
-					require.Equal(t, runs, gotRuns)
-					gotCursor, err := env.DB.MaxEventID(t.Context())
-					require.NoError(t, err)
-					require.Equal(t, cursor, gotCursor)
-				})
+			for _, dry := range []bool{true, false} {
+				body := map[string]any{"actor": "operator", "before": time.Now().Add(-48 * time.Hour), "keep": 1, "dry_run": dry}
+				response, raw := envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"X-Kata-Confirm": "PRUNE example-project cron runs"})
+				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+				var result struct {
+					Pruned        int `json:"pruned"`
+					SkippedGroups []struct {
+						UID    string `json:"uid"`
+						Reason string `json:"reason"`
+					} `json:"skipped_groups"`
+				}
+				require.NoError(t, json.Unmarshal(raw, &result))
+				require.Zero(t, result.Pruned)
+				require.Len(t, result.SkippedGroups, 1)
+				require.Equal(t, *runs[0].JobUID, result.SkippedGroups[0].UID)
+				require.Equal(t, "key occupied", result.SkippedGroups[0].Reason)
 			}
+			response, raw := envDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/runs/counts", project.ID), nil, nil)
+			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+			var counts struct {
+				Groups []struct {
+					CountsUnavailable bool `json:"counts_unavailable"`
+				} `json:"groups"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &counts))
+			require.Len(t, counts.Groups, 1)
+			require.True(t, counts.Groups[0].CountsUnavailable)
+			require.NotContains(t, string(raw), "pruned_since_tracking", "unavailable counts must not look like recorded zeroes")
+			after, err := env.DB.ProjectByID(t.Context(), project.ID)
+			require.NoError(t, err)
+			require.JSONEq(t, document, string(after.Metadata))
+			got, err := env.DB.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			_, err = env.DB.PatchProjectMetadata(t.Context(), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "operator", Patch: map[string]jsontext.Value{key: []byte("null")}})
+			require.NoError(t, err)
+			result, err := env.DB.PruneCronRuns(t.Context(), db.PruneCronRuns{ProjectID: project.ID, Actor: "operator", Before: time.Now().Add(-48 * time.Hour), Keep: 1, DryRun: true})
+			require.NoError(t, err)
+			require.Equal(t, 1, result.Pruned)
 		})
 	}
 }

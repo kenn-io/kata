@@ -20,10 +20,10 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/telemetry"
 	katauid "go.kenn.io/kata/internal/uid"
-	"go.kenn.io/kata/internal/version"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/telemetry/posthog"
 	"golang.org/x/mod/semver"
@@ -47,7 +47,7 @@ func suppressIssueActionTelemetry(ctx context.Context) context.Context {
 }
 
 func issueActionSurface(ctx context.Context) *string {
-	if !posthog.Eligible("KATA", version.Version) || ctx.Value(suppressIssueActionTelemetryKey{}) == true {
+	if !telemetry.Eligible() || ctx.Value(suppressIssueActionTelemetryKey{}) == true {
 		return nil
 	}
 	return new("tui")
@@ -164,7 +164,7 @@ func (c *Client) ReportSessionEnded(elapsed time.Duration) {
 }
 
 func (c *Client) reportUsage(ctx context.Context, event string, properties map[string]any) error {
-	if !posthog.Eligible("KATA", version.Version) {
+	if !telemetry.Eligible() {
 		return nil
 	}
 	screen, _ := properties["screen"].(string)
@@ -254,10 +254,54 @@ func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilte
 	return resp.Issues, err
 }
 
+// SearchIssues asks the daemon to rank one project's issues for q.Query. The
+// daemon picks words or words and meaning itself.
+func (c *Client) SearchIssues(ctx context.Context, projectID int64, q SearchQuery) (*SearchAnswer, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	params := &generated.SearchIssuesQuery{Q: q.Query}
+	if q.Limit > 0 {
+		params.Limit = new(int64(q.Limit))
+	}
+	wire, callErr := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
+		PathParams: &generated.SearchIssuesPath{ProjectID: projectID}, Query: params,
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	var resp struct {
+		Mode    string `json:"mode"`
+		Results []struct {
+			Issue Issue `json:"issue"`
+		} `json:"results"`
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
+		return nil, err
+	}
+	answer := &SearchAnswer{Issues: make([]Issue, len(resp.Results)), Mode: resp.Mode}
+	for i, hit := range resp.Results {
+		answer.Issues[i] = hit.Issue
+	}
+	return answer, nil
+}
+
 // GetIssueDetail fetches a single issue plus hierarchy metadata by ref.
 // ref is a short_id, qualified short_id, or UID — the daemon's path
 // resolver picks the matching column.
 func (c *Client) GetIssueDetail(ctx context.Context, projectID int64, ref string) (*IssueDetail, error) {
+	detail, err := c.readIssue(ctx, projectID, ref)
+	if err != nil {
+		return nil, err
+	}
+	detail.Recurrence, detail.RecurrenceErr = c.readRecurrence(ctx, detail.Issue.ProjectID, detail.Issue.RecurrenceID)
+	return detail, nil
+}
+
+// readIssue is GetIssueDetail without the recurrence read, for callers that
+// read the recurrence themselves or do not need it.
+func (c *Client) readIssue(ctx context.Context, projectID int64, ref string) (*IssueDetail, error) {
 	body, err := c.showIssue(ctx, projectID, ref)
 	if err != nil {
 		return nil, err
@@ -272,6 +316,22 @@ func (c *Client) GetIssueDetail(ctx context.Context, projectID int64, ref string
 		Children: body.Children,
 		Lease:    lease,
 	}, nil
+}
+
+// readRecurrence reads the live recurrence while preserving a daemon refusal.
+func (c *Client) readRecurrence(ctx context.Context, projectID int64, id *int64) (*recurrenceclient.View, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	rec, err := recurrenceclient.Active(ctx, apiClient, projectID, id)
+	if err != nil {
+		if status, ok := errors.AsType[*recurrenceclient.StatusError](err); ok {
+			return nil, decodeError(status.Body, status.Status, status.Method, status.URI)
+		}
+		return nil, err
+	}
+	return rec, nil
 }
 
 // CreateIssue posts a new issue. body.IdempotencyKey rides the
@@ -547,6 +607,52 @@ func (c *Client) SetDates(ctx context.Context, projectID int64, ref string, in D
 	return &resp, nil
 }
 
+// moveSubtreeAPIVersion is the first daemon API that moves an issue together
+// with its descendants; older daemons move only the selected issue and would
+// ignore the difference. It also answers dry runs, so one check covers both.
+const moveSubtreeAPIVersion = "0.35.0"
+
+// MoveIssue moves an issue and its active descendants to another project, or
+// previews that with DryRun. A move is guarded by If-Match on
+// in.IfMatchRevision; a stale revision comes back as a 412 *APIError and moves
+// nothing. A preview first checks the daemon is new enough to answer with the
+// subtree, so an old daemon is refused before any move request is sent.
+func (c *Client) MoveIssue(ctx context.Context, projectID int64, ref string, in MoveInput) (*MutationResp, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	if in.DryRun {
+		if err := requireAPIVersion(ctx, apiClient, moveSubtreeAPIVersion,
+			"moving an issue with its subtree requires daemon API "+moveSubtreeAPIVersion+" or newer"); err != nil {
+			return nil, err
+		}
+	}
+	options := &generated.MoveIssueRequestOptions{
+		PathParams: &generated.MoveIssuePath{ProjectID: projectID, Ref: ref},
+		Body:       &generated.MoveIssueBody{Actor: &in.Actor, ToProjectUID: in.ToProjectUID},
+	}
+	if in.DryRun {
+		options.Body.DryRun = &in.DryRun
+	}
+	if in.IfMatchRevision != 0 {
+		etag := fmt.Sprintf(`"rev-%d"`, in.IfMatchRevision)
+		options.Header = &generated.MoveIssueHeaders{IfMatch: &etag}
+	}
+	wire, callErr := apiClient.MoveIssueWithResponse(ctx, options)
+	if wire == nil {
+		return nil, callErr
+	}
+	var resp MutationResp
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
+		return nil, err
+	}
+	if rev, ok := strings.CutPrefix(strings.Trim(wire.HTTPResponse.Header.Get("ETag"), `"`), "rev-"); ok {
+		_, _ = fmt.Sscan(rev, &resp.Revision)
+	}
+	return &resp, nil
+}
+
 // AddLink creates a typed link from this issue to body.ToRef. The
 // daemon's CreateLinkRequest.Body is {actor, type, to_ref}; ToRef
 // accepts a short_id, qualified short_id ("kata#abc4"), or a 26-char
@@ -587,15 +693,36 @@ func (c *Client) RemoveLink(ctx context.Context, projectID int64, ref string, li
 	return &resp, nil
 }
 
+// contentRevisionAPIVersion is the first daemon API that accepts
+// expected_content_revision on an issue edit.
+const contentRevisionAPIVersion = "0.53.0"
+
 // EditBody replaces issue.body via PATCH. v1 only supports body edits
-// from the TUI; title edits would reuse the same endpoint.
-func (c *Client) EditBody(ctx context.Context, projectID int64, ref, body, actor string) (*MutationResp, error) {
+// from the TUI; title edits would reuse the same endpoint. A non-nil
+// expectedContentRevision is the content_revision the caller read the body
+// at; the daemon refuses the write with 412 revision_conflict when a title
+// or body edit has landed since. nil writes unconditionally, and so does a
+// daemon older than contentRevisionAPIVersion, which would reject the field.
+// A daemon whose version cannot be read fails the save with a
+// mutationPreflightError: the write is never sent without a guard the caller
+// asked for, and nothing was written.
+func (c *Client) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64) (*MutationResp, error) {
 
 	apiClient, err := c.generatedClient()
 	if err != nil {
-		return nil, err
+		return nil, &mutationPreflightError{err}
 	}
-	wire, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{PathParams: &generated.EditIssuePath{ProjectID: fmt.Sprint(projectID), Ref: ref}, Body: &generated.EditIssueBody{Actor: &actor, Body: &body}})
+	if expectedContentRevision != nil {
+		requirement := "guarded body edits require daemon API " + contentRevisionAPIVersion + " or newer"
+		reported, err := daemonAPIVersion(ctx, apiClient, requirement)
+		if err != nil {
+			return nil, &mutationPreflightError{err}
+		}
+		if semver.Compare(reported, "v"+contentRevisionAPIVersion) < 0 {
+			expectedContentRevision = nil
+		}
+	}
+	wire, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{PathParams: &generated.EditIssuePath{ProjectID: fmt.Sprint(projectID), Ref: ref}, Body: &generated.EditIssueBody{Actor: &actor, Body: &body, ExpectedContentRevision: expectedContentRevision}})
 	if wire == nil {
 		return nil, callErr
 	}
@@ -941,6 +1068,36 @@ func (c *Client) ListFederationEnrollments(ctx context.Context) ([]FederationEnr
 		return nil, err
 	}
 	return resp.Enrollments, nil
+}
+
+// NameFederationSpoke sets a hub-local name, or clears it when name is empty.
+func (c *Client) NameFederationSpoke(ctx context.Context, instanceUID, name string) (string, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		SpokeName string `json:"spoke_name"`
+	}
+	if name == "" {
+		wire, callErr := apiClient.ClearFederationSpokeNameWithResponse(ctx, &generated.ClearFederationSpokeNameRequestOptions{
+			PathParams: &generated.ClearFederationSpokeNamePath{SpokeInstanceUID: instanceUID},
+		})
+		if wire == nil {
+			return "", callErr
+		}
+		err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &result)
+	} else {
+		wire, callErr := apiClient.SetFederationSpokeNameWithResponse(ctx, &generated.SetFederationSpokeNameRequestOptions{
+			PathParams: &generated.SetFederationSpokeNamePath{SpokeInstanceUID: instanceUID},
+			Body:       &generated.SetFederationSpokeNameBody{Name: name},
+		})
+		if wire == nil {
+			return "", callErr
+		}
+		err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &result)
+	}
+	return result.SpokeName, err
 }
 
 // RevokeFederationEnrollment revokes one hub enrollment by ID. Revocation is
@@ -1309,18 +1466,32 @@ func (c *Client) CheckDateFilter(ctx context.Context) error {
 }
 
 func requireAPIVersion(ctx context.Context, apiClient *generated.Client, minimum, requirement string) error {
+	reported, err := daemonAPIVersion(ctx, apiClient, requirement)
+	if err != nil {
+		return err
+	}
+	if semver.Compare(reported, "v"+minimum) < 0 {
+		return fmt.Errorf("%s; upgrade the daemon", requirement)
+	}
+	return nil
+}
+
+// daemonAPIVersion returns the daemon's API schema version as a semver
+// string with the "v" prefix. It errors, naming requirement, when the health
+// probe fails or reports no valid version.
+func daemonAPIVersion(ctx context.Context, apiClient *generated.Client, requirement string) (string, error) {
 	health, err := apiClient.Health(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: %w", requirement, err)
+		return "", fmt.Errorf("%s: %w", requirement, err)
 	}
 	reported := ""
 	if health.APISchemaVersion != nil {
 		reported = *health.APISchemaVersion
 	}
-	if !semver.IsValid("v"+reported) || semver.Compare("v"+reported, "v"+minimum) < 0 {
-		return fmt.Errorf("%s; upgrade the daemon", requirement)
+	if !semver.IsValid("v" + reported) {
+		return "", fmt.Errorf("%s; upgrade the daemon", requirement)
 	}
-	return nil
+	return "v" + reported, nil
 }
 
 // AddCommentReply sends an attributed typed reply with a retry-stable key.

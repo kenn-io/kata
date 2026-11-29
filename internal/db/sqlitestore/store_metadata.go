@@ -211,9 +211,6 @@ func (d *Store) PatchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 }
 
 func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMetadataIn) (db.PatchProjectMetadataOut, error) {
-	if err := db.RejectCronTallyPatch(in.Patch); err != nil {
-		return db.PatchProjectMetadataOut{}, err
-	}
 	// Validate public patches before opening a transaction.
 	for key, raw := range in.Patch {
 		if err := metadata.Validate(metadata.ProjectRegistry, key, raw); err != nil {
@@ -225,6 +222,13 @@ func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 		return db.PatchProjectMetadataOut{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var current db.JSONBlob
+	if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=? AND deleted_at IS NULL`, in.ProjectID).Scan(&current); err != nil {
+		return db.PatchProjectMetadataOut{}, err
+	}
+	if err := db.ValidatePublicCronTallyPatch(current, in.Patch); err != nil {
+		return db.PatchProjectMetadataOut{}, err
+	}
 	out, err := d.patchProjectMetadataTx(ctx, tx, in)
 	if err != nil {
 		return db.PatchProjectMetadataOut{}, err

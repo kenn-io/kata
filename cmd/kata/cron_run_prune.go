@@ -106,6 +106,9 @@ Counts describe this batch. Preview each batch before deleting it.`,
 			if currentOutputMode() == outputJSON || currentOutputMode() == outputAgent {
 				return emitJSON(cmd.OutOrStdout(), result)
 			}
+			if result.BaselineRefresh == "failed" {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: federation baseline refresh failed: %s\n", textsafe.Line(result.BaselineRefreshMessage))
+			}
 			if flags.Quiet {
 				return nil
 			}
@@ -153,5 +156,13 @@ func renderCronRunPrune(out io.Writer, result db.CronRunPruneResult) error {
 			return err
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, group := range result.SkippedGroups {
+		if _, err := fmt.Fprintf(out, "Skipped %s %s: counts not recorded (%s).\n", textsafe.Line(group.Kind), textsafe.Line(group.UID), textsafe.Line(group.Reason)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

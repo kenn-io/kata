@@ -76,6 +76,16 @@
       "permanent": true
     },
     {
+      "source": "/guide/cron-failure-alerts/",
+      "destination": "/docs/guide/cron-failure-alerts/",
+      "permanent": true
+    },
+    {
+      "source": "/guide/cron-failure-alerts.md",
+      "destination": "/docs/guide/cron-failure-alerts.md",
+      "permanent": true
+    },
+    {
       "source": "/guide/semantic-search/",
       "destination": "/docs/guide/semantic-search/",
       "permanent": true
@@ -313,6 +323,16 @@
     {
       "source": "/operations/federation-signing.md",
       "destination": "/docs/operations/federation-signing.md",
+      "permanent": true
+    },
+    {
+      "source": "/operations/mcp-events/",
+      "destination": "/docs/operations/mcp-events/",
+      "permanent": true
+    },
+    {
+      "source": "/operations/mcp-events.md",
+      "destination": "/docs/operations/mcp-events.md",
       "permanent": true
     },
     {

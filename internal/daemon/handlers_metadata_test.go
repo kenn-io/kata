@@ -106,7 +106,7 @@ func TestGetIssueMetadataRejectsInvisibleReferences(t *testing.T) {
 	t.Run("deleted issue", func(t *testing.T) {
 		env := testenv.New(t)
 		project, issue := seedProjectAndIssue(t, env)
-		_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester")
+		_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
 		require.NoError(t, err)
 		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/metadata", project.ID, issue.ShortID)
 		resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, nil)
@@ -387,40 +387,35 @@ func TestPatchIssueMetadata_GuardFailureReturnsConflictWithoutMutation(t *testin
 	assert.JSONEq(t, `{"deck.rank":"current"}`, string(stored.Metadata))
 }
 
-func TestPatchIssueMetadata_GuardRejectsInvalidCombination(t *testing.T) {
+func TestPatchIssueMetadata_GuardRejectsInvalidGuards(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p, iss := seedProjectAndIssue(t, env)
 	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
 
-	resp := doPostWithIfMatch(t, env, url,
-		`{"actor":"tester","patch":{"deck.rank":"next"},"guard":{"key":"deck.rank","if_value":"\"current\"","if_absent":true}}`, "")
-	raw := readClose(t, resp)
-	require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", raw)
-	assert.Contains(t, string(raw), `"code":"invalid_metadata_guard"`)
-}
-
-func TestPatchIssueMetadata_GuardRejectsFalseIfAbsentAlongsideValue(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p, iss := seedProjectAndIssue(t, env)
-	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
-
-	resp := doPostWithIfMatch(t, env, url,
-		`{"actor":"tester","patch":{"deck.rank":"next"},"guard":{"key":"deck.rank","if_value":"\"current\"","if_absent":false}}`, "")
-	raw := readClose(t, resp)
-	require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", raw)
-	assert.Contains(t, string(raw), `"code":"invalid_metadata_guard"`)
-}
-
-func TestPatchIssueMetadata_GuardRejectsWhitespacePaddedNull(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p, iss := seedProjectAndIssue(t, env)
-	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, iss.ShortID)
-
-	resp := doPostWithIfMatch(t, env, url,
-		`{"actor":"tester","patch":{"deck.rank":"next"},"guard":{"key":"deck.rank","if_value":" null "}}`, "")
-	raw := readClose(t, resp)
-	require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", raw)
-	assert.Contains(t, string(raw), `"code":"invalid_metadata_guard"`)
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "if_value with if_absent true",
+			body: `{"actor":"tester","patch":{"deck.rank":"next"},"guard":{"key":"deck.rank","if_value":"\"current\"","if_absent":true}}`,
+		},
+		{
+			name: "if_value with if_absent false",
+			body: `{"actor":"tester","patch":{"deck.rank":"next"},"guard":{"key":"deck.rank","if_value":"\"current\"","if_absent":false}}`,
+		},
+		{
+			name: "whitespace-padded null if_value",
+			body: `{"actor":"tester","patch":{"deck.rank":"next"},"guard":{"key":"deck.rank","if_value":" null "}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := doPostWithIfMatch(t, env, url, tc.body, "")
+			raw := readClose(t, resp)
+			require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "body: %s", raw)
+			assert.Contains(t, string(raw), `"code":"invalid_metadata_guard"`)
+		})
+	}
 }
 
 // TestPatchMetadata_NoIfMatch_UnconditionalWrite pins the concurrency contract

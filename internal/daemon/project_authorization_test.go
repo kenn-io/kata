@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 const projectAccessCanary = "relay-private-canary"
@@ -40,7 +41,7 @@ func projectAccessBackends(t *testing.T, check func(*testing.T, db.Storage)) {
 		t.Run(backend, func(t *testing.T) {
 			var store db.Storage
 			if backend == "sqlite" {
-				s, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+				s, err := testfix.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 				require.NoError(t, err)
 				store = s
 			} else {
@@ -219,12 +220,12 @@ func (s *projectAccessBeforeIssueMutationStore) PatchIssueMetadata(
 }
 
 func (s *projectAccessBeforeIssueMutationStore) SoftDeleteIssue(
-	ctx context.Context, issueID int64, actor string,
+	ctx context.Context, issueID int64, actor, reason string,
 ) (db.Issue, *db.Event, bool, error) {
 	if err := s.runBefore(ctx, issueID); err != nil {
 		return db.Issue{}, nil, false, err
 	}
-	return s.Storage.SoftDeleteIssue(ctx, issueID, actor)
+	return s.Storage.SoftDeleteIssue(ctx, issueID, actor, reason)
 }
 
 func (s *projectAccessBeforeIssueMutationStore) RestoreIssue(
@@ -749,7 +750,7 @@ func TestProjectAccessPreservesSoftDeletedShowReads(t *testing.T) {
 			ProjectID: f.public.ID, Title: "Readable deleted issue", Author: "member",
 		})
 		require.NoError(t, err)
-		_, _, _, err = store.SoftDeleteIssue(t.Context(), deleted.ID, "member")
+		_, _, _, err = store.SoftDeleteIssue(t.Context(), deleted.ID, "member", "")
 		require.NoError(t, err)
 		status, _, body := f.request(t, http.MethodGet,
 			fmt.Sprintf("/api/v1/projects/%d/issues/%s?include_deleted=true", f.public.ID, deleted.ShortID),
@@ -769,7 +770,7 @@ func TestProjectAccessPreservesSoftDeletedShowReads(t *testing.T) {
 			FromIssueID: live.ID, ToIssueID: deletedPeer.ID, Type: "related", Author: "member",
 		})
 		require.NoError(t, err)
-		_, _, _, err = store.SoftDeleteIssue(t.Context(), deletedPeer.ID, "member")
+		_, _, _, err = store.SoftDeleteIssue(t.Context(), deletedPeer.ID, "member", "")
 		require.NoError(t, err)
 		status, _, body = f.request(t, http.MethodGet,
 			fmt.Sprintf("/api/v1/projects/%d/issues/%s", f.public.ID, live.ShortID),
@@ -1276,6 +1277,17 @@ func (s *projectAccessBeforeReopenStore) ReopenIssue(
 	return s.Storage.ReopenIssue(ctx, issueID, actor)
 }
 
+func (s *projectAccessBeforeReopenStore) ReopenIssueGuarded(
+	ctx context.Context, params db.ReopenIssueParams,
+) (db.Issue, *db.Event, bool, error) {
+	if s.before != nil {
+		before := s.before
+		s.before = nil
+		before(params.IssueID)
+	}
+	return s.Storage.ReopenIssueGuarded(ctx, params)
+}
+
 func (s *projectAccessBeforeCommentsReadStore) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery) (db.CommentGraphData, error) {
 	if s.before != nil {
 		before := s.before
@@ -1441,9 +1453,7 @@ func TestProjectAccessStreamRevocation(t *testing.T) {
 		t.Run(wakeup, func(t *testing.T) {
 			projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 				f := newProjectAccessFixture(t, store)
-				// The store and server stay outside the bubble; the stream, its
-				// heartbeat ticker, and the request deadline use the fake clock.
-				synctest.Test(t, func(t *testing.T) {
+				run := func(t *testing.T) {
 					ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 					defer cancel()
 					req := httptest.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/events/stream?project_id=%d", f.server.URL, f.private.ID), nil)
@@ -1491,7 +1501,13 @@ func TestProjectAccessStreamRevocation(t *testing.T) {
 					assert.Empty(t, string(raw), "no event, reset or heartbeat follows revocation")
 					assert.NoError(t, err)
 					assert.NoError(t, ctx.Err(), "revocation closes stream before the request deadline")
-				})
+				}
+				if _, ok := store.(*pgstore.Store); ok {
+					// PostgreSQL connections created in a bubble cannot be closed outside it.
+					run(t)
+				} else {
+					synctest.Test(t, run)
+				}
 			})
 		})
 	}
@@ -1617,6 +1633,28 @@ func TestProjectAccessArchivedProjectNameDoesNotExposeExistence(t *testing.T) {
 	})
 }
 
+// A project route names the restore command only to a caller who could read
+// the project while it was active; everyone else gets the plain not_found.
+func TestProjectAccessArchivedProjectHintFollowsReadAccess(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		_, _, err := store.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: f.private.ID, Actor: "admin", Force: true})
+		require.NoError(t, err)
+		path := fmt.Sprintf("/api/v1/projects/%d", f.private.ID)
+
+		status, _, body := f.request(t, http.MethodGet, path, "member", nil, nil)
+		assert.Equal(t, http.StatusNotFound, status, string(body))
+		assert.Contains(t, string(body), `"code":"project_not_found"`)
+		assert.Contains(t, string(body), "kata projects restore "+f.private.Name)
+
+		status, _, body = f.request(t, http.MethodGet, path, "nonmember", nil, nil)
+		assert.Equal(t, http.StatusNotFound, status, string(body))
+		assert.Contains(t, string(body), `"code":"not_found"`)
+		assert.NotContains(t, string(body), "restore")
+		assert.NotContains(t, string(body), f.private.Name)
+	})
+}
+
 func TestProjectAccessCrossProjectLinksAndEvents(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := newProjectAccessFixture(t, store)
@@ -1661,7 +1699,9 @@ func TestProjectAccessCompoundAndMovedEvents(t *testing.T) {
 		status, _, body := f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events", f.public.ID), "nonmember", nil, nil)
 		assert.Equal(t, http.StatusOK, status, string(body))
 		assert.NotContains(t, string(body), f.issue.UID, "every compound peer must be authorized")
-		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: f.issue.ID, FromProjectID: f.private.ID, ToProjectID: f.public.ID, IfMatchRev: f.issue.Revision, Actor: "member"})
+		movedIssue, err := store.IssueByID(t.Context(), f.issue.ID)
+		require.NoError(t, err)
+		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: f.issue.ID, FromProjectID: f.private.ID, ToProjectID: f.public.ID, IfMatchRev: movedIssue.Revision, Actor: "member"})
 		require.NoError(t, err)
 		for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/events", f.public.ID), "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + f.visible.UID} {
 			status, _, body := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
@@ -1670,7 +1710,9 @@ func TestProjectAccessCompoundAndMovedEvents(t *testing.T) {
 		}
 		// Moving a public issue into a private project also hides its earlier
 		// public events, which carry the original title and issue UID.
-		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: peer.ID, FromProjectID: f.public.ID, ToProjectID: f.private.ID, IfMatchRev: peer.Revision, Actor: "member"})
+		movedPeer, err := store.IssueByID(t.Context(), peer.ID)
+		require.NoError(t, err)
+		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: peer.ID, FromProjectID: f.public.ID, ToProjectID: f.private.ID, IfMatchRev: movedPeer.Revision, Actor: "member"})
 		require.NoError(t, err)
 		status, _, body = f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events", f.public.ID), "nonmember", nil, nil)
 		assert.Equal(t, http.StatusOK, status, string(body))
@@ -1704,7 +1746,7 @@ func TestProjectAccessRegisteredProjectOperations(t *testing.T) {
 					// Body-bearing federation routes authenticate enrollment before
 					// Huma dispatch or reading input. Other project routes retain 404.
 					switch op.OperationID {
-					case "ingestFederationProjectEvents", "acceptRelayDeliveries", "ackRelayDeliveries":
+					case "ingestFederationProjectEvents", "watchFederationProjectEvents", "acceptRelayDeliveries", "ackRelayDeliveries":
 						want = http.StatusForbidden
 					}
 					assert.Equal(t, want, status, string(body))
@@ -1876,7 +1918,7 @@ func TestProjectAccessAnonymousPrivateNetworkLeaseActions(t *testing.T) {
 func TestProjectAccessArchivedSelectionIsIndistinguishable(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := newProjectAccessFixture(t, store)
-		_, _, _, err := store.SoftDeleteIssue(t.Context(), f.issue.ID, "member")
+		_, _, _, err := store.SoftDeleteIssue(t.Context(), f.issue.ID, "member", "")
 		require.NoError(t, err)
 		ctx := db.WithAuthorizedProjects(t.Context(), []string{f.public.UID})
 		data, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", SelectedIssueUID: f.issue.UID})
@@ -2046,6 +2088,37 @@ func TestProjectAccessCloseGuardConcealsPrivateChildren(t *testing.T) {
 		current, err := store.IssueByID(t.Context(), f.visible.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "open", current.Status)
+	})
+}
+
+func TestProjectAccessCloseHintCountsPrivateChildren(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		last, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: f.public.ID, Title: "Last child", Author: "member"})
+		require.NoError(t, err)
+		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: last.ID, ToIssueID: f.visible.ID, Type: "parent", Author: "member"})
+		require.NoError(t, err)
+		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", f.public.ID, last.ShortID)
+		body := map[string]any{"reason": "done", "message": "Completed the requested behavior with concrete review evidence.", "evidence": []map[string]string{{"type": "commit", "sha": "abcdef0123456789"}}, "retry_protocol": "close-v1"}
+		status, _, response := f.request(t, http.MethodPost, path, "nonmember", body, nil)
+		require.Equal(t, http.StatusOK, status, string(response))
+		assert.Contains(t, string(response), `"parent_ready"`)
+		assert.Contains(t, string(response), f.public.Name+"#"+f.visible.ShortID)
+	})
+}
+
+func TestProjectAccessCloseHintConcealsPrivateParent(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		_, err := store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: f.visible.ID, ToIssueID: f.issue.ID, Type: "parent", Author: "member"})
+		require.NoError(t, err)
+		path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", f.public.ID, f.visible.ShortID)
+		body := map[string]any{"reason": "done", "message": "Completed the requested behavior with concrete review evidence.", "evidence": []map[string]string{{"type": "commit", "sha": "abcdef0123456789"}}}
+		status, _, response := f.request(t, http.MethodPost, path, "nonmember", body, nil)
+		require.Equal(t, http.StatusOK, status, string(response))
+		assert.NotContains(t, string(response), `"parent_ready"`)
+		assert.NotContains(t, string(response), f.issue.UID)
+		assert.NotContains(t, string(response), f.private.Name)
 	})
 }
 

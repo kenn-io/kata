@@ -69,7 +69,7 @@ func checkCronTallyRootRefold(t *testing.T, store db.Storage) error {
 	require.Empty(t, values, "absence in current root namespace is authoritative too")
 	_, err = f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, `{"cron.tally.malformed":null}`, f.project.ID)
 	require.NoError(t, err)
-	require.Error(t, store.MaterializeFederatedProject(ctx, f.project.ID))
+	require.NoError(t, store.MaterializeFederatedProject(ctx, f.project.ID))
 	return nil
 }
 
@@ -117,7 +117,7 @@ func checkCronTallyImportAndEnable(t *testing.T, store db.Storage, backend Backe
 			require.True(t, found)
 			closeRestored()
 		}
-		// Invalid project documents are refused before replace/merge starts.
+		// Opaque legacy values survive both full and scoped import.
 		bad := append([]db.ImportRecord(nil), records...)
 		for i, record := range bad {
 			if row, ok := record.(*db.ProjectExport); ok && row.UID == f.project.UID {
@@ -131,18 +131,33 @@ func checkCronTallyImportAndEnable(t *testing.T, store db.Storage, backend Backe
 		t.Cleanup(closeDestination)
 		sentinel, err := destination.CreateProject(ctx, "untouched-project")
 		require.NoError(t, err)
-		require.Error(t, destination.ImportReplay(ctx, bad, db.ImportOptions{MergeProject: scoped}))
-		preserved, err := destination.ProjectByID(ctx, sentinel.ID)
+		require.NoError(t, destination.ImportReplay(ctx, bad, db.ImportOptions{MergeProject: scoped}))
+		imported, err := destination.ProjectByUID(ctx, f.project.UID)
 		require.NoError(t, err)
-		require.Equal(t, sentinel, preserved)
+		require.JSONEq(t, `{"cron.tally.bad":null}`, string(imported.Metadata))
+		if scoped {
+			preserved, err := destination.ProjectByID(ctx, sentinel.ID)
+			require.NoError(t, err)
+			require.Equal(t, sentinel, preserved)
+		}
 		closeDestination()
 	}
-	// Reject corrupt stored values before enable emits a full metadata baseline.
+	// Federation baselines retain opaque stored metadata.
 	broken := newCronTallyFixture(ctx, t, store)
 	_, err := broken.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, fmt.Sprintf(`{%q:null}`, db.CronTallyPrefix+broken.job.UID), broken.project.ID)
 	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(ctx, broken.project.ID, "operator")
-	require.Error(t, err)
+	require.NoError(t, err)
+	baseline, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: broken.project.ID, Features: db.CronEventFeature, Limit: 100})
+	require.NoError(t, err)
+	foundBaseline := false
+	for _, event := range baseline.Events {
+		if event.Type == "project.federation_enabled" {
+			require.Contains(t, string(event.Payload), `"cron.tally.`+broken.job.UID+`":null`)
+			foundBaseline = true
+		}
+	}
+	require.True(t, foundBaseline)
 	project, err := store.ProjectByID(ctx, broken.project.ID)
 	require.NoError(t, err)
 	var raw map[string]jsontext.Value
@@ -319,7 +334,7 @@ func checkCronTallyAdoption(t *testing.T, store db.Storage) error {
 }
 
 // Exact retries acknowledge already stored history without rematerializing it.
-// Fresh malformed tallies and altered retries must still roll back.
+// Opaque legacy values are retained and altered retries still roll back.
 func checkCronTallyLegacyDuplicate(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	f := newCronTallyFixture(ctx, t, store)
@@ -332,13 +347,6 @@ func checkCronTallyLegacyDuplicate(t *testing.T, store db.Storage) error {
 	event := newRemoteEvent(t, f.project, nil, "project.metadata_updated", "operator", spoke, time.Now().UnixMilli()+100, []byte(`{"diff":{"ordinary":{"from":null,"to":"accepted"}}}`))
 	params := db.FederationIngestParams{ProjectID: f.project.ID, FederationEnrollmentID: grant.Enrollment.ID, SpokeInstanceUID: spoke, BoundActor: "operator", EventFeatures: db.CronEventFeature, AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineComplete, AdoptionBaselineEndSourceEventID: 1, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
 	malformed := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":{"version":2,"groups":{}}}}}`, db.CronTallyPrefix+f.job.UID)
-	// The grant permits tally transfer, so rejection must come from value
-	// validation rather than the downstream direction guard.
-	params.Events[0].Event.Payload = []byte(malformed)
-	params.Events[0].Event.ContentHash = remoteEventHash(t, params.Events[0].Event)
-	_, err = store.IngestFederationEvents(ctx, params)
-	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
-	require.ErrorContains(t, err, "unsupported version")
 	params.Events[0].Event = event
 	accepted, err := store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
@@ -583,5 +591,28 @@ func checkCronTallyTimestampHistory(t *testing.T, store db.Storage, backend Back
 			require.Equal(t, counts.Groups, restoredCounts.Groups)
 		})
 	}
+	return nil
+}
+
+// A previously ordinary opaque metadata key keeps its normal federation path.
+func checkCronTallyOpaqueFederation(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f := newCronTallyFixture(ctx, t, store)
+	_, err := store.EnableProjectFederation(ctx, f.project.ID, "operator")
+	require.NoError(t, err)
+	spoke, err := uid.New()
+	require.NoError(t, err)
+	key := db.CronTallyPrefix + f.job.UID
+	payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":"legacy"}}}`, key)
+	event := newRemoteEvent(t, f.project, nil, "project.metadata_updated", "operator", spoke, time.Now().UnixMilli()+100, []byte(payload))
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: f.project.ID, SpokeInstanceUID: spoke, BoundActor: "operator", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+	require.NoError(t, err)
+	project, err := store.ProjectByID(ctx, f.project.ID)
+	require.NoError(t, err)
+	require.Contains(t, string(project.Metadata), `"legacy"`)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, f.project.ID))
+	project, err = store.ProjectByID(ctx, f.project.ID)
+	require.NoError(t, err)
+	require.Contains(t, string(project.Metadata), `"legacy"`)
 	return nil
 }

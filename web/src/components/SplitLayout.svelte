@@ -7,19 +7,23 @@
 
   interface Props {
     orientation: Orientation
-    primarySize: number
+    primarySize: number | null
+    defaultShare?: number | undefined
+    secondaryBeside?: boolean
     minPrimary?: number
     minSecondary?: number
     responsiveBreakpoint?: number
     ariaLabel: string
     onResize: (size: number) => void
     primary: SnippetFunction
-    secondary: SnippetFunction
+    secondary?: SnippetFunction | undefined
   }
 
   let {
     orientation,
     primarySize,
+    defaultShare,
+    secondaryBeside = $bindable(false),
     minPrimary = 200,
     minSecondary = 200,
     responsiveBreakpoint = 0,
@@ -42,6 +46,9 @@
       ? 'vertical'
       : orientation,
   )
+  $effect(() => {
+    secondaryBeside = Boolean(secondary) && effectiveOrientation === 'horizontal'
+  })
   const totalSize = $derived(effectiveOrientation === 'vertical' ? containerHeight : containerWidth)
 
   function axisSize(rect: DOMRect): number {
@@ -72,15 +79,9 @@
     return () => observer.disconnect()
   })
 
-  $effect(() => {
-    if (totalSize <= 0) return
-    const clamped = clampSize(primarySize, totalSize)
-    if (clamped !== primarySize) onResize(clamped)
-  })
-
   function startResize(): void {
     if (!container) return
-    resizeStartSize = primarySize
+    resizeStartSize = appliedSize
     resizeTotalSize = axisSize(container.getBoundingClientRect())
   }
 
@@ -89,7 +90,8 @@
     onResize(clampSize(resizeStartSize + event.delta * multiplier, resizeTotalSize))
   }
 
-  const appliedSize = $derived(totalSize > 0 ? clampSize(primarySize, totalSize) : primarySize)
+  const desiredSize = $derived(primarySize ?? totalSize * (defaultShare ?? 0))
+  const appliedSize = $derived(totalSize > 0 ? clampSize(desiredSize, totalSize) : desiredSize)
   const valueMax = $derived(
     totalSize > 0 ? Math.max(minPrimary, totalSize - minSecondary) : minPrimary,
   )
@@ -100,22 +102,28 @@
   data-orientation={effectiveOrientation}
   bind:this={container}
 >
-  <div class="pane pane-primary" style:flex-basis={`${Math.round(appliedSize)}px`}>
+  <div
+    class:single={!secondary}
+    class="pane pane-primary"
+    style:flex-basis={secondary ? `${Math.round(appliedSize)}px` : undefined}
+  >
     {@render primary()}
   </div>
-  <SplitResizeHandle
-    orientation={effectiveOrientation}
-    {ariaLabel}
-    ariaValueMin={minPrimary}
-    ariaValueMax={Math.round(valueMax)}
-    ariaValueNow={Math.round(appliedSize)}
-    keyboardStep={16}
-    onResizeStart={startResize}
-    onResize={handleResize}
-  />
-  <div class="pane pane-secondary">
-    {@render secondary()}
-  </div>
+  {#if secondary}
+    <SplitResizeHandle
+      orientation={effectiveOrientation}
+      {ariaLabel}
+      ariaValueMin={minPrimary}
+      ariaValueMax={Math.round(valueMax)}
+      ariaValueNow={Math.round(appliedSize)}
+      keyboardStep={16}
+      onResizeStart={startResize}
+      onResize={handleResize}
+    />
+    <div class="pane pane-secondary">
+      {@render secondary()}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -147,6 +155,10 @@
   }
 
   .pane-secondary {
+    flex: 1 1 auto;
+  }
+
+  .pane-primary.single {
     flex: 1 1 auto;
   }
 </style>

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-10-08
+last_edited: 2026-11-19
 ---
 
 # Semantic search technical notes
@@ -44,9 +44,16 @@ Non-goals for v1 (future levers, in rough order of expected value):
   untouched.
 - LLM reranking and query expansion (qmd-style stages; they need a
   generation model, which this design deliberately does not require).
-- Federating embeddings. They are local derived state; each daemon embeds
-  what it stores.
 - TUI affordances beyond what arrives transparently through the API.
+
+Federated projects do not each embed everything they store:
+
+- A direct spoke does not embed shared projects. It sends each search over them
+  to its hub, which ranks them with its own index and embedding provider.
+- Negotiated relays reuse vectors from one selected producer when the recipe
+  matches; only that producer generates missing shared vectors. See
+  [sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
+- Local-only projects embed locally.
 
 ## Trust, privacy, and credentials
 
@@ -112,7 +119,7 @@ Components:
 [search.embeddings]
 base_url = "http://localhost:11434/v1"  # any OpenAI-compatible /embeddings
 model    = "nomic-embed-text"
-# api_key      = "..."          # or api_key_env = "SOME_VAR"; mutually exclusive
+# api_key      = "..."          # or api_key_file / api_key_env
 # fingerprint_salt = ""         # bump to force re-embed when weights change
 # trust_private_network = false # plaintext HTTP to literal non-public IPs
 # timeout_seconds, batch_size, dims  # defaulted; override rarely
@@ -121,11 +128,9 @@ model    = "nomic-embed-text"
 - `local = true` enables the shared built-in Nomic server. A configured
   `base_url` takes precedence, and requires `model`; partial external provider
   configuration is a startup error.
-- `api_key` / `api_key_env` are mutually exclusive, mirroring the daemon
-  catalog's `token` / `token_env` pair
-  (`internal/config/daemon_config.go`). There is no additional hardcoded
-  environment variable; `api_key_env = "KATA_EMBED_API_KEY"` is the
-  conventional spelling if an env var is wanted.
+- Credentials use `ResolveSecret` precedence: `api_key` > `api_key_file` >
+  `api_key_env`. See [Credentials and batching](../reference/configuration.md#credentials-and-batching)
+  for the current source and file requirements.
 - The client POSTs `{model, input: [...]}` to `{base_url}/embeddings` and
   L2-normalizes returned vectors at the boundary, so similarity is a dot
   product everywhere downstream.
@@ -225,7 +230,7 @@ reconciler re-embeds them.
 
 Cycle: wake on a debounced (~1–2s) post-commit nudge, on startup, and on a
 periodic safety sweep (~5m) that recovers anything missed across restarts.
-The embedding client still batches up to `batch_size` (default 64) inputs
+The embedding client batches up to `batch_size` (default 8 for the built-in server, 64 for configured endpoints) inputs
 per request; kit's `Fill` drives how many chunks go into a batch and upserts
 each chunk's coverage independently, so partial progress survives a crash or
 error mid-fill. Because `content_revision` moves only on real content
@@ -311,9 +316,12 @@ stamps, and vec0 rows together.
 When pgvector 0.7 or later is available in `public`, PostgreSQL keeps the
 corresponding mirror, generation, stamp, and chunk rows in its selected Kata
 schema. The schema-owner ceremony creates these optional derived tables; the
-daemon's runtime role needs DML only. Chunk embeddings use unbounded `public.halfvec`
-so model dimensions can change without runtime DDL. Both forms are derived
-state and portable JSONL restore deliberately rebuilds them from issue content.
+daemon's runtime role needs DML only. Generations carry `id`, `gen_key`,
+`fingerprint`, `dimension`, and `state`; stamps and chunks use `generation_id`
+and `doc_key`. The mirror has no `embed_gen` column. Chunk embeddings use
+unbounded `public.halfvec` so model dimensions can change without runtime DDL.
+Both forms are derived state and portable JSONL restore deliberately rebuilds
+them from issue content.
 
 Every PostgreSQL reconciler polls for a database/schema-scoped advisory lease
 on a dedicated connection before touching this derived state and holds it for
@@ -335,9 +343,9 @@ generation is `active`. The reconciler runs `kitvec.Fill` against the
 building generation while the active one keeps answering searches
 unchanged. When a fill completes for a non-active generation, `CutOver`
 activates it and marks every other generation `retired`, then reclaims each
-retired SQLite generation's storage through Kit's `sqlitevec.Store.Reclaim`
-API (drops its `vec0` table and deletes its `_chunks`/`_stamps` rows).
-PostgreSQL reclamation remains in Kata. Reclaim is unconditional and
+retired generation's storage through Kit. SQLite drops its `vec0` table and
+deletes its chunk and stamp rows; PostgreSQL deletes the shared chunk and stamp
+rows. Reclaim is unconditional and
 idempotent, so a crash between retire and reclaim self-heals on the next
 cutover. Cold start is the deliberate exception to build-then-cutover: when
 no generation is active (fresh vector storage, or the first start after an
@@ -389,7 +397,7 @@ predicate on its KNN query.
 
 ### PostgreSQL vector execution: pgvector exact cosine
 
-PostgreSQL implements the same kit vector-store contract in `internal/vector`
+PostgreSQL uses Kit's `pgvector.Store`
 over `public.halfvec`. Queries use pgvector's cosine-distance operator and a
 bounded exact scan of the active generation, followed by the same chunk rollup,
 project/liveness hydration, similarity floor, and bounded deep retry as SQLite.

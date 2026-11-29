@@ -14,13 +14,19 @@ func registerTaskOperationPolicies(policies map[string]HostOperationPolicy) {
 		"digestProject", "getIssueLeaseStatus", "readUISnapshot", "readUIReferences",
 		"resolveUIIssueReference", "readUILaunchTarget")
 
+	// MCP Events subscriptions are daemon-owned delivery state, not project
+	// data. Delivery re-authorizes with the read policy of pollEvents.
+	registerHostOperations(policies, HostOperationPolicy{
+		Kind: hostOperationTaskRead, Capability: hostCapabilityRead,
+	}, "mcpEventsList", "mcpEventsSubscribe", "mcpEventsUnsubscribe", "mcpEventSubscriptions")
+
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTaskRead, Capability: hostCapabilityRead, LongLived: true,
 	}, "streamEvents")
 
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true,
-	}, "notifyIssue", "createIssue", "editIssue", "createComment", "editComment", "addLabel", "removeLabel",
+	}, "notifyIssue", "createIssue", "editIssue", "createComment", "editComment", "addLabel", "removeLabel", "updateLabels",
 		"createLink", "deleteLink", "assignIssue", "unassignIssue", "claimIssue",
 		"setIssuePriority", "closeIssue", "reopenIssue", "deleteIssue", "restoreIssue",
 		"createRecurrence", "patchRecurrence", "deleteRecurrence", "patchIssueMetadata", "addAttachment", "linkAttachment",

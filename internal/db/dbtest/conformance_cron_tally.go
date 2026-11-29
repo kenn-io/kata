@@ -70,7 +70,7 @@ func (f cronTallyFixture) add(ctx context.Context, t require.TestingT, kind, sta
 	require.NoError(t, err)
 	_, err = f.q.ExecContext(ctx, `UPDATE cron_runs SET created_at=$1,updated_at=$2 WHERE uid=$3`, created.Format(db.CronRunCreatedAtFormat), created.Format(time.RFC3339Nano), id)
 	require.NoError(t, err)
-	return result.Run
+	return result.Run.CronRun
 }
 
 func (f cronTallyFixture) seed(ctx context.Context, t require.TestingT, entry db.CronTallyEntry) {
@@ -116,8 +116,8 @@ func checkCronRunTally(t *testing.T, store db.Storage) error {
 	counts, err := store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID})
 	require.NoError(t, err)
 	require.Len(t, counts.Groups, 2)
-	require.Equal(t, db.CronTallyCounts{Succeeded: 1, Failed: 1}, counts.Groups[0].PrunedSinceTracking)
-	require.Equal(t, db.CronTallyCounts{Unknown: 1}, counts.Groups[1].PrunedSinceTracking)
+	require.Equal(t, db.CronTallyCounts{Succeeded: 1, Failed: 1}, *counts.Groups[0].PrunedSinceTracking)
+	require.Equal(t, db.CronTallyCounts{Unknown: 1}, *counts.Groups[1].PrunedSinceTracking)
 	for _, group := range counts.Groups {
 		require.Equal(t, db.CronRunRetainedCounts{Running: 1}, group.Retained)
 		require.NotNil(t, group.CoverageStartedAt)
@@ -135,7 +135,7 @@ func checkCronRunTally(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	counts, err = store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID, JobUID: f.job.UID})
 	require.NoError(t, err)
-	require.Equal(t, db.CronTallyCounts{Succeeded: 1, Failed: 2}, counts.Groups[0].PrunedSinceTracking)
+	require.Equal(t, db.CronTallyCounts{Succeeded: 1, Failed: 2}, *counts.Groups[0].PrunedSinceTracking)
 	// A backward wall clock cannot invert coverage or last-prune timestamps.
 	project, err = store.ProjectByID(ctx, f.project.ID)
 	require.NoError(t, err)
@@ -299,12 +299,11 @@ func checkCronRunCounts(t *testing.T, store db.Storage) error {
 	raw, err := json.Marshal(counts)
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"succeeded":9007199254740993`)
-	// Corruption is never interpreted as untracked zeroes. The counts filter
-	// cannot conceal corrupt sibling tallies.
+	// An opaque sibling does not prevent counts for a different group.
 	_, err = f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, fmt.Sprintf(`{%q:null}`, db.CronTallyPrefix+missing), f.project.ID)
 	require.NoError(t, err)
 	_, err = store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID, JobUID: f.job.UID})
-	require.Error(t, err)
+	require.NoError(t, err)
 	return nil
 }
 
@@ -390,12 +389,12 @@ func checkCronRunCountsSnapshot(t *testing.T, store db.Storage) error {
 	require.True(t, staged)
 	require.Len(t, counts.Groups, 1)
 	require.Equal(t, db.CronRunRetainedCounts{Running: 1, Failed: 1}, counts.Groups[0].Retained)
-	require.Zero(t, counts.Groups[0].PrunedSinceTracking)
+	require.Zero(t, *counts.Groups[0].PrunedSinceTracking)
 	require.Nil(t, counts.Groups[0].CoverageStartedAt)
 	counts, err = store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID})
 	require.NoError(t, err)
 	require.Equal(t, db.CronRunRetainedCounts{Running: 1}, counts.Groups[0].Retained)
-	require.Equal(t, db.CronTallyCounts{Failed: 1}, counts.Groups[0].PrunedSinceTracking)
+	require.Equal(t, db.CronTallyCounts{Failed: 1}, *counts.Groups[0].PrunedSinceTracking)
 	return nil
 }
 
@@ -424,7 +423,7 @@ func checkCronRunTallyConcurrent(t *testing.T, store db.Storage) error {
 	}
 	counts, err := store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID})
 	require.NoError(t, err)
-	require.Equal(t, db.CronTallyCounts{Succeeded: 4}, counts.Groups[0].PrunedSinceTracking)
+	require.Equal(t, db.CronTallyCounts{Succeeded: 4}, *counts.Groups[0].PrunedSinceTracking)
 	require.Equal(t, db.CronRunRetainedCounts{Running: 1}, counts.Groups[0].Retained)
 	return nil
 }
@@ -450,5 +449,64 @@ func checkCronTallyLegacyMetadataPatch(t *testing.T, store db.Storage) error {
 	var raw map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal([]byte(project.Metadata), &raw))
 	require.Equal(t, map[string]jsontext.Value{"area": jsontext.Value(`"ops"`), "cron.tally.external": jsontext.Value(`3`)}, raw)
+	return nil
+}
+
+// An occupied tally key blocks only its own aggregate, even across a limited
+// batch; other groups still commit their recorded counts.
+func checkCronTallyOccupiedGroup(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	f := newCronTallyFixture(ctx, t, store)
+	otherID, err := uid.New()
+	require.NoError(t, err)
+	other, _, err := store.PutCronJob(ctx, db.PutCronJob{UID: otherID, ProjectID: f.project.ID, Name: "Other", Actor: "operator", Definition: f.job.Definition})
+	require.NoError(t, err)
+	old := f.before.Add(-2 * time.Hour)
+	f.add(ctx, t, "job", "succeeded", old, "")
+	f.add(ctx, t, "job", "running", old.Add(time.Second), "")
+	for i, status := range []string{"failed", "running"} {
+		id, err := uid.New()
+		require.NoError(t, err)
+		_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{UID: id, ProjectID: f.project.ID, Actor: "operator", JobUID: &other.UID, DefinitionEventUID: &other.DefinitionEventUID, Status: status, Summary: cron.Summary{Version: 1}})
+		require.NoError(t, err)
+		at := old.Add(time.Duration(i+2) * time.Second)
+		_, err = f.q.ExecContext(ctx, `UPDATE cron_runs SET created_at=$1,updated_at=$2 WHERE uid=$3`, at.Format(db.CronRunCreatedAtFormat), at.Format(time.RFC3339Nano), id)
+		require.NoError(t, err)
+	}
+	occupied := fmt.Sprintf(`{%q:"legacy"}`, db.CronTallyPrefix+f.job.UID)
+	_, err = f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, occupied, f.project.ID)
+	require.NoError(t, err)
+	in := db.PruneCronRuns{ProjectID: f.project.ID, Actor: "operator", Before: f.before, Keep: 1, Limit: 1, DryRun: true}
+	preview, err := store.PruneCronRuns(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, 1, preview.Pruned)
+	require.Equal(t, []db.CronRunPruneSkippedGroup{{Kind: "job", UID: f.job.UID, Reason: "key occupied"}}, preview.SkippedGroups)
+	in.DryRun = false
+	applied, err := store.PruneCronRuns(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, preview.Groups, applied.Groups)
+	require.Equal(t, preview.SkippedGroups, applied.SkippedGroups)
+	current, err := store.ProjectByID(ctx, f.project.ID)
+	require.NoError(t, err)
+	require.Contains(t, string(current.Metadata), `"legacy"`)
+	counts, err := store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID})
+	require.NoError(t, err)
+	require.Len(t, counts.Groups, 3)
+	for _, group := range counts.Groups {
+		if group.UID == f.job.UID {
+			require.True(t, group.CountsUnavailable)
+			require.Nil(t, group.PrunedSinceTracking)
+		} else {
+			require.Equal(t, int64(1), group.PrunedSinceTracking.Failed)
+		}
+	}
+	_, err = store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: f.project.ID, Actor: "operator", Patch: map[string]jsontext.Value{db.CronTallyPrefix + f.job.UID: []byte("null")}})
+	require.NoError(t, err)
+	in.DryRun = true
+	recovered, err := store.PruneCronRuns(ctx, in)
+	require.NoError(t, err)
+	require.Equal(t, 1, recovered.Pruned)
+	require.Empty(t, recovered.SkippedGroups)
+
 	return nil
 }

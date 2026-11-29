@@ -8,10 +8,14 @@ tracker. At that speed the tracker joins the agent's inner loop.
 ```sh
 # the operating loop, at local speed
 kata next --unowned --agent      # OK next issue=abc4 priority=1 title="fix login race"
-kata claim abc4 --agent          # OK claim abc4
-kata comment abc4 --body "root cause: double submit in Safari callback"
+kata claim abc4 --ttl 2h --agent # OK claim abc4
+kata comment abc4 --body-stdin <<-'EOF'
+	root cause: double submit in Safari callback
+	EOF
 kata close abc4 --done --message "Fixed the race; tests pass." --commit 4f2a91c
 ```
+
+Renew before expiry by claiming again with `--ttl`, without `--if-unowned`.
 
 Install:
 
@@ -49,8 +53,9 @@ kata is where agents write their state as they work, and where the next
 session finds it: run `kata list` cold and you know where the last session
 stopped.
 
-- **Durable notes.** Comments capture decisions, partial attempts, and
-  remaining work before a pause, compaction, or handoff.
+- **Durable notes.** Comments capture findings a later reader needs;
+  `work.attention_msg` holds what remains before a pause, compaction, or
+  handoff.
 - **Planning state.** `kata schedule` gates work until a date, `deadline`
   presses without parking, `someday` shelves an idea without losing it.
 - **The plan is a graph.** Parent/child hierarchy, `--blocks`/`--blocked-by`
@@ -72,17 +77,18 @@ calls per task. At 4ms each that costs half a second.
 - **Join on the event stream.** Create children under a tracking issue, launch
   agents, follow `kata events --tail` to return the moment a sub-task closes
   or needs a human.
-- **Handoff.** `kata unassign` releases ownership with a comment; labels like
-  `needs-review` route work between agents and sessions.
+- **Handoff.** `kata unassign` releases ownership without a comment;
+  `work.attention_msg` says what remains, and labels like `needs-review` route
+  work between agents and sessions.
 - **Attention hooks.** `kata init --with-hooks` installs session lifecycle
   hooks for Claude Code and Codex so the ledger knows which issues have an
   agent on them right now.
 
-In 0.21.0, attach files to issues, move whole issue subtrees between projects,
-repeat issues from the CLI, and manage planning dates and cron jobs in the
-terminal UI. See the
-[release notes](https://katatracker.com/docs/changelog/#0210) for setup links
-and the schema 43 upgrade requirements.
+In 0.24.0, work in the redesigned web sidebar and side-by-side task view, get
+hub changes on direct spokes within milliseconds through held polls, set up
+agent hooks with `kata agent setup`, and run semantic search with Vertex AI.
+See the [release notes](https://katatracker.com/docs/changelog/#0240) for
+setup links and the schema 55 upgrade requirements.
 
 ## 04 / Discipline: a close is a completion claim
 

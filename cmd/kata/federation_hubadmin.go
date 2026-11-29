@@ -29,7 +29,8 @@ type hubAdminAuth struct {
 }
 
 // resolveHubAdminAuth applies precedence: --hub-token-env > named catalog entry
-// token/token_env > URL-matched catalog entry token/token_env > no credential
+// credential > URL-matched catalog entry credential > no credential. Catalog
+// credentials resolve token > token_file > token_env.
 // (empty token here; the caller builds an UNAUTHENTICATED hub client — the
 // local daemon's global KATA_AUTH_TOKEN/[auth].token is never sent to the hub
 // origin implicitly; a token-protected hub requires --hub-token-env or a catalog
@@ -148,9 +149,9 @@ func resolveHubAdminAuth(cat *config.DaemonConfig, in hubAuthInputs) (hubAdminAu
 }
 
 // selectedCatalogToken returns the admin token for a catalog entry that was
-// actively selected. token_env set but empty is an error so the wrong daemon
-// token is not sent; only an entry with no token configured at all yields the
-// empty-token global fallback.
+// actively selected, resolving token > token_file > token_env. A failed selected
+// source is an error; only an entry with no configured credential yields an
+// empty token for an unauthenticated hub request.
 func selectedCatalogToken(e *config.CatalogDaemonConfig) (string, error) {
 	token, err := e.ClientToken()
 	if empty, ok := errors.AsType[*config.TokenEnvError](err); ok {
@@ -257,7 +258,7 @@ func ambiguousHubCatalogOriginError() error {
 
 // hubAdminClient builds an HTTP client for the resolved hub admin auth.
 func hubAdminClient(ctx context.Context, a hubAdminAuth) (*http.Client, error) {
-	opts := clientpkg.Opts{Timeout: envHTTPTimeout(defaultHTTPTimeout), AllowInsecure: a.allowInsecure}
+	opts := clientpkg.Opts{Timeout: envHTTPTimeout(BusyRetryBudget), AllowInsecure: a.allowInsecure}
 	auth, err := config.ReadAuthConfigForPolicy()
 	if err != nil {
 		auth.TrustPrivateNetwork = config.EnvTruthy("KATA_TRUST_PRIVATE_NETWORK")
@@ -267,10 +268,15 @@ func hubAdminClient(ctx context.Context, a hubAdminAuth) (*http.Client, error) {
 	// client is unauthenticated — never fall back to NewHTTPClient, which
 	// would attach the local daemon's global KATA_AUTH_TOKEN/[auth].token to
 	// the (stored, potentially hostile) hub URL.
-	return clientpkg.NewHTTPClientForTarget(ctx, a.url,
+	hc, err := clientpkg.NewHTTPClientForTarget(ctx, a.url,
 		clientpkg.TargetAuth{
 			Token:               strings.TrimSpace(a.token),
 			AllowInsecure:       a.allowInsecure,
 			TrustPrivateNetwork: auth.TrustPrivateNetwork,
 		}, opts)
+	if err != nil {
+		return nil, err
+	}
+	configureBusy(hc, envHTTPTimeout(BusyRetryBudget), false)
+	return hc, nil
 }

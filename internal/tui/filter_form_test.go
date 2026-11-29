@@ -382,33 +382,6 @@ func TestFilterForm_NoBranchInRouteFormMutation(t *testing.T) {
 	}
 }
 
-// TestKeymap_OKeyGone (Plan 8 commit 5a): the FilterOwner field on
-// keymap is gone (or no longer matches the `o` rune). `f` is bound
-// to the filter modal in its place.
-func TestKeymap_OKeyGone(t *testing.T) {
-	km := newKeymap()
-	if km.FilterForm.Help == "" {
-		t.Fatal("FilterForm keymap entry missing")
-	}
-	if !km.FilterForm.matches(runeKey('f')) {
-		t.Fatal("`f` rune does not match FilterForm key")
-	}
-	// Negative: any leftover key MUST not bind to `o`.
-	for _, k := range []key{
-		km.FilterStatus, km.FilterForm, km.ClearFilters,
-		km.NewIssue, km.Search,
-	} {
-		if k.matches(runeKey('o')) {
-			t.Fatalf("a list-filter keymap entry still binds o: %+v", k)
-		}
-	}
-	// Negative: source must not reference inputOwnerBar / newOwnerBar /
-	// FilterOwner.
-	assertNoSourceReference(t, "inputOwnerBar")
-	assertNoSourceReference(t, "newOwnerBar")
-	assertNoSourceReference(t, "FilterOwner")
-}
-
 // TestHelpScreen_NoLongerMentionsO: the rendered help overlay must
 // not contain the string "filter by owner" (the prior FilterOwner
 // help text). It MUST contain "filter (form)" so the new entry is

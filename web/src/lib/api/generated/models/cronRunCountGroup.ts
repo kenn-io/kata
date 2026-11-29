@@ -5,13 +5,14 @@ import type { CronRunRetainedCounts } from './cronRunRetainedCounts.ts'
 import type { CronTallyCounts } from './cronTallyCounts.ts'
 
 export interface CronRunCountGroup {
+  counts_unavailable?: boolean
   coverage_started_at?: string
   kind: string
   last_pruned_at?: string
   name?: string
   newest_created_at?: string
   oldest_created_at?: string
-  pruned_since_tracking: CronTallyCounts
+  pruned_since_tracking?: CronTallyCounts
   retained: CronRunRetainedCounts
   uid: string
   [key: string]: unknown

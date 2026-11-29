@@ -36,9 +36,41 @@ type DigestGlobalResponse = DigestResponseBody
 
 type DigestGlobalErrorResponse = ErrorEnvelope
 
+type ProbeDocbankResponse = DocbankProbe
+
+type ProbeDocbankErrorResponse = ErrorEnvelope
+
+type ProbeDocbankErrorResponseJSON = ErrorEnvelope
+
+type ProbeDocbankErrorResponseJSON503 = ErrorEnvelope
+
 type DoctorResponse = DoctorResponseBody
 
 type DoctorErrorResponse = ErrorEnvelope
+
+type GetLocalEmbeddingsResponse = LocalEmbeddingsStatus
+
+type GetLocalEmbeddingsErrorResponse = ErrorEnvelope
+
+type GetLocalEmbeddingsErrorResponseJSON = ErrorEnvelope
+
+type TurnOnLocalEmbeddingsResponse = LocalEmbeddingsStatus
+
+type TurnOnLocalEmbeddingsErrorResponse = ErrorEnvelope
+
+type TurnOnLocalEmbeddingsErrorResponseJSON = ErrorEnvelope
+
+type TurnOnLocalEmbeddingsErrorResponseJSON409 = ErrorEnvelope
+
+type TurnOnLocalEmbeddingsErrorResponseJSON500 = ErrorEnvelope
+
+type RestartLocalEmbeddingsErrorResponse = ErrorEnvelope
+
+type RestartLocalEmbeddingsErrorResponseJSON = ErrorEnvelope
+
+type RestartLocalEmbeddingsErrorResponseJSON409 = ErrorEnvelope
+
+type RestartLocalEmbeddingsErrorResponseJSON500 = ErrorEnvelope
 
 type PollEventsResponse = PollEventsBody
 
@@ -123,6 +155,22 @@ type ShowIssueByUIDResponse = ShowIssueResponseBody
 
 type ShowIssueByUIDErrorResponse = ErrorEnvelope
 
+type McpEventsListResponse = MCPEventsListResponseBody
+
+type McpEventsListErrorResponse = ErrorEnvelope
+
+type McpEventsSubscribeResponse = MCPEventsSubscribeResponseBody
+
+type McpEventsSubscribeErrorResponse = ErrorEnvelope
+
+type McpEventSubscriptionsResponse = MCPEventsSubscriptionsResponseBody
+
+type McpEventSubscriptionsErrorResponse = ErrorEnvelope
+
+type McpEventsUnsubscribeResponse = MCPEventsUnsubscribeResponseBody
+
+type McpEventsUnsubscribeErrorResponse = ErrorEnvelope
+
 type PingResponse = PingResponseBody
 
 type PingErrorResponse = ErrorEnvelope
@@ -134,6 +182,10 @@ type ListProjectsErrorResponse = ErrorEnvelope
 type InitProjectResponse = InitProjectResponseBody
 
 type InitProjectErrorResponse = ErrorEnvelope
+
+type ReadProjectByNameResponse = ProjectResolveBody
+
+type ReadProjectByNameErrorResponse = ErrorEnvelope
 
 type ResolveProjectResponse = ProjectResolveBody
 
@@ -255,6 +307,22 @@ type GetProjectFederationResponse = ProjectFederationBody
 
 type GetProjectFederationErrorResponse = ErrorEnvelope
 
+type FederatedDocbankCapabilitiesResponse = DocbankServiceCapabilities
+
+type FederatedDocbankCapabilitiesErrorResponse = ErrorEnvelope
+
+type LinkFederatedDocbankResponse = DocbankDescriptor
+
+type LinkFederatedDocbankErrorResponse = ErrorEnvelope
+
+type UploadFederatedDocbankResponse = DocbankDescriptor
+
+type UploadFederatedDocbankErrorResponse = ErrorEnvelope
+
+type FederatedDocbankContentResponse = []byte
+
+type FederatedDocbankContentErrorResponse = ErrorEnvelope
+
 type EnableProjectFederationResponse = ProjectFederationBody
 
 type EnableProjectFederationErrorResponse = ErrorEnvelope
@@ -266,6 +334,10 @@ type PollFederationProjectEventsErrorResponse = ErrorEnvelope
 type IngestFederationProjectEventsResponse = FederationIngestEventsBody
 
 type IngestFederationProjectEventsErrorResponse = ErrorEnvelope
+
+type WatchFederationProjectEventsResponse = FederationWatchEventsBody
+
+type WatchFederationProjectEventsErrorResponse = ErrorEnvelope
 
 type GetFederationProjectMetadataResponse = ProjectFederationBody
 
@@ -298,6 +370,10 @@ type AckRelayDeliveriesErrorResponse = ErrorEnvelope
 type DisconnectRelayEnrollmentResponse = DisconnectRelayResponseBody
 
 type DisconnectRelayEnrollmentErrorResponse = ErrorEnvelope
+
+type SearchFederationProjectResponse = FederationSearchResponseBody
+
+type SearchFederationProjectErrorResponse = ErrorEnvelope
 
 type GetProjectFederationStatusResponse = FederationStatusBody
 
@@ -434,6 +510,10 @@ type EditCommentErrorResponse = ErrorEnvelope
 type ReachableIssueGraphResponse = ReachableGraphResponseBody
 
 type ReachableIssueGraphErrorResponse = ErrorEnvelope
+
+type UpdateLabelsResponse = UpdateLabelsResponseBody
+
+type UpdateLabelsErrorResponse = ErrorEnvelope
 
 type AddLabelResponse = AddLabelResponseBody
 
@@ -663,12 +743,52 @@ type DigestGlobalResp struct {
 	JSONDefault  *DigestGlobalErrorResponse
 }
 
+type ProbeDocbankResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ProbeDocbankResponse
+	JSON404      *ProbeDocbankErrorResponse
+	JSON500      *ProbeDocbankErrorResponseJSON
+	JSON503      *ProbeDocbankErrorResponseJSON503
+}
+
 type DoctorResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *DoctorResponse
 	JSONDefault  *DoctorErrorResponse
+}
+
+type GetLocalEmbeddingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetLocalEmbeddingsResponse
+	JSON404      *GetLocalEmbeddingsErrorResponse
+	JSON500      *GetLocalEmbeddingsErrorResponseJSON
+}
+
+type TurnOnLocalEmbeddingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON202      *TurnOnLocalEmbeddingsResponse
+	JSON403      *TurnOnLocalEmbeddingsErrorResponse
+	JSON404      *TurnOnLocalEmbeddingsErrorResponseJSON
+	JSON409      *TurnOnLocalEmbeddingsErrorResponseJSON409
+	JSON500      *TurnOnLocalEmbeddingsErrorResponseJSON500
+}
+
+type RestartLocalEmbeddingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON403      *RestartLocalEmbeddingsErrorResponse
+	JSON404      *RestartLocalEmbeddingsErrorResponseJSON
+	JSON409      *RestartLocalEmbeddingsErrorResponseJSON409
+	JSON500      *RestartLocalEmbeddingsErrorResponseJSON500
 }
 
 type PollEventsResp200Headers struct {
@@ -844,6 +964,38 @@ type ShowIssueByUIDResp struct {
 	JSONDefault  *ShowIssueByUIDErrorResponse
 }
 
+type McpEventsListResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *McpEventsListResponse
+	JSONDefault  *McpEventsListErrorResponse
+}
+
+type McpEventsSubscribeResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *McpEventsSubscribeResponse
+	JSONDefault  *McpEventsSubscribeErrorResponse
+}
+
+type McpEventSubscriptionsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *McpEventSubscriptionsResponse
+	JSONDefault  *McpEventSubscriptionsErrorResponse
+}
+
+type McpEventsUnsubscribeResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *McpEventsUnsubscribeResponse
+	JSONDefault  *McpEventsUnsubscribeErrorResponse
+}
+
 type PingResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -866,6 +1018,14 @@ type InitProjectResp struct {
 	StatusCode   int
 	JSON200      *InitProjectResponse
 	JSONDefault  *InitProjectErrorResponse
+}
+
+type ReadProjectByNameResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ReadProjectByNameResponse
+	JSONDefault  *ReadProjectByNameErrorResponse
 }
 
 type ResolveProjectResp struct {
@@ -1126,6 +1286,37 @@ type GetProjectFederationResp struct {
 	JSONDefault  *GetProjectFederationErrorResponse
 }
 
+type FederatedDocbankCapabilitiesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *FederatedDocbankCapabilitiesResponse
+	JSONDefault  *FederatedDocbankCapabilitiesErrorResponse
+}
+
+type LinkFederatedDocbankResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *LinkFederatedDocbankResponse
+	JSONDefault  *LinkFederatedDocbankErrorResponse
+}
+
+type UploadFederatedDocbankResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *UploadFederatedDocbankResponse
+	JSONDefault  *UploadFederatedDocbankErrorResponse
+}
+
+type FederatedDocbankContentResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSONDefault  *FederatedDocbankContentErrorResponse
+}
+
 type EnableProjectFederationResp200Headers struct {
 	XKataEventFeatures         string `header:"X-Kata-Event-Features"`
 	XKataRequiredEventFeatures string `header:"X-Kata-Required-Event-Features"`
@@ -1143,6 +1334,8 @@ type EnableProjectFederationResp struct {
 type PollFederationProjectEventsResp200Headers struct {
 	XKataEventFeatures         string `header:"X-Kata-Event-Features"`
 	XKataEventsIssueUID        string `header:"X-Kata-Events-Issue-UID"`
+	XKataFederationPollWaitMax string `header:"X-Kata-Federation-Poll-Wait-Max"`
+	XKataFederationWatchMax    string `header:"X-Kata-Federation-Watch-Max"`
 	XKataRequiredEventFeatures string `header:"X-Kata-Required-Event-Features"`
 }
 
@@ -1167,6 +1360,20 @@ type IngestFederationProjectEventsResp struct {
 	JSON200      *IngestFederationProjectEventsResponse
 	Headers200   *IngestFederationProjectEventsResp200Headers
 	JSONDefault  *IngestFederationProjectEventsErrorResponse
+}
+
+type WatchFederationProjectEventsResp200Headers struct {
+	XKataFederationPollWaitMax string `header:"X-Kata-Federation-Poll-Wait-Max"`
+	XKataFederationWatchMax    string `header:"X-Kata-Federation-Watch-Max"`
+}
+
+type WatchFederationProjectEventsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *WatchFederationProjectEventsResponse
+	Headers200   *WatchFederationProjectEventsResp200Headers
+	JSONDefault  *WatchFederationProjectEventsErrorResponse
 }
 
 type GetFederationProjectMetadataResp200Headers struct {
@@ -1199,12 +1406,23 @@ type SkipFederationQuarantineResp struct {
 	JSONDefault  *SkipFederationQuarantineErrorResponse
 }
 
+type OfferRelayDeliveriesResp200Headers struct {
+	XKataEventFeatures         string `header:"X-Kata-Event-Features"`
+	XKataRequiredEventFeatures string `header:"X-Kata-Required-Event-Features"`
+}
+
 type OfferRelayDeliveriesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *OfferRelayDeliveriesResponse
+	Headers200   *OfferRelayDeliveriesResp200Headers
 	JSONDefault  *OfferRelayDeliveriesErrorResponse
+}
+
+type GetRelayResetResp200Headers struct {
+	XKataEventFeatures         string `header:"X-Kata-Event-Features"`
+	XKataRequiredEventFeatures string `header:"X-Kata-Required-Event-Features"`
 }
 
 type GetRelayResetResp struct {
@@ -1212,6 +1430,7 @@ type GetRelayResetResp struct {
 	Body         []byte
 	StatusCode   int
 	JSON200      *GetRelayResetResponse
+	Headers200   *GetRelayResetResp200Headers
 	JSONDefault  *GetRelayResetErrorResponse
 }
 
@@ -1237,6 +1456,14 @@ type DisconnectRelayEnrollmentResp struct {
 	StatusCode   int
 	JSON200      *DisconnectRelayEnrollmentResponse
 	JSONDefault  *DisconnectRelayEnrollmentErrorResponse
+}
+
+type SearchFederationProjectResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SearchFederationProjectResponse
+	JSONDefault  *SearchFederationProjectErrorResponse
 }
 
 type GetProjectFederationStatusResp struct {
@@ -1570,6 +1797,19 @@ type ReachableIssueGraphResp struct {
 	JSONDefault  *ReachableIssueGraphErrorResponse
 }
 
+type UpdateLabelsResp200Headers struct {
+	XKataProjectName string `header:"X-Kata-Project-Name"`
+}
+
+type UpdateLabelsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *UpdateLabelsResponse
+	Headers200   *UpdateLabelsResp200Headers
+	JSONDefault  *UpdateLabelsErrorResponse
+}
+
 type AddLabelResp200Headers struct {
 	XKataProjectName string `header:"X-Kata-Project-Name"`
 }
@@ -1788,11 +2028,16 @@ type RestoreProjectResp struct {
 	JSONDefault  *RestoreProjectErrorResponse
 }
 
+type SearchIssuesResp200Headers struct {
+	XKataEmbeddingsConfigured string `header:"X-Kata-Embeddings-Configured"`
+}
+
 type SearchIssuesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
 	JSON200      *SearchIssuesResponse
+	Headers200   *SearchIssuesResp200Headers
 	JSON400      *SearchIssuesErrorResponse
 	JSON401      *SearchIssuesErrorResponseJSON
 	JSON403      *SearchIssuesErrorResponseJSON403

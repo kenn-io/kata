@@ -324,7 +324,7 @@ func searchCandidates(ctx context.Context, q readQuerier, query string, args ...
 			inComments bool
 		)
 		if err := rows.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status,
-			&i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision,
+			&i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.ContentRevision,
 			&i.RecurrenceID, &i.OccurrenceKey,
 			&i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView,
 			&score, &inComments); err != nil {
@@ -538,7 +538,9 @@ func (d *Store) lookalikeMatch(ctx context.Context, titleQuery string) (string, 
 	slices.Sort(titles)
 	titles = slices.Compact(titles)
 	if len(titles) == 0 {
-		return "", false, nil
+		// Stop words and one-letter words leave no title words to filter on,
+		// but full-text search still indexes them, so use ordinary retrieval.
+		return "", true, nil
 	}
 	for i, token := range titles {
 		titles[i] = `{title} : "` + token + `"*`

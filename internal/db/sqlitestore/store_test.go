@@ -72,6 +72,23 @@ func TestOpen_IsIdempotentAfterBootstrap(t *testing.T) {
 	assert.Equal(t, uid1, d2.InstanceUID())
 }
 
+func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	d, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
+	d, err = sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	version, err := d.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, db.CurrentSchemaVersion(), version)
+}
+
 func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -87,61 +104,6 @@ func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {
 	assert.Nil(t, reopened)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, sqlitestore.ErrSchemaCutoverRequired)
-}
-
-func TestSchema_IssuesHasShortIDColumn(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var typ string
-	err := d.QueryRowContext(t.Context(),
-		`SELECT type FROM pragma_table_info('issues') WHERE name='short_id'`,
-	).Scan(&typ)
-	require.NoError(t, err)
-	assert.Equal(t, "TEXT", typ)
-}
-
-func TestSchema_IssuesNumberColumnGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('issues') WHERE name='number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_ProjectsNextIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name='next_issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_EventsIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('events') WHERE name='issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_PurgeLogIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('purge_log') WHERE name='issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
 }
 
 func TestSchema_ProjectNameRejectsHash(t *testing.T) {

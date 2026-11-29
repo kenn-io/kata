@@ -45,7 +45,7 @@ func TestCronRunCountsAPI(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &result))
 	require.Len(t, result.Groups, 2)
 	require.Equal(t, db.CronRunRetainedCounts{Running: 1}, result.Groups[0].Retained)
-	require.Equal(t, entry.Counts, result.Groups[0].PrunedSinceTracking)
+	require.Equal(t, entry.Counts, *result.Groups[0].PrunedSinceTracking)
 	require.Equal(t, db.CronRunRetainedCounts{Running: 1}, result.Groups[1].Retained)
 	require.Nil(t, result.Groups[1].CoverageStartedAt)
 	status, body = cronHTTP(t, env, http.MethodGet, path+"?workflow_uid="+strings.ToLower(workflow.UID), nil)

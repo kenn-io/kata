@@ -54,29 +54,45 @@ func cronTallyError(format string, args ...any) error {
 // DecodeCronTallies validates the complete reserved namespace without passing
 // integer values through floating point. Absent ordinary metadata is allowed.
 func DecodeCronTallies(document JSONBlob) (map[string]CronTallyValue, error) {
+	values, _, err := decodeCronTallies(document)
+	return values, err
+}
+
+// decodeCronTallies separates readable daemon records from occupied legacy keys.
+func decodeCronTallies(document JSONBlob) (map[string]CronTallyValue, map[string]bool, error) {
 	fields, err := cronTallyMetadataFields(document)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	values := make(map[string]CronTallyValue)
+	occupied := make(map[string]bool)
 	for key, raw := range fields {
 		if !strings.HasPrefix(key, CronTallyPrefix) {
 			continue
 		}
 		value, err := decodeCronTallyValue(key, raw)
+		id := strings.TrimPrefix(key, CronTallyPrefix)
 		if err != nil {
-			return nil, err
+			occupied[id] = true
+			continue
 		}
-		values[strings.TrimPrefix(key, CronTallyPrefix)] = value
+		values[id] = value
 	}
-	return values, nil
+	return values, occupied, nil
 }
 
 func cronTallyMetadataFields(document JSONBlob) (map[string]jsontext.Value, error) {
 	if document == "" || strings.TrimSpace(string(document)) == "null" {
 		return map[string]jsontext.Value{}, nil
 	}
-	return cronTallyObject([]byte(document))
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(document), &fields, jsontext.AllowDuplicateNames(true)); err != nil {
+		return nil, cronTallyError("invalid metadata object: %v", err)
+	}
+	if fields == nil {
+		return nil, cronTallyError("expected an object")
+	}
+	return fields, nil
 }
 
 // cronTallyObject also rejects duplicate members through json/v2's default.
@@ -196,6 +212,28 @@ func RejectCronTallyPatch(patch map[string]jsontext.Value) error {
 	return nil
 }
 
+// ValidatePublicCronTallyPatch allows deletion only of an occupied opaque key.
+// The caller holds the project write transaction while reading and applying it.
+func ValidatePublicCronTallyPatch(document JSONBlob, patch map[string]jsontext.Value) error {
+	fields, err := cronTallyMetadataFields(document)
+	if err != nil {
+		return err
+	}
+	for key, next := range patch {
+		if !strings.HasPrefix(key, CronTallyPrefix) {
+			continue
+		}
+		old, exists := fields[key]
+		if exists && string(next) == "null" {
+			if _, err := decodeCronTallyValue(key, old); err != nil {
+				continue
+			}
+		}
+		return cronTallyError("%q is reserved for internal pruning/lifecycle writes", key)
+	}
+	return nil
+}
+
 func cronTallyPatchKey(patch map[string]jsontext.Value) (string, bool) {
 	for key := range patch {
 		if strings.HasPrefix(key, CronTallyPrefix) {
@@ -234,20 +272,8 @@ func ValidateCronTallyEvent(event RemoteEvent) error {
 		if err != nil {
 			return err
 		}
-		for _, side := range []string{"from", "to"} {
-			if string(sides[side]) == "null" {
-				// From null means prior absence; to null means whole-key deletion.
-				// Still validate the key when neither side supplies a value.
-				groupUID := strings.TrimPrefix(key, CronTallyPrefix)
-				if !cronUID(groupUID) {
-					return cronTallyError("invalid reserved key %q", key)
-				}
-				continue
-			}
-			if _, err := decodeCronTallyValue(key, sides[side]); err != nil {
-				return err
-			}
-		}
+		// Values that do not decode are ordinary opaque project metadata.
+		_ = sides
 	}
 	return nil
 }
@@ -255,7 +281,7 @@ func ValidateCronTallyEvent(event RemoteEvent) error {
 // MergeCronTallyMetadata returns an absolute patch for a non-additive union.
 // Import/adoption/merge combine disjoint identities and equal histories only.
 func MergeCronTallyMetadata(target, source JSONBlob) (map[string]jsontext.Value, error) {
-	destination, err := DecodeCronTallies(target)
+	destination, occupied, err := decodeCronTallies(target)
 	if err != nil {
 		return nil, err
 	}
@@ -265,6 +291,9 @@ func MergeCronTallyMetadata(target, source JSONBlob) (map[string]jsontext.Value,
 	}
 	patch := map[string]jsontext.Value{}
 	for groupUID, value := range incoming {
+		if occupied[groupUID] {
+			return nil, fmt.Errorf("%w: tally key occupied for %s", ErrCronTallyConflict, groupUID)
+		}
 		current, found := destination[groupUID]
 		changed := !found
 		if !found {
@@ -331,6 +360,30 @@ func CronTallyAdoptionPatch(current JSONBlob, events []RemoteEvent) (map[string]
 		current = JSONBlob(encoded)
 	}
 	for _, replayed := range replay.ProjectMetadata {
+		// An opaque source value may replay over a readable root tally. Emit
+		// the root value as a correction so replicas retain the same authority.
+		_, occupied, err := decodeCronTallies(JSONBlob(replayed))
+		if err != nil {
+			return nil, err
+		}
+		rootFields, err := cronTallyMetadataFields(current)
+		if err != nil {
+			return nil, err
+		}
+		overlay := map[string]jsontext.Value{}
+		for uid := range occupied {
+			key := CronTallyPrefix + uid
+			if value := rootFields[key]; value != nil {
+				if _, err := decodeCronTallyValue(key, value); err == nil {
+					overlay[key] = value
+					patch[key] = value
+				}
+			}
+		}
+		replayed, err = ApplyMetadataPatch(replayed, overlay)
+		if err != nil {
+			return nil, err
+		}
 		corrections, err := MergeCronTallyMetadata(JSONBlob(replayed), current)
 		if err != nil {
 			return nil, err
@@ -361,13 +414,13 @@ func PreserveCronTallies(current, folded JSONBlob) (JSONBlob, error) {
 	if err != nil {
 		return "", err
 	}
-	for key := range merged {
-		if strings.HasPrefix(key, CronTallyPrefix) {
+	for key, value := range merged {
+		if _, err := decodeCronTallyValue(key, value); err == nil {
 			delete(merged, key)
 		}
 	}
 	for key, value := range local {
-		if strings.HasPrefix(key, CronTallyPrefix) {
+		if _, err := decodeCronTallyValue(key, value); err == nil {
 			merged[key] = value
 		}
 	}

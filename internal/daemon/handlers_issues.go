@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -44,6 +45,54 @@ func validateCreateMetadata(md map[string]jsontext.Value) error {
 // entries. Each raw string is "key" or "key=value", split on the FIRST "=".
 // The key is a flat metadata key that MAY contain dots — it is never a JSON
 // path. An empty key is a 400 validation error.
+// compactRowMaxBytes bounds one compact row, so a page of at most 100 rows
+// stays small however large an imported issue's fields are.
+const compactRowMaxBytes = 64 << 10
+
+// compactIssueOuts drops each row's body and every metadata key the filters
+// do not name. Imports accept bodies, titles and metadata far larger than one
+// list response should carry, so a reader that needs only the filtered keys
+// asks for this. A row still larger than compactRowMaxBytes keeps only its
+// identity and status and is marked oversized; the page cursor does not
+// depend on rows, so pagination still moves past it.
+func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
+	for i := range outs {
+		outs[i].Body = ""
+		if outs[i].Metadata == "" {
+			continue
+		}
+		var values map[string]jsontext.Value
+		if err := json.Unmarshal([]byte(outs[i].Metadata), &values); err != nil {
+			return fmt.Errorf("compact issue metadata: %w", err)
+		}
+		kept := map[string]jsontext.Value{}
+		for _, filter := range filters {
+			if value, ok := values[filter.Key]; ok {
+				kept[filter.Key] = value
+			}
+		}
+		compacted, err := json.Marshal(kept, json.Deterministic(true))
+		if err != nil {
+			return fmt.Errorf("compact issue metadata: %w", err)
+		}
+		outs[i].Metadata = db.JSONBlob(compacted)
+	}
+	for i, out := range outs {
+		encoded, err := json.Marshal(out)
+		if err != nil {
+			return fmt.Errorf("measure compact issue: %w", err)
+		}
+		if len(encoded) <= compactRowMaxBytes {
+			continue
+		}
+		stub := api.IssueOut{QualifiedID: out.QualifiedID, Oversized: true}
+		stub.ID, stub.UID, stub.ProjectID, stub.ProjectUID, stub.ShortID = out.ID, out.UID, out.ProjectID, out.ProjectUID, out.ShortID
+		stub.Status, stub.Revision, stub.CreatedAt, stub.UpdatedAt = out.Status, out.Revision, out.CreatedAt, out.UpdatedAt
+		outs[i] = stub
+	}
+	return nil
+}
+
 func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
 	if len(raw) == 0 {
 		return nil, nil
@@ -156,6 +205,10 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		if reuse != nil {
 			return reuse, nil
+		}
+		// A successful create from before this rule must remain retryable.
+		if err := rejectPriorityLabels(in.Body.Labels, "kata create --priority N or kata.create with priority"); err != nil {
+			return nil, err
 		}
 
 		// Fresh create (no reuse): now run the state-dependent link-target
@@ -296,6 +349,9 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.DefaultTimezone, in.ProjectID, issues)
 		out := &api.ListIssuesResponse{}
+		if err == nil && in.Compact {
+			err = compactIssueOuts(issueOuts, metaFilters)
+		}
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
@@ -399,6 +455,9 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 
 		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.DefaultTimezone, issues)
+		if err == nil && in.Compact {
+			err = compactIssueOuts(issueOuts, metaFilters)
+		}
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
@@ -501,6 +560,10 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		if err != nil {
 			return nil, err
 		}
+		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		if err != nil {
+			return nil, err
+		}
 		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
@@ -554,6 +617,9 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 			Owner:         in.Body.Owner,
 			SetPriority:   in.Body.SetPriority,
 			ClearPriority: in.Body.ClearPriority,
+
+			IfMatchRev:              ifMatchRev,
+			ExpectedContentRevision: in.Body.ExpectedContentRevision,
 		}
 		if hasLinkChange {
 			if err := fillLinksDeltaParams(ctx, cfg.DB, in.ProjectID, in.Body.LinksDelta, &params); err != nil {
@@ -656,7 +722,15 @@ func linksDeltaRequestsAnyOp(d *api.LinksDelta) bool {
 func mapAtomicEditError(err error, issueShortID string, delta *api.LinksDelta) error {
 	var lt *db.LinkTargetNotFoundError
 	var archivedTarget *db.LinkTargetArchivedError
+	var revisionConflict *db.RevisionConflictError
+	var contentConflict *db.ContentRevisionConflictError
 	switch {
+	case errors.As(err, &revisionConflict):
+		return issueRevisionConflictError(revisionConflict.CurrentRevision)
+	case errors.As(err, &contentConflict):
+		return api.NewError(412, "revision_conflict",
+			fmt.Sprintf("issue content revision is %d", contentConflict.CurrentContentRevision),
+			"reload the issue and reapply the edit", nil)
 	case errors.As(err, &lt):
 		return api.NewError(404, "issue_not_found",
 			"link target not found", "", nil)
@@ -1136,7 +1210,11 @@ func loadParentRef(ctx context.Context, store db.Storage, issue db.Issue) (*api.
 	if err != nil {
 		return nil, err
 	}
-	parent, err := store.IssueByID(ctx, link.ToIssueID)
+	return loadParentByID(ctx, store, link.ToIssueID)
+}
+
+func loadParentByID(ctx context.Context, store db.Storage, id int64) (*api.IssueRef, error) {
+	parent, err := store.IssueByID(ctx, id)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}

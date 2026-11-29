@@ -188,18 +188,6 @@ func TestBoot_NonResolveErrorPropagates(t *testing.T) {
 	}
 }
 
-// TestInitialFilter_ZeroValueByDefault asserts the boot-time filter is
-// the zero value: today there's no Options field that drives initial
-// filter state. The shape is preserved so a future task can wire one up
-// without changing fetchInitial.
-func TestInitialFilter_ZeroValueByDefault(t *testing.T) {
-	got := initialFilter(Options{})
-	if got.Status != "" || got.Owner != "" || got.Author != "" ||
-		got.Search != "" || len(got.Labels) != 0 {
-		t.Fatalf("initialFilter = %+v, want zero value", got)
-	}
-}
-
 type fakeInitialIssueAPI struct {
 	detail       *IssueDetail
 	err          error

@@ -33,16 +33,25 @@ type CronRunPruneGroup struct {
 }
 
 // CronRunPruneResult is identical for preview and deletion except the cursor.
+type CronRunPruneSkippedGroup struct {
+	Kind   string `json:"kind"`
+	UID    string `json:"uid"`
+	Reason string `json:"reason"`
+}
+
 type CronRunPruneResult struct {
-	MetadataEvent     Event               `json:"-"`
-	DryRun            bool                `json:"dry_run"`
-	Before            time.Time           `json:"before"`
-	Keep              int                 `json:"keep"`
-	Pruned            int                 `json:"pruned"`
-	EventsDeleted     int                 `json:"events_deleted"`
-	More              bool                `json:"more"`
-	ResetAfterEventID int64               `json:"reset_after_event_id,omitempty"`
-	Groups            []CronRunPruneGroup `json:"groups"`
+	BaselineRefresh        string                     `json:"baseline_refresh,omitempty"`
+	BaselineRefreshMessage string                     `json:"baseline_refresh_message,omitempty"`
+	MetadataEvent          Event                      `json:"-"`
+	DryRun                 bool                       `json:"dry_run"`
+	Before                 time.Time                  `json:"before"`
+	Keep                   int                        `json:"keep"`
+	Pruned                 int                        `json:"pruned"`
+	EventsDeleted          int                        `json:"events_deleted"`
+	More                   bool                       `json:"more"`
+	ResetAfterEventID      int64                      `json:"reset_after_event_id,omitempty"`
+	Groups                 []CronRunPruneGroup        `json:"groups"`
+	SkippedGroups          []CronRunPruneSkippedGroup `json:"skipped_groups,omitempty"`
 }
 
 type pruneRun struct {
@@ -88,7 +97,7 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 		if err := CheckProjectAccessTransaction(ctx, tx, project.UID); err != nil {
 			return err
 		}
-		tallies, err := DecodeCronTallies(project.Metadata)
+		tallies, occupied, err := decodeCronTallies(project.Metadata)
 		if err != nil {
 			return err
 		}
@@ -99,11 +108,12 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 		if err != nil {
 			return err
 		}
-		selected, more, err := a.selectPruneRuns(ctx, tx, in)
+		selected, more, skipped, err := a.selectPruneRuns(ctx, tx, in, occupied)
 		if err != nil {
 			return err
 		}
 		result.More = more
+		result.SkippedGroups = skipped
 		result.Pruned = len(selected)
 		if len(selected) == 0 {
 			return nil
@@ -144,7 +154,7 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 				g.NewestCreatedAt = r.created
 			}
 		}
-		result.EventsDeleted, err = pruneRunEvents(ctx, tx, in.ProjectID, ids, in.DryRun)
+		result.EventsDeleted, err = pruneRunEvents(ctx, tx, in.ProjectID, ids, in.DryRun, a.Postgres)
 		if err != nil {
 			return err
 		}
@@ -182,7 +192,7 @@ func (a CronSQL) PruneRuns(ctx context.Context, in PruneCronRuns) (CronRunPruneR
 	return result, nil
 }
 
-func (a CronSQL) selectPruneRuns(ctx context.Context, tx *sql.Tx, in PruneCronRuns) ([]pruneRun, bool, error) {
+func (a CronSQL) selectPruneRuns(ctx context.Context, tx *sql.Tx, in PruneCronRuns, occupied map[string]bool) ([]pruneRun, bool, []CronRunPruneSkippedGroup, error) {
 	// Kind prevents a valid job/workflow UID collision. Rank before narrowing:
 	// workflow filtering must never redefine a job's newest retained evidence.
 	// The existing project/job/time index can read each job's newest keep rows
@@ -217,80 +227,77 @@ func (a CronSQL) selectPruneRuns(ctx context.Context, tx *sql.Tx, in PruneCronRu
  ORDER BY created_at ASC,uid ASC`
 	rows, err := tx.QueryContext(ctx, query, in.ProjectID, in.Keep, in.Before.Format(CronRunCreatedAtFormat), in.JobUID, in.WorkflowUID)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	selected := []pruneRun{}
+	skipped := []CronRunPruneSkippedGroup{}
+	seenSkipped := map[string]bool{}
+	more := false
+	// Only continue after limit+1 when more occupied groups might need reporting.
+	canSkip := len(occupied) > 0 && (in.JobUID == "" || occupied[in.JobUID])
 	for rows.Next() {
 		var r pruneRun
 		var created, updated string
 		if err := rows.Scan(&r.uid, &r.kind, &r.group, &r.status, &created, &updated); err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		r.created, err = time.Parse(time.RFC3339Nano, created)
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		at, err := time.Parse(time.RFC3339Nano, updated)
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		if !r.created.Before(in.Before) || !at.Before(in.Before) {
 			continue
 		}
+		if occupied[r.group] {
+			key := r.kind + ":" + r.group
+			if !seenSkipped[key] {
+				seenSkipped[key] = true
+				skipped = append(skipped, CronRunPruneSkippedGroup{Kind: r.kind, UID: r.group, Reason: "key occupied"})
+			}
+			continue
+		}
 		if len(selected) == in.Limit {
-			return selected, true, nil
+			more = true
+			if !canSkip {
+				return selected, more, skipped, nil
+			}
+			continue
 		}
 		selected = append(selected, r)
 	}
-	return selected, false, rows.Err()
+	return selected, more, skipped, rows.Err()
 }
 
-func pruneRunEvents(ctx context.Context, tx *sql.Tx, projectID int64, ids map[string]bool, dry bool) (int, error) {
-	// Stream once rather than planning and opening a query for every page.
-	// Decode in Go so both backends share one parser instead of per-backend JSON SQL.
-	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM events WHERE project_id=$1 AND id>0 AND type LIKE 'cron.%' AND type IN ('cron.run.observed','cron.run.snapshot') ORDER BY id`, projectID)
+func pruneRunEvents(ctx context.Context, tx *sql.Tx, projectID int64, ids map[string]bool, dry, postgres bool) (int, error) {
+	selected := make([]string, 0, len(ids))
+	for id := range ids {
+		selected = append(selected, id)
+	}
+	encoded, err := json.Marshal(selected)
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = rows.Close() }()
-	count := 0
-	var matches []any
-	var value struct {
-		UID string `json:"uid"`
-	}
-	for rows.Next() {
-		var id int64
-		var payload sql.RawBytes
-		if err := rows.Scan(&id, &payload); err != nil {
+	predicate := CronRunHistoryPredicateSQL(postgres)
+	// The predicate is fixed backend SQL; values remain bound parameters.
+	query := ` FROM events WHERE project_id=$1 AND ` + predicate
+	if dry {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*)`+query, projectID, string(encoded)).Scan(&count); err != nil {
 			return 0, err
 		}
-		// RawBytes is valid until Next; decoding here avoids a payload copy.
-		// Reset the reused target so a missing/null UID cannot inherit a match.
-		value.UID = ""
-		if err := json.Unmarshal(payload, &value); err != nil {
-			return 0, err
-		}
-		if ids[value.UID] {
-			count++
-			if !dry {
-				matches = append(matches, id)
-			}
-		}
+		return count, nil
 	}
-	err = rows.Err()
-	_ = rows.Close()
+	result, err := tx.ExecContext(ctx, `DELETE`+query, projectID, string(encoded))
 	if err != nil {
 		return 0, err
 	}
-	// PostgreSQL needs the reader closed before writing on this transaction.
-	// Only matching IDs are retained; preview needs no per-event storage.
-	if !dry {
-		if err := deleteProjectRows(ctx, tx, "events", "id", projectID, matches); err != nil {
-			return 0, err
-		}
-	}
-	return count, nil
+	count, err := result.RowsAffected()
+	return int(count), err
 }
 
 func deleteProjectRows(ctx context.Context, tx *sql.Tx, table, column string, projectID int64, values []any) error {

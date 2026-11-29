@@ -73,12 +73,16 @@ func TestCronTallyCodec(t *testing.T) {
 	}
 	for name, bad := range invalid {
 		t.Run(name, func(t *testing.T) {
-			_, err := DecodeCronTallies(tallyTestMetadata(bad))
+			_, err := decodeCronTallyValue(tallyTestKey, jsontext.Value(bad))
 			require.Error(t, err)
+			values, occupied, err := decodeCronTallies(tallyTestMetadata(bad))
+			require.NoError(t, err)
+			require.Empty(t, values)
+			require.True(t, occupied[tallyTestUID])
 		})
 	}
 	for _, key := range []string{"cron.tally.", "cron.tally.not-a-uid", "cron.tally." + strings.ToLower(tallyTestUID)} {
-		_, err := DecodeCronTallies(JSONBlob(fmt.Sprintf(`{%q:%s}`, key, value)))
+		_, err := decodeCronTallyValue(key, jsontext.Value(value))
 		require.Error(t, err, key)
 	}
 }
@@ -134,7 +138,7 @@ func TestCronTallyUnionAndRootPreservation(t *testing.T) {
 		require.Contains(t, string(preserved), `"ordinary":{"keep":true}`)
 	}
 	_, err = PreserveCronTallies(tallyTestMetadata("null"), `{}`)
-	require.Error(t, err)
+	require.NoError(t, err)
 }
 
 func TestCronTallyEventsAndGenericPatch(t *testing.T) {
@@ -155,11 +159,12 @@ func TestCronTallyEventsAndGenericPatch(t *testing.T) {
 			payload = fmt.Sprintf(`{"diff":{%q:{"from":null,"to":%s}}}`, tallyTestKey, value)
 		}
 		require.NoError(t, ValidateCronTallyEvent(RemoteEvent{Type: typ, Payload: []byte(payload)}))
-		require.Error(t, ValidateCronTallyEvent(RemoteEvent{Type: typ, Payload: []byte(strings.Replace(payload, `"failed":0`, `"failed":null`, 1))}))
+		require.NoError(t, ValidateCronTallyEvent(RemoteEvent{Type: typ, Payload: []byte(strings.Replace(payload, `"failed":0`, `"failed":null`, 1))}))
 	}
-	// Validate the historical from side even when the final to side is valid.
+	// A readable tally remains protected even when the other side is opaque.
 	event := RemoteEvent{Type: "project.metadata_updated", Payload: []byte(fmt.Sprintf(`{"diff":{%q:{"from":{"version":1},"to":%s}}}`, tallyTestKey, value))}
-	require.Error(t, ValidateCronTallyEvent(event))
+	require.NoError(t, ValidateCronTallyEvent(event))
+	require.Error(t, ValidateCronTallyDownstreamEvent(event, false))
 }
 
 func TestCronTallyProjectFoldIsAbsolute(t *testing.T) {
@@ -183,20 +188,20 @@ func TestCronTallyImportAndBaselineValidation(t *testing.T) {
 	valid := tallyTestMetadata(value)
 	bad := tallyTestMetadata(strings.Replace(value, `"failed":0`, `"failed":null`, 1))
 	require.NoError(t, ValidateImportRecords([]ImportRecord{&ProjectExport{Metadata: []byte(valid)}}))
-	require.Error(t, ValidateImportRecords([]ImportRecord{&ProjectExport{Metadata: []byte(bad)}}))
+	require.NoError(t, ValidateImportRecords([]ImportRecord{&ProjectExport{Metadata: []byte(bad)}}))
 	for _, typ := range []string{"project.metadata_updated", "project.federation_enabled"} {
 		payload := fmt.Sprintf(`{"metadata":%s}`, bad)
 		if typ == "project.metadata_updated" {
 			payload = fmt.Sprintf(`{"diff":{%q:{"from":%s,"to":%s}}}`, tallyTestKey, strings.Replace(value, `"failed":0`, `"failed":null`, 1), value)
 		}
-		require.Error(t, ValidateFederationEntries(typ, "event", []byte(payload)))
-		require.Error(t, ValidateImportRecords([]ImportRecord{&EventExport{Type: typ, Payload: []byte(payload)}}))
+		require.NoError(t, ValidateFederationEntries(typ, "event", []byte(payload)))
+		require.NoError(t, ValidateImportRecords([]ImportRecord{&EventExport{Type: typ, Payload: []byte(payload)}}))
 	}
 	payload, err := ProjectMetadataAdoptionPayload(valid)
 	require.NoError(t, err)
 	require.Contains(t, payload, `"succeeded":9007199254740993`)
 	_, err = ProjectMetadataAdoptionPayload(bad)
-	require.Error(t, err)
+	require.NoError(t, err)
 }
 
 // Accepted timestamps must remain in the documented year domain after the
@@ -213,9 +218,10 @@ func TestCronTallyTimestampDomainIsUTCClosed(t *testing.T) {
 		entry := CronTallyEntry{Kind: "job", UID: tallyTestUID, CoverageStartedAt: at, LastPrunedAt: at, OldestCreatedAt: at, NewestCreatedAt: at, Counts: CronTallyCounts{Succeeded: count}}
 		raw, err := json.Marshal(map[string]CronTallyValue{tallyTestKey: {Version: 1, Groups: map[string]CronTallyEntry{"job": entry}}})
 		require.NoError(ht, err)
-		values, err := DecodeCronTallies(JSONBlob(raw))
+		values, occupied, err := decodeCronTallies(JSONBlob(raw))
 		if at.UTC().Year() < 0 || at.UTC().Year() > 9999 {
-			require.Error(ht, err, "normalization must not create an out-of-domain instant")
+			require.NoError(ht, err)
+			require.True(ht, occupied[tallyTestUID], "normalization must not create an out-of-domain tally")
 			return
 		}
 		require.NoError(ht, err)
@@ -228,4 +234,40 @@ func TestCronTallyTimestampDomainIsUTCClosed(t *testing.T) {
 		require.NoError(ht, err)
 		require.Equal(ht, values, roundTrip)
 	})
+}
+
+// Opaque metadata remains ordinary across federation and root projection.
+func TestCronTallyOpaqueLifecycle(t *testing.T) {
+	event := RemoteEvent{Type: "project.metadata_updated", Payload: jsontext.Value(fmt.Sprintf(`{"diff":{%q:{"from":"legacy","to":null}}}`, tallyTestKey))}
+	require.NoError(t, ValidateCronTallyEvent(event))
+	require.NoError(t, ValidateCronTallyDownstreamEvent(event, false))
+	folded := tallyTestMetadata(`"new"`)
+	got, err := PreserveCronTallies(tallyTestMetadata(`"old"`), folded)
+	require.NoError(t, err)
+	require.JSONEq(t, string(folded), string(got))
+	valid := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "1") + `}}`
+	_, err = MergeCronTallyMetadata(tallyTestMetadata(`"legacy"`), tallyTestMetadata(valid))
+	require.ErrorIs(t, err, ErrCronTallyConflict)
+}
+
+// An opaque adoption event is ordinary metadata and must not interfere with
+// the root's independently maintained readable tally.
+func TestCronTallyAdoptionOpaqueCollision(t *testing.T) {
+	valid := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "1") + `}}`
+	event := RemoteEvent{ProjectUID: "project", Type: "project.metadata_updated", Payload: jsontext.Value(fmt.Sprintf(`{"diff":{%q:{"from":null,"to":"legacy"}}}`, tallyTestKey))}
+	patch, err := CronTallyAdoptionPatch(tallyTestMetadata(valid), []RemoteEvent{event})
+	require.NoError(t, err)
+	require.JSONEq(t, valid, string(patch[tallyTestKey]))
+}
+
+func TestCronTallyAdoptionMixedOpaqueCollision(t *testing.T) {
+	valid := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "1") + `}}`
+	otherUID := "01K00000000000000000000002"
+	other := strings.ReplaceAll(valid, tallyTestUID, otherUID)
+	payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":"legacy"},%q:{"from":null,"to":%s}}}`, tallyTestKey, CronTallyPrefix+otherUID, other)
+	event := RemoteEvent{ProjectUID: "project", Type: "project.metadata_updated", Payload: jsontext.Value(payload)}
+	patch, err := CronTallyAdoptionPatch(tallyTestMetadata(valid), []RemoteEvent{event})
+	require.NoError(t, err)
+	require.JSONEq(t, other, string(patch[CronTallyPrefix+otherUID]))
+	require.JSONEq(t, valid, string(patch[tallyTestKey]))
 }

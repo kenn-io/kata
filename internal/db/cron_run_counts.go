@@ -29,11 +29,12 @@ type CronRunRetainedCounts struct {
 
 // CronRunCountGroup separates current evidence from recorded pruning actions.
 type CronRunCountGroup struct {
+	CountsUnavailable   bool                  `json:"counts_unavailable,omitempty"`
 	Kind                string                `json:"kind"`
 	UID                 string                `json:"uid"`
 	Name                string                `json:"name,omitempty"`
 	Retained            CronRunRetainedCounts `json:"retained"`
-	PrunedSinceTracking CronTallyCounts       `json:"pruned_since_tracking"`
+	PrunedSinceTracking *CronTallyCounts      `json:"pruned_since_tracking,omitempty"`
 	CoverageStartedAt   *time.Time            `json:"coverage_started_at,omitempty"`
 	LastPrunedAt        *time.Time            `json:"last_pruned_at,omitempty"`
 	OldestCreatedAt     *time.Time            `json:"oldest_created_at,omitempty"`
@@ -67,7 +68,7 @@ func ReadCronRunCounts(ctx context.Context, tx cronEventQuery, in CronRunCountsQ
 	if err := CheckProjectAccessSnapshot(ctx, tx, projectUID); err != nil {
 		return CronRunCountsResult{}, err
 	}
-	tallies, err := DecodeCronTallies(metadata)
+	tallies, occupied, err := decodeCronTallies(metadata)
 	if err != nil {
 		return CronRunCountsResult{}, err
 	}
@@ -75,14 +76,14 @@ func ReadCronRunCounts(ctx context.Context, tx cronEventQuery, in CronRunCountsQ
 	groupFor := func(kind, id string) *CronRunCountGroup {
 		key := kind + ":" + id
 		if groups[key] == nil {
-			groups[key] = &CronRunCountGroup{Kind: kind, UID: id}
+			groups[key] = &CronRunCountGroup{Kind: kind, UID: id, PrunedSinceTracking: &CronTallyCounts{}}
 		}
 		return groups[key]
 	}
 	for groupUID, value := range tallies {
 		for kind, entry := range value.Groups {
 			group := groupFor(kind, groupUID)
-			group.PrunedSinceTracking = entry.Counts
+			group.PrunedSinceTracking = &entry.Counts
 			group.CoverageStartedAt, group.LastPrunedAt = &entry.CoverageStartedAt, &entry.LastPrunedAt
 			group.OldestCreatedAt, group.NewestCreatedAt = &entry.OldestCreatedAt, &entry.NewestCreatedAt
 		}
@@ -99,6 +100,10 @@ func ReadCronRunCounts(ctx context.Context, tx cronEventQuery, in CronRunCountsQ
 			return CronRunCountsResult{}, err
 		}
 		group := groupFor(kind, id)
+		group.CountsUnavailable = occupied[id]
+		if group.CountsUnavailable {
+			group.PrunedSinceTracking = nil
+		}
 		switch status {
 		case "running":
 			group.Retained.Running = count
@@ -130,7 +135,13 @@ func ReadCronRunCounts(ctx context.Context, tx cronEventQuery, in CronRunCountsQ
 		if err := rows.Scan(&kind, &id, &name); err != nil {
 			return CronRunCountsResult{}, err
 		}
-		if group := groups[kind+":"+id]; group != nil {
+		group := groups[kind+":"+id]
+		if group == nil && occupied[id] {
+			group = groupFor(kind, id)
+			group.CountsUnavailable = true
+			group.PrunedSinceTracking = nil
+		}
+		if group != nil {
 			group.Name = name
 		}
 	}

@@ -12,16 +12,17 @@ import (
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
-// SoftDeleteIssue sets deleted_at on the issue and emits issue.soft_deleted.
+// SoftDeleteIssue sets deleted_at on the issue and emits issue.soft_deleted,
+// whose payload carries reason when it is non-empty.
 // Already-deleted issues are returned as a no-op envelope (nil event,
 // changed=false). Unknown issues return ErrNotFound.
-func (d *Store) SoftDeleteIssue(ctx context.Context, issueID int64, actor string) (db.Issue, *db.Event, bool, error) {
+func (d *Store) SoftDeleteIssue(ctx context.Context, issueID int64, actor, reason string) (db.Issue, *db.Event, bool, error) {
 	return retryWrite3(ctx, d, func() (db.Issue, *db.Event, bool, error) {
-		return d.softDeleteIssue(ctx, issueID, actor)
+		return d.softDeleteIssue(ctx, issueID, actor, reason)
 	})
 }
 
-func (d *Store) softDeleteIssue(ctx context.Context, issueID int64, actor string) (db.Issue, *db.Event, bool, error) {
+func (d *Store) softDeleteIssue(ctx context.Context, issueID int64, actor, reason string) (db.Issue, *db.Event, bool, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return db.Issue{}, nil, false, err
@@ -78,7 +79,8 @@ func (d *Store) softDeleteIssue(ctx context.Context, issueID int64, actor string
 	}
 	payload, err := json.Marshal(struct {
 		DeletedAt string `json:"deleted_at"`
-	}{DeletedAt: deletedAt})
+		Reason    string `json:"reason,omitzero"`
+	}{DeletedAt: deletedAt, Reason: reason})
 	if err != nil {
 		return db.Issue{}, nil, false, fmt.Errorf("soft delete payload: %w", err)
 	}
@@ -368,7 +370,7 @@ func purgeCascade(
 		return 0, fmt.Errorf("count events: %w", err)
 	}
 
-	affectedProjects, err := db.PurgeResetProjects(ctx, c, issue, false)
+	affectedProjects, err := db.PurgeResetProjects(ctx, c, issue)
 	if err != nil {
 		return 0, fmt.Errorf("collect affected federation streams: %w", err)
 	}
@@ -586,7 +588,7 @@ func lookupIssueIncludingDeleted(ctx context.Context, r sqlReader, issueID int64
 	err := r.QueryRowContext(ctx, q, issueID).
 		Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status,
 			&i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author,
-			&i.Metadata, &i.Revision,
+			&i.Metadata, &i.Revision, &i.ContentRevision,
 			&i.RecurrenceID, &i.OccurrenceKey,
 			&i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView, &projectName)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -622,7 +624,7 @@ func lookupIssueIncludingDeleted(ctx context.Context, r sqlReader, issueID int64
 // (issue.created with an initial-link to this issue, issue.links_changed
 // with this issue in a *_uids slice) are likewise PRESERVED.
 func purgeEventsCleanupWhere(issue db.Issue) (string, []any) {
-	clause := `(e.issue_id = ? OR ` + db.FederationReadIssueUIDExpr(false) + ` = ? OR ((e.related_issue_id = ? OR e.related_issue_uid = ?) AND e.type NOT IN ('issue.links_changed', 'issue.commented')))`
+	clause := `(e.issue_id = ? OR e.issue_uid = ? OR ((e.related_issue_id = ? OR e.related_issue_uid = ?) AND e.type NOT IN ('issue.links_changed', 'issue.commented')))`
 	args := []any{issue.ID, issue.UID, issue.ID, issue.UID}
 	return clause, args
 }

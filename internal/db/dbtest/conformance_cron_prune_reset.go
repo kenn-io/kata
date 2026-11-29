@@ -169,7 +169,7 @@ func ObserveAgedCronRun(t *testing.T, store db.Storage, project db.Project, job 
 	require.NoError(t, err)
 	observed, err := store.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: id, Actor: actor, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "succeeded", Summary: cron.Summary{Version: 1}})
 	require.NoError(t, err)
-	run := observed.Run
+	run := observed.Run.CronRun
 	run.CreatedAt, run.UpdatedAt = at, at
 	payload, err := json.Marshal(db.NewCronRunObservation(run, project.UID))
 	require.NoError(t, err)

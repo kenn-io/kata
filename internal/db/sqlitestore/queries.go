@@ -175,6 +175,11 @@ func (d *Store) ProjectByUID(ctx context.Context, uid string) (db.Project, error
 	return hideSystemProject(scanProject(row))
 }
 
+// ProjectByUIDTx resolves a project on the caller's transaction.
+func (d *Store) ProjectByUIDTx(ctx context.Context, tx db.Transaction, uid string) (db.Project, error) {
+	return hideSystemProject(scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE uid = ?`, uid)))
+}
+
 // HardDeleteProject permanently removes a project row by id and returns the
 // reset cursor reserved for its deleted lifecycle events. It exists for the
 // init-race orphan-cleanup path (a freshly created project whose alias attach
@@ -187,6 +192,11 @@ func (d *Store) HardDeleteProject(ctx context.Context, id int64) (int64, error) 
 		return err
 	})
 	return resetID, err
+}
+
+// IsFederationRetainedProject reports whether a project is a retained placeholder.
+func (d *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bool, error) {
+	return db.IsFederationRetainedProject(ctx, d, uid)
 }
 
 // RenameProject updates a project's canonical name without changing aliases or
@@ -650,6 +660,7 @@ func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueP
 	// issue.created event payload: UID is canonical, short_id is the
 	// rendered display value (spec §11).
 	resolvedTargets := make([]createdLinkTarget, 0, len(links))
+	linkedTargetIDs := make([]int64, 0, len(links))
 	for _, l := range links {
 		var (
 			toIssueID       int64
@@ -700,9 +711,13 @@ func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueP
 			fromID, toID, fromID, toID, l.Type, p.Author); err != nil {
 			return 0, db.Event{}, classifyLinkInsertError(err)
 		}
+		linkedTargetIDs = append(linkedTargetIDs, toIssueID)
+	}
+	if err := bumpIssueRevisionsTx(ctx, tx, linkedTargetIDs); err != nil {
+		return 0, db.Event{}, err
 	}
 
-	payload, err := buildIssueCreatedPayload(issueCreatedPayload{
+	payload, err := buildIssueCreatedPayload(db.IssueDocumentPayload{
 		UID:                    issueUID,
 		ShortID:                shortID,
 		Title:                  p.Title,
@@ -747,65 +762,17 @@ type createdLinkTarget struct {
 	ShortID string
 }
 
-type createdLinkOut struct {
-	Type       string `json:"type"`
-	ToShortID  string `json:"to_short_id,omitempty"`
-	ToIssueUID string `json:"to_issue_uid,omitempty"`
-	Incoming   bool   `json:"incoming,omitzero"`
-	Author     string `json:"author,omitempty"`
-	CreatedAt  string `json:"created_at,omitempty"`
-}
-
-type issueSnapshotComment struct {
-	ReplyToUID string `json:"reply_to_uid,omitempty"`
-	ReplyKind  string `json:"reply_kind,omitempty"`
-	EditedAt   string `json:"edited_at,omitempty"`
-	CommentUID string `json:"comment_uid"`
-	Author     string `json:"author"`
-	Teammate   string `json:"teammate,omitempty"`
-	Body       string `json:"body"`
-	CreatedAt  string `json:"created_at"`
-}
-
-type issueCreatedPayload struct {
-	UID                    string                 `json:"uid"`
-	ShortID                string                 `json:"short_id"`
-	Title                  string                 `json:"title"`
-	Body                   string                 `json:"body"`
-	Author                 string                 `json:"author"`
-	Owner                  *string                `json:"owner,omitempty"`
-	AssignmentExpiresOn    *string                `json:"assignment_expires_on,omitempty"`
-	Priority               *int64                 `json:"priority,omitempty"`
-	Status                 string                 `json:"status"`
-	ClosedReason           *string                `json:"closed_reason,omitempty"`
-	ClosedAt               *string                `json:"closed_at,omitempty"`
-	DeletedAt              *string                `json:"deleted_at,omitempty"`
-	Metadata               jsontext.Value         `json:"metadata"`
-	Labels                 []string               `json:"labels,omitempty"`
-	Links                  []createdLinkOut       `json:"links,omitempty"`
-	Comments               []issueSnapshotComment `json:"comments,omitempty"`
-	CreatedAt              string                 `json:"created_at"`
-	UpdatedAt              string                 `json:"updated_at,omitempty"`
-	Revision               int64                  `json:"revision,omitzero"`
-	IdempotencyKey         string                 `json:"idempotency_key,omitempty"`
-	IdempotencyFingerprint string                 `json:"idempotency_fingerprint,omitempty"`
-	RecurrenceUID          string                 `json:"recurrence_uid,omitempty"`
-	OccurrenceKey          string                 `json:"occurrence_key,omitempty"`
-	Source                 string                 `json:"source,omitempty"`
-	ExternalID             string                 `json:"external_id,omitempty"`
-}
-
-func createdLinkPayloads(links []db.InitialLink, targets []createdLinkTarget, author string) []createdLinkOut {
+func createdLinkPayloads(links []db.InitialLink, targets []createdLinkTarget, author string) []db.IssueDocumentLink {
 	if len(links) == 0 {
 		return nil
 	}
-	out := make([]createdLinkOut, 0, len(links))
+	out := make([]db.IssueDocumentLink, 0, len(links))
 	for i, l := range links {
 		var t createdLinkTarget
 		if i < len(targets) {
 			t = targets[i]
 		}
-		out = append(out, createdLinkOut{
+		out = append(out, db.IssueDocumentLink{
 			Type:       l.Type,
 			ToShortID:  t.ShortID,
 			ToIssueUID: t.UID,
@@ -816,7 +783,7 @@ func createdLinkPayloads(links []db.InitialLink, targets []createdLinkTarget, au
 	return out
 }
 
-func buildIssueCreatedPayload(p issueCreatedPayload) (string, error) {
+func buildIssueCreatedPayload(p db.IssueDocumentPayload) (string, error) {
 	if len(p.Metadata) == 0 {
 		p.Metadata = jsontext.Value(`{}`)
 	}
@@ -1868,9 +1835,27 @@ func (d *Store) closeIssueGuarded(
 		}
 		events = append(events, generated...)
 	}
+	unlabeled, err := d.detachLabelTx(ctx, tx, issue, projectName, "issue.unlabeled", "needs-review", p.Actor, closedAt)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return db.Issue{}, nil, false, err
+	}
+	if err == nil {
+		events = append(events, unlabeled)
+	}
+
 	updated, err := issueByIDTx(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.Issue{}, nil, false, err
+	}
+	if hasParent {
+		err = tx.QueryRowContext(ctx, `SELECT parent.id FROM issues parent JOIN projects p ON p.id = parent.project_id
+			WHERE parent.uid = ? AND parent.status = 'open' AND parent.deleted_at IS NULL AND p.deleted_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM links l JOIN issues child ON child.id = l.from_issue_id
+			JOIN projects cp ON cp.id = child.project_id WHERE l.type = 'parent' AND l.to_issue_id = parent.id
+			AND child.status = 'open' AND child.deleted_at IS NULL AND cp.deleted_at IS NULL)`, parentUID).Scan(&events[0].ReadyParentID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return db.Issue{}, nil, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		// Preserve the attempted result so the daemon can match its keyed
@@ -1932,13 +1917,20 @@ func (d *Store) insertCloseThrottledEvent(
 func (d *Store) ReopenIssue(
 	ctx context.Context, issueID int64, actor string,
 ) (db.Issue, *db.Event, bool, error) {
+	return d.ReopenIssueGuarded(ctx, db.ReopenIssueParams{IssueID: issueID, Actor: actor})
+}
+
+// ReopenIssueGuarded clears status=closed with an optional revision guard.
+func (d *Store) ReopenIssueGuarded(
+	ctx context.Context, p db.ReopenIssueParams,
+) (db.Issue, *db.Event, bool, error) {
 	return retryWrite3(ctx, d, func() (db.Issue, *db.Event, bool, error) {
-		return d.reopenIssue(ctx, issueID, actor)
+		return d.reopenIssue(ctx, p)
 	})
 }
 
 func (d *Store) reopenIssue(
-	ctx context.Context, issueID int64, actor string,
+	ctx context.Context, p db.ReopenIssueParams,
 ) (db.Issue, *db.Event, bool, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -1946,9 +1938,12 @@ func (d *Store) reopenIssue(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	issue, projectName, err := lookupIssueForEvent(ctx, tx, issueID)
+	issue, projectName, err := lookupIssueForEvent(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.Issue{}, nil, false, err
+	}
+	if p.IfMatchRev != nil && *p.IfMatchRev != issue.Revision {
+		return db.Issue{}, nil, false, &db.RevisionConflictError{CurrentRevision: issue.Revision}
 	}
 	if issue.Status == "open" {
 		if err := tx.Commit(); err != nil {
@@ -1967,7 +1962,7 @@ func (d *Store) reopenIssue(
 		     closed_reason = NULL,
 		     closed_at     = NULL,
 		     updated_at    = ?
-		 WHERE id = ?`, reopenedAt, issueID); err != nil {
+		 WHERE id = ?`, reopenedAt, p.IssueID); err != nil {
 		return db.Issue{}, nil, false, fmt.Errorf("reopen: %w", err)
 	}
 	payloadBytes, err := json.Marshal(struct {
@@ -1982,7 +1977,7 @@ func (d *Store) reopenIssue(
 		ProjectName: projectName,
 		IssueID:     &issue.ID,
 		Type:        "issue.reopened",
-		Actor:       actor,
+		Actor:       p.Actor,
 		Payload:     string(payloadBytes),
 	})
 	if err != nil {
@@ -1992,7 +1987,7 @@ func (d *Store) reopenIssue(
 		return db.Issue{}, nil, false, err
 	}
 
-	updated, err := issueByIDTx(ctx, tx, issueID)
+	updated, err := issueByIDTx(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.Issue{}, nil, false, err
 	}
@@ -2140,7 +2135,7 @@ func lookupIssueForEvent(ctx context.Context, tx *sql.Tx, issueID int64) (db.Iss
 	var i db.Issue
 	var projectName string
 	err := tx.QueryRowContext(ctx, q, issueID).
-		Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status, &i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.RecurrenceID, &i.OccurrenceKey, &i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView, &projectName)
+		Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status, &i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.ContentRevision, &i.RecurrenceID, &i.OccurrenceKey, &i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView, &projectName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Issue{}, "", db.ErrNotFound
 	}
@@ -2159,7 +2154,7 @@ func lookupIssueForEvent(ctx context.Context, tx *sql.Tx, issueID int64) (db.Iss
 	return i, projectName, nil
 }
 
-const issueColumns = `i.id, i.uid, i.project_id, p.uid, i.short_id, i.title, i.body, i.status, i.closed_reason, i.owner, i.assignment_expires_on, i.priority, i.author, i.metadata, i.revision, i.recurrence_id, i.occurrence_key, i.created_at, i.updated_at, i.closed_at, i.deleted_at, ` + issueAttributionColumn
+const issueColumns = `i.id, i.uid, i.project_id, p.uid, i.short_id, i.title, i.body, i.status, i.closed_reason, i.owner, i.assignment_expires_on, i.priority, i.author, i.metadata, i.revision, i.content_revision, i.recurrence_id, i.occurrence_key, i.created_at, i.updated_at, i.closed_at, i.deleted_at, ` + issueAttributionColumn
 
 const issueSelect = `SELECT ` + issueColumns + ` FROM issues i JOIN projects p ON p.id = i.project_id`
 
@@ -2170,7 +2165,7 @@ const scheduledIssueSelect = `SELECT ` + issueColumns + `, schedule_recurrence.t
 
 func scanIssue(ctx context.Context, r rowScanner) (db.Issue, error) {
 	var i db.Issue
-	err := r.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status, &i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.RecurrenceID, &i.OccurrenceKey, &i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView)
+	err := r.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status, &i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.ContentRevision, &i.RecurrenceID, &i.OccurrenceKey, &i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Issue{}, db.ErrNotFound
 	}
@@ -2186,7 +2181,7 @@ func scanIssue(ctx context.Context, r rowScanner) (db.Issue, error) {
 func scanScheduledIssue(ctx context.Context, r rowScanner) (db.Issue, string, error) {
 	var i db.Issue
 	var recurrenceTimezone sql.NullString
-	err := r.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status, &i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.RecurrenceID, &i.OccurrenceKey, &i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView, &recurrenceTimezone)
+	err := r.Scan(&i.ID, &i.UID, &i.ProjectID, &i.ProjectUID, &i.ShortID, &i.Title, &i.Body, &i.Status, &i.ClosedReason, &i.Owner, &i.AssignmentExpiresOn, &i.Priority, &i.Author, &i.Metadata, &i.Revision, &i.ContentRevision, &i.RecurrenceID, &i.OccurrenceKey, &i.CreatedAt, &i.UpdatedAt, &i.ClosedAt, &i.DeletedAt, &i.AttributionView, &recurrenceTimezone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Issue{}, "", db.ErrNotFound
 	}
@@ -2223,35 +2218,46 @@ type eventInsert struct {
 // assigned/unassigned event. newOwner == nil means unassign. No-op when the
 // new value matches the current value (returns nil event, changed=false).
 func (d *Store) UpdateOwner(ctx context.Context, issueID int64, newOwner *string, actor string) (db.Issue, *db.Event, bool, error) {
-	return retryWrite3(ctx, d, func() (db.Issue, *db.Event, bool, error) {
-		return d.updateOwner(ctx, issueID, newOwner, actor, nil)
+	return d.UpdateOwnerGuarded(ctx, db.UpdateOwnerParams{
+		IssueID: issueID, Owner: newOwner, Actor: actor,
 	})
 }
 
 // UnassignOwner clears ownership only when expectedOwner is nil or matches the
 // current owner. A mismatch returns the current issue without an event.
 func (d *Store) UnassignOwner(ctx context.Context, issueID int64, actor string, expectedOwner *string) (db.Issue, *db.Event, bool, error) {
-	return retryWrite3(ctx, d, func() (db.Issue, *db.Event, bool, error) {
-		return d.updateOwner(ctx, issueID, nil, actor, expectedOwner)
+	return d.UpdateOwnerGuarded(ctx, db.UpdateOwnerParams{
+		IssueID: issueID, Actor: actor, ExpectedOwner: expectedOwner,
 	})
 }
 
-func (d *Store) updateOwner(ctx context.Context, issueID int64, newOwner *string, actor string, expectedOwner *string) (db.Issue, *db.Event, bool, error) {
+// UpdateOwnerGuarded changes or clears ownership with optional revision and
+// expected-owner guards.
+func (d *Store) UpdateOwnerGuarded(ctx context.Context, p db.UpdateOwnerParams) (db.Issue, *db.Event, bool, error) {
+	return retryWrite3(ctx, d, func() (db.Issue, *db.Event, bool, error) {
+		return d.updateOwner(ctx, p)
+	})
+}
+
+func (d *Store) updateOwner(ctx context.Context, p db.UpdateOwnerParams) (db.Issue, *db.Event, bool, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return db.Issue{}, nil, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	issue, projectName, err := lookupIssueForEvent(ctx, tx, issueID)
+	issue, projectName, err := lookupIssueForEvent(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.Issue{}, nil, false, err
 	}
-	if expectedOwner != nil && !ownerEqual(issue.Owner, expectedOwner) {
+	if p.IfMatchRev != nil && *p.IfMatchRev != issue.Revision {
+		return db.Issue{}, nil, false, &db.RevisionConflictError{CurrentRevision: issue.Revision}
+	}
+	if p.ExpectedOwner != nil && !ownerEqual(issue.Owner, p.ExpectedOwner) {
 		return issue, nil, false, db.ErrOwnerMismatch
 	}
 	// No-op: same owner.
-	if ownerEqual(issue.Owner, newOwner) && issue.AssignmentExpiresOn == nil {
+	if ownerEqual(issue.Owner, p.Owner) && issue.AssignmentExpiresOn == nil {
 		if err := tx.Commit(); err != nil {
 			return db.Issue{}, nil, false, err
 		}
@@ -2265,15 +2271,15 @@ func (d *Store) updateOwner(ctx context.Context, issueID int64, newOwner *string
 		     revision   = revision + 1,
 		     assignment_expires_on = NULL,
 		     updated_at = ?
-		 WHERE id = ?`, newOwner, ts, issueID); err != nil {
+		 WHERE id = ?`, p.Owner, ts, p.IssueID); err != nil {
 		return db.Issue{}, nil, false, fmt.Errorf("update owner: %w", err)
 	}
 
 	eventType := "issue.unassigned"
 	ownerPayload := map[string]any{"owner": nil, "updated_at": ts}
-	if newOwner != nil {
+	if p.Owner != nil {
 		eventType = "issue.assigned"
-		ownerPayload["owner"] = *newOwner
+		ownerPayload["owner"] = *p.Owner
 	}
 	bs, marshalErr := json.Marshal(ownerPayload)
 	if marshalErr != nil {
@@ -2285,13 +2291,13 @@ func (d *Store) updateOwner(ctx context.Context, issueID int64, newOwner *string
 		ProjectName: projectName,
 		IssueID:     &issue.ID,
 		Type:        eventType,
-		Actor:       actor,
+		Actor:       p.Actor,
 		Payload:     payload,
 	})
 	if err != nil {
 		return db.Issue{}, nil, false, err
 	}
-	updated, err := issueByIDTx(ctx, tx, issueID)
+	updated, err := issueByIDTx(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.Issue{}, nil, false, err
 	}
@@ -2644,7 +2650,7 @@ func (d *Store) ReadyIssuesGlobal(ctx context.Context, limit int, filter db.Read
 			&r.ID, &r.UID, &r.ProjectID, &r.ProjectUID,
 			&r.ShortID, &r.Title, &r.Body, &r.Status,
 			&r.ClosedReason, &r.Owner, &r.AssignmentExpiresOn, &r.Priority, &r.Author,
-			&r.Metadata, &r.Revision, &r.RecurrenceID, &r.OccurrenceKey,
+			&r.Metadata, &r.Revision, &r.ContentRevision, &r.RecurrenceID, &r.OccurrenceKey,
 			&r.CreatedAt, &r.UpdatedAt, &r.ClosedAt, &r.DeletedAt, &r.AttributionView,
 			&r.ProjectName, &recurrenceTimezone,
 		); err != nil {

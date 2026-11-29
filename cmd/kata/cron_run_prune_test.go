@@ -17,12 +17,13 @@ func TestCronRunPruneHumanReportsBatchWindowAndReplicaReset(t *testing.T) {
 	at := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	var out bytes.Buffer
 	err := renderCronRunPrune(&out, db.CronRunPruneResult{Pruned: 1, EventsDeleted: 2, More: true, ResetAfterEventID: 42,
-		Groups: []db.CronRunPruneGroup{{JobUID: &id, Name: "Inspect", Counts: map[string]int{"failed": 1}, OldestCreatedAt: at, NewestCreatedAt: at.Add(time.Hour)}}})
+		Groups: []db.CronRunPruneGroup{{JobUID: &id, Name: "Inspect", Counts: map[string]int{"failed": 1}, OldestCreatedAt: at, NewestCreatedAt: at.Add(time.Hour)}}, SkippedGroups: []db.CronRunPruneSkippedGroup{{Kind: "job", UID: id, Reason: "key occupied"}}})
 	require.NoError(t, err)
 	require.Contains(t, out.String(), "2026-08-01T00:00:00Z")
 	require.Contains(t, out.String(), "2026-08-01T01:00:00Z")
 	require.Contains(t, out.String(), "Replicas will rebuild.")
 	require.Contains(t, out.String(), "more: true")
+	require.Contains(t, out.String(), "key occupied")
 }
 
 func TestCronPruneOlderThan(t *testing.T) {

@@ -107,10 +107,19 @@ SET metadata = $1, revision = $2, updated_at = $3 WHERE id = $4`,
 // PatchProjectMetadata applies a validated per-key patch under the project's
 // revision gate and emits the replayable diff in the same transaction.
 func (s *Store) PatchProjectMetadata(ctx context.Context, input db.PatchProjectMetadataIn) (db.PatchProjectMetadataOut, error) {
-	if err := db.RejectCronTallyPatch(input.Patch); err != nil {
-		return db.PatchProjectMetadataOut{}, err
+	publicTx := func(ctx context.Context, operation transactionFunc) error {
+		return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+			var current db.JSONBlob
+			if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, input.ProjectID).Scan(&current); err != nil {
+				return err
+			}
+			if err := db.ValidatePublicCronTallyPatch(current, input.Patch); err != nil {
+				return err
+			}
+			return operation(tx)
+		})
 	}
-	return s.patchProjectMetadata(ctx, input, s.withSerializableTx, false)
+	return s.patchProjectMetadata(ctx, input, publicTx, false)
 }
 
 // Adoption may need a replay correction although the root row is unchanged.

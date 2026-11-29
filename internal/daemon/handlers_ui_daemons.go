@@ -77,30 +77,48 @@ type webDaemonInflightProbe struct {
 
 type webDaemonGateway struct {
 	catalog             []config.CatalogDaemonConfig
+	syncHubs            map[string]bool
 	active              string
 	localMux            *http.ServeMux
 	sessions            *WebSessionManager
 	insecureReadonly    bool
 	trustPrivateNetwork bool
 
-	mu       sync.Mutex
-	health   map[string]webDaemonHealthEntry
-	inflight map[string]*webDaemonInflightProbe
-	proxies  map[string]http.Handler
+	mu            sync.Mutex
+	fallbackShown bool
+	health        map[string]webDaemonHealthEntry
+	inflight      map[string]*webDaemonInflightProbe
+	proxies       map[string]http.Handler
 }
 
 func registerWebDaemonHandlers(mux *http.ServeMux, cfg ServerConfig) {
 	gateway := &webDaemonGateway{
-		catalog: append([]config.CatalogDaemonConfig(nil), cfg.WebDaemons...),
-		active:  strings.TrimSpace(cfg.ActiveWebDaemon), localMux: mux,
+		catalog:  append([]config.CatalogDaemonConfig(nil), cfg.WebDaemons...),
+		syncHubs: make(map[string]bool, len(cfg.WebSyncHubs)),
+		active:   strings.TrimSpace(cfg.ActiveWebDaemon), localMux: mux,
 		sessions: cfg.WebSessions, insecureReadonly: cfg.InsecureReadonly,
 		trustPrivateNetwork: cfg.Auth.TrustPrivateNetwork,
 		health:              make(map[string]webDaemonHealthEntry),
 		inflight:            make(map[string]*webDaemonInflightProbe),
 		proxies:             make(map[string]http.Handler),
 	}
+	for _, name := range cfg.WebSyncHubs {
+		gateway.syncHubs[name] = true
+	}
 	mux.HandleFunc(http.MethodGet+" /api/v1/ui/daemons", gateway.list)
 	mux.Handle(webDaemonProxyPrefix+"/", http.StripPrefix(webDaemonProxyPrefix, gateway))
+}
+
+func (g *webDaemonGateway) includeLocalFallback(catalog, visible []config.CatalogDaemonConfig) bool {
+	for _, daemon := range catalog {
+		if daemon.Local {
+			return false
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fallbackShown = g.fallbackShown || len(visible) == 0
+	return g.fallbackShown
 }
 
 func (g *webDaemonGateway) list(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +128,7 @@ func (g *webDaemonGateway) list(w http.ResponseWriter, r *http.Request) {
 		writeWebDaemonError(w, http.StatusInternalServerError, "internal")
 		return
 	}
+	selected := r.Header.Get(webDaemonHeaderName)
 	resolved := make([]resolvedWebDaemon, len(catalog))
 	states := make([]string, len(catalog))
 	var wg sync.WaitGroup
@@ -117,15 +136,40 @@ func (g *webDaemonGateway) list(w http.ResponseWriter, r *http.Request) {
 	for i := range catalog {
 		go func() {
 			defer wg.Done()
-			resolved[i] = resolveWebDaemon(catalog[i])
-			states[i] = g.daemonHealth(r.Context(), resolved[i])
+			target, err := resolveWebDaemon(catalog[i])
+			resolved[i] = target
+			if err != nil {
+				states[i] = "auth_required"
+				return
+			}
+			states[i] = g.daemonHealth(r.Context(), resolved[i], g.syncHubs[catalog[i].Name])
 		}()
 	}
 	wg.Wait()
 
-	defaultID := g.defaultID(catalog)
-	out := webDaemonRosterResponse{Daemons: make([]webDaemonResponse, 0, len(catalog))}
+	visible := make([]config.CatalogDaemonConfig, 0, len(catalog))
+	var visibleIndexes []int
 	for i, configured := range catalog {
+		if !g.syncHubs[configured.Name] || configured.Name == g.active || configured.Name == selected || states[i] == "connected" {
+			visible = append(visible, configured)
+			visibleIndexes = append(visibleIndexes, i)
+		}
+	}
+	defaultID := g.defaultID(visible)
+	if g.includeLocalFallback(catalog, visible) {
+		fallback := g.localFallbackDaemon()
+		visible = append(visible, fallback)
+		catalog = append(catalog, fallback)
+		resolved = append(resolved, resolvedWebDaemon{id: fallback.Name, local: true})
+		states = append(states, "connected")
+		visibleIndexes = append(visibleIndexes, len(catalog)-1)
+	}
+	if defaultID == "" {
+		defaultID = g.defaultID(visible)
+	}
+	out := webDaemonRosterResponse{Daemons: make([]webDaemonResponse, 0, len(catalog))}
+	for _, i := range visibleIndexes {
+		configured := catalog[i]
 		d := resolved[i]
 		auth := "none"
 		if d.credentialConfigured {
@@ -523,48 +567,53 @@ func (g *webDaemonGateway) selectDaemon(ctx context.Context, requested string) (
 	}
 	for _, d := range catalog {
 		if d.Name == id {
-			resolved := resolveWebDaemon(d)
+			resolved, err := resolveWebDaemon(d)
+			if err != nil {
+				return resolvedWebDaemon{}, errors.New("daemon_auth_required")
+			}
 			if !resolved.local && resolved.baseURL == "" {
 				return resolvedWebDaemon{}, errors.New("invalid_daemon_target")
 			}
 			return resolved, nil
 		}
 	}
+	if id == g.localFallbackDaemon().Name && len(g.syncHubs) > 0 {
+		return resolveWebDaemon(g.localFallbackDaemon())
+	}
 	return resolvedWebDaemon{}, errors.New("unknown_daemon")
 }
 
-func resolveWebDaemon(d config.CatalogDaemonConfig) resolvedWebDaemon {
+func resolveWebDaemon(d config.CatalogDaemonConfig) (resolvedWebDaemon, error) {
 	resolved := resolvedWebDaemon{
 		id: d.Name, local: d.Local, credentialConfigured: webDaemonCredentialsConfigured(d),
 		allowInsecure: d.AllowInsecure,
 	}
 	if d.Local {
-		return resolved
+		return resolved, nil
 	}
 	trimmed := strings.TrimSpace(d.URL)
 	parsed, err := url.Parse(trimmed)
 	if err != nil || parsed.Opaque != "" || parsed.User != nil ||
 		(parsed.Path != "" && parsed.Path != "/") || parsed.RawPath != "" ||
 		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.Contains(trimmed, "#") {
-		return resolved
+		return resolved, nil
 	}
 	canonical, err := httpurl.CanonicalHTTPOrigin(trimmed)
 	if err != nil {
-		return resolved
+		return resolved, nil
 	}
 	parsed, err = url.Parse(canonical)
 	if err != nil {
-		return resolved
+		return resolved, nil
 	}
 	if parsed.Scheme == "http" && !d.AllowInsecure {
 		if err := daemonruntime.ValidateNonPublicAddress(net.JoinHostPort(parsed.Hostname(), "1")); err != nil {
-			return resolved
+			return resolved, nil
 		}
 	}
 	resolved.baseURL = canonical
-	// An unset token_env leaves no credential; the probe then reports auth_required.
-	resolved.token, _ = d.ClientToken()
-	return resolved
+	resolved.token, err = d.ClientToken()
+	return resolved, err
 }
 
 func webDaemonCredentialsConfigured(d config.CatalogDaemonConfig) bool {
@@ -586,7 +635,7 @@ func webDaemonLogValue(value string) string {
 	return textsafe.Line(value)
 }
 
-func (g *webDaemonGateway) daemonHealth(ctx context.Context, d resolvedWebDaemon) string {
+func (g *webDaemonGateway) daemonHealth(ctx context.Context, d resolvedWebDaemon, fresh bool) string {
 	if d.local {
 		return "connected"
 	}
@@ -595,7 +644,7 @@ func (g *webDaemonGateway) daemonHealth(ctx context.Context, d resolvedWebDaemon
 	}
 	key := strings.Join([]string{d.id, d.baseURL, d.token}, "\x00")
 	g.mu.Lock()
-	if cached, ok := g.health[key]; ok && time.Now().Before(cached.expires) {
+	if cached, ok := g.health[key]; !fresh && ok && time.Now().Before(cached.expires) {
 		g.mu.Unlock()
 		return cached.state
 	}
@@ -603,6 +652,12 @@ func (g *webDaemonGateway) daemonHealth(ctx context.Context, d resolvedWebDaemon
 		g.mu.Unlock()
 		select {
 		case <-probe.done:
+			if probe.state == "" && ctx.Err() == nil {
+				return g.daemonHealth(ctx, d, fresh)
+			}
+			if probe.state == "" {
+				return "down"
+			}
 			return probe.state
 		case <-ctx.Done():
 			return "down"
@@ -614,8 +669,10 @@ func (g *webDaemonGateway) daemonHealth(ctx context.Context, d resolvedWebDaemon
 
 	state := probeWebDaemon(ctx, d, g.trustPrivateNetwork)
 	g.mu.Lock()
-	probe.state = state
-	g.health[key] = webDaemonHealthEntry{state: state, expires: time.Now().Add(webDaemonHealthTTL)}
+	if ctx.Err() == nil {
+		probe.state = state
+		g.health[key] = webDaemonHealthEntry{state: state, expires: time.Now().Add(webDaemonHealthTTL)}
+	}
 	delete(g.inflight, key)
 	close(probe.done)
 	g.mu.Unlock()
@@ -713,6 +770,10 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 						return err
 					}
 				}
+			}
+			if response.Request.URL.Path == "/api/v1/embeddings/local" && response.StatusCode == http.StatusOK {
+				administrator := localEmbeddingsAdministrator(response.Request.Context(), g.insecureReadonly, g.sessions)
+				return restrictWebDaemonLocalEmbeddings(response, administrator)
 			}
 			return nil
 		},
@@ -813,6 +874,36 @@ func restrictWebDaemonCapabilities(response *http.Response, policy webDaemonSour
 	return nil
 }
 
+// restrictWebDaemonLocalEmbeddings applies the source viewer's authority to
+// a target's setup status. The target answered with the catalog credential, so
+// its can_change and owner-only details describe that credential, not the
+// browser. Remote setup is never changeable through the gateway.
+func restrictWebDaemonLocalEmbeddings(response *http.Response, administrator bool) error {
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return fmt.Errorf("read daemon embeddings response: %w", err)
+	}
+	_ = response.Body.Close()
+	var status api.LocalEmbeddingsStatus
+	if err := json.Unmarshal(body, &status); err != nil {
+		return fmt.Errorf("decode daemon embeddings response: %w", err)
+	}
+	status.CanChange = false
+	status.CanRestart = false
+	if !administrator {
+		redactLocalEmbeddingsStatus(&status)
+	}
+	body, err = json.Marshal(status)
+	if err != nil {
+		return fmt.Errorf("encode daemon embeddings response: %w", err)
+	}
+	response.Header.Del("ETag")
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	response.ContentLength = int64(len(body))
+	response.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return nil
+}
+
 func encodeWebDaemonETag(upstream string, policy webDaemonSourcePolicy) string {
 	mode := "ro"
 	if policy.writable {
@@ -862,6 +953,12 @@ func webDaemonOutboundHeaders(in http.Header) http.Header {
 }
 
 func webDaemonProxyRequestAllowed(r *http.Request, path string) bool {
+	if path == "/api/v1/embeddings/local/restart" {
+		return false
+	}
+	if path == "/api/v1/embeddings/local" {
+		return r.Method == http.MethodGet
+	}
 	// Project sync status is a source-origin read. Target credentials must not
 	// expose federation topology through the ordinary SPA gateway.
 	if strings.Contains(path, "/federation/") {

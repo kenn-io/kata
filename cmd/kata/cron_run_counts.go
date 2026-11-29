@@ -87,8 +87,20 @@ func renderCronRunCounts(out io.Writer, result db.CronRunCountsResult) error {
 			return err
 		}
 		r, p := group.Retained, group.PrunedSinceTracking
-		if _, err := fmt.Fprintf(out, "  Retained: running=%d succeeded=%d failed=%d cancelled=%d unknown=%d\n  Pruned since tracking: succeeded=%d failed=%d cancelled=%d unknown=%d\n", r.Running, r.Succeeded, r.Failed, r.Cancelled, r.Unknown, p.Succeeded, p.Failed, p.Cancelled, p.Unknown); err != nil {
+		if _, err := fmt.Fprintf(out, "  Retained: running=%d succeeded=%d failed=%d cancelled=%d unknown=%d\n", r.Running, r.Succeeded, r.Failed, r.Cancelled, r.Unknown); err != nil {
 			return err
+		}
+		if group.CountsUnavailable {
+			if _, err := fmt.Fprintln(out, "  Pruned since tracking: unavailable (key occupied)"); err != nil {
+				return err
+			}
+		} else {
+			if p == nil {
+				p = &db.CronTallyCounts{}
+			}
+			if _, err := fmt.Fprintf(out, "  Pruned since tracking: succeeded=%d failed=%d cancelled=%d unknown=%d\n", p.Succeeded, p.Failed, p.Cancelled, p.Unknown); err != nil {
+				return err
+			}
 		}
 		for _, field := range []struct {
 			label string

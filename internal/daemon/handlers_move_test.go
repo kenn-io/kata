@@ -526,7 +526,7 @@ func TestEditIssue_CrossProjectLinkTargets(t *testing.T) {
 		ProjectID: tgt.ID, Title: "soft-deleted foreign peer", Author: "tester",
 	})
 	require.NoError(t, err)
-	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), softDeleted.ID, "tester")
+	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), softDeleted.ID, "tester", "")
 	require.NoError(t, err)
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, softDeleted.UID)
 	resp = doPatch(t, env, subjectPath, body, "")
@@ -661,6 +661,32 @@ func TestMoveIssue_FederationErrorNamesMoveRestriction(t *testing.T) {
 			assert.NotContains(t, string(raw), "spoke project is read-only")
 		})
 	}
+	t.Run("retained history", func(t *testing.T) {
+		env := testenv.New(t, testenv.WithAuthToken("tok"))
+		src, tgt, issue := seedMovePair(t, env)
+		ctx := t.Context()
+		for _, project := range []db.Project{src, tgt} {
+			_, err := env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Actor: "new-actor", Enabled: true, PushEnabled: true})
+			require.NoError(t, err)
+		}
+		_, err := env.DB.LeaveFederationReplica(ctx, src.ID)
+		require.NoError(t, err)
+		_, event, err := env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "old-actor", Body: "local"})
+		require.NoError(t, err)
+		_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: src.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: src.ID, HubProjectUID: src.UID, Actor: "new-actor", Enabled: true, PushEnabled: true})
+		require.NoError(t, err)
+		kept, err := env.DB.KeepFederationEventLocal(ctx, src.ID, event.ID)
+		require.NoError(t, err)
+		require.True(t, kept)
+		issue, err = env.DB.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q}`, tgt.UID)
+		resp := doPostWithIfMatch(t, env, moveURL(env, src.ID, issue.ShortID), body, fmt.Sprintf(`"rev-%d"`, issue.Revision))
+		raw := readClose(t, resp)
+		require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
+		assert.Contains(t, string(raw), `"code":"federated_move_unsupported"`)
+		assert.Contains(t, string(raw), "project has retained local events after rejoin")
+	})
 }
 
 func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
@@ -671,6 +697,8 @@ func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
 		ProjectID: source.ID, Title: "child", Author: "tester",
 		Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}},
 	})
+	require.NoError(t, err)
+	root, err = env.DB.IssueByID(t.Context(), root.ID)
 	require.NoError(t, err)
 	subscription := env.Broadcaster.Subscribe(daemon.SubFilter{})
 	defer subscription.Unsub()
@@ -788,11 +816,13 @@ func TestMoveIssue_ArchivedDescendantConflict(t *testing.T) {
 	require.NoError(t, err)
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: archived.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
 	require.NoError(t, err)
+	root, err = env.DB.IssueByID(t.Context(), root.ID)
+	require.NoError(t, err)
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archived.ID, Actor: "tester", Force: true})
 	require.NoError(t, err)
 	for _, dry := range []bool{true, false} {
 		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, target.UID, dry)
-		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, `"rev-1"`)
+		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
 		raw := readClose(t, resp)
 		require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 		var envelope struct {

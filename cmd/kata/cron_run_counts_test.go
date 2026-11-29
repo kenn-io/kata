@@ -43,7 +43,7 @@ func TestCronRunCountsCLI(t *testing.T) {
 		}
 		require.Len(t, result.Groups, wantGroups)
 		require.Equal(t, id, result.Groups[0].UID)
-		require.Equal(t, entry.Counts, result.Groups[0].PrunedSinceTracking)
+		require.Equal(t, entry.Counts, *result.Groups[0].PrunedSinceTracking)
 	}
 	out, _, err := executeCronCLI(t, env.URL, nil, "run", "counts", "--workflow", id)
 	require.NoError(t, err)
@@ -63,12 +63,13 @@ func TestCronRunCountsCLI(t *testing.T) {
 func TestCronRunCountsHuman(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	var out bytes.Buffer
-	err := renderCronRunCounts(&out, db.CronRunCountsResult{Groups: []db.CronRunCountGroup{{Kind: "job", UID: "example", Name: "Review\nspoof", Retained: db.CronRunRetainedCounts{Running: 2}, PrunedSinceTracking: db.CronTallyCounts{Succeeded: 9007199254740993}, CoverageStartedAt: &at, LastPrunedAt: &at, OldestCreatedAt: &at, NewestCreatedAt: &at}, {Kind: "workflow", UID: "steps"}}})
+	err := renderCronRunCounts(&out, db.CronRunCountsResult{Groups: []db.CronRunCountGroup{{Kind: "job", UID: "example", Name: "Review\nspoof", Retained: db.CronRunRetainedCounts{Running: 2}, PrunedSinceTracking: &db.CronTallyCounts{Succeeded: 9007199254740993}, CoverageStartedAt: &at, LastPrunedAt: &at, OldestCreatedAt: &at, NewestCreatedAt: &at}, {Kind: "workflow", UID: "steps", CountsUnavailable: true}}})
 	require.NoError(t, err)
 	text := out.String()
 	require.Contains(t, text, "Retained")
 	require.Contains(t, text, "Pruned since tracking")
 	require.Contains(t, text, "9007199254740993")
+	require.Contains(t, text, "unavailable (key occupied)")
 	require.Contains(t, text, "2026-01-01T00:00:00Z")
 	require.NotContains(t, text, "Review\nspoof")
 	require.NotContains(t, text, "0001-")

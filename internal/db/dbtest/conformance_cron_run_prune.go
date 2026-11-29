@@ -37,7 +37,7 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		_, err = q.ExecContext(ctx, `UPDATE cron_runs SET created_at=$1,updated_at=$2 WHERE uid=$3`, created.UTC().Format(db.CronRunCreatedAtFormat), updated.Format(time.RFC3339Nano), id)
 		require.NoError(t, err)
-		return result.Run
+		return result.Run.CronRun
 	}
 	old := cutoff.Add(-time.Hour)
 	removed := add("succeeded", old, old, false)
@@ -122,12 +122,11 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 	require.Equal(t, 3, exported)
 	_, err = store.ListCronRuns(ctx, db.CronRunList{ProjectID: project.ID, BeforeUID: removed.UID})
 	require.ErrorIs(t, err, db.ErrNotFound)
-	// Corruption is never interpreted as untracked zeroes, even for an empty
-	// preview. Counts exercise the same corrupt sibling document separately.
+	// An occupied key does not block an empty preview.
 	_, err = q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, fmt.Sprintf(`{%q:null}`, db.CronTallyPrefix+job.UID), project.ID)
 	require.NoError(t, err)
 	_, err = store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: project.ID, Actor: "operator", Before: cutoff.Add(-24 * time.Hour), DryRun: true})
-	require.Error(t, err)
+	require.NoError(t, err)
 
 	return nil
 }

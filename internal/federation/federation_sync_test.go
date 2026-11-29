@@ -1036,20 +1036,6 @@ func TestSyncFederationOnceAutoRetriesFormerPeerReferenceQuarantine(t *testing.T
 	spoke := testenv.New(t)
 	project, err := spoke.DB.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID:            project.ID,
-		Role:                 db.FederationRoleSpoke,
-		HubURL:               "http://127.0.0.1:1",
-		HubProjectID:         42,
-		HubProjectUID:        project.UID,
-		ReplayHorizonEventID: 50,
-		PullCursorEventID:    49,
-		PushEnabled:          true,
-		Actor:                "tester",
-		PushCursorEventID:    0,
-		Enabled:              true,
-	})
-	require.NoError(t, err)
 	localIssue, localEvent, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "pending local",
@@ -1077,6 +1063,20 @@ func TestSyncFederationOnceAutoRetriesFormerPeerReferenceQuarantine(t *testing.T
 		ToShortID:    peerIssue.ShortID,
 		ToUID:        peerIssue.UID,
 		Actor:        "tester",
+	})
+	require.NoError(t, err)
+	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID:            project.ID,
+		Role:                 db.FederationRoleSpoke,
+		HubURL:               "http://127.0.0.1:1",
+		HubProjectID:         42,
+		HubProjectUID:        project.UID,
+		ReplayHorizonEventID: 50,
+		PullCursorEventID:    49,
+		PushEnabled:          true,
+		Actor:                "tester",
+		PushCursorEventID:    0,
+		Enabled:              true,
 	})
 	require.NoError(t, err)
 	_, err = spoke.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
@@ -1157,7 +1157,7 @@ func TestAutoRetryFederationQuarantineRequiresExactFormerPeerMessage(t *testing.
 			Direction: db.FederationQuarantineDirectionPush,
 			Error: "hub /api/v1/projects/42/federation/events:ingest returned 400: " +
 				string(body),
-		}, nil)
+		}, nil, "tester")
 
 		assert.False(t, retry)
 		assert.Empty(t, reason)
@@ -1423,6 +1423,72 @@ func TestSyncFederationOnceResetBlockedByLocalEventCreatedDuringMetadataRefresh(
 	require.NoError(t, err)
 }
 
+// A caller reads the binding before it waits for its sync turn, and an intent
+// change can turn push on while it waits. The turn must guard its reset with
+// the binding stored when the turn starts; the caller's read-only copy would
+// reset without checking for local changes.
+func TestSyncFederationPullOnlyOnceGuardsResetWithBindingStoredAtTurnStart(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, err := spoke.DB.CreateProject(ctx, "hub")
+	require.NoError(t, err)
+	stored := db.FederationBinding{
+		ProjectID:            project.ID,
+		Role:                 db.FederationRoleSpoke,
+		HubURL:               "http://127.0.0.1:1",
+		HubProjectID:         42,
+		HubProjectUID:        project.UID,
+		ReplayHorizonEventID: 50,
+		PullCursorEventID:    49,
+		PushEnabled:          false,
+		Actor:                "tester",
+		Enabled:              true,
+	}
+	callerCopy, err := spoke.DB.UpsertFederationBinding(ctx, stored)
+	require.NoError(t, err)
+	stored.PushEnabled = true
+	_, err = spoke.DB.UpsertFederationBinding(ctx, stored)
+	require.NoError(t, err)
+	_, _, err = spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID,
+		Title:     "created after writes turned on",
+		Author:    "tester",
+	})
+	require.NoError(t, err)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/42/federation/events":
+			require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{
+				ResetRequired: true,
+				ResetAfterID:  90,
+				Events:        []api.EventEnvelope{},
+				NextAfterID:   90,
+			}))
+		case "/api/v1/projects/42/federation/metadata":
+			require.NoError(t, json.NewEncoder(w).Encode(api.ProjectFederationBody{
+				ProjectID:              42,
+				ProjectUID:             project.UID,
+				ProjectName:            project.Name,
+				ReplayHorizonEventID:   91,
+				BaselineThroughEventID: 91,
+			}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+
+	err = SyncFederationPullOnlyOnce(ctx, spoke.DB, callerCopy, config.FederationCredential{
+		HubURL:       hub.URL,
+		HubProjectID: 42,
+		Token:        "token",
+	})
+
+	require.ErrorIs(t, err, ErrFederationResetBlockedByPendingPush)
+	_, err = spoke.DB.IssueByUID(ctx, mustIssueUIDByTitle(t, spoke.DB, "created after writes turned on"), db.IncludeDeletedNo)
+	require.NoError(t, err)
+}
+
 func TestFederationMultiProjectEnrollmentSyncMatrix(t *testing.T) {
 	type scenario struct {
 		firstTaskBeforeEnrollment bool
@@ -1497,7 +1563,7 @@ func TestFederationMultiProjectEnrollmentSyncMatrix(t *testing.T) {
 				if !project.before {
 					project.issue = matrixCreateInitialState(t, spoke.DB, project.local, project.tag)
 				}
-				if !linked && first.issue.ID != 0 && peer.issue.ID != 0 {
+				if !linked && first.enrolled && peer.enrolled && first.issue.ID != 0 && peer.issue.ID != 0 {
 					matrixCreateCrossProjectLink(t, spoke.DB, first.issue, peer.issue)
 					linked = true
 				}
@@ -2363,7 +2429,7 @@ func TestSyncFederationOncePushesAdoptedIssueSnapshotsAndLinks(t *testing.T) {
 		Author:    "legacy-deleted",
 	})
 	require.NoError(t, err)
-	deleted, _, _, err = spoke.DB.SoftDeleteIssue(ctx, deleted.ID, "tester")
+	deleted, _, _, err = spoke.DB.SoftDeleteIssue(ctx, deleted.ID, "tester", "")
 	require.NoError(t, err)
 	comment, _, err := spoke.DB.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: source.ID,
@@ -2989,6 +3055,23 @@ func TestNextFederationPushIngestBatchMarksSingleSnapshotBaselineComplete(t *tes
 	assert.Equal(t, int64(1), adoptionBaselineEndEventID)
 }
 
+func TestNextFederationPushIngestBatchSplitsGappedSnapshots(t *testing.T) {
+	projectUID := mustTestUID(t)
+	issueUID := mustTestUID(t)
+	secondIssueUID := mustTestUID(t)
+	payload := `{"uid":"` + issueUID + `","title":"task","author":"worker","status":"open"}`
+	secondPayload := `{"uid":"` + secondIssueUID + `","title":"task","author":"worker","status":"open"}`
+	events := []db.Event{
+		syncTestEvent(t, 2, projectUID, "spoke-project", &issueUID, "issue.snapshot", payload),
+		syncTestEvent(t, 4, projectUID, "spoke-project", &secondIssueUID, "issue.snapshot", secondPayload),
+	}
+	batch, marker, end, err := nextFederationPushIngestBatch(events)
+	require.NoError(t, err)
+	require.Len(t, batch, 1)
+	assert.Equal(t, api.FederationAdoptionBaselineComplete, marker)
+	assert.EqualValues(t, 2, end)
+}
+
 func TestSyncFederationOncePushesAllPendingBatchesBeforePull(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
@@ -3272,10 +3355,16 @@ func TestFederationRunnerUsesClientTimeout(t *testing.T) {
 	t.Setenv("KATA_HOME", spoke.Home)
 	project, err := spoke.DB.CreateProject(ctx, "spoke")
 	require.NoError(t, err)
+	gaveUp := make(chan struct{})
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/42/federation/events":
-			time.Sleep(500 * time.Millisecond)
+			// Answer only after the runner has given up; a runner that never
+			// gives up gets a successful response instead of its error.
+			select {
+			case <-gaveUp:
+			case <-time.After(10 * time.Second):
+			}
 			require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{
 				Events:      []api.EventEnvelope{},
 				NextAfterID: 1,
@@ -3304,9 +3393,11 @@ func TestFederationRunnerUsesClientTimeout(t *testing.T) {
 
 	start := time.Now()
 	err = runner.RunOnce(ctx)
+	elapsed := time.Since(start)
+	close(gaveUp)
 
 	require.Error(t, err)
-	assert.Less(t, time.Since(start), 300*time.Millisecond)
+	assert.Less(t, elapsed, 300*time.Millisecond)
 }
 
 func TestFederationRunnerSkipsArchivedSpokeBindings(t *testing.T) {
@@ -4992,7 +5083,7 @@ func TestSyncFederationMoveProofRejectsOtherOrigin(t *testing.T) {
 			binding, err := spoke.DB.FederationBindingByProject(ctx, replicas[1].ID)
 			require.NoError(t, err)
 			runner := Runner{DB: spoke.DB}
-			_, err = runner.runSpoke(ctx, activeSpokeBinding{project: replicas[1], binding: binding}, credentials, nil, nil)
+			_, _, err = runner.runSpoke(ctx, activeSpokeBinding{project: replicas[1], binding: binding}, credentials, nil, nil)
 			require.Error(t, err, "a pending move must not cross an altered source credential origin")
 			var status *HubStatusError
 			require.False(t, errors.As(err, &status), "reject the target mismatch locally before sending source proof")
@@ -5056,7 +5147,7 @@ func TestFederationMoveSourceProofPreservesPlaintextPolicy(t *testing.T) {
 			require.NoError(t, err)
 			credentials := newMoveCredentialStore()
 			require.NoError(t, credentials.StoreFederationCredential(ctx, source.UID, config.FederationCredential{HubURL: "http://daemon.example", HubProjectID: source.ID, Actor: "worker", Token: "source-plaintext-proof", AllowInsecure: test.credentialAllow}))
-			tokens, err := federationMoveSourceTokens(ctx, env.DB, credentials, destinationBinding, destinationBinding.HubURL, move.Events, clientpkg.Opts{})
+			tokens, err := federationMoveSourceTokens(ctx, env.DB, credentials, destinationBinding, destinationBinding.HubURL, move.Events, clientpkg.Opts{AllowInsecure: true})
 			if test.wantError {
 				require.Error(t, err)
 				require.Empty(t, tokens)
@@ -5066,4 +5157,53 @@ func TestFederationMoveSourceProofPreservesPlaintextPolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A pull commits remote events before it applies them, and an MCP Events
+// worker on any daemon sharing the store may have matched them in between.
+// Applying them records where that worker must match again, in the same
+// transaction, so the record survives a crash and reaches every daemon.
+func TestSyncFederationApplyRecordsAnMCPEventsRematch(t *testing.T) {
+	ctx := t.Context()
+	hub := testenv.New(t)
+	spoke := testenv.New(t)
+	hubProject, err := hub.DB.CreateProject(ctx, "hub")
+	require.NoError(t, err)
+	_, hubEvent, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "from hub", Author: "tester"})
+	require.NoError(t, err)
+	var meta api.ProjectFederationBody
+	postJSON(t, hub.URL, "/api/v1/projects/"+strconv.FormatInt(hubProject.ID, 10)+"/federation/enable",
+		map[string]any{"actor": "tester"}, &meta)
+	created, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		Token: "pull-token", SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &hubProject.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	spokeProject, err := spoke.DB.CreateProjectWithUID(ctx, "hub", hubProject.UID)
+	require.NoError(t, err)
+	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeProject.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Enabled: true,
+	})
+	require.NoError(t, err)
+	_, _, _, ok, err := spoke.DB.MCPEventsRematch(ctx)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	var pulled []db.Event
+	require.NoError(t, SyncFederationOnceWithPulledEvents(ctx, spoke.DB, binding, config.FederationCredential{
+		HubURL: hub.URL, HubProjectID: hubProject.ID, Token: created.Token,
+	}, clientpkg.Opts{}, func(_ int64, events []db.Event) { pulled = append(pulled, events...) }))
+
+	var local int64
+	for _, event := range pulled {
+		if event.UID == hubEvent.UID {
+			local = event.ID
+		}
+	}
+	require.Positive(t, local, "the hub's issue creation was pulled")
+	from, through, _, ok, err := spoke.DB.MCPEventsRematch(ctx)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.LessOrEqual(t, from, local, "the record covers the applied event")
+	assert.GreaterOrEqual(t, through, local, "the record covers the applied event")
 }
