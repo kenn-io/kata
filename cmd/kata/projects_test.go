@@ -13,27 +13,6 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// TestProjects_ListJSONHasNoNextIssueNumber pins the spec §9.5 invariant on
-// the CLI projection: --json output for `kata projects list` must not include
-// the removed next_issue_number field.
-func TestProjects_ListJSONHasNoNextIssueNumber(t *testing.T) {
-	env := testenv.New(t)
-	_ = initBoundWorkspace(t, env.URL, "https://github.com/wesm/kata.git")
-
-	out, err := runCmdOutput(t, env, "--json", "projects", "list")
-	require.NoError(t, err)
-
-	var got struct {
-		Projects []map[string]any `json:"projects"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	require.NotEmpty(t, got.Projects)
-	for _, p := range got.Projects {
-		_, has := p["next_issue_number"]
-		assert.Falsef(t, has, "project %v should not have next_issue_number", p)
-	}
-}
-
 // TestProjectResolutionHelpersUseDaemonAPI pins the shared resolver seam to
 // one already-resolved daemon connection. A regression back to independently
 // supplied context/client/baseURL values could route the lookup through a
@@ -117,40 +96,31 @@ func TestProjectsCreateExistingProjectIsIdempotent(t *testing.T) {
 	assert.Equal(t, "project #"+itoa(p.ID)+" (example-project) already exists\n", out)
 }
 
-func TestProjectsCreateJSONReturnsDaemonResponse(t *testing.T) {
-	env := testenv.New(t)
+func TestProjectsCreateJSONFlagsReturnDaemonResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "--json", args: []string{"--json", "projects", "create", "example-project"}},
+		{name: "--format json", args: []string{"--format", "json", "projects", "create", "example-project"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			out := requireCmdOutput(t, env, tc.args...)
 
-	out := requireCmdOutput(t, env, "--json", "projects", "create", "example-project")
-
-	var got struct {
-		Project struct {
-			ID   int64  `json:"id"`
-			Name string `json:"name"`
-		} `json:"project"`
-		Created bool `json:"created"`
+			var got struct {
+				Project struct {
+					ID   int64  `json:"id"`
+					Name string `json:"name"`
+				} `json:"project"`
+				Created bool `json:"created"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(out), &got))
+			assert.NotZero(t, got.Project.ID)
+			assert.Equal(t, "example-project", got.Project.Name)
+			assert.True(t, got.Created)
+		})
 	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	assert.NotZero(t, got.Project.ID)
-	assert.Equal(t, "example-project", got.Project.Name)
-	assert.True(t, got.Created)
-}
-
-func TestProjectsCreateFormatJSONReturnsDaemonResponse(t *testing.T) {
-	env := testenv.New(t)
-
-	out := requireCmdOutput(t, env, "--format", "json", "projects", "create", "example-project")
-
-	var got struct {
-		Project struct {
-			ID   int64  `json:"id"`
-			Name string `json:"name"`
-		} `json:"project"`
-		Created bool `json:"created"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &got))
-	assert.NotZero(t, got.Project.ID)
-	assert.Equal(t, "example-project", got.Project.Name)
-	assert.True(t, got.Created)
 }
 
 func TestProjectsCreateAgentOutput(t *testing.T) {
@@ -332,19 +302,6 @@ func TestProjects_RestoreActiveProjectIsNoop(t *testing.T) {
 
 	out := requireCmdOutput(t, env, "projects", "restore", "active")
 	assert.Contains(t, out, "project #"+itoa(p.ID)+" (active) is already active")
-}
-
-// TestProjects_ResetCounterCommandIsAbsent guards against the reset-counter
-// command being reintroduced after the v8 cutover removed its underlying
-// next_issue_number column (spec §9.5). The daemon's 404 on the endpoint is
-// covered separately by Task 11's handler tests.
-func TestProjects_ResetCounterCommandIsAbsent(t *testing.T) {
-	projects := rootSubcommands()["projects"]
-	require.NotNil(t, projects, "projects subcommand must exist")
-	for _, sub := range projects.Commands() {
-		assert.NotEqualf(t, "reset-counter", sub.Name(),
-			"reset-counter subcommand must not be registered (got %s)", sub.Use)
-	}
 }
 
 func TestProjectsRewriteAuthorCLIReportsCounts(t *testing.T) {

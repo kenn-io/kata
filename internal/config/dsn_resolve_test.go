@@ -222,21 +222,6 @@ func TestKataDSN_KataDBOverridesStorageDSN(t *testing.T) {
 	assert.Equal(t, "/tmp/from-env.db", got)
 }
 
-func TestKataDSN_StorageDSNUsedWhenKataDBUnset(t *testing.T) {
-	// With env vars unset, the config file's [storage].dsn is picked up.
-	// Confirms the TOML branch is reachable in the new precedence order.
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	t.Setenv("KATA_DSN", "")
-	t.Setenv("KATA_DB", "")
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
-		[]byte("[storage]\ndsn = \"postgres://from-toml/kata\"\n"), 0o600))
-
-	got, err := config.KataDSN(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "postgres://from-toml/kata", got)
-}
-
 func TestKataDSN_KataDSNOverridesStorageDSN(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)

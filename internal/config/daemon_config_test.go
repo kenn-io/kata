@@ -1430,37 +1430,27 @@ func TestReadDaemonConfig_EnvCompletesPartialTOMLProxy(t *testing.T) {
 	assert.Equal(t, []string{"unix:///s"}, cfg.Auth.Proxy.TrustedProxyListeners)
 }
 
-func TestReadDaemonConfig_ReadsStorageDSN(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
-		[]byte("[storage]\ndsn = \"postgres://db/kata\"\n"), 0o600))
+func TestReadDaemonConfig_StorageDSN(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "reads dsn", raw: "postgres://db/kata", want: "postgres://db/kata"},
+		{name: "trims dsn", raw: "  postgres://db/kata  ", want: "postgres://db/kata"},
+		{name: "empty is zero", raw: "", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
+				[]byte("[storage]\ndsn = \""+tc.raw+"\"\n"), 0o600))
 
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	assert.Equal(t, "postgres://db/kata", cfg.Storage.DSN)
-}
-
-func TestReadDaemonConfig_TrimsStorageDSN(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
-		[]byte("[storage]\ndsn = \"  postgres://db/kata  \"\n"), 0o600))
-
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	assert.Equal(t, "postgres://db/kata", cfg.Storage.DSN)
-}
-
-func TestReadDaemonConfig_EmptyStorageDSNIsZero(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
-		[]byte("[storage]\ndsn = \"\"\n"), 0o600))
-
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	assert.Empty(t, cfg.Storage.DSN)
+			cfg, err := config.ReadDaemonConfig()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.Storage.DSN)
+		})
+	}
 }
 
 func TestReadDaemonConfig_ReadsPostgresRuntimePolicy(t *testing.T) {

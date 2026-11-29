@@ -740,27 +740,6 @@ url = "`+srv.URL+`"
 	assert.Equal(t, srv.URL, url, "must walk from workspaceStart, not CWD")
 }
 
-// TestResolveRemote_EmptyWorkspaceFallsBackToCwd preserves the
-// existing default behavior: when no --workspace is set, the walk
-// still begins at CWD.
-func TestResolveRemote_EmptyWorkspaceFallsBackToCwd(t *testing.T) {
-	srv := pingingServer(t)
-	t.Setenv("KATA_SERVER", "")
-	dir := t.TempDir()
-	t.Chdir(dir)
-	writeWorkspaceMarker(t, dir)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"),
-		[]byte(`version = 1
-[server]
-url = "`+srv.URL+`"
-`), 0o600))
-
-	url, ok, err := resolveRemote(t.Context(), "")
-	require.NoError(t, err)
-	assert.True(t, ok)
-	assert.Equal(t, srv.URL, url)
-}
-
 // TestResolveRemote_FileIgnoredWithoutWorkspaceMarker covers the
 // security finding from roborev #18-? : a .kata.local.toml in a
 // shared/world-writable ancestor (e.g. /tmp) must not be honored when

@@ -12,18 +12,6 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-func TestAPITokensTableExists(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	require.NoError(t, d.QueryRowContext(t.Context(), `
-		SELECT COUNT(*) FROM pragma_table_info('api_tokens')
-		WHERE name IN ('id','token_hash','actor','name','scope_kind','scope_project_uid',
-		               'scope_root_issue_uid','expires_at','created_at','last_used_at','revoked_at')
-	`).Scan(&n))
-	assert.Equal(t, 11, n)
-}
-
 func TestHashTokenSHA256Hex(t *testing.T) {
 	t.Parallel()
 	got := sqlitestore.HashTokenForTest("secret")

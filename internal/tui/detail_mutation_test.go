@@ -76,24 +76,6 @@ func runDetailCmd(
 	return out
 }
 
-// typeRunes used to feed runes through dm.Update for the now-retired
-// dm.modal in-place input. After M3b the panel-local prompt lives on
-// Model.input; the dispatch tests call dispatchPanelPromptCommit
-// directly with the buffer string, so this helper has no callers.
-// Kept as a tiny no-op stub so the historical test signature can be
-// re-introduced without touching imports if a future test wants it.
-//
-//nolint:unused // retained for future re-use if a test needs dm-level typing
-func typeRunes(
-	t *testing.T, dm detailModel, s string, km keymap, api detailAPI,
-) detailModel {
-	t.Helper()
-	for _, r := range s {
-		dm, _ = dm.Update(runeKey(r), km, api)
-	}
-	return dm
-}
-
 // TestDetail_Close_DispatchesAPI: pressing 'x' calls api.Close exactly
 // once with the fixture's projectID, number, and actor.
 func TestDetail_Close_DispatchesAPI(t *testing.T) {
