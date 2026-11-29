@@ -126,7 +126,11 @@ func TestCronRunProjectSelectionAndInvalidEvidence(t *testing.T) {
 	f := newCronFixture(t)
 	session := connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"})
 	for _, name := range []string{"cron_capabilities", "cron_runtimes", "cron_jobs", "cron_workflows", "cron_runs"} {
-		require.True(t, cronCall(t, session, name, map[string]any{}).IsError, "%s cannot silently select a project", name)
+		result := cronCall(t, session, name, map[string]any{})
+		require.True(t, result.IsError, "%s cannot silently select a project", name)
+		if name == "cron_runtimes" {
+			require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "multi-project operations require project")
+		}
 		cronOK(t, session, name, map[string]any{"project": f.project.Name})
 	}
 	job := cronTestJob(t, f)

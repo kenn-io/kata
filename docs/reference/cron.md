@@ -538,6 +538,8 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | Method | Path | Operation ID | CLI | MCP tool |
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/v1/projects/{project_id}/cron/capabilities` | `getCronCapabilities` | `capabilities` | `cron_capabilities` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runtimes` | `listCronRuntimes` | `runtime list` | `cron_runtimes` |
+| `PUT` | `/api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}` | `beatCronRuntime` | `runtime beat` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs` | `listCronJobs` | `job list` | `cron_jobs` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs` | `createCronJob` | HTTP only | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `showCronJob` | `job show` | `cron_job` |

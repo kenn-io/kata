@@ -511,12 +511,14 @@ the default loader-only initial catalog, omit the setting or set
 
 ## Native cron through MCP
 
-`kata.cron_runtimes` reads the selected daemon’s local runtime observations and version warnings. It does not write heartbeats or establish execution eligibility. See [runtime observations](cron.md#runtime-observations).
-
 Load `kata.load_cron` for job and workflow lifecycle tools, live capability
 discovery, and attributed run evidence. These tools manage cron job
 definitions; to manage RRULE issue templates, load `kata.load_recurrence`
 instead.
+
+`kata.cron_runtimes` reads the selected daemon's local runtime observations and
+version warnings. It does not write heartbeats or establish execution eligibility.
+See [runtime observations](cron.md#runtime-observations).
 
 | Purpose | Tools |
 | --- | --- |

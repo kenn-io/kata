@@ -26,6 +26,12 @@ func TestCronRuntimeInventory(t *testing.T) {
 	resolved, err := outputSchema.Resolve(nil)
 	require.NoError(t, err)
 
+	empty := cronOK(t, f.session, "cron_runtimes", map[string]any{})
+	require.NoError(t, resolved.Validate(empty))
+	require.Equal(t, []any{}, empty["runtimes"])
+	require.Equal(t, []any{}, empty["warnings"])
+	require.Equal(t, "unknown", empty["inventory"].(map[string]any)["state"])
+
 	// Conflicting advertisements produce advisory warnings in the same response.
 	actor := "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	for _, version := range []string{"1.0.0", "2.0.0"} {
