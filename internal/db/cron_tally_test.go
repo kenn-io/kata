@@ -183,6 +183,24 @@ func TestCronTallyProjectFoldIsAbsolute(t *testing.T) {
 	}
 }
 
+func TestCronTallyOpaqueObjectReplay(t *testing.T) {
+	baseline := tallyTestMetadata(`{"a":1}`)
+	diff := func(to string, clock int64) FoldEvent {
+		return FoldEvent{
+			ProjectUID:    "project",
+			Type:          "project.metadata_updated",
+			Payload:       jsontext.Value(fmt.Sprintf(`{"diff":{%q:{"from":{"a":1},"to":%s}}}`, tallyTestKey, to)),
+			HLCPhysicalMS: clock,
+		}
+	}
+	folded := FoldEvents([]FoldEvent{
+		{ProjectUID: "project", Type: "project.federation_enabled", Payload: jsontext.Value(fmt.Sprintf(`{"metadata":%s}`, baseline)), HLCPhysicalMS: 1},
+		diff(`{"a":1,"b":2}`, 2),
+		diff(`{"a":3}`, 3),
+	})
+	require.JSONEq(t, string(tallyTestMetadata(`{"a":3,"b":2}`)), string(folded.ProjectMetadata["project"]))
+}
+
 func TestCronTallyImportAndBaselineValidation(t *testing.T) {
 	value := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "9007199254740993") + `}}`
 	valid := tallyTestMetadata(value)

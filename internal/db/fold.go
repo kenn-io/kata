@@ -881,13 +881,14 @@ func applyMetadataDiffWithTallies(current jsontext.Value, diffRaw jsontext.Value
 			continue
 		}
 		if project && strings.HasPrefix(key, CronTallyPrefix) {
-			// Ingress validates each complete value. Recorded pruning actions are
-			// absolute state, so recursive merging could invent a partial entry
-			// or retain an obsolete kind after a reset.
-			currentMap[key] = canonicalJSON(d.To)
-		} else {
-			currentMap[key] = applyMetadataValueDiff(currentMap[key], d.From, d.To)
+			if _, err := decodeCronTallyValue(key, d.To); err == nil {
+				// A recorded tally is absolute state. Recursive merging could
+				// retain an obsolete kind after a reset.
+				currentMap[key] = canonicalJSON(d.To)
+				continue
+			}
 		}
+		currentMap[key] = applyMetadataValueDiff(currentMap[key], d.From, d.To)
 	}
 	out, err := json.Marshal(currentMap, json.Deterministic(true))
 	if err != nil {
