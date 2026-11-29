@@ -129,6 +129,37 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	require.Contains(t, stripANSI(m.viewBody()), "Oldest page")
 }
 
+type cronReloadReadAPI struct {
+	*cronReadTestAPI
+	projectRunReads int
+}
+
+func (a *cronReloadReadAPI) ListCronRuns(ctx context.Context, id int64) ([]generated.CronRun, error) {
+	a.projectRunReads++
+	return a.cronReadTestAPI.ListCronRuns(ctx, id)
+}
+
+func TestCronJobDetailReloadReadsOnlySelectedJob(t *testing.T) {
+	m, fixture := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "running", "Newest", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "succeeded", "Older", 2*time.Hour)}},
+	})
+	a := &cronReloadReadAPI{cronReadTestAPI: fixture}
+	m.api = a
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	m, cmd = updateModel(m, tea.KeyPressMsg{Code: 'r', Text: "r"})
+	m = drainCron(m, cmd)
+	require.Equal(t, []string{historyJob + "@", historyJob + "@r2", historyJob + "@"}, a.jobReads)
+	require.Zero(t, a.projectRunReads, "job reload must not read project-wide runs")
+	text, refs := historyView(m)
+	require.Contains(t, text, "Sample: 1 observation")
+	require.Equal(t, []cronRef{{cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
+}
+
 func TestCronJobHistoryFailuresRetryTheSameCursor(t *testing.T) {
 	t.Run("older page", func(t *testing.T) {
 		m, a := historyFixture(t, map[string]cronTestPage{

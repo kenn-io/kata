@@ -150,13 +150,13 @@ func TestCronFreshness(t *testing.T) {
 		event tea.Msg
 		away  bool
 	}{
-		{"coalesce with detail open", keyRune('r'), false},
+		{"coalesce with detail open", eventReceivedMsg{eventType: "cron.job.updated", projectID: 7}, false},
 		{"reset", resetRequiredMsg{}, false},
 		{"event while away", eventReceivedMsg{eventType: "cron.job.updated", projectID: 7}, true},
 		{"project merged", eventReceivedMsg{eventType: "project.merged", projectID: 7}, false},
 		{"project merged while away", eventReceivedMsg{eventType: "project.merged", projectID: 7}, true},
 		{"reset while away", resetRequiredMsg{}, true},
-		{"disappearing record", keyRune('r'), false},
+		{"disappearing record", eventReceivedMsg{eventType: "cron.job.updated", projectID: 7}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useInstantTicks(t)

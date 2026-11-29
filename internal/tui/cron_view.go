@@ -297,9 +297,10 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "/" && len(m.cron.stack) == 0:
 		m.cron.filtering = true
 	case key == "r":
-		m.cron.events++
 		if m.cronOpenJob() != "" {
 			m, cmd = m.cronReadHistory("")
+		} else {
+			m.cron.events++
 		}
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
