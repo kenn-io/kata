@@ -19,7 +19,7 @@ func TestCronBundleImportAuthoritativeConflicts(t *testing.T) {
 			input := cronCLIJob(t)
 			raw, err := json.Marshal(input.Definition.Native())
 			require.NoError(t, err)
-			b := cron.Bundle{Format: "kata.cron.bundle", Version: 1, Source: cron.BundleSource{ProjectUID: source, ProjectName: "source-project", ExportedAt: "2026-11-04T00:00:00Z"}, Jobs: []cron.BundleDefinition{{UID: jobUID, DefinitionEventUID: eventUID, Name: input.Name, Definition: raw}}, Workflows: []cron.BundleDefinition{}}
+			b := cron.Bundle{Format: "kata.cron.bundle", Version: 1, Source: cron.BundleSource{ProjectUID: source, ProjectName: "source-project", ExportedAt: "2026-11-04T00:00:00Z"}, Jobs: []cron.BundleDefinition{{UID: jobUID, Name: input.Name, Definition: raw}}, Workflows: []cron.BundleDefinition{}}
 			plan, err := cron.PlanBundle(b, cron.BundleTarget{ProjectUID: target})
 			require.NoError(t, err)
 			current := map[string]any{"uid": plan.Jobs[0].UID, "project_id": 7, "name": plan.Jobs[0].Name, "definition_event_uid": eventUID, "definition": plan.Jobs[0].Definition}

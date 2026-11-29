@@ -32,7 +32,9 @@ func (o *cronImportOptions) flags(cmd *cobra.Command) {
 }
 
 const cronImportHelp = `Copies receive deterministic new UIDs, so repeating the same bundle and flags
-resumes an import. Workflows are written before their jobs. The first unresolved
+resumes unchanged copies. Edited copies, including enabled state, conflict without
+--replace; replacement applies the chosen import options. Workflows are written
+before their jobs. The first unresolved
 conflict, tombstone or error stops the import and retains completed results.
 Cross-project issue references require --map-issue SOURCE_UID=TARGET_REF.
 Explicit mappings override retained same-project references. Runtime-local
@@ -74,7 +76,7 @@ func newCronImportCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		project, err := cronBundleProject(cmd.Context(), a)
+		project, err := cronBundleProject(a.ctx, a)
 		if err != nil {
 			return err
 		}
@@ -100,7 +102,7 @@ func newCronCopyCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		source, err := cronBundleProject(cmd.Context(), a)
+		source, err := cronBundleProject(a.ctx, a)
 		if err != nil {
 			return err
 		}
@@ -404,13 +406,19 @@ func cronValidateBundleCurrent(current cronBundleRecord, project projectRef, kin
 		if err != nil {
 			return err
 		}
+		if job.Version != 1 {
+			return fmt.Errorf("unsupported current job version %d", job.Version)
+		}
 		if job.Kind != "job" {
 			return fmt.Errorf("current definition has wrong job kind")
 		}
 	} else {
-		_, err := cron.DecodeWorkflow(current.Definition)
+		workflow, err := cron.DecodeWorkflow(current.Definition)
 		if err != nil {
 			return err
+		}
+		if workflow.Version != 1 {
+			return fmt.Errorf("unsupported current workflow version %d", workflow.Version)
 		}
 		var steps []map[string]jsontext.Value
 		if err := json.Unmarshal(fields["steps"], &steps); err != nil {

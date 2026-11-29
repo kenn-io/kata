@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -162,4 +163,35 @@ func TestCronBundleImportRejectsUnmappedIssuesBeforeWrites(t *testing.T) {
 	require.ErrorContains(t, err, "issue mapping must resolve in target project target-project")
 	_, _, err = importBundleCLI(t, env, b, "--map-issue", "bad=abc4")
 	require.ErrorContains(t, err, "cron identity must be a 26-character ULID")
+}
+
+func TestCronBundleImportPreservesOperatorEditUntilReplace(t *testing.T) {
+	env, b := cronImportFixture(t)
+	first, _, err := importBundleCLI(t, env, b)
+	require.NoError(t, err)
+	target, err := env.DB.ProjectByName(t.Context(), "target-project")
+	require.NoError(t, err)
+	job, err := env.DB.CronJob(t.Context(), target.ID, first.Items[1].UID)
+	require.NoError(t, err)
+	job.Definition.Enabled = true
+	_, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: target.ID, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Name: job.Name, Actor: "operator", Definition: job.Definition})
+	require.NoError(t, err)
+	result, _, err := importBundleCLI(t, env, b)
+	require.ErrorContains(t, err, "differs")
+	require.Equal(t, "conflict", result.Items[1].Outcome)
+	job, err = env.DB.CronJob(t.Context(), target.ID, job.UID)
+	require.NoError(t, err)
+	require.True(t, job.Definition.Enabled)
+	result, _, err = importBundleCLI(t, env, b, "--replace")
+	require.NoError(t, err)
+	require.Equal(t, "replaced", result.Items[1].Outcome)
+	job, err = env.DB.CronJob(t.Context(), target.ID, job.UID)
+	require.NoError(t, err)
+	require.False(t, job.Definition.Enabled)
+	result, _, err = importBundleCLI(t, env, b, "--replace", "--keep-enabled")
+	require.NoError(t, err)
+	require.Equal(t, "replaced", result.Items[1].Outcome)
+	job, err = env.DB.CronJob(t.Context(), target.ID, job.UID)
+	require.NoError(t, err)
+	require.True(t, job.Definition.Enabled)
 }

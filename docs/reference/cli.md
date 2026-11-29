@@ -2728,6 +2728,8 @@ route.
 
 ```sh
 kata cron export --all --output cron-bundle.json
+kata cron import --file cron-bundle.json --project <target-project>
+kata cron copy --job <job-uid> --to-project <target-project>
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
@@ -2744,7 +2746,8 @@ kata cron run show <run-uid> --json
 kata show <issue-ref> --planning-dates --json
 ```
 
-See [export definitions](cron.md#export-definitions) for portable bundles.
+See [export definitions](cron.md#export-definitions) and [copy jobs and
+workflows](cron.md#copy-jobs-and-workflows) for portable bundles.
 
 Recurring job create and update commands also accept `--parent <issue-ref>`.
 See [recurring child issues](cron.md#recurring-child-issues) for the request

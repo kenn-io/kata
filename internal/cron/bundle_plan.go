@@ -78,9 +78,6 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		if err != nil {
 			return plan, err
 		}
-		if len(item.Definition) > DefinitionLimit {
-			return plan, invalid("planned workflow exceeds size limit")
-		}
 		plan.Workflows = append(plan.Workflows, item)
 		fields := []string{}
 		if len(workflow.Options) > 0 {
@@ -96,11 +93,13 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		}
 	}
 	missing := map[string]bool{}
+	used := map[string]bool{}
 	remapIssue := func(ref *string) {
 		if *ref == "" {
 			return
 		}
 		if mapped, ok := target.IssueMappings[*ref]; ok {
+			used[*ref] = true
 			*ref = mapped
 			return
 		}
@@ -130,9 +129,6 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		if err != nil {
 			return plan, err
 		}
-		if len(raw) > DefinitionLimit {
-			return plan, invalid("planned job exceeds size limit")
-		}
 		id, err := destination(entry.UID)
 		if err != nil {
 			return plan, err
@@ -158,6 +154,16 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		if len(fields) > 0 {
 			plan.Review = append(plan.Review, BundleReview{"job", entry.UID, fields})
 		}
+	}
+	unused := []string{}
+	for ref := range target.IssueMappings {
+		if !used[ref] {
+			unused = append(unused, ref)
+		}
+	}
+	if len(unused) > 0 {
+		slices.Sort(unused)
+		return plan, invalid("unused issue mappings: " + strings.Join(unused, ", "))
 	}
 	if len(missing) > 0 {
 		refs := make([]string, 0, len(missing))

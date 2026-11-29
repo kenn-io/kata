@@ -171,6 +171,10 @@ ordinary reads; concurrent edits can change which versions are collected.
 
 ### Copy jobs and workflows
 
+Import requires both catalog arrays; empty arrays are valid. It rejects unknown
+or duplicate JSON members, trailing input, noncanonical ULIDs, duplicate
+identities within one kind, and missing workflow dependencies.
+
 Import a bundle into a selected project, or copy definitions to another project
 on the same daemon:
 
@@ -188,7 +192,9 @@ kata --daemon source-hub --project source-project cron export --all |
 ```
 
 Each source definition gets one deterministic new UID per target project.
-Rerunning the same command resumes the copy; it does not create another copy.
+Rerunning the same command resumes a partially completed copy and leaves
+completed, unchanged copies alone. A later edit to a copy, including enabling a
+job, is a conflict unless you use `--replace`.
 Workflow references are remapped automatically. Runs and source delivery
 checkpoints are excluded. Import validates every planned definition against
 current write rules before the first write. Optional empty fields and explicit
@@ -206,7 +212,8 @@ kata cron import --file cron-bundle.json --project target-project \
 
 Mappings apply only to `trigger.issue_uid`, `issue.uid`, and
 `issue.parent_uid`. Qualified refs must resolve in the selected target project.
-Conflicting mappings for the same source UID are rejected. Missing mappings
+Conflicting mappings for the same source UID and mappings that match no
+reference are rejected. Missing mappings
 are listed before any write for otherwise-valid definitions. Prompts, messages
 and opaque options are never searched for UID text or rewritten.
 
@@ -214,7 +221,9 @@ Jobs arrive disabled unless `--keep-enabled` preserves their source state.
 Review the reported runtime-local recipients, checkout keys, secret-reference
 names and options for the destination installation. Disabled native recurring
 jobs still initialize fresh progress on their mapped parent. Enabling later
-with `catchup: all` can deliver occurrences since copy creation.
+with `catchup: all` can deliver occurrences since copy creation. A same-project
+copy retains the native parent by default, so enabling both jobs can create
+recurring children under that same parent.
 
 Import writes workflows before jobs and reports `created`, `unchanged`,
 `replaced`, `conflict`, or `tombstoned` for each attempted item. It stops with a
@@ -225,7 +234,8 @@ same bundle and flags to recover. Recovery uses the authoritative current
 definition returned by a conflict, including forwarded writes through spokes.
 It never accepts a stale local projection as proof of an unchanged copy.
 
-Use `--replace` to update a different live copy with its current revision. A
+Use `--replace` to update a different live copy with its current revision and
+the chosen import options, including its enabled-state policy. A
 second concurrent change fails instead of repeatedly overwriting it. Import
 never restores deleted definitions. Native parent bindings remain immutable.
 Replacing a shared workflow may immediately affect existing enabled jobs, even

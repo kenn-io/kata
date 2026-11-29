@@ -16,7 +16,7 @@ import (
 
 func TestCronBundleRejectsIncompleteAuthoritativeCurrent(t *testing.T) {
 	for _, kind := range []string{"job", "workflow"} {
-		for _, mode := range []string{"null", "empty", "wrong-kind", "missing"} {
+		for _, mode := range []string{"null", "empty", "wrong-kind", "missing", "future-version"} {
 			for _, dry := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/dry=%v", kind, mode, dry), func(t *testing.T) { cronBundleResponseCase(t, kind, mode, dry, true, false) })
 			}
@@ -37,12 +37,12 @@ func cronBundleResponseCase(t *testing.T, kind, mode string, dry, currentCase, r
 	b := cron.Bundle{Format: "kata.cron.bundle", Version: 1, Source: cron.BundleSource{ProjectUID: source, ProjectName: "source-project", ExportedAt: "2026-11-04T00:00:00Z"}, Workflows: []cron.BundleDefinition{}, Jobs: []cron.BundleDefinition{}}
 	job := cronCLIJob(t).Definition.Native()
 	if kind == "workflow" {
-		b.Workflows = append(b.Workflows, cron.BundleDefinition{UID: sourceUID, DefinitionEventUID: event, Name: "Inspect", Definition: []byte(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`)})
+		b.Workflows = append(b.Workflows, cron.BundleDefinition{UID: sourceUID, Name: "Inspect", Definition: []byte(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`)})
 		job.Action = cron.Action{Kind: "execute", WorkflowUID: sourceUID}
 	}
 	raw, err := json.Marshal(job)
 	require.NoError(t, err)
-	b.Jobs = append(b.Jobs, cron.BundleDefinition{UID: cronCLIUID(t), DefinitionEventUID: event, Name: "Inspect", Definition: raw})
+	b.Jobs = append(b.Jobs, cron.BundleDefinition{UID: cronCLIUID(t), Name: "Inspect", Definition: raw})
 	plan, err := cron.PlanBundle(b, cron.BundleTarget{ProjectUID: target})
 	require.NoError(t, err)
 	entry := plan.Jobs[0]
@@ -62,6 +62,8 @@ func cronBundleResponseCase(t *testing.T, kind, mode string, dry, currentCase, r
 			current["definition"] = jsontext.Value(`{}`)
 		case "wrong-kind":
 			current["definition"] = jsontext.Value(`{"version":1,"kind":"workflow"}`)
+		case "future-version":
+			current["definition"] = jsontext.Value(strings.Replace(string(entry.Definition), `"version":1`, `"version":2`, 1))
 		}
 	}
 	puts, jobs := 0, 0

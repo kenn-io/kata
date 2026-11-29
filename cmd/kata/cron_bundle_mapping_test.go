@@ -89,3 +89,18 @@ func TestCronBundleImportMappingsAndNativeProgress(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, parent.UID, stored.Definition.Issue.ParentUID)
 }
+
+func TestCronBundleImportRejectsUnusedMappingBeforeWrites(t *testing.T) {
+	env, b := cronImportFixture(t)
+	target, err := env.DB.ProjectByName(t.Context(), "target-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "Destination", Author: "operator"})
+	require.NoError(t, err)
+	before, err := env.DB.MaxEventID(t.Context())
+	require.NoError(t, err)
+	_, _, err = importBundleCLI(t, env, b, "--map-issue", cronCLIUID(t)+"="+issue.UID)
+	require.ErrorContains(t, err, "unused issue mappings")
+	after, err := env.DB.MaxEventID(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}

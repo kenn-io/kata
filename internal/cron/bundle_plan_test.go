@@ -19,7 +19,7 @@ func bundlePlanFixture(t *testing.T) Bundle {
 	job := JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: Trigger{Kind: "issue-scheduled", IssueUID: bundleTestUID}, Action: Action{Kind: "execute", WorkflowUID: bundleWorkflowUID}, Issue: &IssuePolicy{Kind: "existing", UID: bundleTestUID}, Overlap: "forbid", Catchup: "latest", CheckoutKey: "checkout", Options: jsontext.Value(`{"source":"` + bundleTestUID + `","large":9007199254740993}`)}
 	raw, err := json.Marshal(job)
 	require.NoError(t, err)
-	b.Jobs = []BundleDefinition{{UID: bundleTestUID, DefinitionEventUID: bundleTestUID, Name: "Inspect", Definition: raw}}
+	b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "Inspect", Definition: raw}}
 	return b
 }
 
@@ -298,7 +298,7 @@ func TestBundlePlanReviewFieldsAndOrder(t *testing.T) {
 	raw, err = json.Marshal(job)
 	require.NoError(t, err)
 	b.Jobs[0].Definition = raw
-	native := BundleDefinition{UID: bundleWorkflowUID, DefinitionEventUID: bundleTestUID, Name: "Native", Definition: []byte(`{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"interval","interval_seconds":3600},"action":{"kind":"notify","recipient":"current-owner-or-author"},"issue":{"kind":"per-run","parent_uid":"` + bundleWorkflowUID + `","title":"Inspect"},"overlap":"allow","catchup":"all"}`)}
+	native := BundleDefinition{UID: bundleWorkflowUID, Name: "Native", Definition: []byte(`{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"interval","interval_seconds":3600},"action":{"kind":"notify","recipient":"current-owner-or-author"},"issue":{"kind":"per-run","parent_uid":"` + bundleWorkflowUID + `","title":"Inspect"},"overlap":"allow","catchup":"all"}`)}
 	b.Jobs = append(b.Jobs, native)
 	target := BundleTarget{ProjectUID: b.Source.ProjectUID, IssueMappings: map[string]string{bundleTestUID: bundleWorkflowUID, bundleWorkflowUID: bundleTestUID}}
 	plan, err := PlanBundle(b, target)
@@ -330,4 +330,10 @@ func TestBundlePlanRejectsInvalidTargetAndUnusedMappings(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, uid.MustTime(source), uid.MustTime(plan.Jobs[0].UID))
 	}
+}
+
+func TestBundlePlanRejectsUnusedIssueMapping(t *testing.T) {
+	b := bundlePlanFixture(t)
+	_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID, IssueMappings: map[string]string{bundleWorkflowUID: bundleTestUID}})
+	require.ErrorContains(t, err, "unused issue mappings")
 }
