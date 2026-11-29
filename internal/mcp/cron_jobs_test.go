@@ -280,6 +280,7 @@ func TestCronAuthorityAndCapabilities(t *testing.T) {
 				args map[string]any
 			}{
 				{"cron_capabilities", map[string]any{}},
+				{"cron_runtimes", map[string]any{}},
 				{"cron_job_create", map[string]any{"uid": cronNewUID(t, s), "name": "Denied", "definition": cronDefinition()}},
 			} {
 				result := cronCall(t, s, call.name, call.args)

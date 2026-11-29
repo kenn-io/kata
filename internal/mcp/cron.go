@@ -51,6 +51,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	read := toolHints(true, false, false)
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
+	addCronTool(server, "kata.cron_runtimes", "List cron runtimes", "Read the selected daemon’s local runtime observations and version warnings. These observations do not establish eligibility.", read, h.cronRuntimes)
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata.cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts.", toolHints(false, false, false), h.cronJobCreate)
@@ -75,6 +76,10 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		return nil, zero, err
 	}
 	switch response := any(value).(type) {
+	case *generated.RuntimeInventory:
+		for i := range response.Runtimes {
+			response.Runtimes[i].Actor = authorname.Display(response.Runtimes[i].Actor)
+		}
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
 		displayCronEvents(response.Events)
