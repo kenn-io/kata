@@ -636,6 +636,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			cfg.federationCredentialStore(),
 			cfg.FederationWake,
 			EnsureFederationReplicaParams{
+				HubClientFactory:     cfg.FederationHubClient,
 				HubURL:               in.Body.HubURL,
 				HubProjectID:         in.Body.HubProjectID,
 				HubProjectUID:        in.Body.HubProjectUID,
@@ -1311,6 +1312,9 @@ func federationReplicaAPIError(err error) error {
 			http.StatusConflict, "not_a_spoke",
 			"federation binding is not a spoke", "", nil,
 		)
+	}
+	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
+		return federationFeatureError(err)
 	}
 	var serviceErr *FederationReplicaError
 	if !errors.As(err, &serviceErr) {

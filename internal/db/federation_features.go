@@ -18,6 +18,9 @@ import (
 // CronEventFeature identifies support for all cron definitions, runs and native delivery state.
 const CronEventFeature = "cron_v1"
 
+// CronRunSessionsEventFeature identifies session-bearing run summaries.
+const CronRunSessionsEventFeature = "cron_run_sessions_v1"
+
 // IssueMoveEventFeature identifies support for moving issues between projects.
 const IssueMoveEventFeature = "issue_move_v1"
 
@@ -35,7 +38,7 @@ const RepeatedAdoptionEventFeature = "repeated_adoption_v1"
 const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature
+const SupportedEventFeatures = CronEventFeature + "," + CronRunSessionsEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -65,13 +68,35 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	native, nativeErr := payloadHasNativeRecurringState(kind, payload)
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
-	if err := cmp.Or(nativeErr, zoneErr, originErr); err != nil {
+	sessions, sessionsErr := runSessionFeature(kind, payload)
+	if err := cmp.Or(nativeErr, zoneErr, originErr, sessionsErr); err != nil {
 		return "", err
 	}
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	return MergeEventFeatures(EventRequiredFeatures(kind), zone, origin), nil
+	return MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, sessions), nil
+}
+
+func runSessionFeature(kind, payload string) (string, error) {
+	if !strings.HasPrefix(kind, "cron.run.") {
+		return "", nil
+	}
+	if payload == "" {
+		payload = "{}"
+	}
+	var body struct {
+		Summary map[string]jsontext.Value `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		return "", err
+	}
+	_, sessions := body.Summary["sessions"]
+	_, incomplete := body.Summary["sessions_incomplete"]
+	if sessions || incomplete {
+		return CronRunSessionsEventFeature, nil
+	}
+	return "", nil
 }
 
 func payloadZonedDateFeature(kind, payload string) (string, error) {
@@ -426,7 +451,7 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 			}
 			out.Binding = binding
 		}
-		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil {
+		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil || RequireEventFeatures(in.Features, CronRunSessionsEventFeature) != nil {
 			if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
 				return out, err
 			}
@@ -556,4 +581,32 @@ func requireFederationEventFeatures(features string, event Event) (string, error
 		return "", err
 	}
 	return required, RequireEventFeatures(features, required)
+}
+
+// RequireCurrentRunSessionFeature protects current evidence from an older
+// direct pusher whose metadata negotiation raced a newer hub observation.
+// Call only for fresh events within the ingest transaction.
+func RequireCurrentRunSessionFeature(ctx context.Context, tx *sql.Tx, projectID int64, features string, event RemoteEvent) error {
+	if RequireEventFeatures(features, CronRunSessionsEventFeature) == nil || (event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot") {
+		return nil
+	}
+	var body struct {
+		UID string `json:"uid"`
+	}
+	if err := json.Unmarshal(event.Payload, &body); err != nil {
+		return err
+	}
+	var summary string
+	err := tx.QueryRowContext(ctx, `SELECT summary_json FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, body.UID).Scan(&summary)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	required, err := runSessionFeature(event.Type, `{"summary":`+summary+`}`)
+	if err != nil {
+		return err
+	}
+	return RequireEventFeatures(features, required)
 }

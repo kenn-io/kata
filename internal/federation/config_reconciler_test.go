@@ -251,8 +251,9 @@ func (s baseCredentialStore) DeleteFederationCredential(
 	return s.delegate.DeleteFederationCredential(ctx, projectUID)
 }
 
+// Embed the concrete store so adoption preflight can open its read transaction.
 type failAdoptionLookupAfterRekeyStore struct {
-	db.Storage
+	*sqlitestore.Store
 	mu          sync.Mutex
 	credentials *fakeCredentialStore
 	localUID    string
@@ -262,8 +263,9 @@ type failAdoptionLookupAfterRekeyStore struct {
 
 type replicaCallKindContextKey struct{}
 
+// Keep BeginTx available while controlling the replica lookup order.
 type orderedReplicaServiceStore struct {
-	db.Storage
+	*sqlitestore.Store
 	hubProjectUID string
 	mu            sync.Mutex
 	seen          map[string]bool
@@ -272,7 +274,7 @@ type orderedReplicaServiceStore struct {
 }
 
 func newOrderedReplicaServiceStore(
-	store db.Storage, hubUID string, kinds ...string,
+	store *sqlitestore.Store, hubUID string, kinds ...string,
 ) *orderedReplicaServiceStore {
 	arrived := make(map[string]chan struct{}, len(kinds))
 	release := make(map[string]chan struct{}, len(kinds))
@@ -281,7 +283,7 @@ func newOrderedReplicaServiceStore(
 		release[kind] = make(chan struct{})
 	}
 	return &orderedReplicaServiceStore{
-		Storage: store, hubProjectUID: hubUID,
+		Store: store, hubProjectUID: hubUID,
 		seen: make(map[string]bool), arrived: arrived, release: release,
 	}
 }
@@ -306,7 +308,7 @@ func (s *orderedReplicaServiceStore) ProjectByUID(
 			}
 		}
 	}
-	return s.Storage.ProjectByUID(ctx, projectUID)
+	return s.Store.ProjectByUID(ctx, projectUID)
 }
 
 func (s *failAdoptionLookupAfterRekeyStore) ProjectByUID(
@@ -321,7 +323,7 @@ func (s *failAdoptionLookupAfterRekeyStore) ProjectByUID(
 		return db.Project{}, errors.New("injected project lookup failure")
 	}
 	s.mu.Unlock()
-	return s.Storage.ProjectByUID(ctx, projectUID)
+	return s.Store.ProjectByUID(ctx, projectUID)
 }
 
 func newFakeCredentialStore() *fakeCredentialStore {
@@ -1172,7 +1174,7 @@ func TestReconcileMappingAtomicRekeyCrashBeforeAdoptionReusesHubKeyOnRestart(t *
 	require.NoError(t, err)
 	credentials := newFakeCredentialStore()
 	store := &failAdoptionLookupAfterRekeyStore{
-		Storage: baseStore, credentials: credentials,
+		Store: baseStore, credentials: credentials,
 		localUID: project.UID, hubUID: hubProjectUID,
 	}
 	manual := managedCredential()
@@ -1190,9 +1192,12 @@ func TestReconcileMappingAtomicRekeyCrashBeforeAdoptionReusesHubKeyOnRestart(t *
 	)
 	require.Error(t, firstErr)
 	assert.ErrorIs(t, firstErr, federation.ErrLocalStorage)
+	assert.True(t, store.failed, "the injected lookup failure must occur after rekey")
 	require.Len(t, hub.enrollmentCalls, 1)
 	assert.Equal(t, manual.Token, hub.enrollmentCalls[0].Token)
 	require.Len(t, credentials.rekeyCalls, 1)
+	assert.Equal(t, project.UID, credentials.rekeyCalls[0].FromProjectUID)
+	assert.Equal(t, hubProjectUID, credentials.rekeyCalls[0].ToProjectUID)
 	assert.Empty(t, credentials.storeCalls)
 	assert.Empty(t, credentials.deleteCalls)
 	assert.Zero(t, wakes)
@@ -1245,10 +1250,16 @@ func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t 
 	)
 	credentials := newFakeCredentialStore()
 	hubProjectEnsured := make(chan struct{})
+	releaseHubEnsure := make(chan struct{})
 	var ensureOnce sync.Once
 	hub := newFakeHub()
 	hub.onEnsureProject = func() {
 		ensureOnce.Do(func() { close(hubProjectEnsured) })
+		// Let the manual join finish before H1 can reserve a credential.
+		select {
+		case <-releaseHubEnsure:
+		case <-ctx.Done():
+		}
 	}
 
 	manualParams := daemon.EnsureFederationReplicaParams{
@@ -1297,6 +1308,7 @@ func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t 
 		require.FailNow(t, "wait for manual H2 join", "error: %v", ctx.Err())
 	}
 	require.NoError(t, err)
+	close(releaseHubEnsure)
 	select {
 	case err = <-configResult:
 	case <-ctx.Done():

@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-11-27
+last_edited: 2026-11-28
 ---
 
 # Federation
@@ -2692,6 +2692,16 @@ before upgrading those projects' peers or adapters. This cron restriction does
 not require coordinated upgrades for projects that only synchronize ordinary
 issues. A newer CLI feature may also need a newer daemon API; see the
 [API version history](../reference/http-api.md#version-history).
+
+For run sessions, upgrade the hub first and then receiving spokes and relays.
+An older peer can receive the compatible prefix of history, but stops at the first
+session-bearing event with `unsupported_event_features`. A checkpoint containing
+session evidence is also withheld until the receiver supports it. Adoption or a
+push-enabled rejoin checks the direct hub before changing project state. Direct
+legacy replay preflight walks available history when negotiating with an older
+peer; ordinary negotiation does not scan the run projection. See
+[run evidence](../reference/cron.md#independent-run-evidence) for write and
+last-writer-wins guidance.
 
 ### When a spoke is newer than its hub
 

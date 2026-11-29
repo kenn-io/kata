@@ -1,13 +1,18 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-27
+last_edited: 2026-11-28
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Record agent session evidence on cron runs with daemon API `0.76.0` and view
+  it in run details. Each observation replaces the summary: omitting sessions
+  clears them, so resend sessions and `sessions_incomplete` to keep them. See
+  [run evidence](reference/cron.md#independent-run-evidence) for federation upgrade guidance.
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's

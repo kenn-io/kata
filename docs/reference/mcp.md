@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-11-21
+last_edited: 2026-11-28
 ---
 
 # Model Context Protocol server
@@ -551,7 +551,8 @@ defaults. `kata.cron_run_observe` requires a caller-retained run UID,
 `expected_revision` (`0` for new evidence), a job or workflow reference with
 its definition event UID, status, and a versioned summary. Identical retries
 return `replayed: true`, while distinct run UIDs for one scheduled occurrence
-remain separate observations. Recording evidence does not launch execution,
+remain separate observations. Session evidence and clearing follow the
+[run summary rules](cron.md#independent-run-evidence). Recording evidence does not launch execution,
 claim an issue, or change its status.
 
 Enabled native `notify` jobs activate the existing daemon delivery, while
