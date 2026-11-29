@@ -203,8 +203,11 @@ func checkCronAccessTeamDeletion(t *testing.T, store db.Storage) error {
 	policy.Observe = policy.Define
 	policy, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
 	require.NoError(t, err)
-	_, err = store.DeleteTeam(ctx, team.UID, "owner")
+	deleted, err := store.DeleteTeam(ctx, team.UID, "owner")
 	require.NoError(t, err)
+	// Narrowing is audited by the team deletion event in the same transaction.
+	require.Equal(t, "team.deleted", deleted.Type)
+	require.Contains(t, deleted.Payload, team.UID)
 	got, err := store.CronAccessPolicy(ctx, p.UID)
 	require.NoError(t, err)
 	require.Equal(t, policy.Revision+1, got.Revision)

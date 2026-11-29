@@ -471,6 +471,12 @@ team UIDs. Concurrent edits return `409 revision_conflict`; reload the policy
 before retrying. Successful writes publish the exact daemon-local
 `project.cron_access_changed` audit event.
 
+Deleting a team removes it from every grant that lists it, so a grant can lose
+its last team and deny that operation. The same transaction records the change
+through the existing `team.deleted` audit event, not a separate
+`project.cron_access_changed` event. Read each policy's new revision with
+`kata cron access show`.
+
 Ordinary cron API refusals return `403 cron_permission_denied` and name the
 missing grant in the hint. Fresh downstream federation events use the receiving
 hub's policy and the authenticated hop enrollment's actor. A refusal is a
