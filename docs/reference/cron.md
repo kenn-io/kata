@@ -140,7 +140,9 @@ restrictions can also refuse a save after `valid:true`, and later state or
 authorization changes can invalidate one.
 
 The result includes the trimmed `name`, normalized `definition`, `errors`,
-and `warnings`. The definition is null when decoding fails. Errors stop at
+and `warnings`. The definition is null when decoding fails. A job
+document must include `enabled`, as create requires; the CLI and MCP supply `false` when a
+definition omits it, as saving does. Errors stop at
 the first failing stage: `request` (name or CLI parent option), `document` (portable rules),
 `revision` (UID and expected event), `ownership` (native parent and progress),
 or `dependencies` (referenced workflow or issue). A revision error includes

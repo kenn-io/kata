@@ -26,6 +26,17 @@ func (o *cronCLIOptions) validationRequestBody(cmd *cobra.Command) ([]byte, erro
 	if err := mergeCronUID(fields, "expected_event_uid", &o.expectedEventUID); err != nil {
 		return nil, err
 	}
+	if o.resource == "job" {
+		// `cron job create --file` reads a missing or null `enabled` as false,
+		// while the daemon requires the member; send what create would save.
+		var members map[string]jsontext.Value
+		if err := json.Unmarshal(fields["definition"], &members); err == nil && members != nil && (members["enabled"] == nil || members["enabled"].Kind() == 'n') {
+			members["enabled"] = jsontext.Value(`false`)
+			if fields["definition"], err = json.Marshal(members); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return json.Marshal(fields)
 }
 

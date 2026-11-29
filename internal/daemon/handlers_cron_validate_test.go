@@ -46,6 +46,19 @@ func TestCronValidateHTTP(t *testing.T) {
 		require.Equal(t, float64(7), item["occurrences"], "count does not shorten the collision horizon")
 		require.Equal(t, "paused", out["warnings"].([]any)[0].(map[string]any)["code"])
 	})
+	t.Run("enabled is required as on create", func(t *testing.T) {
+		definition := map[string]any{"version": 1, "kind": "job", "trigger": map[string]any{"kind": "manual"}, "action": map[string]any{"kind": "execute", "prompt": "Inspect"}, "issue": map[string]any{"kind": "per-run", "title": "Inspection"}, "overlap": "forbid", "catchup": "all"}
+		body := map[string]any{"name": "Inspect", "definition": definition}
+		status, raw := cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), body)
+		require.Equal(t, http.StatusOK, status, string(raw))
+		var out db.CronValidation
+		require.NoError(t, json.Unmarshal(raw, &out))
+		require.False(t, out.Valid)
+		require.Equal(t, "document", out.Errors[0].Stage)
+		body["actor"] = "operator"
+		status, _ = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
+		require.Equal(t, http.StatusBadRequest, status, "create refuses the same document")
+	})
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	for _, resource := range []string{"jobs", "workflows"} {
