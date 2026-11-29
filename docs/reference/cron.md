@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-20
+last_edited: 2026-11-28
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -427,7 +427,7 @@ Cron workflows store reusable adapter steps. Execution jobs and workflows need a
 
 ## Capabilities
 
-Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises only `cron_v1`, covering portable definitions, run observations, and native recurring child delivery. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
+Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1` for portable definitions, run observations, and native recurring child delivery, and `cron_run_sessions_v1` for session evidence. The CLI also reports `cli_features` for its own supported input. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
 ### Upgrade limits
 
@@ -467,7 +467,7 @@ The HTTP operation is `PUT /api/v1/projects/{project_id}/cron/runs/{run_uid}`, w
   "teammate": "adapter",
   "executor_label": "local-worker",
   "status": "running",
-  "summary": {"version": 1, "message": "Review started"},
+  "summary": {"version": 1, "message": "Review started", "sessions": [{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}], "sessions_incomplete": true},
   "expected_revision": 0
 }
 ```
@@ -476,11 +476,61 @@ You must supply at least one paired job and event reference or workflow and even
 
 UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, and `unknown`, and they impose no transition or launch protocol. Summary version 1 permits a message and nonnegative integer input and output token counts and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
 
+A summary may include `sessions`, a list of 1–64 `{agent, session_id, step}` objects with unique agent and session ID pairs. `step` is an optional portable step key; agent names and session IDs follow the [closing-session transcript rules](configuration.md#closing-session-transcripts). Set `sessions_incomplete` to `true` when the list may omit sessions; otherwise omit it. Each observation replaces the complete summary, so omitting sessions clears them. To keep sessions, resend them and `sessions_incomplete` in every later observation. The returned `run.summary` shows what was kept. Project readers, federated peers, and backups can see these identifiers. The TUI shows the first eight characters of each ID; `kata cron run show <run-uid> --json` returns the full ID.
+
+For example, a final observation repeats the sessions from the earlier observation and uses its current revision:
+
+```json
+{
+  "job_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAA",
+  "definition_event_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+  "occurrence_key": "daily:2026-10-06",
+  "actor": "worker",
+  "teammate": "adapter",
+  "executor_label": "local-worker",
+  "status": "succeeded",
+  "summary": {
+    "version": 1,
+    "sessions": [{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}],
+    "sessions_incomplete": true
+  },
+  "expected_revision": 1
+}
+```
+
+Session evidence requires daemon API `0.76.0` and `cron_run_sessions_v1`. Adapters should check both `cli_features` and the hub's `event_features`; older CLIs reject the fields. Disabled, push-disabled, and relayed spoke bindings refuse observations containing sessions, but accept session-free observations. Older binaries cannot read, list, or export runs with sessions; keep a backup from before the first such observation if rollback is needed. Restoring it discards later changes. See [federation compatibility](../operations/federation.md#compatibility-and-rolling-upgrades).
+
+Run evidence follows last-writer-wins by observation time. If an older relayed peer that has not received a run's sessions continues that same run, its session-free observation can replace them. Record each run's sessions and updates through one daemon, and upgrade relayed peers before recording sessions on shared runs.
+
 A new observation uses expected revision 0, while a changed observation requires its current revision. An identical retry of the same UID and canonical evidence returns `replayed: true`, emits no event, and changes no revision even when its expected revision is stale. A different immutable identity always conflicts. Authenticated actor attribution overrides an untrusted request actor, and Kata rechecks revocation in the write transaction. Logging does not change an issue's owner, dates, lease, status, or readiness.
 
 Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
+
+### Live run cost
+
+Configure [AgentsView usage](configuration.md#agentsview-usage) on the serving
+daemon (API `0.77.0` or later), then run `kata cron run usage <run-uid>`. Add `--json` for the full
+response or `--agent` for agent output. Cost is read on demand and is not
+stored, federated, included in snapshots, or written to run evidence.
+
+A complete total prices every recorded session. A partial total ends in `+`
+and is a floor; the output names unpriced sessions and explains an incomplete
+session list. Unknown means no recorded session could be priced or the recorded
+list is incomplete and empty. Unsupported source versions, upstream failures,
+and an exhausted lookup budget are reported per session. A run with no sessions
+causes no AgentsView request. Zero cost is distinct from missing
+cost. Computed and mixed prices carry `~`.
+
+Each total prices exactly the recorded sessions, each by its own usage. AgentsView
+stores a subagent's transcript as a separate session. Record a child's session ID
+to include its cost, and set `sessions_incomplete` when the list may omit sessions.
+Kata never infers or counts an unrecorded session. Matching canonical session IDs
+are counted once.
+
+Every open fetches current usage from AgentsView. If a session has not been
+indexed yet, it reads “not in AgentsView yet”; run the command again.
 
 ## Native issue planning dates
 
@@ -509,7 +559,7 @@ Shared `enabled` configuration does not activate an adapter installation. Each a
 
 A job can name its adapter in `options.adapter`. An adapter does not schedule or manually run a job whose key names another adapter, and it reports why in its own status. Any adapter can run a job without the key, while Kata stores the key and arbitrates nothing. The value names an adapter rather than an installation, and each adapter decides which of its installations runs the job. `herdr-kata` and `tern-kata` are examples, and each adapter documents its own value. Adapters that do not read the key ignore it; for example, Herdr Kata v0.1.0 logs `ignored options key: adapter` and still runs the job.
 
-Local transcripts, process IDs, session handles, credentials, and delivery buffers are not shared run evidence. An adapter can buffer a failed observation write and retry it later without blocking its own work.
+Local transcripts, process IDs, credentials, and delivery buffers are not shared run evidence. An adapter can buffer a failed observation write and retry it later without blocking its own work.
 
 Before starting new scheduled work, the adapter must refresh current definitions; offline cached data is for labeled reads. Portable `cron` triggers use the configured trigger timezone, and issue-date triggers use the planning-date instant above, where issue timezone, recurrence fallback, daemon default, and UTC remain authoritative. Future `scheduled_on` and `someday` defer ordinary execute readiness, while `deadline_on` never does. Deadline actions are notification-only.
 
@@ -544,6 +594,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/restore` | `restoreCronWorkflow` | `workflow restore` | `cron_workflow_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 
 `kata.cron_new_uid` generates a UID locally and has no HTTP route.

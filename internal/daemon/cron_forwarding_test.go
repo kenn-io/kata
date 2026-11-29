@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -503,4 +504,47 @@ func TestCronSpokeForwardPreservesUIDPath(t *testing.T) {
 	current, err := f.hub.DB.CronJob(t.Context(), f.hp.ID, uid)
 	require.NoError(t, err)
 	require.Equal(t, initial.Body.Job.DefinitionEventUID, current.DefinitionEventUID)
+}
+
+// cronObservationGateStore stands in for a backend with advisory project locks.
+// The coordinator discovers TryAcquireFederationProjectSharedLock through its
+// optional backend interface, so the handler's admission is observable without
+// scheduling: the lock is held when the local write starts and released only
+// after the handler returns.
+type cronObservationGateStore struct {
+	db.Storage
+	held        atomic.Int32
+	acquired    atomic.Int32
+	heldAtWrite atomic.Int32
+}
+
+func (s *cronObservationGateStore) TryAcquireFederationProjectSharedLock(context.Context, int64) (func(), bool, error) {
+	s.acquired.Add(1)
+	s.held.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { s.held.Add(-1) }) }, true, nil
+}
+
+func (s *cronObservationGateStore) ObserveCronRun(ctx context.Context, in db.ObserveCronRun) (db.CronRunObservationResult, error) {
+	s.heldAtWrite.Store(s.held.Load())
+	return s.Storage.ObserveCronRun(ctx, in)
+}
+
+func TestCronSessionObservationHoldsFederationAdmission(t *testing.T) {
+	var guarded *cronObservationGateStore
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+		guarded = &cronObservationGateStore{Storage: cfg.DB}
+		guarded.heldAtWrite.Store(-1)
+		cfg.DB = guarded
+	})
+	definition := cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "skip"}
+	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Name: "Review", Actor: "tester", Definition: definition})
+	require.NoError(t, err)
+	body := map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "running", "expected_revision": 0, "summary": map[string]any{"version": 1, "sessions_incomplete": true}}
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, cronHTTPUID(t))
+	response, raw := envDoRaw(t, f.target, http.MethodPut, path, body, nil)
+	require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
+	require.EqualValues(t, 1, guarded.acquired.Load(), "a session-bearing observation must take the federation admission")
+	require.EqualValues(t, 1, guarded.heldAtWrite.Load(), "federation admission must be held when the write starts")
+	require.Zero(t, guarded.held.Load(), "federation admission must be released after the request")
 }

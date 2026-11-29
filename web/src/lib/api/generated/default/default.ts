@@ -124,6 +124,7 @@ import type {
   ForceReleaseIssueLeasePathParameters,
   GetConnectorStatusPathParameters,
   GetCronCapabilitiesPathParameters,
+  GetCronRunUsagePathParameters,
   GetExternalRootBridgeParams,
   GetExternalRootBridgePathParameters,
   GetFederationBridgeStatusPathParameters,
@@ -300,6 +301,7 @@ import type {
   RunIssueSyncOncePathParameters,
   RunIssueSyncOnceRequestBody,
   RunIssueSyncOnceResponseBody,
+  RunUsage,
   SearchFederationProjectParams,
   SearchFederationProjectPathParameters,
   SearchIssuesParams,
@@ -3013,6 +3015,39 @@ export const observeCronRun = async (
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(observeCronRunBody),
+  })
+}
+
+export type getCronRunUsageResponse200 = {
+  data: RunUsage
+  status: 200
+}
+
+export type getCronRunUsageResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getCronRunUsageResponseSuccess = getCronRunUsageResponse200 & {
+  headers: Headers
+}
+export type getCronRunUsageResponseError = getCronRunUsageResponseDefault & {
+  headers: Headers
+}
+
+export type getCronRunUsageResponse = getCronRunUsageResponseSuccess | getCronRunUsageResponseError
+
+export const getGetCronRunUsageUrl = ({ projectId, runUid }: GetCronRunUsagePathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/runs/${encodeURIComponent(String(runUid))}/usage`
+}
+
+export const getCronRunUsage = async (
+  { projectId, runUid }: GetCronRunUsagePathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<getCronRunUsageResponse> => {
+  return orvalFetch<getCronRunUsageResponse>(getGetCronRunUsageUrl({ projectId, runUid }), {
+    ...options,
+    method: 'GET',
   })
 }
 

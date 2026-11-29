@@ -497,6 +497,14 @@ before it accepts any response cursor. An empty requirement from an unused old
 hub does not prove support: cron publication first fetches metadata and
 requires the server's positive support advertisement.
 
+`cron_run_sessions_v1` is required by payloads carrying session evidence,
+including history and checkpoint snapshots. Relay release permits the compatible
+prefix before the first unsupported payload. Direct legacy replay preflight walks
+available history for older peers; routine negotiation does not scan the run
+projection. Direct ingest guards fresh legacy observations of runs with sessions;
+relay ingress retains the ordinary observation fold. See the
+[operator upgrade guidance](../operations/federation.md#compatibility-and-rolling-upgrades).
+
 Wire envelope compatibility is independent of database schema upgrades.
 `db.FederationEventWireVersion` explicitly maps the supported legacy publication
 events to envelope version 30 and cron events to version 31 plus
@@ -517,7 +525,8 @@ status and summary. Event HLC and event UID order observations, while baseline
 envelopes preserve their original observation clocks. Separate executions of
 one occurrence have distinct run UIDs and are accepted independently. Retries
 of the same observation use the existing run identity and idempotency behavior.
-Raw logs, secrets, filesystem paths and process or session handles stay local.
+Raw logs, secrets, filesystem paths and process handles stay local. Portable
+session identifiers can be included in summaries.
 
 Ordinary spoke pushes publish definitions and run observations. Adoption,
 replica reset and backup/restore preserve portable definitions and history
