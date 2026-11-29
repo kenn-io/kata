@@ -53,13 +53,6 @@ type CronAccess struct {
 	Observe bool `json:"observe"`
 }
 
-// CronAccessStorage administers local authority and returns the exact audit event.
-type CronAccessStorage interface {
-	CronAccessPolicy(context.Context, string) (ProjectCronAccessPolicy, error)
-	SetCronAccessPolicy(context.Context, ProjectCronAccessPolicy, string) (ProjectCronAccessPolicy, Event, error)
-	CronActorAccess(context.Context, string, string) (CronAccess, error)
-}
-
 type cronAccessDocument struct {
 	Version  int       `json:"version"`
 	Revision int64     `json:"revision"`

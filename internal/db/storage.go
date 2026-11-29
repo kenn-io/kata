@@ -16,7 +16,10 @@ import (
 // Production entry points hold a db.Storage; backend selection happens
 // through the storeopen DSN dispatcher.
 type Storage interface {
-	CronAccessStorage
+	// Local cron grants; the audit event is returned exactly as committed.
+	CronAccessPolicy(context.Context, string) (ProjectCronAccessPolicy, error)
+	SetCronAccessPolicy(context.Context, ProjectCronAccessPolicy, string) (ProjectCronAccessPolicy, Event, error)
+	CronActorAccess(context.Context, string, string) (CronAccess, error)
 	// Shared definitions, native recurring delivery and independently attributed execution evidence.
 	ObserveCronRun(context.Context, ObserveCronRun) (CronRunObservationResult, error)
 	CronRun(context.Context, int64, string) (CronRunView, error)
