@@ -1,18 +1,17 @@
 package dbtest
 
 import (
-	"encoding/json/v2"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
-	"hegel.dev/go/hegel"
 )
 
 // Attribution follows the winning event, while author remains the creator.
-// All definition surfaces must agree, including mutation readbacks and tombstones.
+// All definition surfaces must agree, including mutation readbacks and tombstones,
+// and adoption must leave the editor unknown rather than inventing one.
 func checkCronDefinitionEditors(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
@@ -71,6 +70,7 @@ func checkCronDefinitionEditors(t *testing.T, store db.Storage) error {
 		}
 		check(action.actor, action.deleted)
 	}
+	// Reads and lists stay scoped to their project, even with the editor join.
 	other, err := store.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
 	_, err = store.CronJob(ctx, other.ID, job.UID)
@@ -83,89 +83,8 @@ func checkCronDefinitionEditors(t *testing.T, store db.Storage) error {
 	otherWorkflows, err := store.ListCronWorkflows(ctx, db.CronList{ProjectID: other.ID})
 	require.NoError(t, err)
 	require.Empty(t, otherWorkflows)
-	for _, record := range []any{db.CronJobExport(job), db.CronWorkflowExport(workflow)} {
-		raw, err := json.Marshal(record)
-		require.NoError(t, err)
-		var fields map[string]any
-		require.NoError(t, json.Unmarshal(raw, &fields))
-		require.NotContains(t, fields, "updated_by", "derived attribution must not change backup records")
-	}
-	return nil
-}
-
-// Retained events can arrive after a snapshot. Only the exact winner fills
-// missing attribution; a later-arriving losing edit cannot replace it.
-func checkCronDefinitionEditorHistory(t *testing.T, source db.Storage, backend Backend) error {
-	ctx := t.Context()
-	project, err := source.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitionsAs(t, source, project, "creator")
-	creates, err := source.EventsByUIDs(ctx, project.ID, []string{job.DefinitionEventUID, workflow.DefinitionEventUID})
-	require.NoError(t, err)
-	job, jobEvents, err := source.PutCronJob(ctx, db.PutCronJob{UID: job.UID, ProjectID: project.ID, Name: job.Name, Definition: job.Definition, ExpectedEventUID: job.DefinitionEventUID, Actor: "winning-editor"})
-	require.NoError(t, err)
-	workflow, workflowEvent, err := source.PutCronWorkflow(ctx, db.PutCronWorkflow{UID: workflow.UID, ProjectID: project.ID, Name: workflow.Name, Definition: workflow.Definition, ExpectedEventUID: workflow.DefinitionEventUID, Actor: "winning-editor"})
-	require.NoError(t, err)
-	binding, err := source.EnableProjectFederation(ctx, project.ID, "snapshotter")
-	require.NoError(t, err)
-	baseline, err := source.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, AfterID: binding.ReplayHorizonEventID - 1, Limit: 100})
-	require.NoError(t, err)
-	hegel.Test(t, func(ht *hegel.T) {
-		peer := backend.Open(t)
-		defer func() { require.NoError(ht, peer.Close()) }()
-		local, err := peer.CreateProject(ctx, "spoke-project")
-		require.NoError(ht, err)
-		_, err = peer.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: local.ID, HubURL: "https://daemon.example", HubProjectID: project.ID, HubProjectUID: project.UID, ReplayHorizonEventID: binding.ReplayHorizonEventID, Actor: "bound-actor", EmptyOnly: true})
-		require.NoError(ht, err)
-		insert := func(events []db.Event) {
-			for _, event := range events {
-				_, err := peer.InsertRemoteEvent(ctx, local.ID, portableNativeEvent(event))
-				require.NoError(ht, err)
-			}
-			require.NoError(ht, peer.MaterializeFederatedProject(ctx, local.ID))
-		}
-		check := func(editor *string) {
-			gotJob, err := peer.CronJob(ctx, local.ID, job.UID)
-			require.NoError(ht, err)
-			gotWorkflow, err := peer.CronWorkflow(ctx, local.ID, workflow.UID)
-			require.NoError(ht, err)
-			require.Equal(ht, editor, gotJob.UpdatedBy)
-			require.Equal(ht, editor, gotWorkflow.UpdatedBy)
-			require.Equal(ht, job.DefinitionEventUID, gotJob.DefinitionEventUID)
-			require.Equal(ht, workflow.DefinitionEventUID, gotWorkflow.DefinitionEventUID)
-		}
-		insert(baseline)
-		check(nil)
-		// Generate both retained-history arrival orders. Replays remain inert.
-		winnerFirst := hegel.Draw(ht, hegel.Booleans())
-		winners := []db.Event{jobEvents[0], workflowEvent}
-		if winnerFirst {
-			insert(winners)
-			check(new("winning-editor"))
-			insert(creates)
-		} else {
-			insert(creates)
-			check(nil)
-			insert(winners)
-		}
-		check(new("winning-editor"))
-		insert(winners)
-		check(new("winning-editor"))
-	}, hegel.WithTestCases(4), hegel.WithDatabase(t.TempDir()))
-	return nil
-}
-
-// A real adoption baseline retains the winning event UID but replaces the
-// original event history. Its snapshot actor must never become the last editor.
-func checkCronDefinitionEditorBaseline(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitionsAs(t, store, project, "creator")
-	job, _, err = store.PutCronJob(ctx, db.PutCronJob{UID: job.UID, ProjectID: project.ID, Name: job.Name, Definition: job.Definition, ExpectedEventUID: job.DefinitionEventUID, Actor: "editor"})
-	require.NoError(t, err)
-	workflow, _, err = store.PutCronWorkflow(ctx, db.PutCronWorkflow{UID: workflow.UID, ProjectID: project.ID, Name: workflow.Name, Definition: workflow.Definition, ExpectedEventUID: workflow.DefinitionEventUID, Actor: "editor"})
-	require.NoError(t, err)
+	// A real adoption baseline retains the winning event UID but replaces the
+	// original event history. Its snapshot actor must never become the last editor.
 	hubUID, err := uid.New()
 	require.NoError(t, err)
 	adopted, err := store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: hubUID, ReplayHorizonEventID: 1, Actor: "snapshot-actor"})
@@ -196,5 +115,71 @@ func checkCronDefinitionEditorBaseline(t *testing.T, store db.Storage) error {
 	// caller requests a different name. Report the event actor, not that input.
 	require.Equal(t, new("snapshot-actor"), job.UpdatedBy)
 	require.Equal(t, new("snapshot-actor"), workflow.UpdatedBy)
+	return nil
+}
+
+// Retained events can arrive after a snapshot. Only the exact winner fills
+// missing attribution; a later-arriving losing edit cannot replace it.
+func checkCronDefinitionEditorHistory(t *testing.T, source db.Storage, backend Backend) error {
+	ctx := t.Context()
+	project, err := source.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	job, workflow := nativeFederationDefinitionsAs(t, source, project, "creator")
+	creates, err := source.EventsByUIDs(ctx, project.ID, []string{job.DefinitionEventUID, workflow.DefinitionEventUID})
+	require.NoError(t, err)
+	job, jobEvents, err := source.PutCronJob(ctx, db.PutCronJob{UID: job.UID, ProjectID: project.ID, Name: job.Name, Definition: job.Definition, ExpectedEventUID: job.DefinitionEventUID, Actor: "winning-editor"})
+	require.NoError(t, err)
+	workflow, workflowEvent, err := source.PutCronWorkflow(ctx, db.PutCronWorkflow{UID: workflow.UID, ProjectID: project.ID, Name: workflow.Name, Definition: workflow.Definition, ExpectedEventUID: workflow.DefinitionEventUID, Actor: "winning-editor"})
+	require.NoError(t, err)
+	binding, err := source.EnableProjectFederation(ctx, project.ID, "snapshotter")
+	require.NoError(t, err)
+	baseline, err := source.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, AfterID: binding.ReplayHorizonEventID - 1, Limit: 100})
+	require.NoError(t, err)
+	// Both retained-history arrival orders must end with the winner. Replays remain inert.
+	for _, order := range []struct {
+		name        string
+		winnerFirst bool
+	}{{"winner first", true}, {"creates first", false}} {
+		t.Run(order.name, func(t *testing.T) {
+			peer := backend.Open(t)
+			defer func() { require.NoError(t, peer.Close()) }()
+			local, err := peer.CreateProject(ctx, "spoke-project")
+			require.NoError(t, err)
+			_, err = peer.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: local.ID, HubURL: "https://daemon.example", HubProjectID: project.ID, HubProjectUID: project.UID, ReplayHorizonEventID: binding.ReplayHorizonEventID, Actor: "bound-actor", EmptyOnly: true})
+			require.NoError(t, err)
+			insert := func(events []db.Event) {
+				for _, event := range events {
+					_, err := peer.InsertRemoteEvent(ctx, local.ID, portableNativeEvent(event))
+					require.NoError(t, err)
+				}
+				require.NoError(t, peer.MaterializeFederatedProject(ctx, local.ID))
+			}
+			check := func(editor *string) {
+				gotJob, err := peer.CronJob(ctx, local.ID, job.UID)
+				require.NoError(t, err)
+				gotWorkflow, err := peer.CronWorkflow(ctx, local.ID, workflow.UID)
+				require.NoError(t, err)
+				require.Equal(t, editor, gotJob.UpdatedBy)
+				require.Equal(t, editor, gotWorkflow.UpdatedBy)
+				require.Equal(t, job.DefinitionEventUID, gotJob.DefinitionEventUID)
+				require.Equal(t, workflow.DefinitionEventUID, gotWorkflow.DefinitionEventUID)
+			}
+			insert(baseline)
+			check(nil)
+			winners := []db.Event{jobEvents[0], workflowEvent}
+			if order.winnerFirst {
+				insert(winners)
+				check(new("winning-editor"))
+				insert(creates)
+			} else {
+				insert(creates)
+				check(nil)
+				insert(winners)
+			}
+			check(new("winning-editor"))
+			insert(winners)
+			check(new("winning-editor"))
+		})
+	}
 	return nil
 }

@@ -55,8 +55,7 @@ type scenario struct {
 }
 
 var storageScenarios = []scenario{
-	{name: "cron definition editors", methods: []string{"PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows"}, run: checkCronDefinitionEditors},
-	{name: "cron definition editor baseline", methods: []string{"AdoptProjectIntoFederation", "PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows"}, run: checkCronDefinitionEditorBaseline},
+	{name: "cron definition editors", methods: []string{"AdoptProjectIntoFederation", "PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows"}, run: checkCronDefinitionEditors},
 	{name: "cron definition editor retained history", methods: []string{"InsertRemoteEvent", "MaterializeFederatedProject", "CronJob", "CronWorkflow"}, runWithBackend: checkCronDefinitionEditorHistory},
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},
