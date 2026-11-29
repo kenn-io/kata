@@ -120,25 +120,30 @@ func (m Model) cronHistoryLoaded(msg cronHistoryMsg) Model {
 	return m
 }
 
-// cronKeepJobRunSelection follows a selected run when an in-place update moves
-// its rendered row. Other rows retain their ordinary positional behavior.
+// cronKeepJobRunSelection follows a selected run through updates and Back.
+// Other rows retain their ordinary positional behavior.
 func (m Model) cronKeepJobRunSelection(old Model) Model {
-	if old.view != viewCron || m.view != viewCron || old.connGen != m.connGen || old.scopeGen != m.scopeGen || old.cronOpenJob() == "" || old.cronOpenJob() != m.cronOpenJob() || len(old.cron.stack) != len(m.cron.stack) {
-		return m
-	}
-	if old.cronTopHistory() == m.cronTopHistory() && old.cron.data == m.cron.data && old.cron.runEvents == m.cron.runEvents && old.width == m.width {
+	if old.view != viewCron || m.view != viewCron || old.connGen != m.connGen || old.scopeGen != m.scopeGen || m.cronOpenJob() == "" {
 		return m
 	}
 	i := len(m.cron.stack) - 1
-	cursor := old.cron.stack[i].cursor
-	if m.cron.stack[i].cursor != cursor {
+	cursor := m.cron.stack[i].cursor
+	var selected cronRef
+	switch {
+	case len(old.cron.stack) == len(m.cron.stack)+1 && old.cron.stack[i].ref == m.cron.stack[i].ref && old.cron.stack[i+1].run != nil:
+		selected = old.cron.stack[i+1].ref
+	case len(old.cron.stack) == len(m.cron.stack) && old.cronOpenJob() == m.cronOpenJob():
+		if old.cronTopHistory() == m.cronTopHistory() && old.cron.data == m.cron.data && old.cron.runEvents == m.cron.runEvents && old.width == m.width || old.cron.stack[i].cursor != cursor {
+			return m
+		}
+		_, _, before := cronScreen(old)
+		if cursor >= 0 && cursor < len(before) {
+			selected = before[cursor].target
+		}
+	}
+	if selected.kind != cronRuns || selected.uid == "" {
 		return m
 	}
-	_, _, before := cronScreen(old)
-	if cursor < 0 || cursor >= len(before) || before[cursor].target.kind != cronRuns || before[cursor].target.uid == "" {
-		return m
-	}
-	selected := before[cursor].target
 	_, _, after := cronScreen(m)
 	if index := slices.IndexFunc(after, func(line cronLine) bool { return line.target == selected }); index >= 0 && index != cursor {
 		m.cron.stack = slices.Clone(m.cron.stack)

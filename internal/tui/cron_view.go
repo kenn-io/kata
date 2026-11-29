@@ -288,15 +288,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case key == "h" || key == "esc":
 		if len(m.cron.stack) > 0 {
-			popped := m.cron.stack[len(m.cron.stack)-1]
 			m.cron.stack = m.cron.stack[:len(m.cron.stack)-1]
-			// A pinned run came from this job's history. Restore its row if still displayed.
-			if popped.run != nil && m.cronTopHistory() != nil {
-				_, _, parentLines := cronScreen(m)
-				if i := slices.IndexFunc(parentLines, func(line cronLine) bool { return line.target == popped.ref }); i >= 0 {
-					*m.cronCursor() = i
-				}
-			}
 		} else if key == "esc" && m.cron.lists[m.cron.tab].query != "" {
 			m = m.cronFilter("")
 		} else {

@@ -299,11 +299,23 @@ func TestCronJobHistoryFreshness(t *testing.T) {
 		// A real event during the initial read must trigger another read after it finishes.
 		m, eventCmd := updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
 		m = drainCron(m, eventCmd)
-		m = drainCron(m, first)
-		// The reply's update issued that read; drainCron discarded it, so answer it here.
-		h := m.cronTopHistory()
-		require.True(t, h.out)
-		m, _ = updateModel(m, cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, runs: a.pages[historyJob+"@"].runs, next: "r2"})
+		firstReplies := runCmdTree(first)
+		require.Len(t, firstReplies, 1)
+		_, ok := firstReplies[0].(cronHistoryMsg)
+		require.True(t, ok)
+		a.pages[historyJob+"@"] = cronTestPage{runs: []generated.CronRun{historyRun("r2", "succeeded", "Updated observation", time.Hour)}, next: "r2"}
+		m, followup := updateModel(m, firstReplies[0])
+		require.True(t, m.cronTopHistory().out)
+		followupReplies := runCmdTree(followup)
+		require.Len(t, followupReplies, 1)
+		_, ok = followupReplies[0].(cronHistoryMsg)
+		require.True(t, ok)
+		m, afterReply := updateModel(m, followupReplies[0])
+		runCmdTree(afterReply)
+		require.Equal(t, []string{historyJob + "@", historyJob + "@"}, a.jobReads)
+		require.Contains(t, stripANSI(renderCron(m)), "Updated observation")
+		require.Contains(t, stripANSI(renderCron(m)), "succeeded 1 · failed 0 · cancelled 0 · running 0")
+		require.NotContains(t, stripANSI(renderCron(m)), "Refreshing this job's runs…")
 		require.Equal(t, m.cron.runEvents, m.cronTopHistory().successful)
 		// Failed automatic refresh is attempted once, preserves data and does not claim freshness.
 		a.pages[historyJob+"@"] = cronTestPage{err: errors.New("offline")}
@@ -558,6 +570,34 @@ func TestCronJobHistoryBackKeepsRunAfterEvent(t *testing.T) {
 	require.Equal(t, cronRef{cronRuns, "r1"}, lines[*m.cronCursor()].target)
 	m, _ = pressEnter(m)
 	require.Contains(t, stripANSI(m.viewBody()), "Selected older run")
+}
+
+func TestCronJobHistoryBackKeepsNewestRunDuringRefresh(t *testing.T) {
+	useInstantTicks(t)
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@": {runs: []generated.CronRun{historyRun("r2", "succeeded", "Preceding run", time.Hour), historyRun("r1", "failed", "Selected run", 2*time.Hour)}},
+	})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronRuns, "r1"})
+	m, _ = pressEnter(m)
+	require.Contains(t, stripANSI(m.viewBody()), "Selected run")
+	m, cmd = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	m = drainCron(m, cmd)
+	before := m
+	m, cmd = updateModel(m, keyRune('h'))
+	require.Contains(t, stripANSI(renderCron(m)), "Refreshing this job's runs…")
+	require.Contains(t, stripANSI(renderCron(m)), "▶ failed · ")
+	_, _, during := cronScreen(m)
+	require.Equal(t, cronRef{cronRuns, "r1"}, during[*m.cronCursor()].target)
+	require.Equal(t, before.cron.stack[0].cursor+1, *m.cronCursor())
+	m = drainCron(m, cmd)
+	require.Equal(t, []string{historyJob + "@", historyJob + "@"}, a.jobReads)
+	_, _, lines := cronScreen(m)
+	require.Equal(t, cronRef{cronRuns, "r1"}, lines[*m.cronCursor()].target)
+	require.Equal(t, cronRef{cronRuns, "r1"}, before.cron.stack[len(before.cron.stack)-1].ref)
+	m, _ = pressEnter(m)
+	require.Contains(t, stripANSI(m.viewBody()), "Selected run")
 }
 
 func TestCronJobHistoryBackFallsBackWhenRunDisappears(t *testing.T) {
