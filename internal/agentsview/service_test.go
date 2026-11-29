@@ -161,10 +161,13 @@ func TestUsageLimitsConcurrentRequestsToFour(t *testing.T) {
 func TestUsageAssemblesRecordedSession(t *testing.T) {
 	for _, tc := range []struct {
 		name, recorded, returned, state, total string
+		incomplete                             bool
 	}{
-		{"opencode", "opencode", "opencode", "priced", "complete"},
+		{"opencode", "opencode", "opencode", "priced", "complete", false},
+		// A priced session from an incomplete recorded list is only a lower bound.
+		{"incomplete session list", "opencode", "opencode", "priced", "partial", true},
 		// The client owns the identity rule; this one row proves the recorded agent reaches it.
-		{"overlapping raw ID", "opencode", "kilo", "unavailable", "unknown"},
+		{"overlapping raw ID", "opencode", "kilo", "agent_mismatch", "unknown", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service, err := NewService(config.ResolvedAgentsView{URL: "https://api.example", BrowserURL: "https://browser.example/archive"}, false)
@@ -178,9 +181,14 @@ func TestUsageAssemblesRecordedSession(t *testing.T) {
 			})
 			step := "inspect"
 			sessions := []cron.Session{{Agent: tc.recorded, SessionID: id, Step: &step}}
-			result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
+			summary := cron.Summary{Sessions: &sessions}
+			if tc.incomplete {
+				summary.SessionsIncomplete = &tc.incomplete
+			}
+			result, err := service.Usage(t.Context(), "run", summary)
 			require.NoError(t, err)
 			require.Equal(t, "run", result.RunUID)
+			require.Equal(t, tc.incomplete, result.SessionsIncomplete)
 			require.Len(t, result.Sessions, 1)
 			session := result.Sessions[0]
 			require.Equal(t, tc.recorded, session.Agent)
@@ -195,8 +203,8 @@ func TestUsageAssemblesRecordedSession(t *testing.T) {
 				require.NotNil(t, result.CostMicrodollars)
 				require.EqualValues(t, 1, *result.CostMicrodollars)
 			} else {
-				require.Empty(t, session.CanonicalSessionID)
-				require.Nil(t, session.CostMicrodollars)
+				// A rejected session carries only its state: no price, identity or upstream metadata.
+				require.Equal(t, SessionUsage{State: tc.state}, session.SessionUsage)
 				require.Nil(t, result.CostMicrodollars)
 			}
 		})
@@ -232,12 +240,13 @@ func TestUsageRequestBudgetExpiresWhileQueued(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
 		require.NoError(t, err)
-		var calls atomic.Int32
-		service.current.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
+		var versions, lookups atomic.Int32
+		service.current.http.Transport = usageRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/api/v1/version" {
+				versions.Add(1)
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"api_version":15}`)), Header: make(http.Header)}, nil
 			}
-			calls.Add(1)
+			lookups.Add(1)
 			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
 		})
 		for range 4 {
@@ -245,19 +254,24 @@ func TestUsageRequestBudgetExpiresWhileQueued(t *testing.T) {
 		}
 		sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
 		start := time.Now()
+		// The version check is the call that queues first; with every slot held it
+		// exhausts the request budget, so no lookup is ever admitted behind it.
 		result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 		require.NoError(t, err)
 		require.Equal(t, 5*time.Second, time.Since(start))
 		require.Equal(t, "budget_exhausted", result.Sessions[0].State)
-		require.Zero(t, calls.Load())
+		require.Equal(t, "unknown", result.State)
 		synctest.Wait()
+		require.Zero(t, versions.Load())
+		require.Zero(t, lookups.Load())
 		for range 4 {
 			<-service.slots
 		}
 		result, err = service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 		require.NoError(t, err)
 		require.Equal(t, "not_found", result.Sessions[0].State)
-		require.EqualValues(t, 1, calls.Load())
+		require.EqualValues(t, 1, versions.Load())
+		require.EqualValues(t, 1, lookups.Load())
 	})
 }
 

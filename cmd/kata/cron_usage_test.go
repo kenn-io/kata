@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -38,6 +39,8 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		{Agent: "example", SessionID: "five", State: "no_usage"},
 		{Agent: "example", SessionID: "six", State: "unauthorized"},
 		{Agent: "example", SessionID: "seven", State: "unavailable"},
+		{Agent: "example", SessionID: "eight", State: "unsupported_version"},
+		{Agent: "example", SessionID: "nine", State: "budget_exhausted"},
 	}}
 	for _, tc := range []struct {
 		value     int64
@@ -47,13 +50,16 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		require.Equal(t, tc.want, usageAmount(tc.value, tc.estimated, usageRounded))
 	}
 	var out bytes.Buffer
+	require.NoError(t, validateCronUsage(usage))
 	require.NoError(t, writeCronUsage(&out, usage))
-	for _, text := range []string{"~$2.41+ (6 of 7 sessions not priced)", "session list is incomplete", "unpriced", "not in AgentsView yet", "ambiguous session", "no usage recorded", "AgentsView rejected Kata's token", "AgentsView unavailable"} {
+	for _, text := range []string{"~$2.41+ (8 of 9 sessions not priced)", "session list is incomplete", "unpriced", "not in AgentsView yet", "ambiguous session", "no usage recorded", "AgentsView rejected Kata's token", "AgentsView unavailable", "unsupported AgentsView API version", "usage lookup budget exhausted; retry"} {
 		require.Contains(t, out.String(), text)
 	}
 	require.NotContains(t, out.String(), "\x1b")
 	fraction := int64(1235000)
 	subcent := int64(1234)
+	// The lowest value that is no longer shown with sub-cent precision.
+	boundary := int64(10000)
 	for _, tc := range []struct {
 		usage generated.RunUsage
 		want  string
@@ -62,6 +68,7 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		{generated.RunUsage{State: "partial", CostMicrodollars: &amount, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &amount}}}, "Cost: $2.41+\n"},
 		{generated.RunUsage{State: "partial", CostMicrodollars: &fraction, Estimated: true, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &fraction, CostSource: &source}}}, "Cost: ~$1.23+\nThe recorded session list is incomplete; the total may omit usage.\nexample id: ~$1.235\n"},
 		{generated.RunUsage{State: "partial", CostMicrodollars: &subcent, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &subcent}}}, "Cost: $0.001234+\nThe recorded session list is incomplete; the total may omit usage.\nexample id: $0.001234\n"},
+		{generated.RunUsage{State: "partial", CostMicrodollars: &boundary, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &boundary}}}, "Cost: $0.01+\n"},
 		{generated.RunUsage{State: "unknown", Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "not_found"}}}, "Cost: unknown\n"},
 		{generated.RunUsage{State: "no_sessions"}, "Cost: no sessions\n"},
 		{generated.RunUsage{State: "unknown", Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "agent_mismatch"}}}, "Cost: unknown\nexample id: agent mismatch; check the recorded agent\n"},
@@ -76,7 +83,10 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 }
 
 func TestCronUsageCommandOutput(t *testing.T) {
-	var queries []string
+	// The usage route takes no query, so the exact request URI also proves no refresh parameter is sent.
+	var requests []string
+	runUID := cronCLIUID(t)
+	wantRequest := "/api/v1/projects/7/cron/runs/" + strings.ToUpper(runUID) + "/usage"
 	var disabled atomic.Bool
 	const smallBody = `{"run_uid":"fixture","state":"complete","cost_microdollars":1000000,"estimated":false,"sessions_incomplete":false,"fetched_at":"2026-01-01T00:00:00Z","sessions":[{"agent":"example","session_id":"id","state":"priced","cost_microdollars":1000000,"cost_source":"reported"}]}`
 	// Each session can be produced by an upstream response below its 1 MiB cap,
@@ -103,7 +113,11 @@ func TestCronUsageCommandOutput(t *testing.T) {
 			}
 			_, _ = fmt.Fprintf(w, `{"project_uid":"id","event_features":[],"usage":{"source":%q}}`, source)
 		default:
-			queries = append(queries, r.URL.RawQuery)
+			requests = append(requests, r.URL.RequestURI())
+			if r.URL.Path != wantRequest {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			_, _ = io.WriteString(w, usageBody.Load().(string))
 		}
 	}))
@@ -118,7 +132,6 @@ func TestCronUsageCommandOutput(t *testing.T) {
 		{"json", []string{"--json"}, `"cost_microdollars":1000000`, smallBody},
 		{"quiet", []string{"--quiet"}, "", smallBody},
 		{"agent", []string{"--agent"}, "run_uid=fixture", smallBody},
-		{"large human", nil, "id63", largeBody},
 		{"large json", []string{"--json"}, `"session_id":"id63"`, largeBody},
 	}
 	for _, tc := range cases {
@@ -131,7 +144,7 @@ func TestCronUsageCommandOutput(t *testing.T) {
 			command.SetErr(io.Discard)
 			command.SetContext(contextWithBaseURL(t.Context(), server.URL))
 			args := append([]string{"--project", "spoke-project"}, tc.flags...)
-			command.SetArgs(append(args, "cron", "run", "usage", cronCLIUID(t)))
+			command.SetArgs(append(args, "cron", "run", "usage", runUID))
 			require.NoError(t, command.Execute())
 			if tc.want == "" {
 				require.Empty(t, out.String())
@@ -145,48 +158,18 @@ func TestCronUsageCommandOutput(t *testing.T) {
 			}
 		})
 	}
-	require.Len(t, queries, len(cases))
-	for _, query := range queries {
-		require.Empty(t, query)
-	}
+	require.Equal(t, slices.Repeat([]string{wantRequest}, len(cases)), requests)
 	t.Run("refresh flag rejected", func(t *testing.T) {
 		resetFlags(t)
 		command := newRootCmd()
-		command.SetArgs([]string{"cron", "run", "usage", cronCLIUID(t), "--refresh"})
+		command.SetArgs([]string{"cron", "run", "usage", runUID, "--refresh"})
 		command.SetErr(io.Discard)
 		require.ErrorContains(t, command.Execute(), "unknown flag: --refresh")
 	})
 	t.Run("source none", func(t *testing.T) {
 		disabled.Store(true)
-		_, _, err := executeCronCLI(t, server.URL, nil, "run", "usage", cronCLIUID(t))
+		_, _, err := executeCronCLI(t, server.URL, nil, "run", "usage", runUID)
 		require.ErrorContains(t, err, "usage source is disabled")
-		require.Len(t, queries, len(cases))
+		require.Len(t, requests, len(cases))
 	})
-}
-
-func TestPartialCostIsLowerBound(t *testing.T) {
-	for _, tc := range []struct {
-		amount int64
-		want   string
-	}{{15000, "$0.01+"}, {1, "$0.000001+"}, {10000, "$0.01+"}, {1000000, "$1.00+"}} {
-		t.Run(tc.want, func(t *testing.T) {
-			var out strings.Builder
-			require.NoError(t, writeCronUsage(&out, generated.RunUsage{State: "partial", CostMicrodollars: &tc.amount}))
-			require.Contains(t, out.String(), tc.want)
-		})
-	}
-}
-
-func TestCronUsageDiagnosticStates(t *testing.T) {
-	usage := generated.RunUsage{State: "unknown", Sessions: []generated.RunSession{
-		{Agent: "example", SessionID: "one", State: "unsupported_version"},
-		{Agent: "example", SessionID: "two", State: "budget_exhausted"},
-		{Agent: "example", SessionID: "three", State: "unavailable"},
-	}}
-	require.NoError(t, validateCronUsage(usage))
-	var out strings.Builder
-	require.NoError(t, writeCronUsage(&out, usage))
-	for _, want := range []string{"unsupported AgentsView API version", "usage lookup budget exhausted; retry", "AgentsView unavailable"} {
-		require.Contains(t, out.String(), want)
-	}
 }

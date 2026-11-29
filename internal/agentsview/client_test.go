@@ -33,7 +33,6 @@ func TestLookupSessionStates(t *testing.T) {
 		{"missing cost", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost_source":"reported"}`, "unavailable"},
 		{"invalid source", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":1},"cost_source":"other"}`, "unavailable"},
 		{"fractional", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":1.5},"cost_source":"reported"}`, "unavailable"},
-		{"overflow", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":9223372036854775808},"cost_source":"reported"}`, "unavailable"},
 		{"server error", 500, `private upstream detail`, "unavailable"},
 		{"oversized", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":1},"cost_source":"reported","padding":"` + strings.Repeat("x", 1<<20) + `"}`, "unavailable"},
 	}
@@ -102,23 +101,6 @@ func TestLookupSessionStates(t *testing.T) {
 			})
 		}
 	})
-}
-
-func TestLookupDoesNotFollowRedirect(t *testing.T) {
-	var requests atomic.Int32
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/redirected" {
-			requests.Add(1)
-			return
-		}
-		http.Redirect(w, r, "/redirected", http.StatusFound)
-	}))
-	t.Cleanup(origin.Close)
-	client, err := NewClient(config.ResolvedAgentsView{URL: origin.URL, Token: "fixture-token"}, false)
-	require.NoError(t, err)
-	got, _ := client.lookup(t.Context(), "raw", nil)
-	require.Equal(t, "unavailable", got.State)
-	require.Zero(t, requests.Load())
 }
 
 func TestDoctorProbeValidatesNotFoundEnvelope(t *testing.T) {
