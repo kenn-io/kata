@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
@@ -95,15 +96,16 @@ func TestCronCLIHistoryLookahead(t *testing.T) {
 		for _, limit := range []int{1, 100} {
 			t.Run(fmt.Sprintf("%s_%d", kind, limit), func(t *testing.T) {
 				identity, cursor, older := cronCLIUID(t), cronCLIUID(t), cronCLIUID(t)
+				initialCursor := cronCLIUID(t)
 				var calls atomic.Int32
 				server := historyStub(t, func(w http.ResponseWriter, r *http.Request) {
 					call := calls.Add(1)
-					require.Equal(t, fmt.Sprintf("/api/v1/projects/7/cron/%ss/%s/versions", kind, identity), r.URL.Path)
+					assert.Equal(t, fmt.Sprintf("/api/v1/projects/7/cron/%ss/%s/versions", kind, identity), r.URL.Path)
 					value := map[string]any{"event_uid": cursor, "name": "Inspect", "definition": map[string]any{"version": 1}, "actor": "editor", "current": true}
 					page := map[string]any{}
 					if call == 1 {
-						require.Equal(t, strconv.Itoa(limit), r.URL.Query().Get("limit"))
-						require.Empty(t, r.URL.Query().Get("before_event_uid"))
+						assert.Equal(t, strconv.Itoa(limit), r.URL.Query().Get("limit"))
+						assert.Equal(t, initialCursor, r.URL.Query().Get("before_event_uid"))
 						values := make([]any, limit)
 						for i := range values {
 							values[i] = value
@@ -111,16 +113,16 @@ func TestCronCLIHistoryLookahead(t *testing.T) {
 						page["versions"] = values
 						page["next_before_event_uid"] = cursor
 					} else {
-						require.Equal(t, int32(2), call)
-						require.Equal(t, "1", r.URL.Query().Get("limit"))
-						require.Equal(t, cursor, r.URL.Query().Get("before_event_uid"))
+						assert.Equal(t, int32(2), call)
+						assert.Equal(t, "1", r.URL.Query().Get("limit"))
+						assert.Equal(t, cursor, r.URL.Query().Get("before_event_uid"))
 						page["versions"] = []any{map[string]any{"event_uid": older, "name": "Earlier", "definition": map[string]any{"version": 1}, "actor": "operator", "current": false}}
 					}
 					raw, err := json.Marshal(page)
-					require.NoError(t, err)
+					assert.NoError(t, err)
 					_, _ = w.Write(raw)
 				})
-				out, _, err := executeCronCLI(t, server.URL, nil, kind, "history", identity, "--diff", "--limit", strconv.Itoa(limit))
+				out, _, err := executeCronCLI(t, server.URL, nil, kind, "history", identity, "--diff", "--limit", strconv.Itoa(limit), "--before-event-uid", strings.ToLower(initialCursor))
 				require.NoError(t, err)
 				require.Equal(t, int32(2), calls.Load())
 				var page struct {
@@ -159,13 +161,17 @@ func TestCronCLIHistoryLookaheadFailure(t *testing.T) {
 					}
 					return
 				}
-				_, _ = fmt.Fprintf(w, `{"versions":[{"event_uid":%q,"name":"Inspect","definition":{}}],"next_before_event_uid":%q}`, cursor, cursor)
+				_, _ = fmt.Fprintf(w, `{"versions":[{"event_uid":%q,"name":"Inspect","definition":{"version":1}}],"next_before_event_uid":%q}`, cursor, cursor)
 			})
 			out, _, err := executeCronCLI(t, server.URL, nil, "job", "history", identity, "--diff")
 			require.Error(t, err)
 			require.Equal(t, int32(2), calls.Load())
 			if empty {
 				require.Contains(t, err.Error(), "history changed")
+				var cliErr *cliError
+				require.ErrorAs(t, err, &cliErr)
+				require.Equal(t, kindInternal, cliErr.Kind)
+				require.Equal(t, ExitInternal, cliErr.ExitCode)
 			} else {
 				require.Contains(t, err.Error(), "version not found")
 			}
@@ -181,23 +187,22 @@ func TestCronCLIHistoryDaemonCompatibility(t *testing.T) {
 			_, _ = io.WriteString(w, `{"api_schema_version":"0.75.0"}`)
 			return
 		}
-		historyCalls.Add(1)
-		w.WriteHeader(http.StatusNotFound)
+		switch r.URL.Path {
+		case "/api/v1/projects":
+			_, _ = io.WriteString(w, `{"projects":[{"id":7,"name":"spoke-project"}]}`)
+		case "/api/v1/projects/resolve":
+			_, _ = io.WriteString(w, `{"project_id":7,"name":"spoke-project"}`)
+		case "/api/v1/projects/7":
+			_, _ = io.WriteString(w, `{"project":{"id":7,"name":"spoke-project"}}`)
+		default:
+			historyCalls.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	t.Cleanup(server.Close)
-	err := requireDaemonAPIVersion(t.Context(), server.Client(), server.URL, apiVersionCronHistory, "cron definition history")
+	_, _, err := executeCronCLI(t, server.URL, nil, "job", "history", cronCLIUID(t))
 	require.ErrorContains(t, err, "0.76.0")
 	require.Zero(t, historyCalls.Load())
-}
-
-func TestCronCLIHistoryFlagsRegistered(t *testing.T) {
-	for _, resource := range []string{"job", "workflow"} {
-		t.Run(resource, func(t *testing.T) {
-			command := newCronOperationCmd(resource, "history")
-			require.NotNil(t, command.Flags().Lookup("diff"))
-			require.NotNil(t, command.Flags().Lookup("before-event-uid"))
-		})
-	}
 }
 
 func TestCronCLIHistorySkippedDiagnostics(t *testing.T) {
