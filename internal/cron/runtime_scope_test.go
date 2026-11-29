@@ -14,12 +14,12 @@ func TestRuntimeInventoryReportsOnlyObservedVersionSkew(t *testing.T) {
 		{
 			State: "active", IntervalSeconds: 60, Features: []string{}, Label: "worker",
 			Adapter: "example", AdapterVersion: "1.0.0", KataVersion: "1.0.0",
-			UID: "one", Status: "live", ExpiresAt: now.Add(time.Minute),
+			UID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Status: "live", ExpiresAt: now.Add(time.Minute),
 		},
 		{
 			State: "active", IntervalSeconds: 60, Features: []string{}, Label: "other",
 			Adapter: "example", AdapterVersion: "2.0.0",
-			UID: "two", Status: "live", ExpiresAt: now.Add(time.Minute),
+			UID: "01ARZ3NDEKTSV4RRFFQ69G5FAW", Status: "live", ExpiresAt: now.Add(time.Minute),
 		},
 	}
 	result := EvaluateRuntimes(entries, now, "2.0.0", now.Add(-4*time.Hour))

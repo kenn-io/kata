@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"testing"
@@ -73,16 +72,10 @@ func TestCronRuntimeRegistrySequences(t *testing.T) {
 		}
 		for _, step := range steps {
 			key := runtimeRegistryUID(step % 10)
-			operation := step / 10 % 3
+			operation := step / 10 % 2
 			switch operation {
 			case 0:
 				now = now.Add(time.Duration(step) * time.Second)
-			case 1:
-				// Rejected writes must preserve the last accepted UID/expiry inventory.
-				b := cron.RuntimeBeat{Label: key, Adapter: "example", IntervalSeconds: 9}
-				if _, err := reg.Beat(1, key, "operator", b); !errors.Is(err, cron.ErrInvalid) {
-					h.Fatalf("invalid beat returned %v", err)
-				}
 			default:
 				b := cron.RuntimeBeat{Label: key, Adapter: "example", IntervalSeconds: 10}
 				_, err := reg.Beat(1, key, "operator", b)

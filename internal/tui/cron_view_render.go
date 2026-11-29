@@ -577,7 +577,7 @@ func observedRuntimesLine(p cronData, job generated.CronJob) string {
 	case p.runtimes == nil:
 		return "unavailable (inventory read failed)"
 	case p.runtimesErr != nil:
-		return observedRuntimesText(p.runtimes, job) + "; last refresh failed"
+		return observedRuntimesText(p.runtimes, job) + " · last refresh failed"
 	}
 	return observedRuntimesText(p.runtimes, job)
 }
