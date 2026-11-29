@@ -102,7 +102,10 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	require.Equal(t, []string{historyJob + "@"}, a.jobReads)
 	require.Zero(t, a.calls, "opening a job reads only that job")
 	text, refs := historyView(m)
-	require.Contains(t, text, "older runs not loaded")
+	// The server reports a cursor even after a full final page, so the
+	// coverage line must not claim that older runs exist.
+	require.Contains(t, text, "Loaded 2 runs · older runs may be available\n")
+	require.NotContains(t, text, "older runs not loaded")
 	require.Contains(t, text, "Sample: 2 observations")
 	require.Contains(t, text, "Order: SF")
 	require.Contains(t, text, "↵ Load older runs")
@@ -173,7 +176,7 @@ func TestCronJobHistoryFailuresRetryTheSameCursor(t *testing.T) {
 		m = drainCron(m, cmd)
 		text, refs := historyView(m)
 		require.Contains(t, text, "Older runs unavailable: offline · ↵ retries")
-		require.Contains(t, text, "older runs not loaded")
+		require.Contains(t, text, "Loaded 2 runs · older runs may be available\n")
 
 		require.Equal(t, []cronRef{{cronRuns, "r3"}, {cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
 		a.pages[historyJob+"@r2"] = cronTestPage{runs: []generated.CronRun{historyRun("r1", "succeeded", "Oldest page", 900*time.Hour)}}

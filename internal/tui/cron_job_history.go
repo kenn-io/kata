@@ -174,7 +174,7 @@ func cronJobRuns(d *cronDoc, h *cronJobHistory, job string, events uint64) {
 	}
 	coverage := " · no older runs reported"
 	if h.next != "" {
-		coverage = " · older runs not loaded"
+		coverage = " · older runs may be available"
 	}
 	if h.older {
 		coverage += " · older pages are as read"
