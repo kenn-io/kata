@@ -269,26 +269,36 @@ func checkCronTallyLiveMerge(t *testing.T, store db.Storage) error {
 // accepted hash-matching retries do not consume or add counts a second time.
 func checkCronTallyAdoption(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	for _, granted := range []bool{false, true} {
+	for _, mode := range []string{"no-grant", "granted", "opaque-collision"} {
+		granted := mode != "no-grant"
 		f := newCronTallyFixture(ctx, t, store)
 		root := tallyLifecycleEntry(f, 7)
 		f.seed(ctx, t, root)
+		incoming := root
+		if mode == "opaque-collision" {
+			// A value authored before the namespace was reserved is still ordinary metadata.
+			key := db.CronTallyPrefix + incoming.UID
+			initial := fmt.Sprintf(`{%q:{"legacy":true},"ordinary":"old"}`, key)
+			_, err := f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, initial, f.project.ID)
+			require.NoError(t, err)
+		}
 		_, err := store.EnableProjectFederation(ctx, f.project.ID, "operator")
 		require.NoError(t, err)
 		spoke, err := uid.New()
 		require.NoError(t, err)
 		created, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{ProjectID: &f.project.ID, SpokeInstanceUID: spoke, Actor: "operator", Capabilities: "push", AllowAdoptionSnapshotAuthors: granted})
 		require.NoError(t, err)
-		incoming := root
-		incoming.UID, err = uid.New()
-		require.NoError(t, err)
+		if mode != "opaque-collision" {
+			incoming.UID, err = uid.New()
+			require.NoError(t, err)
+		}
 		incoming.Counts.Succeeded = 9007199254740993
 		value, err := json.Marshal(db.CronTallyValue{Version: 1, Groups: map[string]db.CronTallyEntry{"job": incoming}})
 		require.NoError(t, err)
 		events := []db.FederationIngestEvent{}
 		baselineClock := time.Now().UnixMilli() + 100
 		for i := range 3 {
-			payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":%s}}}`, db.CronTallyPrefix+incoming.UID, value)
+			payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":%s},"ordinary":{"from":"old","to":"adopted"}}}`, db.CronTallyPrefix+incoming.UID, value)
 			event := newRemoteEvent(t, f.project, nil, "project.metadata_updated", "operator", spoke, baselineClock, []byte(payload))
 			events = append(events, db.FederationIngestEvent{SourceEventID: 10 + int64(i), Event: event})
 		}
@@ -304,6 +314,34 @@ func checkCronTallyAdoption(t *testing.T, store db.Storage) error {
 			require.Error(t, err, "claiming root origin does not create authority")
 			continue
 		}
+		if mode == "opaque-collision" {
+			before, err := store.ProjectByID(ctx, f.project.ID)
+			require.NoError(t, err)
+			cursor, err := store.MaxEventID(ctx)
+			require.NoError(t, err)
+
+			params.AdoptionBaseline = db.FederationAdoptionBaselineComplete
+			params.AdoptionBaselineEndSourceEventID = 10
+			params.Events = events[:1]
+			_, err = store.IngestFederationEvents(ctx, params)
+			require.ErrorIs(t, err, db.ErrCronTallyConflict)
+			after, err := store.ProjectByID(ctx, f.project.ID)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+			afterCursor, err := store.MaxEventID(ctx)
+			require.NoError(t, err)
+			require.Equal(t, cursor, afterCursor)
+
+			// A repaired batch must still be accepted at the same adoption boundary.
+			params.Events[0].Event = newRemoteEvent(t, f.project, nil, "project.metadata_updated", "operator", spoke, baselineClock, []byte(`{"diff":{"ordinary":{"from":"old","to":"adopted"}}}`))
+			result, err := store.IngestFederationEvents(ctx, params)
+			require.NoError(t, err)
+			require.Equal(t, 1, result.Accepted)
+			after, err = store.ProjectByID(ctx, f.project.ID)
+			require.NoError(t, err)
+			require.JSONEq(t, fmt.Sprintf(`{%q:{"legacy":true},"ordinary":"adopted"}`, db.CronTallyPrefix+incoming.UID), string(after.Metadata))
+			continue
+		}
 		params.AdoptionBaselineEndSourceEventID = 12
 		for i := range 3 {
 			params.Events = events[i : i+1]
@@ -316,6 +354,7 @@ func checkCronTallyAdoption(t *testing.T, store db.Storage) error {
 			require.Equal(t, 1, result.Accepted)
 			project, err := store.ProjectByID(ctx, f.project.ID)
 			require.NoError(t, err)
+			require.Contains(t, string(project.Metadata), `"ordinary":"adopted"`)
 			values, err := db.DecodeCronTallies(project.Metadata)
 			require.NoError(t, err)
 			require.Equal(t, root, values[root.UID].Groups["job"])

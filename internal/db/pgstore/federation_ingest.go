@@ -450,6 +450,22 @@ func (s *Store) IngestFederationEvents(
 			result.Accepted++
 		}
 		if result.Accepted > 0 {
+			var (
+				tallyPatch map[string]jsontext.Value
+				err        error
+			)
+			// Adoption checks collisions against the authority before refolding can
+			// drop an ordinary value that occupies an incoming tally key.
+			if adoptionState.allowTallyTransfer {
+				var current db.JSONBlob
+				if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1`, params.ProjectID).Scan(&current); err != nil {
+					return err
+				}
+				tallyPatch, err = db.CronTallyAdoptionPatch(current, tallyEvents)
+				if err != nil {
+					return err
+				}
+			}
 			// The generated claim audit events are never link-bearing, so the
 			// accepted batch alone decides whether the binding-group link fold
 			// has any work to do.
@@ -457,15 +473,7 @@ func (s *Store) IngestFederationEvents(
 				return err
 			}
 
-			if adoptionState.allowTallyTransfer {
-				var current db.JSONBlob
-				if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1`, params.ProjectID).Scan(&current); err != nil {
-					return err
-				}
-				tallyPatch, err := db.CronTallyAdoptionPatch(current, tallyEvents)
-				if err != nil {
-					return err
-				}
+			if len(tallyPatch) > 0 {
 				changed, err := s.patchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: params.ProjectID, Actor: params.BoundActor, Patch: tallyPatch}, func(_ context.Context, run transactionFunc) error { return run(tx) }, true)
 				if err != nil {
 					return err

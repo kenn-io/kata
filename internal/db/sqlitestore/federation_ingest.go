@@ -488,7 +488,22 @@ func (d *Store) ingestFederationEventsOnce(
 		result.Accepted++
 	}
 	if result.Accepted > 0 {
-		var err error
+		var (
+			tallyPatch map[string]jsontext.Value
+			err        error
+		)
+		// Adoption checks collisions against the authority before refolding can
+		// drop an ordinary value that occupies an incoming tally key.
+		if adoptionSnapshotAuthorState.allowTallyTransfer {
+			var current db.JSONBlob
+			if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1`, p.ProjectID).Scan(&current); err != nil {
+				return db.FederationIngestResult{}, err
+			}
+			tallyPatch, err = db.CronTallyAdoptionPatch(current, tallyEvents)
+			if err != nil {
+				return db.FederationIngestResult{}, err
+			}
+		}
 		// The hub's own events for a repeated snapshot are not part of the
 		// prepared batch, so they need the full replay.
 		if materialization.fullReplay || len(repeatedWinners) > 0 {
@@ -499,15 +514,7 @@ func (d *Store) ingestFederationEventsOnce(
 		if err != nil {
 			return db.FederationIngestResult{}, err
 		}
-		if adoptionSnapshotAuthorState.allowTallyTransfer {
-			var current db.JSONBlob
-			if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1`, p.ProjectID).Scan(&current); err != nil {
-				return db.FederationIngestResult{}, err
-			}
-			tallyPatch, err := db.CronTallyAdoptionPatch(current, tallyEvents)
-			if err != nil {
-				return db.FederationIngestResult{}, err
-			}
+		if len(tallyPatch) > 0 {
 			changed, err := d.patchProjectMetadataTxReassert(ctx, tx, db.PatchProjectMetadataIn{ProjectID: p.ProjectID, Actor: p.BoundActor, Patch: tallyPatch}, true)
 			if err != nil {
 				return db.FederationIngestResult{}, err
