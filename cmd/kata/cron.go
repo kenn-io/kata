@@ -79,7 +79,7 @@ type cronCLIOptions struct {
 }
 
 func (o cronCLIOptions) mutation() bool {
-	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "edit"
+	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "history" && o.action != "edit"
 }
 func (o cronCLIOptions) definition() bool { return o.resource == "job" || o.resource == "workflow" }
 func newCronOperationCmd(resource, action string) *cobra.Command {
@@ -660,6 +660,11 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 	switch {
 	case o.resource == "capabilities":
 		return o.callCapabilities(a, c, projectID)
+	case o.action == "history":
+		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronHistory, "cron definition history"); err != nil {
+			return nil, err
+		}
+		return o.callHistory(a.ctx, c, projectID)
 	case o.action == "list" || o.action == "show" || o.action == "inputs":
 		return o.callRead(a, c, projectID)
 	case o.action == "delete" || o.action == "restore":
