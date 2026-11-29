@@ -1014,6 +1014,12 @@
       if (plan.reopen) {
         steps.push(() => reopenIssueRequest(target, context.body({}, requestActor)))
       }
+      // Label removal is not guarded, and cannot be from here: label writes
+      // leave the issue revision unchanged in both stores, and the label
+      // DELETE route takes no If-Match, so a needs-review label an agent
+      // removed and re-added since the board loaded looks unchanged. Guarding
+      // it needs a daemon change (label writes moving the revision, or a
+      // precondition on removal); the metadata clear above stays guarded.
       for (const label of plan.clearAttention?.removeLabels ?? []) {
         steps.push(() =>
           removeLabelRequest(
