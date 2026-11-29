@@ -193,8 +193,7 @@ kata --daemon source-hub --project source-project cron export --all |
 
 Each source definition gets one deterministic new UID per target project.
 Rerunning the same command resumes a partially completed copy and leaves
-completed, unchanged copies alone. A later edit to a copy, including enabling a
-job, is a conflict unless you use `--replace`.
+completed, unchanged copies alone.
 Workflow references are remapped automatically. Runs and source delivery
 checkpoints are excluded. Import validates every planned definition against
 current write rules before the first write. Optional empty fields and explicit

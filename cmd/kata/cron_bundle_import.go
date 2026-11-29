@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -260,17 +261,10 @@ func (o cronImportOptions) importItem(ctx context.Context, a daemonAPI, project 
 		if err != nil {
 			return "failed", err
 		}
-		if status == 404 {
-			var missing struct {
-				Error struct {
-					Code string `json:"code"`
-				} `json:"error"`
-			}
-			if json.Unmarshal(raw, &missing) == nil && missing.Error.Code == "not_found" {
+		if err := externalCLIResponseError(status, raw, nil); err != nil {
+			if cli, ok := errors.AsType[*cliError](err); ok && cli.HTTPStatus == http.StatusNotFound && cli.Code == "not_found" {
 				return "created", nil
 			}
-		}
-		if err := externalCLIResponseError(status, raw, nil); err != nil {
 			return "failed", err
 		}
 		var envelope map[string]jsontext.Value

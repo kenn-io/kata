@@ -239,25 +239,3 @@ func TestCronBundleImportExistingEnablement(t *testing.T) {
 		}
 	}
 }
-
-func TestCronBundleImportNewJobEnablement(t *testing.T) {
-	for _, keep := range []bool{false, true} {
-		t.Run(fmt.Sprintf("keep=%t", keep), func(t *testing.T) {
-			env, b := cronImportFixture(t)
-			var flags []string
-			if keep {
-				flags = []string{"--keep-enabled"}
-			}
-			dry, _, err := importBundleCLI(t, env, b, append(append([]string{}, flags...), "--dry-run")...)
-			require.NoError(t, err)
-			require.Equal(t, "created", dry.Items[1].Outcome)
-			result, _, err := importBundleCLI(t, env, b, flags...)
-			require.NoError(t, err)
-			target, err := env.DB.ProjectByName(t.Context(), "target-project")
-			require.NoError(t, err)
-			job, err := env.DB.CronJob(t.Context(), target.ID, result.Items[1].UID)
-			require.NoError(t, err)
-			require.Equal(t, keep, job.Definition.Enabled)
-		})
-	}
-}

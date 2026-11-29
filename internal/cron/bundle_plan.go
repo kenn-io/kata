@@ -62,8 +62,11 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		return entriesCopy
 	}
 	for _, entry := range ordered(b.Workflows) {
-		workflow, err := ParseWorkflow(entry.Definition)
-		if err != nil {
+		var workflow WorkflowDefinition
+		if err := decode(entry.Definition, &workflow, BundleLimit); err != nil {
+			return plan, err
+		}
+		if err := workflow.Validate(); err != nil {
 			return plan, err
 		}
 		id, err := destination(entry.UID)
@@ -109,7 +112,7 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 	}
 	for _, entry := range ordered(b.Jobs) {
 		// Decode allocates independent pointers, maps and raw option buffers.
-		job, err := ParseJob(entry.Definition)
+		job, err := entry.DecodeJob()
 		if err != nil {
 			return plan, err
 		}

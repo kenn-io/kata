@@ -276,6 +276,33 @@ func TestBundlePlanFinalDefinitionLimit(t *testing.T) {
 	plan, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID, KeepEnabled: true})
 	require.NoError(t, err)
 	require.Len(t, plan.Jobs[0].Definition, 262144)
+
+	t.Run("formatted job at write limit", func(t *testing.T) {
+		require.NoError(t, b.Jobs[0].Definition.Indent())
+		require.Greater(t, len(b.Jobs[0].Definition), DefinitionLimit)
+		plan, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID, KeepEnabled: true})
+		require.NoError(t, err)
+		require.Len(t, plan.Jobs[0].Definition, DefinitionLimit)
+	})
+
+	t.Run("formatted workflow at write limit", func(t *testing.T) {
+		b := bundlePlanFixture(t)
+		workflow, err := ParseWorkflow(b.Workflows[0].Definition)
+		require.NoError(t, err)
+		workflow.Steps[0].Command = "x"
+		raw, err := json.Marshal(workflow)
+		require.NoError(t, err)
+		workflow.Steps[0].Command = strings.Repeat("x", 1+DefinitionLimit-len(raw))
+		raw, err = json.Marshal(workflow)
+		require.NoError(t, err)
+		require.Len(t, raw, DefinitionLimit)
+		b.Workflows[0].Definition = raw
+		require.NoError(t, b.Workflows[0].Definition.Indent())
+		require.Greater(t, len(b.Workflows[0].Definition), DefinitionLimit)
+		plan, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
+		require.NoError(t, err)
+		require.Len(t, plan.Workflows[0].Definition, DefinitionLimit)
+	})
 }
 
 func TestBundlePlanReviewFieldsAndOrder(t *testing.T) {
