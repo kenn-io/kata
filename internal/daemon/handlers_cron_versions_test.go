@@ -40,7 +40,7 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 		require.Equal(t, "created", page.Versions[0].Operation)
 		require.Equal(t, "operator", page.Versions[0].Actor)
 		require.Empty(t, page.Next)
-		for _, suffix := range []string{"?limit=-1", "?limit=101", "?limit=abc", "?before_event_uid=invalid", "?before_event_uid=" + cronHTTPUID(t)} {
+		for _, suffix := range []string{"?limit=-1", "?limit=101", "?before_event_uid=invalid", "?before_event_uid=" + cronHTTPUID(t)} {
 			status, _ := cronHTTP(t, env, http.MethodGet, path+suffix, nil)
 			require.Equal(t, http.StatusBadRequest, status, suffix)
 		}

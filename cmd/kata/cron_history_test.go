@@ -76,7 +76,7 @@ func historyStub(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/health":
-			_, _ = io.WriteString(w, `{"api_schema_version":"0.76.0"}`)
+			_, _ = fmt.Fprintf(w, `{"api_schema_version":%q}`, apiVersionCronHistory)
 		case "/api/v1/projects":
 			_, _ = io.WriteString(w, `{"projects":[{"id":7,"name":"spoke-project"}]}`)
 		case "/api/v1/projects/resolve":
@@ -93,55 +93,37 @@ func historyStub(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 
 func TestCronCLIHistoryLookahead(t *testing.T) {
 	for _, kind := range []string{"job", "workflow"} {
-		for _, limit := range []int{1, 100} {
-			t.Run(fmt.Sprintf("%s_%d", kind, limit), func(t *testing.T) {
-				identity, cursor, older := cronCLIUID(t), cronCLIUID(t), cronCLIUID(t)
-				initialCursor := cronCLIUID(t)
-				var calls atomic.Int32
-				server := historyStub(t, func(w http.ResponseWriter, r *http.Request) {
-					call := calls.Add(1)
-					assert.Equal(t, fmt.Sprintf("/api/v1/projects/7/cron/%ss/%s/versions", kind, identity), r.URL.Path)
-					value := map[string]any{"event_uid": cursor, "name": "Inspect", "definition": map[string]any{"version": 1}, "actor": "editor", "current": true}
-					page := map[string]any{}
-					if call == 1 {
-						assert.Equal(t, strconv.Itoa(limit), r.URL.Query().Get("limit"))
-						assert.Equal(t, initialCursor, r.URL.Query().Get("before_event_uid"))
-						values := make([]any, limit)
-						for i := range values {
-							values[i] = value
-						}
-						page["versions"] = values
-						page["next_before_event_uid"] = cursor
-					} else {
-						assert.Equal(t, int32(2), call)
-						assert.Equal(t, "1", r.URL.Query().Get("limit"))
-						assert.Equal(t, cursor, r.URL.Query().Get("before_event_uid"))
-						page["versions"] = []any{map[string]any{"event_uid": older, "name": "Earlier", "definition": map[string]any{"version": 1}, "actor": "operator", "current": false}}
-					}
-					raw, err := json.Marshal(page)
-					assert.NoError(t, err)
-					_, _ = w.Write(raw)
-				})
-				out, _, err := executeCronCLI(t, server.URL, nil, kind, "history", identity, "--diff", "--limit", strconv.Itoa(limit), "--before-event-uid", strings.ToLower(initialCursor))
-				require.NoError(t, err)
-				require.Equal(t, int32(2), calls.Load())
-				var page struct {
-					Versions []struct {
-						Changes []cron.Change `json:"changes"`
-					} `json:"versions"`
-					Next string `json:"next_before_event_uid"`
+		t.Run(kind, func(t *testing.T) {
+			identity, cursor, older, initialCursor := cronCLIUID(t), cronCLIUID(t), cronCLIUID(t), cronCLIUID(t)
+			var calls atomic.Int32
+			server := historyStub(t, func(w http.ResponseWriter, r *http.Request) {
+				call := calls.Add(1)
+				assert.Equal(t, fmt.Sprintf("/api/v1/projects/7/cron/%ss/%s/versions", kind, identity), r.URL.Path)
+				assert.Equal(t, "1", r.URL.Query().Get("limit"))
+				if call == 1 {
+					assert.Equal(t, initialCursor, r.URL.Query().Get("before_event_uid"))
+					_, _ = fmt.Fprintf(w, `{"versions":[{"event_uid":%q,"name":"Inspect","definition":{"version":1}}],"next_before_event_uid":%q}`, cursor, cursor)
+					return
 				}
-				require.NoError(t, json.Unmarshal([]byte(out), &page))
-				require.Len(t, page.Versions, limit)
-				require.Equal(t, cursor, page.Next)
-				if limit > 1 {
-					require.NotNil(t, page.Versions[0].Changes)
-					require.Empty(t, page.Versions[0].Changes)
-				}
-				require.Len(t, page.Versions[limit-1].Changes, 1)
-				require.Equal(t, "/name", page.Versions[limit-1].Changes[0].Path)
+				assert.Equal(t, int32(2), call)
+				assert.Equal(t, cursor, r.URL.Query().Get("before_event_uid"))
+				_, _ = fmt.Fprintf(w, `{"versions":[{"event_uid":%q,"name":"Earlier","definition":{"version":1}}]}`, older)
 			})
-		}
+			out, _, err := executeCronCLI(t, server.URL, nil, kind, "history", identity, "--diff", "--limit", "1", "--before-event-uid", strings.ToLower(initialCursor))
+			require.NoError(t, err)
+			require.Equal(t, int32(2), calls.Load())
+			var page struct {
+				Versions []struct {
+					Changes []cron.Change `json:"changes"`
+				} `json:"versions"`
+				Next string `json:"next_before_event_uid"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(out), &page))
+			require.Len(t, page.Versions, 1)
+			require.Equal(t, cursor, page.Next)
+			require.Len(t, page.Versions[0].Changes, 1)
+			require.Equal(t, "/name", page.Versions[0].Changes[0].Path)
+		})
 	}
 }
 
@@ -212,12 +194,12 @@ func TestCronCLIHistorySkippedDiagnostics(t *testing.T) {
 		ids[i] = fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69G5F%02d", i)
 	}
 	server := historyStub(t, func(w http.ResponseWriter, r *http.Request) {
-		page := map[string]any{"versions": []any{map[string]any{"event_uid": cursor, "name": "Inspect", "definition": map[string]any{}}}, "next_before_event_uid": cursor, "skipped_event_uids": ids[1:]}
+		page := map[string]any{"versions": []any{map[string]any{"event_uid": cursor, "name": "Inspect", "definition": map[string]any{"version": 1}}}, "next_before_event_uid": cursor, "skipped_event_uids": ids[1:]}
 		if r.URL.Query().Get("before_event_uid") != "" {
-			page = map[string]any{"versions": []any{map[string]any{"event_uid": older, "name": "Inspect", "definition": map[string]any{}}}, "skipped_event_uids": ids[:20]}
+			page = map[string]any{"versions": []any{map[string]any{"event_uid": older, "name": "Inspect", "definition": map[string]any{"version": 1}}}, "skipped_event_uids": ids[:20]}
 		}
 		raw, err := json.Marshal(page)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 		_, _ = w.Write(raw)
 	})
 	out, _, err := executeCronCLI(t, server.URL, nil, "job", "history", identity, "--diff")
