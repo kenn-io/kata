@@ -143,7 +143,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 	})
 }
 
-func TestRejoinWithoutDirectPushOrSessionsDoesNotProbeMetadata(t *testing.T) {
+func TestRejoinOuterPushGateOrSessionFreeDoesNotProbeMetadata(t *testing.T) {
 	for _, mode := range []string{"session-free", "pull-only", "relay"} {
 		t.Run(mode, func(t *testing.T) {
 			store := openReplicaServiceStore(t)

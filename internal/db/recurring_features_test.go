@@ -21,6 +21,9 @@ func TestRecurringPayloadFeatures(t *testing.T) {
 		kind, payload string
 		required      string
 	}{
+		{"cron.run.observed", `{"summary":{"version":1,"sessions":[{"agent":"codex","session_id":"00000000-0000-4000-8000-000000000001"}]}}`, "cron_run_sessions_v1,cron_v1"},
+		{"cron.run.snapshot", `{"summary":{"version":1,"sessions_incomplete":true}}`, "cron_run_sessions_v1,cron_v1"},
+		// Feature fencing runs before full ingress validation, including malformed fields.
 		{"cron.run.observed", `{"summary":{"sessions":[]}}`, "cron_run_sessions_v1,cron_v1"},
 		{"cron.run.snapshot", `{"summary":{"sessions_incomplete":false}}`, "cron_run_sessions_v1,cron_v1"},
 		{"cron.run.observed", `{"summary":{"note":"sessions"}}`, "cron_v1"},

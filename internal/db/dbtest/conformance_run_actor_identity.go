@@ -148,12 +148,12 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	at := oldUpdate.UpdatedAt.Add(time.Minute)
 	event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: at, HLCPhysicalMS: at.UnixMilli(), Payload: jsontext.Value(payload)}
 	resignNativeEvent(t, &event)
-	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: event}}})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	current, err := hub.CronRun(ctx, project.ID, runUID)
 	require.NoError(t, err)
 	require.True(t, current.Summary.HasSessions())
-	params := db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
+	params := db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: event}}}
 	_, err = hub.IngestFederationEvents(ctx, params)
 	require.NoError(t, err, "capable peers may clear evidence")
 	current, err = hub.CronRun(ctx, project.ID, runUID)
