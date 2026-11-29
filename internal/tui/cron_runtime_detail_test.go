@@ -69,34 +69,58 @@ func TestCronRuntimeDetailFetchInventoryWiring(t *testing.T) {
 	require.Contains(t, rendered.String(), "Observed runtimes: 1 live runtime here as of last successful inventory read")
 }
 
+func cronRuntimeDetailText(m Model, uid string) string {
+	_, _, lines := cronDetail(m, cronRef{cronJobs, uid})
+	var rendered strings.Builder
+	for _, line := range lines {
+		rendered.WriteString(line.text)
+		rendered.WriteByte('\n')
+	}
+	return rendered.String()
+}
+
 func TestCronRuntimeDetailInventoryUnavailable(t *testing.T) {
 	m := cronFixture(t)
 	m.width = 120
 	job := m.cron.data.jobs[0]
 	job.Definition.Action.Kind = "execute"
-	m.api = newUndoClient(&cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: cronData{jobs: []generated.CronJob{job}}})
-	data := cronData(m.fetchCron()().(cronLoadedMsg))
-	require.Nil(t, data.runtimes)
-	require.Error(t, data.runtimesErr)
-	m.cron.data = &data
-	_, _, lines := cronDetail(m, cronRef{cronJobs, job.UID})
-	for _, line := range lines {
-		require.NotContains(t, line.text, "Observed runtimes")
-	}
+	reader := &cronRuntimeReadTestAPI{cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: cronData{jobs: []generated.CronJob{job}}}, err: errors.New("dial tcp 192.0.2.1: refused")}
+	m.api = reader
+	m = m.cronLoaded(m.fetchCron()().(cronLoadedMsg))
+	require.Nil(t, m.cron.data.runtimes)
+	require.Error(t, m.cron.data.runtimesErr)
+	rendered := cronRuntimeDetailText(m, job.UID)
+	require.Contains(t, rendered, "Observed runtimes: unavailable (inventory read failed)")
+	require.NotContains(t, rendered, "192.0.2.1")
+	m = m.cronLoaded(m.fetchCron()().(cronLoadedMsg))
+	require.Contains(t, cronRuntimeDetailText(m, job.UID), "Observed runtimes: unavailable (inventory read failed)")
+
+	// No line before a read is attempted, nor for a job that does not execute.
+	m.cron.data.runtimesErr = nil
+	require.NotContains(t, cronRuntimeDetailText(m, job.UID), "Observed runtimes")
+	m.cron.data.runtimesErr = errors.New("unavailable")
+	m.cron.data.jobs[0].Definition.Action.Kind = "issue"
+	require.NotContains(t, cronRuntimeDetailText(m, job.UID), "Observed runtimes")
 }
 
 func TestCronRuntimeRefreshFailureRecovery(t *testing.T) {
 	m := cronFixture(t)
-	old := &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}}
+	m.width = 120
+	uid := m.cron.data.jobs[0].UID
+	old := &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{{Status: generated.CronRuntimeLive}}}
 	m.cron.data.runtimes = old
-	reader := &cronRuntimeReadTestAPI{cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}}, err: errors.New("unavailable")}
+	reader := &cronRuntimeReadTestAPI{cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: cronData{jobs: m.cron.data.jobs}}, err: errors.New("unavailable")}
 	m.api = reader
-	failed := m.fetchCron()().(cronLoadedMsg)
-	m = m.cronLoaded(failed)
-	require.Same(t, old, m.cron.data.runtimes)
+	for range 2 {
+		m = m.cronLoaded(m.fetchCron()().(cronLoadedMsg))
+		require.Same(t, old, m.cron.data.runtimes)
+		require.Contains(t, cronRuntimeDetailText(m, uid), "Observed runtimes: 1 live runtime here as of last successful inventory read; last refresh failed")
+	}
 	reader.err = nil
 	reader.inventory = &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryUnknown}}
-	recovered := m.fetchCron()().(cronLoadedMsg)
-	m = m.cronLoaded(recovered)
+	m = m.cronLoaded(m.fetchCron()().(cronLoadedMsg))
 	require.Same(t, reader.inventory, m.cron.data.runtimes)
+	rendered := cronRuntimeDetailText(m, uid)
+	require.Contains(t, rendered, "Observed runtimes: unknown (no retained observation history) as of last successful inventory read")
+	require.NotContains(t, rendered, "last refresh failed")
 }

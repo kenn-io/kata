@@ -256,8 +256,8 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				}
 			}
 			d.field("Action", cronAction(p, *j))
-			if p.runtimes != nil && j.Definition.Action.Kind == "execute" {
-				d.field("Observed runtimes", observedRuntimesText(p.runtimes, *j))
+			if text := observedRuntimesLine(p, *j); text != "" {
+				d.field("Observed runtimes", text)
 			}
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
 				cronDefinitionLink(&d, p, uid, "", "", true)
@@ -566,6 +566,20 @@ func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) i
 		}
 	}
 	return count
+}
+
+// observedRuntimesLine adds the last read outcome to an execute job's inventory
+// text. It is empty until a read was attempted. Transport errors stay out of it.
+func observedRuntimesLine(p cronData, job generated.CronJob) string {
+	switch {
+	case job.Definition.Action.Kind != "execute" || (p.runtimes == nil && p.runtimesErr == nil):
+		return ""
+	case p.runtimes == nil:
+		return "unavailable (inventory read failed)"
+	case p.runtimesErr != nil:
+		return observedRuntimesText(p.runtimes, job) + "; last refresh failed"
+	}
+	return observedRuntimesText(p.runtimes, job)
 }
 
 // observedRuntimesText describes the retained inventory for an execute job.
