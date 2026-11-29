@@ -64,21 +64,17 @@ func (m Model) cronTopHistory() *cronJobHistory {
 // after project events only while no older page is shown. Loaded older pages
 // stay a navigable snapshot until an explicit refresh.
 func (m Model) cronSyncHistory() (Model, tea.Cmd) {
-	job := m.cronOpenJob()
 	h := m.cronTopHistory()
-	if job == "" || (h != nil && (h.out || h.older || h.events == m.cron.runEvents)) {
+	if m.cronOpenJob() == "" || (h != nil && (h.out || h.older || h.events == m.cron.runEvents)) {
 		return m, nil
 	}
-	return m.cronReadHistory(job, "")
+	return m.cronReadHistory("")
 }
 
-// cronReadHistory requests one page of the job's runs. A newer request
-// supersedes any reply still in flight.
-func (m Model) cronReadHistory(job, cursor string) (Model, tea.Cmd) {
-	if m.cronOpenJob() != job {
-		return m, nil
-	}
-	h := cronJobHistory{}
+// cronReadHistory requests one page of the open job's runs. A newer request
+// supersedes any reply still in flight. Callers have a job detail on top.
+func (m Model) cronReadHistory(cursor string) (Model, tea.Cmd) {
+	job, h := m.cronOpenJob(), cronJobHistory{}
 	if old := m.cronTopHistory(); old != nil {
 		h = *old
 	}
@@ -140,22 +136,20 @@ func cronJobRuns(d *cronDoc, h *cronJobHistory, job string, events uint64) {
 	case h.err != nil && h.cursor == "":
 		d.text("Refresh unavailable: "+h.err.Error()+" · ↵ retries", cronRef{cronReloadNewest, job})
 	}
-	switch {
-	case len(h.runs) == 0:
+	if len(h.runs) == 0 {
 		d.text("No runs recorded for this job", cronRef{})
 		return
-	case h.next != "":
-		d.text("Loaded "+cronCount(len(h.runs), "run")+" · older runs not loaded", cronRef{})
-	case h.older:
-		d.text("Loaded "+cronCount(len(h.runs), "run")+" · no older runs reported · older pages are as read", cronRef{})
-	default:
-		d.text("Loaded "+cronCount(len(h.runs), "run")+" · no older runs reported", cronRef{})
 	}
+	coverage := " · no older runs reported"
+	if h.next != "" {
+		coverage = " · older runs not loaded"
+	}
+	if h.older {
+		coverage += " · older pages are as read"
+	}
+	d.text("Loaded "+cronCount(len(h.runs), "run")+coverage, cronRef{})
 	if h.older && h.successful != events {
 		d.text("Runs may have changed since loading; r reloads", cronRef{})
-	}
-	if h.older && h.next != "" {
-		d.text("Older pages are as read", cronRef{})
 	}
 	d.text(cronObservationSummary(h.runs), cronRef{})
 	d.section("Run links · " + cronCount(len(h.runs), "loaded run"))

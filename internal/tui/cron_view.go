@@ -272,25 +272,17 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case key == "enter" || key == "l":
 		if len(lines) > 0 && lines[*cursor].target.kind == cronLoadOlder {
-			if h := m.cronTopHistory(); h != nil && !h.out && h.next != "" {
-				m, cmd = m.cronReadHistory(lines[*cursor].target.uid, h.next)
-			}
+			m, cmd = m.cronReadHistory(m.cronTopHistory().next)
 		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
-			m, cmd = m.cronReadHistory(lines[*cursor].target.uid, "")
+			m, cmd = m.cronReadHistory("")
 		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
 			frame := cronFrame{ref: lines[*cursor].target}
-			if frame.ref.kind == cronRuns {
-				if h := m.cronTopHistory(); h != nil {
-					for _, r := range h.runs {
-						if r.UID == frame.ref.uid {
-							r := r
-							frame.run = &r
-							break
-						}
-					}
+			if h := m.cronTopHistory(); h != nil && frame.ref.kind == cronRuns {
+				if i := slices.IndexFunc(h.runs, func(r generated.CronRun) bool { return r.UID == frame.ref.uid }); i >= 0 {
+					frame.run = &h.runs[i]
 				}
 			}
-			m.cron.stack = append(slices.Clone(m.cron.stack), frame)
+			m.cron.stack = append(m.cron.stack, frame)
 		}
 	case key == "h" || key == "esc":
 		if len(m.cron.stack) > 0 {
@@ -304,8 +296,8 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.cron.filtering = true
 	case key == "r":
 		m.cron.events++
-		if job := m.cronOpenJob(); job != "" {
-			m, cmd = m.cronReadHistory(job, "")
+		if m.cronOpenJob() != "" {
+			m, cmd = m.cronReadHistory("")
 		}
 	}
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))

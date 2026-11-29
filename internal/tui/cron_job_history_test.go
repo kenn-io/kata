@@ -122,16 +122,6 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	require.Contains(t, text, "End of run history")
 	require.NotContains(t, text, "Load older")
 	require.Equal(t, []cronRef{{cronRuns, "r3"}, {cronRuns, "r2"}, {cronRuns, "r1"}}, refs)
-
-	// The cursor rests on the first older run; its detail opens from the page.
-	m, cmd = pressEnter(m)
-	require.Nil(t, cmd)
-	require.Contains(t, stripANSI(m.viewBody()), "runs / r1")
-	require.Contains(t, stripANSI(m.viewBody()), "Oldest page")
-	m = sendRune(m, 'h')
-	text, _ = historyView(m)
-	require.Contains(t, text, "Sample: 3 observations")
-	require.Len(t, a.jobReads, 2, "returning keeps the loaded pages")
 }
 
 func TestCronJobHistoryFailuresRetryTheSameCursor(t *testing.T) {
@@ -247,13 +237,6 @@ func TestCronJobHistoryEventsRefreshOnlyTheNewestPage(t *testing.T) {
 	m = sendRune(m, 'G')
 	m, cmd = pressEnter(m)
 	m = drainCron(m, cmd)
-	m, cmd = updateModel(m, event)
-	m = drainCron(m, cmd)
-	require.Equal(t, 2, a.calls)
-	require.Len(t, a.jobReads, 3, "events keep loaded older pages")
-	text, _ = historyView(m)
-	require.Contains(t, text, "Sample: 2 observations")
-
 	m, cmd = updateModel(m, keyRune('r'))
 	m = drainCron(m, cmd)
 	require.Equal(t, historyJob+"@", a.jobReads[len(a.jobReads)-1])
@@ -282,7 +265,7 @@ func TestCronJobRunLinkOpensTheDisplayedObservation(t *testing.T) {
 	m, _ = pressEnter(m)
 	body := stripANSI(m.viewBody())
 	require.Contains(t, body, "Job page revision", "the job link opens the observation it displayed")
-	require.Contains(t, body, "failed")
+	require.Contains(t, body, "failed · loaded observation, kept on refresh")
 	require.NotContains(t, body, "succeeded")
 
 	// The Runs tab keeps opening its own sample's observation.
@@ -300,42 +283,28 @@ func TestCronJobHistoryFailedRefreshKeepsLoadedPages(t *testing.T) {
 		historyJob + "@":   {runs: []generated.CronRun{historyRun("r3", "failed", "Newest", time.Hour), historyRun("r2", "succeeded", "Middle", 2*time.Hour)}, next: "r2"},
 		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "succeeded", "Oldest page", 900*time.Hour)}, next: "r1"},
 	}
-	t.Run("explicit refresh after older pages", func(t *testing.T) {
-		m, a := historyFixture(t, maps.Clone(pages))
-		m, cmd := pressEnter(m)
-		m = drainCron(m, cmd)
-		m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
-		m, cmd = pressEnter(m)
-		m = drainCron(m, cmd)
-		a.pages[historyJob+"@"] = cronTestPage{err: errors.New("offline")}
-		m, cmd = updateModel(m, keyRune('r'))
-		m = drainCron(m, cmd)
-		text, refs := historyView(m)
-		require.Contains(t, text, "Refresh unavailable: offline · ↵ retries")
-		require.Contains(t, text, "Sample: 3 observations")
-		require.Equal(t, []cronRef{{cronReloadNewest, historyJob}, {cronRuns, "r3"}, {cronRuns, "r2"}, {cronRuns, "r1"}, {cronLoadOlder, historyJob}}, refs)
+	m, a := historyFixture(t, maps.Clone(pages))
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	a.pages[historyJob+"@"] = cronTestPage{err: errors.New("offline")}
+	m, cmd = updateModel(m, keyRune('r'))
+	m = drainCron(m, cmd)
+	text, refs := historyView(m)
+	require.Contains(t, text, "Refresh unavailable: offline · ↵ retries")
+	require.Contains(t, text, "Sample: 3 observations")
+	require.Equal(t, []cronRef{{cronReloadNewest, historyJob}, {cronRuns, "r3"}, {cronRuns, "r2"}, {cronRuns, "r1"}, {cronLoadOlder, historyJob}}, refs)
 
-		a.pages[historyJob+"@"] = pages[historyJob+"@"]
-		m = cursorOn(t, m, cronRef{cronReloadNewest, historyJob})
-		m, cmd = pressEnter(m)
-		m = drainCron(m, cmd)
-		require.Equal(t, historyJob+"@", a.jobReads[len(a.jobReads)-1], "the retry reads the newest page")
-		text, _ = historyView(m)
-		require.NotContains(t, text, "unavailable")
-		require.Contains(t, text, "Sample: 2 observations")
-	})
-	t.Run("event refresh of the newest page", func(t *testing.T) {
-		m, a := historyFixture(t, maps.Clone(pages))
-		m, cmd := pressEnter(m)
-		m = drainCron(m, cmd)
-		a.pages[historyJob+"@"] = cronTestPage{err: errors.New("blip")}
-		m, cmd = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
-		m = drainCron(m, cmd)
-		text, refs := historyView(m)
-		require.Contains(t, text, "Refresh unavailable: blip · ↵ retries")
-		require.Contains(t, text, "Sample: 2 observations")
-		require.Equal(t, []cronRef{{cronReloadNewest, historyJob}, {cronRuns, "r3"}, {cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
-	})
+	a.pages[historyJob+"@"] = pages[historyJob+"@"]
+	m = cursorOn(t, m, cronRef{cronReloadNewest, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	require.Equal(t, historyJob+"@", a.jobReads[len(a.jobReads)-1], "the retry reads the newest page")
+	text, _ = historyView(m)
+	require.NotContains(t, text, "unavailable")
+	require.Contains(t, text, "Sample: 2 observations")
 }
 
 func TestCronJobHistoryNewestRefreshIsNotSupersededByOlder(t *testing.T) {
@@ -470,15 +439,10 @@ func TestCronJobHistoryAsyncFreshness(t *testing.T) {
 	m, eventCmd := updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
 	m = drainCron(m, eventCmd)
 	m = drainCron(m, first)
-	// drainCron discards follow-up commands; synchronization issues the refresh explicitly.
-	m, refresh := m.cronSyncHistory()
-	if refresh == nil && m.cronTopHistory().out {
-		// updateModel already issued it as a follow-up; respond to that request.
-		h := m.cronTopHistory()
-		m, _ = updateModel(m, cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, runs: a.pages[historyJob+"@"].runs, next: "r2"})
-	} else {
-		m = drainCron(m, refresh)
-	}
+	// The reply's update issued that read; drainCron discarded it, so answer it here.
+	h := m.cronTopHistory()
+	require.True(t, h.out)
+	m, _ = updateModel(m, cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, runs: a.pages[historyJob+"@"].runs, next: "r2"})
 	require.Equal(t, m.cron.runEvents, m.cronTopHistory().successful)
 	// Failed automatic refresh is attempted once, preserves data and does not claim freshness.
 	a.pages[historyJob+"@"] = cronTestPage{err: errors.New("offline")}

@@ -275,14 +275,14 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			cronJobRuns(&d, m.cronTopHistory(), ref.uid, m.cron.runEvents)
 		}
 	case cronRuns:
-		runs := p.runs
+		runs, pinned := p.runs, ""
 		if n := len(m.cron.stack); n > 0 && m.cron.stack[n-1].run != nil {
-			runs = []generated.CronRun{*m.cron.stack[n-1].run}
+			runs, pinned = []generated.CronRun{*m.cron.stack[n-1].run}, " · loaded observation, kept on refresh"
 		}
 		if i := slices.IndexFunc(runs, func(r generated.CronRun) bool { return r.UID == ref.uid }); i >= 0 {
 			r := runs[i]
 			name = r.UID
-			d.field("Status", r.Status)
+			d.field("Status", r.Status+pinned)
 			d.field("Occurrence", deref(r.OccurrenceKey))
 			d.field("Started", cronTime(r.StartedAt))
 			d.field("Ended", cronTime(r.EndedAt))
