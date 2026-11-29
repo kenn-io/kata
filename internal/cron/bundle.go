@@ -41,6 +41,14 @@ type BundleDefinition struct {
 	Definition jsontext.Value `json:"definition"`
 }
 
+// DecodeJob reads the API document in a bundle entry. The API can expand a
+// historical definition, so the bundle limit applies instead of the stored limit.
+func (entry BundleDefinition) DecodeJob() (JobDefinition, error) {
+	var job JobDefinition
+	err := decode(entry.Definition, &job, BundleLimit)
+	return job, err
+}
+
 // Validate checks structural documents, provenance, limits and workflow closure.
 // Identity is scoped by kind: a workflow and job may share a source UID.
 func (b Bundle) Validate() error {
@@ -74,8 +82,8 @@ func (b Bundle) Validate() error {
 				return fmt.Errorf("%s %s: %w", group.kind, entry.UID, invalid("bundle definition must be an object"))
 			}
 			if group.kind == "workflow" {
-				workflow, err := DecodeWorkflow(entry.Definition)
-				if err != nil {
+				var workflow WorkflowDefinition
+				if err := decode(entry.Definition, &workflow, BundleLimit); err != nil {
 					return fmt.Errorf("workflow %s: %w", entry.UID, err)
 				}
 				if workflow.Version != 1 {
@@ -83,7 +91,7 @@ func (b Bundle) Validate() error {
 				}
 				workflows[entry.UID] = true
 			} else {
-				job, err := DecodeJob(entry.Definition)
+				job, err := entry.DecodeJob()
 				if err != nil {
 					return fmt.Errorf("job %s: %w", entry.UID, err)
 				}

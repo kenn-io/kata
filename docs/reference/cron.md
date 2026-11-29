@@ -158,8 +158,8 @@ options retain exact numeric tokens. Secret references remain names; inspect
 prompts and opaque options before sharing a file, since these are operator
 provided content.
 
-Bundles are limited to 16 MiB of encoded JSON, 1000 jobs and workflows combined,
-and 256 KiB per definition. Both catalog arrays are present, including when empty.
+Bundles are limited to 16 MiB of encoded JSON and 1000 jobs and workflows
+combined. Both catalog arrays are present, including when empty.
 Names must trim to 1–256 bytes. A job and workflow may share a UID.
 
 Definitions are sorted by source UID within their kind. Output is deterministic

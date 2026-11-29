@@ -50,7 +50,9 @@ func TestCronBundleHistoricalReadUsesAPIPresence(t *testing.T) {
 	_, _, err = executeCronCLI(t, env.URL, nil, "job", "create", "--uid", id, "--file", cronCLIFile(t, cronCLIJob(t)))
 	require.NoError(t, err)
 	// Test-local row fixture: older readable shape omits enabled and violates current action admission.
-	historical := `{"version":1,"kind":"job","trigger":{"kind":"manual"},"action":{"kind":"execute"},"issue":{"kind":"per-run","title":"Inspect"},"overlap":"forbid","catchup":"skip"}`
+	prefix := `{"version":1,"kind":"job","trigger":{"kind":"manual"},"action":{"kind":"execute"},"issue":{"kind":"per-run","title":"Inspect"},"overlap":"forbid","catchup":"skip","options":{"padding":"`
+	suffix := `"}}`
+	historical := prefix + strings.Repeat("x", cron.DefinitionLimit-len(prefix)-len(suffix)) + suffix
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, historical, id)
 	require.NoError(t, err)
 	shown, _, err := executeCronCLI(t, env.URL, nil, "job", "show", id)
@@ -62,6 +64,7 @@ func TestCronBundleHistoricalReadUsesAPIPresence(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(shown), &response))
 	require.Contains(t, string(response.Job.Definition), `"enabled":false`, "the existing API supplies current field presence")
+	require.Greater(t, len(response.Job.Definition), cron.DefinitionLimit)
 	out, _, err := executeCronCLI(t, env.URL, nil, "export", "--job", id)
 	require.NoError(t, err)
 	var b cron.Bundle

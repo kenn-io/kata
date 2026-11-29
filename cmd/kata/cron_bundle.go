@@ -218,7 +218,7 @@ func cronExportBundle(ctx context.Context, a daemonAPI, project projectRef, sele
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		job, err := cron.DecodeJob(jobs[id].Definition)
+		job, err := jobs[id].DecodeJob()
 		if err != nil {
 			return bundle, fmt.Errorf("job %s: %w", id, err)
 		}
