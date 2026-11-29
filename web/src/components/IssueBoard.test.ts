@@ -469,15 +469,13 @@ describe('IssueBoard moves', () => {
       screen.getByRole('button', { name: 'Actions for Triage inbox' }).hasAttribute('disabled'),
     ).toBe(true)
     await fireEvent.click(within(column('Open')).getByRole('button', { name: 'Add card to Open' }))
-    await fireEvent.input(
-      within(column('Open')).getByRole('textbox', { name: 'New card in Open' }),
-      {
-        target: { value: 'Waits for the save' },
-      },
-    )
+    const title = within(column('Open')).getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(title, { target: { value: 'Waits for the save' } })
     expect(
       within(column('Open')).getByRole('button', { name: 'Add' }).hasAttribute('disabled'),
     ).toBe(true)
+    // Enter submits without the button, so it must wait for the save too.
+    await fireEvent.keyDown(title, { key: 'Enter' })
     expect(onAddCard).not.toHaveBeenCalled()
   })
 
