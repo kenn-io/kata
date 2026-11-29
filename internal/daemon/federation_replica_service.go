@@ -1178,7 +1178,7 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 			return "", nil, nil
 		}
 		// A direct rejoin re-offers local-origin history from cursor zero.
-		// Fold every page: a later event may need a different feature.
+		// This preflight only needs to find the first session-bearing event.
 		var cursor int64
 		for {
 			events, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), cursor, 1000)
@@ -1195,7 +1195,11 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 				}
 				if db.RequireEventFeatures(features, db.CronRunSessionsEventFeature) == nil {
 					required = db.CronRunSessionsEventFeature
+					break
 				}
+			}
+			if required != "" {
+				break
 			}
 			cursor = events[len(events)-1].ID
 		}

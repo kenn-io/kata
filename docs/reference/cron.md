@@ -467,7 +467,7 @@ The HTTP operation is `PUT /api/v1/projects/{project_id}/cron/runs/{run_uid}`, w
   "teammate": "adapter",
   "executor_label": "local-worker",
   "status": "running",
-  "summary": {"version": 1, "message": "Review started"},
+  "summary": {"version": 1, "message": "Review started", "sessions": [{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}], "sessions_incomplete": true},
   "expected_revision": 0
 }
 ```
@@ -476,7 +476,27 @@ You must supply at least one paired job and event reference or workflow and even
 
 UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, and `unknown`, and they impose no transition or launch protocol. Summary version 1 permits a message and nonnegative integer input and output token counts and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
 
-A summary may include `sessions`, a list of 1–64 `{agent, session_id, step}` objects with unique agent and session ID pairs. `step` is an optional portable step key; agent names and session IDs follow the [closing-session transcript rules](configuration.md#closing-session-transcripts). Set `sessions_incomplete` to `true` when the list may omit sessions; otherwise omit it. Each observation replaces the complete summary, so omitting sessions clears them. Project readers, federated peers, and backups can see these identifiers. The TUI shows the first eight characters of each ID; `kata cron run show <run-uid> --json` returns the full ID.
+A summary may include `sessions`, a list of 1–64 `{agent, session_id, step}` objects with unique agent and session ID pairs. `step` is an optional portable step key; agent names and session IDs follow the [closing-session transcript rules](configuration.md#closing-session-transcripts). Set `sessions_incomplete` to `true` when the list may omit sessions; otherwise omit it. Each observation replaces the complete summary, so omitting sessions clears them. To keep sessions, resend them and `sessions_incomplete` in every later observation. The returned `run.summary` shows what was kept. Project readers, federated peers, and backups can see these identifiers. The TUI shows the first eight characters of each ID; `kata cron run show <run-uid> --json` returns the full ID.
+
+For example, a final observation repeats the sessions from the earlier observation and uses its current revision:
+
+```json
+{
+  "job_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAA",
+  "definition_event_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAB",
+  "occurrence_key": "daily:2026-10-06",
+  "actor": "worker",
+  "teammate": "adapter",
+  "executor_label": "local-worker",
+  "status": "succeeded",
+  "summary": {
+    "version": 1,
+    "sessions": [{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}],
+    "sessions_incomplete": true
+  },
+  "expected_revision": 1
+}
+```
 
 Session evidence requires daemon API `0.76.0` and `cron_run_sessions_v1`. Adapters should check both `cli_features` and the hub's `event_features`; older CLIs reject the fields. Disabled, push-disabled, and relayed spoke bindings refuse observations containing sessions, but accept session-free observations. Older binaries cannot read, list, or export runs with sessions; keep a backup from before the first such observation if rollback is needed. Restoring it discards later changes. See [federation compatibility](../operations/federation.md#compatibility-and-rolling-upgrades).
 

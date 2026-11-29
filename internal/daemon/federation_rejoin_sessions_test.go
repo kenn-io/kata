@@ -25,6 +25,16 @@ type StorageWithTx interface {
 	db.Storage
 	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 }
+type countingPushStore struct {
+	StorageWithTx
+	calls int
+}
+
+func (s *countingPushStore) PendingFederationPushEvents(ctx context.Context, projectID int64, origin string, afterID int64, limit int) ([]db.Event, error) {
+	s.calls++
+	return s.StorageWithTx.PendingFederationPushEvents(ctx, projectID, origin, afterID, limit)
+}
+
 type signaledProjectLockStore struct {
 	StorageWithTx
 	lock    sync.RWMutex
@@ -91,6 +101,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 				params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { return server.Client(), nil }
 				credentials := newReplicaCredentialStore()
 				credentials.put(project.UID, params.Credential)
+				counted := &countingPushStore{StorageWithTx: store.(StorageWithTx)}
 				if tc.name == "cleared" {
 					factory := params.HubClientFactory
 					params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) {
@@ -100,8 +111,9 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 					require.ErrorIs(t, err, daemon.ErrFederationReplicaHubUnavailable)
 					params.HubClientFactory = factory
 				}
-				_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+				_, err = daemon.EnsureFederationReplica(t.Context(), counted, credentials, nil, params)
 				require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+				require.Equal(t, 1, counted.calls, "stop scanning once a session-bearing event is found")
 				require.Contains(t, err.Error(), tc.missing)
 				require.EqualValues(t, 1, gets.Load())
 				current, err := store.ProjectByID(t.Context(), project.ID)

@@ -10,8 +10,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Record agent session evidence on cron runs with daemon API `0.76.0` and view
-  it in run details. See [run evidence](reference/cron.md#independent-run-evidence)
-  for clearing and federation upgrade guidance.
+  it in run details. Each observation replaces the summary: omitting sessions
+  clears them, so resend sessions and `sessions_incomplete` to keep them. See
+  [run evidence](reference/cron.md#independent-run-evidence) for federation upgrade guidance.
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's

@@ -149,7 +149,9 @@ For the next page, pass the response's next_before_uid as --before-uid.`,
 or - for stdin). The adapter creates the run UID once and reuses it across
 retries; an identical retry returns replayed: true and changes nothing. A new
 run uses expected_revision 0; a changed one needs its current revision.
-Each observation replaces the summary; omitted sessions are cleared.
+Each observation replaces the whole summary, so omitting sessions clears them.
+To keep a run's sessions, send the same sessions (and sessions_incomplete) again
+in every later observation; the returned run.summary shows what was kept.
 An omitted JSON teammate inherits --teammate or KATA_TEAMMATE. Recording a run
 never changes an issue's owner, dates, lease, or status.`,
 			"  " + cmd + " <run-uid> --json-input observation.json --json"
