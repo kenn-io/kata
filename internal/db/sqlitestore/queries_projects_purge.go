@@ -156,7 +156,7 @@ func deleteProjectScoped(ctx context.Context, c connExec, projectID int64) error
 		return fmt.Errorf("load purged project UID: %w", err)
 	}
 	if err := db.DeleteCronAccessPolicyTx(ctx, c, projectUID); err != nil {
-		return fmt.Errorf("delete project relay metadata: %w", err)
+		return fmt.Errorf("delete project cron access policy: %w", err)
 	}
 	if err := deleteProjectRelayMetadata(ctx, c, projectUID); err != nil {
 		return fmt.Errorf("delete project relay metadata: %w", err)
@@ -339,7 +339,7 @@ func (d *Store) hardDeleteProject(ctx context.Context, projectID int64) (int64, 
 		return 0, fmt.Errorf("delete orphan project events: %w", err)
 	}
 	if err := db.DeleteCronAccessPolicyTx(ctx, conn, project.UID); err != nil {
-		return 0, fmt.Errorf("delete orphan project relay metadata: %w", err)
+		return 0, fmt.Errorf("delete orphan project cron access policy: %w", err)
 	}
 	if err := deleteProjectRelayMetadata(ctx, conn, project.UID); err != nil {
 		return 0, fmt.Errorf("delete orphan project relay metadata: %w", err)
