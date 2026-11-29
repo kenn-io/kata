@@ -117,6 +117,18 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueDateZoneEventFeature})
 	require.NoError(t, err)
+	spokeUID, err := uid.New()
+	require.NoError(t, err)
+	priorUID, err := uid.New()
+	require.NoError(t, err)
+	priorPayload, err := json.Marshal(db.NewCronRunObservation(started.Run.CronRun, project.UID))
+	require.NoError(t, err)
+	priorAt := started.Run.CreatedAt.Add(-time.Minute)
+	prior := db.RemoteEvent{EventUID: priorUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: priorAt, HLCPhysicalMS: priorAt.UnixMilli(), Payload: jsontext.Value(priorPayload)}
+	resignNativeEvent(t, &prior)
+	priorPush := db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: prior}}}
+	_, err = hub.IngestFederationEvents(ctx, priorPush)
+	require.NoError(t, err)
 	oldUpdate := started.Run.CronRun
 	oldUpdate.Revision++
 	oldUpdate.Status = "succeeded"
@@ -126,9 +138,10 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	in.Summary.SessionsIncomplete = &incomplete
 	_, err = hub.ObserveCronRun(ctx, in)
 	require.NoError(t, err)
-	payload, err := json.Marshal(db.NewCronRunObservation(oldUpdate, project.UID))
+	duplicate, err := hub.IngestFederationEvents(ctx, priorPush)
 	require.NoError(t, err)
-	spokeUID, err := uid.New()
+	require.Equal(t, 1, duplicate.Duplicates, "retained retries remain idempotent while sessions exist")
+	payload, err := json.Marshal(db.NewCronRunObservation(oldUpdate, project.UID))
 	require.NoError(t, err)
 	eventUID, err := uid.New()
 	require.NoError(t, err)
