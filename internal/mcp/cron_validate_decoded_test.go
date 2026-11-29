@@ -43,6 +43,15 @@ func TestCronValidateDecodedInputParity(t *testing.T) {
 					require.Contains(t, string(mustJSON(t, created.Content)), "enabled")
 				}
 			}
+			if name == "missing-enabled" || name == "null-enabled" {
+				// Create refuses the raw document, so validation must too.
+				result := cronOK(t, f.session, "cron_job_validate", map[string]any{"name": name, "definition": definition})
+				require.Equal(t, false, result["valid"])
+				first := result["errors"].([]any)[0].(map[string]any)
+				require.Equal(t, "document", first["stage"])
+				require.Contains(t, first["message"], "enabled")
+				return
+			}
 			require.NoError(t, json.Unmarshal(mustJSON(t, definition), decoded))
 			// Mutation schemas remain strict. Compare the typed save input, as
 			// SDK clients send it, with validation of the original definition.
