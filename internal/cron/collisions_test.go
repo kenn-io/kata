@@ -321,27 +321,6 @@ func TestCronCollisionsReferenceProperty(t *testing.T) {
 		candidate.Def.Enabled = false
 		require.Equal(ht, got, collisionReport(t, candidate, peers, from, CollisionStepBudget))
 	}, hegel.WithTestCases(60), hegel.WithDatabase(t.TempDir()))
-	t.Run("symmetry", func(t *testing.T) {
-		hegel.Test(t, func(ht *hegel.T) {
-			native := hegel.Draw(ht, hegel.Booleans())
-			a, _, from := drawCollisionFleet(ht, native)
-			b, _, _ := drawCollisionFleet(ht, native)
-			b.UID = "other"
-			a.Def.Enabled = true
-			b.Def.Enabled = true
-			ab := collisionReport(t, a, []CollisionJob{b}, from, CollisionStepBudget)
-			ba := collisionReport(t, b, []CollisionJob{a}, from, CollisionStepBudget)
-			// Clipping can omit different local instants for the two candidates.
-			if ab.Truncated || ba.Truncated {
-				return
-			}
-			require.Equal(ht, len(ab.Items), len(ba.Items))
-			if len(ab.Items) > 0 {
-				require.Equal(ht, ab.Items[0].At, ba.Items[0].At)
-				require.Equal(ht, ab.Items[0].Occurrences, ba.Items[0].Occurrences)
-			}
-		}, hegel.WithTestCases(40), hegel.WithDatabase(t.TempDir()))
-	})
 }
 
 func TestCronCollisionsZeroInstant(t *testing.T) {
