@@ -26,14 +26,16 @@ type cronImportOptions struct {
 
 func (o *cronImportOptions) flags(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&o.mappings, "map-issue", nil, "source issue UID=target issue ref (repeatable; target project only)")
-	cmd.Flags().BoolVar(&o.keepEnabled, "keep-enabled", false, "retain source enabled state (copies default to disabled)")
+	cmd.Flags().BoolVar(&o.keepEnabled, "keep-enabled", false, "use source enabled state for new copies; with --replace, also for existing jobs")
 	cmd.Flags().BoolVar(&o.replace, "replace", false, "replace different live copies at their current revision")
 	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "predict outcomes from reads without writing")
 }
 
 const cronImportHelp = `Copies receive deterministic new UIDs, so repeating the same bundle and flags
-resumes unchanged copies. Edited copies, including enabled state, conflict without
---replace; replacement applies the chosen import options. Workflows are written
+resumes unchanged copies, preserving existing job enablement. Other edits conflict
+without --replace. Replacement preserves enablement unless --keep-enabled is also
+set, which reapplies source enablement even when that is the only difference.
+New jobs default disabled; --keep-enabled uses their source state. Workflows are written
 before their jobs. The first unresolved
 conflict, tombstone or error stops the import and retains completed results.
 Cross-project issue references require --map-issue SOURCE_UID=TARGET_REF.
@@ -41,7 +43,8 @@ Explicit mappings override retained same-project references. Runtime-local
 recipients, checkout keys, secret names and options need operator review.
 --replace tries once, rejecting concurrent edits, deleted targets, and
 recurring-job parent changes. Replacing a workflow can immediately affect
-existing enabled jobs. Native copies start fresh parent progress; later enabling
+existing enabled jobs; replacing an enabled job can also take effect immediately.
+Native copies start fresh parent progress; later enabling
 catchup=all may backfill since the copy was created.
 --dry-run uses the same plan but cannot guarantee permissions, live dependencies
 or protection against concurrent edits; spoke projections may be stale.
@@ -316,6 +319,23 @@ func (o cronImportOptions) importItem(ctx context.Context, a daemonAPI, project 
 		return "tombstoned", cronCLIValidation("target " + kind + " is tombstoned; restore it explicitly")
 	}
 
+	// Existing jobs retain their destination state unless both flags request
+	// the source state. Keep opaque fields as raw JSON for exact confirmation.
+	if kind == "job" && !(o.replace && o.keepEnabled) {
+		var planned, existing map[string]jsontext.Value
+		if err := json.Unmarshal(entry.Definition, &planned); err != nil {
+			return "conflict", err
+		}
+		if err := json.Unmarshal(current.Definition, &existing); err != nil {
+			return "conflict", err
+		}
+		planned["enabled"] = existing["enabled"]
+		effective, err := json.Marshal(planned)
+		if err != nil {
+			return "conflict", err
+		}
+		entry.Definition = effective
+	}
 	equal, err := cronBundleDefinitionEqual(current.Definition, entry.Definition)
 	if err != nil {
 		return "conflict", err

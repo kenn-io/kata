@@ -217,7 +217,7 @@ reference are rejected. Missing mappings
 are listed before any write for otherwise-valid definitions. Prompts, messages
 and opaque options are never searched for UID text or rewritten.
 
-Jobs arrive disabled unless `--keep-enabled` preserves their source state.
+New jobs arrive disabled unless `--keep-enabled` uses their source state.
 Review the reported runtime-local recipients, checkout keys, secret-reference
 names and options for the destination installation. Disabled native recurring
 jobs still initialize fresh progress on their mapped parent. Enabling later
@@ -234,12 +234,17 @@ same bundle and flags to recover. Recovery uses the authoritative current
 definition returned by a conflict, including forwarded writes through spokes.
 It never accepts a stale local projection as proof of an unchanged copy.
 
-Use `--replace` to update a different live copy with its current revision and
-the chosen import options, including its enabled-state policy. A
-second concurrent change fails instead of repeatedly overwriting it. Import
+Retries preserve existing job enablement, so an enablement-only edit does not
+block later copies. Other edits conflict without `--replace`. Use `--replace`
+to update a different live copy with its current revision while preserving its
+enablement. Combine `--replace --keep-enabled` to reapply the source state,
+even if enablement is the only difference. `--keep-enabled` alone never changes
+an existing job. A second concurrent change fails instead of repeatedly
+overwriting it. Import
 never restores deleted definitions. Native parent bindings remain immutable.
 Replacing a shared workflow may immediately affect existing enabled jobs, even
-when the newly copied jobs are disabled.
+when the newly copied jobs are disabled. Replacing an already enabled job can
+also make its new definition effective immediately.
 
 `--dry-run` uses the same mappings, enabled policy and comparison rules but
 writes nothing. Its outcomes are predictions from current reads; a spoke's

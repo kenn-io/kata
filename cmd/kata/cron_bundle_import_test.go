@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -174,24 +175,89 @@ func TestCronBundleImportPreservesOperatorEditUntilReplace(t *testing.T) {
 	job, err := env.DB.CronJob(t.Context(), target.ID, first.Items[1].UID)
 	require.NoError(t, err)
 	job.Definition.Enabled = true
+	job.Name = "Operator edit"
 	_, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: target.ID, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Name: job.Name, Actor: "operator", Definition: job.Definition})
 	require.NoError(t, err)
 	result, _, err := importBundleCLI(t, env, b)
 	require.ErrorContains(t, err, "differs")
 	require.Equal(t, "conflict", result.Items[1].Outcome)
-	job, err = env.DB.CronJob(t.Context(), target.ID, job.UID)
-	require.NoError(t, err)
-	require.True(t, job.Definition.Enabled)
 	result, _, err = importBundleCLI(t, env, b, "--replace")
 	require.NoError(t, err)
 	require.Equal(t, "replaced", result.Items[1].Outcome)
 	job, err = env.DB.CronJob(t.Context(), target.ID, job.UID)
 	require.NoError(t, err)
-	require.False(t, job.Definition.Enabled)
-	result, _, err = importBundleCLI(t, env, b, "--replace", "--keep-enabled")
-	require.NoError(t, err)
-	require.Equal(t, "replaced", result.Items[1].Outcome)
-	job, err = env.DB.CronJob(t.Context(), target.ID, job.UID)
-	require.NoError(t, err)
 	require.True(t, job.Definition.Enabled)
+	require.NotEqual(t, "Operator edit", job.Name)
+}
+
+func TestCronBundleImportExistingEnablement(t *testing.T) {
+	for _, sourceEnabled := range []bool{false, true} {
+		for _, destEnabled := range []bool{false, true} {
+			for _, flags := range [][]string{nil, {"--keep-enabled"}, {"--replace"}, {"--replace", "--keep-enabled"}} {
+				t.Run(fmt.Sprintf("source=%t/dest=%t/flags=%v", sourceEnabled, destEnabled, flags), func(t *testing.T) {
+					env, b := cronImportFixture(t)
+					var def cron.JobDefinition
+					require.NoError(t, json.Unmarshal(b.Jobs[0].Definition, &def))
+					def.Enabled = sourceEnabled
+					b.Jobs[0].Definition, _ = json.Marshal(def)
+					first, _, err := importBundleCLI(t, env, b)
+					require.NoError(t, err)
+					target, err := env.DB.ProjectByName(t.Context(), "target-project")
+					require.NoError(t, err)
+					job, err := env.DB.CronJob(t.Context(), target.ID, first.Items[1].UID)
+					require.NoError(t, err)
+					if destEnabled {
+						job.Definition.Enabled = true
+						_, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: target.ID, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Name: job.Name, Actor: "operator", Definition: job.Definition})
+						require.NoError(t, err)
+					}
+					before, err := env.DB.MaxEventID(t.Context())
+					require.NoError(t, err)
+					dryFlags := append(append([]string{}, flags...), "--dry-run")
+					dry, _, err := importBundleCLI(t, env, b, dryFlags...)
+					require.NoError(t, err)
+					after, err := env.DB.MaxEventID(t.Context())
+					require.NoError(t, err)
+					require.Equal(t, before, after)
+					result, _, err := importBundleCLI(t, env, b, flags...)
+					require.NoError(t, err)
+					want := destEnabled
+					if len(flags) == 2 {
+						want = sourceEnabled
+					}
+					outcome := "unchanged"
+					if want != destEnabled {
+						outcome = "replaced"
+					}
+					require.Equal(t, outcome, dry.Items[1].Outcome)
+					require.Equal(t, outcome, result.Items[1].Outcome)
+					job, err = env.DB.CronJob(t.Context(), target.ID, job.UID)
+					require.NoError(t, err)
+					require.Equal(t, want, job.Definition.Enabled)
+				})
+			}
+		}
+	}
+}
+
+func TestCronBundleImportNewJobEnablement(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keep=%t", keep), func(t *testing.T) {
+			env, b := cronImportFixture(t)
+			var flags []string
+			if keep {
+				flags = []string{"--keep-enabled"}
+			}
+			dry, _, err := importBundleCLI(t, env, b, append(append([]string{}, flags...), "--dry-run")...)
+			require.NoError(t, err)
+			require.Equal(t, "created", dry.Items[1].Outcome)
+			result, _, err := importBundleCLI(t, env, b, flags...)
+			require.NoError(t, err)
+			target, err := env.DB.ProjectByName(t.Context(), "target-project")
+			require.NoError(t, err)
+			job, err := env.DB.CronJob(t.Context(), target.ID, result.Items[1].UID)
+			require.NoError(t, err)
+			require.Equal(t, keep, job.Definition.Enabled)
+		})
+	}
 }
