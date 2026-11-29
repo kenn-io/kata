@@ -505,18 +505,6 @@ func (o *cronCLIOptions) decodeRequest(raw []byte) (map[string]jsontext.Value, e
 	if err := json.Unmarshal(raw, shape, json.RejectUnknownMembers(true)); err != nil {
 		return nil, cronCLIValidation("invalid cron request: " + err.Error())
 	}
-	if o.resource == "runtime" {
-		if value, ok := fields["features"]; ok && strings.TrimSpace(string(value)) == "null" {
-			return nil, cronCLIValidation("invalid runtime features: cannot be null")
-		}
-		beat := shape.(*api.BeatCronRuntimeBody)
-		if value, ok := fields["interval_seconds"]; ok && (string(value) == "null" || beat.IntervalSeconds == 0) {
-			return nil, cronCLIValidation("invalid runtime interval_seconds")
-		}
-		if value, ok := fields["state"]; ok && (string(value) == "null" || beat.State == "") {
-			return nil, cronCLIValidation("invalid runtime state")
-		}
-	}
 	return fields, nil
 }
 
