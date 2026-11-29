@@ -39,23 +39,15 @@ func cronTallyEventFields(event RemoteEvent) map[string]jsontext.Value {
 	return PayloadMap(PayloadMap(event.Payload)[field])
 }
 
-// ValidateCronTallyDownstreamEvent checks authority after value validation and
-// accepted duplicate detection. Every ingress validates values before checking
-// retries; this check only needs the reserved keys, not another decoded tally.
+// ValidateCronTallyDownstreamEvent limits fresh tally writes to root authority
+// and bounded adoption. Callers acknowledge exact duplicates first.
 func ValidateCronTallyDownstreamEvent(event RemoteEvent, allowAdoption bool) error {
-	for key, raw := range cronTallyEventFields(event) {
-		if !strings.HasPrefix(key, CronTallyPrefix) || allowAdoption {
-			continue
-		}
-		values := []jsontext.Value{raw}
-		if event.Type == "project.metadata_updated" {
-			sides := PayloadMap(raw)
-			values = []jsontext.Value{sides["from"], sides["to"]}
-		}
-		for _, value := range values {
-			if _, err := decodeCronTallyValue(key, value); err == nil {
-				return fmt.Errorf("%w: pruning tallies require root authority or a bounded adoption grant", ErrFederationIngestValidation)
-			}
+	if allowAdoption {
+		return nil
+	}
+	for key := range cronTallyEventFields(event) {
+		if strings.HasPrefix(key, CronTallyPrefix) {
+			return fmt.Errorf("%w: pruning tallies require root authority or a bounded adoption grant", ErrFederationIngestValidation)
 		}
 	}
 	return nil

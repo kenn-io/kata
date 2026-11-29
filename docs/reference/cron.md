@@ -566,9 +566,10 @@ response. Human output shows one row per job or workflow.
 If a project's metadata already occupies a `cron.tally.<group_uid>` key with
 an unreadable value, including a newer tally version, preview and deletion skip
 that group and report `key occupied`. Other groups remain eligible. Counts for
-the affected group are unavailable. Upgrade to a version that understands the
-value, or remove the opaque key with the project metadata API before retrying.
-A valid tally cannot be changed through that API.
+the affected group are unavailable. Upgrade to a daemon that understands a
+newer tally before changing it or merging away the source project. If an
+ordinary metadata value occupies the key, you can remove it with the project
+metadata API before retrying.
 
 A nonempty prune can commit even if the subsequent federation baseline refresh
 fails. The response still succeeds with `baseline_refresh: "failed"` and a

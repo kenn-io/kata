@@ -59,9 +59,11 @@ values of the wrong shape. Everything else is stored verbatim.
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
 | `area` | Project | String |
 
-`cron.tally.` holds daemon-managed pruning totals. Project metadata requests
-cannot create or change valid tallies. If an existing value is unreadable,
-you can remove it with a `null` project metadata patch. Read recorded totals
+`cron.tally.` holds daemon-managed pruning totals. The daemon rejects public
+writes and new downstream events that target these keys, including pending
+writes from older spokes. On the owning daemon, you can remove a pre-existing
+ordinary metadata value with a `null` patch. Recognizable tallies, including
+newer versions, are protected from deletion by a metadata patch. Read recorded totals
 with `kata cron run counts`; see [Retained and pruned counts](cron.md#retained-and-pruned-counts).
 
 A date-only `scheduled_on` value becomes ready on that calendar day, and a

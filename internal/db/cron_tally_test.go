@@ -145,10 +145,10 @@ func TestCronTallyEventsAndGenericPatch(t *testing.T) {
 	value := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "1") + `}}`
 	for _, raw := range []jsontext.Value{[]byte(value), []byte("null")} {
 		for _, key := range []string{tallyTestKey, "cron.tally.malformed", "cron.tally."} {
-			require.Error(t, RejectCronTallyPatch(map[string]jsontext.Value{key: raw, "ordinary": []byte("1")}))
+			require.Error(t, ValidatePublicCronTallyPatch(tallyTestMetadata(value), map[string]jsontext.Value{key: raw, "ordinary": []byte("1")}))
 		}
 	}
-	require.NoError(t, RejectCronTallyPatch(map[string]jsontext.Value{"ordinary": []byte("1")}))
+	require.NoError(t, ValidatePublicCronTallyPatch(tallyTestMetadata(value), map[string]jsontext.Value{"ordinary": []byte("1")}))
 	for _, sides := range [][2]string{{"null", value}, {value, "null"}, {value, value}} {
 		event := RemoteEvent{Type: "project.metadata_updated", Payload: []byte(fmt.Sprintf(`{"diff":{%q:{"from":%s,"to":%s}}}`, tallyTestKey, sides[0], sides[1]))}
 		require.NoError(t, ValidateCronTallyEvent(event))
@@ -199,6 +199,16 @@ func TestCronTallyOpaqueObjectReplay(t *testing.T) {
 		diff(`{"a":3}`, 3),
 	})
 	require.JSONEq(t, string(tallyTestMetadata(`{"a":3,"b":2}`)), string(folded.ProjectMetadata["project"]))
+}
+
+func TestCronTallyNewerFormatIsProtected(t *testing.T) {
+	newer := tallyTestMetadata(`{"version":2,"groups":{"job":{"opaque":true}}}`)
+	patch := map[string]jsontext.Value{tallyTestKey: jsontext.Value("null")}
+	require.Error(t, ValidatePublicCronTallyPatch(newer, patch))
+	require.NoError(t, ValidatePublicCronTallyPatch(tallyTestMetadata(`{"version":2,"owned_by":"operator"}`), patch))
+
+	_, err := MergeCronTallyMetadata(`{}`, newer)
+	require.ErrorIs(t, err, ErrCronTallyConflict)
 }
 
 func TestCronTallyImportAndBaselineValidation(t *testing.T) {
@@ -258,7 +268,7 @@ func TestCronTallyTimestampDomainIsUTCClosed(t *testing.T) {
 func TestCronTallyOpaqueLifecycle(t *testing.T) {
 	event := RemoteEvent{Type: "project.metadata_updated", Payload: jsontext.Value(fmt.Sprintf(`{"diff":{%q:{"from":"legacy","to":null}}}`, tallyTestKey))}
 	require.NoError(t, ValidateCronTallyEvent(event))
-	require.NoError(t, ValidateCronTallyDownstreamEvent(event, false))
+	require.ErrorIs(t, ValidateCronTallyDownstreamEvent(event, false), ErrFederationIngestValidation)
 	folded := tallyTestMetadata(`"new"`)
 	got, err := PreserveCronTallies(tallyTestMetadata(`"old"`), folded)
 	require.NoError(t, err)

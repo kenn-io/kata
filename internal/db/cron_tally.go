@@ -201,18 +201,7 @@ func decodeCronTallyEntry(kind, groupUID string, raw jsontext.Value) (CronTallyE
 	return entry, nil
 }
 
-// RejectCronTallyPatch fences public metadata APIs, including no-op/deletion
-// patches and malformed suffixes. Internal transaction writers build patches
-// from validated tallies instead. Unrelated patches leave stored tally state
-// opaque; validation belongs to the consumers that read or change tallies.
-func RejectCronTallyPatch(patch map[string]jsontext.Value) error {
-	if key, ok := cronTallyPatchKey(patch); ok {
-		return cronTallyError("%q is reserved for internal pruning/lifecycle writes", key)
-	}
-	return nil
-}
-
-// ValidatePublicCronTallyPatch allows deletion only of an occupied opaque key.
+// ValidatePublicCronTallyPatch allows deletion only of an occupied ordinary key.
 // The caller holds the project write transaction while reading and applying it.
 func ValidatePublicCronTallyPatch(document JSONBlob, patch map[string]jsontext.Value) error {
 	fields, err := cronTallyMetadataFields(document)
@@ -224,7 +213,7 @@ func ValidatePublicCronTallyPatch(document JSONBlob, patch map[string]jsontext.V
 			continue
 		}
 		old, exists := fields[key]
-		if exists && string(next) == "null" {
+		if exists && string(next) == "null" && !isNewerCronTally(key, old) {
 			if _, err := decodeCronTallyValue(key, old); err != nil {
 				continue
 			}
@@ -234,13 +223,21 @@ func ValidatePublicCronTallyPatch(document JSONBlob, patch map[string]jsontext.V
 	return nil
 }
 
-func cronTallyPatchKey(patch map[string]jsontext.Value) (string, bool) {
-	for key := range patch {
-		if strings.HasPrefix(key, CronTallyPrefix) {
-			return key, true
-		}
+// Identify the envelope without interpreting any fields from the newer schema.
+func isNewerCronTally(key string, raw jsontext.Value) bool {
+	if !strings.HasPrefix(key, CronTallyPrefix) || !cronUID(strings.TrimPrefix(key, CronTallyPrefix)) {
+		return false
 	}
-	return "", false
+	fields, err := cronTallyObject(raw)
+	if err != nil {
+		return false
+	}
+	groups := bytes.TrimSpace(fields["groups"])
+	if len(groups) == 0 || groups[0] != '{' {
+		return false
+	}
+	var version uint64
+	return json.Unmarshal(fields["version"], &version) == nil && version > 1
 }
 
 // ValidateCronTallyEvent validates data only. Direction/grant checks belong at
@@ -268,19 +265,29 @@ func ValidateCronTallyEvent(event RemoteEvent) error {
 		if !strings.HasPrefix(key, CronTallyPrefix) {
 			continue
 		}
-		sides, err := cronTallyObject(raw, "from", "to")
-		if err != nil {
+		if _, err := cronTallyObject(raw, "from", "to"); err != nil {
 			return err
 		}
-		// Values that do not decode are ordinary opaque project metadata.
-		_ = sides
 	}
 	return nil
 }
 
-// MergeCronTallyMetadata returns an absolute patch for a non-additive union.
-// Import/adoption/merge combine disjoint identities and equal histories only.
+// MergeCronTallyMetadata protects the source before a project merge removes it.
 func MergeCronTallyMetadata(target, source JSONBlob) (map[string]jsontext.Value, error) {
+	fields, err := cronTallyMetadataFields(source)
+	if err != nil {
+		return nil, err
+	}
+	for key, raw := range fields {
+		if isNewerCronTally(key, raw) {
+			return nil, fmt.Errorf("%w: %q uses an unsupported tally version", ErrCronTallyConflict, key)
+		}
+	}
+	return mergeCronTallyMetadata(target, source)
+}
+
+// A tally union combines disjoint identities and equal histories only.
+func mergeCronTallyMetadata(target, source JSONBlob) (map[string]jsontext.Value, error) {
 	destination, occupied, err := decodeCronTallies(target)
 	if err != nil {
 		return nil, err
@@ -348,7 +355,7 @@ func CronTallyAdoptionPatch(current JSONBlob, events []RemoteEvent) (map[string]
 			replay.ProjectMetadata[event.ProjectUID] = jsontext.Value(current)
 		}
 		replay.apply(FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, Type: event.Type, Payload: jsontext.Value(event.Payload)})
-		additions, err := MergeCronTallyMetadata(current, incoming)
+		additions, err := mergeCronTallyMetadata(current, incoming)
 		if err != nil {
 			return nil, err
 		}
@@ -384,7 +391,7 @@ func CronTallyAdoptionPatch(current JSONBlob, events []RemoteEvent) (map[string]
 		if err != nil {
 			return nil, err
 		}
-		corrections, err := MergeCronTallyMetadata(JSONBlob(replayed), current)
+		corrections, err := mergeCronTallyMetadata(JSONBlob(replayed), current)
 		if err != nil {
 			return nil, err
 		}

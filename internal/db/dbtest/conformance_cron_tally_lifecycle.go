@@ -170,7 +170,7 @@ func checkCronTallyImportAndEnable(t *testing.T, store db.Storage, backend Backe
 // potentially overlapping pruning histories or loses source evidence.
 func checkCronTallyLiveMerge(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	for _, mode := range []string{"disjoint", "equal", "conflict", "issue-sync conflict", "kind collision", "pull-only target"} {
+	for _, mode := range []string{"disjoint", "equal", "conflict", "issue-sync conflict", "kind collision", "pull-only target", "newer tally"} {
 		source, target := newCronTallyFixture(ctx, t, store), newCronTallyFixture(ctx, t, store)
 		a, b := tallyLifecycleEntry(source, 9007199254740993), tallyLifecycleEntry(target, 17)
 		switch mode {
@@ -185,6 +185,11 @@ func checkCronTallyLiveMerge(t *testing.T, store db.Storage) error {
 		}
 		source.seed(ctx, t, a)
 		target.seed(ctx, t, b)
+		if mode == "newer tally" {
+			metadata := fmt.Sprintf(`{%q:{"version":2,"groups":{"job":{"opaque":true}}}}`, db.CronTallyPrefix+a.UID)
+			_, err := source.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, metadata, source.project.ID)
+			require.NoError(t, err)
+		}
 		if mode == "pull-only target" {
 			// Conflicting tallies would fail first if merge read them before
 			// rejecting the target's federation binding.
@@ -201,8 +206,8 @@ func checkCronTallyLiveMerge(t *testing.T, store db.Storage) error {
 		beforeTarget, err := store.ProjectByID(ctx, target.project.ID)
 		require.NoError(t, err)
 		result, err := store.MergeProjects(ctx, db.MergeProjectsParams{SourceProjectID: source.project.ID, TargetProjectID: target.project.ID, Actor: "operator"})
-		if mode == "conflict" || mode == "issue-sync conflict" || mode == "pull-only target" {
-			require.ErrorIs(t, err, map[string]error{"conflict": db.ErrCronTallyConflict, "issue-sync conflict": db.ErrProjectMergeIssueSyncBinding, "pull-only target": db.ErrProjectMergeFederationBinding}[mode])
+		if mode == "conflict" || mode == "issue-sync conflict" || mode == "pull-only target" || mode == "newer tally" {
+			require.ErrorIs(t, err, map[string]error{"conflict": db.ErrCronTallyConflict, "issue-sync conflict": db.ErrProjectMergeIssueSyncBinding, "pull-only target": db.ErrProjectMergeFederationBinding, "newer tally": db.ErrCronTallyConflict}[mode])
 			got, e := store.ProjectByID(ctx, source.project.ID)
 			require.NoError(t, e)
 			require.Equal(t, beforeSource, got)
@@ -594,7 +599,7 @@ func checkCronTallyTimestampHistory(t *testing.T, store db.Storage, backend Back
 	return nil
 }
 
-// A previously ordinary opaque metadata key keeps its normal federation path.
+// Ordinary downstream pushes cannot occupy tally keys, even with opaque values.
 func checkCronTallyOpaqueFederation(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	f := newCronTallyFixture(ctx, t, store)
@@ -605,14 +610,12 @@ func checkCronTallyOpaqueFederation(t *testing.T, store db.Storage) error {
 	key := db.CronTallyPrefix + f.job.UID
 	payload := fmt.Sprintf(`{"diff":{%q:{"from":null,"to":"legacy"}}}`, key)
 	event := newRemoteEvent(t, f.project, nil, "project.metadata_updated", "operator", spoke, time.Now().UnixMilli()+100, []byte(payload))
+	before, err := store.ProjectByID(ctx, f.project.ID)
+	require.NoError(t, err)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: f.project.ID, SpokeInstanceUID: spoke, BoundActor: "operator", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+	after, err := store.ProjectByID(ctx, f.project.ID)
 	require.NoError(t, err)
-	project, err := store.ProjectByID(ctx, f.project.ID)
-	require.NoError(t, err)
-	require.Contains(t, string(project.Metadata), `"legacy"`)
-	require.NoError(t, store.MaterializeFederatedProject(ctx, f.project.ID))
-	project, err = store.ProjectByID(ctx, f.project.ID)
-	require.NoError(t, err)
-	require.Contains(t, string(project.Metadata), `"legacy"`)
+	require.Equal(t, before, after)
 	return nil
 }
