@@ -73,8 +73,8 @@ func historyView(m Model) (string, []cronRef) {
 
 // withJobHistory answers the open job's pending read with one final page.
 func withJobHistory(m Model, runs []generated.CronRun) Model {
-	h := m.cron.history
-	m, _ = updateModel(m, cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, job: h.job, runs: runs})
+	h := m.cronTopHistory()
+	m, _ = updateModel(m, cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, runs: runs})
 	return m
 }
 
@@ -102,7 +102,7 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	require.Equal(t, []string{historyJob + "@"}, a.jobReads)
 	require.Zero(t, a.calls, "opening a job reads only that job")
 	text, refs := historyView(m)
-	require.Contains(t, text, "Incomplete: older runs are not loaded")
+	require.Contains(t, text, "older runs not loaded")
 	require.Contains(t, text, "Sample: 2 observations")
 	require.Contains(t, text, "Order: SF")
 	require.Contains(t, text, "↵ Load older runs")
@@ -116,7 +116,7 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	m = drainCron(m, cmd)
 	require.Equal(t, []string{historyJob + "@", historyJob + "@r2"}, a.jobReads)
 	text, refs = historyView(m)
-	require.Contains(t, text, "Oldest run reached · pages read separately; r reloads")
+	require.Contains(t, text, "no older runs reported · older pages are as read")
 	require.Contains(t, text, "Sample: 3 observations")
 	require.Contains(t, text, "Order: SSF")
 	require.Contains(t, text, "End of run history")
@@ -147,7 +147,7 @@ func TestCronJobHistoryFailuresRetryTheSameCursor(t *testing.T) {
 		m = drainCron(m, cmd)
 		text, refs := historyView(m)
 		require.Contains(t, text, "Older runs unavailable: offline · ↵ retries")
-		require.Contains(t, text, "Incomplete: older runs are not loaded")
+		require.Contains(t, text, "older runs not loaded")
 		require.Contains(t, text, "Sample: 2 observations")
 		require.Equal(t, []cronRef{{cronRuns, "r3"}, {cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
 		a.pages[historyJob+"@r2"] = cronTestPage{runs: []generated.CronRun{historyRun("r1", "succeeded", "Oldest page", 900*time.Hour)}}
@@ -224,7 +224,7 @@ func TestCronJobHistoryIgnoresStaleReplies(t *testing.T) {
 	m.scope.projectID = 9
 	m, _ = updateModel(m, tea.FocusMsg{})
 	m = drainCron(m, older)
-	require.Nil(t, m.cron.history)
+	require.Nil(t, m.cronTopHistory())
 }
 
 func TestCronJobHistoryEventsRefreshOnlyTheNewestPage(t *testing.T) {
@@ -370,14 +370,14 @@ func TestCronJobHistoryOlderPagesAreASnapshot(t *testing.T) {
 	m = drainCron(m, cmd)
 	text, _ := historyView(m)
 	require.NotContains(t, text, "Complete:", "separately read pages are not an exhaustive snapshot")
-	require.Contains(t, text, "Oldest run reached · pages read separately; r reloads")
+	require.Contains(t, text, "no older runs reported · older pages are as read")
 	require.NotContains(t, text, "Stale:")
 
 	m, cmd = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
 	m = drainCron(m, cmd)
 	require.Len(t, a.jobReads, 2)
 	text, refs := historyView(m)
-	require.Contains(t, text, "Stale: runs changed since loading; r reloads")
+	require.Contains(t, text, "Runs may have changed since loading; r reloads")
 	require.Equal(t, []cronRef{{cronRuns, "r2"}, {cronRuns, "r1"}}, refs)
 
 	// Its run and back keeps the snapshot.
@@ -385,7 +385,7 @@ func TestCronJobHistoryOlderPagesAreASnapshot(t *testing.T) {
 	m, _ = pressEnter(m)
 	m = sendRune(m, 'h')
 	text, _ = historyView(m)
-	require.Contains(t, text, "Stale:")
+	require.Contains(t, text, "Runs may have changed")
 	require.Len(t, a.jobReads, 2)
 }
 
@@ -407,7 +407,7 @@ func TestCronJobHistoryReopenReadsTheNewestPage(t *testing.T) {
 			m, cmd = pressEnter(m)
 			m = drainCron(m, cmd)
 			m = leave(m)
-			require.Nil(t, m.cron.history)
+			require.Nil(t, m.cronTopHistory())
 			*m.cronCursor() = 0
 			m, cmd = pressEnter(m)
 			m = drainCron(m, cmd)
@@ -417,4 +417,114 @@ func TestCronJobHistoryReopenReadsTheNewestPage(t *testing.T) {
 			require.Equal(t, []cronRef{{cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
 		})
 	}
+}
+
+func TestCronJobHistoryNestedNavigationAndRunReload(t *testing.T) {
+	useInstantTicks(t)
+	const other = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+	const workflow = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
+	old := historyRun("r1", "failed", "Pinned old observation", 900*time.Hour)
+	old.WorkflowUID = new(workflow)
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "running", "Newest", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{old}, next: "r1"},
+		other + "@":        {runs: []generated.CronRun{historyRun("other", "succeeded", "Other job", time.Hour)}},
+	})
+	second := m.cron.data.jobs[0]
+	second.UID, second.Name = other, "Other job"
+	m.cron.data.jobs = append(slices.Clone(m.cron.data.jobs), second)
+	a.data.jobs = m.cron.data.jobs
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronRuns, "r1"})
+	m, _ = pressEnter(m)
+	m, cmd = updateModel(m, keyRune('r'))
+	m = drainCron(m, cmd)
+	require.Contains(t, stripANSI(m.viewBody()), "Pinned old observation")
+	m = cursorOn(t, m, cronRef{cronWorkflows, workflow})
+	m, _ = pressEnter(m)
+	m = cursorOn(t, m, cronRef{cronJobs, other})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	m = sendRune(sendRune(m, 'h'), 'h')
+	require.Contains(t, stripANSI(m.viewBody()), "Pinned old observation")
+	m = sendRune(m, 'h')
+	text, refs := historyView(m)
+	require.Contains(t, text, "Sample: 2 observations")
+	require.NotContains(t, text, "Runs may have changed")
+	require.Equal(t, []cronRef{{cronRuns, "r2"}, {cronRuns, "r1"}, {cronLoadOlder, historyJob}}, refs)
+	require.Equal(t, []string{historyJob + "@", historyJob + "@r2", other + "@"}, a.jobReads)
+}
+
+func TestCronJobHistoryAsyncFreshness(t *testing.T) {
+	useInstantTicks(t)
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "running", "First", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "failed", "Older", 2*time.Hour)}},
+	})
+	m, first := pressEnter(m)
+	// A real event during the initial read must trigger another read after it finishes.
+	m, eventCmd := updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	m = drainCron(m, eventCmd)
+	m = drainCron(m, first)
+	// drainCron discards follow-up commands; synchronization issues the refresh explicitly.
+	m, refresh := m.cronSyncHistory()
+	if refresh == nil && m.cronTopHistory().out {
+		// updateModel already issued it as a follow-up; respond to that request.
+		h := m.cronTopHistory()
+		m, _ = updateModel(m, cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, runs: a.pages[historyJob+"@"].runs, next: "r2"})
+	} else {
+		m = drainCron(m, refresh)
+	}
+	require.Equal(t, m.cron.runEvents, m.cronTopHistory().successful)
+	// Failed automatic refresh is attempted once, preserves data and does not claim freshness.
+	a.pages[historyJob+"@"] = cronTestPage{err: errors.New("offline")}
+	m, cmd := updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	m = drainCron(m, cmd)
+	reads := len(a.jobReads)
+	m, cmd = updateModel(m, tea.FocusMsg{})
+	m = drainCron(m, cmd)
+	require.Len(t, a.jobReads, reads)
+	require.Contains(t, func() string { s, _ := historyView(m); return s }(), "Refresh unavailable: offline")
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	text, _ := historyView(m)
+	require.Contains(t, text, "Runs may have changed since loading")
+	require.Contains(t, text, "Sample: 2 observations")
+}
+
+func TestCronJobHistoryReplyUnderDescendantAndCopy(t *testing.T) {
+	m, _ := historyFixture(t, map[string]cronTestPage{historyJob + "@": {runs: []generated.CronRun{historyRun("r2", "running", "First", time.Hour)}, next: "r2"}})
+	m, first := pressEnter(m)
+	before := m
+	// A reply can finish while a descendant is open and must update only its own frame.
+	m.cron.stack = append(slices.Clone(m.cron.stack), cronFrame{ref: cronRef{cronWorkflows, "workflow"}})
+	m = drainCron(m, first)
+	require.True(t, before.cronTopHistory().out, "updates must not mutate an earlier model")
+	m = sendRune(m, 'h')
+	text, _ := historyView(m)
+	require.Contains(t, text, "First")
+}
+
+func TestCronJobHistoryEventDuringOlderReadKeepsSnapshot(t *testing.T) {
+	useInstantTicks(t)
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "running", "First", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "failed", "Older", 2*time.Hour)}},
+	})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, older := pressEnter(m)
+	m, cmd = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	m = drainCron(m, cmd)
+	m = drainCron(m, older)
+	text, _ := historyView(m)
+	require.Contains(t, text, "Runs may have changed since loading")
+	require.Contains(t, text, "Sample: 2 observations")
+	require.Equal(t, []string{historyJob + "@", historyJob + "@r2"}, a.jobReads)
 }

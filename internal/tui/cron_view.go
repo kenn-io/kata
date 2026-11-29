@@ -26,6 +26,8 @@ type cronRef struct {
 type cronFrame struct {
 	ref    cronRef
 	cursor int
+	hist   *cronJobHistory
+	run    *generated.CronRun
 }
 type cronList struct {
 	cursor int
@@ -63,11 +65,11 @@ type cronState struct {
 	stack           []cronFrame
 	data            *cronData
 	events          uint64
+	runEvents       uint64
 	out             bool
 	conn, scope     uint64
 	form            *cronForm
 	editSeq         uint64
-	history         *cronJobHistory
 	historySeq      uint64
 }
 
@@ -79,7 +81,6 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 		}
 		m.cron = cronState{tab: m.cron.tab, conn: m.connGen, scope: m.scopeGen}
 	}
-	m = m.cronDropHistory()
 	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 {
 		return m, nil
 	}
@@ -243,6 +244,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m, nil
 	}
 	var cmd tea.Cmd
+	m.cron.stack = slices.Clone(m.cron.stack)
 	_, _, lines := cronScreen(m)
 	cursor := m.cronCursor()
 	*cursor = min(max(*cursor, 0), max(len(lines)-1, 0))
@@ -270,11 +272,25 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case key == "enter" || key == "l":
 		if len(lines) > 0 && lines[*cursor].target.kind == cronLoadOlder {
-			m, cmd = m.cronReadHistory(lines[*cursor].target.uid, m.cron.history.next)
+			if h := m.cronTopHistory(); h != nil && !h.out && h.next != "" {
+				m, cmd = m.cronReadHistory(lines[*cursor].target.uid, h.next)
+			}
 		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
 			m, cmd = m.cronReadHistory(lines[*cursor].target.uid, "")
 		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
-			m.cron.stack = append(m.cron.stack, cronFrame{ref: lines[*cursor].target})
+			frame := cronFrame{ref: lines[*cursor].target}
+			if frame.ref.kind == cronRuns {
+				if h := m.cronTopHistory(); h != nil {
+					for _, r := range h.runs {
+						if r.UID == frame.ref.uid {
+							r := r
+							frame.run = &r
+							break
+						}
+					}
+				}
+			}
+			m.cron.stack = append(slices.Clone(m.cron.stack), frame)
 		}
 	case key == "h" || key == "esc":
 		if len(m.cron.stack) > 0 {

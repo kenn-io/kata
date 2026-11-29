@@ -621,7 +621,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | TUI job detail | 20 (fixed) | 20 |
 | MCP `kata.cron_runs` | 20 | 100 |
 
-CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI Runs tab loads only the newest page. A job's TUI detail reads that job's runs 20 at a time and follows `next_before_uid` when you load older runs.
+CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI Runs tab loads only the newest page. A job's TUI detail reads that job's runs 20 at a time and follows `next_before_uid` when you load older runs. Relevant events refresh the newest page until an older page is loaded. Then the pages remain as read, with a possible-change notice after an event; press `r` to reload them. Failed reads retain the loaded pages and offer a retry.
 
 ### Events and records
 

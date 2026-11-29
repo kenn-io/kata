@@ -2332,12 +2332,12 @@ form above. Unknown option keys and exact numbers in `options` survive edits.
 workflow details show matching runs from that loaded project history. A job's
 detail reads that job's own runs, 20 at a time and newest first, so it reaches
 runs older than the project's newest 100. Its summary counts exactly the loaded
-pages and says whether older runs remain. Select **Load older runs** and press
-`Enter` to read the next page; if that read fails, the loaded pages stay and
+pages and reports whether the server returned an older-page cursor. Select
+**Load older runs** and press `Enter` to read the next page; if that read fails, the loaded pages stay and
 `Enter` retries the same page. New events refresh the newest page until an older
-page is loaded. After that the pages stay a snapshot, marked stale once runs
-change; press `r` to reload from the newest page. A failed refresh keeps the
-loaded pages and `Enter` on its notice retries it. Opening a run from these
+page is loaded. After that the pages stay as read and a notice says runs may
+have changed when a relevant event arrives; press `r` to reload from the
+newest page. A failed refresh keeps the loaded pages and `Enter` on its notice retries it. Opening a run from these
 pages shows that loaded observation, and going back keeps the pages. Leaving the
 job detail drops them, so reopening it reads the newest page. Run details
 distinguish the recorded definition revision from the current job or workflow,

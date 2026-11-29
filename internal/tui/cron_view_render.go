@@ -272,10 +272,13 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			}
 			d.section("Definition")
 			d.json(def)
-			cronJobRuns(&d, m.cron.history, ref.uid, m.cron.events)
+			cronJobRuns(&d, m.cronTopHistory(), ref.uid, m.cron.runEvents)
 		}
 	case cronRuns:
-		runs := m.cronRunSource(p.runs)
+		runs := p.runs
+		if n := len(m.cron.stack); n > 0 && m.cron.stack[n-1].run != nil {
+			runs = []generated.CronRun{*m.cron.stack[n-1].run}
+		}
 		if i := slices.IndexFunc(runs, func(r generated.CronRun) bool { return r.UID == ref.uid }); i >= 0 {
 			r := runs[i]
 			name = r.UID
@@ -464,7 +467,7 @@ func renderCron(m Model) string {
 		}
 	} else if query != "" {
 		right = "/" + query
-	} else if m.cron.out || (m.cronOpenJob() != "" && m.cron.history != nil && m.cron.history.out) {
+	} else if m.cron.out || (m.cronTopHistory() != nil && m.cronTopHistory().out) {
 		right = "loading…"
 	}
 	body := []string{
