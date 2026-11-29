@@ -1101,6 +1101,7 @@ func TestAgentInstructionsWritesManagedSkillYAML(t *testing.T) {
 	require.Equal(t, `# BEGIN KATA HOOKLESS MUSE
 # Managed by Kata: refreshed on every `+"`kata agent-hook instructions install muse`"+`.
 # Add your own keys outside this block (don't repeat these); Kata leaves them alone.
+# To change these values, delete both marker lines; Kata then leaves this file alone.
 name: kata
 title: "Kata"
 description: "Use at conversation start and before claiming completion for Kata issue work."
