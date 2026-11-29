@@ -181,7 +181,7 @@ func checkCronValidateFreshNativeCollision(t *testing.T, s db.Storage) error {
 	native := func(parent db.Issue) cron.JobDefinition {
 		return cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "cron", Cron: "0 9 * * *"}, Action: cron.Action{Kind: "notify", Recipient: "current-owner-or-author"}, Issue: &cron.IssuePolicy{Kind: "per-run", ParentUID: parent.UID, Title: "Daily review"}, Overlap: "allow", Catchup: "latest"}
 	}
-	var peers []db.CronJob
+	peers := make([]db.CronJob, 0, 2)
 	for _, name := range []string{"first peer", "second peer"} {
 		parent, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: name, Author: "operator"})
 		require.NoError(t, err)
