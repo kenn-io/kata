@@ -508,7 +508,8 @@ func checkCronTallyReplicaMetadataPatch(t *testing.T, store db.Storage) error {
 }
 
 // An occupied tally key blocks only its own aggregate, even across a limited
-// batch; other groups still commit their recorded counts.
+// batch; other groups still commit their recorded counts. The authority can
+// clear an imported null value and the cleanup replays as a deletion.
 func checkCronTallyOccupiedGroup(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	f := newCronTallyFixture(ctx, t, store)
@@ -528,7 +529,8 @@ func checkCronTallyOccupiedGroup(t *testing.T, store db.Storage) error {
 		_, err = f.q.ExecContext(ctx, `UPDATE cron_runs SET created_at=$1,updated_at=$2 WHERE uid=$3`, at.Format(db.CronRunCreatedAtFormat), at.Format(time.RFC3339Nano), id)
 		require.NoError(t, err)
 	}
-	occupied := fmt.Sprintf(`{%q:"legacy"}`, db.CronTallyPrefix+f.job.UID)
+	key := db.CronTallyPrefix + f.job.UID
+	occupied := fmt.Sprintf(`{%q:null}`, key)
 	_, err = f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, occupied, f.project.ID)
 	require.NoError(t, err)
 	in := db.PruneCronRuns{ProjectID: f.project.ID, Actor: "operator", Before: f.before, Keep: 1, Limit: 1, DryRun: true}
@@ -543,7 +545,7 @@ func checkCronTallyOccupiedGroup(t *testing.T, store db.Storage) error {
 	require.Equal(t, preview.SkippedGroups, applied.SkippedGroups)
 	current, err := store.ProjectByID(ctx, f.project.ID)
 	require.NoError(t, err)
-	require.Contains(t, string(current.Metadata), `"legacy"`)
+	require.Contains(t, string(current.Metadata), fmt.Sprintf(`%q:null`, key))
 	counts, err := store.CronRunCounts(ctx, db.CronRunCountsQuery{ProjectID: f.project.ID})
 	require.NoError(t, err)
 	require.Len(t, counts.Groups, 3)
@@ -555,8 +557,19 @@ func checkCronTallyOccupiedGroup(t *testing.T, store db.Storage) error {
 			require.Equal(t, int64(1), group.PrunedSinceTracking.Failed)
 		}
 	}
-	_, err = store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: f.project.ID, Actor: "operator", Patch: map[string]jsontext.Value{db.CronTallyPrefix + f.job.UID: []byte("null")}})
+	cleared, err := store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		ProjectID: f.project.ID, Actor: "operator",
+		Patch: map[string]jsontext.Value{key: jsontext.Value(`null`)},
+	})
 	require.NoError(t, err)
+	require.True(t, cleared.Changed)
+	require.NotContains(t, string(cleared.Project.Metadata), key)
+	require.NoError(t, db.ValidateCronTallyEvent(db.RemoteEvent{Type: cleared.Event.Type, Payload: jsontext.Value(cleared.Event.Payload)}))
+	replayed := db.FoldEvents([]db.FoldEvent{
+		{Type: "project.federation_enabled", ProjectUID: f.project.UID, Payload: jsontext.Value(fmt.Sprintf(`{"metadata":%s}`, current.Metadata))},
+		{Type: cleared.Event.Type, ProjectUID: f.project.UID, HLCPhysicalMS: cleared.Event.HLCPhysicalMS, Payload: jsontext.Value(cleared.Event.Payload)},
+	})
+	require.JSONEq(t, string(cleared.Project.Metadata), string(replayed.ProjectMetadata[f.project.UID]))
 	in.DryRun = true
 	recovered, err := store.PruneCronRuns(ctx, in)
 	require.NoError(t, err)

@@ -162,6 +162,13 @@ func (s *Store) patchProjectMetadata(ctx context.Context, input db.PatchProjectM
 				return fmt.Errorf("%w: invalid embedding producer configuration", metadata.ErrInvalidValue)
 			}
 		}
+		nullRemovals, err := db.ClearedNullCronTallyKeys(current.Metadata, input.Patch)
+		if err != nil {
+			return err
+		}
+		for _, key := range nullRemovals {
+			diff[key] = metadataKeyDiffPayload{}
+		}
 		if reassertTallies {
 			for key, value := range input.Patch {
 				// A non-null scalar source selects whole-value replacement in both folds.

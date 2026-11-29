@@ -302,6 +302,13 @@ func (d *Store) patchProjectMetadataTxReassert(ctx context.Context, tx *sql.Tx, 
 		return out, fmt.Errorf("compute diff: %w", err)
 	}
 
+	nullRemovals, err := db.ClearedNullCronTallyKeys(db.JSONBlob(curMetadata), in.Patch)
+	if err != nil {
+		return out, err
+	}
+	for _, key := range nullRemovals {
+		diff[key] = metadata.KeyDiff{}
+	}
 	if reassertTallies {
 		for key, value := range in.Patch {
 			// A non-null scalar source selects whole-value replacement in both folds.

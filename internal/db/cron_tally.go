@@ -202,6 +202,30 @@ func decodeCronTallyEntry(kind, groupUID string, raw jsontext.Value) (CronTallyE
 	return entry, nil
 }
 
+// ClearedNullCronTallyKeys returns explicitly removed reserved keys that held
+// JSON null. They occupy a prune group, so their removal needs a replayable
+// diff even though the ordinary metadata diff treats null as absence.
+func ClearedNullCronTallyKeys(document JSONBlob, patch map[string]jsontext.Value) ([]string, error) {
+	var fields map[string]jsontext.Value
+	var keys []string
+	for key, next := range patch {
+		if !strings.HasPrefix(key, CronTallyPrefix) || string(next) != "null" {
+			continue
+		}
+		if fields == nil {
+			var err error
+			fields, err = cronTallyMetadataFields(document)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if string(fields[key]) == "null" {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}
+
 // ValidatePublicCronTallyPatch allows deletion only of an occupied ordinary key.
 // The caller holds the project write transaction while reading and applying it.
 func ValidatePublicCronTallyPatch(document JSONBlob, patch map[string]jsontext.Value) error {
