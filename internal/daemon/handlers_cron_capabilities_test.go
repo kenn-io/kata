@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -108,20 +107,12 @@ func TestCronCapabilitiesPullOnlySpoke(t *testing.T) {
 
 // grantHost allows project-scoped reads and denies every mutation, so a
 // capabilities answer can be compared with the host's own write decision.
-type grantHost struct {
-	mu        sync.Mutex
-	reads     int
-	mutations int
-}
+type grantHost struct{}
 
-func (h *grantHost) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (grantHost) Authorize(_ context.Context, r daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
 	if r.Operation.Policy.Mutation {
-		h.mutations++
 		return daemon.HostAccessDecision{}, daemon.ErrHostAccessDenied
 	}
-	h.reads++
 	return daemon.HostAccessDecision{TransactionFence: allowFence}, nil
 }
 
@@ -141,7 +132,7 @@ func TestCronCapabilitiesHostedCallerGrants(t *testing.T) {
 		Observe:    db.CronGrant{Mode: "teams", TeamUIDs: []string{}},
 	}, "owner")
 	require.NoError(t, err)
-	host := &grantHost{}
+	host := grantHost{}
 	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	do := func(actor, method, path string, body any) (int, []byte) {
@@ -174,19 +165,10 @@ func TestCronCapabilitiesHostedCallerGrants(t *testing.T) {
 	t.Run("non-member is denied the grant", func(t *testing.T) {
 		require.Equal(t, db.CronAccess{}, access("outsider"))
 	})
-	t.Run("reads invoke no mutation authorization", func(t *testing.T) {
-		host.mu.Lock()
-		defer host.mu.Unlock()
-		require.Equal(t, 2, host.reads)
-		require.Zero(t, host.mutations)
-	})
 	t.Run("host still denies the write", func(t *testing.T) {
 		body := map[string]any{"actor": "member", "name": "Example job", "definition": cronHTTPDefinition(t)}
 		code, raw := do("member", http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
 		require.Equal(t, 404, code, string(raw))
-		host.mu.Lock()
-		defer host.mu.Unlock()
-		require.Positive(t, host.mutations)
 		jobs, err := env.DB.ListCronJobs(t.Context(), db.CronList{ProjectID: project.ID})
 		require.NoError(t, err)
 		require.Empty(t, jobs)

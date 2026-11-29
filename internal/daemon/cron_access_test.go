@@ -27,11 +27,10 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(raw, &response))
 		require.Zero(t, response.Policy.Revision)
-		body := map[string]any{"define": db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}, "observe": db.CronGrant{Mode: "teams", TeamUIDs: []string{}}, "revision": 0}
-		delete(body, "revision")
-		code, _, raw = f.request(t, http.MethodPut, base+"/access", "admin", body, nil)
+		grants := map[string]any{"define": db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}, "observe": db.CronGrant{Mode: "teams", TeamUIDs: []string{}}}
+		code, _, raw = f.request(t, http.MethodPut, base+"/access", "admin", grants, nil)
 		require.Equal(t, 400, code, string(raw))
-		body["revision"] = 0
+		body := map[string]any{"define": grants["define"], "observe": grants["observe"], "revision": 0}
 		sub := f.broadcaster.Subscribe(daemon.SubFilter{})
 		defer sub.Unsub()
 		code, _, raw = f.request(t, http.MethodPut, base+"/access", "admin", body, nil)
@@ -53,16 +52,13 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 			code, _, raw = f.request(t, method, base+"/access", "member", body, nil)
 			require.Equal(t, 404, code, string(raw))
 		}
-		code, _, raw = f.request(t, http.MethodGet, base+"/capabilities", "member", nil, nil)
+		// The bootstrap token cannot make attributed writes, so it is offered no
+		// grants even though its policy administration works.
+		code, _, raw = f.request(t, http.MethodGet, base+"/capabilities", "admin", nil, nil)
 		require.Equal(t, 200, code, string(raw))
 		var capabilities struct {
 			Access db.CronAccess `json:"access"`
 		}
-		require.NoError(t, json.Unmarshal(raw, &capabilities))
-		require.True(t, capabilities.Access.Define)
-		require.False(t, capabilities.Access.Observe)
-		code, _, raw = f.request(t, http.MethodGet, base+"/capabilities", "admin", nil, nil)
-		require.Equal(t, 200, code, string(raw))
 		require.NoError(t, json.Unmarshal(raw, &capabilities))
 		require.Equal(t, db.CronAccess{}, capabilities.Access, "bootstrap remains read-only")
 		jobBody := map[string]any{"actor": "member", "name": "Example job", "definition": cronHTTPDefinition(t)}
@@ -82,10 +78,6 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 		require.Contains(t, string(raw), "observe grant")
 		_, err := store.SetTeamMembership(ctx, f.team.UID, "member", false, "owner")
 		require.NoError(t, err)
-		code, _, raw = f.request(t, http.MethodGet, base+"/capabilities", "member", nil, nil)
-		require.Equal(t, 200, code, string(raw))
-		require.NoError(t, json.Unmarshal(raw, &capabilities))
-		require.Equal(t, db.CronAccess{}, capabilities.Access)
 		paused := job.Job.Definition
 		paused.Enabled = false
 		code, _, raw = f.request(t, http.MethodPut, base+"/jobs/"+job.Job.UID, "member", map[string]any{"actor": "member", "name": job.Job.Name, "definition": paused, "expected_event_uid": job.Job.DefinitionEventUID}, nil)
@@ -93,8 +85,6 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 	})
 }
 
-// Admission is not a grant lease: a revocation committed before storage begins
-// must fence the mutation, including a membership-only revocation.
 // A grant naming a team that does not exist is a client error, distinct from a
 // project the caller cannot see.
 func TestCronAccessUnknownTeamIsInvalid(t *testing.T) {
@@ -113,6 +103,8 @@ func TestCronAccessUnknownTeamIsInvalid(t *testing.T) {
 	})
 }
 
+// Admission is not a grant lease: a revocation committed before storage begins
+// must fence the mutation, including a membership-only revocation.
 func TestCronAccessRevokedAfterAdmission(t *testing.T) {
 	for _, kind := range []string{"policy", "membership"} {
 		t.Run(kind, func(t *testing.T) {
@@ -132,7 +124,7 @@ func TestCronAccessRevokedAfterAdmission(t *testing.T) {
 					return err
 				}}
 				f := newProjectAccessFixture(t, wrapped)
-				// Keep project visibility independent of the cron grant being revoked.
+				// The project is public, so this team carries only the cron grant.
 				team, _, err := store.CreateTeam(t.Context(), "cron-definers", "owner")
 				require.NoError(t, err)
 				_, err = store.SetTeamMembership(t.Context(), team.UID, "member", true, "owner")

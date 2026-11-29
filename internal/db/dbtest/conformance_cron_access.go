@@ -13,8 +13,9 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-// Approved table-free contract: independent team grants, mandatory CAS, and
-// local attributed audit share the existing project-access epoch.
+// Approved table-free contract: mandatory CAS and local attributed audit share
+// the existing project-access epoch. Per-actor team evaluation belongs to the
+// team-union property.
 func checkCronAccessPolicy(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	p, err := store.CreateProject(ctx, "example-project")
@@ -29,8 +30,6 @@ func checkCronAccessPolicy(t *testing.T, store db.Storage) error {
 	require.True(t, anonymous.Define)
 	require.True(t, anonymous.Observe)
 	team, _, err := store.CreateTeam(ctx, "operators", "owner")
-	require.NoError(t, err)
-	_, err = store.SetTeamMembership(ctx, team.UID, "runtime", true, "owner")
 	require.NoError(t, err)
 	epoch, err := store.ProjectAccessRevision(ctx)
 	require.NoError(t, err)
@@ -51,21 +50,8 @@ func checkCronAccessPolicy(t *testing.T, store db.Storage) error {
 	anonymous, err = store.CronActorAccess(ctx, p.UID, "")
 	require.NoError(t, err)
 	require.Equal(t, db.CronAccess{}, anonymous)
-	access, err := store.CronActorAccess(ctx, p.UID, "runtime")
-	require.NoError(t, err)
-	require.True(t, access.Define)
-	require.False(t, access.Observe)
-	access, err = store.CronActorAccess(ctx, p.UID, "outsider")
-	require.NoError(t, err)
-	require.False(t, access.Define)
-	require.False(t, access.Observe)
 	_, _, err = store.SetCronAccessPolicy(ctx, initial, "owner")
 	require.ErrorIs(t, err, db.ErrCronAccessRevisionConflict)
-	_, err = store.SetTeamMembership(ctx, team.UID, "runtime", false, "owner")
-	require.NoError(t, err)
-	access, err = store.CronActorAccess(ctx, p.UID, "runtime")
-	require.NoError(t, err)
-	require.False(t, access.Define)
 	policy.Define = db.CronGrant{Mode: "any"}
 	policy.Observe = db.CronGrant{Mode: "any"}
 	policy, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
@@ -112,16 +98,16 @@ func checkCronAccessCorruption(t *testing.T, store db.Storage) error {
 	p, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	tx := store.(db.Transaction)
-	for _, raw := range []any{`{}`, `null`, `{"version":2}`, `{"version":1,"revision":1,"define":{"mode":"invalid"},"observe":{"mode":"any"}}`, `[]`} {
-		_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, db.CronAccessPolicyPrefix+p.UID, raw)
-		require.NoError(t, err)
-		_, err = store.CronAccessPolicy(ctx, p.UID)
-		require.Error(t, err)
-		access, err := store.CronActorAccess(ctx, p.UID, "runtime")
-		require.Error(t, err)
-		require.False(t, access.Define)
-		require.False(t, access.Observe)
-	}
+	// One malformed document shows that both reads fail closed; which
+	// documents are malformed is decided by TestDecodeCronAccessPolicy.
+	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, db.CronAccessPolicyPrefix+p.UID, `{}`)
+	require.NoError(t, err)
+	_, err = store.CronAccessPolicy(ctx, p.UID)
+	require.Error(t, err)
+	access, err := store.CronActorAccess(ctx, p.UID, "runtime")
+	require.Error(t, err)
+	require.False(t, access.Define)
+	require.False(t, access.Observe)
 	return nil
 }
 

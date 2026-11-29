@@ -304,7 +304,9 @@ func TestCronAccessOwnerBackupAndProjectTransfer(t *testing.T) {
 
 // A restore must refuse a policy record it cannot fully interpret. Dropping an
 // unknown restriction or version would commit a broader grant than the owner
-// recorded.
+// recorded. Import reads the typed backup record, a separate decoder from the
+// stored-document one in TestDecodeCronAccessPolicy, and each case below fails
+// on a different mistake in that decoder.
 func TestCronAccessBackupRejectsUninterpretablePolicyRecord(t *testing.T) {
 	ctx := t.Context()
 	source, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "source.db"))

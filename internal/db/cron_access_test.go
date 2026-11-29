@@ -25,6 +25,12 @@ func TestDecodeCronAccessPolicy(t *testing.T) {
 		require.Equal(ht, "any", got.Define.Mode)
 		require.Equal(ht, "teams", got.Observe.Mode)
 	}, hegel.WithDatabase(t.TempDir()))
+	// The last valid revision must stay readable; only advancing it is forbidden.
+	// State it explicitly rather than depending on the generated domain.
+	raw := fmt.Sprintf(`{"version":1,"revision":%d,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`, int64(math.MaxInt64))
+	got, err := DecodeCronAccessPolicy(project, []byte(raw))
+	require.NoError(t, err)
+	require.Equal(t, int64(math.MaxInt64), got.Revision)
 	for _, raw := range []string{
 		`null`, `{}`, `{"version":2,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"}}`,
 		`{"version":1,"revision":0,"define":{"mode":"any"},"observe":{"mode":"any"}}`,
@@ -45,15 +51,4 @@ func TestDecodeCronAccessPolicy(t *testing.T) {
 		_, err := DecodeCronAccessPolicy(project, []byte(raw))
 		require.Error(t, err, raw)
 	}
-}
-
-// Hegel shrank the positive-revision domain to MaxInt: reading the last valid
-// revision must succeed; only advancing it is forbidden.
-func TestDecodeCronAccessPolicyMaxRevision(t *testing.T) {
-	project, err := uid.New()
-	require.NoError(t, err)
-	raw := fmt.Sprintf(`{"version":1,"revision":%d,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`, int64(math.MaxInt64))
-	got, err := DecodeCronAccessPolicy(project, []byte(raw))
-	require.NoError(t, err)
-	require.Equal(t, int64(math.MaxInt64), got.Revision)
 }
