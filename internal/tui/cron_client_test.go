@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json/v2"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -112,4 +113,36 @@ func TestCronJobRecordRefusesDefinitionsItWouldDrop(t *testing.T) {
 	_, err := decodeCronJobRecord([]byte(body))
 	require.ErrorContains(t, err, "newer_member")
 	require.ErrorContains(t, err, "newer kata")
+}
+
+func TestListCronRuntimesInventoryResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		status                     int
+		contentType, body, wantErr string
+	}{
+		{"unknown inventory", http.StatusOK, "application/json", `{"inventory":{"state":"unknown","daemon_started_at":"2030-01-01T00:00:00Z","warming_until":"2030-01-01T03:00:00Z"},"runtimes":[],"warnings":[]}`, ""},
+		{"non-JSON", http.StatusOK, "text/plain", "not JSON", "decod"},
+		{"no content", http.StatusNoContent, "text/plain", "", "unexpected status code: 204"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				require.Equal(t, "/api/v1/projects/1/cron/runtimes", r.URL.Path)
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			inventory, err := c.ListCronRuntimes(t.Context(), 1)
+			require.True(t, called)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Nil(t, inventory)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, generated.CronRuntimeInventoryUnknown, inventory.Inventory.State)
+			}
+		})
+	}
 }

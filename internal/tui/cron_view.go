@@ -36,11 +36,13 @@ type cronData struct {
 	jobs                []generated.CronJob
 	workflows           []generated.CronWorkflow
 	runs                []generated.CronRun
+	runtimes            *generated.RuntimeInventory
 	progress            map[string]cron.RecurringProgress
 	parentOpen          map[string]bool
 	jobsErr             error
 	workflowsErr        error
 	runsErr             error
+	runtimesErr         error
 }
 type cronLoadedMsg cronData
 
@@ -93,6 +95,9 @@ func (m Model) fetchCron() tea.Cmd {
 		data.jobs, data.jobsErr = cronRead(reader.ListCronJobs, id)
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
 		data.runs, data.runsErr = cronRead(reader.ListCronRuns, id)
+		if runtimeReader, ok := reader.(cronRuntimeAPI); ok {
+			data.runtimes, data.runtimesErr = cronRead(runtimeReader.ListCronRuntimes, id)
+		}
 		data.progress, data.parentOpen = cronReadParents(reader, id, data.jobs)
 		return cronLoadedMsg(data)
 	}
@@ -142,6 +147,9 @@ func (m Model) cronLoaded(msg cronLoadedMsg) Model {
 		}
 		if data.runsErr != nil {
 			data.runs = previous.runs
+		}
+		if data.runtimesErr != nil {
+			data.runtimes = previous.runtimes
 		}
 	}
 	return m.cronReplaceData(&data)

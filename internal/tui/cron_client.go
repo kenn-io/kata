@@ -26,6 +26,13 @@ type cronAPI interface {
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
+type cronRuntimeAPI interface {
+	ListCronRuntimes(context.Context, int64) (*generated.RuntimeInventory, error)
+}
+
+var _ cronRuntimeAPI = (*Client)(nil)
+var _ cronRuntimeAPI = (*undoClient)(nil)
+
 // cronConflictCurrent returns the server's current record from a refused
 // guarded save (a cron_conflict answer), or false for any other error.
 func cronConflictCurrent(err error) (jsontext.Value, bool) {
@@ -265,4 +272,23 @@ func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid strin
 		return callErr
 	}
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
+}
+
+// ListCronRuntimes reads the selected daemon's local observations.
+func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) (*generated.RuntimeInventory, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	wire, callErr := client.ListCronRuntimesWithResponse(ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: projectID}})
+	if wire == nil {
+		return nil, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return nil, err
+	}
+	if wire.JSON200 == nil {
+		return nil, fmt.Errorf("cron runtime inventory missing from successful response")
+	}
+	return wire.JSON200, nil
 }
