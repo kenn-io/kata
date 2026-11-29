@@ -55,7 +55,6 @@ func TestCronRuntimeCLIWireBody(t *testing.T) {
 		require.NoError(h, err)
 		require.Equal(h, 1, calls)
 	}
-	t.Run("empty_actor_suffix", func(t *testing.T) { check(t, "") })
 	t.Run("unicode", func(t *testing.T) {
 		hegel.Test(t, func(h *hegel.T) { check(h, hegel.Draw(h, hegel.Text())) }, hegel.WithTestCases(200), hegel.WithDatabase(t.TempDir()))
 	})

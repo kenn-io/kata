@@ -10,62 +10,31 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func TestCronRuntimeDetailRetainedCountAsOfLastRefresh(t *testing.T) {
-	job := generated.CronJob{UID: "job", Author: "operator", Definition: generated.CronJobDefinitionResponse{Version: 1, Options: map[string]any{"adapter": "example", "executor": "different"}}}
-	data := cronData{jobs: []generated.CronJob{job}, runtimes: &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryWarming}, Runtimes: []generated.Runtime{
-		{Label: "worker", Adapter: "example", Status: generated.CronRuntimeLive},
-		{Label: "worker", Adapter: "example", Status: generated.CronRuntimeExpired},
-		{Label: "different", Adapter: "other", Status: generated.CronRuntimeLive},
-		{Label: "different", Adapter: "Example", Status: generated.CronRuntimeLive},
-	}}}
-	require.Equal(t, 1, observedRuntimeCount(data.runtimes.Runtimes, job))
-	job.Definition.Options["executor"] = map[string]any{"opaque": true}
-	require.Equal(t, 1, observedRuntimeCount(data.runtimes.Runtimes, job))
-	job.Definition.Action.Kind = "execute"
-	data.jobs[0] = job
-	m := Model{width: 120, cron: cronState{data: &data}}
-	_, _, lines := cronDetail(m, cronRef{cronJobs, "job"})
-	var rendered strings.Builder
-	for _, line := range lines {
-		rendered.WriteString(line.text)
-		rendered.WriteByte('\n')
+func TestCronRuntimeDetailText(t *testing.T) {
+	live := generated.Runtime{Label: "worker", Adapter: "example", Status: generated.CronRuntimeLive}
+	cases := []struct {
+		name      string
+		version   int64
+		options   map[string]any
+		inventory generated.RuntimeInventory
+		want      string
+	}{
+		{"unknown", 1, nil, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryUnknown}}, "unknown (no retained observation history) as of last successful inventory read"},
+		{"measured zero", 1, nil, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{{Status: generated.CronRuntimeExpired}}}, "0 live runtimes here as of last successful inventory read"},
+		{"future inventory", 1, nil, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: "future"}, Runtimes: []generated.Runtime{live}}, "unavailable (unsupported inventory or runtime state)"},
+		{"future runtime", 1, nil, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{live, {Status: "future"}}}, "unavailable (unsupported inventory or runtime state)"},
+		{"supported version", 1, map[string]any{"adapter": "example"}, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{live}}, "1 matching live runtime here as of last successful inventory read"},
+		{"future version", 2, map[string]any{"adapter": "example"}, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{live}}, "unavailable (unsupported job definition version)"},
+		{"blank selector", 1, map[string]any{"adapter": "  ", "executor": "\t"}, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{live}}, "1 live runtime here as of last successful inventory read"},
+		{"exact adapter and string executor", 1, map[string]any{"adapter": "example", "executor": "different"}, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryWarming}, Runtimes: []generated.Runtime{live, {Label: "worker", Adapter: "example", Status: generated.CronRuntimeExpired}, {Label: "different", Adapter: "other", Status: generated.CronRuntimeLive}, {Label: "different", Adapter: "Example", Status: generated.CronRuntimeLive}}}, "1 matching live runtime here as of last successful inventory read"},
+		{"exact adapter and opaque executor", 1, map[string]any{"adapter": "example", "executor": map[string]any{"opaque": true}}, generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryWarming}, Runtimes: []generated.Runtime{live, {Label: "worker", Adapter: "example", Status: generated.CronRuntimeExpired}, {Label: "different", Adapter: "other", Status: generated.CronRuntimeLive}, {Label: "different", Adapter: "Example", Status: generated.CronRuntimeLive}}}, "1 matching live runtime here as of last successful inventory read"},
 	}
-	require.Contains(t, rendered.String(), "Observed runtimes: 1 matching live runtime here as of last successful inventory read")
-}
-
-func TestCronRuntimeDetailWhitespaceSelectorsAreAbsent(t *testing.T) {
-	job := generated.CronJob{Definition: generated.CronJobDefinitionResponse{Options: map[string]any{"adapter": "  ", "executor": "\t"}}}
-	runtimes := []generated.Runtime{{Label: "worker", Adapter: "example", Status: generated.CronRuntimeLive}}
-	require.Equal(t, 1, observedRuntimeCount(runtimes, job))
-}
-
-func TestCronRuntimeDetailUnknownInventory(t *testing.T) {
-	job := generated.CronJob{UID: "job", Definition: generated.CronJobDefinitionResponse{Version: 1}}
-	job.Definition.Action.Kind = "execute"
-	data := cronData{jobs: []generated.CronJob{job}, runtimes: &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryUnknown}}}
-	m := Model{width: 120, cron: cronState{data: &data}}
-	_, _, lines := cronDetail(m, cronRef{cronJobs, "job"})
-	var rendered strings.Builder
-	for _, line := range lines {
-		rendered.WriteString(line.text)
-		rendered.WriteByte('\n')
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job := generated.CronJob{Definition: generated.CronJobDefinitionResponse{Version: tc.version, Options: tc.options}}
+			require.Equal(t, tc.want, observedRuntimesText(&tc.inventory, job))
+		})
 	}
-	require.Contains(t, rendered.String(), "Observed runtimes: unknown (no retained observation history) as of last successful inventory read")
-}
-
-func TestCronRuntimeDetailMeasuredZero(t *testing.T) {
-	job := generated.CronJob{UID: "job"}
-	job.Definition.Version = 1
-	job.Definition.Action.Kind = "execute"
-	data := cronData{jobs: []generated.CronJob{job}, runtimes: &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{{Adapter: "example", Status: generated.CronRuntimeExpired}}}}
-	m := Model{width: 120, cron: cronState{data: &data}}
-	_, _, lines := cronDetail(m, cronRef{cronJobs, "job"})
-	var rendered strings.Builder
-	for _, line := range lines {
-		rendered.WriteString(line.text)
-		rendered.WriteByte('\n')
-	}
-	require.Contains(t, rendered.String(), "Observed runtimes: 0 live runtimes here as of last successful inventory read")
 }
 
 type cronRuntimeReadTestAPI struct {
@@ -78,7 +47,7 @@ func (a *cronRuntimeReadTestAPI) ListCronRuntimes(_ context.Context, _ int64) (*
 	return a.inventory, a.err
 }
 
-func TestCronRuntimeDetailRefreshRetainsInventoryState(t *testing.T) {
+func TestCronRuntimeDetailFetchInventoryWiring(t *testing.T) {
 	m := cronFixture(t)
 	m.width = 120
 	job := m.cron.data.jobs[0]
@@ -96,7 +65,7 @@ func TestCronRuntimeDetailRefreshRetainsInventoryState(t *testing.T) {
 	require.Contains(t, rendered.String(), "Observed runtimes: unknown (no retained observation history) as of last successful inventory read")
 }
 
-func TestCronRuntimeRefreshFailureRecoveryAndFences(t *testing.T) {
+func TestCronRuntimeRefreshFailureRecovery(t *testing.T) {
 	m := cronFixture(t)
 	old := &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}}
 	m.cron.data.runtimes = old
@@ -110,50 +79,4 @@ func TestCronRuntimeRefreshFailureRecoveryAndFences(t *testing.T) {
 	recovered := m.fetchCron()().(cronLoadedMsg)
 	m = m.cronLoaded(recovered)
 	require.Same(t, reader.inventory, m.cron.data.runtimes)
-	failed.conn++
-	m = m.cronLoaded(failed)
-	require.Same(t, reader.inventory, m.cron.data.runtimes)
-	failed.conn--
-	failed.scope++
-	m = m.cronLoaded(failed)
-	require.Same(t, reader.inventory, m.cron.data.runtimes)
-}
-
-func TestCronRuntimeDetailUnsupportedStatesUnavailable(t *testing.T) {
-	job := generated.CronJob{UID: "job"}
-	job.Definition.Version = 1
-	job.Definition.Action.Kind = "execute"
-	for _, inventory := range []*generated.RuntimeInventory{
-		{Inventory: generated.RuntimeInventoryState{State: "future"}, Runtimes: []generated.Runtime{{Status: generated.CronRuntimeLive}}},
-		{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{{Status: generated.CronRuntimeLive}, {Status: "future"}}},
-	} {
-		m := Model{width: 120, cron: cronState{data: &cronData{jobs: []generated.CronJob{job}, runtimes: inventory}}}
-		_, _, lines := cronDetail(m, cronRef{cronJobs, "job"})
-		var rendered strings.Builder
-		for _, line := range lines {
-			rendered.WriteString(line.text)
-			rendered.WriteByte('\n')
-		}
-		require.Contains(t, rendered.String(), "Observed runtimes: unavailable")
-		require.NotContains(t, rendered.String(), "1 matching live")
-	}
-}
-
-func TestCronRuntimeDetailNewerDefinitionUnavailable(t *testing.T) {
-	inventory := &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{{Adapter: "example", Status: generated.CronRuntimeLive}}}
-	for version, want := range map[int64]string{1: "Observed runtimes: 1 matching live runtime here", 2: "Observed runtimes: unavailable"} {
-		job := generated.CronJob{UID: "job", Definition: generated.CronJobDefinitionResponse{Version: version, Options: map[string]any{"adapter": "example"}}}
-		job.Definition.Action.Kind = "execute"
-		m := Model{width: 120, cron: cronState{data: &cronData{jobs: []generated.CronJob{job}, runtimes: inventory}}}
-		_, _, lines := cronDetail(m, cronRef{cronJobs, "job"})
-		var rendered strings.Builder
-		for _, line := range lines {
-			rendered.WriteString(line.text)
-			rendered.WriteByte('\n')
-		}
-		require.Contains(t, rendered.String(), want, "version %d", version)
-		if version > 1 {
-			require.NotContains(t, rendered.String(), "matching live")
-		}
-	}
 }

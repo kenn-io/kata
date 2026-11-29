@@ -57,6 +57,10 @@ func TestCronRuntimeRegistryCapacity(t *testing.T) {
 	require.ErrorIs(t, err, errCronRuntimeLimit)
 	_, err = reg.Beat(1, runtimeRegistryUID(0), "operator", beat)
 	require.NoError(t, err, "existing identities may refresh at capacity")
+	now = now.Add(30 * time.Second)
+	_, err = reg.Beat(1, runtimeRegistryUID(256), "operator", beat)
+	require.NoError(t, err)
+	require.Len(t, reg.List(1, "dev").Runtimes, 256)
 }
 func TestCronRuntimeRegistrySequences(t *testing.T) {
 	hegel.Test(t, func(h *hegel.T) {
@@ -135,18 +139,4 @@ func TestCronRuntimeRegistryRefresh(t *testing.T) {
 			h.Fatal("same UID crossed project boundary")
 		}
 	}, hegel.WithTestCases(1000), hegel.WithDatabase(t.TempDir()))
-}
-
-func TestCronRuntimeRegistryReclaimsExpiredAtCapacity(t *testing.T) {
-	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	reg := NewCronRuntimeRegistry(now, func() time.Time { return now })
-	beat := cron.RuntimeBeat{Label: "worker", Adapter: "example", IntervalSeconds: 10}
-	for i := range 256 {
-		_, err := reg.Beat(1, runtimeRegistryUID(i), "operator", beat)
-		require.NoError(t, err)
-	}
-	now = now.Add(30 * time.Second)
-	_, err := reg.Beat(1, runtimeRegistryUID(256), "operator", beat)
-	require.NoError(t, err)
-	require.Len(t, reg.List(1, "dev").Runtimes, 256)
 }
