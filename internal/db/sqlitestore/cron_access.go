@@ -37,17 +37,14 @@ func (s *Store) SetCronAccessPolicy(ctx context.Context, policy db.ProjectCronAc
 	return result, event, nil
 }
 
-// CronActorAccess reads a consistent policy and membership snapshot under the
-// shared epoch lock. Callers separately intersect credential write authority.
+// CronActorAccess reads a consistent policy and membership snapshot while
+// holding the project access write lock. Callers separately intersect credential write authority.
 func (s *Store) CronActorAccess(ctx context.Context, projectUID, actor string) (db.CronAccess, error) {
 	var result db.CronAccess
-	err := s.withCronAccessReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
 		var err error
 		result, err = db.ReadCronActorAccess(ctx, tx, projectUID, actor)
 		return err
 	})
 	return result, err
-}
-func (s *Store) withCronAccessReadTx(ctx context.Context, op func(*sql.Tx) error) error {
-	return s.withProjectAccessTx(ctx, op)
 }
