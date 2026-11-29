@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-28
+last_edited: 2026-11-29
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -571,11 +571,11 @@ newer tally before changing it or merging away the source project. If an
 ordinary metadata value occupies the key, remove it with the project metadata
 API on the project authority before retrying.
 
-A nonempty prune can commit even if the subsequent federation baseline refresh
-fails. The response still succeeds with `baseline_refresh: "failed"` and a
-message, and the CLI prints a warning. The batch and reset have already
-committed; preview again before another prune. Subsequent federation metadata
-reads refresh the baseline lazily.
+Pruning publishes a reset when the batch commits. Direct spokes refresh the
+baseline when they recover, and relays build their own signed checkpoint. On
+hubs with both, a direct-spoke recovery after each prune can still append a
+full baseline to retained history, so a prune can leave the next checkpoint
+larger.
 
 The batch limit bounds deleted runs, not all query work. Selection and event
 matching may scan project history within a 30-second transaction deadline; a

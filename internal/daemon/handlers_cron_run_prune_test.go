@@ -87,52 +87,6 @@ func TestCronRunPruneAPI(t *testing.T) {
 	}
 }
 
-func TestCronRunPruneRefreshFailure(t *testing.T) {
-	env, project, path := cronPruneHTTPFixture(t, func(cfg *daemon.ServerConfig) { cfg.DB = purgeBaselineFailureStore{cfg.DB} })
-	body := map[string]any{"actor": "operator", "before": time.Now().Add(-48 * time.Hour), "keep": 1, "dry_run": false}
-	sub := env.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
-	defer sub.Unsub()
-	before, err := env.DB.MaxEventID(t.Context())
-	require.NoError(t, err)
-	response, raw := envDoRaw(t, env, http.MethodPost, path, body, map[string]string{"X-Kata-Confirm": "PRUNE example-project cron runs"})
-	require.Equal(t, 200, response.StatusCode, string(raw))
-	runs, err := env.DB.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
-	require.NoError(t, err)
-	require.Len(t, runs, 1, "prune committed before response-only refresh failed")
-	reset, err := env.DB.PurgeResetCheck(t.Context(), before, project.ID)
-	require.NoError(t, err)
-	require.Greater(t, reset, before)
-	// Success reports the committed batch even when its refresh needs retry.
-	var result struct {
-		Pruned                 int    `json:"pruned"`
-		EventsDeleted          int    `json:"events_deleted"`
-		ResetAfterEventID      int64  `json:"reset_after_event_id"`
-		BaselineRefresh        string `json:"baseline_refresh"`
-		BaselineRefreshMessage string `json:"baseline_refresh_message"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &result))
-	require.Equal(t, 1, result.Pruned)
-	require.Positive(t, result.EventsDeleted)
-	require.Equal(t, reset, result.ResetAfterEventID)
-	require.Equal(t, "failed", result.BaselineRefresh)
-	require.Contains(t, result.BaselineRefreshMessage, "baseline unavailable")
-	select {
-	case message := <-sub.Ch:
-		require.Equal(t, daemon.StreamKindEvent, message.Kind)
-		require.NotNil(t, message.Event)
-		require.Equal(t, "project.metadata_updated", message.Event.Type)
-		require.Less(t, message.Event.ID, reset)
-	case <-time.After(time.Second):
-		t.Fatal("refresh failure suppressed committed tally event")
-	}
-	select {
-	case message := <-sub.Ch:
-		require.Equal(t, reset, message.ResetID)
-	case <-time.After(time.Second):
-		t.Fatal("refresh failure suppressed committed reset")
-	}
-}
-
 func TestCronRunPruneSpokeRefusal(t *testing.T) {
 	for _, push := range []bool{false, true} {
 		t.Run(fmt.Sprint(push), func(t *testing.T) {

@@ -45,10 +45,6 @@ func registerCronRunPruneHandler(h huma.API, cfg ServerConfig) {
 		}
 		if result.ResetAfterEventID > 0 {
 			cfg.Publish().Reset(project.ID, result.ResetAfterEventID)
-			if err := refreshFederationBaselineAfterReset(ctx, cfg, project.ID, actor); err != nil {
-				result.BaselineRefresh = "failed"
-				result.BaselineRefreshMessage = err.Error()
-			}
 		}
 		return &api.PruneCronRunsResponse{Body: result}, nil
 	})

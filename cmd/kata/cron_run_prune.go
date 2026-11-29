@@ -78,7 +78,7 @@ Counts describe this batch. Preview each batch before deleting it.`,
 				}
 			}
 			actor, _ := resolveActor(cmd.Context(), flags.As, nil)
-			// Pruning and post-commit baseline refresh each have a 30s budget.
+			// Pruning can run for up to 30 seconds.
 			httpClient, err := longRunningClientForResolved(cmd.Context(), a.resolved)
 			if err != nil {
 				return err
@@ -105,9 +105,6 @@ Counts describe this batch. Preview each batch before deleting it.`,
 			}
 			if currentOutputMode() == outputJSON || currentOutputMode() == outputAgent {
 				return emitJSON(cmd.OutOrStdout(), result)
-			}
-			if result.BaselineRefresh == "failed" {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: Pruned %d runs and %d observation events. Federation baseline refresh failed: %s. Preview before pruning again.\n", result.Pruned, result.EventsDeleted, textsafe.Line(result.BaselineRefreshMessage))
 			}
 			if flags.Quiet {
 				return nil

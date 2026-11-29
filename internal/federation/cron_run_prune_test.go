@@ -1,7 +1,11 @@
 package federation_test
 
 import (
+	"bytes"
+	"encoding/json/v2"
 	"fmt"
+	"io"
+	"net/http"
 	"testing"
 	"time"
 
@@ -12,8 +16,8 @@ import (
 	"go.kenn.io/kata/internal/federation"
 )
 
-// Contract: a direct spoke rebuilds from the retained run set even when the
-// root stopped after prune commit and before its immediate baseline refresh.
+// Contract: an HTTP prune commits without appending a new direct baseline.
+// A direct spoke refreshes the baseline lazily and rebuilds from retained runs.
 func TestCronPruneDirectSpokeReset(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		for _, push := range []bool{false, true} {
@@ -44,13 +48,31 @@ func TestCronPruneDirectSpokeReset(t *testing.T) {
 				runs, err := spoke.ListCronRuns(ctx, db.CronRunList{ProjectID: replica.ID})
 				require.NoError(t, err)
 				require.Len(t, runs, 3)
-				pruned, err := hub.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: project.ID, Actor: "worker", Before: time.Now().Add(-48 * time.Hour), Keep: 1})
+				body, err := json.Marshal(map[string]any{"actor": "worker", "before": time.Now().Add(-48 * time.Hour), "keep": 1, "dry_run": false})
 				require.NoError(t, err)
+				path := fmt.Sprintf("%s/api/v1/projects/%d/cron/runs/actions/prune", httpHub.URL, project.ID)
+				request, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewReader(body))
+				require.NoError(t, err)
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("X-Kata-Confirm", "PRUNE hub-project cron runs")
+				response, err := httpHub.Client().Do(request)
+				require.NoError(t, err)
+				defer func() { _ = response.Body.Close() }()
+				raw, err := io.ReadAll(response.Body)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+				var pruned db.CronRunPruneResult
+				require.NoError(t, json.Unmarshal(raw, &pruned))
 				require.Equal(t, 2, pruned.Pruned)
-				// Deliberately omit RefreshProjectFederationBaseline: metadata must recover.
+				beforeRecovery, err := hub.FederationBindingByProject(ctx, project.ID)
+				require.NoError(t, err)
+				require.Equal(t, rootBinding.ReplayHorizonEventID, beforeRecovery.ReplayHorizonEventID, "prune must leave baseline refresh to the recovery read")
 				binding, err = spoke.FederationBindingByProject(ctx, replica.ID)
 				require.NoError(t, err)
 				require.NoError(t, federation.SyncFederationOnce(ctx, spoke, binding, credential))
+				afterRecovery, err := hub.FederationBindingByProject(ctx, project.ID)
+				require.NoError(t, err)
+				require.Greater(t, afterRecovery.ReplayHorizonEventID, beforeRecovery.ReplayHorizonEventID)
 				got, err := spoke.ListCronRuns(ctx, db.CronRunList{ProjectID: replica.ID})
 				require.NoError(t, err)
 				want, err := hub.ListCronRuns(ctx, db.CronRunList{ProjectID: project.ID})

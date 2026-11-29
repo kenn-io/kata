@@ -1643,17 +1643,15 @@ func (c CronRunPruneGroup) Validate() error {
 }
 
 type CronRunPruneResult struct {
-	BaselineRefresh        *string                    `json:"baseline_refresh,omitempty"`
-	BaselineRefreshMessage *string                    `json:"baseline_refresh_message,omitempty"`
-	Before                 time.Time                  `json:"before" validate:"required"`
-	DryRun                 bool                       `json:"dry_run"`
-	EventsDeleted          int64                      `json:"events_deleted"`
-	Groups                 []CronRunPruneGroup        `json:"groups" validate:"required"`
-	Keep                   int64                      `json:"keep"`
-	More                   bool                       `json:"more"`
-	Pruned                 int64                      `json:"pruned"`
-	ResetAfterEventID      *int64                     `json:"reset_after_event_id,omitempty"`
-	SkippedGroups          []CronRunPruneSkippedGroup `json:"skipped_groups,omitempty"`
+	Before            time.Time                  `json:"before" validate:"required"`
+	DryRun            bool                       `json:"dry_run"`
+	EventsDeleted     int64                      `json:"events_deleted"`
+	Groups            []CronRunPruneGroup        `json:"groups" validate:"required"`
+	Keep              int64                      `json:"keep"`
+	More              bool                       `json:"more"`
+	Pruned            int64                      `json:"pruned"`
+	ResetAfterEventID *int64                     `json:"reset_after_event_id,omitempty"`
+	SkippedGroups     []CronRunPruneSkippedGroup `json:"skipped_groups,omitempty"`
 }
 
 func (c CronRunPruneResult) Validate() error {

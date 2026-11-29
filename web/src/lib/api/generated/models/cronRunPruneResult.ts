@@ -5,8 +5,6 @@ import type { CronRunPruneGroup } from './cronRunPruneGroup.ts'
 import type { CronRunPruneSkippedGroup } from './cronRunPruneSkippedGroup.ts'
 
 export interface CronRunPruneResult {
-  baseline_refresh?: string
-  baseline_refresh_message?: string
   before: string
   dry_run: boolean
   events_deleted: number

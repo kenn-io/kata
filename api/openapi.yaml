@@ -1375,10 +1375,6 @@ components:
     CronRunPruneResult:
       additionalProperties: true
       properties:
-        baseline_refresh:
-          type: string
-        baseline_refresh_message:
-          type: string
         before:
           format: date-time
           type: string

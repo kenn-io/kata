@@ -41,18 +41,16 @@ type CronRunPruneSkippedGroup struct {
 
 // CronRunPruneResult reports the selected batch for preview or deletion.
 type CronRunPruneResult struct {
-	BaselineRefresh        string                     `json:"baseline_refresh,omitempty"`
-	BaselineRefreshMessage string                     `json:"baseline_refresh_message,omitempty"`
-	MetadataEvent          Event                      `json:"-"`
-	DryRun                 bool                       `json:"dry_run"`
-	Before                 time.Time                  `json:"before"`
-	Keep                   int                        `json:"keep"`
-	Pruned                 int                        `json:"pruned"`
-	EventsDeleted          int                        `json:"events_deleted"`
-	More                   bool                       `json:"more"`
-	ResetAfterEventID      int64                      `json:"reset_after_event_id,omitempty"`
-	Groups                 []CronRunPruneGroup        `json:"groups"`
-	SkippedGroups          []CronRunPruneSkippedGroup `json:"skipped_groups,omitempty"`
+	MetadataEvent     Event                      `json:"-"`
+	DryRun            bool                       `json:"dry_run"`
+	Before            time.Time                  `json:"before"`
+	Keep              int                        `json:"keep"`
+	Pruned            int                        `json:"pruned"`
+	EventsDeleted     int                        `json:"events_deleted"`
+	More              bool                       `json:"more"`
+	ResetAfterEventID int64                      `json:"reset_after_event_id,omitempty"`
+	Groups            []CronRunPruneGroup        `json:"groups"`
+	SkippedGroups     []CronRunPruneSkippedGroup `json:"skipped_groups,omitempty"`
 }
 
 type pruneRun struct {
