@@ -23,5 +23,5 @@ func TestCronUsagePostgresDoesNotWrite(t *testing.T) {
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	_ = assertCronUsageReadDoesNotChangeRunOrEvents(ctx, t, store)
+	assertCronUsageReadDoesNotChangeRunOrEvents(ctx, t, store)
 }

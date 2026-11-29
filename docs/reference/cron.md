@@ -523,11 +523,14 @@ and an exhausted lookup budget are reported per session. A run with no sessions
 causes no AgentsView request. Zero cost is distinct from missing
 cost. Computed and mixed prices carry `~`.
 
-AgentsView may index a session after the run ends. A missing session is shown
-as “not in AgentsView yet”; `--refresh` bypasses cached results older than ten
-seconds. Kata includes descendant usage and deduplicates matching canonical
-session IDs. If one recorded session is a descendant of another, its cost can
-be counted twice; this is an accepted limitation.
+Each total prices exactly the recorded sessions, each by its own usage. AgentsView
+stores a subagent's transcript as a separate session. Record a child's session ID
+to include its cost, and set `sessions_incomplete` when the list may omit sessions.
+Kata never infers or counts an unrecorded session. Matching canonical session IDs
+are counted once.
+
+Every open fetches current usage from AgentsView. If a session has not been
+indexed yet, it reads “not in AgentsView yet”; run the command again.
 
 ## Native issue planning dates
 

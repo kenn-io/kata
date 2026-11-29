@@ -73,7 +73,7 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 	}
 }
 
-func TestCronUsageCommandOutputAndRefresh(t *testing.T) {
+func TestCronUsageCommandOutput(t *testing.T) {
 	var queries []string
 	var disabled atomic.Bool
 	const smallBody = `{"run_uid":"fixture","state":"complete","cost_microdollars":1000000,"estimated":false,"sessions_incomplete":false,"fetched_at":"2026-01-01T00:00:00Z","sessions":[{"agent":"example","session_id":"id","state":"priced","cost_microdollars":1000000,"cost_source":"reported"}]}`
@@ -129,7 +129,7 @@ func TestCronUsageCommandOutputAndRefresh(t *testing.T) {
 			command.SetErr(io.Discard)
 			command.SetContext(contextWithBaseURL(t.Context(), server.URL))
 			args := append([]string{"--project", "spoke-project"}, tc.flags...)
-			command.SetArgs(append(args, "cron", "run", "usage", cronCLIUID(t), "--refresh"))
+			command.SetArgs(append(args, "cron", "run", "usage", cronCLIUID(t)))
 			require.NoError(t, command.Execute())
 			if tc.want == "" {
 				require.Empty(t, out.String())
@@ -145,8 +145,15 @@ func TestCronUsageCommandOutputAndRefresh(t *testing.T) {
 	}
 	require.Len(t, queries, len(cases))
 	for _, query := range queries {
-		require.Equal(t, "refresh=true", query)
+		require.Empty(t, query)
 	}
+	t.Run("refresh flag rejected", func(t *testing.T) {
+		resetFlags(t)
+		command := newRootCmd()
+		command.SetArgs([]string{"cron", "run", "usage", cronCLIUID(t), "--refresh"})
+		command.SetErr(io.Discard)
+		require.ErrorContains(t, command.Execute(), "unknown flag: --refresh")
+	})
 	t.Run("source none", func(t *testing.T) {
 		disabled.Store(true)
 		_, _, err := executeCronCLI(t, server.URL, nil, "run", "usage", cronCLIUID(t))

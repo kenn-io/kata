@@ -21,7 +21,6 @@ type SessionUsage struct {
 	Models             []string `json:"models,omitempty"`
 	UnpricedModels     []string `json:"unpriced_models,omitempty"`
 	TotalOutputTokens  *int64   `json:"total_output_tokens,omitempty"`
-	SubagentCount      *int64   `json:"subagent_count,omitempty"`
 	Candidates         []string `json:"candidates,omitempty"`
 }
 
@@ -42,7 +41,7 @@ func NewClient(cfg config.ResolvedAgentsView, trustPrivate bool) (*Client, error
 
 func (c *Client) lookup(ctx context.Context, id string, expectedAgent *string) (SessionUsage, int) {
 	unavailable := SessionUsage{State: "unavailable"}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/sessions/"+url.PathEscape(id)+"/usage?subagents=true", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/sessions/"+url.PathEscape(id)+"/usage", nil)
 	if err != nil {
 		return unavailable, 0
 	}
@@ -93,12 +92,11 @@ func (c *Client) lookup(ctx context.Context, id string, expectedAgent *string) (
 		Models            []string `json:"models"`
 		UnpricedModels    []string `json:"unpriced_models"`
 		TotalOutputTokens *int64   `json:"total_output_tokens"`
-		SubagentCount     *int64   `json:"subagent_count"`
 	}
-	if json.Unmarshal(body, &v) != nil || (expectedAgent != nil && (v.Agent == "" || v.Agent != *expectedAgent)) || v.SessionID == "" || v.HasCost == nil || v.HasTokenData == nil || (v.TotalOutputTokens != nil && *v.TotalOutputTokens < 0) || (v.SubagentCount != nil && *v.SubagentCount < 0) || (v.Cost != nil && v.Cost.Microdollars != nil && *v.Cost.Microdollars < 0) {
+	if json.Unmarshal(body, &v) != nil || (expectedAgent != nil && (v.Agent == "" || v.Agent != *expectedAgent)) || v.SessionID == "" || v.HasCost == nil || v.HasTokenData == nil || (v.TotalOutputTokens != nil && *v.TotalOutputTokens < 0) || (v.Cost != nil && v.Cost.Microdollars != nil && *v.Cost.Microdollars < 0) {
 		return unavailable, resp.StatusCode
 	}
-	result := SessionUsage{CanonicalSessionID: v.SessionID, Models: v.Models, UnpricedModels: v.UnpricedModels, TotalOutputTokens: v.TotalOutputTokens, SubagentCount: v.SubagentCount}
+	result := SessionUsage{CanonicalSessionID: v.SessionID, Models: v.Models, UnpricedModels: v.UnpricedModels, TotalOutputTokens: v.TotalOutputTokens}
 	switch {
 	case *v.HasCost:
 		if v.Cost == nil || v.Cost.Microdollars == nil || (v.CostSource != "reported" && v.CostSource != "computed" && v.CostSource != "mixed") {

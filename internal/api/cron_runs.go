@@ -102,10 +102,9 @@ type CronUsageSource struct {
 	Source string `json:"source" enum:"none,agentsview"`
 }
 
-// CronUsageRequest requests a live, optionally refreshed run cost.
+// CronUsageRequest requests a live run cost.
 type CronUsageRequest struct {
 	CronRunRequest
-	Refresh bool `query:"refresh"`
 }
 
 // CronUsageCacheControl protects both successful and error responses.

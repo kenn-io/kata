@@ -15,14 +15,12 @@ import (
 )
 
 func newCronUsageCmd() *cobra.Command {
-	var refresh bool
 	cmd := &cobra.Command{
 		Use: "usage <run-uid>", Short: "show live usage for a recorded run",
 		Long:    "Show live AgentsView cost and per-session usage for a recorded cron run.",
-		Example: "  kata cron run usage 01HXYZ00000000000000000000\n  kata cron run usage 01HXYZ00000000000000000000 --refresh",
+		Example: "  kata cron run usage 01HXYZ00000000000000000000",
 		Args:    cobra.ExactArgs(1),
 	}
-	cmd.Flags().BoolVar(&refresh, "refresh", false, "refresh cached usage older than ten seconds")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		id, err := normalizedCronCLIUID(args[0])
 		if err != nil {
@@ -62,7 +60,6 @@ func newCronUsageCmd() *cobra.Command {
 		}
 		response, err := usageClient.GetCronRunUsageWithResponse(daemon.ctx, &generated.GetCronRunUsageRequestOptions{
 			PathParams: &generated.GetCronRunUsagePath{ProjectID: project.ID, RunUID: id},
-			Query:      &generated.GetCronRunUsageQuery{Refresh: &refresh},
 		})
 		if response == nil {
 			return externalCLITransportError(response, err)

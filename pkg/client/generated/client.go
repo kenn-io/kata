@@ -4524,15 +4524,10 @@ func (c *Client) ObserveCronRun(ctx context.Context, options *ObserveCronRunRequ
 
 func (c *Client) GetCronRunUsage(ctx context.Context, options *GetCronRunUsageRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetCronRunUsageResponse, error) {
 	var err error
-
-	queryEncoding := map[string]runtime.QueryEncoding{
-		"refresh": {Style: "form", Explode: &[]bool{false}[0]},
-	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage",
-		Method:        "GET",
-		Options:       options,
-		QueryEncoding: queryEncoding,
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage",
+		Method:     "GET",
+		Options:    options,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)

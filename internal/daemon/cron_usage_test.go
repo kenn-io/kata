@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/agentsview"
@@ -21,19 +20,10 @@ import (
 
 func TestCronUsageReadDoesNotChangeRunOrEvents(t *testing.T) {
 	env := testenv.New(t)
-	refresh := assertCronUsageReadDoesNotChangeRunOrEvents(t.Context(), t, env.DB)
-	// The handler check uses the real service clock; service timing is tested separately.
-	timer := time.NewTimer(11 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-t.Context().Done():
-		t.Fatal(t.Context().Err())
-	}
-	refresh()
+	assertCronUsageReadDoesNotChangeRunOrEvents(t.Context(), t, env.DB)
 }
 
-func assertCronUsageReadDoesNotChangeRunOrEvents(ctx context.Context, t *testing.T, store db.Storage) func() {
+func assertCronUsageReadDoesNotChangeRunOrEvents(ctx context.Context, t *testing.T, store db.Storage) {
 	t.Helper()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
@@ -42,6 +32,9 @@ func assertCronUsageReadDoesNotChangeRunOrEvents(ctx context.Context, t *testing
 	sessions := []cron.Session{{Agent: "pi", SessionID: "session"}}
 	uid := cronHTTPUID(t)
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: uid, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "succeeded", Summary: cron.Summary{Version: 1, Sessions: &sessions}})
+	require.NoError(t, err)
+	otherSessions := []cron.Session{{Agent: "pi", SessionID: "other-session"}}
+	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: cronHTTPUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "succeeded", Summary: cron.Summary{Version: 1, Sessions: &otherSessions}})
 	require.NoError(t, err)
 	before, err := store.CronRun(ctx, project.ID, uid)
 	require.NoError(t, err)
@@ -56,6 +49,9 @@ func assertCronUsageReadDoesNotChangeRunOrEvents(ctx context.Context, t *testing
 			return
 		}
 		calls.Add(1)
+		if r.URL.Path != "/api/v1/sessions/session/usage" {
+			t.Errorf("unexpected lookup: %s", r.URL.Path)
+		}
 		_, _ = w.Write([]byte(`{"agent":"pi","session_id":"session","has_cost":true,"has_token_data":true,"cost":{"microdollars":0},"cost_source":"reported"}`))
 	}))
 	t.Cleanup(upstream.Close)
@@ -78,16 +74,10 @@ func assertCronUsageReadDoesNotChangeRunOrEvents(ctx context.Context, t *testing
 	afterCursor, err := uiStore.UIEventCursor(ctx)
 	require.NoError(t, err)
 	require.Equal(t, cursor, afterCursor)
-	return func() {
-		cached := httptest.NewRecorder()
-		server.Handler().ServeHTTP(cached, httptest.NewRequestWithContext(ctx, http.MethodGet, req.URL.String(), nil))
-		require.Equal(t, http.StatusOK, cached.Code, cached.Body.String())
-		require.EqualValues(t, 1, calls.Load())
-		refreshed := httptest.NewRecorder()
-		server.Handler().ServeHTTP(refreshed, httptest.NewRequestWithContext(ctx, http.MethodGet, req.URL.String()+"?refresh=true", nil))
-		require.Equal(t, http.StatusOK, refreshed.Code, refreshed.Body.String())
-		require.EqualValues(t, 2, calls.Load())
-	}
+	again := httptest.NewRecorder()
+	server.Handler().ServeHTTP(again, httptest.NewRequestWithContext(ctx, http.MethodGet, req.URL.String(), nil))
+	require.Equal(t, http.StatusOK, again.Code, again.Body.String())
+	require.EqualValues(t, 2, calls.Load())
 }
 
 func TestCronUsageDisabled(t *testing.T) {

@@ -13,7 +13,6 @@ export interface RunSession {
   session_id: string
   state: RunSessionState
   step?: string
-  subagent_count?: number
   total_output_tokens?: number
   unpriced_models?: string[]
   url?: string

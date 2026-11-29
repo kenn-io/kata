@@ -49,7 +49,7 @@ func TestReloadAgentsViewKeepsChangedTargetAndRefreshesCredential(t *testing.T) 
 	require.NoError(t, err)
 	require.True(t, changed)
 	sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
-	result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+	result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 	require.NoError(t, err)
 	require.Equal(t, "not_found", result.Sessions[0].State)
 	require.Equal(t, "Bearer second", <-headers)
@@ -168,7 +168,7 @@ func TestReloadAgentsViewInvalidCredentialKeepsClient(t *testing.T) {
 	require.NotContains(t, err.Error(), "FIXTURE_SELECTOR_SECRET")
 	require.NotContains(t, err.Error(), "bad")
 	sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
-	result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+	result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 	require.NoError(t, err)
 	require.Equal(t, "not_found", result.Sessions[0].State)
 	require.Equal(t, "Bearer good-token", <-headers)

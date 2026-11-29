@@ -7,11 +7,9 @@ import (
 	"sync"
 	"time"
 
-	lru "github.com/hashicorp/golang-lru/v2"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/transcript"
-	"golang.org/x/sync/singleflight"
 )
 
 // ErrTotalOverflow indicates that the total cannot fit in an int64.
@@ -78,23 +76,9 @@ func aggregate(sessions []SessionUsage, incomplete bool) (Total, error) {
 	return result, nil
 }
 
-type cacheEntry struct {
-	fact   SessionUsage
-	at     time.Time
-	ttl    time.Duration
-	misses int
-}
-type generation struct {
-	client  *Client
-	cache   *lru.Cache[string, cacheEntry]
-	flights singleflight.Group
-	now     func() time.Time
-}
+type generation struct{ client *Client }
 
-func newGeneration(client *Client) *generation {
-	cache, _ := lru.New[string, cacheEntry](2048)
-	return &generation{client: client, cache: cache, now: time.Now}
-}
+func newGeneration(client *Client) *generation { return &generation{client: client} }
 
 // Service owns a single global four-slot limit even across credential reloads.
 type Service struct {
@@ -121,7 +105,7 @@ func NewService(cfg config.ResolvedAgentsView, trustPrivate bool) (*Service, err
 // Enabled reports whether a usage source is active.
 func (s *Service) Enabled() bool { s.mu.RLock(); defer s.mu.RUnlock(); return s.current != nil }
 
-// Reload swaps credentials and clears cached facts only for the same targets.
+// Reload swaps credentials only for the same targets.
 // It returns false when a restart is required to change targets or enablement.
 func (s *Service) Reload(cfg config.ResolvedAgentsView, trustPrivate bool) (bool, error) {
 	s.mu.Lock()
@@ -142,7 +126,7 @@ func (s *Service) Reload(cfg config.ResolvedAgentsView, trustPrivate bool) (bool
 }
 
 // Usage looks up and aggregates the recorded sessions for a run.
-func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary, refresh bool) (RunUsage, error) {
+func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (RunUsage, error) {
 	s.mu.RLock()
 	gen, cfg := s.current, s.cfg
 	s.mu.RUnlock()
@@ -163,16 +147,22 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary, r
 	entries := *summary.Sessions
 	result.Sessions = make([]RunSession, len(entries))
 	facts := make([]SessionUsage, len(entries))
-	times := make([]time.Time, len(entries))
+	state := gen.bounded(ctx, s.slots, func(ctx context.Context) SessionUsage { return SessionUsage{State: gen.client.versionState(ctx)} }).State
 	var wg sync.WaitGroup
 	for i, entry := range entries {
 		wg.Add(1)
 		go func(i int, entry cron.Session) {
 			defer wg.Done()
 			link, _ := (transcript.Transcript{Agent: entry.Agent, SessionID: entry.SessionID}).Link(cfg.BrowserURL)
-			fact := gen.lookup(ctx, s.slots, entry.Agent, entry.SessionID, refresh)
-			facts[i], times[i] = fact.fact, fact.at
-			result.Sessions[i] = RunSession{Agent: entry.Agent, SessionID: entry.SessionID, Step: entry.Step, URL: link, SessionUsage: fact.fact}
+			fact := SessionUsage{State: state}
+			if state == "" {
+				fact = gen.bounded(ctx, s.slots, func(ctx context.Context) SessionUsage {
+					fact, _ := gen.client.lookup(ctx, entry.SessionID, &entry.Agent)
+					return fact
+				})
+			}
+			facts[i] = fact
+			result.Sessions[i] = RunSession{Agent: entry.Agent, SessionID: entry.SessionID, Step: entry.Step, URL: link, SessionUsage: fact}
 		}(i, entry)
 	}
 	wg.Wait()
@@ -181,75 +171,32 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary, r
 		return RunUsage{}, err
 	}
 	result.Total = total
-	result.FetchedAt = times[0]
-	for _, at := range times[1:] {
-		if at.Before(result.FetchedAt) {
-			result.FetchedAt = at
-		}
-	}
-	result.FetchedAt = result.FetchedAt.UTC()
 	return result, nil
 }
 
-func (g *generation) lookup(ctx context.Context, slots chan struct{}, agent, id string, refresh bool) cacheEntry {
-	unavailable := func() cacheEntry {
-		return cacheEntry{fact: SessionUsage{State: "unavailable"}, at: g.now()}
-	}
-	budget := func() cacheEntry {
+func (g *generation) bounded(ctx context.Context, slots chan struct{}, call func(context.Context) SessionUsage) SessionUsage {
+	failure := func() SessionUsage {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return cacheEntry{fact: SessionUsage{State: "budget_exhausted"}, at: g.now()}
+			return SessionUsage{State: "budget_exhausted"}
 		}
-		return unavailable()
+		return SessionUsage{State: "unavailable"}
 	}
 	if ctx.Err() != nil {
-		return budget()
+		return failure()
 	}
-	key := agent + "\x00" + id
-	if entry, ok := g.cache.Get(key); ok && g.now().Sub(entry.at) < entry.ttl && (!refresh || g.now().Sub(entry.at) <= 10*time.Second) {
-		return entry
-	}
-	deadline, _ := ctx.Deadline() // Usage always supplies its five-second budget.
-	ch := g.flights.DoChan(key, func() (any, error) {
-		// Shared work can outlive one canceled caller for other waiters, but the
-		// originating request deadline bounds queueing and the lookup together.
-		shared, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
-		defer cancel()
-		select {
-		case slots <- struct{}{}:
-		case <-shared.Done():
-			return cacheEntry{fact: SessionUsage{State: "budget_exhausted"}, at: g.now()}, nil
-		}
-		defer func() { <-slots }()
-		lookup, stop := context.WithTimeout(shared, 2*time.Second)
-		defer stop()
-		state := g.client.versionState(lookup)
-		fact := SessionUsage{State: state}
-		if state == "" {
-			fact, _ = g.client.lookup(lookup, id, &agent)
-		}
-		if shared.Err() != nil {
-			return cacheEntry{fact: SessionUsage{State: "budget_exhausted"}, at: g.now()}, nil
-		}
-		ttl, misses := 5*time.Minute, 0
-		switch fact.State {
-		case "not_found":
-			if old, found := g.cache.Peek(key); found && old.fact.State == "not_found" {
-				misses = old.misses + 1
-			}
-			ttl = min(time.Minute<<min(misses, 4), 15*time.Minute)
-		case "unauthorized", "unavailable", "unsupported_version":
-			ttl = 15 * time.Second
-		}
-		entry := cacheEntry{fact: fact, at: g.now(), ttl: ttl, misses: misses}
-		g.cache.Add(key, entry)
-		return entry, nil
-	})
 	select {
+	case slots <- struct{}{}:
 	case <-ctx.Done():
-		return budget()
-	case value := <-ch:
-		return value.Val.(cacheEntry)
+		return failure()
 	}
+	defer func() { <-slots }()
+	lookup, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	fact := call(lookup)
+	if ctx.Err() != nil {
+		return failure()
+	}
+	return fact
 }
 
 // Probe performs the operator's explicit on-demand diagnostic, not a startup probe.

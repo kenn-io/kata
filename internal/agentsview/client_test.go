@@ -30,7 +30,6 @@ func TestLookupSessionStates(t *testing.T) {
 		{"ambiguous", 409, `{"error":{"code":"ambiguous_session_id","candidates":["archive~id"]}}`, "ambiguous"},
 		{"negative cost", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":-1},"cost_source":"reported"}`, "unavailable"},
 		{"negative tokens", 200, `{"agent":"claude","session_id":"id","has_cost":false,"has_token_data":true,"total_output_tokens":-1}`, "unavailable"},
-		{"negative subagents", 200, `{"agent":"claude","session_id":"id","has_cost":false,"has_token_data":true,"subagent_count":-1}`, "unavailable"},
 		{"missing cost", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost_source":"reported"}`, "unavailable"},
 		{"invalid source", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":1},"cost_source":"other"}`, "unavailable"},
 		{"fractional", 200, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":1.5},"cost_source":"reported"}`, "unavailable"},
@@ -155,7 +154,7 @@ func TestLookupEscapesRawSessionID(t *testing.T) {
 	var path string
 	client.http.Transport = usageRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		path = r.URL.EscapedPath()
-		require.Equal(t, "subagents=true", r.URL.RawQuery)
+		require.Empty(t, r.URL.RawQuery)
 		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"session_not_found","message":"not found"}}`)), Header: make(http.Header)}, nil
 	})
 	got, _ := client.lookup(t.Context(), "raw/id?part", nil)

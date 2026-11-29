@@ -1,7 +1,6 @@
 package agentsview
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"math"
@@ -56,28 +55,13 @@ func TestNoSessionsDoesNotContactSource(t *testing.T) {
 	t.Cleanup(server.Close)
 	service, err := NewService(config.ResolvedAgentsView{URL: server.URL, BrowserURL: server.URL}, false)
 	require.NoError(t, err)
-	result, err := service.Usage(t.Context(), "run", cron.Summary{}, false)
+	result, err := service.Usage(t.Context(), "run", cron.Summary{})
 	require.NoError(t, err)
 	require.Equal(t, "no_sessions", result.State)
 	require.Zero(t, requests.Load())
 }
 
-func TestUsageFetchedAtIsOldestFact(t *testing.T) {
-	service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
-	require.NoError(t, err)
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	service.current.now = func() time.Time { return now }
-	oldest := now.Add(-2 * time.Minute)
-	amount := int64(42)
-	service.current.cache.Add("example\x00one", cacheEntry{fact: SessionUsage{State: "priced", CanonicalSessionID: "one", CostMicrodollars: &amount, CostSource: "reported"}, at: oldest, ttl: 5 * time.Minute})
-	service.current.cache.Add("example\x00two", cacheEntry{fact: SessionUsage{State: "not_found"}, at: now.Add(-30 * time.Second), ttl: time.Minute})
-	sessions := []cron.Session{{Agent: "example", SessionID: "two"}, {Agent: "example", SessionID: "one"}}
-	result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
-	require.NoError(t, err)
-	require.Equal(t, oldest, result.FetchedAt)
-}
-
-func TestReloadRetainsTargetAndClearsCacheForCredentialChange(t *testing.T) {
+func TestReloadRetainsTargetAndChangesCredential(t *testing.T) {
 	var requests atomic.Int32
 	headers := make(chan string, 8)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -97,35 +81,30 @@ func TestReloadRetainsTargetAndClearsCacheForCredentialChange(t *testing.T) {
 	require.NoError(t, err)
 	sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
 	summary := cron.Summary{Sessions: &sessions}
-	_, err = service.Usage(t.Context(), "run", summary, false)
+	_, err = service.Usage(t.Context(), "run", summary)
 	require.NoError(t, err)
-	_, err = service.Usage(t.Context(), "run", summary, false)
+	_, err = service.Usage(t.Context(), "run", summary)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, requests.Load())
+	require.EqualValues(t, 2, requests.Load())
 	changed := cfg
 	changed.URL = "https://other.example"
 	swapped, err := service.Reload(changed, false)
 	require.NoError(t, err)
 	require.False(t, swapped)
-	_, err = service.Usage(t.Context(), "run", summary, false)
+	_, err = service.Usage(t.Context(), "run", summary)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, requests.Load())
+	require.EqualValues(t, 3, requests.Load())
 	cfg.Token = "second"
 	swapped, err = service.Reload(cfg, false)
 	require.NoError(t, err)
 	require.True(t, swapped)
-	_, err = service.Usage(t.Context(), "run", summary, false)
+	_, err = service.Usage(t.Context(), "run", summary)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, requests.Load())
+	require.EqualValues(t, 4, requests.Load())
+	require.Equal(t, "Bearer first", <-headers)
+	require.Equal(t, "Bearer first", <-headers)
 	require.Equal(t, "Bearer first", <-headers)
 	require.Equal(t, "Bearer second", <-headers)
-}
-
-func testGeneration(t *testing.T) *generation {
-	t.Helper()
-	client, err := NewClient(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
-	require.NoError(t, err)
-	return newGeneration(client)
 }
 
 type usageRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -143,82 +122,6 @@ func versionedTransport(next usageRoundTripFunc) http.RoundTripper {
 }
 
 const notFoundBody = `{"error":{"code":"session_not_found","message":"not found"}}`
-
-func TestCacheLifetimes(t *testing.T) {
-	cases := []struct {
-		name, body string
-		status     int
-		ttl        time.Duration
-	}{
-		{"priced", `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":1},"cost_source":"reported"}`, 200, 5 * time.Minute},
-		{"unpriced", `{"agent":"claude","session_id":"id","has_cost":false,"has_token_data":true}`, 200, 5 * time.Minute},
-		{"no_usage", `{"agent":"claude","session_id":"id","has_cost":false,"has_token_data":false}`, 200, 5 * time.Minute},
-		{"ambiguous", `{"error":{"code":"ambiguous_session_id","candidates":["archive~id"]}}`, 409, 5 * time.Minute},
-		{"unauthorized", `{}`, 401, 15 * time.Second},
-		{"unavailable", `{}`, 500, 15 * time.Second},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls atomic.Int32
-			gen := testGeneration(t)
-			gen.client.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
-				calls.Add(1)
-				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
-			})
-			now := time.Now()
-			gen.now = func() time.Time { return now }
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			slots := make(chan struct{}, 4)
-			gen.lookup(ctx, slots, "claude", "id", false)
-			now = now.Add(tc.ttl - time.Nanosecond)
-			gen.lookup(ctx, slots, "claude", "id", false)
-			require.EqualValues(t, 1, calls.Load())
-			now = now.Add(time.Nanosecond)
-			gen.lookup(ctx, slots, "claude", "id", false)
-			require.EqualValues(t, 2, calls.Load())
-		})
-	}
-}
-
-func TestRefreshAgeBoundary(t *testing.T) {
-	gen := testGeneration(t)
-	var calls atomic.Int32
-	gen.client.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
-		calls.Add(1)
-		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
-	})
-	now := time.Now()
-	gen.now = func() time.Time { return now }
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	slots := make(chan struct{}, 4)
-	gen.lookup(ctx, slots, "example", "id", false)
-	now = now.Add(10 * time.Second)
-	gen.lookup(ctx, slots, "example", "id", true)
-	require.EqualValues(t, 1, calls.Load())
-	now = now.Add(time.Second)
-	gen.lookup(ctx, slots, "example", "id", true)
-	require.EqualValues(t, 2, calls.Load())
-}
-
-func TestCacheBoundedEviction(t *testing.T) {
-	var calls atomic.Int32
-	gen := testGeneration(t)
-	gen.client.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
-		calls.Add(1)
-		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
-	})
-	slots := make(chan struct{}, 4)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	for i := range 2049 {
-		gen.lookup(ctx, slots, "example", fmt.Sprint(i), false)
-	}
-	require.Equal(t, 2048, gen.cache.Len())
-	gen.lookup(ctx, slots, "example", "0", false)
-	require.EqualValues(t, 2050, calls.Load())
-}
 
 func TestUsageLimitsConcurrentRequestsToFour(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -244,7 +147,7 @@ func TestUsageLimitsConcurrentRequestsToFour(t *testing.T) {
 		}
 		done := make(chan error, 1)
 		go func() {
-			_, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+			_, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 			done <- err
 		}()
 		synctest.Wait()
@@ -252,36 +155,6 @@ func TestUsageLimitsConcurrentRequestsToFour(t *testing.T) {
 		close(release)
 		require.NoError(t, <-done)
 		require.EqualValues(t, 4, gotMaximum)
-	})
-}
-
-// Expiring the overall request budget is local to that request; it must not
-// cache an upstream failure for the next reader.
-func TestRequestBudgetExpiryDoesNotPoisonCache(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var calls atomic.Int32
-		entered := make(chan struct{}, 1)
-		gen := testGeneration(t)
-		gen.client.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
-			if calls.Add(1) == 1 {
-				entered <- struct{}{}
-				<-r.Context().Done()
-				return nil, r.Context().Err()
-			}
-			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
-		})
-		slots := make(chan struct{}, 4)
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		done := make(chan cacheEntry, 1)
-		go func() { done <- gen.lookup(ctx, slots, "example", "id", false) }()
-		<-entered
-		require.Equal(t, "budget_exhausted", (<-done).fact.State)
-		synctest.Wait()
-		next, stop := context.WithTimeout(t.Context(), 5*time.Second)
-		defer stop()
-		require.Equal(t, "not_found", gen.lookup(next, slots, "example", "id", false).fact.State)
-		require.EqualValues(t, 2, calls.Load())
 	})
 }
 
@@ -305,7 +178,7 @@ func TestUsageAssemblesRecordedSession(t *testing.T) {
 			})
 			step := "inspect"
 			sessions := []cron.Session{{Agent: tc.recorded, SessionID: id, Step: &step}}
-			result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+			result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 			require.NoError(t, err)
 			require.Equal(t, "run", result.RunUID)
 			require.Len(t, result.Sessions, 1)
@@ -330,33 +203,6 @@ func TestUsageAssemblesRecordedSession(t *testing.T) {
 	}
 }
 
-func TestSharedLookupSurvivesFirstCallerCancellation(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
-		require.NoError(t, err)
-		var calls atomic.Int32
-		release := make(chan struct{})
-		service.current.client.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
-			calls.Add(1)
-			<-release
-			return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
-		})
-		sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
-		summary := cron.Summary{Sessions: &sessions}
-		ctx, cancel := context.WithCancel(t.Context())
-		first, second := make(chan RunUsage, 1), make(chan RunUsage, 1)
-		go func() { result, _ := service.Usage(ctx, "run", summary, false); first <- result }()
-		synctest.Wait()
-		go func() { result, _ := service.Usage(t.Context(), "run", summary, false); second <- result }()
-		synctest.Wait()
-		cancel()
-		require.Equal(t, "unavailable", (<-first).Sessions[0].State)
-		close(release)
-		require.Equal(t, "not_found", (<-second).Sessions[0].State)
-		require.EqualValues(t, 1, calls.Load())
-	})
-}
-
 func TestUsageQueueGetsFullLookupDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		service, err := NewService(config.ResolvedAgentsView{URL: "https://agentsview.example"}, false)
@@ -373,39 +219,12 @@ func TestUsageQueueGetsFullLookupDeadline(t *testing.T) {
 		for i := range sessions {
 			sessions[i] = cron.Session{Agent: "example", SessionID: fmt.Sprint(i)}
 		}
-		result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+		result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 		require.NoError(t, err)
 		require.Len(t, result.Sessions, 8)
 		for _, session := range result.Sessions {
 			require.Equal(t, "not_found", session.State)
 		}
-	})
-}
-
-func TestLookupTimeoutCachedForFifteenSeconds(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		gen := testGeneration(t)
-		var calls atomic.Int32
-		gen.client.http.Transport = versionedTransport(func(r *http.Request) (*http.Response, error) {
-			calls.Add(1)
-			<-r.Context().Done()
-			return nil, r.Context().Err()
-		})
-		slots := make(chan struct{}, 4)
-		lookup := func() cacheEntry {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			return gen.lookup(ctx, slots, "example", "id", false)
-		}
-		start := time.Now()
-		require.Equal(t, "unavailable", lookup().fact.State)
-		require.Equal(t, 2*time.Second, time.Since(start))
-		time.Sleep(15*time.Second - time.Nanosecond)
-		lookup()
-		require.EqualValues(t, 1, calls.Load())
-		time.Sleep(time.Nanosecond)
-		lookup()
-		require.EqualValues(t, 2, calls.Load())
 	})
 }
 
@@ -426,45 +245,20 @@ func TestUsageRequestBudgetExpiresWhileQueued(t *testing.T) {
 		}
 		sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
 		start := time.Now()
-		result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+		result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 		require.NoError(t, err)
 		require.Equal(t, 5*time.Second, time.Since(start))
 		require.Equal(t, "budget_exhausted", result.Sessions[0].State)
 		require.Zero(t, calls.Load())
-		// Finish the expired flight while the queue is still saturated.
 		synctest.Wait()
 		for range 4 {
 			<-service.slots
 		}
-		result, err = service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+		result, err = service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 		require.NoError(t, err)
 		require.Equal(t, "not_found", result.Sessions[0].State)
 		require.EqualValues(t, 1, calls.Load())
 	})
-}
-
-func TestNotFoundBackoffCapsAtFifteenMinutes(t *testing.T) {
-	gen := testGeneration(t)
-	var calls atomic.Int32
-	gen.client.http.Transport = versionedTransport(func(*http.Request) (*http.Response, error) {
-		calls.Add(1)
-		return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(notFoundBody)), Header: make(http.Header)}, nil
-	})
-	now := time.Now()
-	gen.now = func() time.Time { return now }
-	slots := make(chan struct{}, 4)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	for _, ttl := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute, 15 * time.Minute} {
-		gen.lookup(ctx, slots, "example", "id", false)
-		expected := calls.Load()
-		now = now.Add(ttl - time.Nanosecond)
-		gen.lookup(ctx, slots, "example", "id", false)
-		require.Equal(t, expected, calls.Load())
-		now = now.Add(time.Nanosecond)
-	}
-	gen.lookup(ctx, slots, "example", "id", false)
-	require.EqualValues(t, 7, calls.Load())
 }
 
 func TestProbeHasIndependentBoundedDeadline(t *testing.T) {
@@ -486,7 +280,7 @@ func TestIncompleteEmptySessionsRemainUnknown(t *testing.T) {
 	service, err := NewService(config.ResolvedAgentsView{URL: server.URL}, false)
 	require.NoError(t, err)
 	incomplete := true
-	result, err := service.Usage(t.Context(), "run", cron.Summary{SessionsIncomplete: &incomplete}, false)
+	result, err := service.Usage(t.Context(), "run", cron.Summary{SessionsIncomplete: &incomplete})
 	require.NoError(t, err)
 	require.Equal(t, "unknown", result.State)
 	require.Zero(t, calls.Load())
@@ -508,7 +302,7 @@ func TestUsageRejectsUnsupportedProducerVersion(t *testing.T) {
 			service, err := NewService(config.ResolvedAgentsView{URL: server.URL}, false)
 			require.NoError(t, err)
 			sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
-			result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+			result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 			require.NoError(t, err)
 			require.Equal(t, "unsupported_version", result.Sessions[0].State)
 			require.Equal(t, "unknown", result.State)
@@ -549,7 +343,7 @@ func TestUsageSupportedProducerVersions(t *testing.T) {
 			service, err := NewService(config.ResolvedAgentsView{URL: server.URL}, false)
 			require.NoError(t, err)
 			sessions := []cron.Session{{Agent: "example", SessionID: "id"}}
-			result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions}, false)
+			result, err := service.Usage(t.Context(), "run", cron.Summary{Sessions: &sessions})
 			require.NoError(t, err)
 			require.Equal(t, "complete", result.State)
 			require.EqualValues(t, 1, *result.CostMicrodollars)

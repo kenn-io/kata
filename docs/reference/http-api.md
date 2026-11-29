@@ -23,7 +23,7 @@ read-only callers receive `403`. When the source is off, the daemon returns
 `503` with `usage_source_disabled`. A total that cannot fit in a signed 64-bit
 integer returns `502` with `usage_total_overflow`. Responses are private and
 non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
-`none`. Pass `refresh=true` to bypass entries older than ten seconds. See
+`none`. Each request fetches current usage. See
 [Live run cost](cron.md#live-run-cost) for states and limitations.
 
 ## Search configuration header

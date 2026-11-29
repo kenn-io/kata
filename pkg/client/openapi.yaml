@@ -6730,9 +6730,6 @@ components:
           type: string
         step:
           type: string
-        subagent_count:
-          format: int64
-          type: integer
         total_output_tokens:
           format: int64
           type: integer
@@ -9570,11 +9567,6 @@ paths:
           required: true
           schema:
             type: string
-        - explode: false
-          in: query
-          name: refresh
-          schema:
-            type: boolean
       responses:
         "200":
           content:

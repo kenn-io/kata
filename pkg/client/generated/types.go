@@ -6996,7 +6996,6 @@ type RunSession struct {
 	SessionID          string          `json:"session_id" validate:"required"`
 	State              RunSessionState `json:"state" validate:"required"`
 	Step               *string         `json:"step,omitempty"`
-	SubagentCount      *int64          `json:"subagent_count,omitempty"`
 	TotalOutputTokens  *int64          `json:"total_output_tokens,omitempty"`
 	UnpricedModels     []string        `json:"unpriced_models,omitempty"`
 	URL                *string         `json:"url,omitempty"`

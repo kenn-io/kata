@@ -1219,7 +1219,7 @@ separate closing-session transcript configuration.
 
 When both credential sources are set, `token_file` wins. A selected missing or
 unusable credential fails daemon startup. `kata daemon reload` rereads the
-credential and clears cached usage for the same API and browser URLs. Changing
+credential for the same API and browser URLs. Changing
 either URL or turning the source on or off requires a daemon restart; reload
 keeps the running source. Startup logs the source state and origin host, never
 the token. [Doctor](../operations/doctor.md) probes the selected daemon's source.
