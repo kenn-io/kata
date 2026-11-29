@@ -15,24 +15,19 @@
   the failure or name the explicit product contract it exercises. Do not encode
   an inferred cause or hypothetical failure. Browser-specific coverage requires
   a reproduced browser-specific failure; otherwise use the default test browser.
-- Explicit Database Change Consent: Do not add, remove, or modify a production
-  database migration or persisted database schema without the user's explicit
-  consent in the current conversation. This includes canonical/bootstrap DDL,
-  schema-version constants, migration assets and registries, migration or
-  cutover runners, and changes to tables, columns, indexes, constraints,
-  triggers, functions, extensions, or other persisted database objects. A
-  feature request, backend-completion request, green test suite, unreleased or
-  pre-alpha status, or editable-in-place schema snapshot does not imply this
-  consent. Before editing, state the exact backend and proposed persisted-state
-  changes and wait for approval. Ephemeral test-local DDL that does not define
-  product persisted state is exempt. After approval, follow
-  `docs/development/postgres-migrations.md` for PostgreSQL migration history
-  and verification rules.
+- Database Migrations: When a change needs tables, columns, indexes, or other
+  persisted schema updates, add a forward migration and update the canonical
+  schema and version markers together. Keep at most one new migration per pull
+  request and amend it in place until it merges; never edit, rename, or delete a
+  migration already on `main`. Never run branch builds or migrations against a
+  live database; test upgrades against scratch copies or backups. Follow
+  `docs/development/postgres-migrations.md` for PostgreSQL migration history and
+  verification rules.
 - No CHECK Constraints: Do not add CHECK constraints to the SQLite or
   PostgreSQL schema or to migrations. Validate values in Go before the store
   writes them, and share that validation with import and federation ingest.
-  CHECK constraints that already exist stay until a separately approved
-  migration removes them.
+  CHECK constraints that already exist stay until a forward migration removes
+  them.
 - No Private Project Data: Do not use private project, workspace, customer,
   host, or repository names in tests, docs, examples, planning documents,
   design notes, issue or bug reports, review responses, PR text, or generated
