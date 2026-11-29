@@ -86,8 +86,9 @@ func effectiveCronAccess(ctx context.Context, cfg ServerConfig, project db.Proje
 		return db.CronAccess{}, nil
 	}
 	// Hosted callers see the cron grants as the daemon evaluates them. This GET
-	// invokes no host mutation authorization or transaction fence; the host
-	// controller still authorizes each write independently of these values.
+	// makes no host write decision (no host mutation authorization) and keeps
+	// the normal read-decision fence; the host controller still authorizes each
+	// write independently of these values.
 	binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return db.CronAccess{}, err
