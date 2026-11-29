@@ -44,7 +44,7 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		estimated bool
 		want      string
 	}{{0, false, "$0.00"}, {0, true, "~$0.00"}, {1, false, "<$0.01"}, {4999, true, "~<$0.01"}, {5000, false, "$0.01"}} {
-		require.Equal(t, tc.want, usageAmount(tc.value, tc.estimated))
+		require.Equal(t, tc.want, usageAmount(tc.value, tc.estimated, usageRounded))
 	}
 	var out bytes.Buffer
 	require.NoError(t, writeCronUsage(&out, usage))
@@ -52,12 +52,16 @@ func TestCronUsageOutputStatesAndSanitization(t *testing.T) {
 		require.Contains(t, out.String(), text)
 	}
 	require.NotContains(t, out.String(), "\x1b")
+	fraction := int64(1235000)
+	subcent := int64(1234)
 	for _, tc := range []struct {
 		usage generated.RunUsage
 		want  string
 	}{
 		{generated.RunUsage{State: "complete", CostMicrodollars: &amount, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &amount}}}, "Cost: $2.41\n"},
-		{generated.RunUsage{State: "partial", CostMicrodollars: &amount, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &amount}}}, "Cost: $2.41+ (0 of 1 sessions not priced)\n"},
+		{generated.RunUsage{State: "partial", CostMicrodollars: &amount, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &amount}}}, "Cost: $2.41+\n"},
+		{generated.RunUsage{State: "partial", CostMicrodollars: &fraction, Estimated: true, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &fraction, CostSource: &source}}}, "Cost: ~$1.23+\nThe recorded session list is incomplete; the total may omit usage.\nexample id: ~$1.235\n"},
+		{generated.RunUsage{State: "partial", CostMicrodollars: &subcent, SessionsIncomplete: true, Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "priced", CostMicrodollars: &subcent}}}, "Cost: $0.001234+\nThe recorded session list is incomplete; the total may omit usage.\nexample id: $0.001234\n"},
 		{generated.RunUsage{State: "unknown", Sessions: []generated.RunSession{{Agent: "example", SessionID: "id", State: "not_found"}}}, "Cost: unknown\n"},
 		{generated.RunUsage{State: "no_sessions"}, "Cost: no sessions\n"},
 	} {

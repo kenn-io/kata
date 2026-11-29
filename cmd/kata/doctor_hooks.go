@@ -85,7 +85,7 @@ func (s *doctorState) hookChecks(ctx context.Context, apiClient *kataapi.Client)
 }
 
 func doctorAgentsView(state string) diagnostics.Check {
-	result := diagnostics.Check{Status: diagnostics.StatusWarn, Details: []string{"Raw session IDs require AgentsView v0.47.0 or newer."}}
+	result := diagnostics.Check{Status: diagnostics.StatusWarn, Details: []string{"Raw session IDs require AgentsView v0.47.0 or v0.48.0."}}
 	switch state {
 	case "off":
 		result.Status = diagnostics.StatusInfo
@@ -101,7 +101,7 @@ func doctorAgentsView(state string) diagnostics.Check {
 		result.Fix = "Check the configured AgentsView URL and connectivity from the daemon host."
 	case "not_agentsview":
 		result.Summary = "AgentsView usage: not AgentsView"
-		result.Fix = "Select a valid AgentsView base URL running v0.47.0 or newer."
+		result.Fix = "Select a valid AgentsView base URL running v0.47.0 or v0.48.0."
 	default:
 		result.Status = diagnostics.StatusInfo
 		result.Summary = "AgentsView usage: unavailable from selected daemon"

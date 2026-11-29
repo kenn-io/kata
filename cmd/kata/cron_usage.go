@@ -93,14 +93,25 @@ func newCronUsageCmd() *cobra.Command {
 	return cmd
 }
 
-func usageAmount(value int64, estimated bool) string {
-	cents := value / 10000
-	if value%10000 >= 5000 {
-		cents++
-	}
+type usageAmountMode int
+
+const (
+	usageRounded usageAmountMode = iota
+	usageLowerBound
+	usagePartialDetail
+)
+
+func usageAmount(value int64, estimated bool, mode usageAmountMode) string {
 	prefix := ""
 	if estimated {
 		prefix = "~"
+	}
+	if mode != usageRounded && value > 0 && (value < 10000 || (mode == usagePartialDetail && value%10000 >= 5000)) {
+		return fmt.Sprintf("%s$%d.%s", prefix, value/1000000, strings.TrimRight(fmt.Sprintf("%06d", value%1000000), "0"))
+	}
+	cents := value / 10000
+	if mode != usageLowerBound && value%10000 >= 5000 {
+		cents++
 	}
 	if value > 0 && cents == 0 {
 		return prefix + "<$0.01"
@@ -130,25 +141,19 @@ func writeCronUsage(out io.Writer, usage generated.RunUsage) error {
 			total = "unknown"
 			break
 		}
-		total = usageAmount(*usage.CostMicrodollars, usage.Estimated)
+		total = usageAmount(*usage.CostMicrodollars, usage.Estimated, usageRounded)
 		if usage.State == "partial" {
-			value := *usage.CostMicrodollars
-			prefix := ""
-			if usage.Estimated {
-				prefix = "~"
-			}
-			if value > 0 && value < 10000 {
-				total = fmt.Sprintf("%s$0.%06d", prefix, value)
-			} else {
-				total = fmt.Sprintf("%s$%d.%02d", prefix, value/1000000, (value/10000)%100)
-			}
+			total = usageAmount(*usage.CostMicrodollars, usage.Estimated, usageLowerBound)
 			missing := 0
 			for _, s := range usage.Sessions {
 				if s.State != "priced" {
 					missing++
 				}
 			}
-			total += fmt.Sprintf("+ (%d of %d sessions not priced)", missing, len(usage.Sessions))
+			total += "+"
+			if missing > 0 {
+				total += fmt.Sprintf(" (%d of %d sessions not priced)", missing, len(usage.Sessions))
+			}
 		}
 	}
 	if _, err := fmt.Fprintln(out, "Cost:", total); err != nil {
@@ -164,7 +169,11 @@ func writeCronUsage(out io.Writer, usage generated.RunUsage) error {
 		switch s.State {
 		case "priced":
 			if s.CostMicrodollars != nil {
-				desc = usageAmount(*s.CostMicrodollars, s.CostSource != nil && (*s.CostSource == "computed" || *s.CostSource == "mixed"))
+				mode := usageRounded
+				if usage.State == "partial" {
+					mode = usagePartialDetail
+				}
+				desc = usageAmount(*s.CostMicrodollars, s.CostSource != nil && (*s.CostSource == "computed" || *s.CostSource == "mixed"), mode)
 			}
 		case "unpriced":
 			desc = "unpriced"

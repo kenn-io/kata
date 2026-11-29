@@ -666,12 +666,12 @@ func TestDoctorAgentsViewState(t *testing.T) {
 		{"ok", diagnostics.StatusOK, nil},
 		{"unauthorized", diagnostics.StatusWarn, []string{"token"}},
 		{"unreachable", diagnostics.StatusWarn, []string{"url", "connect"}},
-		{"not_agentsview", diagnostics.StatusWarn, []string{"agentsview", "base", "0.47.0"}},
+		{"not_agentsview", diagnostics.StatusWarn, []string{"agentsview", "base", "0.47.0", "0.48.0"}},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
 			got := doctorAgentsView(tc.state)
 			require.Equal(t, tc.status, got.Status)
-			require.Contains(t, got.Details, "Raw session IDs require AgentsView v0.47.0 or newer.")
+			require.Contains(t, got.Details, "Raw session IDs require AgentsView v0.47.0 or v0.48.0.")
 			if tc.fixContains == nil {
 				require.Empty(t, got.Fix)
 			} else {
