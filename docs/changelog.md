@@ -1,13 +1,15 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-27
+last_edited: 2026-11-28
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
