@@ -95,9 +95,7 @@ func (m Model) fetchCron() tea.Cmd {
 		data.jobs, data.jobsErr = cronRead(reader.ListCronJobs, id)
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
 		data.runs, data.runsErr = cronRead(reader.ListCronRuns, id)
-		if runtimeReader, ok := reader.(interface {
-			ListCronRuntimes(context.Context, int64) (*generated.RuntimeInventory, error)
-		}); ok {
+		if runtimeReader, ok := reader.(cronRuntimeAPI); ok {
 			data.runtimes, data.runtimesErr = cronRead(runtimeReader.ListCronRuntimes, id)
 		}
 		data.progress, data.parentOpen = cronReadParents(reader, id, data.jobs)

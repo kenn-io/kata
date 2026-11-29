@@ -26,6 +26,13 @@ type cronAPI interface {
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
+type cronRuntimeAPI interface {
+	ListCronRuntimes(context.Context, int64) (*generated.RuntimeInventory, error)
+}
+
+var _ cronRuntimeAPI = (*Client)(nil)
+var _ cronRuntimeAPI = (*undoClient)(nil)
+
 // cronConflictCurrent returns the server's current record from a refused
 // guarded save (a cron_conflict answer), or false for any other error.
 func cronConflictCurrent(err error) (jsontext.Value, bool) {

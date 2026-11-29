@@ -41,9 +41,11 @@ type cronRuntimeReadTestAPI struct {
 	*cronReadTestAPI
 	inventory *generated.RuntimeInventory
 	err       error
+	projectID int64
 }
 
-func (a *cronRuntimeReadTestAPI) ListCronRuntimes(_ context.Context, _ int64) (*generated.RuntimeInventory, error) {
+func (a *cronRuntimeReadTestAPI) ListCronRuntimes(_ context.Context, projectID int64) (*generated.RuntimeInventory, error) {
+	a.projectID = projectID
 	return a.inventory, a.err
 }
 
@@ -52,9 +54,11 @@ func TestCronRuntimeDetailFetchInventoryWiring(t *testing.T) {
 	m.width = 120
 	job := m.cron.data.jobs[0]
 	job.Definition.Action.Kind = "execute"
-	reader := &cronRuntimeReadTestAPI{cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: cronData{jobs: []generated.CronJob{job}}}, inventory: &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryUnknown}}}
-	m.api = reader
+	reader := &cronRuntimeReadTestAPI{cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: cronData{jobs: []generated.CronJob{job}}}, inventory: &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{{Status: generated.CronRuntimeLive}}}}
+	m.api = newUndoClient(reader)
 	data := cronData(m.fetchCron()().(cronLoadedMsg))
+	require.NotZero(t, m.scope.projectID)
+	require.Equal(t, m.scope.projectID, reader.projectID)
 	m.cron.data = &data
 	_, _, lines := cronDetail(m, cronRef{cronJobs, job.UID})
 	var rendered strings.Builder
@@ -62,7 +66,23 @@ func TestCronRuntimeDetailFetchInventoryWiring(t *testing.T) {
 		rendered.WriteString(line.text)
 		rendered.WriteByte('\n')
 	}
-	require.Contains(t, rendered.String(), "Observed runtimes: unknown (no retained observation history) as of last successful inventory read")
+	require.Contains(t, rendered.String(), "Observed runtimes: 1 live runtime here as of last successful inventory read")
+}
+
+func TestCronRuntimeDetailInventoryUnavailable(t *testing.T) {
+	m := cronFixture(t)
+	m.width = 120
+	job := m.cron.data.jobs[0]
+	job.Definition.Action.Kind = "execute"
+	m.api = newUndoClient(&cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: cronData{jobs: []generated.CronJob{job}}})
+	data := cronData(m.fetchCron()().(cronLoadedMsg))
+	require.Nil(t, data.runtimes)
+	require.Error(t, data.runtimesErr)
+	m.cron.data = &data
+	_, _, lines := cronDetail(m, cronRef{cronJobs, job.UID})
+	for _, line := range lines {
+		require.NotContains(t, line.text, "Observed runtimes")
+	}
 }
 
 func TestCronRuntimeRefreshFailureRecovery(t *testing.T) {
