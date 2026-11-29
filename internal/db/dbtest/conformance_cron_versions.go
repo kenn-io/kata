@@ -130,12 +130,15 @@ func checkCronDefinitionVersionsSnapshots(t *testing.T, store db.Storage) error 
 	}
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	require.NoError(t, err)
+	foundSnapshot := false
 	for _, event := range events {
 		if event.Type == "cron.job.snapshot" {
+			foundSnapshot = true
 			_, err := store.ListCronJobVersions(ctx, db.CronVersionList{ProjectID: project.ID, UID: job.UID, BeforeEventUID: event.UID})
 			require.ErrorIs(t, err, cron.ErrInvalid, "snapshot envelope is not a version cursor")
 		}
 	}
+	require.True(t, foundSnapshot, "federation must emit a job snapshot")
 	// The replica retains only snapshots. Use fixture SQL to remove original
 	// edits, as an adoption/reset does, without touching production storage.
 	q := store.(interface {

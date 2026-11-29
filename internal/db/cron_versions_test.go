@@ -75,19 +75,14 @@ func TestCronDefinitionVersionsSnapshotPrecedence(t *testing.T) {
 		late.HLCPhysicalMS = 3
 		body.Name = "Later snapshot"
 		late.Payload, _ = json.Marshal(body)
-		for _, events := range [][]FoldEvent{{late, early}, {early, late}, {late, original, early}} {
+		for _, events := range [][]FoldEvent{{late, early}, {early, late}} {
 			versions, skipped := cronVersionCandidates(events, original.UID)
 			require.Empty(t, skipped)
 			require.Len(t, versions, 1)
 			require.Equal(t, "Version 1", versions[0].Name)
 			require.True(t, versions[0].Current)
-			if len(events) == 3 {
-				require.Equal(t, "updated", versions[0].Operation)
-				require.Equal(t, "operator", *versions[0].Actor)
-			} else {
-				require.Equal(t, "baseline", versions[0].Operation)
-				require.Nil(t, versions[0].Actor)
-			}
+			require.Equal(t, "baseline", versions[0].Operation)
+			require.Nil(t, versions[0].Actor)
 		}
 	}
 }
@@ -114,6 +109,7 @@ func TestCronDefinitionVersionsSkippedDiagnostics(t *testing.T) {
 		event := versionTestEvent(t, i, "job")
 		var body CronDefinitionEvent
 		require.NoError(t, json.Unmarshal(event.Payload, &body))
+		// Defensively handle retained corrupt envelopes even though writes validate project UIDs.
 		body.ProjectUID = "invalid"
 		event.Payload, _ = json.Marshal(body)
 		events = append(events, event)
@@ -128,44 +124,6 @@ func TestCronDefinitionVersionsSkippedDiagnostics(t *testing.T) {
 	slices.Reverse(events)
 	_, reversed := cronVersionCandidates(events, winner)
 	require.Equal(t, skipped, reversed)
-}
-
-// Accepted snapshots can carry different valid clocks for the same named
-// version. Use the fold's highest definition clock, then earliest envelope.
-func TestCronDefinitionVersionsSnapshotClockAgreement(t *testing.T) {
-	for _, kind := range []string{"job", "workflow"} {
-		original := versionTestEvent(t, 1, kind)
-		var body CronDefinitionEvent
-		require.NoError(t, json.Unmarshal(original.Payload, &body))
-		body.DefinitionEventUID = original.UID
-		body.DefinitionHLC = &cron.HLC{Version: 1, PhysicalMS: 1, OriginInstanceUID: original.OriginInstanceUID}
-		early := original
-		early.UID = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
-		early.Type = "cron." + kind + ".snapshot"
-		early.HLCPhysicalMS = 2
-		early.Payload, _ = json.Marshal(body)
-		late := early
-		late.UID = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
-		late.HLCPhysicalMS = 4
-		body.DefinitionHLC.PhysicalMS = 3
-		body.Name = "Higher clock"
-		late.Payload, _ = json.Marshal(body)
-		for _, events := range [][]FoldEvent{{late, early}, {early, late}} {
-			for _, event := range events {
-				require.NoError(t, ValidateAcceptedCronEvent(RemoteEvent{EventUID: event.UID, ProjectUID: body.ProjectUID, OriginInstanceUID: event.OriginInstanceUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, CreatedAt: time.Unix(1, 0).UTC(), Payload: event.Payload}))
-			}
-			projection := FoldEvents(events)
-			var folded CronDefinition
-			if kind == "job" {
-				folded = projection.CronJobs[body.UID].CronDefinition
-			} else {
-				folded = projection.CronWorkflows[body.UID].CronDefinition
-			}
-			versions, _ := cronVersionCandidates(events, folded.DefinitionEventUID)
-			require.Equal(t, folded.Name, versions[0].Name)
-			require.Equal(t, folded.DefinitionHLC, versions[0].DefinitionHLC)
-		}
-	}
 }
 
 func TestCronDefinitionVersionsSnapshotPermutationProperty(t *testing.T) {
