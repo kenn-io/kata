@@ -315,7 +315,7 @@ func (o cronImportOptions) importItem(ctx context.Context, a daemonAPI, project 
 
 	// Existing jobs retain their destination state unless both flags request
 	// the source state. Keep opaque fields as raw JSON for exact confirmation.
-	if kind == "job" && !(o.replace && o.keepEnabled) {
+	if kind == "job" && (!o.replace || !o.keepEnabled) {
 		planned := make(map[string]jsontext.Value)
 		var existing map[string]jsontext.Value
 		if err := json.Unmarshal(entry.Definition, &planned); err != nil {
@@ -431,7 +431,7 @@ func cronValidateBundleCurrent(current cronBundleRecord, project projectRef, kin
 				return fmt.Errorf("current job definition has incomplete %s", field)
 			}
 		}
-		job, err := cron.DecodeJob(current.Definition)
+		job, err := (cron.BundleDefinition{Definition: current.Definition}).DecodeJob()
 		if err != nil {
 			return err
 		}

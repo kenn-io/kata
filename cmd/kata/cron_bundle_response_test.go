@@ -169,7 +169,8 @@ func TestCronBundleDryRunDistinguishesMissingProject(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"error":{"code":%q,"message":"missing"}}`, code)
 			}))
 			t.Cleanup(server.Close)
-			item := cron.PlannedDefinition{BundleDefinition: cron.BundleDefinition{UID: cronCLIUID(t)}}
+			var item cron.PlannedDefinition
+			item.UID = cronCLIUID(t)
 			outcome, err := (cronImportOptions{dryRun: true}).importItem(t.Context(), daemonAPI{baseURL: server.URL, client: server.Client()}, projectRef{ID: 7}, "job", item, "operator")
 			if code == "not_found" {
 				require.NoError(t, err)
