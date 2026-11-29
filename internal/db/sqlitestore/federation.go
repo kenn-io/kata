@@ -1855,7 +1855,10 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.
 		if err := rows.Scan(&link.Type, &link.ToShortID, &link.ToIssueUID, &link.Incoming, &link.Author, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan federation snapshot link: %w", err)
 		}
-		link.CreatedAt = snapshotLinkCreatedAt(createdAt)
+		link.CreatedAt, err = snapshotLinkCreatedAt(createdAt)
+		if err != nil {
+			return nil, fmt.Errorf("federation snapshot link %s %s: %w", link.Type, link.ToIssueUID, err)
+		}
 		out = append(out, link)
 	}
 	return out, rows.Err()
@@ -1863,20 +1866,21 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.
 
 // snapshotLinkCreatedAt keeps valid RFC3339 link timestamps verbatim (preserving
 // both SQLite's fixed 3-digit millisecond default and nanosecond snapshot dates)
-// and normalizes non-RFC3339 SQLite datetime text to RFC3339 UTC.
-func snapshotLinkCreatedAt(raw string) string {
+// and normalizes non-RFC3339 SQLite datetime text to RFC3339 UTC. It rejects
+// text that parses as neither, so a corrupt row never reaches peers.
+func snapshotLinkCreatedAt(raw string) (string, error) {
 	if _, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return raw
+		return raw, nil
 	}
 	parsed, err := db.ParseFederatedTimestamp(raw)
 	if err != nil {
-		return raw
+		return "", err
 	}
 	utc := parsed.UTC()
 	if utc.Nanosecond()%int(time.Millisecond) == 0 {
-		return utc.Format(sqliteTimeFormat)
+		return utc.Format(sqliteTimeFormat), nil
 	}
-	return utc.Format(time.RFC3339Nano)
+	return utc.Format(time.RFC3339Nano), nil
 }
 
 func federationIssueComments(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentComment, error) {

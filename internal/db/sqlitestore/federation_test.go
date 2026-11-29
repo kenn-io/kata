@@ -2422,6 +2422,27 @@ func TestEnableProjectFederationPreservesLinkCreatedAtAndIssueRevisions(t *testi
 	assert.Equal(t, rootBefore.Revision, rootFinal.Revision)
 }
 
+func TestEnableProjectFederationRejectsUnparseableLinkCreatedAt(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	project := createProject(ctx, t, d, "spoke-project")
+	root, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "root", Author: "worker",
+	})
+	require.NoError(t, err)
+	_, _, err = d.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "child", Author: "worker",
+		Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}},
+	})
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `UPDATE links SET created_at = 'garbage' WHERE type = 'parent'`)
+	require.NoError(t, err)
+
+	_, err = d.EnableProjectFederation(ctx, project.ID, "worker")
+	require.ErrorContains(t, err, `"garbage"`)
+}
+
 func TestFederationMembershipDestinationFirstPreservesIncomingLink(t *testing.T) {
 	t.Parallel()
 	t.Run("hub enable", func(t *testing.T) {
