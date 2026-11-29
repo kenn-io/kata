@@ -59,6 +59,27 @@ func checkCronTallyRootRefold(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, int64(9), values[f.job.UID].Groups["job"].Counts.Succeeded)
 	require.Contains(t, string(project.Metadata), `"ordinary":"from spoke"`)
+
+	// A reader that does not understand the authority's tally version must
+	// preserve it even if the retained baseline has an older or absent value.
+	otherUID, err := uid.New()
+	require.NoError(t, err)
+	newer := `{"version":2,"groups":{"job":{"count":9007199254740993}}}`
+	jobKey := db.CronTallyPrefix + f.job.UID
+	otherKey := db.CronTallyPrefix + otherUID
+	current := fmt.Sprintf(`{%q:%s,%q:%s}`, jobKey, newer, otherKey, newer)
+	_, err = f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, current, f.project.ID)
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, f.project.ID))
+	project, err = store.ProjectByID(ctx, f.project.ID)
+	require.NoError(t, err)
+	var fields map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal([]byte(project.Metadata), &fields))
+	for _, key := range []string{jobKey, otherKey} {
+		require.JSONEq(t, newer, string(fields[key]), key)
+		require.Contains(t, string(fields[key]), "9007199254740993", key)
+	}
+
 	_, err = f.q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, `{"ordinary":"root current"}`, f.project.ID)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, f.project.ID))

@@ -458,7 +458,7 @@ func checkCronTallyReplicaMetadataPatch(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "tally-replica")
 	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+	binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID: project.ID, Role: db.FederationRoleSpoke, Enabled: true, PushEnabled: true,
 		HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID, Actor: "operator",
 	})
@@ -491,6 +491,19 @@ func checkCronTallyReplicaMetadataPatch(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.Equal(t, out.Event.UID, pending[0].UID)
+
+	// A disabled binding leaves local prune authority with this daemon.
+	binding.Enabled = false
+	binding.PushEnabled = false
+	_, err = store.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	out, err = store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		ProjectID: project.ID, Actor: "operator",
+		Patch: map[string]jsontext.Value{"cron.tally.external": jsontext.Value(`null`)},
+	})
+	require.NoError(t, err)
+	require.True(t, out.Changed)
+	require.JSONEq(t, `{"area":"ops"}`, string(out.Project.Metadata))
 	return nil
 }
 

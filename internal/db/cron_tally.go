@@ -52,8 +52,8 @@ func cronTallyError(format string, args ...any) error {
 	return fmt.Errorf("%w: cron tally: %s", metadata.ErrInvalidValue, fmt.Sprintf(format, args...))
 }
 
-// DecodeCronTallies validates the complete reserved namespace without passing
-// integer values through floating point. Absent ordinary metadata is allowed.
+// DecodeCronTallies reads supported values without passing integers through
+// floating point. Unreadable reserved values remain opaque.
 func DecodeCronTallies(document JSONBlob) (map[string]CronTallyValue, error) {
 	values, _, err := decodeCronTallies(document)
 	return values, err
@@ -235,7 +235,7 @@ func ValidateProjectCronTallyPatch(ctx context.Context, tx Transaction, projectI
 			continue
 		}
 		var replica bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1 AND role=$2)`, projectID, FederationRoleSpoke).Scan(&replica); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1 AND role=$2 AND enabled=1)`, projectID, FederationRoleSpoke).Scan(&replica); err != nil {
 			return err
 		}
 		if replica {
@@ -427,8 +427,8 @@ func sameCronTallyEntry(a, b CronTallyEntry) bool {
 	return a.Kind == b.Kind && a.UID == b.UID && a.Counts == b.Counts && a.CoverageStartedAt.Equal(b.CoverageStartedAt) && a.LastPrunedAt.Equal(b.LastPrunedAt) && a.OldestCreatedAt.Equal(b.OldestCreatedAt) && a.NewestCreatedAt.Equal(b.NewestCreatedAt)
 }
 
-// PreserveCronTallies keeps current root authority, including absent keys,
-// while allowing ordinary metadata to refold from replicated event history.
+// PreserveCronTallies keeps current root tally values, including recognizable
+// newer versions, while ordinary metadata refolds from event history.
 func PreserveCronTallies(current, folded JSONBlob) (JSONBlob, error) {
 	if _, err := DecodeCronTallies(current); err != nil {
 		return "", err
@@ -450,7 +450,7 @@ func PreserveCronTallies(current, folded JSONBlob) (JSONBlob, error) {
 		}
 	}
 	for key, value := range local {
-		if _, err := decodeCronTallyValue(key, value); err == nil {
+		if _, err := decodeCronTallyValue(key, value); err == nil || isNewerCronTally(key, value) {
 			merged[key] = value
 		}
 	}
