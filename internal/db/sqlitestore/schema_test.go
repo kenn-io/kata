@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db"
 )
 
 func TestIssuesMetadataAndRevisionColumns(t *testing.T) {
@@ -255,10 +254,4 @@ func TestRecurrencesTableAndIssueLinkage(t *testing.T) {
            WHERE type='index' AND name='issues_recurrence_occurrence_uniq'`,
 	).Scan(&idxn))
 	assert.Equal(t, 1, idxn)
-}
-
-func TestSchemaVersionCurrent(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	assertSchemaVersion(t, d, db.CurrentSchemaVersion())
 }

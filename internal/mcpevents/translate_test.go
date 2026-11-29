@@ -11,9 +11,8 @@ import (
 )
 
 const (
-	sourceProject      = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	sourceOtherProject = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
-	sourceIssue        = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
+	sourceProject = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	sourceIssue   = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 )
 
 func sourceEvent(kind string, n int64, payload string) Occurrence {

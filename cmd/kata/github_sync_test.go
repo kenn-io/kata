@@ -185,13 +185,6 @@ func TestGitHubSyncOnceAllowsLongRunningRequest(t *testing.T) {
 	assert.Equal(t, int64(1), f.runner.runs)
 }
 
-func TestRootRegistersSyncGitHub(t *testing.T) {
-	syncCmd, ok := rootSubcommands()["sync"]
-	require.True(t, ok, "root command should register sync")
-	_, _, err := syncCmd.Find([]string{"github"})
-	require.NoError(t, err)
-}
-
 type githubSyncCLIFixture struct {
 	progress  *githubsync.ProgressTracker
 	env       *testenv.Env

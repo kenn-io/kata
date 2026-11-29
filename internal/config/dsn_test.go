@@ -53,9 +53,6 @@ func TestRedactDSNRemovesPassword(t *testing.T) {
 	assert.NotContains(t, got, "SECRET")
 	assert.Contains(t, got, "user")
 	assert.Contains(t, got, "db.example.com")
-	// Mutation guard: the raw DSN really does contain the secret, so the
-	// NotContains assertion above is non-vacuous.
-	assert.Contains(t, "postgres://user:SECRET@db.example.com:5432/kata?sslmode=require", "SECRET")
 }
 
 func TestRedactDSNBarePathUnchanged(t *testing.T) {
@@ -67,7 +64,6 @@ func TestRedactDSNRedactsSchemeLessKeywordPassword(t *testing.T) {
 	got := config.RedactDSN(dsn)
 	assert.NotContains(t, got, "SECRET")
 	assert.NotContains(t, got, "password=SECRET")
-	assert.Contains(t, dsn, "SECRET")
 }
 
 func TestRedactDSNRedactsSchemeLessKeywordPasswordWithSpacedEquals(t *testing.T) {
@@ -75,7 +71,6 @@ func TestRedactDSNRedactsSchemeLessKeywordPasswordWithSpacedEquals(t *testing.T)
 	got := config.RedactDSN(dsn)
 	assert.NotContains(t, got, "SECRET")
 	assert.NotContains(t, got, "password = SECRET")
-	assert.Contains(t, dsn, "SECRET")
 }
 
 func TestRedactDSNRedactsSchemeLessKeywordSSLPassword(t *testing.T) {
@@ -83,7 +78,6 @@ func TestRedactDSNRedactsSchemeLessKeywordSSLPassword(t *testing.T) {
 	got := config.RedactDSN(dsn)
 	assert.NotContains(t, got, "SECRET")
 	assert.NotContains(t, got, "sslpassword=SECRET")
-	assert.Contains(t, dsn, "SECRET")
 }
 
 func TestRedactDSNRedactsSchemeLessKeywordSSLPasswordWithSpacedEquals(t *testing.T) {
@@ -91,7 +85,6 @@ func TestRedactDSNRedactsSchemeLessKeywordSSLPasswordWithSpacedEquals(t *testing
 	got := config.RedactDSN(dsn)
 	assert.NotContains(t, got, "SECRET")
 	assert.NotContains(t, got, "sslpassword = SECRET")
-	assert.Contains(t, dsn, "SECRET")
 }
 
 func TestRedactDSNStripsCredentialsInQueryString(t *testing.T) {
@@ -104,8 +97,6 @@ func TestRedactDSNStripsCredentialsInQueryString(t *testing.T) {
 	assert.NotContains(t, got, "SECRET")
 	assert.NotContains(t, got, "password=")
 	assert.NotContains(t, got, "?")
-	// Mutation guard: the raw DSN really does contain the secret.
-	assert.Contains(t, dsn, "SECRET")
 }
 
 func TestCanonicalDSNIdentityRejectsAmbiguousCredentials(t *testing.T) {
@@ -115,8 +106,6 @@ func TestCanonicalDSNIdentityRejectsAmbiguousCredentials(t *testing.T) {
 	_, err := config.CanonicalDSNIdentity("postgres://user:p://w@host/db")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "p://w")
-	// Mutation guard: the raw input really does contain the credential chars.
-	assert.Contains(t, "postgres://user:p://w@host/db", "p://w")
 }
 
 func TestRedactDSNRejectsAmbiguousCredentials(t *testing.T) {
@@ -125,8 +114,6 @@ func TestRedactDSNRejectsAmbiguousCredentials(t *testing.T) {
 	// echoed unchanged. Returning "" is safe.
 	got := config.RedactDSN("postgres://user:p://w@host/db")
 	assert.Equal(t, "", got)
-	// Mutation guard.
-	assert.Contains(t, "postgres://user:p://w@host/db", "p://w")
 }
 
 func TestCanonicalDSNIdentityErrorOmitsCredentials(t *testing.T) {
@@ -135,8 +122,6 @@ func TestCanonicalDSNIdentityErrorOmitsCredentials(t *testing.T) {
 	_, err := config.CanonicalDSNIdentity("postgres://user:SECRET@host:badport/db")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "SECRET")
-	// Mutation guard.
-	assert.Contains(t, "postgres://user:SECRET@host:badport/db", "SECRET")
 }
 
 func TestCanonicalDSNIdentityPreservesAtInDatabasePath(t *testing.T) {

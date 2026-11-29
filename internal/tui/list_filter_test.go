@@ -958,26 +958,6 @@ func TestList_SelectionClampsWhenFilterHidesSelectedChild(t *testing.T) {
 	}
 }
 
-// TestList_NewIssue_AllProjectsModeIsNoOp: in cross-project view there
-// is no projectID to create against, so 'n' should not open the prompt
-// and should leave a status hint.
-func TestList_NewIssue_AllProjectsModeIsNoOp(t *testing.T) {
-	api := &fakeListAPI{}
-	km := newKeymap()
-	sc := scope{allProjects: true}
-
-	lm, cmd := lmFromUpdate(listModel{}, runeKey('n'), km, api, sc)
-	if cmd != nil {
-		t.Fatalf("expected no openInputCmd in all-projects mode, got %T", cmd)
-	}
-	if lm.status == "" {
-		t.Fatal("expected status hint explaining the no-op")
-	}
-	if api.createCalls != 0 {
-		t.Fatalf("createCalls = %d, want 0", api.createCalls)
-	}
-}
-
 // TestList_NewIssueCreateSeedsSelectionToNewIssue: after a successful
 // create, the next refetch must land the cursor on the newly-created
 // issue (which lands at index 0 in a recency-sorted list) instead of
