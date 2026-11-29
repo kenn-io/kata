@@ -229,14 +229,28 @@ func TestCronParentScopeAndMismatch(t *testing.T) {
 	require.Equal(t, parent.UID, created["definition"].(map[string]any)["issue"].(map[string]any)["parent_uid"])
 	args["uid"] = cronNewUID(t, f.session)
 	for _, operation := range []string{"cron_job_create", "cron_job_validate"} {
+		fail := func(want string) {
+			t.Helper()
+			result := cronCall(t, f.session, operation, args)
+			require.True(t, result.IsError, operation)
+			require.Contains(t, string(mustJSON(t, result.Content)), want, operation)
+		}
+		reset := func() {
+			delete(args, "project")
+			args["parent_ref"] = parent.UID
+			delete(definition["issue"].(map[string]any), "parent_uid")
+		}
+		reset()
 		args["project"] = "other-project"
-		require.True(t, cronCall(t, f.session, operation, args).IsError)
-		delete(args, "project")
+		fail("is outside the MCP startup scope")
+		reset()
 		args["parent_ref"] = "other-project#" + foreign.ShortID
-		require.True(t, cronCall(t, f.session, operation, args).IsError)
-		args["parent_ref"] = parent.UID
+		fail("parent_ref must belong to the selected project")
+		reset()
 		definition["issue"].(map[string]any)["parent_uid"] = foreign.UID
-		require.True(t, cronCall(t, f.session, operation, args).IsError)
+		fail("parent_ref disagrees with definition.issue.parent_uid")
+		reset()
+		definition["issue"].(map[string]any)["parent_uid"] = foreign.UID
 		args["parent_ref"] = ""
 		if operation == "cron_job_validate" {
 			result := cronOK(t, f.session, operation, args)
