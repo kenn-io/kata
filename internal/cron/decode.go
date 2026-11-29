@@ -41,7 +41,6 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 	err := decode(input, &workflow, DefinitionLimit)
 	return workflow, err
 }
-
 // Nulls decode to zero values, but cannot pass federation feature
 // classification. Reject them before admitting historical event documents.
 func checkWorkflowNullShapes(input []byte) error {
@@ -93,4 +92,25 @@ func CheckWorkflowSupported(workflow WorkflowDefinition) error {
 		}
 	}
 	return nil
+}
+
+// DecodeJobRequest decodes a submitted job document whose raw size is bounded
+// by the request body limit. Validate then bounds the re-encoded document, as a
+// typed save does, so padding or escapes that shrink on re-encoding agree.
+func DecodeJobRequest(input []byte) (JobDefinition, error) {
+	var job JobDefinition
+	err := decode(input, &job, RequestLimit)
+	return job, err
+}
+
+// DecodeWorkflowRequest is DecodeJobRequest for workflow documents.
+func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
+	var workflow WorkflowDefinition
+	if err := decode(input, &workflow, RequestLimit); err != nil {
+		return workflow, err
+	}
+	if err := checkWorkflowNullShapes(input); err != nil {
+		return WorkflowDefinition{}, err
+	}
+	return workflow, nil
 }
