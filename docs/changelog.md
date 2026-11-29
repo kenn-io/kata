@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-27
+last_edited: 2026-11-29
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Validate unsaved cron jobs and workflows through the CLI, HTTP API, or MCP
+  before saving. See normalized definitions, staged errors, hypothetical next
+  fires, and bounded job collision previews. Requires daemon API 0.76.0 or later.
+  See [Validate before saving](reference/cron.md#validate-before-saving).
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
   history in the API, `kata tui` and the web UI shows who deleted it, when and

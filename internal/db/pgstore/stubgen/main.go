@@ -72,6 +72,8 @@ var alreadyImplemented = map[string]bool{
 	"PutMCPEventsKeyCheckIfAbsent":     true, // mcp_event_subscriptions.go
 	"ImportMCPEventSubscription":       true, // mcp_event_subscriptions.go
 	"ExportMCPEventSubscriptions":      true, // mcp_event_subscription_export.go
+	"ValidateCronJob":                  true, // cron_validate.go
+	"ValidateCronWorkflow":             true, // cron_validate.go
 
 	"PrepareSetupFinished":  true, // setup_finished.go
 	"CompleteSetupFinished": true, // setup_finished.go

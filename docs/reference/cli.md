@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-28
+last_edited: 2026-11-29
 ---
 
 # CLI reference
@@ -2712,7 +2712,9 @@ and revoke the token during teardown.
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
 evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents and retry semantics.
+their own work. See [Cron](cron.md) for bounded documents and retry semantics,
+and [Validate before saving](cron.md#validate-before-saving) for validation.
+Anonymous `--insecure-readonly` clients cannot validate.
 For common native child jobs and adapter prompt jobs, use
 [typed creation flags](cron.md#create-with-typed-flags) instead of a JSON file.
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
@@ -2721,6 +2723,8 @@ route.
 
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
+kata cron job validate --file job.json [--uid <job-uid>] [--expected-event-uid <event-uid>] [--parent <issue-ref>] [--count 5] [--from <RFC3339>]
+kata cron workflow validate --file workflow.json [--uid <workflow-uid>] [--expected-event-uid <event-uid>]
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
 kata cron job edit <job-uid>

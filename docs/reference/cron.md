@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-20
+last_edited: 2026-11-29
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -26,7 +26,7 @@ Issue responsibility uses Kata's existing `claim`, `assign`, `unassign`, and own
 
 ## Definitions
 
-Both `kata cron job` and `kata cron workflow` support `create`, `list`, `show`, `update`, `edit`, `delete`, and `restore`. These commands return JSON, and creation retains a ULID:
+Both `kata cron job` and `kata cron workflow` support `create`, `list`, `show`, `update`, `edit`, `delete`, `restore`, and `validate`. These commands return JSON, and creation retains a ULID:
 
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
@@ -79,6 +79,92 @@ For example, you can replace `--every 1h` with `--cron '0 9 * * 1-5' --timezone 
 Prompt, body, and message text stay literal. Kata does not parse shell words or launch a process. `options.adapter` selects an adapter by convention and does not confirm that the adapter is installed or ready. Typed creation saves a job without previewing occurrences or reserving execution.
 
 Reusing a name creates a separate job. To update a job, use a request file or the interactive editor.
+
+### Validate before saving
+
+Check the same request file before creating a definition:
+
+```sh
+kata cron job validate --file job.json --count 5 --from 2026-11-03T00:00:00Z
+kata cron workflow validate --file workflow.json
+```
+
+Use `--file -` for stdin. To check a replacement, add `--uid <job-uid>`
+and `--expected-event-uid <event-uid>`; workflows accept those flags too.
+Jobs also accept `--parent <issue-ref>`, with the same project and parent
+matching rules as create. Validation never allocates a UID, requires an actor,
+saves a definition, initializes progress, advances a clock, or emits an event.
+
+The result always prints as JSON, including under `--quiet`. Exit status is
+0 for `valid:true` and 3 for `valid:false`, including revision conflicts.
+The daemon must support API 0.76.0 or later; older daemons produce an upgrade
+message. Validation checks definitions and referenced state, not permission to
+save. Read-only and spoke-authority restrictions can refuse a save after
+`valid:true`, even with unchanged state. Later state or authorization changes
+can also invalidate a save.
+
+The result includes the trimmed `name`, normalized `definition`, `errors`,
+and `warnings`. The definition is null when decoding fails. Errors stop at
+the first failing stage: `request` (name or CLI parent option), `document` (portable rules),
+`revision` (UID and expected event), `ownership` (native parent and progress),
+or `dependencies` (referenced workflow or issue). A revision error includes
+`definition_event_uid` only for a definition in the authorized project.
+
+Jobs also return `schedule`, with `delivery` (`daemon` or `adapter`), `zone`,
+`from`, and up to `--count` future instants in `next`. Count defaults to 5
+and accepts 1–100. `--from` is RFC3339 and defaults to the daemon's current
+time. It must normalize to a UTC year from 0000 through 9999. Each instant
+has UTC `at` and trigger-zone `local` representations. Only instants that
+fit RFC3339 in both zones appear. Use `at` for exact instants; `local` uses
+RFC3339's minute precision for UTC offsets, including historical zones.
+
+The HTTP workflow validation route also accepts and validates `from`,
+although workflows return no schedule. Its `count` query is ignored; `count`
+applies only to jobs. CLI workflows accept neither flag.
+
+The `basis` explains how those instants were calculated:
+
+| Basis | Meaning |
+| --- | --- |
+| `stored_progress` | Existing native job, including a tombstone; uses retained anchor and through time. |
+| `fresh_anchor` | New native job or adapter conversion; models creation at `from`. |
+| `adapter_trigger` | Adapter cron or once trigger's own future instants. |
+| `adapter_defined` | Adapter interval or `@every`; Kata defines no instant, so `next` is empty. |
+| `none` | Manual or issue-date trigger; `next` is empty. |
+
+For `stored_progress`, `fresh_anchor`, and `adapter_trigger`,
+`schedule.collisions` compares the candidate with enabled jobs in the same
+project and delivery kind. The window includes `from` and excludes seven
+days later, independently of `--count`. A paused candidate is modeled as enabled.
+An update excludes its own stored row; native peers need a live open parent
+and valid retained progress. Different nonempty string `options.adapter` or
+`options.executor` pins exclude adapter pairs. Missing, empty, or non-string
+pins match anything; adapters decide whether to honor those conventions.
+
+Each collision item identifies the first shared `at` and candidate-zone `local`
+instant for a complete peer set, its `occurrences` in the window, `peer_count`,
+and up to ten `peers` with `uid` and `name`, ordered by binary name then UID.
+The report includes `until`, `items`, `skipped`, and `truncated`. Empty `items`
+means no collisions were found; an absent report means it was not computed.
+`skipped` counts inspected peers without usable instants or native progress.
+
+Limits are 20 groups, 10,080 instants per walk, 200,000 stepping calls
+including completion probes, 1,024 live peer rows, and 8 MiB of peer
+definition/name/UID and parent-metadata bytes. Peers are inspected in binary
+name/UID order. `truncated` marks omitted work or displayed peer names;
+reported sets and counts are only the known coincidences in that case.
+An overflowing horizon clips to RFC3339's final instant; unrepresentable
+UTC/local instants are omitted, also marking truncation. Collisions change no
+validity, warnings, or exit status. An empty result cannot guarantee runner
+separation when adapters ignore pins. Older daemons omit the report.
+
+These are hypothetical trigger instants. A paused job shows what enabling it
+would produce (`paused` warning). A closed native parent shows what reopening
+it would produce (`parent_closed`). The preview does not promise dispatch or
+backlog delivery. A spoke validates its local replica without forwarding and
+warns `hub_owned` for native jobs; the owning hub remains the write authority.
+Workflows return no schedule. Enrollment bearer credentials cannot call these
+routes.
 
 ### Edit in place
 
@@ -181,7 +267,7 @@ Schedules follow the trigger timezone's daylight-saving transitions:
 - When clocks fall back, a time inside the repeated hour runs on both passes. In `America/New_York`, `30 1 * * *` runs at 05:30 and 06:30 UTC on 2026-11-01. Hourly schedules run once per elapsed hour through the repeat.
 - On transition days in zones that shift by 30 minutes, such as `Australia/Lord_Howe`, or zones that skip local midnight, such as `America/Santiago`, a daily schedule can miss that day's occurrence.
 
-The `kata tui` **Jobs** tab previews these instants with the same schedule code. See the `kata tui` notes in the [CLI reference](cli.md#daemon-and-diagnostics).
+The `kata tui` **Jobs** tab and `kata cron job validate` preview these instants with the same schedule code. See the `kata tui` notes in the [CLI reference](cli.md#daemon-and-diagnostics).
 
 Kata releases up to 0.19.0 used a parser that rejects `7` in day of week and wrapping ranges, accepts steps as large as their span, and reads `5/2` as Friday only. Before writing an expression that uses one of these forms, upgrade every hub, spoke, and adapter with its own parser that reads the job. Older peers reject the definition or schedule it differently.
 
@@ -532,12 +618,14 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/capabilities` | `getCronCapabilities` | `capabilities` | `cron_capabilities` |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs` | `listCronJobs` | `job list` | `cron_jobs` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs` | `createCronJob` | HTTP only | — |
+| `POST` | `/api/v1/projects/{project_id}/cron/jobs/validate` | `validateCronJob` | `job validate` | `cron_job_validate` |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `showCronJob` | `job show` | `cron_job` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `replaceCronJob` | `job create` / `job update` | `cron_job_create` / `cron_job_update` |
 | `DELETE` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `archiveCronJob` | `job delete` | `cron_job_delete` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/restore` | `restoreCronJob` | `job restore` | `cron_job_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/workflows` | `listCronWorkflows` | `workflow list` | `cron_workflows` |
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows` | `createCronWorkflow` | HTTP only | — |
+| `POST` | `/api/v1/projects/{project_id}/cron/workflows/validate` | `validateCronWorkflow` | `workflow validate` | `cron_workflow_validate` |
 | `GET` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `showCronWorkflow` | `workflow show` | `cron_workflow` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `replaceCronWorkflow` | `workflow create` / `workflow update` | `cron_workflow_create` / `cron_workflow_update` |
 | `DELETE` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `archiveCronWorkflow` | `workflow delete` | `cron_workflow_delete` |
@@ -547,6 +635,14 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 
 `kata.cron_new_uid` generates a UID locally and has no HTTP route.
+
+The validate routes accept the create/update envelope plus optional `uid`;
+`actor` is ignored. Jobs accept `count` and `from` queries. A well-formed
+request returns 200 with `valid:true` or `valid:false`. Malformed envelopes,
+unknown members, wrong envelope types, invalid UIDs, and bad queries return
+400; bodies above 1 MiB return 413. Missing or invalid definitions are
+document-stage results. Unknown or archived projects return 404. These routes
+need read capability and never forward.
 
 ### Run list page size
 
