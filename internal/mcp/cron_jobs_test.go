@@ -397,4 +397,18 @@ func TestCronFederatedAuthors(t *testing.T) {
 			require.Equal(t, actor, stored.Workflow.Author)
 		}
 	}
+	runtimeID := cronNewUID(t, s)
+	runtimeActor := actor
+	_, err := f.client.BeatCronRuntime(t.Context(), &generated.BeatCronRuntimeRequestOptions{
+		PathParams: &generated.BeatCronRuntimePath{ProjectID: f.project.ID, RuntimeUID: runtimeID},
+		Body:       &generated.BeatCronRuntimeBody{Actor: &runtimeActor, Label: "example-worker", Adapter: "example"},
+	})
+	require.NoError(t, err)
+	runtimes := cronOK(t, s, "cron_runtimes", map[string]any{})["runtimes"].([]any)
+	require.Len(t, runtimes, 1)
+	require.Equal(t, "Ana", runtimes[0].(map[string]any)["actor"])
+	stored, err := f.client.ListCronRuntimes(t.Context(), &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: f.project.ID}})
+	require.NoError(t, err)
+	require.Len(t, stored.Runtimes, 1)
+	require.Equal(t, actor, stored.Runtimes[0].Actor)
 }
