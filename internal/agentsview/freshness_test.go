@@ -26,14 +26,14 @@ func TestRecordedSessionScopeAndReopen(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/version" {
 			version.Add(1)
-			fmt.Fprint(w, `{"api_version":15}`)
+			_, _ = fmt.Fprint(w, `{"api_version":15}`)
 			return
 		}
 		mu.Lock()
 		lookups = append(lookups, r.URL.RequestURI())
 		mu.Unlock()
 		id := strings.Split(r.URL.Path, "/")[4]
-		fmt.Fprintf(w, `{"agent":"claude","session_id":%q,"has_cost":true,"has_token_data":true,"cost":{"microdollars":%d},"cost_source":"reported"}`, id, price.Load())
+		_, _ = fmt.Fprintf(w, `{"agent":"claude","session_id":%q,"has_cost":true,"has_token_data":true,"cost":{"microdollars":%d},"cost_source":"reported"}`, id, price.Load())
 	}))
 	t.Cleanup(server.Close)
 	service, err := NewService(config.ResolvedAgentsView{URL: server.URL}, false)
@@ -62,15 +62,15 @@ func TestReopenAfterMissing(t *testing.T) {
 	var indexed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/version" {
-			fmt.Fprint(w, `{"api_version":29}`)
+			_, _ = fmt.Fprint(w, `{"api_version":29}`)
 			return
 		}
 		if !indexed.Load() {
 			w.WriteHeader(404)
-			fmt.Fprint(w, notFoundBody)
+			_, _ = fmt.Fprint(w, notFoundBody)
 			return
 		}
-		fmt.Fprint(w, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":400000},"cost_source":"reported"}`)
+		_, _ = fmt.Fprint(w, `{"agent":"claude","session_id":"id","has_cost":true,"has_token_data":true,"cost":{"microdollars":400000},"cost_source":"reported"}`)
 	}))
 	t.Cleanup(server.Close)
 	service, err := NewService(config.ResolvedAgentsView{URL: server.URL}, false)
