@@ -106,8 +106,8 @@ authorization changes can invalidate one.
 
 The result includes the trimmed `name`, normalized `definition`, `errors`,
 and `warnings`. The definition is null when decoding fails. A job
-document must include `enabled`, as create requires; the CLI and MCP supply `false` when a
-definition omits it, as saving does. Errors stop at
+document must include `enabled`, as the create route and the MCP create tool require; the CLI
+supplies `false` when a file omits it, as `kata cron job create --file` does. Errors stop at
 the first failing stage: `request` (name or CLI parent option), `document` (portable rules),
 `revision` (UID and expected event), `ownership` (native parent and progress),
 or `dependencies` (referenced workflow or issue). A revision error includes
