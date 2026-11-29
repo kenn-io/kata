@@ -57,11 +57,8 @@ func (a CronSQL) checkDefinitionGrant(ctx context.Context, tx *sql.Tx, projectUI
 			}
 			old = &previous
 		}
-		required = cron.RequiresDefineGrant(old, &next)
-		// Document comparison cannot exempt a rename, archive, or restoration.
-		if old != nil && (old.Action.Kind == "execute" || next.Action.Kind == "execute") && (req.name != current.Name || req.deleted || current.DeletedAt != nil) {
-			required = true
-		}
+		// A rename, archive, or restoration is never a pure pause.
+		required = cron.RequiresJobDefineGrant(old, &next, req.name != current.Name || req.deleted || current.DeletedAt != nil)
 	}
 	if !required {
 		return nil

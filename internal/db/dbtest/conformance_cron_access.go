@@ -75,6 +75,7 @@ func checkCronAccessPolicy(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	policy.Define = db.CronGrant{Mode: "teams", TeamUIDs: []string{missing}}
 	_, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
+	require.ErrorIs(t, err, db.ErrCronAccessTeamNotFound)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	return nil
 }

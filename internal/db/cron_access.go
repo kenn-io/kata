@@ -29,6 +29,10 @@ type CronAccessCheck struct {
 
 var ErrCronAccessRevisionConflict = errors.New("cron access revision conflict")
 
+// ErrCronAccessTeamNotFound reports a grant that names a team that does not
+// exist. It also satisfies ErrNotFound for callers that only need that class.
+var ErrCronAccessTeamNotFound = fmt.Errorf("cron access team: %w", ErrNotFound)
+
 // CronGrant names the local teams allowed one cron operation.
 type CronGrant struct {
 	Mode     string   `json:"mode"`
@@ -61,6 +65,13 @@ type cronAccessDocument struct {
 	Revision int64     `json:"revision"`
 	Define   CronGrant `json:"define"`
 	Observe  CronGrant `json:"observe"`
+}
+
+// encodeCronAccessPolicy renders the one stored document form for a policy
+// whose revision is already final.
+func encodeCronAccessPolicy(policy ProjectCronAccessPolicy) (string, error) {
+	raw, err := json.Marshal(cronAccessDocument{Version: 1, Revision: policy.Revision, Define: policy.Define, Observe: policy.Observe})
+	return string(raw), err
 }
 
 // NormalizeCronAccessPolicy validates and canonicalizes an API or typed backup
@@ -152,6 +163,23 @@ func ReadCronAccessPolicy(ctx context.Context, q cronAccessQuery, projectUID str
 	return DecodeCronAccessPolicy(projectUID, []byte(raw))
 }
 
+// requireCronAccessTeamsTx checks every named team inside the caller's
+// transaction, so a deletion cannot interleave with the write.
+func requireCronAccessTeamsTx(ctx context.Context, tx Transaction, policy ProjectCronAccessPolicy) error {
+	for _, grant := range []CronGrant{policy.Define, policy.Observe} {
+		for _, team := range grant.TeamUIDs {
+			var found string
+			if err := tx.QueryRowContext(ctx, `SELECT uid FROM teams WHERE uid=$1`, team).Scan(&found); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrCronAccessTeamNotFound
+				}
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // SetCronAccessPolicyTx checks mandatory CAS and references then stores the new
 // document. The caller holds the exclusive access epoch lock and appends audit.
 func SetCronAccessPolicyTx(ctx context.Context, tx Transaction, policy ProjectCronAccessPolicy) (ProjectCronAccessPolicy, error) {
@@ -169,23 +197,15 @@ func SetCronAccessPolicyTx(ctx context.Context, tx Transaction, policy ProjectCr
 	if policy.Revision != current.Revision {
 		return ProjectCronAccessPolicy{}, ErrCronAccessRevisionConflict
 	}
-	for _, grant := range []CronGrant{policy.Define, policy.Observe} {
-		for _, team := range grant.TeamUIDs {
-			var found string
-			if err := tx.QueryRowContext(ctx, `SELECT uid FROM teams WHERE uid=$1`, team).Scan(&found); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return ProjectCronAccessPolicy{}, ErrNotFound
-				}
-				return ProjectCronAccessPolicy{}, err
-			}
-		}
+	if err := requireCronAccessTeamsTx(ctx, tx, policy); err != nil {
+		return ProjectCronAccessPolicy{}, err
 	}
 	policy.Revision++
-	raw, err := json.Marshal(cronAccessDocument{Version: 1, Revision: policy.Revision, Define: policy.Define, Observe: policy.Observe})
+	raw, err := encodeCronAccessPolicy(policy)
 	if err != nil {
 		return ProjectCronAccessPolicy{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, CronAccessPolicyPrefix+policy.ProjectUID, string(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, CronAccessPolicyPrefix+policy.ProjectUID, raw)
 	return policy, err
 }
 

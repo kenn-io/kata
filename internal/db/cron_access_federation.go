@@ -42,11 +42,9 @@ func RequireFederationCronGrant(ctx context.Context, tx Transaction, projectID i
 			}
 			old = &previous
 		}
-		required := cron.RequiresDefineGrant(old, &next)
 		// Only an ordinary live update with the same identity can be a pure pause.
-		if old != nil && (old.Action.Kind == "execute" || next.Action.Kind == "execute") && (event.Type != "cron.job.updated" || incoming.Name != current.Name || incoming.DeletedAt != nil || current.DeletedAt != nil) {
-			required = true
-		}
+		lifecycle := event.Type != "cron.job.updated" || incoming.Name != current.Name || incoming.DeletedAt != nil || current.DeletedAt != nil
+		required := cron.RequiresJobDefineGrant(old, &next, lifecycle)
 		if required {
 			grant = "define"
 		}

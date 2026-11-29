@@ -40,14 +40,12 @@ func registerCronAccessHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		for _, grant := range []db.CronGrant{policy.Define, policy.Observe} {
-			if err := validateInitialTeamAccess(ctx, cfg.DB, grant.TeamUIDs); err != nil {
-				return nil, err
-			}
-		}
 		policy, event, err := cfg.DB.SetCronAccessPolicy(ctx, policy, tokenAdminAuditActor(ctx, db.BootstrapActor))
 		if errors.Is(err, db.ErrCronAccessRevisionConflict) {
 			return nil, api.NewError(409, "revision_conflict", "cron access policy changed", "reload the current policy before editing", nil)
+		}
+		if errors.Is(err, db.ErrCronAccessTeamNotFound) {
+			return nil, api.NewError(400, "invalid_team", "team does not exist", "", nil)
 		}
 		if err != nil {
 			return nil, projectAccessAPIError(err)

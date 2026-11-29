@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/uid"
 )
 
 // The owner may administer independent local grants; ordinary project writers
@@ -94,6 +95,24 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 
 // Admission is not a grant lease: a revocation committed before storage begins
 // must fence the mutation, including a membership-only revocation.
+// A grant naming a team that does not exist is a client error, distinct from a
+// project the caller cannot see.
+func TestCronAccessUnknownTeamIsInvalid(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		f := newProjectAccessFixture(t, store)
+		path := fmt.Sprintf("/api/v1/projects/%d/cron/access", f.public.ID)
+		missing, err := uid.New()
+		require.NoError(t, err)
+		body := map[string]any{"define": db.CronGrant{Mode: "teams", TeamUIDs: []string{missing}}, "observe": db.CronGrant{Mode: "any", TeamUIDs: []string{}}, "revision": 0}
+		code, _, raw := f.request(t, http.MethodPut, path, "admin", body, nil)
+		require.Equal(t, 400, code, string(raw))
+		require.Contains(t, string(raw), "invalid_team")
+		policy, err := store.CronAccessPolicy(t.Context(), f.public.UID)
+		require.NoError(t, err)
+		require.Zero(t, policy.Revision)
+	})
+}
+
 func TestCronAccessRevokedAfterAdmission(t *testing.T) {
 	for _, kind := range []string{"policy", "membership"} {
 		t.Run(kind, func(t *testing.T) {

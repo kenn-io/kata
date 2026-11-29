@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"math"
 	"slices"
@@ -53,11 +52,11 @@ func RemoveCronAccessTeamTx(ctx context.Context, tx interface {
 		return err
 	}
 	for _, policy := range policies {
-		raw, err := json.Marshal(cronAccessDocument{Version: 1, Revision: policy.Revision, Define: policy.Define, Observe: policy.Observe})
+		raw, err := encodeCronAccessPolicy(policy)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, string(raw), CronAccessPolicyPrefix+policy.ProjectUID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, raw, CronAccessPolicyPrefix+policy.ProjectUID); err != nil {
 			return err
 		}
 	}

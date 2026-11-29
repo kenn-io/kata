@@ -50,3 +50,18 @@ func TestRequiresDefineGrantSecretReferences(t *testing.T) {
 	next.SecretRefs = map[string]string{"FIRST": "secretref://changed", "SECOND": "secretref://two", "THIRD": "secretref://three", "FOURTH": "secretref://four"}
 	require.True(t, RequiresDefineGrant(&old, &next))
 }
+
+// A document comparison cannot see a rename, archive, or restoration, so the
+// caller states it. An otherwise exempt pause of an execute job then needs the
+// grant, while a pair of non-execute jobs never does.
+func TestRequiresJobDefineGrantLifecycle(t *testing.T) {
+	old := JobDefinition{Version: 1, Kind: "job", Enabled: true, Action: Action{Kind: "execute", Prompt: "Inspect"}}
+	paused := old
+	paused.Enabled = false
+	require.False(t, RequiresJobDefineGrant(&old, &paused, false))
+	require.True(t, RequiresJobDefineGrant(&old, &paused, true))
+	notify := JobDefinition{Version: 1, Kind: "job", Enabled: true, Action: Action{Kind: "notify"}}
+	require.False(t, RequiresJobDefineGrant(&notify, &notify, true))
+	require.True(t, RequiresJobDefineGrant(nil, &old, false))
+	require.False(t, RequiresJobDefineGrant(nil, &notify, false))
+}

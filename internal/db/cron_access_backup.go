@@ -83,19 +83,14 @@ func ImportCronAccessPolicyTx(ctx context.Context, tx Transaction, policy Projec
 	if _, err := ReadCronAccessPolicy(ctx, tx, policy.ProjectUID); err != nil {
 		return err
 	}
-	for _, grant := range []CronGrant{policy.Define, policy.Observe} {
-		for _, team := range grant.TeamUIDs {
-			var found string
-			if err := tx.QueryRowContext(ctx, `SELECT uid FROM teams WHERE uid=$1`, team).Scan(&found); err != nil {
-				return err
-			}
-		}
+	if err := requireCronAccessTeamsTx(ctx, tx, policy); err != nil {
+		return err
 	}
-	raw, err := json.Marshal(cronAccessDocument{Version: 1, Revision: policy.Revision, Define: policy.Define, Observe: policy.Observe})
+	raw, err := encodeCronAccessPolicy(policy)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, CronAccessPolicyPrefix+policy.ProjectUID, string(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, CronAccessPolicyPrefix+policy.ProjectUID, raw)
 	return err
 }
 
