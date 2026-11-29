@@ -16,6 +16,10 @@ const cronJobPageSize = 20
 // repeats the request that failed.
 const cronLoadOlder = -1
 
+// cronReloadNewest is the job detail row kind that rereads the newest page
+// after it failed.
+const cronReloadNewest = -2
+
 // cronJobHistory holds the open job's own run pages, read by job UID so they
 // reach runs older than the project's newest 100. The detail summary counts
 // exactly these displayed pages.
@@ -49,9 +53,20 @@ func (m Model) cronOpenJob() string {
 	return ""
 }
 
+// cronDropHistory forgets the pages once their job detail leaves the Cron
+// view's stack, so reopening it reads the newest page anew. Going into one of
+// its runs keeps them.
+func (m Model) cronDropHistory() Model {
+	if h := m.cron.history; h != nil && (m.view != viewCron ||
+		!slices.ContainsFunc(m.cron.stack, func(f cronFrame) bool { return f.ref == cronRef{cronJobs, h.job} })) {
+		m.cron.history = nil
+	}
+	return m
+}
+
 // cronSyncHistory reads the newest page when a job detail opens, and again
-// after project events only while no older page is shown; reloading older
-// pages takes an explicit refresh.
+// after project events only while no older page is shown. Loaded older pages
+// stay a navigable snapshot until an explicit refresh.
 func (m Model) cronSyncHistory() (Model, tea.Cmd) {
 	job := m.cronOpenJob()
 	h := m.cron.history
@@ -84,8 +99,8 @@ func (m Model) cronReadHistory(job, cursor string) (Model, tea.Cmd) {
 	}
 }
 
-// cronHistoryLoaded applies only the latest request's reply. A failed older
-// page keeps the loaded pages; a failed newest page shows none.
+// cronHistoryLoaded applies only the latest request's reply. A failed request
+// keeps the loaded pages; a failed first read shows none.
 func (m Model) cronHistoryLoaded(msg cronHistoryMsg) Model {
 	old := m.cron.history
 	if msg.conn != m.connGen || msg.scope != m.scopeGen || old == nil || !old.out || msg.seq != old.seq {
@@ -94,8 +109,6 @@ func (m Model) cronHistoryLoaded(msg cronHistoryMsg) Model {
 	h := *old
 	h.out, h.err = false, msg.err
 	switch {
-	case msg.err != nil && msg.cursor == "":
-		h.runs, h.next, h.loaded, h.older = nil, "", false, false
 	case msg.err != nil:
 	case msg.cursor == "":
 		h.runs, h.next, h.loaded, h.older = msg.runs, msg.next, true, false
@@ -109,30 +122,46 @@ func (m Model) cronHistoryLoaded(msg cronHistoryMsg) Model {
 	return m
 }
 
-// cronHistoryRuns are the open job's loaded pages, for opening their runs.
-func (m Model) cronHistoryRuns() []generated.CronRun {
-	if m.cron.history == nil {
-		return nil
+// cronRunSource is where the top run frame's observation comes from: the
+// loaded pages of the job detail that linked it, or else the project sample.
+func (m Model) cronRunSource(sample []generated.CronRun) []generated.CronRun {
+	n, h := len(m.cron.stack), m.cron.history
+	if n > 1 && h != nil && m.cron.stack[n-2].ref == (cronRef{cronJobs, h.job}) {
+		return h.runs
 	}
-	return m.cron.history.runs
+	return sample
 }
 
-func cronJobRuns(d *cronDoc, h *cronJobHistory, job string) {
+// cronJobRuns renders the job's loaded pages. events is m.cron.events, which
+// marks pages read before the latest project event as stale.
+func cronJobRuns(d *cronDoc, h *cronJobHistory, job string, events uint64) {
 	d.section("Run history of this job")
+	refreshing := h != nil && h.out && h.cursor == ""
 	switch {
 	case h == nil || h.job != job || (!h.loaded && h.out):
 		d.text("Loading this job's runs…", cronRef{})
 		return
 	case !h.loaded:
-		d.text("This job's runs · unavailable: "+h.err.Error()+" · ↵ retries", cronRef{cronLoadOlder, job})
+		d.text("This job's runs · unavailable: "+h.err.Error()+" · ↵ retries", cronRef{cronReloadNewest, job})
 		return
+	case refreshing:
+		d.text("Refreshing this job's runs…", cronRef{})
+	case h.err != nil && h.cursor == "":
+		d.text("Refresh unavailable: "+h.err.Error()+" · ↵ retries", cronRef{cronReloadNewest, job})
+	}
+	switch {
 	case len(h.runs) == 0:
 		d.text("No runs recorded for this job", cronRef{})
 		return
 	case h.next != "":
 		d.text("Incomplete: older runs are not loaded", cronRef{})
+	case h.older:
+		d.text("Oldest run reached · pages read separately; r reloads", cronRef{})
 	default:
 		d.text("Complete: every recorded run is loaded", cronRef{})
+	}
+	if h.older && h.events != events {
+		d.text("Stale: runs changed since loading; r reloads", cronRef{})
 	}
 	d.text(cronObservationSummary(h.runs), cronRef{})
 	d.section("Run links · " + cronCount(len(h.runs), "loaded run"))
@@ -140,9 +169,10 @@ func cronJobRuns(d *cronDoc, h *cronJobHistory, job string) {
 		d.text(r.Status+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+deref(r.Summary.Message), cronRef{cronRuns, r.UID})
 	}
 	switch {
-	case h.out && h.cursor != "":
+	case refreshing:
+	case h.out:
 		d.text("Loading older runs…", cronRef{})
-	case h.err != nil:
+	case h.err != nil && h.cursor != "":
 		d.text("Older runs unavailable: "+h.err.Error()+" · ↵ retries", cronRef{cronLoadOlder, job})
 	case h.next != "":
 		d.text("↵ Load older runs", cronRef{cronLoadOlder, job})

@@ -79,6 +79,7 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 		}
 		m.cron = cronState{tab: m.cron.tab, conn: m.connGen, scope: m.scopeGen}
 	}
+	m = m.cronDropHistory()
 	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 {
 		return m, nil
 	}
@@ -270,6 +271,8 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key == "enter" || key == "l":
 		if len(lines) > 0 && lines[*cursor].target.kind == cronLoadOlder {
 			m, cmd = m.cronReadHistory(lines[*cursor].target.uid, m.cron.history.next)
+		} else if len(lines) > 0 && lines[*cursor].target.kind == cronReloadNewest {
+			m, cmd = m.cronReadHistory(lines[*cursor].target.uid, "")
 		} else if len(lines) > 0 && lines[*cursor].target.uid != "" {
 			m.cron.stack = append(m.cron.stack, cronFrame{ref: lines[*cursor].target})
 		}

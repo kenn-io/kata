@@ -272,10 +272,10 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			}
 			d.section("Definition")
 			d.json(def)
-			cronJobRuns(&d, m.cron.history, ref.uid)
+			cronJobRuns(&d, m.cron.history, ref.uid, m.cron.events)
 		}
 	case cronRuns:
-		runs := append(slices.Clone(p.runs), m.cronHistoryRuns()...)
+		runs := m.cronRunSource(p.runs)
 		if i := slices.IndexFunc(runs, func(r generated.CronRun) bool { return r.UID == ref.uid }); i >= 0 {
 			r := runs[i]
 			name = r.UID

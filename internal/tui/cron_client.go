@@ -81,34 +81,24 @@ func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64) ([]gene
 
 // ListCronRuns reads the newest 100 observations.
 func (c *Client) ListCronRuns(ctx context.Context, projectID int64) ([]generated.CronRun, error) {
-	client, err := c.generatedClient()
-	if err != nil {
-		return nil, err
-	}
-	query := &generated.ListCronRunsQuery{Limit: new(int64(100))}
-	wire, callErr := client.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{
-		PathParams: &generated.ListCronRunsPath{ProjectID: projectID},
-		Query:      query,
-	})
-	if wire == nil {
-		return nil, callErr
-	}
-	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return nil, err
-	}
-	return wire.JSON200.Runs, nil
+	runs, _, err := c.listCronRuns(ctx, projectID, &generated.ListCronRunsQuery{Limit: new(int64(100))})
+	return runs, err
 }
 
 // ListCronJobRuns reads one page of a job's runs, newest first, older than
 // beforeUID when it is set. It returns the next page's cursor, or "" at the end.
 func (c *Client) ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error) {
-	client, err := c.generatedClient()
-	if err != nil {
-		return nil, "", err
-	}
 	query := &generated.ListCronRunsQuery{JobUID: &jobUID, Limit: &limit}
 	if beforeUID != "" {
 		query.BeforeUID = &beforeUID
+	}
+	return c.listCronRuns(ctx, projectID, query)
+}
+
+func (c *Client) listCronRuns(ctx context.Context, projectID int64, query *generated.ListCronRunsQuery) ([]generated.CronRun, string, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, "", err
 	}
 	wire, callErr := client.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{
 		PathParams: &generated.ListCronRunsPath{ProjectID: projectID},

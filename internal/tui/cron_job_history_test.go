@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func historyView(m Model) (string, []cronRef) {
 	_, _, lines := cronScreen(m)
 	var refs []cronRef
 	for _, l := range lines {
-		if (l.target.kind == cronRuns || l.target.kind == cronLoadOlder) && (len(refs) == 0 || refs[len(refs)-1] != l.target) {
+		if (l.target.kind == cronRuns || l.target.kind < 0) && (len(refs) == 0 || refs[len(refs)-1] != l.target) {
 			refs = append(refs, l.target)
 		}
 	}
@@ -115,7 +116,7 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	m = drainCron(m, cmd)
 	require.Equal(t, []string{historyJob + "@", historyJob + "@r2"}, a.jobReads)
 	text, refs = historyView(m)
-	require.Contains(t, text, "Complete: every recorded run is loaded")
+	require.Contains(t, text, "Oldest run reached · pages read separately; r reloads")
 	require.Contains(t, text, "Sample: 3 observations")
 	require.Contains(t, text, "Order: SSF")
 	require.Contains(t, text, "End of run history")
@@ -165,7 +166,7 @@ func TestCronJobHistoryFailuresRetryTheSameCursor(t *testing.T) {
 		text, refs := historyView(m)
 		require.Contains(t, text, "This job's runs · unavailable: offline · ↵ retries")
 		require.NotContains(t, text, "Sample:")
-		require.Equal(t, []cronRef{{cronLoadOlder, historyJob}}, refs)
+		require.Equal(t, []cronRef{{cronReloadNewest, historyJob}}, refs)
 		a.pages[historyJob+"@"] = cronTestPage{}
 		m = sendRune(m, 'G')
 		m, cmd = pressEnter(m)
@@ -259,4 +260,161 @@ func TestCronJobHistoryEventsRefreshOnlyTheNewestPage(t *testing.T) {
 	text, refs := historyView(m)
 	require.Contains(t, text, "Sample: 1 observation")
 	require.Equal(t, []cronRef{{cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
+}
+
+// cursorOn places the open detail's cursor on the line that targets ref.
+func cursorOn(t *testing.T, m Model, ref cronRef) Model {
+	t.Helper()
+	_, _, lines := cronScreen(m)
+	i := slices.IndexFunc(lines, func(l cronLine) bool { return l.target == ref })
+	require.GreaterOrEqual(t, i, 0, "no line targets %v", ref)
+	*m.cronCursor() = i
+	return m
+}
+
+func TestCronJobRunLinkOpensTheDisplayedObservation(t *testing.T) {
+	const uid = "01ARZ3NDEKTSV4RRFFQ69G5FAY" // the project sample's succeeded run
+	shown := historyRun(uid, "failed", "Job page revision", time.Hour)
+	m, a := historyFixture(t, map[string]cronTestPage{historyJob + "@": {runs: []generated.CronRun{shown}}})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronRuns, uid})
+	m, _ = pressEnter(m)
+	body := stripANSI(m.viewBody())
+	require.Contains(t, body, "Job page revision", "the job link opens the observation it displayed")
+	require.Contains(t, body, "failed")
+	require.NotContains(t, body, "succeeded")
+
+	// The Runs tab keeps opening its own sample's observation.
+	m = sendRune(m, '3')
+	m, _ = pressEnter(m)
+	body = stripANSI(m.viewBody())
+	require.Contains(t, body, "succeeded")
+	require.NotContains(t, body, "Job page revision")
+	require.Len(t, a.jobReads, 1)
+}
+
+func TestCronJobHistoryFailedRefreshKeepsLoadedPages(t *testing.T) {
+	useInstantTicks(t)
+	pages := map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r3", "failed", "Newest", time.Hour), historyRun("r2", "succeeded", "Middle", 2*time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "succeeded", "Oldest page", 900*time.Hour)}, next: "r1"},
+	}
+	t.Run("explicit refresh after older pages", func(t *testing.T) {
+		m, a := historyFixture(t, maps.Clone(pages))
+		m, cmd := pressEnter(m)
+		m = drainCron(m, cmd)
+		m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+		m, cmd = pressEnter(m)
+		m = drainCron(m, cmd)
+		a.pages[historyJob+"@"] = cronTestPage{err: errors.New("offline")}
+		m, cmd = updateModel(m, keyRune('r'))
+		m = drainCron(m, cmd)
+		text, refs := historyView(m)
+		require.Contains(t, text, "Refresh unavailable: offline · ↵ retries")
+		require.Contains(t, text, "Sample: 3 observations")
+		require.Equal(t, []cronRef{{cronReloadNewest, historyJob}, {cronRuns, "r3"}, {cronRuns, "r2"}, {cronRuns, "r1"}, {cronLoadOlder, historyJob}}, refs)
+
+		a.pages[historyJob+"@"] = pages[historyJob+"@"]
+		m = cursorOn(t, m, cronRef{cronReloadNewest, historyJob})
+		m, cmd = pressEnter(m)
+		m = drainCron(m, cmd)
+		require.Equal(t, historyJob+"@", a.jobReads[len(a.jobReads)-1], "the retry reads the newest page")
+		text, _ = historyView(m)
+		require.NotContains(t, text, "unavailable")
+		require.Contains(t, text, "Sample: 2 observations")
+	})
+	t.Run("event refresh of the newest page", func(t *testing.T) {
+		m, a := historyFixture(t, maps.Clone(pages))
+		m, cmd := pressEnter(m)
+		m = drainCron(m, cmd)
+		a.pages[historyJob+"@"] = cronTestPage{err: errors.New("blip")}
+		m, cmd = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+		m = drainCron(m, cmd)
+		text, refs := historyView(m)
+		require.Contains(t, text, "Refresh unavailable: blip · ↵ retries")
+		require.Contains(t, text, "Sample: 2 observations")
+		require.Equal(t, []cronRef{{cronReloadNewest, historyJob}, {cronRuns, "r3"}, {cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
+	})
+}
+
+func TestCronJobHistoryNewestRefreshIsNotSupersededByOlder(t *testing.T) {
+	useInstantTicks(t)
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@": {runs: []generated.CronRun{historyRun("r2", "running", "Newest", time.Hour)}, next: "r2"},
+	})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	a.pages[historyJob+"@"] = cronTestPage{runs: []generated.CronRun{historyRun("r3", "running", "Brand new", 0), historyRun("r2", "succeeded", "Newest", time.Hour)}, next: "r2"}
+	m, refresh := updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	text, refs := historyView(m)
+	require.Contains(t, text, "Refreshing this job's runs…")
+	require.NotContains(t, refs, cronRef{cronLoadOlder, historyJob}, "loading older must wait for the newest page")
+	m = drainCron(m, refresh)
+	text, refs = historyView(m)
+	require.Contains(t, text, "Brand new")
+	require.Contains(t, refs, cronRef{cronLoadOlder, historyJob})
+	require.Len(t, a.jobReads, 2)
+}
+
+func TestCronJobHistoryOlderPagesAreASnapshot(t *testing.T) {
+	useInstantTicks(t)
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "running", "Newest", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "succeeded", "Older", 2*time.Hour)}},
+	})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	text, _ := historyView(m)
+	require.NotContains(t, text, "Complete:", "separately read pages are not an exhaustive snapshot")
+	require.Contains(t, text, "Oldest run reached · pages read separately; r reloads")
+	require.NotContains(t, text, "Stale:")
+
+	m, cmd = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	m = drainCron(m, cmd)
+	require.Len(t, a.jobReads, 2)
+	text, refs := historyView(m)
+	require.Contains(t, text, "Stale: runs changed since loading; r reloads")
+	require.Equal(t, []cronRef{{cronRuns, "r2"}, {cronRuns, "r1"}}, refs)
+
+	// Its run and back keeps the snapshot.
+	m = cursorOn(t, m, cronRef{cronRuns, "r1"})
+	m, _ = pressEnter(m)
+	m = sendRune(m, 'h')
+	text, _ = historyView(m)
+	require.Contains(t, text, "Stale:")
+	require.Len(t, a.jobReads, 2)
+}
+
+func TestCronJobHistoryReopenReadsTheNewestPage(t *testing.T) {
+	pages := map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "running", "Newest", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "succeeded", "Older", 2*time.Hour)}},
+	}
+	for name, leave := range map[string]func(Model) Model{
+		"back to the list": func(m Model) Model { return sendRune(m, 'h') },
+		"another tab":      func(m Model) Model { return sendRune(sendRune(m, '3'), '2') },
+		"leave the view":   func(m Model) Model { return sendRune(sendRune(m, '1'), '2') },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, a := historyFixture(t, maps.Clone(pages))
+			m, cmd := pressEnter(m)
+			m = drainCron(m, cmd)
+			m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+			m, cmd = pressEnter(m)
+			m = drainCron(m, cmd)
+			m = leave(m)
+			require.Nil(t, m.cron.history)
+			*m.cronCursor() = 0
+			m, cmd = pressEnter(m)
+			m = drainCron(m, cmd)
+			require.Equal(t, []string{historyJob + "@", historyJob + "@r2", historyJob + "@"}, a.jobReads)
+			text, refs := historyView(m)
+			require.Contains(t, text, "Sample: 1 observation")
+			require.Equal(t, []cronRef{{cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
+		})
+	}
 }
