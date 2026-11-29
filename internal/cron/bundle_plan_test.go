@@ -337,3 +337,18 @@ func TestBundlePlanRejectsUnusedIssueMapping(t *testing.T) {
 	_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID, IssueMappings: map[string]string{bundleWorkflowUID: bundleTestUID}})
 	require.ErrorContains(t, err, "unused issue mappings")
 }
+
+func TestBundlePlanRejectsInvalidSourceUIDAndMissingWorkflow(t *testing.T) {
+	t.Run("source UID", func(t *testing.T) {
+		b := bundlePlanFixture(t)
+		b.Jobs[0].UID = "invalid"
+		_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
+		require.Error(t, err)
+	})
+	t.Run("workflow reference", func(t *testing.T) {
+		b := bundlePlanFixture(t)
+		b.Workflows = nil
+		_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
+		require.ErrorContains(t, err, "workflow")
+	})
+}

@@ -258,7 +258,14 @@ func (o cronImportOptions) importItem(ctx context.Context, a daemonAPI, project 
 			return "failed", err
 		}
 		if status == 404 {
-			return "created", nil
+			var missing struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(raw, &missing) == nil && missing.Error.Code == "not_found" {
+				return "created", nil
+			}
 		}
 		if err := externalCLIResponseError(status, raw, nil); err != nil {
 			return "failed", err
@@ -357,11 +364,18 @@ func cronImportPut(ctx context.Context, a daemonAPI, path string, entry cron.Pla
 	return cronBundleHTTP(ctx, a, http.MethodPut, path, raw)
 }
 
+func cronValidateBundleIdentity(current cronBundleRecord, project projectRef, kind, expectedUID string) error {
+	if current.UID != expectedUID || current.ProjectID != project.ID || !uid.Valid(current.DefinitionEventUID) || current.DefinitionEventUID != strings.ToUpper(current.DefinitionEventUID) {
+		return fmt.Errorf("current %s identity does not match destination", kind)
+	}
+	return nil
+}
+
 // A historical current document need not pass today's admission rules, but it
 // must contain the complete API shape for its resource before it can authorize CAS.
 func cronValidateBundleCurrent(current cronBundleRecord, project projectRef, kind, expectedUID string) error {
-	if current.UID != expectedUID || current.ProjectID != project.ID || !uid.Valid(current.DefinitionEventUID) || current.DefinitionEventUID != strings.ToUpper(current.DefinitionEventUID) {
-		return fmt.Errorf("current %s identity does not match destination", kind)
+	if err := cronValidateBundleIdentity(current, project, kind, expectedUID); err != nil {
+		return err
 	}
 	// Tombstones never authorize replacement, even when their historical document
 	// cannot be decoded by this client.
@@ -445,7 +459,7 @@ func cronConfirmBundleWrite(status int, raw []byte, project projectRef, kind str
 	if err := json.Unmarshal(envelope[kind], &current); err != nil {
 		return fmt.Errorf("incomplete cron write response; outcome is uncertain: %w", err)
 	}
-	if err := cronValidateBundleCurrent(current, project, kind, entry.UID); err != nil {
+	if err := cronValidateBundleIdentity(current, project, kind, entry.UID); err != nil {
 		return fmt.Errorf("incomplete cron write response; outcome is uncertain: %w", err)
 	}
 	if current.DeletedAt != nil {

@@ -151,3 +151,26 @@ func cronBundleResponseCase(t *testing.T, kind, mode string, dry, currentCase, r
 		}
 	}
 }
+
+func TestCronBundleDryRunDistinguishesMissingProject(t *testing.T) {
+	for _, code := range []string{"not_found", "project_not_found"} {
+		t.Run(code, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, http.MethodGet, r.Method)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = fmt.Fprintf(w, `{"error":{"code":%q,"message":"missing"}}`, code)
+			}))
+			t.Cleanup(server.Close)
+			item := cron.PlannedDefinition{BundleDefinition: cron.BundleDefinition{UID: cronCLIUID(t)}}
+			outcome, err := (cronImportOptions{dryRun: true}).importItem(t.Context(), daemonAPI{baseURL: server.URL, client: server.Client()}, projectRef{ID: 7}, "job", item, "operator")
+			if code == "not_found" {
+				require.NoError(t, err)
+				require.Equal(t, "created", outcome)
+			} else {
+				require.Error(t, err)
+				require.Equal(t, "failed", outcome)
+			}
+		})
+	}
+}

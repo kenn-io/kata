@@ -38,12 +38,9 @@ type ImportPlan struct {
 }
 
 // PlanBundle remaps only modeled references and disables jobs unless requested.
-// It never changes the input, consults runtime state, or grants write authority.
+// It expects a validated bundle and never changes the input, consults runtime state, or grants write authority.
 func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 	plan := ImportPlan{Workflows: []PlannedDefinition{}, Jobs: []PlannedDefinition{}, Review: []BundleReview{}}
-	if err := b.Validate(); err != nil {
-		return plan, err
-	}
 	if !validUID(target.ProjectUID) {
 		return plan, invalid("invalid target project UID")
 	}
@@ -53,6 +50,9 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		}
 	}
 	destination := func(source string) (string, error) {
+		if !validUID(source) {
+			return "", invalid("invalid source definition UID")
+		}
 		return uid.FromStableSeed([]byte("kata-cron-copy\x00"+source+"\x00"+target.ProjectUID), uid.MustTime(source))
 	}
 	workflows := map[string]string{}
@@ -114,7 +114,11 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 			return plan, err
 		}
 		if job.Action.WorkflowUID != "" {
-			job.Action.WorkflowUID = workflows[job.Action.WorkflowUID]
+			mapped, ok := workflows[job.Action.WorkflowUID]
+			if !ok {
+				return plan, invalid("bundle is missing workflow " + job.Action.WorkflowUID)
+			}
+			job.Action.WorkflowUID = mapped
 		}
 		remapIssue(&job.Trigger.IssueUID)
 		if job.Issue != nil {
