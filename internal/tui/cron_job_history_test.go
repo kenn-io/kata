@@ -533,3 +533,47 @@ func TestCronJobHistorySelectionSurvivesUpdates(t *testing.T) {
 	m = drainCron(m, cmd)
 	require.Equal(t, beforeReply, *m.cronCursor())
 }
+
+func TestCronJobHistoryBackKeepsRunAfterEvent(t *testing.T) {
+	useInstantTicks(t)
+	m, _ := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "succeeded", "Preceding run", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "failed", "Selected older run", 2*time.Hour)}},
+	})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	m = cursorOn(t, m, cronRef{cronRuns, "r1"})
+	m, _ = pressEnter(m)
+	require.Contains(t, stripANSI(m.viewBody()), "Selected older run")
+	m, cmd = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	m = drainCron(m, cmd)
+	m = sendRune(m, 'h')
+	view := stripANSI(renderCron(m))
+	require.Contains(t, view, "Runs may have changed since loading")
+	require.Contains(t, view, "▶ failed · ")
+	_, _, lines := cronScreen(m)
+	require.Equal(t, cronRef{cronRuns, "r1"}, lines[*m.cronCursor()].target)
+	m, _ = pressEnter(m)
+	require.Contains(t, stripANSI(m.viewBody()), "Selected older run")
+}
+
+func TestCronJobHistoryBackFallsBackWhenRunDisappears(t *testing.T) {
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@": {runs: []generated.CronRun{historyRun("r2", "succeeded", "First", time.Hour), historyRun("r1", "failed", "Selected", 2*time.Hour)}},
+	})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	a.pages[historyJob+"@"] = cronTestPage{runs: []generated.CronRun{historyRun("r2", "succeeded", "First", time.Hour)}}
+	m, refresh := updateModel(m, keyRune('r'))
+	m = cursorOn(t, m, cronRef{cronRuns, "r1"})
+	position := *m.cronCursor()
+	m, _ = pressEnter(m)
+	m = drainCron(m, refresh)
+	m = sendRune(m, 'h')
+	require.Equal(t, position, *m.cronCursor())
+	_, refs := historyView(m)
+	require.NotContains(t, refs, cronRef{cronRuns, "r1"})
+}
