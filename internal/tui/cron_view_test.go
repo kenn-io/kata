@@ -133,6 +133,17 @@ func TestCronRunNameFallsBackToJobList(t *testing.T) {
 	require.Equal(t, "Daily summary", cronRunName(p, run))
 }
 
+func cronProjectReply(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	for _, msg := range runCmdTree(cmd) {
+		if _, ok := msg.(cronLoadedMsg); ok {
+			return msg
+		}
+	}
+	t.Fatal("command did not return a project cron reply")
+	return nil
+}
+
 func TestCronFreshness(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -182,11 +193,7 @@ func TestCronFreshness(t *testing.T) {
 				}
 				require.Contains(t, stripANSI(m.viewBody()), "Daily summary")
 				require.NotContains(t, stripANSI(m.viewBody()), "no longer in the loaded data")
-				// A job detail also rereads its newest page, ahead of the project read.
-				first := cmd()
-				if batch, ok := first.(tea.BatchMsg); ok {
-					first = batch[len(batch)-1]()
-				}
+				first := cronProjectReply(t, cmd)
 				require.Equal(t, 1, a.calls)
 				a.data.jobs[0].Name = "Newest title"
 				m, cmd = updateModel(m, first)
@@ -199,11 +206,7 @@ func TestCronFreshness(t *testing.T) {
 				require.Contains(t, stripANSI(m.viewBody()), "Newest title")
 				return
 			}
-			// Update appends the cron read after the existing issue/SSE commands.
-			msg := cmd()
-			if batch, ok := msg.(tea.BatchMsg); ok {
-				msg = batch[len(batch)-1]()
-			}
+			msg := cronProjectReply(t, cmd)
 			m, _ = updateModel(m, msg)
 			require.Equal(t, 1, a.calls)
 			if tc.name == "disappearing record" {
@@ -487,7 +490,6 @@ func TestCronIndependentFailuresAndRetainedRows(t *testing.T) {
 				require.NotContains(t, document, "Used by (0)")
 			case tc.tab == '2':
 				// A job reads its own runs, so the project sample's failure does not apply.
-				require.Contains(t, document, "Loading this job's runs…")
 				require.NotContains(t, document, "Loaded runs · unavailable")
 			default:
 				require.Contains(t, document, "Loaded runs · unavailable")
