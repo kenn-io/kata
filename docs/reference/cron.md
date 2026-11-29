@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-20
+last_edited: 2026-11-28
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -481,6 +481,14 @@ A new observation uses expected revision 0, while a changed observation requires
 Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
+
+## Runtime observations
+
+Adapters can report their local liveness with `kata cron runtime beat` and operators can inspect the selected daemon's inventory with `kata cron runtime list`. Each heartbeat uses a stable runtime ULID, a label, an adapter name, and an optional interval from 10 to 3600 seconds (default 60). Use `kata cron runtime beat --help` for the request body. A stopping report expires immediately; otherwise a report expires after three intervals. Expired reports remain for up to 24 hours, subject to inventory limits.
+
+The inventory is project-scoped and held in daemon memory. A restart clears it. Its `unknown`, `warming`, and `ready` states describe local observations, not complete coverage. The reporter is the attributed actor on the latest accepted heartbeat for that runtime. The inventory can show version differences among observed live runtimes. Reports do not establish eligibility or authorize execution. For execute jobs, the detail count shows matching live reports on this daemon as of the last successful inventory read. Only `options.adapter` filters reports: a string value must exactly match the runtime adapter name, with case-sensitive comparison. A missing, non-string, or whitespace-only adapter option is absent; other values are compared without trimming. `options.executor` is owned by the adapter and does not filter reports. When no observation history is retained, the detail shows the count as unknown. The count does not say which runtime will run the job.
+
+The API routes are `PUT /api/v1/projects/{project_id}/cron/runtimes/{runtime_uid}` and `GET /api/v1/projects/{project_id}/cron/runtimes`. Reports are local to the receiving daemon and are not forwarded.
 
 ## Native issue planning dates
 
