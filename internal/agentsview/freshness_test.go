@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -32,7 +31,16 @@ func TestRecordedSessionScopeAndReopen(t *testing.T) {
 		mu.Lock()
 		lookups = append(lookups, r.URL.RequestURI())
 		mu.Unlock()
-		id := strings.Split(r.URL.Path, "/")[4]
+		var id string
+		switch r.URL.Path {
+		case "/api/v1/sessions/parent/usage":
+			id = "parent"
+		case "/api/v1/sessions/child/usage":
+			id = "child"
+		default:
+			http.NotFound(w, r)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"agent":"claude","session_id":%q,"has_cost":true,"has_token_data":true,"cost":{"microdollars":%d},"cost_source":"reported"}`, id, price.Load())
 	}))
 	t.Cleanup(server.Close)
