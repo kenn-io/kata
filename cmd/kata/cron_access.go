@@ -76,7 +76,7 @@ func cronAccessActionCmd(write bool) *cobra.Command {
 		if write {
 			update := func(current generated.CronGrantResponse, grant, mode string, names []string) (generated.CronGrant, error) {
 				if !mentioned(grant) {
-					return generated.CronGrant{Mode: current.Mode, TeamUids: current.TeamUids}, nil
+					return generated.CronGrant(current), nil
 				}
 				if mode == "" {
 					mode = "teams"

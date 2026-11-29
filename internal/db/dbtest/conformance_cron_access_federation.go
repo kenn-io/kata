@@ -105,7 +105,10 @@ func checkCronAccessRelayIngest(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	leaf, err := uid.New()
 	require.NoError(t, err)
-	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: p.ID, ParentTokenID: parent.ID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion, Token: "cron-access-relay-test-token", ServeDownstream: true})
+	// A generated value keeps a synthetic credential out of the source.
+	token, err := uid.New()
+	require.NoError(t, err)
+	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: p.ID, ParentTokenID: parent.ID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion, Token: token, ServeDownstream: true})
 	require.NoError(t, err)
 	policy := cronAccessRestricted(t, store, p)
 	workflow := cronAccessWorkflowEvent(t, p, "source-runtime", leaf)

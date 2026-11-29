@@ -16,7 +16,6 @@ import (
 // CronAccessPolicyPrefix is reserved for daemon-local, nonreplicated authority.
 const CronAccessPolicyPrefix = "cron_access_policy."
 
-// ErrCronAccessRevisionConflict reports a stale cron policy revision.
 // ErrCronPermissionDenied reports a missing definition or observation grant.
 var ErrCronPermissionDenied = errors.New("cron permission denied")
 
@@ -27,6 +26,7 @@ type CronAccessCheck struct {
 	Enforce bool
 }
 
+// ErrCronAccessRevisionConflict reports a stale cron policy revision.
 var ErrCronAccessRevisionConflict = errors.New("cron access revision conflict")
 
 // ErrCronAccessTeamNotFound reports a grant that names a team that does not

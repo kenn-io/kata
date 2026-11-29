@@ -48,7 +48,7 @@ func ValidateFederationBoundActorPayload(ctx context.Context, ev RemoteEvent, ch
 	// Decide the type first: the callback takes the authorization lock, and
 	// ordinary issue events never need a cron grant.
 	if check.CronAccess != nil && federationEventNeedsCronGrant(ev.Type) &&
-		!(check.AdoptionBaseline && strings.HasSuffix(ev.Type, ".snapshot")) {
+		(!check.AdoptionBaseline || !strings.HasSuffix(ev.Type, ".snapshot")) {
 		if err := check.CronAccess(ctx, ev); err != nil {
 			return err
 		}
