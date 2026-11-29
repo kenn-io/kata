@@ -70,6 +70,8 @@ func TestCronRuntimeHTTPValidationAndCapacity(t *testing.T) {
 		{"empty state", map[string]any{"state": ""}, "state"},
 		{"null interval", map[string]any{"interval_seconds": nil}, "interval_seconds"},
 		{"zero interval", map[string]any{"interval_seconds": 0}, "interval_seconds"},
+		{"interval below minimum", map[string]any{"interval_seconds": 9}, "interval_seconds"},
+		{"interval above maximum", map[string]any{"interval_seconds": 3601}, "interval_seconds"},
 		{"unknown field", map[string]any{"unknown": true}, "unknown"},
 		{"null features", map[string]any{"features": nil}, "features"},
 	} {

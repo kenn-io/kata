@@ -257,23 +257,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			}
 			d.field("Action", cronAction(p, *j))
 			if p.runtimes != nil && j.Definition.Action.Kind == "execute" {
-				switch {
-				case !supportedRuntimeInventory(p.runtimes):
-					d.field("Observed runtimes", "unavailable (unsupported inventory or runtime state)")
-				case p.runtimes.Inventory.State == generated.CronRuntimeInventoryUnknown:
-					d.field("Observed runtimes", "unknown (no retained observation history) as of last successful inventory read")
-				default:
-					count := observedRuntimeCount(p.runtimes.Runtimes, *j)
-					noun := "runtimes"
-					if count == 1 {
-						noun = "runtime"
-					}
-					qualifier := "live"
-					if adapter, ok := j.Definition.Options["adapter"].(string); ok && strings.TrimSpace(adapter) != "" {
-						qualifier = "matching live"
-					}
-					d.field("Observed runtimes", fmt.Sprintf("%d %s %s here as of last successful inventory read", count, qualifier, noun))
-				}
+				d.field("Observed runtimes", observedRuntimesText(p.runtimes, *j))
 			}
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
 				cronDefinitionLink(&d, p, uid, "", "", true)
@@ -560,11 +544,21 @@ func cronHelp(m Model) string {
 	return strings.Join(body, "\n")
 }
 
-func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) int {
+// supportedCronJobVersion is the only job definition version this view
+// interprets; its action and options mean something else in a newer one.
+const supportedCronJobVersion = 1
+
+// runtimeAdapter is the exact options.adapter selector; blank means none.
+func runtimeAdapter(job generated.CronJob) string {
 	adapter, _ := job.Definition.Options["adapter"].(string)
 	if strings.TrimSpace(adapter) == "" {
-		adapter = ""
+		return ""
 	}
+	return adapter
+}
+
+func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) int {
+	adapter := runtimeAdapter(job)
 	count := 0
 	for _, runtime := range runtimes {
 		if runtime.Status == generated.CronRuntimeLive && (adapter == "" || runtime.Adapter == adapter) {
@@ -572,6 +566,26 @@ func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) i
 		}
 	}
 	return count
+}
+
+// observedRuntimesText describes the retained inventory for an execute job.
+func observedRuntimesText(inventory *generated.RuntimeInventory, job generated.CronJob) string {
+	switch {
+	case job.Definition.Version != supportedCronJobVersion:
+		return "unavailable (unsupported job definition version)"
+	case !supportedRuntimeInventory(inventory):
+		return "unavailable (unsupported inventory or runtime state)"
+	case inventory.Inventory.State == generated.CronRuntimeInventoryUnknown:
+		return "unknown (no retained observation history) as of last successful inventory read"
+	}
+	count, noun, qualifier := observedRuntimeCount(inventory.Runtimes, job), "runtimes", "live"
+	if count == 1 {
+		noun = "runtime"
+	}
+	if runtimeAdapter(job) != "" {
+		qualifier = "matching live"
+	}
+	return fmt.Sprintf("%d %s %s here as of last successful inventory read", count, qualifier, noun)
 }
 
 // supportedRuntimeInventory avoids interpreting future protocol states as a count.

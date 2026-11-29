@@ -516,9 +516,6 @@ func (o *cronCLIOptions) decodeRequest(raw []byte) (map[string]jsontext.Value, e
 		if value, ok := fields["state"]; ok && (string(value) == "null" || beat.State == "") {
 			return nil, cronCLIValidation("invalid runtime state")
 		}
-		if _, err := cron.NormalizeRuntimeBeat(beat.RuntimeBeat); err != nil {
-			return nil, cronCLIValidation(err.Error())
-		}
 	}
 	return fields, nil
 }
