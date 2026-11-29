@@ -7,7 +7,9 @@ import "encoding/json/jsontext"
 // Portable document limits bound shared definition and observation payloads.
 const (
 	DefinitionLimit = 256 * 1024
-	SummaryLimit    = 64 * 1024
+	// RequestLimit bounds the raw bytes of a submitted document, matching the HTTP body limit.
+	RequestLimit = 1 << 20
+	SummaryLimit = 64 * 1024
 )
 
 // Trigger describes dormant schedule intent for an independent consumer.
