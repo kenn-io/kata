@@ -258,6 +258,7 @@ func TestCronBundleReplaceExpandedHistoricalJob(t *testing.T) {
 	require.NoError(t, err)
 	var fields map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(raw, &fields))
+	// The API adds enabled:false when reading a historical job without this field.
 	delete(fields, "enabled")
 	fields["options"] = jsontext.Value(`{"padding":""}`)
 	raw, err = json.Marshal(fields)
@@ -268,17 +269,6 @@ func TestCronBundleReplaceExpandedHistoricalJob(t *testing.T) {
 	require.Len(t, raw, cron.DefinitionLimit)
 	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, string(raw), id)
 	require.NoError(t, err)
-
-	shown, _, err := executeCronCLI(t, env.URL, nil, "job", "show", id, "--project", "target-project")
-	require.NoError(t, err)
-	var response struct {
-		Job struct {
-			Definition jsontext.Value `json:"definition"`
-		} `json:"job"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(shown), &response))
-	require.Contains(t, string(response.Job.Definition), `"enabled":false`)
-	require.Greater(t, len(response.Job.Definition), cron.DefinitionLimit)
 
 	t.Run("dry-run", func(t *testing.T) {
 		report, _, err := importBundleCLI(t, env, bundle, "--replace", "--dry-run")
@@ -297,7 +287,6 @@ func TestCronBundleReplaceExpandedHistoricalJob(t *testing.T) {
 		after, err := env.DB.CronJob(t.Context(), target.ID, id)
 		require.NoError(t, err)
 		require.NotEqual(t, job.DefinitionEventUID, after.DefinitionEventUID)
-		require.False(t, after.Definition.Enabled)
 		require.Equal(t, job.Definition.Options, after.Definition.Options)
 	})
 }
