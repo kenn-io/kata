@@ -46,6 +46,16 @@ func TestCronValidateHTTP(t *testing.T) {
 		require.Equal(t, float64(7), item["occurrences"], "count does not shorten the collision horizon")
 		require.Equal(t, "paused", out["warnings"].([]any)[0].(map[string]any)["code"])
 	})
+	t.Run("size is judged on the stored document as on create", func(t *testing.T) {
+		padded := `{"name":"Padded","definition":{` + strings.Repeat(" ", cron.DefinitionLimit+1) + `"version":1,"kind":"job","enabled":true,"trigger":{"kind":"interval","interval_seconds":60},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all"}}`
+		require.Greater(t, len(padded), cron.DefinitionLimit)
+		response := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/jobs/validate", project.ID), padded, "")
+		var out db.CronValidation
+		require.NoError(t, json.Unmarshal(readClose(t, response), &out))
+		require.True(t, out.Valid, "%v", out.Errors)
+		response = doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), strings.Replace(padded, `{"name":"Padded",`, `{"actor":"operator","name":"Padded",`, 1), "")
+		require.Equal(t, http.StatusCreated, response.StatusCode, string(readClose(t, response)))
+	})
 	t.Run("enabled is required as on create", func(t *testing.T) {
 		definition := map[string]any{"version": 1, "kind": "job", "trigger": map[string]any{"kind": "manual"}, "action": map[string]any{"kind": "execute", "prompt": "Inspect"}, "issue": map[string]any{"kind": "per-run", "title": "Inspection"}, "overlap": "forbid", "catchup": "all"}
 		body := map[string]any{"name": "Inspect", "definition": definition}

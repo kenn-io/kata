@@ -67,6 +67,32 @@ func checkCronValidate(t *testing.T, s db.Storage) error {
 	require.False(t, out.Valid)
 	require.Equal(t, "document", out.Errors[0].Stage)
 	require.Contains(t, out.Errors[0].Message, "enabled is required")
+	// A save bounds the definition it stores, not the bytes it was sent in, so
+	// padding and escapes that re-encode under the limit validate like they save.
+	sizedWorkflow := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "review", Kind: "prompt", Prompt: "Review"}}}
+	paddedWorkflow, err := json.Marshal(sizedWorkflow)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		raw      []byte
+		workflow bool
+	}{
+		{"job whitespace", []byte("{" + strings.Repeat(" ", cron.DefinitionLimit+1) + string(raw[1:])), false},
+		{"job escapes", []byte(strings.Replace(string(raw), `"`+job.Action.Prompt+`"`, `"`+strings.Repeat(`\u0061`, cron.DefinitionLimit/6+1)+`"`, 1)), false},
+		{"workflow whitespace", []byte("{" + strings.Repeat(" ", cron.DefinitionLimit+1) + string(paddedWorkflow[1:])), true},
+	} {
+		sized := in
+		sized.Raw = tc.raw
+		require.Greater(t, len(sized.Raw), cron.DefinitionLimit, tc.name)
+		out = validate(sized, tc.workflow)
+		require.True(t, out.Valid, "%s: %v", tc.name, out.Errors)
+	}
+	tooLarge := in
+	tooLarge.Raw = []byte(strings.Replace(string(raw), `"`+job.Action.Prompt+`"`, `"`+strings.Repeat("a", cron.DefinitionLimit)+`"`, 1))
+	out = validate(tooLarge, false)
+	require.False(t, out.Valid)
+	require.Equal(t, "document", out.Errors[0].Stage)
+	require.Contains(t, out.Errors[0].Message, "size limit")
 	stored, _, err := s.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: out.Name, Definition: job, Actor: "operator"})
 	require.NoError(t, err)
 	foreign, _, err := s.PutCronJob(ctx, db.PutCronJob{ProjectID: other.ID, Name: "Foreign", Definition: job, Actor: "operator"})
