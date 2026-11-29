@@ -109,7 +109,9 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	require.Equal(t, []cronRef{{cronRuns, "r3"}, {cronRuns, "r2"}, {cronLoadOlder, historyJob}}, refs)
 
 	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	require.Contains(t, stripANSI(renderCron(m)), "▶ ↵ Load older runs")
 	m, cmd = pressEnter(m)
+	require.Contains(t, stripANSI(renderCron(m)), "▶ Loading older runs…")
 	text, _ = historyView(m)
 	require.Contains(t, text, "Loading older runs…")
 	require.Contains(t, text, "Sample: 2 observations")
@@ -122,6 +124,9 @@ func TestCronJobDetailPagesOlderRuns(t *testing.T) {
 	require.Contains(t, text, "End of run history")
 	require.NotContains(t, text, "Load older")
 	require.Equal(t, []cronRef{{cronRuns, "r3"}, {cronRuns, "r2"}, {cronRuns, "r1"}}, refs)
+	require.Contains(t, stripANSI(renderCron(m)), "▶ succeeded · ")
+	m, _ = pressEnter(m)
+	require.Contains(t, stripANSI(m.viewBody()), "Oldest page")
 }
 
 func TestCronJobHistoryFailuresRetryTheSameCursor(t *testing.T) {
@@ -475,4 +480,56 @@ func TestCronJobHistoryReplyUnderDescendantAndCopy(t *testing.T) {
 	m = sendRune(m, 'h')
 	text, _ := historyView(m)
 	require.Contains(t, text, "First")
+}
+
+func TestCronJobHistorySelectionSurvivesUpdates(t *testing.T) {
+	useInstantTicks(t)
+	m, a := historyFixture(t, map[string]cronTestPage{
+		historyJob + "@":   {runs: []generated.CronRun{historyRun("r2", "running", "Selected", time.Hour)}, next: "r2"},
+		historyJob + "@r2": {runs: []generated.CronRun{historyRun("r1", "failed", "Older", 2*time.Hour)}},
+	})
+	m, cmd := pressEnter(m)
+	m = drainCron(m, cmd)
+	selected := cronRef{cronRuns, "r2"}
+	assertSelected := func(m Model) {
+		t.Helper()
+		_, _, lines := cronScreen(m)
+		require.Equal(t, selected, lines[*m.cronCursor()].target)
+	}
+	m = cursorOn(t, m, selected)
+	a.pages[historyJob+"@"] = cronTestPage{err: errors.New("offline")}
+	m, cmd = updateModel(m, keyRune('r'))
+	assertSelected(m) // refreshing notice appears
+	m = drainCron(m, cmd)
+	assertSelected(m) // failure replaces notice
+	a.pages[historyJob+"@"] = cronTestPage{runs: []generated.CronRun{historyRun("r3", "running", "New", 0), historyRun("r2", "running", "Selected", time.Hour)}, next: "r2"}
+	m, cmd = updateModel(m, keyRune('r'))
+	assertSelected(m)
+	m = drainCron(m, cmd)
+	assertSelected(m) // notice disappears and a new run precedes it
+	data := *m.cron.data
+	data.jobs = slices.Clone(data.jobs)
+	data.jobs[0].Definition = m.cron.data.jobs[0].Definition
+	data.jobs[0].Name = "A renamed job"
+	// A longer definition shifts the rendered history rows.
+	data.jobs[0].Definition.Issue = nil
+	beforeProjectCursor := *m.cronCursor()
+	m, _ = updateModel(m, cronLoadedMsg(data))
+	assertSelected(m)
+	require.NotEqual(t, beforeProjectCursor, *m.cronCursor())
+	m = cursorOn(t, m, cronRef{cronLoadOlder, historyJob})
+	m, cmd = pressEnter(m)
+	m = drainCron(m, cmd)
+	_, _, lines := cronScreen(m)
+	require.Equal(t, cronRef{cronRuns, "r1"}, lines[*m.cronCursor()].target)
+	m = cursorOn(t, m, selected)
+	m, _ = updateModel(m, eventReceivedMsg{eventType: "cron.run.observed", projectID: 7})
+	assertSelected(m) // freshness notice appears after older pages
+
+	// If the selected run disappears, retain the prior positional fallback.
+	a.pages[historyJob+"@"] = cronTestPage{runs: []generated.CronRun{historyRun("r3", "running", "New", 0)}}
+	m, cmd = updateModel(m, keyRune('r'))
+	beforeReply := *m.cronCursor()
+	m = drainCron(m, cmd)
+	require.Equal(t, beforeReply, *m.cronCursor())
 }

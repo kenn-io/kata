@@ -478,7 +478,16 @@ func TestCronIndependentFailuresAndRetainedRows(t *testing.T) {
 				require.Contains(t, stripANSI(m.viewBody()), "unknown")
 				require.NotContains(t, stripANSI(m.viewBody()), "0 jobs")
 			}
-			m = sendKey(m, tea.KeyEnter)
+			if tc.tab == '2' {
+				a.pages = map[string]cronTestPage{historyJob + "@": {runs: []generated.CronRun{historyRun("job-run", "succeeded", "Job history success", time.Hour)}}}
+				var historyCmd tea.Cmd
+				m, historyCmd = pressEnter(m)
+				require.NotNil(t, historyCmd)
+				m = drainCron(m, historyCmd)
+				require.Equal(t, []string{historyJob + "@"}, a.jobReads)
+			} else {
+				m = sendKey(m, tea.KeyEnter)
+			}
 			_, _, lines := cronScreen(m)
 			var document string
 			for _, line := range lines {
@@ -490,6 +499,7 @@ func TestCronIndependentFailuresAndRetainedRows(t *testing.T) {
 				require.NotContains(t, document, "Used by (0)")
 			case tc.tab == '2':
 				// A job reads its own runs, so the project sample's failure does not apply.
+				require.Contains(t, document, "Job history success")
 				require.NotContains(t, document, "Loaded runs · unavailable")
 			default:
 				require.Contains(t, document, "Loaded runs · unavailable")
