@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// A new sender must not expose an run session to a receiver that predates
+// A new sender must not expose a run session to a receiver that predates
 // the feature, even when that receiver cannot enforce a request header itself.
 func TestRunSessionClientPreflight(t *testing.T) {
 	for _, relay := range []bool{false, true} {
@@ -25,9 +25,11 @@ func TestRunSessionClientPreflight(t *testing.T) {
 					assert.Contains(t, r.Header.Get(db.EventFeaturesHeader), "cron_run_sessions_v1")
 					if r.Method == http.MethodGet {
 						assert.Equal(t, "/api/v1/projects/42/federation/metadata", r.URL.Path)
+						features := db.CronEventFeature
 						if capable {
-							w.Header().Set(db.EventFeaturesHeader, "cron_run_sessions_v1,cron_v1")
+							features = db.MergeEventFeatures(features, db.CronRunSessionsEventFeature)
 						}
+						w.Header().Set(db.EventFeaturesHeader, features)
 						_, _ = w.Write([]byte(`{}`))
 						return
 					}
