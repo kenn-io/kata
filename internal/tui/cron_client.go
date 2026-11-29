@@ -266,3 +266,19 @@ func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid strin
 	}
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
 }
+
+// ListCronRuntimes reads the selected daemon's local observations.
+func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) ([]generated.Runtime, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	wire, callErr := client.ListCronRuntimesWithResponse(ctx, &generated.ListCronRuntimesRequestOptions{PathParams: &generated.ListCronRuntimesPath{ProjectID: projectID}})
+	if wire == nil {
+		return nil, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return nil, err
+	}
+	return wire.JSON200.Runtimes, nil
+}

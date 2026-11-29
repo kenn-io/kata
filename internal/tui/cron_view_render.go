@@ -247,6 +247,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 	case cronJobs:
 		if j := p.job(ref.uid); j != nil {
 			name = j.Name
+			d.field("Author", authorname.Display(j.Author))
 			d.field("State", cronJobState(*j))
 			d.field("Schedule", cronSchedule(j.Definition.Trigger))
 			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 {
@@ -256,6 +257,14 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				}
 			}
 			d.field("Action", cronAction(p, *j))
+			if p.runtimesAvailable && j.Definition.Action.Kind == "execute" {
+				count := observedRuntimeCount(p.runtimes, *j)
+				noun := "runtimes"
+				if count == 1 {
+					noun = "runtime"
+				}
+				d.field("Observed runtimes", fmt.Sprintf("%d matching live %s here", count, noun))
+			}
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
 				cronDefinitionLink(&d, p, uid, "", "", true)
 			}
@@ -301,6 +310,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 	case cronWorkflows:
 		if w := p.workflow(ref.uid); w != nil {
 			name = w.Name
+			d.field("Author", authorname.Display(w.Author))
 			d.section("About")
 			d.text(deref(w.Definition.About), cronRef{})
 			d.section("Input")
@@ -539,4 +549,16 @@ func cronHelp(m Model) string {
 	}
 	body = append(body, renderHelpGroup([]helpSection{{title: "Cron keys", rows: cronKeyRows(m)}}))
 	return strings.Join(body, "\n")
+}
+
+func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) int {
+	executor, _ := job.Definition.Options["executor"].(string)
+	adapter, _ := job.Definition.Options["adapter"].(string)
+	count := 0
+	for _, runtime := range runtimes {
+		if runtime.Status == generated.CronRuntimeLive && (executor == "" || runtime.Label == executor) && (adapter == "" || runtime.Adapter == adapter) {
+			count++
+		}
+	}
+	return count
 }
