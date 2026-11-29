@@ -21,6 +21,10 @@ func TestRecurringPayloadFeatures(t *testing.T) {
 		kind, payload string
 		required      string
 	}{
+		{"cron.run.observed", `{"summary":{"sessions":[]}}`, "cron_run_sessions_v1,cron_v1"},
+		{"cron.run.snapshot", `{"summary":{"sessions_incomplete":false}}`, "cron_run_sessions_v1,cron_v1"},
+		{"cron.run.observed", `{"summary":{"note":"sessions"}}`, "cron_v1"},
+		{"issue.created", `{"summary":{"sessions":[]}}`, ""},
 		{"cron.job.created", `{"definition":{"action":{"kind":"notify"},"issue":{"kind":"per-run","parent_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}}}`, "cron_v1"},
 		{"issue.created", `{"metadata":{"cron.occurrence":{"version":1}}}`, "cron_v1"},
 		{"issue.created", `{"metadata":{"cron.occurrence":{"version":1},"deadline_on":"2026-01-15[Europe/Paris]"}}`, "cron_v1,issue_date_zone_v1"},
