@@ -19,7 +19,7 @@ import (
 const EventTimestampFormat = "2006-01-02T15:04:05.000Z"
 
 // ProjectMetadataAdoptionPayload encodes existing project metadata as a
-// synthetic from-empty diff for a federation adoption baseline.
+// synthetic baseline diff for federation adoption and relay checkpoints.
 func ProjectMetadataAdoptionPayload(metadata JSONBlob) (string, error) {
 	current := map[string]jsontext.Value{}
 	if len(metadata) > 0 {
@@ -33,7 +33,13 @@ func ProjectMetadataAdoptionPayload(metadata JSONBlob) (string, error) {
 	}
 	diff := make(map[string]diffEntry, len(current))
 	for key, value := range current {
-		diff[key] = diffEntry{From: nil, To: value}
+		entry := diffEntry{To: value}
+		if isNewerCronTally(key, value) {
+			// Both folds use a non-null scalar source to replace the whole
+			// value. A from-empty merge drops nested nulls in newer tallies.
+			entry.From = false
+		}
+		diff[key] = entry
 	}
 	payload, err := json.Marshal(struct {
 		Diff map[string]diffEntry `json:"diff"`

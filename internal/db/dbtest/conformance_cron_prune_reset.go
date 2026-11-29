@@ -52,7 +52,7 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 			require.NoError(t, err)
 		}
 	}
-	replicaProject = installPruneReplica(t, replica, store, fixture.project, grants[0].RelayBindingUID, initial, true)
+	replicaProject = installCheckpointReplica(t, replica, store, fixture.project, grants[0].RelayBindingUID, initial, true)
 	leaf := backend.Open(t)
 	t.Cleanup(func() { _ = leaf.Close() })
 	parentToken, err := uid.New()
@@ -64,7 +64,7 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 	drainRelayGrant(t, replica, child.Enrollment.RelayBindingUID, child.Enrollment.RelayResetEpoch)
 	forwarded, err := replica.(db.RelayResetStore).CreateRelayReset(ctx, child.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.NoError(t, err)
-	leafProject := installPruneReplica(t, leaf, replica, replicaProject, child.Enrollment.RelayBindingUID, forwarded, false)
+	leafProject := installCheckpointReplica(t, leaf, replica, replicaProject, child.Enrollment.RelayBindingUID, forwarded, false)
 	_, err = replica.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch), child.Enrollment.RelayBindingUID, db.RelayStreamEvent, 100)
 	require.NoError(t, err)
 	drainRelayGrant(t, replica, child.Enrollment.RelayBindingUID, forwarded.Translation.Authority.Epoch)
@@ -82,6 +82,15 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 			require.NoError(t, err)
 			require.False(t, required)
 		}
+	}
+	targets := []struct {
+		store   db.Storage
+		project db.Project
+	}{{replica, replicaProject}, {leaf, leafProject}}
+	for _, target := range targets {
+		runs, err := target.store.ListCronRuns(ctx, db.CronRunList{ProjectID: target.project.ID})
+		require.NoError(t, err)
+		require.Len(t, runs, 2)
 	}
 	pruned, err := store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.project.ID, Actor: "operator", Before: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), Keep: 1})
 	require.NoError(t, err)
@@ -115,10 +124,7 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 	forwarded, err = replica.(db.RelayResetStore).CreateRelayReset(ctx, child.Enrollment.RelayBindingUID, db.RootAttributionSigner{})
 	require.NoError(t, err)
 	require.NoError(t, leaf.(db.RelayResetStore).InstallRelayReset(ctx, child.Enrollment.RelayBindingUID, forwarded.Manifest, forwarded.Snapshot, forwarded.Translation))
-	for _, target := range []struct {
-		store   db.Storage
-		project db.Project
-	}{{replica, replicaProject}, {leaf, leafProject}} {
+	for _, target := range targets {
 		retained, err := target.store.ListCronRuns(ctx, db.CronRunList{ProjectID: target.project.ID})
 		require.NoError(t, err)
 		require.Len(t, retained, 1)
@@ -135,9 +141,7 @@ func mustRootPin(t *testing.T, store db.Storage, projectUID string) db.RootKeyPi
 	return pin
 }
 
-// installPruneReplica starts with the old checkpoint too, proving replacement
-// clears existing rows at both the relay and its leaf.
-func installPruneReplica(t *testing.T, target, upstream db.Storage, source db.Project, binding string, checkpoint db.RelayResetCheckpoint, serve bool) db.Project {
+func installCheckpointReplica(t *testing.T, target, upstream db.Storage, source db.Project, binding string, checkpoint db.RelayResetCheckpoint, serve bool) db.Project {
 	t.Helper()
 	ctx := t.Context()
 	project, err := target.CreateProjectWithUID(ctx, "replica-project", source.UID)
@@ -155,9 +159,6 @@ func installPruneReplica(t *testing.T, target, upstream db.Storage, source db.Pr
 	_, err = target.SetRelayBindingConfig(ctx, project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: binding, AuthorityUID: pin.AuthorityUID, UpstreamInstanceUID: upstream.InstanceUID(), HubPath: path, LocalActor: "relay-member", ServeDownstream: serve, ResetEpoch: 1})
 	require.NoError(t, err)
 	require.NoError(t, target.(db.RelayResetStore).InstallRelayReset(ctx, binding, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
-	runs, err := target.ListCronRuns(ctx, db.CronRunList{ProjectID: project.ID})
-	require.NoError(t, err)
-	require.Len(t, runs, 2)
 	return project
 }
 

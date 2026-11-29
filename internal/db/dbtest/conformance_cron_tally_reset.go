@@ -127,7 +127,7 @@ func oldPeerJSON(t *testing.T, raw []byte) []byte {
 // peer whose ordinary metadata fold still recursively merges object values.
 // SQL deliberately supplies divergent retained history and current inventory:
 // a matching update event could mask a missing authoritative reset overlay.
-func checkCronTallyResetInventory(t *testing.T, store db.Storage) error {
+func checkCronTallyResetInventory(t *testing.T, store db.Storage, backend Backend) error {
 	// The legacy fold applies from/to changes rather than overwriting unchanged
 	// nested fields. Keep this independent oracle check: neither a project-path
 	// regression nor an oracle regression is subsumed by the issue fold test.
@@ -148,7 +148,7 @@ func checkCronTallyResetInventory(t *testing.T, store db.Storage) error {
 		require.Equal(t, metadata.NormalizeJSON(folded.ProjectMetadata["example-project"]), metadata.NormalizeJSON(legacy), tc.initial)
 	}
 	ctx := t.Context()
-	for i, mode := range []string{"removed kind", "removed key", "empty inventory"} {
+	for i, mode := range []string{"removed kind", "removed key", "empty inventory", "newer tally"} {
 		fixture := newRelayLinkBoundaryFixture(t, store, fmt.Sprintf("tally-reset-%d", i))
 		a, err := uid.New()
 		require.NoError(t, err)
@@ -169,6 +169,15 @@ func checkCronTallyResetInventory(t *testing.T, store db.Storage) error {
 			}
 			fields[db.CronTallyPrefix+a] = db.CronTallyValue{Version: 1, Groups: groups}
 		}
+		peer, err := uid.New()
+		require.NoError(t, err)
+		var replica db.Storage
+		if mode == "newer tally" {
+			fields[db.CronTallyPrefix+a] = jsontext.Value(`{"version":2,"groups":{"job":{"count":9007199254740993,"optional":null}}}`)
+			replica = backend.Open(t)
+			t.Cleanup(func() { _ = replica.Close() })
+			peer = replica.InstanceUID()
+		}
 		diff := map[string]any{}
 		for k, v := range prior {
 			diff[k] = map[string]any{"from": nil, "to": v}
@@ -184,8 +193,6 @@ func checkCronTallyResetInventory(t *testing.T, store db.Storage) error {
 		current, err := json.Marshal(fields)
 		require.NoError(t, err)
 		_, err = q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, string(current), fixture.project.ID)
-		require.NoError(t, err)
-		peer, err := uid.New()
 		require.NoError(t, err)
 		grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: fixture.project.ID, ParentTokenID: fixture.parentTokenID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion})
 		require.NoError(t, err)
@@ -205,6 +212,12 @@ func checkCronTallyResetInventory(t *testing.T, store db.Storage) error {
 			}
 		}
 		require.True(t, found, "source history remains byte-identical")
+		if replica != nil {
+			installed := installCheckpointReplica(t, replica, store, fixture.project, grant.Enrollment.RelayBindingUID, checkpoint, false)
+			installed, err = replica.ProjectByID(ctx, installed.ID)
+			require.NoError(t, err)
+			require.Equal(t, string(metadata.NormalizeJSON(current)), string(metadata.NormalizeJSON(jsontext.Value(installed.Metadata))))
+		}
 		upgraded := db.FoldEvents(remoteEventsToFold(events))
 		require.Equal(t, metadata.NormalizeJSON(current), metadata.NormalizeJSON(upgraded.ProjectMetadata[fixture.project.UID]))
 		old, err := json.Marshal(oldPeerMetadata(t, events))

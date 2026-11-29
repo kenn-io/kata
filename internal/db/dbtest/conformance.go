@@ -75,7 +75,7 @@ var storageScenarios = []scenario{
 	{name: "cron run tally concurrent", run: checkCronRunTallyConcurrent},
 	{name: "cron run counts", methods: []string{"CronRunCounts", "ProjectAccessSnapshotCheck"}, run: checkCronRunCounts},
 	{name: "cron run counts snapshot", run: checkCronRunCountsSnapshot},
-	{name: "cron tally reset inventory", run: checkCronTallyResetInventory},
+	{name: "cron tally reset inventory", runWithBackend: checkCronTallyResetInventory},
 	{name: "cron tally adoption", run: checkCronTallyAdoption},
 	{name: "cron tally legacy duplicate", run: checkCronTallyLegacyDuplicate},
 	{name: "cron tally adoption chunk", run: checkCronTallyAdoptionChunk},
