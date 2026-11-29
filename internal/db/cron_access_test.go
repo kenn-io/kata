@@ -32,12 +32,15 @@ func TestDecodeCronAccessPolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(math.MaxInt64), got.Revision)
 	for _, raw := range []string{
-		`null`, `{}`, `{"version":2,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"}}`,
-		`{"version":1,"revision":0,"define":{"mode":"any"},"observe":{"mode":"any"}}`,
-		`{"version":1,"revision":1,"define":{"mode":"unknown"},"observe":{"mode":"any"}}`,
-		`{"version":1,"revision":1,"define":{"mode":"teams","team_uids":["invalid"]},"observe":{"mode":"any"}}`,
-		`{"version":1,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"},"extra":true}`,
-		`{"version":1,"version":1,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"}}`,
+		`null`, `{}`,
+		// The next six cases state every grant list and are valid except for the
+		// one member they name, so only that validation can reject each.
+		`{"version":2,"revision":1,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"revision":0,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"revision":1,"define":{"mode":"unknown","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"revision":1,"define":{"mode":"teams","team_uids":["invalid"]},"observe":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"revision":1,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]},"extra":true}`,
+		`{"version":1,"version":1,"revision":1,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`,
 		// A present document must state every grant list. A missing or null list
 		// must fail closed instead of becoming an empty, unrestricted grant.
 		`{"version":1,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"}}`,

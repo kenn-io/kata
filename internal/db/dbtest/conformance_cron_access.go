@@ -302,18 +302,41 @@ func checkCronAccessBackup(t *testing.T, target db.Storage, backend Backend) err
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 	// Typed records validate references and revisions before replacing state.
+	// Each candidate replaces the exported policy, so it is the only policy
+	// record for its project and nothing else can reject the replay.
 	missing, err := uid.New()
 	require.NoError(t, err)
-	for _, invalid := range []db.ProjectCronAccessPolicy{
-		{ProjectUID: missing, Define: db.CronGrant{Mode: "any"}, Observe: db.CronGrant{Mode: "any"}, Revision: 1},
-		{ProjectUID: project.UID, Define: db.CronGrant{Mode: "teams", TeamUIDs: []string{missing}}, Observe: db.CronGrant{Mode: "any"}, Revision: 1},
-		{ProjectUID: project.UID, Define: db.CronGrant{Mode: "any"}, Observe: db.CronGrant{Mode: "any"}, Revision: 0},
+	withPolicy := func(candidate db.ProjectCronAccessPolicy) []db.ImportRecord {
+		replaced := false
+		var candidateRecords []db.ImportRecord
+		for _, record := range records {
+			if record.ImportKind() == "project_cron_access_policy" {
+				record, replaced = &candidate, true
+			}
+			candidateRecords = append(candidateRecords, record)
+		}
+		require.True(t, replaced, "exported policy record absent")
+		return candidateRecords
+	}
+	for _, invalid := range []struct {
+		name     string
+		policy   db.ProjectCronAccessPolicy
+		wantIs   error
+		wantText string
+	}{
+		{name: "unknown project", policy: db.ProjectCronAccessPolicy{ProjectUID: missing, Define: db.CronGrant{Mode: "any"}, Observe: db.CronGrant{Mode: "any"}, Revision: 1}, wantIs: db.ErrNotFound},
+		{name: "unknown team", policy: db.ProjectCronAccessPolicy{ProjectUID: project.UID, Define: db.CronGrant{Mode: "teams", TeamUIDs: []string{missing}}, Observe: db.CronGrant{Mode: "any"}, Revision: 1}, wantIs: db.ErrCronAccessTeamNotFound},
+		{name: "zero revision", policy: db.ProjectCronAccessPolicy{ProjectUID: project.UID, Define: db.CronGrant{Mode: "any"}, Observe: db.CronGrant{Mode: "any"}, Revision: 0}, wantText: "invalid cron policy record"},
 	} {
-		candidate := append(append([]db.ImportRecord{}, records...), &invalid)
-		require.Error(t, target.ImportReplay(ctx, candidate, db.ImportOptions{}))
+		err := target.ImportReplay(ctx, withPolicy(invalid.policy), db.ImportOptions{})
+		if invalid.wantIs != nil {
+			require.ErrorIs(t, err, invalid.wantIs, invalid.name)
+		} else {
+			require.ErrorContains(t, err, invalid.wantText, invalid.name)
+		}
 		got, err := target.CronAccessPolicy(ctx, project.UID)
 		require.NoError(t, err)
-		require.Equal(t, before, got)
+		require.Equal(t, before, got, invalid.name)
 	}
 	_, err = db.PrepareProjectMergeRecords([]db.ImportRecord{&before}, db.ProjectMergeOffsets{}, nil)
 	require.Error(t, err)
