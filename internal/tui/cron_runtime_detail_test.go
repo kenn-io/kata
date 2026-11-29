@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func TestCronRuntimeDetailRetainedCountAsOfLastRefresh(t *testing.T) {
 		rendered.WriteString(line.text)
 		rendered.WriteByte('\n')
 	}
-	require.Contains(t, rendered.String(), "Observed runtimes: 1 matching live runtime here as of last cron refresh")
+	require.Contains(t, rendered.String(), "Observed runtimes: 1 matching live runtime here as of last successful inventory read")
 }
 
 func TestCronRuntimeDetailWhitespaceSelectorsAreAbsent(t *testing.T) {
@@ -49,7 +50,7 @@ func TestCronRuntimeDetailUnknownInventory(t *testing.T) {
 		rendered.WriteString(line.text)
 		rendered.WriteByte('\n')
 	}
-	require.Contains(t, rendered.String(), "Observed runtimes: unknown (no retained observation history) as of last cron refresh")
+	require.Contains(t, rendered.String(), "Observed runtimes: unknown (no retained observation history) as of last successful inventory read")
 }
 
 func TestCronRuntimeDetailMeasuredZero(t *testing.T) {
@@ -63,16 +64,17 @@ func TestCronRuntimeDetailMeasuredZero(t *testing.T) {
 		rendered.WriteString(line.text)
 		rendered.WriteByte('\n')
 	}
-	require.Contains(t, rendered.String(), "Observed runtimes: 0 matching live runtimes here as of last cron refresh")
+	require.Contains(t, rendered.String(), "Observed runtimes: 0 live runtimes here as of last successful inventory read")
 }
 
 type cronRuntimeReadTestAPI struct {
 	*cronReadTestAPI
 	inventory *generated.RuntimeInventory
+	err       error
 }
 
 func (a *cronRuntimeReadTestAPI) ListCronRuntimes(_ context.Context, _ int64) (*generated.RuntimeInventory, error) {
-	return a.inventory, nil
+	return a.inventory, a.err
 }
 
 func TestCronRuntimeDetailRefreshRetainsInventoryState(t *testing.T) {
@@ -90,5 +92,47 @@ func TestCronRuntimeDetailRefreshRetainsInventoryState(t *testing.T) {
 		rendered.WriteString(line.text)
 		rendered.WriteByte('\n')
 	}
-	require.Contains(t, rendered.String(), "Observed runtimes: unknown (no retained observation history) as of last cron refresh")
+	require.Contains(t, rendered.String(), "Observed runtimes: unknown (no retained observation history) as of last successful inventory read")
+}
+
+func TestCronRuntimeRefreshFailureRecoveryAndFences(t *testing.T) {
+	m := cronFixture(t)
+	old := &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}}
+	m.cron.data.runtimes = old
+	reader := &cronRuntimeReadTestAPI{cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}}, err: errors.New("unavailable")}
+	m.api = reader
+	failed := m.fetchCron()().(cronLoadedMsg)
+	m = m.cronLoaded(failed)
+	require.Same(t, old, m.cron.data.runtimes)
+	reader.err = nil
+	reader.inventory = &generated.RuntimeInventory{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryUnknown}}
+	recovered := m.fetchCron()().(cronLoadedMsg)
+	m = m.cronLoaded(recovered)
+	require.Same(t, reader.inventory, m.cron.data.runtimes)
+	failed.conn++
+	m = m.cronLoaded(failed)
+	require.Same(t, reader.inventory, m.cron.data.runtimes)
+	failed.conn--
+	failed.scope++
+	m = m.cronLoaded(failed)
+	require.Same(t, reader.inventory, m.cron.data.runtimes)
+}
+
+func TestCronRuntimeDetailUnsupportedStatesUnavailable(t *testing.T) {
+	job := generated.CronJob{UID: "job"}
+	job.Definition.Action.Kind = "execute"
+	for _, inventory := range []*generated.RuntimeInventory{
+		{Inventory: generated.RuntimeInventoryState{State: "future"}, Runtimes: []generated.Runtime{{Status: generated.CronRuntimeLive}}},
+		{Inventory: generated.RuntimeInventoryState{State: generated.CronRuntimeInventoryReady}, Runtimes: []generated.Runtime{{Status: generated.CronRuntimeLive}, {Status: "future"}}},
+	} {
+		m := Model{width: 120, cron: cronState{data: &cronData{jobs: []generated.CronJob{job}, runtimes: inventory}}}
+		_, _, lines := cronDetail(m, cronRef{cronJobs, "job"})
+		var rendered strings.Builder
+		for _, line := range lines {
+			rendered.WriteString(line.text)
+			rendered.WriteByte('\n')
+		}
+		require.Contains(t, rendered.String(), "Observed runtimes: unavailable")
+		require.NotContains(t, rendered.String(), "1 matching live")
+	}
 }

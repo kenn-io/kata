@@ -257,15 +257,22 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			}
 			d.field("Action", cronAction(p, *j))
 			if p.runtimes != nil && j.Definition.Action.Kind == "execute" {
-				if p.runtimes.Inventory.State == generated.CronRuntimeInventoryUnknown {
-					d.field("Observed runtimes", "unknown (no retained observation history) as of last cron refresh")
-				} else {
+				switch {
+				case !supportedRuntimeInventory(p.runtimes):
+					d.field("Observed runtimes", "unavailable (unsupported inventory or runtime state)")
+				case p.runtimes.Inventory.State == generated.CronRuntimeInventoryUnknown:
+					d.field("Observed runtimes", "unknown (no retained observation history) as of last successful inventory read")
+				default:
 					count := observedRuntimeCount(p.runtimes.Runtimes, *j)
 					noun := "runtimes"
 					if count == 1 {
 						noun = "runtime"
 					}
-					d.field("Observed runtimes", fmt.Sprintf("%d matching live %s here as of last cron refresh", count, noun))
+					qualifier := "live"
+					if adapter, ok := j.Definition.Options["adapter"].(string); ok && strings.TrimSpace(adapter) != "" {
+						qualifier = "matching live"
+					}
+					d.field("Observed runtimes", fmt.Sprintf("%d %s %s here as of last successful inventory read", count, qualifier, noun))
 				}
 			}
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
@@ -565,4 +572,21 @@ func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) i
 		}
 	}
 	return count
+}
+
+// supportedRuntimeInventory avoids interpreting future protocol states as a count.
+func supportedRuntimeInventory(inventory *generated.RuntimeInventory) bool {
+	switch inventory.Inventory.State {
+	case generated.CronRuntimeInventoryUnknown, generated.CronRuntimeInventoryWarming, generated.CronRuntimeInventoryReady:
+	default:
+		return false
+	}
+	for _, runtime := range inventory.Runtimes {
+		switch runtime.Status {
+		case generated.CronRuntimeLive, generated.CronRuntimeExpired:
+		default:
+			return false
+		}
+	}
+	return true
 }
