@@ -287,6 +287,7 @@ var storageScenarios = []scenario{
 	{name: "cron validate dependencies", methods: []string{}, run: checkCronValidateDependencies},
 	{name: "cron validate collisions", methods: []string{}, run: checkCronValidateCollisions},
 	{name: "cron validate native collisions", methods: []string{}, run: checkCronValidateNativeCollisions},
+	{name: "cron validate read-only spoke", methods: []string{}, run: checkCronValidateReadOnlySpoke},
 	{name: "cron validate fresh native collisions", methods: []string{}, run: checkCronValidateFreshNativeCollision},
 	{name: "cron validate collision read bounds", methods: []string{}, run: checkCronValidateCollisionReadBounds},
 	{name: "native cron constraints", methods: []string{}, run: checkNativeCronConstraints},

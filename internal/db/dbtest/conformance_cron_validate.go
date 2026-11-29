@@ -241,6 +241,45 @@ func checkCronValidateNative(t *testing.T, s db.Storage) error {
 
 // The explicit shared dependency contract rejects missing, foreign and archived
 // endpoints before previewing. It accepts a live dependency without saving it.
+// A pull-only spoke answers from its replica. Validation stays valid and
+// previews, and warns that a save is refused, as the real write is.
+func checkCronValidateReadOnlySpoke(t *testing.T, s db.Storage) error {
+	ctx := t.Context()
+	hub, err := s.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	spoke, err := s.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	_, err = s.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hub.ID, Role: db.FederationRoleHub, HubProjectUID: hub.UID, Enabled: true})
+	require.NoError(t, err)
+	_, err = s.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spoke.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: hub.ID, HubProjectUID: hub.UID,
+		ReplayHorizonEventID: 10, PullCursorEventID: 11, PushCursorEventID: 12, Actor: "sync-agent", AllowInsecure: true, Enabled: true,
+	})
+	require.NoError(t, err)
+	job := cronValidationJob()
+	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: spoke.ID, Name: "Spoke job", Definition: job, Actor: "operator"})
+	require.ErrorIs(t, err, db.ErrFederatedReadOnly)
+	raw, err := json.Marshal(job)
+	require.NoError(t, err)
+	out, err := s.ValidateCronJob(ctx, db.CronValidationInput{ProjectID: spoke.ID, Name: "Spoke job", Raw: raw, From: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC), Count: 1})
+	require.NoError(t, err)
+	require.True(t, out.Valid)
+	require.NotNil(t, out.Schedule)
+	require.Equal(t, []db.CronValidationWarning{{Code: "read_only", Message: "project is a read-only spoke replica; saving is refused until push is enabled"}}, out.Warnings)
+
+	workflow := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "review", Kind: "prompt", Prompt: "Review"}}}
+	_, _, err = s.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: spoke.ID, Name: "Spoke workflow", Definition: workflow, Actor: "operator"})
+	require.ErrorIs(t, err, db.ErrFederatedReadOnly)
+	raw, err = json.Marshal(workflow)
+	require.NoError(t, err)
+	out, err = s.ValidateCronWorkflow(ctx, db.CronValidationInput{ProjectID: spoke.ID, Name: "Spoke workflow", Raw: raw})
+	require.NoError(t, err)
+	require.True(t, out.Valid)
+	require.Len(t, out.Warnings, 1)
+	require.Equal(t, "read_only", out.Warnings[0].Code)
+	return nil
+}
+
 func checkCronValidateDependencies(t *testing.T, s db.Storage) error {
 	ctx := t.Context()
 	project, err := s.CreateProject(ctx, "example-project")
