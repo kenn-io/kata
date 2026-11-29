@@ -36,8 +36,8 @@ func TestCronBundleHistoricalReadBypassesCurrentSDKShape(t *testing.T) {
 	t.Cleanup(server.Close)
 	out, _, err := executeCronCLI(t, server.URL, nil, "export", "--workflow", workflow)
 	require.NoError(t, err)
-	b, err := cron.ParseBundle([]byte(out))
-	require.NoError(t, err)
+	var b cron.Bundle
+	require.NoError(t, json.Unmarshal([]byte(out), &b))
 	require.Contains(t, string(b.Workflows[0].Definition), `[1,9007199254740993]`)
 }
 
@@ -63,8 +63,8 @@ func TestCronBundleHistoricalReadUsesAPIPresence(t *testing.T) {
 	require.Contains(t, string(response.Job.Definition), `"enabled":false`, "the existing API supplies current field presence")
 	out, _, err := executeCronCLI(t, env.URL, nil, "export", "--job", id)
 	require.NoError(t, err)
-	b, err := cron.ParseBundle([]byte(out))
-	require.NoError(t, err)
+	var b cron.Bundle
+	require.NoError(t, json.Unmarshal([]byte(out), &b))
 	require.JSONEq(t, string(response.Job.Definition), string(b.Jobs[0].Definition))
 }
 

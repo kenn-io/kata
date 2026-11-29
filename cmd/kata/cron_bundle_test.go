@@ -39,8 +39,8 @@ func TestCronBundleExportClosureAndFiles(t *testing.T) {
 	out, diagnostic, err := executeCronCLI(t, env.URL, nil, args...)
 	require.NoError(t, err)
 	require.Empty(t, diagnostic)
-	b, err := cron.ParseBundle([]byte(out))
-	require.NoError(t, err)
+	var b cron.Bundle
+	require.NoError(t, json.Unmarshal([]byte(out), &b))
 	require.Equal(t, project.UID, b.Source.ProjectUID)
 	require.Len(t, b.Workflows, 1)
 	require.Len(t, b.Jobs, 2)
@@ -62,8 +62,8 @@ func TestCronBundleExportClosureAndFiles(t *testing.T) {
 	require.Empty(t, fileOut)
 	raw, err := os.ReadFile(file) //nolint:gosec // G304: export path is test-owned under t.TempDir.
 	require.NoError(t, err)
-	_, err = cron.ParseBundle(raw)
-	require.NoError(t, err)
+	var fromFile cron.Bundle
+	require.NoError(t, json.Unmarshal(raw, &fromFile))
 	after, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -86,8 +86,8 @@ func TestCronBundleExportSelectionAndTombstones(t *testing.T) {
 	}
 	out, _, err := executeCronCLI(t, env.URL, nil, "export", "--all")
 	require.NoError(t, err)
-	b, err := cron.ParseBundle([]byte(out))
-	require.NoError(t, err)
+	var b cron.Bundle
+	require.NoError(t, json.Unmarshal([]byte(out), &b))
 	require.Empty(t, b.Jobs)
 	require.Empty(t, b.Workflows)
 	id := cronCLIUID(t)

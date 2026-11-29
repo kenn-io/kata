@@ -1,11 +1,9 @@
 package cron
 
 import (
-	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"maps"
 	"strings"
 	"testing"
 
@@ -21,23 +19,6 @@ func testBundle() Bundle {
 }
 
 func TestBundleRejectsMalformedEnvelope(t *testing.T) {
-	b := testBundle()
-	raw, err := json.Marshal(b)
-	require.NoError(t, err)
-	for name, input := range map[string][]byte{
-		"null": []byte("null"), "array": []byte("[]"), "trailing": append(bytes.Clone(raw), []byte(" {}")...),
-		"unknown":          []byte(strings.Replace(string(raw), `"version":1`, `"unknown":true,"version":1`, 1)),
-		"duplicate member": []byte(strings.Replace(string(raw), `"version":1`, `"version":1,"version":1`, 1)),
-		"oversize":         bytes.Repeat([]byte(" "), BundleLimit+1),
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := ParseBundle(input)
-			require.Error(t, err)
-			if name == "unknown" {
-				require.ErrorIs(t, err, ErrInvalid)
-			}
-		})
-	}
 	cases := map[string]func(*Bundle){
 		"format": func(b *Bundle) { b.Format = "other" }, "version": func(b *Bundle) { b.Version = 2 },
 		"source UID":  func(b *Bundle) { b.Source.ProjectUID = strings.ToLower(bundleTestUID) },
@@ -84,37 +65,6 @@ func TestBundleCountAndEncodedLimit(t *testing.T) {
 	require.NoError(t, b.Validate(), "empty export is valid")
 }
 
-func TestBundleRequiresCatalogArrays(t *testing.T) {
-	raw, err := json.Marshal(testBundle())
-	require.NoError(t, err)
-	var fields map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal(raw, &fields))
-	for _, key := range []string{"jobs", "workflows"} {
-		for _, replacement := range []jsontext.Value{nil, []byte("null")} {
-			clone := maps.Clone(fields)
-			if replacement == nil {
-				delete(clone, key)
-			} else {
-				clone[key] = replacement
-			}
-			input, err := json.Marshal(clone)
-			require.NoError(t, err)
-			_, err = ParseBundle(input)
-			require.Error(t, err, "%s must be an array", key)
-		}
-	}
-}
-
-func TestBundleInputByteBoundary(t *testing.T) {
-	raw, err := json.Marshal(testBundle())
-	require.NoError(t, err)
-	exact := append(raw, bytes.Repeat([]byte(" "), BundleLimit-len(raw))...)
-	_, err = ParseBundle(exact)
-	require.NoError(t, err)
-	_, err = ParseBundle(append(exact, ' '))
-	require.ErrorContains(t, err, "size")
-}
-
 func TestBundleTimestampGrammar(t *testing.T) {
 	for _, stamp := range []string{"2026-11-04T1:00:00Z", "2026-11-04T00:00:00,5Z", "2026-11-04T00:00:00+24:00", "2026-11-04T00:00:00+01:60", "2026-02-30T00:00:00Z"} {
 		b := testBundle()
@@ -138,8 +88,8 @@ func TestBundleOpaqueNumericTokensProperty(t *testing.T) {
 		b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "Historical", Definition: []byte(`{"version":1,"options":{"n":` + spelling + `}}`)}}
 		raw, err := json.Marshal(b)
 		require.NoError(ht, err)
-		parsed, err := ParseBundle(raw)
-		require.NoError(ht, err)
+		var parsed Bundle
+		require.NoError(ht, json.Unmarshal(raw, &parsed))
 		require.Equal(ht, b.Workflows[0].Definition, parsed.Workflows[0].Definition)
 		require.Equal(ht, b.Jobs[0].Definition, parsed.Jobs[0].Definition)
 	}, hegel.WithTestCases(100))
@@ -158,10 +108,6 @@ func TestBundleValidationDoesNotMutateProperty(t *testing.T) {
 		after, err := json.Marshal(b)
 		require.NoError(ht, err)
 		require.Equal(ht, before, after)
-		input := bytes.Clone(before)
-		_, err = ParseBundle(input)
-		require.NoError(ht, err)
-		require.Equal(ht, before, input)
 	}, hegel.WithTestCases(100))
 }
 

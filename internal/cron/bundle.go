@@ -41,28 +41,6 @@ type BundleDefinition struct {
 	Definition jsontext.Value `json:"definition"`
 }
 
-// ParseBundle strictly decodes one bounded archive. New-write validation belongs
-// to import planning, so export remains useful for inspecting historical state.
-func ParseBundle(input []byte) (Bundle, error) {
-	var b Bundle
-	if len(input) > BundleLimit {
-		return b, invalid("bundle exceeds size limit")
-	}
-	if err := json.Unmarshal(input, &b, json.RejectUnknownMembers(true)); err != nil {
-		return b, fmt.Errorf("%w: %v", ErrInvalid, err)
-	}
-	var members map[string]jsontext.Value
-	if err := json.Unmarshal(input, &members); err != nil {
-		return b, fmt.Errorf("%w: %v", ErrInvalid, err)
-	}
-	for _, key := range []string{"jobs", "workflows"} {
-		if members[key].Kind() != '[' {
-			return b, invalid("bundle " + key + " must be an array")
-		}
-	}
-	return b, b.Validate()
-}
-
 // Validate checks structural documents, provenance, limits and workflow closure.
 // Identity is scoped by kind: a workflow and job may share a source UID.
 func (b Bundle) Validate() error {
