@@ -220,10 +220,10 @@ func cronExportBundle(ctx context.Context, a daemonAPI, project projectRef, sele
 	for _, id := range ids {
 		job, err := cron.DecodeJob(jobs[id].Definition)
 		if err != nil {
-			return bundle, err
+			return bundle, fmt.Errorf("job %s: %w", id, err)
 		}
 		if job.Version != 1 {
-			return bundle, cronCLIValidation("unsupported job version")
+			return bundle, cronCLIValidation(fmt.Sprintf("job %s: unsupported job version", id))
 		}
 		ref := job.Action.WorkflowUID
 		if ref == "" {

@@ -159,9 +159,7 @@ prompts and opaque options before sharing a file, since these are operator
 provided content.
 
 Bundles are limited to 16 MiB of encoded JSON, 1000 jobs and workflows combined,
-and 256 KiB per definition. Both catalog arrays are required; empty arrays are valid. Structural fields are strict:
-unknown or duplicate JSON members, trailing input, noncanonical ULIDs, duplicate
-identities within one kind, and missing workflow dependencies are rejected.
+and 256 KiB per definition. Both catalog arrays are present, including when empty.
 Names must trim to 1–256 bytes. A job and workflow may share a UID.
 
 Definitions are sorted by source UID within their kind. Output is deterministic

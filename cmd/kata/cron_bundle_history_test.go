@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -121,5 +122,43 @@ func TestCronBundleExportRejectsFutureJobBeforeFollowingReference(t *testing.T) 
 	t.Cleanup(server.Close)
 	out, _, err := executeCronCLI(t, server.URL, nil, "export", "--job", job)
 	require.ErrorContains(t, err, "unsupported job version")
+	require.ErrorContains(t, err, job)
 	require.Empty(t, out)
+}
+
+func TestCronBundleExportAllIdentifiesInvalidDefinition(t *testing.T) {
+	for _, kind := range []string{"job", "workflow"} {
+		for _, document := range []string{`{"version":2,"steps":[]}`, `{"version":"invalid"}`, `null`} {
+			t.Run(kind+document, func(t *testing.T) {
+				project, id := cronCLIUID(t), cronCLIUID(t)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/api/v1/projects":
+						_, _ = fmt.Fprintf(w, `{"projects":[{"id":7,"name":"spoke-project","uid":%q}]}`, project)
+					case "/api/v1/projects/7":
+						_, _ = io.WriteString(w, `{"aliases":[]}`)
+					case "/api/v1/projects/7/cron/jobs", "/api/v1/projects/7/cron/workflows":
+						key := "jobs"
+						if strings.HasSuffix(r.URL.Path, "workflows") {
+							key = "workflows"
+						}
+						if key == kind+"s" {
+							_, _ = fmt.Fprintf(w, `{%q:[{"uid":%q,"name":"bad","definition":%s}]}`, key, id, document)
+						} else {
+							_, _ = fmt.Fprintf(w, `{%q:[]}`, key)
+						}
+					default:
+						t.Errorf("unexpected route %s", r.URL.Path)
+						http.NotFound(w, r)
+					}
+				}))
+				t.Cleanup(server.Close)
+				out, _, err := executeCronCLI(t, server.URL, nil, "export", "--all")
+				require.ErrorContains(t, err, kind)
+				require.ErrorContains(t, err, id)
+				require.Empty(t, out)
+			})
+		}
+	}
 }

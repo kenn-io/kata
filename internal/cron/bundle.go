@@ -71,24 +71,24 @@ func (b Bundle) Validate() error {
 				return invalid("bundle definition name must be 1-256 bytes")
 			}
 			if entry.Definition.Kind() != '{' {
-				return invalid("bundle definition must be an object")
+				return fmt.Errorf("%s %s: %w", group.kind, entry.UID, invalid("bundle definition must be an object"))
 			}
 			if group.kind == "workflow" {
 				workflow, err := DecodeWorkflow(entry.Definition)
 				if err != nil {
-					return err
+					return fmt.Errorf("workflow %s: %w", entry.UID, err)
 				}
 				if workflow.Version != 1 {
-					return invalid("unsupported workflow version")
+					return fmt.Errorf("workflow %s: %w", entry.UID, invalid("unsupported workflow version"))
 				}
 				workflows[entry.UID] = true
 			} else {
 				job, err := DecodeJob(entry.Definition)
 				if err != nil {
-					return err
+					return fmt.Errorf("job %s: %w", entry.UID, err)
 				}
 				if job.Version != 1 {
-					return invalid("unsupported job version")
+					return fmt.Errorf("job %s: %w", entry.UID, invalid("unsupported job version"))
 				}
 				if ref := job.Action.WorkflowUID; ref != "" && !workflows[ref] {
 					return invalid("bundle is missing workflow " + ref)
