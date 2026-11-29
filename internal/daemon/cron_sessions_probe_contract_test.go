@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -65,7 +66,11 @@ func TestCronObservationSessionsKeptThenCleared(t *testing.T) {
 	})
 }
 
-// A permanent enrollment or project mismatch must not masquerade as an offline hub.
+// Session-bearing observations are admitted only after the hub confirms support,
+// and a permanent enrollment or project mismatch must not masquerade as an
+// offline hub. Rows that succeed (the supported hub, and a session-free
+// observation while the hub client is unavailable) record the run; every other
+// row rejects it and leaves no run or event behind.
 func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 	env := testenv.New(t)
 	store := env.DB
@@ -74,9 +79,16 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 		status                                int
 		features                              string
 		wrongID, wrongUID, transport, changed bool
+		pushOff, clientErr, sessionFree       bool
 		wantStatus                            int
-		wantCode                              string
+		wantCode, wantText                    string
 	}{
+		{name: "supported", status: 200, wantStatus: 200},
+		// The binding gate refuses before any hub contact.
+		{name: "push disabled", pushOff: true, wantStatus: 409, wantCode: "federated_read_only", wantText: "run sessions"},
+		// The client factory fails before any request, unlike the transport row below.
+		{name: "client factory error", clientErr: true, wantStatus: 503, wantCode: "federation_offline"},
+		{name: "session-free with unavailable hub", clientErr: true, sessionFree: true, wantStatus: 200},
 		{name: "unauthorized", status: 401, wantStatus: 409, wantCode: "federation_credential_conflict"},
 		{name: "forbidden", status: 403, wantStatus: 409, wantCode: "federation_credential_conflict"},
 		{name: "missing project", status: 404, wantStatus: 409, wantCode: "federation_binding_conflict"},
@@ -131,12 +143,17 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 			if tc.transport {
 				hub.Close()
 			}
-			_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: true})
+			_, err = store.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 42, HubProjectUID: project.UID, Actor: "worker", Enabled: true, PushEnabled: !tc.pushOff})
 			require.NoError(t, err)
 			credentials := newReplicaCredentialStore()
 			credentials.put(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "private-enrollment-token", Actor: "worker"})
 			cfg := forwardingTestConfig(daemon.ServerConfig{DB: store, FederationCredentials: credentials})
-			cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) { return hub.Client(), nil }
+			cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
+				if tc.clientErr {
+					return nil, errors.New("hub client unavailable")
+				}
+				return hub.Client(), nil
+			}
 			server := daemon.NewServer(cfg)
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			web := httptest.NewServer(server.Handler())
@@ -145,7 +162,11 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 			require.NoError(t, err)
 			runUID, err := uid.New()
 			require.NoError(t, err)
-			body := fmt.Sprintf(`{"job_uid":%q,"definition_event_uid":%q,"actor":"worker","status":"succeeded","expected_revision":0,"summary":{"version":1,"sessions_incomplete":true}}`, job.UID, job.DefinitionEventUID)
+			summary := `{"version":1,"sessions_incomplete":true}`
+			if tc.sessionFree {
+				summary = `{"version":1}`
+			}
+			body := fmt.Sprintf(`{"job_uid":%q,"definition_event_uid":%q,"actor":"worker","status":"succeeded","expected_revision":0,"summary":%s}`, job.UID, job.DefinitionEventUID, summary)
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, fmt.Sprintf("%s/api/v1/projects/%d/cron/runs/%s", web.URL, project.ID, runUID), bytes.NewBufferString(body))
 			require.NoError(t, err)
 			req.Header.Set("Content-Type", "application/json")
@@ -155,12 +176,20 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
 			require.Equal(t, tc.wantStatus, resp.StatusCode, string(raw))
+			if tc.wantStatus == http.StatusOK {
+				run, err := store.CronRun(t.Context(), project.ID, runUID)
+				require.NoError(t, err)
+				require.Equal(t, !tc.sessionFree, run.Summary.HasSessions())
+				return
+			}
 			var result api.ErrorEnvelope
 			require.NoError(t, json.Unmarshal(raw, &result))
 			require.Equal(t, tc.wantCode, result.Error.Code)
 			require.NotEmpty(t, result.Error.Hint)
 			require.NotContains(t, string(raw), "private-enrollment-token")
 			require.NotContains(t, string(raw), "private-hub-response")
+			require.Contains(t, result.Error.Message, tc.wantText)
+			require.NotContains(t, string(raw), "native recurring")
 			_, err = store.CronRun(t.Context(), project.ID, runUID)
 			require.ErrorIs(t, err, db.ErrNotFound)
 			after, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})

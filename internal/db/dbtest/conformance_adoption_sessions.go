@@ -134,9 +134,9 @@ func checkAdoptionSessionFeatures(t *testing.T, store db.Storage) error {
 		}
 		require.NotEmpty(t, prepared)
 		require.Contains(t, prepared, "sessions are described")
-		features, err := db.PayloadRequiredFeatures("cron.run.snapshot", prepared)
-		require.NoError(t, err)
-		require.NotContains(t, features, db.CronRunSessionsEventFeature)
+		// The adoption below advertises no features, so it succeeds only if the prepared
+		// prose snapshot requires none (RequireAdoptionEventFeatures), which is the
+		// feature classification of this payload.
 		_, err = store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: hubUID, Actor: "worker"})
 		require.NoError(t, err)
 		events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 100})

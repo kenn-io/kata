@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -504,116 +505,36 @@ func TestCronSpokeForwardPreservesUIDPath(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, initial.Body.Job.DefinitionEventUID, current.DefinitionEventUID)
 }
-func TestCronSessionObservationRequiresHubFeature(t *testing.T) {
-	for _, mode := range []string{"supported", "unreachable", "push disabled"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
-				if mode == "unreachable" {
-					cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
-						return nil, errors.New("unreachable")
-					}
-				}
-			})
-			definition := cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "skip"}
-			job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Name: "Review", Actor: "tester", Definition: definition})
-			require.NoError(t, err)
-			if mode == "push disabled" {
-				binding, err := f.spoke.DB.FederationBindingByProject(t.Context(), f.sp.ID)
-				require.NoError(t, err)
-				binding.PushEnabled = false
-				_, err = f.spoke.DB.UpsertFederationBinding(t.Context(), binding)
-				require.NoError(t, err)
-			}
-			id := cronHTTPUID(t)
-			before, err := f.spoke.DB.MaxEventID(t.Context())
-			require.NoError(t, err)
-			body := map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "running", "expected_revision": 0, "summary": map[string]any{"version": 1, "sessions": []map[string]string{{"agent": "claude", "session_id": "00000000-0000-4000-8000-000000000001"}}}}
-			response, raw := envDoRaw(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, id), body, nil)
-			if mode == "supported" {
-				require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
-				_, err = f.spoke.DB.CronRun(t.Context(), f.sp.ID, id)
-				require.NoError(t, err)
-				return
-			}
-			if mode == "unreachable" {
-				require.Equalf(t, http.StatusServiceUnavailable, response.StatusCode, "%s", raw)
-			} else {
-				require.Equalf(t, http.StatusConflict, response.StatusCode, "%s", raw)
-				require.Contains(t, string(raw), "federated_read_only")
-				require.Contains(t, string(raw), "run sessions")
-				require.NotContains(t, string(raw), "native recurring")
-			}
-			_, err = f.spoke.DB.CronRun(t.Context(), f.sp.ID, id)
-			require.ErrorIs(t, err, db.ErrNotFound)
-			after, err := f.spoke.DB.MaxEventID(t.Context())
-			require.NoError(t, err)
-			require.Equal(t, before, after)
-		})
-	}
-}
 
-func TestCronSessionFreeObservationsContinueWhenHubUnavailable(t *testing.T) {
-	var unavailable atomic.Bool
-	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
-		original := cfg.FederationHubClient
-		cfg.FederationHubClient = func(ctx context.Context, credential config.FederationCredential) (*http.Client, error) {
-			if unavailable.Load() {
-				return nil, errors.New("unavailable")
-			}
-			return original(ctx, credential)
-		}
-	})
-	definition := cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "skip"}
-	job, _, err := f.spoke.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: f.sp.ID, Name: "Review", Actor: "tester", Definition: definition})
-	require.NoError(t, err)
-	body := map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "running", "expected_revision": 0, "summary": map[string]any{"version": 1, "sessions_incomplete": true}}
-	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, cronHTTPUID(t))
-	response, raw := envDoRaw(t, f.target, http.MethodPut, path, body, nil)
-	require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
-	unavailable.Store(true)
-	body["expected_revision"] = 1
-	body["summary"] = map[string]any{"version": 1}
-	response, raw = envDoRaw(t, f.target, http.MethodPut, path, body, nil)
-	require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
-	var result api.ObserveCronRunResponse
-	require.NoError(t, json.Unmarshal(raw, &result.Body))
-	require.Nil(t, result.Body.Run.Summary.SessionsIncomplete)
-	body["expected_revision"] = 0
-	path = fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, cronHTTPUID(t))
-	response, raw = envDoRaw(t, f.target, http.MethodPut, path, body, nil)
-	require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
-}
-
+// cronObservationGateStore stands in for a backend with advisory project locks.
+// The coordinator discovers TryAcquireFederationProjectSharedLock through its
+// optional backend interface, so the handler's admission is observable without
+// scheduling: the lock is held when the local write starts and released only
+// after the handler returns.
 type cronObservationGateStore struct {
 	db.Storage
-	blocked  atomic.Bool
-	finished chan struct{}
+	held        atomic.Int32
+	acquired    atomic.Int32
+	heldAtWrite atomic.Int32
+}
+
+func (s *cronObservationGateStore) TryAcquireFederationProjectSharedLock(context.Context, int64) (func(), bool, error) {
+	s.acquired.Add(1)
+	s.held.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { s.held.Add(-1) }) }, true, nil
 }
 
 func (s *cronObservationGateStore) ObserveCronRun(ctx context.Context, in db.ObserveCronRun) (db.CronRunObservationResult, error) {
-	started := make(chan struct{})
-	go func() {
-		close(started)
-		// The competing operation must finish after the request releases its gate.
-		release, err := federationcoord.BeginRebind(context.WithoutCancel(ctx), federationcoord.Key(s.InstanceUID(), in.ProjectID), s.Storage, in.ProjectID)
-		if err == nil {
-			release()
-		}
-		close(s.finished)
-	}()
-	<-started
-	select {
-	case <-s.finished:
-	case <-time.After(25 * time.Millisecond):
-		s.blocked.Store(true)
-	}
+	s.heldAtWrite.Store(s.held.Load())
 	return s.Storage.ObserveCronRun(ctx, in)
 }
 
 func TestCronSessionObservationHoldsFederationAdmission(t *testing.T) {
 	var guarded *cronObservationGateStore
 	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
-		guarded = &cronObservationGateStore{Storage: cfg.DB, finished: make(chan struct{})}
+		guarded = &cronObservationGateStore{Storage: cfg.DB}
+		guarded.heldAtWrite.Store(-1)
 		cfg.DB = guarded
 	})
 	definition := cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "skip"}
@@ -623,6 +544,7 @@ func TestCronSessionObservationHoldsFederationAdmission(t *testing.T) {
 	path := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, cronHTTPUID(t))
 	response, raw := envDoRaw(t, f.target, http.MethodPut, path, body, nil)
 	require.Equalf(t, http.StatusOK, response.StatusCode, "%s", raw)
-	require.True(t, guarded.blocked.Load(), "federation admission must remain held through the write")
-	<-guarded.finished
+	require.EqualValues(t, 1, guarded.acquired.Load(), "a session-bearing observation must take the federation admission")
+	require.EqualValues(t, 1, guarded.heldAtWrite.Load(), "federation admission must be held when the write starts")
+	require.Zero(t, guarded.held.Load(), "federation admission must be released after the request")
 }

@@ -820,6 +820,10 @@ func TestCronCLIObservationSessionsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	id := cronCLIUID(t)
 	body := map[string]any{"job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "running", "summary": map[string]any{"version": 1, "sessions": []map[string]string{{"agent": "claude", "session_id": "00000000-0000-4000-8000-000000000001", "step": "main"}}, "sessions_incomplete": true}}
+	// The two invalid inputs fail at different CLI gates, so neither is redundant:
+	// a missing summary passes the request-shape decode and is refused by the
+	// ParseSummary pre-check in callWrite, while a null step is refused earlier by
+	// the typed shape decode. Neither may reach the daemon.
 	_, _, err = executeCronCLI(t, env.URL, strings.NewReader(`{"status":"running"}`), "run", "observe", id, "--json-input", "-")
 	require.ErrorContains(t, err, "invalid run summary")
 	nullStep := strings.Replace(string(mustCronJSON(t, body)), `"step":"main"`, `"step":null`, 1)

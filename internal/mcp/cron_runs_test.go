@@ -159,24 +159,25 @@ func TestCronRunSessionsPassThrough(t *testing.T) {
 	summary := shown["summary"].(map[string]any)
 	require.Equal(t, true, summary["sessions_incomplete"])
 	require.Len(t, summary["sessions"], 1)
-
-	// The advertised tool must explain that a later summary replaces all evidence.
-	tools, err := f.session.ListTools(t.Context(), nil)
-	require.NoError(t, err)
-	for _, tool := range tools.Tools {
-		if tool.Name != "kata.cron_run_observe" {
-			continue
-		}
-		help := strings.ToLower(tool.Description)
-		require.Contains(t, help, "replac")
-		require.Contains(t, help, "omit")
-		require.Contains(t, help, "clear")
-		return
-	}
-	t.Fatal("cron run observation tool was not advertised")
 }
 
+// The advertised tool carries the input schema and must explain that a later
+// summary replaces all evidence.
 func TestCronRunObserveSessionInputSchema(t *testing.T) {
+	listed, err := connectRawTestServerWithOptions(t, Options{Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test", StartupSections: []string{"cron"}}).ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	advertised := false
+	for _, tool := range listed.Tools {
+		if tool.Name == "kata.cron_run_observe" {
+			advertised = true
+			help := strings.ToLower(tool.Description)
+			require.Contains(t, help, "replac")
+			require.Contains(t, help, "omit")
+			require.Contains(t, help, "clear")
+		}
+	}
+	require.True(t, advertised, "cron run observation tool was not advertised")
+
 	schema, err := inputSchemaFor[CronRunObserveInput]("kata.cron_run_observe").Resolve(nil)
 	require.NoError(t, err)
 

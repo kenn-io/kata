@@ -54,10 +54,6 @@ func adoptionParams(project db.Project, hubURL string) daemon.EnsureFederationRe
 	return params
 }
 
-type adoptionTransport func(*http.Request) (*http.Response, error)
-
-func (a adoptionTransport) RoundTrip(r *http.Request) (*http.Response, error) { return a(r) }
-
 // A session-bearing adoption probes the hub before any rekey. Session-free
 // adoption never probes; that is asserted by the saved-credential matrix below.
 func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
@@ -82,7 +78,7 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 		return server.Client(), nil
 	}
 	_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
-	require.Error(t, err)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Contains(t, err.Error(), "cron_run_sessions_v1")
 	require.Equal(t, 1, gets)
 	require.Zero(t, credentials.rekeyCalls)
@@ -130,29 +126,13 @@ func TestAdoptionLateSessionRefusesAndCompatibleRetry(t *testing.T) {
 	source := params.Credential
 	source.Capabilities = "pull,push"
 	credentials.put(project.UID, source)
-	var beforeEvents []db.Event
-	var beforeCursor int64
-	wrapped := &lateSessionStore{Store: store, before: func() {
-		adoptionRun(t, store, project, true)
-		beforeEvents, err = store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
-		require.NoError(t, err)
-		beforeCursor, err = store.MaxEventID(t.Context())
-		require.NoError(t, err)
-	}}
+	wrapped := &lateSessionStore{Store: store, before: func() { adoptionRun(t, store, project, true) }}
+	// The store's own refusal reaches the service. That the refusal leaves the
+	// project, binding, events and cursor untouched is owned by the dbtest
+	// conformance check, on both backends.
 	_, err = daemon.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
-	require.Error(t, err)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Contains(t, err.Error(), "unsupported event features")
-	current, err := store.ProjectByID(t.Context(), project.ID)
-	require.NoError(t, err)
-	require.Equal(t, project.UID, current.UID)
-	_, err = store.FederationBindingByProject(t.Context(), project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	afterEvents, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
-	require.NoError(t, err)
-	require.Equal(t, beforeEvents, afterEvents)
-	afterCursor, err := store.MaxEventID(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, beforeCursor, afterCursor)
 	_, err = daemon.EnsureFederationReplica(t.Context(), wrapped, credentials, nil, params)
 	require.NoError(t, err)
 }
@@ -236,7 +216,7 @@ func TestAdoptionSameUIDSessionBaselineAndBoundRejoin(t *testing.T) {
 func TestAdoptionPreflightEmptyTokenUsesSavedCredential(t *testing.T) {
 	t.Setenv("TEST_REPLICA_SIGNING_KEY", strings.Repeat("k", 64))
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		for _, name := range []string{"supporting hub", "unsupporting hub", "explicit signing", "replaced during probe", "removed during probe", "no saved credential", "different origin", "different project", "session-free"} {
+		for _, name := range []string{"supporting hub", "explicit signing", "replaced during probe", "removed during probe", "no saved credential", "different origin", "different project", "session-free"} {
 			t.Run(name, func(t *testing.T) {
 				projectUID, err := uid.New()
 				require.NoError(t, err)
@@ -262,11 +242,7 @@ func TestAdoptionPreflightEmptyTokenUsesSavedCredential(t *testing.T) {
 					case "removed during probe":
 						_ = credentials.DeleteFederationCredential(t.Context(), hubUID)
 					}
-					features := db.SupportedEventFeatures
-					if name == "unsupporting hub" {
-						features = db.CronEventFeature
-					}
-					w.Header().Set(db.EventFeaturesHeader, features)
+					w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 					_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, hubUID)
 				}))
 				t.Cleanup(server.Close)
@@ -298,11 +274,7 @@ func TestAdoptionPreflightEmptyTokenUsesSavedCredential(t *testing.T) {
 				if success {
 					require.NoError(t, err)
 				} else {
-					if name == "unsupporting hub" {
-						require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-					} else {
-						require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
-					}
+					require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
 					if name == "replaced during probe" || name == "removed during probe" {
 						require.Contains(t, err.Error(), "federation credential changed while contacting the hub")
 					}

@@ -61,88 +61,64 @@ func rejoinParams(project db.Project, endpoint string) daemon.EnsureFederationRe
 // Rejoin re-offers local-origin history, even after a later summary clears sessions.
 func TestRejoinRetainedSessionFeatures(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
-		for _, tc := range []struct {
-			name, features, missing string
-			clear, moved            bool
-		}{
-			{"cleared", db.CronEventFeature, db.CronRunSessionsEventFeature, true, false},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				projectUID, err := uid.New()
-				require.NoError(t, err)
-				project, err := store.CreateProjectWithUID(t.Context(), "spoke-"+projectUID, projectUID)
-				require.NoError(t, err)
-				if tc.moved {
-					source, e := store.CreateProject(t.Context(), "source-project")
-					require.NoError(t, e)
-					issue, _, e := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "Example", Author: "worker"})
-					require.NoError(t, e)
-					_, e = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: project.ID, IfMatchRev: issue.Revision, Actor: "worker"})
-					require.NoError(t, e)
-				}
-				in := adoptionRun(t, store, project, true)
-				if tc.clear {
-					in.Summary = cron.Summary{Version: 1}
-					_, err = store.ObserveCronRun(t.Context(), in)
-					require.NoError(t, err)
-				}
-				before, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
-				require.NoError(t, err)
-				var features atomic.Value
-				features.Store(tc.features)
-				var gets atomic.Int32
-				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-					gets.Add(1)
-					w.Header().Set(db.EventFeaturesHeader, features.Load().(string))
-					_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, project.UID)
-				}))
-				t.Cleanup(server.Close)
-				params := rejoinParams(project, server.URL)
-				params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { return server.Client(), nil }
-				credentials := newReplicaCredentialStore()
-				credentials.put(project.UID, params.Credential)
-				counted := &countingPushStore{StorageWithTx: store.(StorageWithTx)}
-				if tc.name == "cleared" {
-					factory := params.HubClientFactory
-					params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) {
-						return nil, fmt.Errorf("hub unavailable")
-					}
-					_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
-					require.ErrorIs(t, err, daemon.ErrFederationReplicaHubUnavailable)
-					params.HubClientFactory = factory
-				}
-				_, err = daemon.EnsureFederationReplica(t.Context(), counted, credentials, nil, params)
-				require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-				require.Equal(t, 1, counted.calls, "stop scanning once a session-bearing event is found")
-				require.Contains(t, err.Error(), tc.missing)
-				require.EqualValues(t, 1, gets.Load())
-				current, err := store.ProjectByID(t.Context(), project.ID)
-				require.NoError(t, err)
-				require.Equal(t, project, current)
-				_, err = store.FederationBindingByProject(t.Context(), project.ID)
-				require.ErrorIs(t, err, db.ErrNotFound)
-				credential, found, err := credentials.FederationCredential(t.Context(), project.UID)
-				require.NoError(t, err)
-				require.True(t, found)
-				require.Equal(t, params.Credential, credential)
-				require.Zero(t, credentials.storeCalls)
-				require.Zero(t, credentials.rekeyCalls)
-				after, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
-				require.NoError(t, err)
-				require.Equal(t, before, after)
-				features.Store(db.SupportedEventFeatures)
-				result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
-				require.NoError(t, err)
-				require.Equal(t, project.UID, result.Project.UID)
-				binding, err := store.FederationBindingByProject(t.Context(), project.ID)
-				require.NoError(t, err)
-				require.True(t, binding.PushEnabled)
-				require.Zero(t, binding.PushCursorEventID)
-			})
-		}
+		projectUID, err := uid.New()
+		require.NoError(t, err)
+		project, err := store.CreateProjectWithUID(t.Context(), "spoke-"+projectUID, projectUID)
+		require.NoError(t, err)
+		in := adoptionRun(t, store, project, true)
+		in.Summary = cron.Summary{Version: 1}
+		_, err = store.ObserveCronRun(t.Context(), in)
+		require.NoError(t, err)
+		before, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+		require.NoError(t, err)
+		var features atomic.Value
+		features.Store(db.CronEventFeature)
+		var gets atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			gets.Add(1)
+			w.Header().Set(db.EventFeaturesHeader, features.Load().(string))
+			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, project.UID)
+		}))
+		t.Cleanup(server.Close)
+		params := rejoinParams(project, server.URL)
+		params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { return server.Client(), nil }
+		credentials := newReplicaCredentialStore()
+		credentials.put(project.UID, params.Credential)
+		counted := &countingPushStore{StorageWithTx: store.(StorageWithTx)}
+		_, err = daemon.EnsureFederationReplica(t.Context(), counted, credentials, nil, params)
+		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+		require.Equal(t, 1, counted.calls, "stop scanning once a session-bearing event is found")
+		require.Contains(t, err.Error(), db.CronRunSessionsEventFeature)
+		require.EqualValues(t, 1, gets.Load())
+		current, err := store.ProjectByID(t.Context(), project.ID)
+		require.NoError(t, err)
+		require.Equal(t, project, current)
+		_, err = store.FederationBindingByProject(t.Context(), project.ID)
+		require.ErrorIs(t, err, db.ErrNotFound)
+		credential, found, err := credentials.FederationCredential(t.Context(), project.UID)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, params.Credential, credential)
+		require.Zero(t, credentials.storeCalls)
+		require.Zero(t, credentials.rekeyCalls)
+		after, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		features.Store(db.SupportedEventFeatures)
+		result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		require.NoError(t, err)
+		require.Equal(t, project.UID, result.Project.UID)
+		binding, err := store.FederationBindingByProject(t.Context(), project.ID)
+		require.NoError(t, err)
+		require.True(t, binding.PushEnabled)
+		require.Zero(t, binding.PushCursorEventID)
 	})
 }
 
+// Pull-only and relay rejoins never enter the adoption preflight because
+// ensureFederationReplicaState skips them at its outer direct-push gate (the
+// inner gate in preflightFederationAdoption needs AttachEmpty, which these
+// rows do not set); a session-free rejoin enters it but finds nothing to probe for.
 func TestRejoinOuterPushGateOrSessionFreeDoesNotProbeMetadata(t *testing.T) {
 	for _, mode := range []string{"session-free", "pull-only", "relay"} {
 		t.Run(mode, func(t *testing.T) {
@@ -331,62 +307,34 @@ func requireRetainedObservationsPushed(t *testing.T, f *cronForwardFixture) {
 }
 
 // D24: a rejoin may probe and push with the credential saved under its hub UID.
+// The refusal on an unsupporting hub shares this credential selection and is
+// covered by TestRejoinRetainedSessionFeatures and the adoption preflight tests.
 func TestRejoinEmptyTokenUsesSavedCredential(t *testing.T) {
-	for _, compatible := range []bool{true, false} {
-		t.Run(fmt.Sprint(compatible), func(t *testing.T) {
-			f := newCronForwardFixture(t, nil)
-			_, err := f.spoke.DB.LeaveFederationReplica(t.Context(), f.sp.ID)
-			require.NoError(t, err)
-			adoptionRunAs(t, f.spoke.DB, f.sp, true, f.credential.Actor)
-			before, err := f.spoke.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: f.sp.ID, Limit: 100})
-			require.NoError(t, err)
-			params := rejoinParams(f.sp, f.credential.HubURL)
-			params.HubProjectID = f.hp.ID
-			params.Credential = f.credential
-			params.Credential.Token = ""
-			params.ReplayHorizonEventID = 1
-			credentials := newReplicaCredentialStore()
-			credentials.put(f.sp.UID, f.credential)
-			calls := 0
-			params.HubClientFactory = func(ctx context.Context, c config.FederationCredential) (*http.Client, error) {
-				calls++
-				require.Equal(t, f.credential, c)
-				client, e := federation.CredentialHTTPClient(ctx, c)
-				if e != nil {
-					return nil, e
-				}
-				transport := client.Transport
-				client.Transport = adoptionTransport(func(r *http.Request) (*http.Response, error) {
-					response, e := transport.RoundTrip(r)
-					if e == nil && !compatible {
-						response.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
-					}
-					return response, e
-				})
-				return client, nil
-			}
-			_, err = daemon.EnsureFederationReplica(t.Context(), f.spoke.DB, credentials, nil, params)
-			if !compatible {
-				require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-				current, e := f.spoke.DB.ProjectByID(t.Context(), f.sp.ID)
-				require.NoError(t, e)
-				require.Equal(t, f.sp, current)
-				_, e = f.spoke.DB.FederationBindingByProject(t.Context(), f.sp.ID)
-				require.ErrorIs(t, e, db.ErrNotFound)
-				after, e := f.spoke.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: f.sp.ID, Limit: 100})
-				require.NoError(t, e)
-				require.Equal(t, before, after)
-			} else {
-				require.NoError(t, err)
-				requireRetainedObservationsPushed(t, f)
-			}
-			require.Equal(t, 1, calls)
-			credential, found, err := credentials.FederationCredential(t.Context(), f.sp.UID)
-			require.NoError(t, err)
-			require.True(t, found)
-			require.Equal(t, f.credential, credential)
-			require.Zero(t, credentials.storeCalls)
-			require.Zero(t, credentials.rekeyCalls)
-		})
+	f := newCronForwardFixture(t, nil)
+	_, err := f.spoke.DB.LeaveFederationReplica(t.Context(), f.sp.ID)
+	require.NoError(t, err)
+	adoptionRunAs(t, f.spoke.DB, f.sp, true, f.credential.Actor)
+	params := rejoinParams(f.sp, f.credential.HubURL)
+	params.HubProjectID = f.hp.ID
+	params.Credential = f.credential
+	params.Credential.Token = ""
+	params.ReplayHorizonEventID = 1
+	credentials := newReplicaCredentialStore()
+	credentials.put(f.sp.UID, f.credential)
+	calls := 0
+	params.HubClientFactory = func(ctx context.Context, c config.FederationCredential) (*http.Client, error) {
+		calls++
+		require.Equal(t, f.credential, c)
+		return federation.CredentialHTTPClient(ctx, c)
 	}
+	_, err = daemon.EnsureFederationReplica(t.Context(), f.spoke.DB, credentials, nil, params)
+	require.NoError(t, err)
+	requireRetainedObservationsPushed(t, f)
+	require.Equal(t, 1, calls)
+	credential, found, err := credentials.FederationCredential(t.Context(), f.sp.UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, f.credential, credential)
+	require.Zero(t, credentials.storeCalls)
+	require.Zero(t, credentials.rekeyCalls)
 }
