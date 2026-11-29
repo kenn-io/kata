@@ -113,7 +113,7 @@ func (s *Store) PatchProjectMetadata(ctx context.Context, input db.PatchProjectM
 			if err := tx.QueryRowContext(ctx, `SELECT metadata FROM projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, input.ProjectID).Scan(&current); err != nil {
 				return err
 			}
-			if err := db.ValidatePublicCronTallyPatch(current, input.Patch); err != nil {
+			if err := db.ValidateProjectCronTallyPatch(ctx, tx, input.ProjectID, current, input.Patch); err != nil {
 				return err
 			}
 			return operation(tx)

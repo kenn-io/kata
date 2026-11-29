@@ -452,6 +452,48 @@ func checkCronTallyLegacyMetadataPatch(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+// A writable replica refuses opaque tally cleanup before adding an event
+// that the authority would reject. Other project metadata can still sync.
+func checkCronTallyReplicaMetadataPatch(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "tally-replica")
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, Enabled: true, PushEnabled: true,
+		HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID, Actor: "operator",
+	})
+	require.NoError(t, err)
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = q.ExecContext(ctx, `UPDATE projects SET metadata=$1 WHERE id=$2`, `{"cron.tally.external":3}`, project.ID)
+	require.NoError(t, err)
+	cursor, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+
+	_, err = store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		ProjectID: project.ID, Actor: "operator",
+		Patch: map[string]jsontext.Value{"cron.tally.external": jsontext.Value(`null`)},
+	})
+	require.ErrorContains(t, err, "remove the key on the project authority")
+	current, err := store.ProjectByID(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, project.Revision, current.Revision)
+	require.JSONEq(t, `{"cron.tally.external":3}`, string(current.Metadata))
+
+	out, err := store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{
+		ProjectID: project.ID, Actor: "operator",
+		Patch: map[string]jsontext.Value{"area": jsontext.Value(`"ops"`)},
+	})
+	require.NoError(t, err)
+	require.True(t, out.Changed)
+	pending, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), cursor, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, out.Event.UID, pending[0].UID)
+	return nil
+}
+
 // An occupied tally key blocks only its own aggregate, even across a limited
 // batch; other groups still commit their recorded counts.
 func checkCronTallyOccupiedGroup(t *testing.T, store db.Storage) error {

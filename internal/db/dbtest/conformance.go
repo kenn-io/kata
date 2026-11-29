@@ -86,6 +86,7 @@ var storageScenarios = []scenario{
 	{name: "cron tally root refold", run: checkCronTallyRootRefold},
 	{name: "cron tally import and enable", runWithBackend: checkCronTallyImportAndEnable},
 	{name: "cron tally legacy metadata patch", methods: []string{"CreateProject", "PatchProjectMetadata", "ProjectByID"}, run: checkCronTallyLegacyMetadataPatch},
+	{name: "cron tally replica metadata patch", run: checkCronTallyReplicaMetadataPatch},
 	{name: "setup finished delivery", methods: []string{"PrepareSetupFinished", "CompleteSetupFinished", "SystemProject", "CloseIssue", "SoftDeleteIssue", "RemoveProject"}, runWithBackend: checkSetupFinishedDelivery},
 	{name: "comment graph project access", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "MoveIssueProject", "ReadCommentGraph"}, run: checkCommentGraphProjectAccess},
 	{name: "recurring adoption snapshots", run: checkRecurringAdoptionSnapshots},

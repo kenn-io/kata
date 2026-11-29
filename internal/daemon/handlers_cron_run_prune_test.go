@@ -232,14 +232,21 @@ func (s pruneAuthorityStore) PruneCronRuns(ctx context.Context, in db.PruneCronR
 // Contract: an occupied tally key stays opaque, and its group's evidence is
 // retained while counts and both prune modes remain usable.
 func TestCronRunPruneUnreadableTallies(t *testing.T) {
-	for _, value := range []string{`"legacy"`, `{"version":2,"groups":{}}`} {
-		t.Run(value, func(t *testing.T) {
+	for _, fixture := range []struct {
+		name      string
+		value     string
+		removable bool
+	}{
+		{name: "ordinary", value: `"legacy"`, removable: true},
+		{name: "newer tally", value: `{"version":2,"groups":{}}`},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
 			env, project, path := cronPruneHTTPFixture(t)
 			runs, err := env.DB.ListCronRuns(t.Context(), db.CronRunList{ProjectID: project.ID})
 			require.NoError(t, err)
 			require.Len(t, runs, 2)
 			key := "cron.tally." + *runs[0].JobUID
-			document := fmt.Sprintf(`{%q:%s}`, key, value)
+			document := fmt.Sprintf(`{%q:%s}`, key, fixture.value)
 			_, err = env.DB.ExecContext(t.Context(), `UPDATE projects SET metadata=$1 WHERE id=$2`, document, project.ID)
 			require.NoError(t, err)
 			for _, dry := range []bool{true, false} {
@@ -277,6 +284,13 @@ func TestCronRunPruneUnreadableTallies(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got, 2)
 			_, err = env.DB.PatchProjectMetadata(t.Context(), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "operator", Patch: map[string]jsontext.Value{key: []byte("null")}})
+			if !fixture.removable {
+				require.ErrorContains(t, err, "reserved for internal pruning")
+				preserved, err := env.DB.ProjectByID(t.Context(), project.ID)
+				require.NoError(t, err)
+				require.JSONEq(t, document, string(preserved.Metadata))
+				return
+			}
 			require.NoError(t, err)
 			result, err := env.DB.PruneCronRuns(t.Context(), db.PruneCronRuns{ProjectID: project.ID, Actor: "operator", Before: time.Now().Add(-48 * time.Hour), Keep: 1, DryRun: true})
 			require.NoError(t, err)

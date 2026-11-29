@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -219,6 +220,28 @@ func ValidatePublicCronTallyPatch(document JSONBlob, patch map[string]jsontext.V
 			}
 		}
 		return cronTallyError("%q is reserved for internal pruning/lifecycle writes", key)
+	}
+	return nil
+}
+
+// ValidateProjectCronTallyPatch restricts cleanup to the project authority.
+// A spoke cannot send its deletion through downstream ingest.
+func ValidateProjectCronTallyPatch(ctx context.Context, tx Transaction, projectID int64, document JSONBlob, patch map[string]jsontext.Value) error {
+	if err := ValidatePublicCronTallyPatch(document, patch); err != nil {
+		return err
+	}
+	for key := range patch {
+		if !strings.HasPrefix(key, CronTallyPrefix) {
+			continue
+		}
+		var replica bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1 AND role=$2)`, projectID, FederationRoleSpoke).Scan(&replica); err != nil {
+			return err
+		}
+		if replica {
+			return cronTallyError("remove the key on the project authority, not on a replica")
+		}
+		break
 	}
 	return nil
 }

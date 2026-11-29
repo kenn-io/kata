@@ -568,8 +568,8 @@ an unreadable value, including a newer tally version, preview and deletion skip
 that group and report `key occupied`. Other groups remain eligible. Counts for
 the affected group are unavailable. Upgrade to a daemon that understands a
 newer tally before changing it or merging away the source project. If an
-ordinary metadata value occupies the key, you can remove it with the project
-metadata API before retrying.
+ordinary metadata value occupies the key, remove it with the project metadata
+API on the project authority before retrying.
 
 A nonempty prune can commit even if the subsequent federation baseline refresh
 fails. The response still succeeds with `baseline_refresh: "failed"` and a
