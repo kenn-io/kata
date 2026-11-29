@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -53,6 +54,7 @@ type CronUIDOutput struct {
 }
 
 func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
+	registerCronValidationTools(server, h)
 	registerCronWorkflowTools(server, h)
 	registerCronProjectControlTools(server, h)
 	registerCronRunTools(server, h)
@@ -134,8 +136,17 @@ func cronExpected(value string) (string, error) {
 	return id, nil
 }
 
-// cronOutputSchema replaces the generated union wrapper with its wire scalar schema.
+// cronOutputSchema replaces generated wrappers with their wire schemas.
 func cronOutputSchema[Out any](name string) *jsonschema.Schema {
+	if name == "kata.cron_job_validate" || name == "kata.cron_workflow_validate" {
+		schema, err := jsonschema.ForType(reflect.TypeFor[Out](), &jsonschema.ForOptions{
+			TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeOf(generated.CronValidationResult{}.Definition): {}},
+		})
+		if err != nil {
+			panic(fmt.Errorf("infer MCP schema for %T: %w", *new(Out), err))
+		}
+		return schema
+	}
 	schema := schemaFor[Out]()
 	if name == "kata.cron_job_inputs" {
 		inputs := schema.Properties["inputs"]
@@ -159,7 +170,7 @@ var cronInputMarshalers = json.WithMarshalers(json.MarshalFunc(func(input genera
 // addCronTool retains original JSON bytes across validation. The SDK's generic
 // typed adapter re-marshals a float64 validation copy and rounds opaque options
 // and exact int64 evidence. Validate separately, then decode the original.
-func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out]) {
+func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out], rawProperties ...string) {
 	inputSchema, outputSchema := inputSchemaFor[In](name), cronOutputSchema[Out](name)
 	// Generated response pointers infer a nullable root. MCP requires an
 	// object outputSchema; handler failures return IsError instead.
@@ -179,8 +190,27 @@ func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description st
 		if len(raw) == 0 {
 			raw = jsontext.Value(`{}`)
 		}
+		validationRaw := raw
+		if len(rawProperties) > 0 {
+			// Unrestricted document fields are validated by the daemon. Exclude
+			// them from the float64 schema copy so even 1e1000 reaches preflight.
+			var fields map[string]jsontext.Value
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				return failure(err)
+			}
+			for _, property := range rawProperties {
+				if _, exists := fields[property]; exists {
+					fields[property] = jsontext.Value(`null`)
+				}
+			}
+			var err error
+			validationRaw, err = json.Marshal(fields)
+			if err != nil {
+				return failure(err)
+			}
+		}
 		var validation any
-		if err := json.Unmarshal(raw, &validation); err != nil {
+		if err := json.Unmarshal(validationRaw, &validation); err != nil {
 			return failure(err)
 		}
 		if err := resolved.Validate(validation); err != nil {

@@ -398,7 +398,7 @@ flags and fall outside these default catalogs.
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
-| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 | `kata_load_issue_lifecycle` | `kata_close`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
 | `kata_load_projects` | `kata_projects`, `kata_project_show`, `kata_project_create`, `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
@@ -522,8 +522,8 @@ instead.
 | Purpose | Tools |
 | --- | --- |
 | Discovery and identity | `kata_cron_capabilities`, `kata_cron_new_uid` |
-| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore` |
-| Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore` |
+| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate` |
+| Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate` |
 | Pause and discard | `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume` |
 | Runtime requests | `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list` |
 | Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
@@ -547,6 +547,21 @@ never fetches a new compare-and-set value on your behalf. Delete performs the
 existing reversible cron tombstone operation. Workflow-in-use checks and native
 parent bindings are preserved, and typed definitions and opaque option objects
 keep exact JSON numbers.
+
+`kata_cron_job_validate` and `kata_cron_workflow_validate` accept an unsaved
+`name` and raw `definition`, plus optional `uid` and `expected_event_uid` for
+an edit. Invalid documents and revision conflicts return `valid:false` with
+staged errors. Both tools are read-only and save nothing. Job validation also
+accepts `parent_ref`, `count` (1–100, default 5), and RFC3339 `from`, and returns
+hypothetical next fires. See [Validate before saving](cron.md#validate-before-saving)
+for stages, warnings, preview bases, and limits. Some MCP clients decode
+structured numbers as `float64`. When that decoder rejects an overflowing number
+in options, MCP returns the same `valid:false` document error with
+`definition: null`; HTTP and CLI return the retained document. Previewable jobs also return
+`schedule.collisions`, the same seven-day peer-set report exposed by HTTP and
+CLI. An absent report means it was not computed; empty `items` means no
+coincidences were found. `skipped` and `truncated` describe incomplete work;
+collisions do not change validity or tool success.
 
 `kata_cron_run_stats` summarizes retained runs by time window, job, or workflow; see [Run statistics](cron.md#run-statistics) for its inputs and limits.
 

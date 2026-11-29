@@ -20,3 +20,4 @@ overlay:
     - agent_overlay.yaml
     - cron_execution_overlay.yaml
     - cron_stats_overlay.yaml
+    - cron_validate_overlay.yaml
