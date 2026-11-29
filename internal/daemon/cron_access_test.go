@@ -145,3 +145,50 @@ func TestCronAccessRevokedAfterAdmission(t *testing.T) {
 		})
 	}
 }
+
+// A merge moves the source's executable definitions into the target, so the
+// route needs the target's define grant from a caller the policy constrains.
+// A source with no cron content is not constrained.
+func TestCronAccessProjectMergeRequiresTargetGrants(t *testing.T) {
+	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
+		ctx := t.Context()
+		f := newProjectAccessFixture(t, store)
+		newPair := func(name string) (db.Project, db.Project) {
+			source, err := store.CreateProject(ctx, name+"-source")
+			require.NoError(t, err)
+			target, err := store.CreateProject(ctx, name+"-target")
+			require.NoError(t, err)
+			policy, err := store.CronAccessPolicy(ctx, target.UID)
+			require.NoError(t, err)
+			policy.Define = db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}
+			policy.Observe = db.CronGrant{Mode: "teams", TeamUIDs: []string{f.team.UID}}
+			_, _, err = store.SetCronAccessPolicy(ctx, policy, "owner")
+			require.NoError(t, err)
+			return source, target
+		}
+		merge := func(source, target db.Project, actor string) (int, []byte) {
+			code, _, raw := f.request(t, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/merge", target.ID), actor, map[string]any{"source_project_id": source.ID, "actor": actor}, nil)
+			return code, raw
+		}
+		// The source is unrestricted, so a project writer defines its job.
+		source, target := newPair("executable")
+		code, _, raw := f.request(t, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", source.ID), "nonmember", map[string]any{"actor": "nonmember", "name": "Example job", "definition": cronHTTPDefinition(t)}, nil)
+		require.Equal(t, 201, code, string(raw))
+		code, raw = merge(source, target, "nonmember")
+		require.Equal(t, 403, code, string(raw))
+		require.Contains(t, string(raw), "cron_permission_denied")
+		require.Contains(t, string(raw), "define grant")
+		jobs, err := store.ListCronJobs(ctx, db.CronList{ProjectID: source.ID})
+		require.NoError(t, err)
+		require.Len(t, jobs, 1, "a denied merge moves nothing")
+		code, raw = merge(source, target, "member")
+		require.Equal(t, 200, code, string(raw))
+		jobs, err = store.ListCronJobs(ctx, db.CronList{ProjectID: target.ID})
+		require.NoError(t, err)
+		require.Len(t, jobs, 1)
+
+		source, target = newPair("empty")
+		code, raw = merge(source, target, "nonmember")
+		require.Equal(t, 200, code, string(raw))
+	})
+}

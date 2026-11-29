@@ -64,6 +64,9 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 			return db.ProjectMergeResult{}, err
 		}
 	}
+	if err := db.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
+		return db.ProjectMergeResult{}, err
+	}
 	if err := db.MergeCronProjects(ctx, tx, source, target); err != nil {
 		return db.ProjectMergeResult{}, err
 	}

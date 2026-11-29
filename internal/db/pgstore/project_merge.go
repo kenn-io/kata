@@ -66,6 +66,9 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, nil)
 			}
 		}
+		if err := db.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
+			return err
+		}
 		if err := db.MergeCronProjects(ctx, tx, source, target); err != nil {
 			return err
 		}
