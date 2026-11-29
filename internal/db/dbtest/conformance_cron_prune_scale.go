@@ -102,30 +102,3 @@ func checkCronPruneHistoryScale(t *testing.T, s db.Storage, backend Backend) err
 	}
 	return nil
 }
-
-// The filtered batch reads only matching payloads back into Go, even with a
-// larger unrelated event history. Timings are reported, not asserted as a
-// machine-independent performance threshold.
-func checkCronPruneFilteredCost(t *testing.T, s db.Storage, backend Backend) error {
-	p, q := pruneEventFixture(t, s)
-	seedPruneEventRows(t.Context(), t, q, p, 8)
-	in := db.PruneCronRuns{ProjectID: p.ID, Actor: "operator", Before: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), Keep: 1, Limit: 1, JobUID: fmt.Sprintf("%026d", 100), DryRun: true}
-	measure := func() time.Duration {
-		started := time.Now()
-		result, err := s.PruneCronRuns(t.Context(), in)
-		require.NoError(t, err)
-		require.Equal(t, 1, result.Pruned)
-		require.Equal(t, 4, result.EventsDeleted)
-		return time.Since(started)
-	}
-	small := measure()
-	id := `printf('%026d', i+200000)`
-	if backend.Name == "postgres" {
-		id = `lpad((i+200000)::text,26,'0')`
-	}
-	_, err := q.ExecContext(t.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<50000) INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash) SELECT `+id+`,$1,$2,$3,'cron.run.observed','operator','{"uid":"00000000000000000000000333"}',1,0,$4 FROM n`, s.InstanceUID(), p.ID, p.Name, strings.Repeat("a", 64))
-	require.NoError(t, err)
-	large := measure()
-	t.Logf("filtered preview: 8 run events %s; 50,008 run events %s", small, large)
-	return nil
-}

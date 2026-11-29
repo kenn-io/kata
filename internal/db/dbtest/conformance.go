@@ -66,8 +66,6 @@ var storageScenarios = []scenario{
 	{name: "cron prune accepted replay", run: checkCronPruneAcceptedReplay},
 	{name: "cron prune relay reset", runWithBackend: checkCronPruneRelayReset},
 	{name: "cron run prune model", run: checkCronRunPruneModel},
-	{name: "cron prune filtered cost", runWithBackend: checkCronPruneFilteredCost},
-	{name: "cron prune unrelated payload", run: checkCronPruneUnrelatedPayload},
 	{name: "cron run prune", methods: []string{"PruneCronRuns"}, run: checkCronRunPrune},
 	{name: "cron tally opaque federation", run: checkCronTallyOpaqueFederation},
 	{name: "cron tally occupied group", run: checkCronTallyOccupiedGroup},

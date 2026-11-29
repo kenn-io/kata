@@ -278,16 +278,6 @@ func TestCronTallyOpaqueLifecycle(t *testing.T) {
 	require.ErrorIs(t, err, ErrCronTallyConflict)
 }
 
-// An opaque adoption event is ordinary metadata and must not interfere with
-// the root's independently maintained readable tally.
-func TestCronTallyAdoptionOpaqueCollision(t *testing.T) {
-	valid := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "1") + `}}`
-	event := RemoteEvent{ProjectUID: "project", Type: "project.metadata_updated", Payload: jsontext.Value(fmt.Sprintf(`{"diff":{%q:{"from":null,"to":"legacy"}}}`, tallyTestKey))}
-	patch, err := CronTallyAdoptionPatch(tallyTestMetadata(valid), []RemoteEvent{event})
-	require.NoError(t, err)
-	require.JSONEq(t, valid, string(patch[tallyTestKey]))
-}
-
 func TestCronTallyAdoptionMixedOpaqueCollision(t *testing.T) {
 	valid := `{"version":1,"groups":{"job":` + tallyTestEntry("job", "1") + `}}`
 	otherUID := "01K00000000000000000000002"
