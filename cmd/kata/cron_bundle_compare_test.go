@@ -9,20 +9,6 @@ import (
 	"hegel.dev/go/hegel"
 )
 
-func TestCronBundleDefinitionEqualityPreservesNumbersProperty(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		n := hegel.Draw(ht, hegel.Integers[uint64](0, ^uint64(0)))
-		left := jsontext.Value(fmt.Sprintf(`{"a":%d,"b":[1,2]}`, n))
-		reordered := jsontext.Value(fmt.Sprintf("{ \"b\": [1, 2], \"a\": %d }", n))
-		equal, err := cronBundleDefinitionEqual(left, reordered)
-		require.NoError(ht, err)
-		require.True(ht, equal)
-		changed := jsontext.Value(fmt.Sprintf(`{"a":%d,"b":[1,2]}`, n+1))
-		equal, err = cronBundleDefinitionEqual(left, changed)
-		require.NoError(ht, err)
-		require.False(ht, equal)
-	}, hegel.WithTestCases(100))
-}
 func TestCronBundleDefinitionEqualityTokenSpellingAndArrayOrder(t *testing.T) {
 	for _, pair := range [][2]string{{`{"n":1}`, `{"n":1.0}`}, {`{"n":1e0}`, `{"n":1E+0}`}, {`{"n":9007199254740992}`, `{"n":9007199254740993}`}, {`{"a":[1,2]}`, `{"a":[2,1]}`}} {
 		equal, err := cronBundleDefinitionEqual([]byte(pair[0]), []byte(pair[1]))

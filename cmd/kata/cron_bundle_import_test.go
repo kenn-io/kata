@@ -149,7 +149,8 @@ func TestCronBundleImportRejectsUnmappedIssuesBeforeWrites(t *testing.T) {
 	env, b := cronImportFixture(t)
 	var doc map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal(b.Jobs[0].Definition, &doc))
-	doc["issue"] = jsontext.Value(`{"kind":"existing","uid":"` + cronCLIUID(t) + `"}`)
+	sourceIssue := cronCLIUID(t)
+	doc["issue"] = jsontext.Value(`{"kind":"existing","uid":"` + sourceIssue + `"}`)
 	raw, err := json.Marshal(doc)
 	require.NoError(t, err)
 	b.Jobs[0].Definition = raw
@@ -164,6 +165,8 @@ func TestCronBundleImportRejectsUnmappedIssuesBeforeWrites(t *testing.T) {
 	require.ErrorContains(t, err, "issue mapping must resolve in target project target-project")
 	_, _, err = importBundleCLI(t, env, b, "--map-issue", "bad=abc4")
 	require.ErrorContains(t, err, "cron identity must be a 26-character ULID")
+	_, _, err = importBundleCLI(t, env, b, "--map-issue", sourceIssue+"=abc4", "--map-issue", sourceIssue+"=def5")
+	require.ErrorContains(t, err, "conflicting issue mappings")
 }
 
 func TestCronBundleImportPreservesOperatorEditUntilReplace(t *testing.T) {

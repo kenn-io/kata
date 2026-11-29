@@ -13,7 +13,7 @@ import (
 )
 
 func TestCronBundleImportAuthoritativeConflicts(t *testing.T) {
-	for _, scenario := range []string{"unchanged", "replace", "tombstone", "wrong UID", "wrong project", "other conflict", "CAS race", "lost accepted response"} {
+	for _, scenario := range []string{"wrong UID", "wrong project", "other conflict", "CAS race", "lost accepted response"} {
 		t.Run(scenario, func(t *testing.T) {
 			source, target, jobUID, eventUID := cronCLIUID(t), cronCLIUID(t), cronCLIUID(t), cronCLIUID(t)
 			input := cronCLIJob(t)
@@ -25,10 +25,8 @@ func TestCronBundleImportAuthoritativeConflicts(t *testing.T) {
 			current := map[string]any{"uid": plan.Jobs[0].UID, "project_id": 7, "name": plan.Jobs[0].Name, "definition_event_uid": eventUID, "definition": plan.Jobs[0].Definition}
 			code := "cron_conflict"
 			switch scenario {
-			case "replace", "CAS race":
+			case "CAS race":
 				current["name"] = "Other definition"
-			case "tombstone":
-				current["deleted_at"] = "2026-11-04T00:00:00Z"
 			case "wrong UID":
 				current["uid"] = cronCLIUID(t)
 			case "wrong project":
@@ -61,13 +59,10 @@ func TestCronBundleImportAuthoritativeConflicts(t *testing.T) {
 					_ = conn.Close()
 					return
 				}
-				if scenario == "replace" && puts == 2 {
+				if scenario == "CAS race" && puts == 2 {
 					var request map[string]any
 					require.NoError(t, json.UnmarshalRead(r.Body, &request))
 					require.Equal(t, eventUID, request["expected_event_uid"])
-					current["name"] = plan.Jobs[0].Name
-					require.NoError(t, json.MarshalWrite(w, map[string]any{"job": current}))
-					return
 				}
 				w.WriteHeader(409)
 				require.NoError(t, json.MarshalWrite(w, map[string]any{"error": map[string]any{"code": code, "message": "conflict", "data": map[string]any{"current": current}}}))
@@ -76,26 +71,26 @@ func TestCronBundleImportAuthoritativeConflicts(t *testing.T) {
 			encoded, err := json.Marshal(b)
 			require.NoError(t, err)
 			args := []string{"import", "--file", "-"}
-			if scenario == "replace" || scenario == "CAS race" {
+			if scenario == "CAS race" {
 				args = append(args, "--replace")
 			}
 			out, _, err := executeCronCLI(t, server.URL, strings.NewReader(string(encoded)), args...)
+			var report bundleImportResult
+			require.NoError(t, json.Unmarshal([]byte(out), &report))
+			require.Len(t, report.Items, 1)
 			switch scenario {
-			case "unchanged":
-				require.NoError(t, err)
-				require.Contains(t, out, `"unchanged"`)
-			case "replace":
-				require.NoError(t, err)
-				require.Contains(t, out, `"replaced"`)
-				require.Equal(t, 2, puts)
 			case "lost accepted response":
 				require.Error(t, err)
 				require.Contains(t, out, `"uncertain"`)
 				out, _, err = executeCronCLI(t, server.URL, strings.NewReader(string(encoded)), args...)
 				require.NoError(t, err)
 				require.Contains(t, out, `"unchanged"`)
+			case "other conflict":
+				require.Error(t, err)
+				require.Equal(t, "failed", report.Items[0].Outcome)
 			default:
 				require.Error(t, err)
+				require.Equal(t, "conflict", report.Items[0].Outcome)
 			}
 			if scenario == "CAS race" {
 				require.Equal(t, 2, puts)

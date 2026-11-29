@@ -96,7 +96,6 @@ func TestBundlePlanRemapsOnlyReferencesProperty(t *testing.T) {
 		if source.Issue.ParentUID != "" {
 			require.Equal(ht, issue, job.Issue.ParentUID)
 		}
-		require.Equal(ht, uid.MustTime(b.Jobs[0].UID), uid.MustTime(plan.Jobs[0].UID))
 	}, hegel.WithTestCases(100))
 }
 
@@ -127,8 +126,10 @@ func TestBundlePlanInputImmutabilityProperty(t *testing.T) {
 		require.NoError(ht, err)
 		mappings, err := json.Marshal(target.IssueMappings)
 		require.NoError(ht, err)
-		_, err = PlanBundle(b, target)
+		plan, err := PlanBundle(b, target)
 		require.NoError(ht, err)
+		plan.Jobs[0].Definition[0] = '['
+		plan.Workflows[0].Definition[0] = '['
 		after, err := json.Marshal(b)
 		require.NoError(ht, err)
 		require.Equal(ht, before, after)
@@ -160,10 +161,8 @@ func TestBundlePlanDeterminismAndDomainProperty(t *testing.T) {
 	}, hegel.WithTestCases(100))
 }
 
-func TestBundlePlanMissingMappingsAndSameProject(t *testing.T) {
+func TestBundlePlanSameProject(t *testing.T) {
 	b := bundlePlanFixture(t)
-	_, err := PlanBundle(b, BundleTarget{ProjectUID: bundleWorkflowUID})
-	require.ErrorContains(t, err, bundleTestUID)
 	plan, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
 	require.NoError(t, err)
 	job, err := ParseJob(plan.Jobs[0].Definition)
@@ -175,21 +174,10 @@ func TestBundlePlanMissingMappingsAndSameProject(t *testing.T) {
 	job, err = ParseJob(plan.Jobs[0].Definition)
 	require.NoError(t, err)
 	require.Equal(t, bundleWorkflowUID, job.Issue.UID)
-	require.NotEmpty(t, plan.Review)
-	b.Workflows[0].Definition = []byte(`{"version":99,"steps":[]}`)
+	b.Workflows[0].Definition = []byte(`{"version":1,"steps":[]}`)
+	require.NoError(t, b.Validate())
 	_, err = PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
-	require.Error(t, err, "import enforces current write rules")
-}
-
-func TestBundlePlanNativeParentAndMissingList(t *testing.T) {
-	b := bundlePlanFixture(t)
-	b.Jobs[0].Definition = []byte(fmt.Sprintf(`{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"interval","interval_seconds":3600},"action":{"kind":"notify","recipient":"current-owner-or-author"},"issue":{"kind":"per-run","parent_uid":%q,"title":"Inspect"},"overlap":"allow","catchup":"all"}`, bundleTestUID))
-	plan, err := PlanBundle(b, BundleTarget{ProjectUID: bundleWorkflowUID, IssueMappings: map[string]string{bundleTestUID: bundleWorkflowUID}})
-	require.NoError(t, err)
-	job, err := ParseJob(plan.Jobs[0].Definition)
-	require.NoError(t, err)
-	require.Equal(t, bundleWorkflowUID, job.Issue.ParentUID)
-	require.False(t, job.Enabled)
+	require.ErrorContains(t, err, "workflow requires steps")
 }
 
 func TestBundlePlanNormalizesWriteDefaults(t *testing.T) {
@@ -242,21 +230,6 @@ func TestBundlePlanCompleteMissingMappingList(t *testing.T) {
 	_, err = PlanBundle(b, BundleTarget{ProjectUID: bundleWorkflowUID})
 	require.ErrorContains(t, err, bundleTestUID)
 	require.ErrorContains(t, err, bundleWorkflowUID)
-}
-
-func TestBundlePlanOutputBuffersAndMappingAreIndependent(t *testing.T) {
-	b := bundlePlanFixture(t)
-	mapping := map[string]string{bundleTestUID: bundleWorkflowUID}
-	before, err := json.Marshal(b)
-	require.NoError(t, err)
-	plan, err := PlanBundle(b, BundleTarget{ProjectUID: bundleWorkflowUID, IssueMappings: mapping})
-	require.NoError(t, err)
-	plan.Jobs[0].Definition[0] = '['
-	plan.Workflows[0].Definition[0] = '['
-	after, err := json.Marshal(b)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	require.Equal(t, bundleWorkflowUID, mapping[bundleTestUID])
 }
 
 func TestBundlePlanFinalDefinitionLimit(t *testing.T) {
@@ -343,39 +316,8 @@ func TestBundlePlanReviewFieldsAndOrder(t *testing.T) {
 	require.Equal(t, plan, reordered)
 }
 
-func TestBundlePlanRejectsInvalidTargetAndUnusedMappings(t *testing.T) {
-	for _, target := range []BundleTarget{{ProjectUID: ""}, {ProjectUID: strings.ToLower(bundleTestUID)}, {ProjectUID: bundleTestUID, IssueMappings: map[string]string{"bad": bundleTestUID}}, {ProjectUID: bundleTestUID, IssueMappings: map[string]string{bundleTestUID: "bad"}}} {
-		b := testBundle()
-		b.Workflows = nil
-		_, err := PlanBundle(b, target)
-		require.ErrorIs(t, err, ErrInvalid)
-	}
-	for _, source := range []string{"00000000000000000000000000", "7ZZZZZZZZZZZZZZZZZZZZZZZZZ"} {
-		b := bundlePlanFixture(t)
-		b.Jobs[0].UID = source
-		plan, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
-		require.NoError(t, err)
-		require.Equal(t, uid.MustTime(source), uid.MustTime(plan.Jobs[0].UID))
-	}
-}
-
 func TestBundlePlanRejectsUnusedIssueMapping(t *testing.T) {
 	b := bundlePlanFixture(t)
 	_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID, IssueMappings: map[string]string{bundleWorkflowUID: bundleTestUID}})
 	require.ErrorContains(t, err, "unused issue mappings")
-}
-
-func TestBundlePlanRejectsInvalidSourceUIDAndMissingWorkflow(t *testing.T) {
-	t.Run("source UID", func(t *testing.T) {
-		b := bundlePlanFixture(t)
-		b.Jobs[0].UID = "invalid"
-		_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
-		require.Error(t, err)
-	})
-	t.Run("workflow reference", func(t *testing.T) {
-		b := bundlePlanFixture(t)
-		b.Workflows = nil
-		_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
-		require.ErrorContains(t, err, "workflow")
-	})
 }

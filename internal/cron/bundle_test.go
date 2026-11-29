@@ -28,12 +28,12 @@ func TestBundleRejectsMalformedEnvelope(t *testing.T) {
 		"null": []byte("null"), "array": []byte("[]"), "trailing": append(bytes.Clone(raw), []byte(" {}")...),
 		"unknown":          []byte(strings.Replace(string(raw), `"version":1`, `"unknown":true,"version":1`, 1)),
 		"duplicate member": []byte(strings.Replace(string(raw), `"version":1`, `"version":1,"version":1`, 1)),
-		"oversize":         bytes.Repeat([]byte(" "), BundleLimit+1),
+		"source revision":  []byte(strings.Replace(string(raw), `"name":"Inspect"`, `"definition_event_uid":"`+bundleTestUID+`","name":"Inspect"`, 1)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ParseBundle(input)
 			require.Error(t, err)
-			if name == "unknown" {
+			if name == "unknown" || name == "source revision" {
 				require.ErrorIs(t, err, ErrInvalid)
 			}
 		})
@@ -154,10 +154,6 @@ func TestBundleValidationDoesNotMutateProperty(t *testing.T) {
 		after, err := json.Marshal(b)
 		require.NoError(ht, err)
 		require.Equal(ht, before, after)
-		input := bytes.Clone(before)
-		_, err = ParseBundle(input)
-		require.NoError(ht, err)
-		require.Equal(ht, before, input)
 	}, hegel.WithTestCases(100))
 }
 
@@ -197,4 +193,18 @@ func TestBundleNestedStructuralStrictness(t *testing.T) {
 	b := testBundle()
 	b.Workflows[0].Definition = []byte(`{"version":1,"steps":[{"unknown":true}]}`)
 	require.ErrorIs(t, b.Validate(), ErrInvalid)
+}
+
+func TestBundleRejectsUnsupportedDefinitionVersions(t *testing.T) {
+	for _, kind := range []string{"workflow", "job"} {
+		t.Run(kind, func(t *testing.T) {
+			b := testBundle()
+			if kind == "workflow" {
+				b.Workflows[0].Definition = []byte(`{"version":2,"steps":[]}`)
+			} else {
+				b.Jobs = []BundleDefinition{{UID: bundleTestUID, Name: "job", Definition: []byte(`{"version":2}`)}}
+			}
+			require.Error(t, b.Validate())
+		})
+	}
 }

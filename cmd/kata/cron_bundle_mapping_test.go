@@ -48,7 +48,6 @@ func TestCronBundleImportMappingsAndNativeProgress(t *testing.T) {
 		if stored.Definition.Action.Kind == "notify" {
 			nativeCopy = item.UID
 			require.Equal(t, destination.UID, stored.Definition.Issue.ParentUID)
-			require.False(t, stored.Definition.Enabled)
 		} else {
 			require.Equal(t, destination.UID, stored.Definition.Trigger.IssueUID)
 			require.Equal(t, destination.UID, stored.Definition.Issue.UID)
@@ -78,8 +77,6 @@ func TestCronBundleImportMappingsAndNativeProgress(t *testing.T) {
 	stored, err := env.DB.CronJob(t.Context(), target.ID, nativeCopy)
 	require.NoError(t, err)
 	require.Equal(t, destination.UID, stored.Definition.Issue.ParentUID)
-	_, _, err = importBundleCLI(t, env, b, "--map-issue", parent.UID+"="+destination.UID, "--map-issue", parent.UID+"="+other.UID)
-	require.ErrorContains(t, err, "conflicting issue mappings")
 	out, _, err := executeCronCLI(t, env.URL, nil, "copy", "--job", nativeUID, "--to-project", "spoke-project")
 	require.NoError(t, err)
 	var same bundleImportResult

@@ -16,7 +16,11 @@ import (
 
 func TestCronBundleRejectsIncompleteAuthoritativeCurrent(t *testing.T) {
 	for _, kind := range []string{"job", "workflow"} {
-		for _, mode := range []string{"null", "empty", "wrong-kind", "missing", "future-version"} {
+		modes := []string{"null", "empty", "missing", "future-version"}
+		if kind == "job" {
+			modes = append(modes, "wrong-kind")
+		}
+		for _, mode := range modes {
 			for _, dry := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/dry=%v", kind, mode, dry), func(t *testing.T) { cronBundleResponseCase(t, kind, mode, dry, true, false) })
 			}
@@ -61,7 +65,7 @@ func cronBundleResponseCase(t *testing.T, kind, mode string, dry, currentCase, r
 		case "empty":
 			current["definition"] = jsontext.Value(`{}`)
 		case "wrong-kind":
-			current["definition"] = jsontext.Value(`{"version":1,"kind":"workflow"}`)
+			current["definition"] = jsontext.Value(strings.Replace(string(entry.Definition), `"kind":"job"`, `"kind":"workflow"`, 1))
 		case "future-version":
 			current["definition"] = jsontext.Value(strings.Replace(string(entry.Definition), `"version":1`, `"version":2`, 1))
 		}
@@ -136,6 +140,9 @@ func cronBundleResponseCase(t *testing.T, kind, mode string, dry, currentCase, r
 	}
 	out, _, err := executeCronCLI(t, server.URL, strings.NewReader(string(encoded)), args...)
 	require.Error(t, err, "incomplete evidence must not authorize completion/replacement")
+	if mode == "wrong-kind" {
+		require.ErrorContains(t, err, "wrong job kind")
+	}
 	var report bundleImportResult
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
 	require.Len(t, report.Items, 1)
