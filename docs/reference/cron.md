@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-20
+last_edited: 2026-11-29
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -523,6 +523,118 @@ Shared definitions and run evidence inherit ordinary authentication, project- an
 
 SQLite and PostgreSQL schema 31 store cron data in `cron_jobs`, `cron_workflows`, and `cron_runs`. JSONL export and import retain shared definitions, including tombstones, along with bounded run evidence. Native recurring delivery reuses ordinary issue metadata and parent links and adds no tables or schema version. Keep parent checkpoints and child provenance in the same backup. Runs with `running` or `unknown` status do not prevent an explicitly requested restore, federation reset, adoption, or project merge; those operations keep their ordinary identity, revision, and credential guards. For owner-only migration, backup, runtime grants, and rollback requirements, see [PostgreSQL migrations](../development/postgres-migrations.md).
 
+### Run retention
+
+The owning hub operator can preview and prune old
+terminal run evidence. Retention is manual; Kata does not prune automatically.
+Export history first if you need an archive:
+
+```sh
+kata export --project example-project --output history.jsonl --allow-running-daemon
+kata cron run prune --older-than 90d --keep 10 --limit 5000
+kata cron run prune --older-than 90d --keep 10 --limit 5000 \
+  --force --confirm "PRUNE example-project cron runs" --json
+```
+
+Without `--force`, the command previews one batch. `--older-than` accepts Go
+durations such as `2160h` and whole days such as `90d`. The daemon requires an
+absolute cutoff at least 24 hours old. Both `created_at` and `updated_at` must
+be strictly before it. Only `succeeded`, `failed`, `cancelled`, and `unknown`
+runs are eligible; running runs stay.
+
+Each job or workflow keeps its newest `--keep` runs across all statuses,
+ordered by creation time and then UID. Job-backed runs group by job; runs
+with only a workflow group by workflow. The default is 10, with a range of
+1–1000. `--job <uid>` or `--workflow <uid>` narrows selection after that
+ranking. `--limit` selects the oldest eligible batch, default 5000 and range
+1–20000. Per-group status counts and date windows describe that batch, not
+historical totals. If `more` is true, preview the next batch before deleting
+again. A preview can change before the real call if another writer updates
+history.
+
+Deletion removes selected run rows and their `cron.run.observed` and
+`cron.run.snapshot` event bodies. Definitions, issues, receipts, provenance,
+delivery bodies, and snapshots for kept runs remain.
+Each nonempty batch resets event streams and makes direct spokes and relay
+descendants rebuild their project state. Prefer infrequent, larger batches
+within the command limit to reduce repeated rebuilds. Pending relay deliveries or a
+prepared reset awaiting activation block pruning. Run it on an unbound
+project or its authoritative hub; spokes and upstream-bound relays refuse
+both preview and deletion. JSON and agent modes return the same batch
+response. Human output shows one row per job or workflow.
+
+If a project's metadata already occupies a `cron.tally.<group_uid>` key with
+an unreadable value, including a newer tally version, preview and deletion skip
+that group and report `key occupied`. Other groups remain eligible. Counts for
+the affected group are unavailable. Upgrade to a daemon that understands a
+newer tally before changing it or merging away the source project. If an
+ordinary metadata value occupies the key, remove it with the project metadata
+API on the project authority before retrying.
+
+Pruning publishes a reset when the batch commits. Direct spokes refresh the
+baseline when they recover, and relays build their own signed checkpoint. On
+hubs with both, a direct-spoke recovery after each prune can still append a
+full baseline to retained history, so a prune can leave the next checkpoint
+larger.
+
+The batch limit bounds deleted runs, not all query work. Selection and event
+matching may scan project history within a 30-second transaction deadline; a
+timeout rolls back the batch. Event matching uses the selected run UIDs in the
+database rather than loading unrelated event payloads into the daemon.
+
+A pruned run returns 404, and a pruned `--before-uid` pagination cursor also
+returns 404; restart pagination from the first page. Re-observing a pruned
+UID with `expected_revision > 0` conflicts. Pruning retains no tombstone:
+a delayed federation observation can restore a run, even when the hub
+accepted that event earlier but its response was lost. Such a retry can
+restore running or terminal evidence because its deduplication event was
+removed. A later prune selects it only if the current rules allow it.
+Pruning therefore reduces retained evidence without promising bounded total
+database growth or distinct lifetime counts.
+
+### Retained and pruned counts
+
+Read current run counts and recorded pruning separately:
+
+```sh
+kata cron run counts
+kata cron run counts --job <job-uid> --json
+kata cron run counts --workflow <workflow-uid> --agent
+```
+
+Each group reports `retained` counts for all five statuses and
+`pruned_since_tracking` counts for the four terminal statuses. When a key is
+occupied by an unreadable value, `counts_unavailable` is true and
+`pruned_since_tracking` is omitted. Groups come
+from retained runs or pruning records, including groups whose definition was
+deleted or whose last run is gone. Definitions with an occupied tally key are
+also shown; other definitions with neither runs nor recorded counts are omitted.
+Names appear when available. Results are ordered by kind, then UID.
+
+The first contributing prune starts `coverage_started_at` for that group;
+previous deletions are unknown. `last_pruned_at`, `oldest_created_at`, and
+`newest_created_at` describe the recorded pruning window. A group with no
+recorded prune has zero pruning counts and no coverage timestamps. A restored
+or replayed run that is pruned again contributes again. These are pruning
+actions, not distinct lifetime runs.
+
+`--job` and `--workflow` select one aggregate identity and are mutually
+exclusive. Counts `--workflow` selects only runs without a job. Prune
+`--workflow` also selects job runs belonging to that workflow. An unmatched
+counts filter returns an empty `groups` list.
+
+Each response reads project access, metadata, retained rows and names from
+one consistent database snapshot. JSON and agent output preserve exact int64
+integers, including values above 2^53. Consumers must use an integer-capable
+JSON decoder.
+
+The owning hub stores absolute tallies in reserved `cron.tally.<group_uid>`
+project metadata. Generic project metadata requests reject changes to valid tallies. They may
+delete an existing unreadable value by setting its key to `null`. Backup, project export/import, and federation
+preserve validated tallies. Live project merge combines disjoint groups and
+identical histories; conflicting histories for the same kind and UID reject
+the whole merge.
+
 ## Routes, events, and records
 
 All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP entries with `kata.`. Because the CLI and MCP create definitions through stable-UID `PUT`, the collection `POST` operations are HTTP only.
@@ -545,6 +657,24 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
+| `POST` | `/api/v1/projects/{project_id}/cron/runs/actions/prune` | `pruneCronRuns` | `run prune` | — |
+| `GET` | `/api/v1/projects/{project_id}/cron/runs/counts` | `getCronRunCounts` | `run counts` | — |
+
+### Run pruning and counts routes
+
+The prune route accepts `actor`, RFC 3339 `before`, `keep`, `limit`, optional
+`job_uid` or `workflow_uid`, and `dry_run`. Ordinary purge-authorized clients
+may call it; owner-local browser sessions, issue-scoped tokens, and federation
+enrollment credentials cannot. It has no MCP tool. A real deletion requires
+`X-Kata-Confirm: PRUNE <project-name> cron runs`; a missing or incorrect value
+returns 412. Enabled spokes return `409 federated_admin_required`, and pending
+relay delivery returns `409 federation_pending_delivery`. Responses contain
+`dry_run`, `before`, `keep`, `pruned`, `events_deleted`, `more`, per-group
+`groups`, and `reset_after_event_id` for committed nonempty deletion.
+
+The counts route uses ordinary project read authority and optional `job_uid` or
+`workflow_uid`. Invalid or combined filters return 400; unauthorized project
+access returns 404.
 
 `kata.cron_new_uid` generates a UID locally and has no HTTP route.
 

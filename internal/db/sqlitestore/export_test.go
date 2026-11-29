@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"time"
 
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
@@ -44,6 +45,9 @@ func InstallRelayHistoryFullScanObserverForTest(store *Store, observe func()) fu
 func MaterializeFederatedProjectOnceForTest(ctx context.Context, store *Store, projectID int64) error {
 	return store.materializeFederatedProject(ctx, projectID)
 }
+
+// CronSQLForTest exposes the production transaction adapter for fault injection.
+func CronSQLForTest(store *Store) db.CronSQL { return store.cronSQL() }
 
 const EventSelectForTest = eventSelect
 

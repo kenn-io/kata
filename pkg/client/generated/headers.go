@@ -35,6 +35,10 @@ type RestoreCronJobHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }
 
+type PruneCronRunsHeaders struct {
+	XKataConfirm *string `json:"X-Kata-Confirm,omitempty"`
+}
+
 type FederatedDocbankCapabilitiesHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }

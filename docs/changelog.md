@@ -22,6 +22,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   by words and meaning or by words only, and counts the hits beyond them.
   See [search by meaning in the TUI](guide/semantic-search.md#search-by-meaning-in-the-tui).
 
+- Preview and remove old terminal cron run evidence with `kata cron run prune`,
+  and read retained and recorded pruning counts with `kata cron run counts`.
+  Export history first. Deletion requires `--force` and the exact confirmation.
+  Run it on an unbound project or its authority. Replicas rebuild after a
+  nonempty batch. Pruning records survive backup and federation. They count
+  deletion actions, including pruning a restored run again.
+  See [run retention](reference/cron.md#run-retention).
+
 ## 0.24.0
 <small>2026-11-27</small>
 

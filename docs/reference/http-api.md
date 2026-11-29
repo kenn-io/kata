@@ -13,7 +13,7 @@ generate typed clients instead of copying wire structs by hand.
 To find the endpoint and transport with the same selection rules as the CLI, use
 [`kata daemon locate`](daemon-discovery.md). If you write in Go, you can use the
 generated [Go client](go-client.md), which includes discovery. For job and
-workflow resources, see [Cron](cron.md).
+workflow resources, [run pruning](cron.md#run-retention), and [retained and pruned counts](cron.md#retained-and-pruned-counts), see [Cron](cron.md).
 
 ## Search configuration header
 
@@ -406,6 +406,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.76.0` | Adds cron run pruning and counts, reports occupied tally keys, and returns baseline refresh status after a committed prune. |
 | `0.75.0` | Existing-issue write routes (edit, reopen, assign, unassign, priority, labels, and links) accept an optional `If-Match: "rev-N"` precondition header; priority, label, and link changes (on both endpoints, including initial links on issue creation) advance `issues.revision`. |
 | `0.74.0` | Direct-spoke ingest (`POST /api/v1/projects/{project_id}/federation/events:ingest`) accepts optional `partial_not_enrolled=true` and returns optional `refused_events` for events touching issues in unenrolled projects (plus intra-batch dependents) while accepting unrelated events in the same batch. |
 | `0.73.0` | `POST /api/v1/projects/{project_id}/issues/{ref}/actions/delete` records its `reason` on the `issue.soft_deleted` event. |
@@ -622,9 +623,10 @@ validators include the principal and policy revision.
 Project administration follows project access. Any credential that can access a
 project can rename it, archive it (`DELETE /api/v1/projects/{project_id}`),
 restore it, purge it, detach its aliases, purge its issues, rewrite its author
-identities, and enable, disable, inspect, or run its issue sync. Merging
-requires access to both the source and target projects. Every operation rechecks
-access to all projects it names inside its transaction.
+identities, prune its old cron runs, and enable, disable, inspect or run its
+issue sync. Merge requires access to both the source and the target project.
+Each operation rechecks access to every project it names inside its
+transaction.
 
 Daemon-owner credentials keep administration that reaches beyond a single
 project: listing, creating, and revoking tokens; managing teams and project

@@ -82,6 +82,8 @@ var alreadyImplemented = map[string]bool{
 	"IssuePlanningDates":  true,
 	"CronRun":             true,
 	"ListCronRuns":        true,
+	"PruneCronRuns":       true, // cron_runs.go
+	"CronRunCounts":       true,
 	"ReadFederation":      true, // federation_read.go
 	"PutCronJob":          true,
 	"PutCronWorkflow":     true,
@@ -128,6 +130,7 @@ var alreadyImplemented = map[string]bool{
 	"ProjectAccessRevision":                true, // project_access.go
 	"ProjectByUIDTx":                       true, // projects.go
 	"ProjectAccessTransactionFence":        true, // project_access.go
+	"ProjectAccessSnapshotCheck":           true, // project_access.go
 	"ExportProjectAccess":                  true, // project_access.go
 	"ApplyExternalFieldProjection":         true, // external_roots.go
 	"ActiveFederationQuarantine":           true, // federation_quarantine.go

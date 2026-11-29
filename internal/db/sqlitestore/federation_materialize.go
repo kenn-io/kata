@@ -488,7 +488,7 @@ func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql
 	if err := deleteUnreferencedFederatedIssues(ctx, tx, m.staleIssues); err != nil {
 		return err
 	}
-	return updateFederatedProjectMetadataTx(ctx, tx, projectID, m.projection.ProjectMetadata[m.binding.HubProjectUID])
+	return updateFederatedProjectMetadataTx(ctx, tx, projectID, m.binding.Role, m.projection.ProjectMetadata[m.binding.HubProjectUID])
 }
 
 type federatedShortIDCheck struct {
