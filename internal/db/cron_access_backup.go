@@ -12,6 +12,32 @@ import (
 // ImportKind identifies the owner-only portable policy record.
 func (*ProjectCronAccessPolicy) ImportKind() string { return "project_cron_access_policy" }
 
+type cronAccessBackupRecord struct {
+	ProjectUID string          `json:"project_uid"`
+	Define     storedCronGrant `json:"define"`
+	Observe    storedCronGrant `json:"observe"`
+	Revision   int64           `json:"revision"`
+}
+
+// DecodeCronAccessBackupRecord reads a typed owner-backup policy record. It
+// refuses any member this reader cannot interpret, including a restriction or
+// version from a newer writer, and any record that omits a grant list: dropping
+// either would restore a broader grant than the owner recorded.
+func DecodeCronAccessBackupRecord(raw []byte) (ProjectCronAccessPolicy, error) {
+	var record cronAccessBackupRecord
+	if err := json.Unmarshal(raw, &record, json.RejectUnknownMembers(true)); err != nil {
+		return ProjectCronAccessPolicy{}, err
+	}
+	if record.Define.TeamUIDs == nil || record.Observe.TeamUIDs == nil {
+		return ProjectCronAccessPolicy{}, errors.New("cron policy grant must state team_uids")
+	}
+	return NormalizeCronAccessPolicy(ProjectCronAccessPolicy{
+		ProjectUID: record.ProjectUID, Revision: record.Revision,
+		Define:  CronGrant{Mode: record.Define.Mode, TeamUIDs: *record.Define.TeamUIDs},
+		Observe: CronGrant{Mode: record.Observe.Mode, TeamUIDs: *record.Observe.TeamUIDs},
+	})
+}
+
 // ExportCronAccessPolicies emits validated typed authority only for owner backups.
 func ExportCronAccessPolicies(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)

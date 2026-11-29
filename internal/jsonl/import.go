@@ -283,9 +283,9 @@ func toImportRecord(env Envelope, exportVersion int, localInstanceUID string, pr
 		}
 		return &record, nil
 	case KindProjectCronAccessPolicy:
-		var record db.ProjectCronAccessPolicy
-		if err := decodeData(env, &record); err != nil {
-			return nil, err
+		record, err := db.DecodeCronAccessBackupRecord(env.Data)
+		if err != nil {
+			return nil, fmt.Errorf("decode %s data: %w", env.Kind, err)
 		}
 		return &record, nil
 	case KindProjectAccessPolicy:
