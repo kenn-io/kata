@@ -16,7 +16,8 @@ If the schema check names a replacement for your draft marker, replace that file
 1. Add one forward-only SQL asset under
    `internal/db/pgstore/migrations/`, named
    `NNNNNN_description.up.sql`. The six-digit prefix is the target schema
-   version.
+   version. Keep at most one new migration per pull request and amend it in
+   place until it merges.
 2. Register the embedded asset in `internal/db/pgstore/migrations.go` with its
    exact source and target versions. The registry must form one complete,
    unambiguous chain from every supported released version to the current

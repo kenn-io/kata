@@ -17,9 +17,12 @@
   a reproduced browser-specific failure; otherwise use the default test browser.
 - Database Migrations: When a change needs tables, columns, indexes, or other
   persisted schema updates, add a forward migration and update the canonical
-  schema and version markers together. Never edit, rename, or delete a migration
-  already on `main`. Follow `docs/development/postgres-migrations.md` for
-  PostgreSQL migration history and verification rules.
+  schema and version markers together. Keep at most one new migration per pull
+  request and amend it in place until it merges; never edit, rename, or delete a
+  migration already on `main`. Never run branch builds or migrations against a
+  live database; test upgrades against scratch copies or backups. Follow
+  `docs/development/postgres-migrations.md` for PostgreSQL migration history and
+  verification rules.
 - No CHECK Constraints: Do not add CHECK constraints to the SQLite or
   PostgreSQL schema or to migrations. Validate values in Go before the store
   writes them, and share that validation with import and federation ingest.
