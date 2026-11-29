@@ -32,13 +32,14 @@ type CronRunPruneGroup struct {
 	NewestCreatedAt time.Time      `json:"newest_created_at"`
 }
 
-// CronRunPruneResult is identical for preview and deletion except the cursor.
+// CronRunPruneSkippedGroup identifies a group whose tally key prevents pruning.
 type CronRunPruneSkippedGroup struct {
 	Kind   string `json:"kind"`
 	UID    string `json:"uid"`
 	Reason string `json:"reason"`
 }
 
+// CronRunPruneResult reports the selected batch for preview or deletion.
 type CronRunPruneResult struct {
 	BaselineRefresh        string                     `json:"baseline_refresh,omitempty"`
 	BaselineRefreshMessage string                     `json:"baseline_refresh_message,omitempty"`
