@@ -256,13 +256,17 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				}
 			}
 			d.field("Action", cronAction(p, *j))
-			if p.runtimesAvailable && j.Definition.Action.Kind == "execute" {
-				count := observedRuntimeCount(p.runtimes, *j)
-				noun := "runtimes"
-				if count == 1 {
-					noun = "runtime"
+			if p.runtimes != nil && j.Definition.Action.Kind == "execute" {
+				if p.runtimes.Inventory.State == generated.CronRuntimeInventoryUnknown {
+					d.field("Observed runtimes", "unknown (no retained observation history) as of last cron refresh")
+				} else {
+					count := observedRuntimeCount(p.runtimes.Runtimes, *j)
+					noun := "runtimes"
+					if count == 1 {
+						noun = "runtime"
+					}
+					d.field("Observed runtimes", fmt.Sprintf("%d matching live %s here as of last cron refresh", count, noun))
 				}
-				d.field("Observed runtimes", fmt.Sprintf("%d matching live %s here as of last cron refresh", count, noun))
 			}
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
 				cronDefinitionLink(&d, p, uid, "", "", true)
@@ -550,17 +554,13 @@ func cronHelp(m Model) string {
 }
 
 func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) int {
-	executor, _ := job.Definition.Options["executor"].(string)
 	adapter, _ := job.Definition.Options["adapter"].(string)
-	if strings.TrimSpace(executor) == "" {
-		executor = ""
-	}
 	if strings.TrimSpace(adapter) == "" {
 		adapter = ""
 	}
 	count := 0
 	for _, runtime := range runtimes {
-		if runtime.Status == generated.CronRuntimeLive && (executor == "" || runtime.Label == executor) && (adapter == "" || runtime.Adapter == adapter) {
+		if runtime.Status == generated.CronRuntimeLive && (adapter == "" || runtime.Adapter == adapter) {
 			count++
 		}
 	}

@@ -268,7 +268,7 @@ func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid strin
 }
 
 // ListCronRuntimes reads the selected daemon's local observations.
-func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) ([]generated.Runtime, error) {
+func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) (*generated.RuntimeInventory, error) {
 	client, err := c.generatedClient()
 	if err != nil {
 		return nil, err
@@ -283,5 +283,5 @@ func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) ([]gener
 	if wire.JSON200 == nil {
 		return nil, fmt.Errorf("cron runtime inventory missing from successful response")
 	}
-	return wire.JSON200.Runtimes, nil
+	return wire.JSON200, nil
 }

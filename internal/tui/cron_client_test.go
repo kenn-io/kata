@@ -135,3 +135,14 @@ func TestListCronRuntimesNonJSONSuccessUnavailable(t *testing.T) {
 		})
 	}
 }
+
+func TestListCronRuntimesRetainsInventoryState(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v1/projects/1/cron/runtimes", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"inventory":{"state":"unknown","daemon_started_at":"2030-01-01T00:00:00Z","warming_until":"2030-01-01T03:00:00Z"},"runtimes":[],"warnings":[]}`))
+	})
+	inventory, err := c.ListCronRuntimes(t.Context(), 1)
+	require.NoError(t, err)
+	require.Equal(t, generated.CronRuntimeInventoryUnknown, inventory.Inventory.State)
+}
