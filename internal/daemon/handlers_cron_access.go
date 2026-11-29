@@ -85,11 +85,9 @@ func effectiveCronAccess(ctx context.Context, cfg ServerConfig, project db.Proje
 	if !effectiveUIPolicy(ctx, cfg, false).Capabilities.Writable || ensureAttributedWriteAllowed(ctx) != nil {
 		return db.CronAccess{}, nil
 	}
-	// Host authorization has no side-effect-free write-capability projection.
-	// Do not invoke mutation authorization or transaction fences on this GET.
-	if hostAccessGoverns(ctx) {
-		return db.CronAccess{}, nil
-	}
+	// Hosted callers see the cron grants as the daemon evaluates them. This GET
+	// invokes no host mutation authorization or transaction fence; the host
+	// controller still authorizes each write independently of these values.
 	binding, err := cfg.DB.FederationBindingByProject(ctx, project.ID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return db.CronAccess{}, err
