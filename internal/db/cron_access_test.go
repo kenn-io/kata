@@ -32,6 +32,15 @@ func TestDecodeCronAccessPolicy(t *testing.T) {
 		`{"version":1,"revision":1,"define":{"mode":"teams","team_uids":["invalid"]},"observe":{"mode":"any"}}`,
 		`{"version":1,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"},"extra":true}`,
 		`{"version":1,"version":1,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"}}`,
+		// A present document must state every grant list. A missing or null list
+		// must fail closed instead of becoming an empty, unrestricted grant.
+		`{"version":1,"revision":1,"define":{"mode":"any"},"observe":{"mode":"any"}}`,
+		`{"version":1,"revision":1,"define":{"mode":"any","team_uids":null},"observe":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"revision":1,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any"}}`,
+		`{"version":1,"revision":1,"define":{"mode":"teams"},"observe":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"revision":1,"define":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"revision":1,"observe":{"mode":"any","team_uids":[]}}`,
+		`{"version":1,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`,
 	} {
 		_, err := DecodeCronAccessPolicy(project, []byte(raw))
 		require.Error(t, err, raw)
@@ -43,7 +52,7 @@ func TestDecodeCronAccessPolicy(t *testing.T) {
 func TestDecodeCronAccessPolicyMaxRevision(t *testing.T) {
 	project, err := uid.New()
 	require.NoError(t, err)
-	raw := fmt.Sprintf(`{"version":1,"revision":%d,"define":{"mode":"any"},"observe":{"mode":"any"}}`, int64(math.MaxInt64))
+	raw := fmt.Sprintf(`{"version":1,"revision":%d,"define":{"mode":"any","team_uids":[]},"observe":{"mode":"any","team_uids":[]}}`, int64(math.MaxInt64))
 	got, err := DecodeCronAccessPolicy(project, []byte(raw))
 	require.NoError(t, err)
 	require.Equal(t, int64(math.MaxInt64), got.Revision)

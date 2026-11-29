@@ -90,17 +90,40 @@ func NormalizeCronAccessPolicy(policy ProjectCronAccessPolicy) (ProjectCronAcces
 	return policy, nil
 }
 
-// DecodeCronAccessPolicy validates a present stored document. An invalid row
-// never falls back to the unrestricted missing-row default.
+// storedCronGrant is the decode-only shape of a stored grant. A pointer list
+// distinguishes a stated empty list from a missing or null member, which a
+// stored document must never leave to default.
+type storedCronGrant struct {
+	Mode     string    `json:"mode"`
+	TeamUIDs *[]string `json:"team_uids"`
+}
+
+type storedCronAccessDocument struct {
+	Version  int             `json:"version"`
+	Revision int64           `json:"revision"`
+	Define   storedCronGrant `json:"define"`
+	Observe  storedCronGrant `json:"observe"`
+}
+
+// DecodeCronAccessPolicy validates a present stored document. An invalid row,
+// including one that omits a required member, never falls back to the
+// unrestricted missing-row default.
 func DecodeCronAccessPolicy(projectUID string, raw []byte) (ProjectCronAccessPolicy, error) {
-	var doc cronAccessDocument
+	var doc storedCronAccessDocument
 	if err := json.Unmarshal(raw, &doc, json.RejectUnknownMembers(true)); err != nil {
 		return ProjectCronAccessPolicy{}, err
 	}
 	if doc.Version != 1 || doc.Revision <= 0 {
 		return ProjectCronAccessPolicy{}, errors.New("invalid cron policy version or revision")
 	}
-	return NormalizeCronAccessPolicy(ProjectCronAccessPolicy{ProjectUID: projectUID, Define: doc.Define, Observe: doc.Observe, Revision: doc.Revision})
+	if doc.Define.TeamUIDs == nil || doc.Observe.TeamUIDs == nil {
+		return ProjectCronAccessPolicy{}, errors.New("cron policy grant must state team_uids")
+	}
+	return NormalizeCronAccessPolicy(ProjectCronAccessPolicy{
+		ProjectUID: projectUID, Revision: doc.Revision,
+		Define:  CronGrant{Mode: doc.Define.Mode, TeamUIDs: *doc.Define.TeamUIDs},
+		Observe: CronGrant{Mode: doc.Observe.Mode, TeamUIDs: *doc.Observe.TeamUIDs},
+	})
 }
 
 type cronAccessQuery interface {
