@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-28
+last_edited: 2026-11-29
 ---
 
 # CLI reference
@@ -2244,6 +2244,8 @@ exit with code 7. The message identifies the server that refused the request.
 auth modes, including trusted private-network bearer auth, read-only
 experiments, and explicit tokenless private-network writes, see
 [Remote daemon](../operations/remote-daemon.md).
+
+### Terminal UI
 
 `kata tui` opens the interactive issue browser. To open an issue's detail view
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
