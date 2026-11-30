@@ -288,8 +288,8 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 	migrate := !sameSkillsDir(home, skillsDir, legacyMuseSkillsDir)
 	artifacts := museInstructionArtifacts(home, skillsDir, actor)
 	if migrate {
-		legacy := make([]instructionArtifact, 0, 2)
-		for _, a := range artifacts[1:3] {
+		legacy := make([]instructionArtifact, 0, len(artifacts)-1)
+		for _, a := range artifacts[1:] {
 			a.Path = filepath.Join(home, legacyMuseSkillsDir, "kata", filepath.Base(a.Path))
 			a.legacy = true
 			legacy = append(legacy, a)

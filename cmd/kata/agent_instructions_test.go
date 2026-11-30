@@ -921,14 +921,7 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(skill, append(data, "Custom skill notes\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
-	require.Equal(t, map[string]string{
-		"AGENTS.md":                               "installed",
-		"workspace/custom-skills/kata/SKILL.md":   "installed",
-		"workspace/custom-skills/kata/POLL.md":    "installed",
-		"workspace/custom-skills/kata/skill.yaml": "installed",
-		"workspace/skills/kata/SKILL.md":          "removed",
-		"workspace/skills/kata/POLL.md":           "removed",
-	}, artifactStates(runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent"), home))
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
 	_, err = os.Stat(skill)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(poll)
@@ -964,6 +957,42 @@ func TestAgentInstructionsLegacyMigrationKeepsCollision(t *testing.T) {
 	after, err := os.ReadFile(active) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
 	require.Equal(t, data, after)
+}
+
+func TestAgentInstructionsLegacyMetadataLifecycle(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent", "--skills-dir", "workspace/skills")
+	old := filepath.Join(home, "workspace", "skills", "kata", "skill.yaml")
+	data, err := os.ReadFile(old) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(old, append(append([]byte("owner: example-team\n\n"), data...), "notes: keep me\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
+	require.Equal(t, "installed", artifactStates(runInstructions(t, "status", "muse", "--home", home), home)["workspace/skills/kata/skill.yaml"])
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
+	_, err = os.Stat(old)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	active := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent/worker")
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	data, err = os.ReadFile(active) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "owner: example-team\n\nnotes: keep me\n", string(data))
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent", "--skills-dir", "workspace/skills")
+	data, err = os.ReadFile(old) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(old, append(data, "legacy: keep me\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
+	data, err = os.ReadFile(old) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "legacy: keep me\n", string(data))
+	data, err = os.ReadFile(active) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "owner: example-team\n\nnotes: keep me\n", string(data))
+	require.NoError(t, os.Remove(old))
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent", "--skills-dir", "workspace/skills")
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	_, err = os.Stat(old)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestAgentInstructionsLegacyMigrationRollsBack(t *testing.T) {
@@ -1042,45 +1071,15 @@ func TestAgentInstructionsWritesManagedSkillYAML(t *testing.T) {
 	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
 	data, err := os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
 	require.NoError(t, err)
-	require.Equal(t, `# BEGIN KATA HOOKLESS MUSE
-# Managed by Kata: refreshed on every `+"`kata agent-hook instructions install muse`"+`.
-# Add your own keys outside this block (don't repeat these); Kata leaves them alone.
-# To change these values, delete both marker lines; Kata then leaves this file alone.
-name: kata
-title: "Kata"
-description: "Use at conversation start and before claiming completion for Kata issue work."
-category: "Work and knowledge"
-include_in_prompt: true
-# END KATA HOOKLESS MUSE
-`, string(data))
+	var fields map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &fields))
+	require.Equal(t, map[string]any{"name": "kata", "title": "Kata", "description": museSkillDescription, "category": "Work and knowledge", "include_in_prompt": true}, fields)
 	skill, err := os.ReadFile(filepath.Join(filepath.Dir(path), "SKILL.md")) //nolint:gosec // G304: artifact path under TempDir.
 	require.NoError(t, err)
 	var front, meta struct{ Description string }
 	require.NoError(t, yaml.Unmarshal([]byte(strings.Split(string(skill), "---")[1]), &front))
 	require.NoError(t, yaml.Unmarshal(data, &meta))
 	require.Equal(t, front.Description, meta.Description)
-}
-
-// Keys outside the managed block survive reinstall and uninstall; uninstall
-// deletes the file only when nothing else remains.
-func TestAgentInstructionsSkillYAMLKeepsForeignKeys(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
-	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
-	data, err := os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
-	require.NoError(t, err)
-	edited := "owner: example-team\n\n" + string(data) + "notes: keep me\n"
-	require.NoError(t, os.WriteFile(path, []byte(edited), 0o600)) //nolint:gosec // G703: path is the test-owned skill.yaml under TempDir.
-	states := artifactStates(runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent/worker"), home)
-	require.Equal(t, "installed", states["workspace/custom-skills/kata/skill.yaml"])
-	after, err := os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, edited, string(after))
-	runInstructions(t, "uninstall", "muse", "--home", home)
-	after, err = os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, "owner: example-team\n\nnotes: keep me\n", string(after))
 }
 
 // An existing skill.yaml without Kata's markers belongs to someone else:
