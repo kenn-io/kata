@@ -508,6 +508,36 @@ func TestDaemonStatusAutoStarted(t *testing.T) {
 	assert.NotContains(t, agent, "auto_started=")
 }
 
+func TestDaemonStatusSocketActivation(t *testing.T) {
+	resetFlags(t)
+	setupKataEnv(t)
+	ns, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	require.NoError(t, ns.EnsureDirs())
+	identity, ok := kitdaemon.ReadProcessIdentity(os.Getpid())
+	require.True(t, ok)
+	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{
+		ProcessIdentityV2: identity,
+		PID:               os.Getpid(), Network: "tcp", Address: "127.0.0.1:7777",
+		Metadata: map[string]string{daemonruntime.RuntimeSocketActivationKey: "systemd"},
+	})
+	require.NoError(t, err)
+
+	agent, _, _ := executeRootCapture(t, t.Context(), "--agent", "daemon", "status")
+	assert.Contains(t, agent, " socket_activation=systemd")
+	stdout, _, _ := executeRootCapture(t, t.Context(), "daemon", "status", "--json")
+	var got struct {
+		Daemons []struct {
+			SocketActivation string `json:"socket_activation"`
+		} `json:"daemons"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	require.Len(t, got.Daemons, 1)
+	assert.Equal(t, "systemd", got.Daemons[0].SocketActivation)
+	human, _, _ := executeRootCapture(t, t.Context(), "daemon", "status")
+	assert.Contains(t, human, "  pid:     "+strconv.Itoa(os.Getpid())+"\n  managed: systemd socket activation\n")
+}
+
 func TestDaemonStatus_JSONReportsDaemonsWithVersion(t *testing.T) {
 	resetFlags(t)
 	tmp := setupKataEnv(t)

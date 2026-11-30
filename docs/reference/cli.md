@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-28
+last_edited: 2026-11-29
 ---
 
 # CLI reference
@@ -2204,7 +2204,10 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. The command exits 0 only when the
+survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+by systemd socket activation shows `managed: systemd socket activation` in
+human output, `socket_activation: "systemd"` in JSON, and
+`socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the
 selected daemon is ready. Stopped or unavailable selections and the
 `version_mismatch` state exit 7, an unknown named daemon exits 3, and other
 invalid routing configuration, such as a malformed `KATA_SERVER` URL, exits 1.
@@ -2243,6 +2246,8 @@ exit with code 7. The message identifies the server that refused the request.
 auth modes, including trusted private-network bearer auth, read-only
 experiments, and explicit tokenless private-network writes, see
 [Remote daemon](../operations/remote-daemon.md).
+
+### Terminal UI
 
 `kata tui` opens the interactive issue browser. To open an issue's detail view
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
