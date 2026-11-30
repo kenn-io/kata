@@ -1557,7 +1557,7 @@ func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
 	require.NoError(t, err)
 	arch, err := h.db.CreateProject(ctx, "arch")
 	require.NoError(t, err)
-	liveAlias, err := h.db.AttachAlias(ctx, live.ID, "github.com/example/live", "git")
+	_, err = h.db.AttachAlias(ctx, live.ID, "github.com/example/live", "git")
 	require.NoError(t, err)
 	_, err = h.db.AttachAlias(ctx, arch.ID, "github.com/example/arch", "git")
 	require.NoError(t, err)
@@ -1575,7 +1575,6 @@ func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
 	require.Len(t, parsed.Projects, 2)
 	assert.Contains(t, parsed.Projects[0], "aliases")
 	assert.NotContains(t, parsed.Projects[1], "aliases", "archived project must omit aliases")
-	_ = liveAlias
 }
 
 func TestListProjects_WithAliasesRespectsScopes(t *testing.T) {
@@ -1592,7 +1591,7 @@ func TestListProjects_WithAliasesRespectsScopes(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.NotContains(t, string(body), `"aliases"`)
 
-	// Nonmember sees public project aliases, never private project aliases.
+	// Nonmember HTTP response exposes public project aliases and omits hidden projects.
 	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "nonmember", nil, nil)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), "github.com/example/public")

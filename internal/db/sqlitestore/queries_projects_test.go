@@ -746,8 +746,13 @@ func TestBatchProjectAliases_ExcludesArchivedProjects(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.AttachAlias(ctx, arch.ID, "github.com/example/arch", "git")
 	require.NoError(t, err)
-	_, _, err = d.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: arch.ID, Actor: "tester"})
+	// Mark the project archived directly in SQL so its alias row remains in
+	// project_aliases; RemoveProject deletes aliases before BatchProjectAliases runs.
+	_, err = d.ExecContext(ctx, `UPDATE projects SET deleted_at = '2026-10-01T00:00:00Z' WHERE id = ?`, arch.ID)
 	require.NoError(t, err)
+	retained, err := d.ProjectAliases(ctx, arch.ID)
+	require.NoError(t, err)
+	require.Len(t, retained, 1, "fixture must keep an alias row on the archived project")
 
 	got, err := d.BatchProjectAliases(ctx)
 	require.NoError(t, err)

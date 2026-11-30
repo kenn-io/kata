@@ -630,6 +630,31 @@ func loadProjectRefsWithArchived(a daemonAPI, includeArchived bool) ([]projectRe
 	if err := json.Unmarshal(response.Body, &list); err != nil {
 		return nil, err
 	}
+	// Daemons on API 0.77.0+ honor include=aliases and always return a JSON
+	// array (including [] when a project has none), leaving Aliases non-nil.
+	// Older daemons ignore unknown include tokens and omit the field; fetch
+	// those aliases per project so alias selectors and detach keep working.
+	for i := range list.Projects {
+		if list.Projects[i].DeletedAt != nil || list.Projects[i].Aliases != nil {
+			continue
+		}
+		showResp, showErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{
+			PathParams: &generated.ShowProjectPath{ProjectID: list.Projects[i].ID},
+		})
+		if showResp == nil {
+			return nil, externalCLITransportError(showResp, showErr)
+		}
+		if err := externalCLIResponseError(showResp.StatusCode, showResp.Body, showErr); err != nil {
+			return nil, err
+		}
+		var show struct {
+			Aliases []projectAliasRef `json:"aliases"`
+		}
+		if err := json.Unmarshal(showResp.Body, &show); err != nil {
+			return nil, err
+		}
+		list.Projects[i].Aliases = show.Aliases
+	}
 	return list.Projects, nil
 }
 
