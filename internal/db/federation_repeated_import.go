@@ -145,7 +145,7 @@ func RepeatedImportClock(ctx context.Context, q federationHistoryQuery, issueUID
 	if err != nil {
 		return EventHLCTimestamp{}, fmt.Errorf("read latest copy clock: %w", err)
 	}
-	if latest.PhysicalMS > snapshot.PhysicalMS || (latest.PhysicalMS == snapshot.PhysicalMS && latest.Counter >= snapshot.Counter) {
+	if CompareEventHLC(latest, snapshot) >= 0 {
 		return EventHLCTimestamp{PhysicalMS: latest.PhysicalMS, Counter: latest.Counter + 1}, nil
 	}
 	return snapshot, nil
