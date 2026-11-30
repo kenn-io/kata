@@ -128,8 +128,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			} else {
 				recipients = []string{to}
 			}
-			from := notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", noReplace)
-			value, err := json.Marshal(notification.Value{From: from, Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
+			value, err := json.Marshal(notification.Value{From: notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", noReplace), Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
 			if err != nil {
 				return nil, err
 			}
