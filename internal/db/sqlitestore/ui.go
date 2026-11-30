@@ -738,7 +738,8 @@ func readUIIssues(
 		}
 		closedStatement := statement + ` AND i.status = 'closed'`
 		closedPage, err := scan(
-			closedStatement+` ORDER BY i.closed_at DESC, i.id DESC LIMIT ?`,
+			// Imports keep Go's time text form, so order by instant, not text.
+			closedStatement+` ORDER BY `+instantKeySQL("i", "closed_at")+` DESC, i.id DESC LIMIT ?`,
 			append(slices.Clone(args), query.ClosedLimit), query.ClosedLimit,
 		)
 		if err != nil {
