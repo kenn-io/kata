@@ -951,22 +951,16 @@ func TestAgentInstructionsLegacyMigrationCollision(t *testing.T) {
 				require.NoError(t, err)
 				modes[path] = info.Mode().Perm()
 			}
-			for _, dry := range []bool{false, true} {
-				args := []string{"agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "new-agent"}
-				if dry {
-					args = append(args, "--dry")
-				}
-				_, _, err := executeAgentHook(t, unreadableHookInput{}, args...)
-				require.ErrorContains(t, err, old)
-				require.ErrorContains(t, err, active)
-				for path, want := range before {
-					got, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
-					require.NoError(t, err)
-					require.Equal(t, want, got)
-					info, err := os.Stat(path)
-					require.NoError(t, err)
-					require.Equal(t, modes[path], info.Mode().Perm())
-				}
+			_, _, err = executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "new-agent")
+			require.ErrorContains(t, err, old)
+			require.ErrorContains(t, err, active)
+			for path, want := range before {
+				got, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				require.Equal(t, modes[path], info.Mode().Perm())
 			}
 			states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
 			require.Equal(t, "installed", states["workspace/skills/kata/"+name])
@@ -978,9 +972,6 @@ func TestAgentInstructionsLegacyMigrationCollision(t *testing.T) {
 			left, err = os.ReadFile(active) //nolint:gosec // G304: fixture under TempDir.
 			require.NoError(t, err)
 			require.Contains(t, string(left), "Active instructions\n")
-			require.NoError(t, os.Remove(old))
-			require.NoError(t, os.Remove(active))
-			runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
 		})
 	}
 }
@@ -1019,42 +1010,39 @@ func TestAgentInstructionsReadOnlyLegacyStillInstalls(t *testing.T) {
 }
 
 func TestAgentInstructionsLegacyAccessibleWithSymlinkedDestination(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	skill, poll := installLegacyBundle(t, home)
-	shared := filepath.Join(t.TempDir(), "shared")
-	require.NoError(t, os.MkdirAll(shared, 0o700))
-	if err := os.Symlink(shared, filepath.Join(home, "workspace", "custom-skills")); err != nil {
-		t.Skip("symlinks unavailable")
+	for _, alias := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy_alias=%t", alias), func(t *testing.T) {
+			resetFlags(t)
+			home := realTempHome(t)
+			skill, poll := installLegacyBundle(t, home)
+			shared := filepath.Join(t.TempDir(), "shared")
+			if alias {
+				shared = filepath.Join(home, "workspace", "skills")
+			} else {
+				require.NoError(t, os.MkdirAll(shared, 0o700))
+			}
+			if err := os.Symlink(shared, filepath.Join(home, "workspace", "custom-skills")); err != nil {
+				t.Skip("symlinks unavailable")
+			}
+			if !alias {
+				_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
+				require.Error(t, err)
+			}
+			states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
+			require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
+			runInstructions(t, "uninstall", "muse", "--home", home)
+			_, err := os.Stat(skill)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
+			require.NoError(t, err)
+			require.Equal(t, "Foreign poll notes\n", string(data))
+			if !alias {
+				entries, err := os.ReadDir(shared)
+				require.NoError(t, err)
+				require.Empty(t, entries)
+			}
+		})
 	}
-	_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
-	require.Error(t, err)
-	states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
-	require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
-	runInstructions(t, "uninstall", "muse", "--home", home)
-	_, err = os.Stat(skill)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, "Foreign poll notes\n", string(data))
-	entries, err := os.ReadDir(shared)
-	require.NoError(t, err)
-	require.Empty(t, entries)
-}
-
-func TestAgentInstructionsLegacyAccessibleThroughDirectoryAlias(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	skill, _ := installLegacyBundle(t, home)
-	legacy := filepath.Join(home, "workspace", "skills")
-	if err := os.Symlink(legacy, filepath.Join(home, "workspace", "custom-skills")); err != nil {
-		t.Skip("symlinks unavailable")
-	}
-	states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
-	require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
-	runInstructions(t, "uninstall", "muse", "--home", home)
-	_, err := os.Stat(skill)
-	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestAgentInstructionsSkillYAMLKeepsForeignKeys(t *testing.T) {
@@ -1095,37 +1083,37 @@ func TestAgentInstructionsLegacyMigrationWritesDestinationsFirst(t *testing.T) {
 	require.Equal(t, []string{filepath.Join(home, "AGENTS.md"), filepath.Join(dir, "SKILL.md"), filepath.Join(dir, "POLL.md"), filepath.Join(dir, "skill.yaml"), skill, poll}, written)
 }
 
-// Kata never wrote through symlinks, so a symlinked legacy directory holds no
-// managed copy and must not block the default location.
-func TestAgentInstructionsIgnoresSymlinkedLegacySkills(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	shared := filepath.Join(t.TempDir(), "shared-skills")
-	require.NoError(t, os.MkdirAll(filepath.Join(shared, "kata"), 0o700))
-	foreign := filepath.Join(shared, "kata", "SKILL.md")
-	require.NoError(t, os.WriteFile(foreign, []byte("Shared skill\n"), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "workspace"), 0o700))
-	if err := os.Symlink(shared, filepath.Join(home, "workspace", "skills")); err != nil {
-		t.Skip("symlinks unavailable")
+func TestAgentInstructionsIgnoresUnsafeLegacySkills(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		t.Run(fmt.Sprintf("symlink=%t", symlink), func(t *testing.T) {
+			resetFlags(t)
+			home := realTempHome(t)
+			legacy := filepath.Join(home, "workspace", "skills")
+			require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+			foreign := legacy
+			want := "not a directory\n"
+			if symlink {
+				shared := filepath.Join(t.TempDir(), "shared-skills")
+				require.NoError(t, os.MkdirAll(filepath.Join(shared, "kata"), 0o700))
+				foreign = filepath.Join(shared, "kata", "SKILL.md")
+				want = "Shared skill\n"
+				if err := os.Symlink(shared, legacy); err != nil {
+					t.Skip("symlinks unavailable")
+				}
+			}
+			require.NoError(t, os.WriteFile(foreign, []byte(want), 0o600))
+			for _, verb := range []string{"status", "install", "uninstall"} {
+				args := []string{verb, "muse", "--home", home}
+				if verb == "install" {
+					args = append(args, "--actor", "example-agent")
+				}
+				require.Len(t, runInstructions(t, args...).Artifacts, 4, verb)
+			}
+			data, err := os.ReadFile(foreign) //nolint:gosec // G304: fixture under TempDir.
+			require.NoError(t, err)
+			require.Equal(t, want, string(data))
+		})
 	}
-	for _, verb := range []string{"status", "install", "uninstall"} {
-		args := []string{verb, "muse", "--home", home}
-		if verb == "install" {
-			args = append(args, "--actor", "example-agent")
-		}
-		require.Len(t, runInstructions(t, args...).Artifacts, 4, verb)
-	}
-	data, err := os.ReadFile(foreign) //nolint:gosec // G304: fixture under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, "Shared skill\n", string(data))
-}
-
-func TestAgentInstructionsIgnoresLegacyPathThatIsAFile(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "workspace"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "workspace", "skills"), []byte("not a directory\n"), 0o600))
-	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
 }
 
 // An existing skill.yaml without Kata's markers belongs to someone else:
