@@ -3338,7 +3338,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    accepted.collection![0]!.labels = ['needs-review']
+    Object.assign(accepted.collection![0]!, { labels: ['needs-review'] })
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const writes: Request[] = []
     vi.stubGlobal(
