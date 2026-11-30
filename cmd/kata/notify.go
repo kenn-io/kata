@@ -111,9 +111,6 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 				}
 			}
 			if ifFrom != "" {
-				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionNotifyGuards, "notify --if-from"); err != nil {
-					return err
-				}
 				return clearNotificationIfFromCLI(ctx, cmd, client, baseURL, pid, ref, actor, to, ifFrom)
 			}
 			if broadcast || re != "" || noReplace {
@@ -210,36 +207,80 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 }
 
 // clearNotificationIfFromCLI clears the recipient's request only while its
-// stored sender is ifFrom, and says so when it left the request alone.
+// stored sender is ifFrom, and says so when it left the request alone. It
+// reads the visible issue metadata, compares the sender exactly, then clears
+// the slot with a write guarded on the value it just read. A slot the caller
+// cannot see, a missing or malformed slot, a different sender, and a slot that
+// changed since the read all leave the request in place.
 func clearNotificationIfFromCLI(ctx context.Context, cmd *cobra.Command, client *http.Client, baseURL string, pid int64, ref resolvedIssueRef, actor, to, ifFrom string) error {
+	issue, shown, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI)
+	if err != nil {
+		return err
+	}
+	key := notificationMetadataKey(to)
+	raw, ok := issue.Metadata[key]
+	if !ok {
+		return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
+	}
+	held, _, err := notification.DecodeValue(raw)
+	if err != nil || held.From != ifFrom {
+		return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
+	}
+	expected := string(raw)
+	encoded, err := json.Marshal(metaPatchGuard{Key: key, IfValue: &expected})
+	if err != nil {
+		return err
+	}
+	guard := new(generated.MetadataPatchGuard)
+	if err := json.Unmarshal(encoded, guard); err != nil {
+		return err
+	}
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
 		return err
 	}
-	response, callErr := apiClient.ClearNotificationIfFromWithResponse(ctx, &generated.ClearNotificationIfFromRequestOptions{
-		PathParams: &generated.ClearNotificationIfFromPath{ProjectID: fmt.Sprint(pid), Ref: ref.RefForAPI},
-		Body:       &generated.ClearNotificationIfFromBody{Actor: &actor, To: to, IfFrom: ifFrom},
+	response, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, &generated.PatchIssueMetadataRequestOptions{
+		PathParams: &generated.PatchIssueMetadataPath{ProjectID: pid, Ref: ref.RefForAPI},
+		Body: &generated.PatchIssueMetadataBody{
+			Actor: &actor,
+			Patch: map[string]any{key: jsontext.Value("null")},
+			Guard: guard,
+		},
 	})
 	if response == nil {
 		return callErr
 	}
 	if response.StatusCode >= 400 {
-		return apiErrFromBody(response.StatusCode, response.Body)
+		apiErr := metaAPIError(response.StatusCode, response.Body)
+		if apiErr.Code == "metadata_guard_failed" {
+			return printNotificationUnchanged(cmd, shown, to, ref.ProjectName)
+		}
+		return apiErr
 	}
 	if callErr != nil {
 		return callErr
 	}
-	var result struct {
-		Changed bool `json:"changed"`
+	return printNotificationMutation(cmd, response.Body, "cleared", to, ref.ProjectName)
+}
+
+// printNotificationUnchanged reports a guarded clear that left the request in
+// place. It rewraps the shown issue as a metadata mutation result with
+// changed:false so every output mode sees the shape a mutation returns.
+func printNotificationUnchanged(cmd *cobra.Command, shown []byte, recipient, requestedProject string) error {
+	var snapshot struct {
+		Issue jsontext.Value `json:"issue"`
 	}
-	if err := json.Unmarshal(response.Body, &result); err != nil {
+	if err := json.Unmarshal(shown, &snapshot); err != nil {
 		return err
 	}
-	verb := "cleared"
-	if !result.Changed {
-		verb = "left unchanged"
+	result, err := json.Marshal(struct {
+		Issue   jsontext.Value `json:"issue"`
+		Changed bool           `json:"changed"`
+	}{Issue: snapshot.Issue})
+	if err != nil {
+		return err
 	}
-	return printNotificationMutation(cmd, response.Body, verb, to, ref.ProjectName)
+	return printNotificationMutation(cmd, result, "left unchanged", recipient, requestedProject)
 }
 
 // notificationAPIError names the held request when --no-replace was refused

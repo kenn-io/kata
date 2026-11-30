@@ -218,16 +218,6 @@ func TestNotifyGuardBackendContracts(t *testing.T) {
 			require.Equal(t, map[int]int{http.StatusOK: 1, http.StatusConflict: 1}, statuses)
 			held := readNotifySlot(t, store, issue.ID, "notify.cmVhZGVy")
 			require.Contains(t, []string{"worker-a", "worker-b"}, held.From)
-			_, _, _, err = store.CloseIssue(t.Context(), issue.ID, "done", "worker", "Completed the requested work", nil)
-			require.NoError(t, err)
-			resp, body := postJSON(t, server, path+"/clear", map[string]any{"actor": "worker", "to": "reader", "if_from": held.From})
-			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-			var result struct {
-				Changed bool `json:"changed"`
-			}
-			require.NoError(t, json.Unmarshal(body, &result))
-			require.True(t, result.Changed)
-			require.Equal(t, "", readNotifySlot(t, store, issue.ID, "notify.cmVhZGVy").From)
 		})
 	}
 }

@@ -18,18 +18,6 @@ type NotifyIssueRequest struct {
 	}
 }
 
-// ClearNotificationRequest removes a recipient's request when its stored
-// from field equals the supplied value.
-type ClearNotificationRequest struct {
-	ProjectTarget
-	Ref  string `path:"ref" required:"true"`
-	Body struct {
-		Actor  string `json:"actor,omitempty"`
-		To     string `json:"to" required:"true" doc:"Recipient address: <actor> or <actor>/<teammate>"`
-		IfFrom string `json:"if_from" required:"true" doc:"Remove the request only while its stored from field equals this value. This does not verify who wrote it"`
-	}
-}
-
 // NotifyIssueResponse returns the committed attention mutation and audience.
 type NotifyIssueResponse struct {
 	ProjectNameHeader
