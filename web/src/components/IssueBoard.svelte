@@ -76,6 +76,14 @@
      * authority is sent under the new one.
      */
     draftFenceGeneration?: number | undefined
+    /**
+     * Whether the current filters would hide a new card with this title. A
+     * card added under them is created but does not appear, so the board says
+     * so instead of letting it look lost.
+     */
+    newCardHidden?: ((title: string) => boolean) | undefined
+    /** Clears the filters that hide a newly added card. */
+    onClearFilters?: (() => void) | undefined
     /** Opens Logbook, which lists every closed issue, once Done can page no further. */
     onOpenLogbook?: (() => void) | undefined
     /** One-line cards with ID, priority, and title only. */
@@ -108,6 +116,8 @@
     busy = false,
     draftFenceGeneration = 0,
     onOpenLogbook = undefined,
+    newCardHidden = undefined,
+    onClearFilters = undefined,
     compact = false,
     collapsedColumns = [],
     onToggleColumn = undefined,
@@ -493,6 +503,8 @@
   let addingTo = $state<BoardColumnID | null>(null)
   let addDraft = $state('')
   let addSaving = $state(false)
+  // The last card added that the current filters hide.
+  let hiddenAdd = $state<string | null>(null)
 
   function openAddCard(column: BoardColumn<KataTaskSummary>): void {
     addingTo = column.id
@@ -507,6 +519,7 @@
   function closeAddCard(column: BoardColumn<KataTaskSummary>): void {
     addingTo = null
     addDraft = ''
+    hiddenAdd = null
     queueMicrotask(() =>
       boardElement?.querySelector<HTMLElement>(`[data-add-card="${column.id}"]`)?.focus(),
     )
@@ -523,7 +536,10 @@
       if (await onAddCard(title)) {
         // Stay open so several cards can be added in a row.
         addDraft = ''
-        announcement = `Added ${title} to ${column.title}.`
+        hiddenAdd = newCardHidden?.(title) ? title : null
+        announcement = hiddenAdd
+          ? `Added ${title}, but the current filters hide it.`
+          : `Added ${title} to ${column.title}.`
       } else {
         announcement = `Could not add ${title}.`
       }
@@ -866,6 +882,21 @@
                 <Button size="sm" label="Cancel" onclick={() => closeAddCard(column)} />
               </div>
             </div>
+            {#if hiddenAdd}
+              <p class="column-more-note">
+                Added {hiddenAdd}, but the current filters hide it.
+                {#if onClearFilters}
+                  <button
+                    type="button"
+                    class="column-more"
+                    onclick={() => {
+                      hiddenAdd = null
+                      onClearFilters()
+                    }}>Clear filters</button
+                  >
+                {/if}
+              </p>
+            {/if}
           {:else}
             <button
               type="button"

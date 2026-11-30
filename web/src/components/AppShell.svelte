@@ -523,6 +523,26 @@
     return { ...current, view: 'inbox' }
   }
 
+  // A card added on the board is open, unowned, unlabelled and unlinked, so
+  // an owner, label, or relationship filter always hides it, and a text search
+  // hides it unless the title matches.
+  function filtersHideNewCard(filters: ShareableFilters, title: string): boolean {
+    const text = filters.text?.trim().toLowerCase()
+    return (
+      filters.owner.length > 0 ||
+      filters.label.length > 0 ||
+      filters.relationship.length > 0 ||
+      (Boolean(text) && !title.toLowerCase().includes(text!))
+    )
+  }
+
+  function clearCardFilters(): void {
+    navigate({
+      ...route,
+      filters: { status: route.filters.status, owner: [], label: [], relationship: [] },
+    })
+  }
+
   function updateFilters(
     filters: KataTaskSearchFilters,
     changed: keyof KataTaskSearchFilters,
@@ -1258,6 +1278,8 @@
         !scopedAuthority
           ? (title) => onCreateBoardIssue(selectedProject!.id, title)
           : undefined}
+        newCardHidden={(title) => filtersHideNewCard(route.filters, title)}
+        onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
         onToggleColumn={toggleBoardColumn}
       />

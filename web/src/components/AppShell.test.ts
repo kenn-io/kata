@@ -159,6 +159,42 @@ describe('AppShell', () => {
       expect(onCreateBoardIssue).not.toHaveBeenCalled()
     })
 
+    test('says a card added under a label filter is hidden, and clears the filters', async () => {
+      const onNavigate = vi.fn()
+      render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            projectUID,
+            graph: false,
+            board: true,
+            filters: { ...filters, label: ['bug'] },
+          },
+          snapshot: snapshot(),
+          loading: false,
+          ...mutationProps(),
+          onCreateBoardIssue: vi.fn(async () => true),
+          onNavigate,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+      const open = () => screen.getByRole('region', { name: /^Open,/ })
+      await fireEvent.click(within(open()).getByRole('button', { name: 'Add card to Open' }))
+      const title = within(open()).getByRole('textbox', { name: 'New card in Open' })
+      await fireEvent.input(title, { target: { value: 'Unlabelled card' } })
+      await fireEvent.keyDown(title, { key: 'Enter' })
+
+      await within(open()).findByText('Added Unlabelled card, but the current filters hide it.')
+      await fireEvent.click(within(open()).getByRole('button', { name: 'Clear filters' }))
+      expect(onNavigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          projectUID,
+          board: true,
+          filters: expect.objectContaining({ label: [], owner: [], relationship: [] }),
+        }),
+      )
+    })
+
     test('opens a clicked card in place on the board', async () => {
       const onNavigate = vi.fn()
       render(AppShell, {

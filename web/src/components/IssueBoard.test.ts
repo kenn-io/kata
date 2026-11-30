@@ -479,6 +479,38 @@ describe('IssueBoard moves', () => {
     expect(onAddCard).not.toHaveBeenCalled()
   })
 
+  it('says when the current filters hide a card it just added, and offers to clear them', async () => {
+    const onAddCard = vi.fn(async () => true)
+    const onClearFilters = vi.fn()
+    renderBoard({ onAddCard, newCardHidden: () => true, onClearFilters })
+
+    await fireEvent.click(within(column('Open')).getByRole('button', { name: 'Add card to Open' }))
+    const title = within(column('Open')).getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(title, { target: { value: 'Hidden by the label filter' } })
+    await fireEvent.keyDown(title, { key: 'Enter' })
+
+    const note = await within(column('Open')).findByText(
+      'Added Hidden by the label filter, but the current filters hide it.',
+    )
+    expect(note).toBeTruthy()
+    await fireEvent.click(within(column('Open')).getByRole('button', { name: 'Clear filters' }))
+    expect(onClearFilters).toHaveBeenCalledOnce()
+  })
+
+  it('says nothing extra when the added card is visible', async () => {
+    const onAddCard = vi.fn(async () => true)
+    renderBoard({ onAddCard, newCardHidden: () => false, onClearFilters: vi.fn() })
+
+    await fireEvent.click(within(column('Open')).getByRole('button', { name: 'Add card to Open' }))
+    const title = within(column('Open')).getByRole('textbox', { name: 'New card in Open' })
+    await fireEvent.input(title, { target: { value: 'Shows up' } })
+    await fireEvent.keyDown(title, { key: 'Enter' })
+
+    await waitFor(() => expect(onAddCard).toHaveBeenCalledOnce())
+    expect(within(column('Open')).queryByText(/the current filters hide it/)).toBeNull()
+    expect(within(column('Open')).queryByRole('button', { name: 'Clear filters' })).toBeNull()
+  })
+
   it('drops open forms when the app fences drafts after a lost session', async () => {
     const onAskIssue = vi.fn(async () => true)
     const onAddCard = vi.fn(async () => true)
