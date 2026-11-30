@@ -53,6 +53,11 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 	if err != nil {
 		return nil, true, internalAPIError(err)
 	}
+	if put != nil {
+		if err := cron.ValidateJobInputEligibility(put.Definition.Native()); err != nil {
+			return nil, true, cronAPIError(ctx, cfg, err, projectID, uid, true)
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	release, err := federationcoord.TryBeginSync(ctx, federationcoord.Key(cfg.DB.InstanceUID(), projectID), cfg.DB, projectID)

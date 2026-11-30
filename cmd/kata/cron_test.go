@@ -810,3 +810,38 @@ func TestCronCLIParentUpdateKeepsBindingProtections(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, parents[0].UID, stored.Definition.Issue.ParentUID)
 }
+
+func TestCronCLIJobInputs(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "worker")
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	jobUID := cronCLIUID(t)
+	input := cronCLIJob(t)
+	input.Definition.Options = api.JSONRawObject(`{"inputs":{"dry_run":{"type":"bool"}}}`)
+	_, _, err = executeCronCLI(t, env.URL, nil, "job", "create", "--uid", jobUID, "--file", cronCLIFile(t, input))
+	require.NoError(t, err)
+	out, _, err := executeCronCLI(t, env.URL, nil, "job", "inputs", jobUID)
+	require.NoError(t, err)
+	var resolved struct {
+		DeclaredBy string `json:"declared_by"`
+		JobUID     string `json:"job_uid"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &resolved))
+	require.Equal(t, "job", resolved.DeclaredBy)
+	require.Equal(t, jobUID, resolved.JobUID)
+}
+
+func TestCronCLIJobInputsRequiresAPI076(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.75.0"}`))
+			return
+		}
+		t.Errorf("unexpected request: %s", r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+	_, _, err := executeCronCLI(t, server.URL, nil, "job", "inputs", "01J00000000000000000000010")
+	require.ErrorContains(t, err, "requires daemon API 0.76.0 or newer")
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,6 +15,7 @@ var runTUI = tui.Run
 func newTUICmd() *cobra.Command {
 	var uidFormat string
 	var mouse bool
+	var limit int
 	cmd := &cobra.Command{
 		Use:   "tui [issue-ref]",
 		Short: "browse issues, jobs, runs, and workflows",
@@ -26,7 +28,10 @@ Mouse support is opt-in. Set [tui] mouse = true in <KATA_HOME>/config.toml
 or pass --mouse for one run. Hold Option (macOS) or Shift (Linux) for native
 terminal text selection while mouse tracking is enabled.
 
-Set [tui] confirm_quit = false in <KATA_HOME>/config.toml to make q quit immediately.`,
+Set [tui] confirm_quit = false in <KATA_HOME>/config.toml to make q quit immediately.
+
+The issue list loads up to 2000 issues by default. Set [tui] limit in
+<KATA_HOME>/config.toml or pass --limit for one run (0 disables the limit).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if currentOutputMode() == outputAgent {
@@ -43,7 +48,7 @@ Set [tui] confirm_quit = false in <KATA_HOME>/config.toml to make q quit immedia
 					ExitCode: ExitValidation,
 				}
 			}
-			tuiConfig, err := resolveTUIConfig(cmd, mouse)
+			tuiConfig, err := resolveTUIConfig(cmd, mouse, limit)
 			if err != nil {
 				return err
 			}
@@ -65,6 +70,7 @@ Set [tui] confirm_quit = false in <KATA_HOME>/config.toml to make q quit immedia
 				DaemonName:       flags.Daemon,
 				Mouse:            tuiConfig.Mouse,
 				SkipQuitConfirm:  tuiConfig.ConfirmQuit != nil && !*tuiConfig.ConfirmQuit,
+				Limit:            tuiConfig.Limit,
 				InitialIssueRef:  initialIssueRef,
 				ProjectName:      strings.TrimSpace(flags.Project),
 				Workspace:        workspace,
@@ -73,16 +79,29 @@ Set [tui] confirm_quit = false in <KATA_HOME>/config.toml to make q quit immedia
 	}
 	cmd.Flags().StringVar(&uidFormat, "uid-format", "none", "show issue UIDs in detail (none|short|full)")
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "enable opt-in mouse support for this run (or set [tui] mouse = true in config.toml)")
+	cmd.Flags().IntVar(&limit, "limit", tui.DefaultIssueLimit, "max issues to load (0 = no limit; or set [tui] limit in config.toml)")
 	return cmd
 }
 
-func resolveTUIConfig(cmd *cobra.Command, flagValue bool) (config.TUIConfig, error) {
+func resolveTUIConfig(cmd *cobra.Command, mouseFlag bool, limitFlag int) (config.TUIConfig, error) {
+	if cmd.Flags().Changed("limit") {
+		if err := config.ValidateTUILimit(limitFlag); err != nil {
+			return config.TUIConfig{}, &cliError{
+				Message:  fmt.Sprintf("--limit %s", err.Error()),
+				Kind:     kindValidation,
+				ExitCode: ExitValidation,
+			}
+		}
+	}
 	cfg, err := config.ReadTUIConfig()
 	if err != nil {
 		return config.TUIConfig{}, err
 	}
 	if cmd.Flags().Changed("mouse") {
-		cfg.Mouse = flagValue
+		cfg.Mouse = mouseFlag
+	}
+	if cmd.Flags().Changed("limit") {
+		cfg.Limit = new(limitFlag)
 	}
 	return cfg, nil
 }

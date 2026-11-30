@@ -614,6 +614,30 @@ func TestList_ApplyFetched_SetsTruncatedAboveWorkingSetLimitAndTrims(t *testing.
 	}
 }
 
+func TestList_ConfiguredLimitTrimsOrDisablesTruncation(t *testing.T) {
+	issues := make([]Issue, queueWorkingSetLimit+5)
+	for i := range issues {
+		sid := fmt.Sprintf("w%04d", i+1)
+		issues[i] = Issue{UID: "01TEST-" + sid, ShortID: sid}
+	}
+
+	custom := initialModel(Options{Limit: new(3)}).list.applyFetched(initialFetchMsg{issues: issues[:4]})
+	if !custom.truncated {
+		t.Fatal("custom truncated = false, want true")
+	}
+	if len(custom.issues) != 3 {
+		t.Fatalf("custom len(issues) = %d, want 3", len(custom.issues))
+	}
+
+	unlimited := initialModel(Options{Limit: new(0)}).list.applyFetched(initialFetchMsg{issues: issues})
+	if unlimited.truncated {
+		t.Fatal("unlimited truncated = true, want false")
+	}
+	if len(unlimited.issues) != len(issues) {
+		t.Fatalf("unlimited len(issues) = %d, want %d", len(unlimited.issues), len(issues))
+	}
+}
+
 // TestList_Cursor_MovesInFilteredSpace: with a filter active, j/k
 // moves the cursor through filtered rows. Regression for finding 29:
 // previously j moved through all issues and the marker landed on the

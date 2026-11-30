@@ -18,6 +18,7 @@ func checkCronBackupTombstoneRoundTrip(t *testing.T, source db.Storage, backend 
 	require.NoError(t, err)
 	job, workflow := nativeFederationDefinitions(t, source, project)
 	run := observeCompleteRun(t, source, project, job, workflow)
+
 	deletedJob, _, err := source.PutCronJob(ctx, db.PutCronJob{
 		UID: job.UID, ProjectID: project.ID, Name: job.Name, Definition: job.Definition,
 		ExpectedEventUID: job.DefinitionEventUID, Actor: "worker", Deleted: true,

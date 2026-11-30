@@ -90,13 +90,11 @@ func (m Model) handleInboxProjectLoaded(msg inboxProjectLoadedMsg) (Model, tea.C
 		return m.inboxNotice("No Inbox project designated")
 	}
 	m.inboxReturn = &inboxReturnState{scope: m.scope, list: m.list, detail: m.detail, view: m.view, prevView: m.prevView, focus: m.focus}
-	actor := m.list.actor
 	m.scopeGen++
 	m.scope = scope{projectID: msg.project.ID, projectName: msg.project.Name, inbox: true,
 		scopeGen:      m.scopeGen,
 		homeProjectID: m.scope.homeProjectID, homeProjectName: m.scope.homeProjectName}
-	m.list = newListModel()
-	m.list.actor = actor
+	m.list = m.resetListModel()
 	m.list.inboxOnly = true
 	m.list.viewMode = issueListViewFlat
 	m.detail = newDetailModel()

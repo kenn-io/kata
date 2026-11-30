@@ -64,6 +64,20 @@ func TestBatchProjectStatsHidesSystemProject(t *testing.T) {
 	assert.NotContains(t, stats, sys.ID)
 }
 
+func TestBatchProjectAliasesHidesSystemProject(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	sys, err := d.SystemProject(ctx)
+	require.NoError(t, err)
+	_, err = d.AttachAlias(ctx, sys.ID, "github.com/example/system", "git")
+	require.NoError(t, err)
+
+	aliases, err := d.BatchProjectAliases(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, aliases, sys.ID)
+}
+
 func TestCreateAPITokenStoresHashAndEmitsEvent(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
