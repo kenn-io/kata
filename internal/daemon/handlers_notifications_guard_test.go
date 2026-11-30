@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -104,4 +105,34 @@ func readNotifySlot(t *testing.T, store db.Storage, issueID int64, key string) n
 	var slots map[string]notification.Value
 	require.NoError(t, json.Unmarshal([]byte(issue.Metadata), &slots))
 	return slots[key]
+}
+
+func TestScopedClearIfFromRequiresVisibleRequest(t *testing.T) {
+	for _, outside := range []bool{true, false} {
+		t.Run(fmt.Sprintf("outside=%t", outside), func(t *testing.T) {
+			env, p, source, target, _ := scopedReplyFixture(t, outside)
+			key := "notify.cmVhZGVy"
+			_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "coordinator", Patch: map[string]jsontext.Value{
+				key: jsontext.Value(fmt.Sprintf(`{"from":"lead","message":"private","re":%q}`, target.UID)),
+			}})
+			require.NoError(t, err)
+			before, err := env.DB.IssueByID(t.Context(), source.ID)
+			require.NoError(t, err)
+			path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications/clear", p.ID, source.ShortID)
+			resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "if_from": "lead"}, map[string]string{"Authorization": "Bearer worker-token"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			var result struct {
+				Changed bool `json:"changed"`
+			}
+			require.NoError(t, json.Unmarshal(body, &result))
+			require.Equal(t, !outside, result.Changed)
+			after, err := env.DB.IssueByID(t.Context(), source.ID)
+			require.NoError(t, err)
+			if outside {
+				require.Equal(t, before.Metadata, after.Metadata)
+			} else {
+				require.NotContains(t, string(after.Metadata), key)
+			}
+		})
+	}
 }

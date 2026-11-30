@@ -82,17 +82,9 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 					// Reads drop a request whose reference the caller cannot
 					// read; the conflict names it only under the same rule.
 					var details map[string]any
-					visible := true
-					if notificationReadRestricted(ctx) {
-						for _, ref := range notification.References(raw) {
-							visible, err = notificationHistoryVisibleTx(ctx, tx, ref, allowed)
-							if err != nil {
-								return nil, err
-							}
-							if !visible {
-								break
-							}
-						}
+					visible, err := heldNotificationVisibleTx(ctx, tx, raw, allowed)
+					if err != nil {
+						return nil, err
 					}
 					if visible {
 						details = map[string]any{"from": held.From, "message": held.Message}
@@ -169,7 +161,19 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		recipients := []string{to}
 		ctx = db.WithMetadataPatchHook(ctx, func(ctx context.Context, tx *sql.Tx, current db.Issue) (map[string]jsontext.Value, error) {
-			return clearNotificationIfFrom(current, to, in.Body.IfFrom), nil
+			held, raw, ok := heldNotification(current, to)
+			if !ok || held.From != in.Body.IfFrom {
+				return nil, nil
+			}
+			allowed, err := notificationAllowedTx(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			visible, err := heldNotificationVisibleTx(ctx, tx, raw, allowed)
+			if err != nil || !visible {
+				return nil, err
+			}
+			return map[string]jsontext.Value{notification.MetadataKey(to): jsontext.Value("null")}, nil
 		})
 		return commitNotificationPatch(ctx, cfg, issue.ID, actor, &recipients)
 	}))
@@ -311,12 +315,16 @@ func heldNotification(issue db.Issue, recipient string) (notification.Value, jso
 	return value, raw, err == nil
 }
 
-// clearNotificationIfFrom removes recipient's request only while its stored
-// from field equals ifFrom. This compares stored data, not who wrote it.
-func clearNotificationIfFrom(issue db.Issue, recipient, ifFrom string) map[string]jsontext.Value {
-	held, _, ok := heldNotification(issue, recipient)
-	if !ok || held.From != ifFrom {
-		return map[string]jsontext.Value{}
+// heldNotificationVisibleTx applies the same reference visibility rule to
+// conflict details and conditional clears.
+func heldNotificationVisibleTx(ctx context.Context, tx *sql.Tx, raw jsontext.Value, allowed map[int64]bool) (bool, error) {
+	if notificationReadRestricted(ctx) {
+		for _, ref := range notification.References(raw) {
+			visible, err := notificationHistoryVisibleTx(ctx, tx, ref, allowed)
+			if err != nil || !visible {
+				return visible, err
+			}
+		}
 	}
-	return map[string]jsontext.Value{notification.MetadataKey(recipient): jsontext.Value("null")}
+	return true, nil
 }
