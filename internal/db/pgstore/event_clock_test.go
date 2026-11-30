@@ -41,7 +41,6 @@ END $$`)
 // Reading the newest clock value inside a writer's serializable snapshot takes
 // a predicate lock on the clock index. Any concurrent event insert then
 // conflicts with the writer, and PostgreSQL aborts one of them with 40001.
-// This guards the reported retry; the two-daemon HTTP test checks its API contract.
 func TestCreateIssueTakesNoSerializableLockOnEventClock(t *testing.T) {
 	store := openEventClockStore(t, "event_clock_predicate")
 	ctx := t.Context()
