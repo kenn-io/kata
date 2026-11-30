@@ -128,7 +128,8 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			} else {
 				recipients = []string{to}
 			}
-			value, err := json.Marshal(notification.Value{From: mutationActor, Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
+			from := notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", noReplace)
+			value, err := json.Marshal(notification.Value{From: from, Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
 			if err != nil {
 				return nil, err
 			}
@@ -177,6 +178,17 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		})
 		return commitNotificationPatch(ctx, cfg, issue.ID, actor, &recipients)
 	}))
+}
+
+// notificationSender picks the stored from actor. Broadcasts and replies keep
+// the mutation actor (the push-enabled spoke's bound actor). A guarded
+// targeted send (replace=false without re) stores the requesting actor, so a
+// later clear with if_from can name the sender the caller used.
+func notificationSender(mutationActor, requestedActor string, broadcast, reply, noReplace bool) string {
+	if noReplace && !broadcast && !reply {
+		return requestedActor
+	}
+	return mutationActor
 }
 
 // commitNotificationPatch runs the metadata write whose patch the context's
