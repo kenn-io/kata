@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -334,6 +335,21 @@ type TUIConfig struct {
 	// click/wheel navigation. Default false preserves native selection.
 	Mouse       bool  `toml:"mouse"`
 	ConfirmQuit *bool `toml:"confirm_quit"`
+	// Limit caps the issues loaded into the TUI queue working set.
+	// Nil uses the default (2000); 0 disables the limit.
+	Limit *int `toml:"limit"`
+}
+
+// ValidateTUILimit checks that limit is non-negative and leaves room for the
+// TUI and daemon one-row truncation probes.
+func ValidateTUILimit(limit int) error {
+	if limit < 0 {
+		return errors.New("must be non-negative")
+	}
+	if limit > math.MaxInt-2 {
+		return errors.New("must allow truncation probing")
+	}
+	return nil
 }
 
 // DisplayConfig holds client-only display preferences from <KATA_HOME>/config.toml.
@@ -647,6 +663,11 @@ func ReadTUIConfig() (TUIConfig, error) {
 	}
 	if _, err := decodeConfigSection("tui", &file); err != nil {
 		return TUIConfig{}, err
+	}
+	if file.TUI.Limit != nil {
+		if err := ValidateTUILimit(*file.TUI.Limit); err != nil {
+			return TUIConfig{}, fmt.Errorf("tui.limit %w", err)
+		}
 	}
 	return file.TUI, nil
 }

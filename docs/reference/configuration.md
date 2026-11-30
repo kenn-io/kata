@@ -522,12 +522,20 @@ You can configure the terminal UI in `<KATA_HOME>/config.toml`:
 ```toml
 [tui]
 confirm_quit = false
+limit = 5000
 ```
 
 When `confirm_quit = false`, pressing `q` quits immediately when no input or
 dialog is open. Omit the setting or set it to `true` to keep the default quit
-confirmation. `Ctrl+C` remains an immediate quit shortcut in those views. This
-is a client preference and does not change the daemon or other clients.
+confirmation. `Ctrl+C` remains an immediate quit shortcut in those views.
+
+`limit` sets the maximum number of issues `kata tui` loads into its list view.
+When omitted, `kata tui` loads up to 2,000 issues. Set `limit = 0` to disable
+the cap and load every matching issue. Passing `--limit` to `kata tui` overrides
+this setting for one run. Negative values are rejected.
+
+These settings are client preferences and do not change the daemon or other
+clients.
 
 ## Daemon config
 
