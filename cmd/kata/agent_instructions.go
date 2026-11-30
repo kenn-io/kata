@@ -42,7 +42,9 @@ type instructionArtifact struct {
 	// retainEmpty keeps the file when uninstall leaves it empty.
 	retainEmpty bool
 	// legacy marks a pre-custom-skills copy that install migrates away.
-	legacy bool
+	legacy  bool
+	cleanup bool
+	warning error
 	// keepUnmanaged leaves an existing unmarked file alone instead of
 	// refusing the install.
 	keepUnmanaged bool
@@ -104,17 +106,13 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if verb == "install" && !flags.Quiet {
-				for _, a := range artifacts {
-					if a.State == "unmanaged" {
-						if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: %s has no Kata markers, so install leaves it untouched\n", a.Path); err != nil {
-							return err
-						}
-					}
-				}
-			}
 			if verb != "status" && !dryRun {
 				if err := applyInstructionArtifacts(artifacts); err != nil {
+					return err
+				}
+			}
+			if verb == "install" {
+				if err := reportInstructionNotes(cmd, artifacts, dryRun); err != nil {
 					return err
 				}
 			}
@@ -130,6 +128,28 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 		cmd.Flags().BoolVar(&dryRun, "dry", false, "print proposed contents without writing files or creating directories")
 	}
 	return cmd
+}
+
+func reportInstructionNotes(cmd *cobra.Command, artifacts []instructionArtifact, dryRun bool) error {
+	moved := false
+	for _, a := range artifacts {
+		if a.warning != nil {
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not remove old instructions %s: %v\n", a.Path, a.warning); err != nil {
+				return err
+			}
+		} else if a.cleanup && a.Changed && !dryRun {
+			moved = true
+		} else if a.State == "unmanaged" && !flags.Quiet {
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: %s has no Kata markers, so install leaves it untouched\n", a.Path); err != nil {
+				return err
+			}
+		}
+	}
+	if moved && !flags.Quiet {
+		_, err := fmt.Fprintln(cmd.ErrOrStderr(), "note: moved legacy Muse instructions to the selected directory")
+		return err
+	}
+	return nil
 }
 
 // All artifacts consume the same contract as native prompt injection. Only
@@ -274,13 +294,14 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 	if skillsDir == "" {
 		skillsDir = museSkillsDir
 	}
-	migrate := !sameSkillsDir(home, skillsDir, legacyMuseSkillsDir)
+	migrate := !sameSkillsDir(home, skillsDir, legacyMuseSkillsDir) || (verb != "install" && errors.Is(checkInstructionPath(filepath.Join(home, skillsDir, "kata", "SKILL.md"), home), errUnsafeInstructionPath))
 	artifacts := museInstructionArtifacts(home, skillsDir, actor)
 	if migrate {
 		legacy := make([]instructionArtifact, 0, 2)
 		for _, a := range artifacts[1:3] {
 			a.Path = filepath.Join(home, legacyMuseSkillsDir, "kata", filepath.Base(a.Path))
 			a.legacy = true
+			a.cleanup = verb == "install"
 			legacy = append(legacy, a)
 		}
 		artifacts = append(append(artifacts[:1:1], legacy...), artifacts[1:]...)
@@ -291,7 +312,7 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 	for i := range artifacts {
 		a := &artifacts[i]
 		if err := checkInstructionPath(a.Path, home); err != nil {
-			if a.legacy && errors.Is(err, errUnsafeInstructionPath) {
+			if (a.legacy || (i > 0 && verb != "install")) && errors.Is(err, errUnsafeInstructionPath) {
 				continue // Kata never wrote through a link, so nothing is managed there.
 			}
 			return nil, err
@@ -493,9 +514,34 @@ func applyInstructionArtifacts(artifacts []instructionArtifact) error {
 }
 
 func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write func(string, string, bool, os.FileMode) error) error {
-	// Check every preimage before mutating any file. Each file write is atomic
-	// unless rename-over is refused; if a later artifact fails, restore
-	// completed writes newest first, so removing created files frees space.
+	if err := checkInstructionPreimages(artifacts); err != nil {
+		return err
+	}
+	for i, a := range artifacts {
+		if !a.Changed {
+			continue
+		}
+		if err := write(a.Path, a.Content, a.retainEmpty, a.mode); err != nil {
+			if a.cleanup && !errors.Is(err, atomicfile.ErrPublished) && !errors.Is(err, errWrittenInPlace) {
+				artifacts[i].warning, artifacts[i].State, artifacts[i].Changed = err, "retained", false
+				continue
+			}
+			rollbackEnd := i
+			if errors.Is(err, atomicfile.ErrPublished) || errors.Is(err, errWrittenInPlace) {
+				rollbackEnd++
+			}
+			for j := rollbackEnd - 1; j >= 0; j-- {
+				if previous := artifacts[j]; previous.Changed {
+					err = errors.Join(err, write(previous.Path, previous.before, previous.exists, previous.mode))
+				}
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func checkInstructionPreimages(artifacts []instructionArtifact) error {
 	home := filepath.Dir(artifacts[0].Path)
 	for _, a := range artifacts {
 		if err := checkInstructionPath(a.Path, home); err != nil {
@@ -507,23 +553,6 @@ func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write 
 		}
 		if exists != a.exists || content != a.before {
 			return fmt.Errorf("instruction file changed during planning: %s", a.Path)
-		}
-	}
-	for i, a := range artifacts {
-		if !a.Changed {
-			continue
-		}
-		if err := write(a.Path, a.Content, a.retainEmpty, a.mode); err != nil {
-			rollbackEnd := i
-			if errors.Is(err, atomicfile.ErrPublished) || errors.Is(err, errWrittenInPlace) {
-				rollbackEnd++
-			}
-			for j := rollbackEnd - 1; j >= 0; j-- {
-				if previous := artifacts[j]; previous.Changed {
-					err = errors.Join(err, write(previous.Path, previous.before, previous.exists, previous.mode))
-				}
-			}
-			return err
 		}
 	}
 	return nil

@@ -909,7 +909,9 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(skill, append(data, "Custom skill notes\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
-	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
+	require.NoError(t, err, stderr)
+	require.Contains(t, stderr, "moved legacy Muse instructions")
 	_, err = os.Stat(skill)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = os.Stat(poll)
@@ -1003,6 +1005,64 @@ func TestAgentInstructionsRemovesManagedOnlyDuplicate(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestAgentInstructionsReadOnlyLegacyStillInstalls(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix permission checks")
+	}
+	resetFlags(t)
+	home := realTempHome(t)
+	skill, _ := installLegacyBundle(t, home)
+	dir := filepath.Dir(skill)
+	require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // G302: reproduce a read-only fixture directory.
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: restore the fixture for cleanup.
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
+	require.NoError(t, err, stderr)
+	require.Contains(t, stderr, skill)
+	_, err = os.Stat(skill)
+	require.NoError(t, err)
+	_, err = os.Stat(filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md"))
+	require.NoError(t, err)
+}
+
+func TestAgentInstructionsLegacyAccessibleWithSymlinkedDestination(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	skill, poll := installLegacyBundle(t, home)
+	shared := filepath.Join(t.TempDir(), "shared")
+	require.NoError(t, os.MkdirAll(shared, 0o700))
+	if err := os.Symlink(shared, filepath.Join(home, "workspace", "custom-skills")); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
+	require.Error(t, err)
+	states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
+	require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	_, err = os.Stat(skill)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "Foreign poll notes\n", string(data))
+	entries, err := os.ReadDir(shared)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestAgentInstructionsLegacyAccessibleThroughDirectoryAlias(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	skill, _ := installLegacyBundle(t, home)
+	legacy := filepath.Join(home, "workspace", "skills")
+	if err := os.Symlink(legacy, filepath.Join(home, "workspace", "custom-skills")); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
+	require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	_, err := os.Stat(skill)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestAgentInstructionsSkillYAMLKeepsForeignKeys(t *testing.T) {
 	resetFlags(t)
 	home := realTempHome(t)
@@ -1054,7 +1114,7 @@ func TestAgentInstructionsLegacyMigrationRollsBack(t *testing.T) {
 				_, err := os.Stat(filepath.Join(home, "workspace", "custom-skills", "kata", name))
 				require.NoError(t, err)
 			}
-			return errors.New("injected source delete failure")
+			return errors.Join(errWrittenInPlace, errors.New("injected source delete failure"))
 		}
 		return writeInstructionArtifact(path, content, keepEmpty, mode)
 	})

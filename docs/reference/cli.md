@@ -322,7 +322,9 @@ relative to `--home` that defaults to `workspace/custom-skills`. Unless it names
 and earlier: `status` reports it, `install` moves it, and `uninstall` removes its
 managed blocks. Custom text moves with a file when its destination is absent;
 if it already exists, install stops before writing and names both files for
-reconciliation. All three commands support human, `--agent`, and `--json` output.
+reconciliation. If the old file cannot be removed, install keeps the new copy
+and reports the old path. Status and uninstall skip unsafe selected paths while
+handling other managed files. All three commands support human, `--agent`, and `--json` output.
 `native_attention` is always false, and the presence of these files does not
 prove runtime loading. Native `install --all` selection does not include these
 instructions.
