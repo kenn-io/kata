@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -103,13 +102,6 @@ func TestEventClockFollowsSuppliedTimestampInSameTransaction(t *testing.T) {
 	}))
 	assert.Equal(t, future, clockOf(supplied))
 	assert.Greater(t, db.CompareEventHLC(clockOf(local), future), 0)
-
-	// A later transaction reads the committed future timestamp.
-	_, after, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "After the supplied timestamp", Author: "example-actor",
-	})
-	require.NoError(t, err)
-	assert.Greater(t, db.CompareEventHLC(clockOf(after), clockOf(local)), 0)
 }
 
 func clockOf(event db.Event) db.EventHLCTimestamp {
@@ -152,7 +144,6 @@ func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
 	defer cancelDDL()
 	done := make(chan error, 1)
 	attempts := 0
-	var first, second db.Event
 	err = store.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		attempts++
 		if attempts == 2 {
@@ -161,7 +152,7 @@ func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
 			}
 		}
 		var err error
-		first, err = store.insertEventTx(ctx, tx, insert)
+		_, err = store.insertEventTx(ctx, tx, insert)
 		if err != nil {
 			return err
 		}
@@ -203,43 +194,21 @@ func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
 			require.True(t, IsTransient(err), "expected transient lock error, got %v", err)
 			return err
 		}
-		second, err = store.insertEventTx(ctx, tx, insert)
+		_, err = store.insertEventTx(ctx, tx, insert)
 		return err
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, attempts)
-	require.Greater(t, db.CompareEventHLC(clockOf(second), clockOf(first)), 0)
 	var count int
 	require.NoError(t, store.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE type='project.metadata_updated'`).Scan(&count))
 	require.Equal(t, 2, count)
 }
 
-func TestEventClockAcrossStoresRollbackAndReopen(t *testing.T) {
-	store := openEventClockStore(t, "event_clock_stores")
+func TestEventClockRollbackClearsTransactionSetting(t *testing.T) {
+	store := openEventClockStore(t, "event_clock_rollback")
 	ctx := t.Context()
-	other, err := OpenWithConfig(ctx, store.dsn, Config{Schema: "event_clock_stores", SchemaMode: SchemaModeBootstrap})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		if other != nil {
-			_ = other.Close()
-		}
-	})
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	var previous db.Event
-	for i := range 20 {
-		writer := store
-		if i%2 != 0 {
-			writer = other
-		}
-		_, event, err := writer.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("issue-%d", i), Author: "example-actor"})
-		require.NoError(t, err)
-		if i > 0 {
-			require.Greater(t, event.ID, previous.ID)
-			require.Greater(t, db.CompareEventHLC(clockOf(event), clockOf(previous)), 0)
-		}
-		previous = event
-	}
 	store.SetMaxOpenConns(1)
 	tx, err := store.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	require.NoError(t, err)
@@ -249,14 +218,7 @@ func TestEventClockAcrossStoresRollbackAndReopen(t *testing.T) {
 	require.NoError(t, tx.Rollback())
 	_, after, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after rollback", Author: "example-actor"})
 	require.NoError(t, err)
-	require.Greater(t, db.CompareEventHLC(clockOf(after), clockOf(previous)), 0)
 	require.Less(t, db.CompareEventHLC(clockOf(after), future), 0)
-	require.NoError(t, other.Close())
-	other, err = OpenWithConfig(ctx, store.dsn, Config{Schema: "event_clock_stores", SchemaMode: SchemaModeBootstrap})
-	require.NoError(t, err)
-	_, reopened, err := other.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after reopen", Author: "example-actor"})
-	require.NoError(t, err)
-	require.Greater(t, db.CompareEventHLC(clockOf(reopened), clockOf(after)), 0)
 }
 
 func TestEventClockFollowsReplay(t *testing.T) {

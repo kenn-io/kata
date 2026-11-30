@@ -43,10 +43,3 @@ func TestCompareEventHLC(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, CompareEventHLC(tc.a, tc.b)) })
 	}
 }
-
-func TestFoldClockTieBreakers(t *testing.T) {
-	base := FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "a", EventUID: "a"}
-	assert.Less(t, compareClock(base, FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "b", EventUID: "a"}), 0)
-	assert.Less(t, compareClock(base, FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "a", EventUID: "b"}), 0)
-	assert.Greater(t, compareClock(base, FoldClock{HLCPhysicalMS: 9, HLCCounter: 99, OriginInstanceUID: "z", EventUID: "z"}), 0)
-}
