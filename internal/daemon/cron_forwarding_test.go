@@ -547,3 +547,12 @@ func (w *recordedWakes) snapshot() ([]int64, int) {
 	defer w.mu.Unlock()
 	return append([]int64(nil), w.projects...), w.allWakes
 }
+
+// TestCronSpokeRejectsNotifyInputsBeforeForwarding enforces client validation at the spoke.
+func TestCronSpokeRejectsNotifyInputsBeforeForwarding(t *testing.T) {
+	f := newCronForwardFixture(t, nil)
+	f.definition.Options = []byte(`{"input_values":{"flag":true}}`)
+	response, raw := f.put(t, cronHTTPUID(t), "")
+	require.Equalf(t, http.StatusBadRequest, response.StatusCode, "%s", raw)
+	require.Zero(t, f.writes.Load())
+}
