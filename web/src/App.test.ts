@@ -3281,6 +3281,101 @@ describe('App', () => {
     expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
   })
 
+  it('guards each step of a board move with the revision the step before returned', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection![0]!, {
+      status: 'closed',
+      closed_at: '2026-01-02T00:00:00Z',
+      labels: ['needs-review'],
+      metadata: { 'work.attention': 'needs-human' },
+    })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    let revision = accepted.collection![0]!.revision
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // Every write moves the revision on, as the daemon does.
+          revision += 1
+          return Response.json({ issue: { ...accepted.collection![0], revision }, changed: true })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() => expect(writes).toHaveLength(4))
+    expect(
+      writes.map((write) => [new URL(write.url).pathname, write.headers.get('If-Match')]),
+    ).toEqual([
+      [`${issuePath}/metadata`, '"rev-1"'],
+      [`${issuePath}/actions/reopen`, '"rev-2"'],
+      [`${issuePath}/labels/needs-review`, '"rev-3"'],
+      // Claim has no If-Match; the daemon refuses to take someone else's live claim.
+      [`${issuePath}/actions/claim`, null],
+    ])
+  })
+
+  it('stops before claiming when the review label changed since the board showed it', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    accepted.collection![0]!.labels = ['needs-review']
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // An agent removed and re-added needs-review after the board loaded.
+          return new Response(
+            JSON.stringify({
+              status: 412,
+              detail: 'issue revision is 3',
+              code: 'revision_conflict',
+            }),
+            { status: 412, headers: { 'Content-Type': 'application/problem+json' } },
+          )
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/labels/needs-review`)
+    expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(writes).toHaveLength(1)
+  })
+
   it('stops a Needs attention move when the issue changed since the board showed it', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(

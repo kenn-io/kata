@@ -9,6 +9,7 @@ interface IssueState {
   uid: string
   status: string
   owner?: string
+  labels?: string[]
   metadata: Record<string, unknown>
 }
 
@@ -181,6 +182,7 @@ test('moving a Done card with an old signal reopens it and clears the signal', a
   const credentials = await kata.launch(page)
   const issue = await kata.seedIssue(page, credentials, {
     title: 'Reopen the importer',
+    labels: ['needs-review'],
     metadata: { 'work.attention': 'needs-human', 'work.attention_msg': 'Left from before' },
   })
   const closed = await kata.request(
@@ -211,6 +213,9 @@ test('moving a Done card with an old signal reopens it and clears the signal', a
   expect(state.status).toBe('open')
   expect(state.metadata).toMatchObject({ 'work.attention': 'ok' })
   expect(state.metadata).not.toHaveProperty('work.attention_msg')
+  // Every step ran with If-Match on the revision the step before returned.
+  expect(state.labels).toBeDefined()
+  expect(state.labels).not.toContain('needs-review')
 })
 
 test('a move that takes two kata actions finishes both', async ({ page, kata }) => {

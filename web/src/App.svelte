@@ -993,38 +993,36 @@
   // A move is one mutation: its kata actions run in order and stop at the
   // first refusal, and the board refreshes once afterwards. Running each
   // action as its own mutation let the refresh after one action mark the
-  // board unwritable before the next. Attention is cleared first, while the
-  // issue is still the revision the board showed; then the reopen, label
-  // removal, and claim or release follow.
+  // board unwritable before the next.
+  //
+  // Every guarded step sends If-Match with the revision it expects: the one
+  // the board showed, then the one the step before returned. Label writes move
+  // the revision too, so if anyone changed the issue since the board showed
+  // it, even by removing and re-adding needs-review, the daemon refuses and
+  // the move stops before writing anything else. The claim route takes no
+  // If-Match; it refuses to take another actor's live claim instead.
   function moveBoardIssue(issue: KataTaskSummary, plan: BoardMovePlan): Promise<boolean> {
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
     return runMutation({ draft: plan }, async (context) => {
+      let revision = issue.revision
+      const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
       if (Object.keys(metadata).length > 0) {
-        // If anyone changed the issue since the board showed it, the daemon
-        // refuses this write and the move stops before any other step.
         steps.push(() =>
-          patchIssueMetadata(target, context.body({ patch: metadata }, requestActor), {
-            headers: { 'If-Match': `"rev-${issue.revision}"` },
-          }),
+          patchIssueMetadata(target, context.body({ patch: metadata }, requestActor), expected()),
         )
       }
       if (plan.reopen) {
-        steps.push(() => reopenIssueRequest(target, context.body({}, requestActor)))
+        steps.push(() => reopenIssueRequest(target, context.body({}, requestActor), expected()))
       }
-      // Label removal is not guarded, and cannot be from here: label writes
-      // leave the issue revision unchanged in both stores, and the label
-      // DELETE route takes no If-Match, so a needs-review label an agent
-      // removed and re-added since the board loaded looks unchanged. Guarding
-      // it needs a daemon change (label writes moving the revision, or a
-      // precondition on removal); the metadata clear above stays guarded.
       for (const label of plan.clearAttention?.removeLabels ?? []) {
         steps.push(() =>
           removeLabelRequest(
             { ...target, label },
             identityPolicy ? undefined : { actor: requestActor },
+            expected(),
           ),
         )
       }
@@ -1032,15 +1030,23 @@
         steps.push(() => claimIssueRequest(target, context.body({}, requestActor)))
       }
       if (plan.release) {
-        steps.push(() => unassignIssue(target, context.body({}, requestActor)))
+        steps.push(() => unassignIssue(target, context.body({}, requestActor), expected()))
       }
       let result: MutationResult = { status: 204, headers: new Headers(), data: {} }
       for (const step of steps) {
         result = await step()
         if (result.status < 200 || result.status >= 300) break
+        revision = returnedRevision(result.data) ?? revision
       }
       return result
     })
+  }
+
+  // The issue revision a write returned, so the next step can expect it.
+  function returnedRevision(data: unknown): number | undefined {
+    if (typeof data !== 'object' || data === null) return undefined
+    const issue = (data as { issue?: { revision?: unknown } }).issue
+    return typeof issue?.revision === 'number' ? issue.revision : undefined
   }
 
   // The board's "Ask…": the same request `kata notify <ref> --to <to>` sends.
