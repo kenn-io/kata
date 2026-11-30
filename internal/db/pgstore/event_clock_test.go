@@ -237,7 +237,20 @@ func TestEventClockFollowsReplay(t *testing.T) {
 		&db.ProjectExport{ID: 12, UID: projectUID, Name: "spoke-project", CreatedAt: createdAt, Metadata: jsontext.Value(`{}`), Revision: 1},
 		&db.EventExport{ID: 13, UID: eventUID, OriginInstanceUID: instanceUID, ProjectID: 12, ProjectUID: projectUID, ProjectName: "spoke-project", Type: "project.created", Actor: "example-actor", Payload: payload, HLCPhysicalMS: future, ContentHash: hash, CreatedAt: createdAt},
 	}, db.ImportOptions{}))
-	_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: 12, Title: "after replay", Author: "example-actor"})
+	other, err := OpenWithConfig(ctx, store.dsn, Config{Schema: "event_clock_replay", SchemaMode: SchemaModeBootstrap})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if other != nil {
+			_ = other.Close()
+		}
+	})
+	_, event, err := other.CreateIssue(ctx, db.CreateIssueParams{ProjectID: 12, Title: "after replay", Author: "example-actor"})
 	require.NoError(t, err)
 	require.Greater(t, db.CompareEventHLC(clockOf(event), db.EventHLCTimestamp{PhysicalMS: future}), 0)
+	require.NoError(t, other.Close())
+	other, err = OpenWithConfig(ctx, store.dsn, Config{Schema: "event_clock_replay", SchemaMode: SchemaModeBootstrap})
+	require.NoError(t, err)
+	_, reopened, err := other.CreateIssue(ctx, db.CreateIssueParams{ProjectID: 12, Title: "after reopen", Author: "example-actor"})
+	require.NoError(t, err)
+	require.Greater(t, db.CompareEventHLC(clockOf(reopened), clockOf(event)), 0)
 }
