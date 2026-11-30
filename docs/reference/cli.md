@@ -2027,7 +2027,7 @@ kata quickstart
 kata version [--json]
 kata --version
 kata update [--check] [--force] [--yes]
-kata tui [issue-ref]
+kata tui [issue-ref] [--limit N] [--mouse] [--uid-format none|short|full]
 ```
 
 Search stays visible above the issue list and the **Jobs**, **Runs**, and
@@ -2035,12 +2035,14 @@ Search stays visible above the issue list and the **Jobs**, **Runs**, and
 click the search line.
 In the issue list, press `ctrl+t` in the search line to have the daemon rank the
 project's issues instead of filtering the loaded rows. Of the daemon's best 50
-hits, the TUI shows those among the issues it has loaded (up to 2,000 per
-project), and a note counts the rest; see
+hits, the TUI shows those among the issues it has loaded (2,000 by default), and
+a note counts the rest; see
 [search by meaning in the TUI](../guide/semantic-search.md#search-by-meaning-in-the-tui).
 
-`kata tui` asks for confirmation when you press `q`. To quit immediately, set
-`[tui] confirm_quit = false`; see
+By default, `kata tui` loads up to 2,000 issues into the list view. Pass
+`--limit N` for one run or set `[tui] limit` in `<KATA_HOME>/config.toml` to
+change the cap (`0` disables the limit). `kata tui` asks for confirmation when
+you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
 
 ### Diagnosing setup

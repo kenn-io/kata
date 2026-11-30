@@ -136,7 +136,6 @@ func (m Model) handleDaemonSwitchResult(msg daemonSwitchResultMsg) (Model, tea.C
 }
 
 func (m Model) installDaemonConnection(conn daemonConnection) (Model, tea.Cmd) {
-	actor := m.list.actor
 	previousView := m.view
 	m.connGen++
 	conn.api.telemetry = m.telemetry
@@ -159,8 +158,7 @@ func (m Model) installDaemonConnection(conn daemonConnection) (Model, tea.Cmd) {
 		m.prevView = viewList
 	}
 	m.focus = focusList
-	m.list = newListModel()
-	m.list.actor = actor
+	m.list = m.resetListModel()
 	m.detail = newDetailModel()
 	m.cache = newIssueCache()
 	m.projectLabels = newLabelCache()

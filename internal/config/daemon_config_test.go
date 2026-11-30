@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,6 +110,10 @@ func TestReadTUIConfig(t *testing.T) {
 		{name: "absent file"},
 		{name: "unknown tui key", content: "[tui]\nfuture_option = true\n", wantError: "tui.future_option"},
 		{name: "unrelated invalid web config", content: "[tui]\nmouse = true\n[web]\npublic_origin = \"http://daemon.example\"\n", want: config.TUIConfig{Mouse: true}},
+		{name: "positive limit", content: "[tui]\nlimit = 5000\n", want: config.TUIConfig{Limit: new(5000)}},
+		{name: "unlimited", content: "[tui]\nlimit = 0\n", want: config.TUIConfig{Limit: new(0)}},
+		{name: "negative limit", content: "[tui]\nlimit = -1\n", wantError: "tui.limit must be non-negative"},
+		{name: "overflowing limit", content: fmt.Sprintf("[tui]\nlimit = %d\n", math.MaxInt-1), wantError: "tui.limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
