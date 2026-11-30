@@ -1461,8 +1461,9 @@ field equals `<actor>`; otherwise it changes nothing and reports
 it: any actor allowed to write issue metadata can store a request with another
 actor's name in `from`. Use the full stored value from the issue's metadata,
 including any federation suffix. The inbox and conflict message show the display
-name without that suffix. Broadcast and reply requests sent through a push-enabled
-spoke use its bound actor; plain targeted sends store the resolved sender.
+name without that suffix. Broadcast, reply, and `--no-replace` requests sent
+through a push-enabled spoke use its bound actor; ordinary targeted sends store
+the resolved sender.
 Retries with `--no-replace` also refuse an identical request already in the slot.
 Both checks run inside the daemon's write, so they hold
 against concurrent senders. Over HTTP, `--no-replace` is `replace: false` on

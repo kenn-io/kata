@@ -31,7 +31,8 @@ func newNotifyCmd() *cobra.Command {
 <actor>/<teammate>. --message is required unless --clear. One request per
 issue and recipient; a new one replaces the old unless --no-replace, which
 fails with a conflict naming the held request's sender and message and leaves
-it in place. Clear it after handling; --clear --if-from <actor> clears only
+it in place. A retry can conflict if an earlier send succeeded.
+Clear it after handling; --clear --if-from <actor> clears only
 while the stored sender is that actor (a check of the request's from field,
 not of who wrote it). Use the full stored sender, including any federation
 suffix, which is available in the issue metadata.

@@ -334,7 +334,7 @@ func TestNotifyRejectsDetachedScopedSource(t *testing.T) {
 	require.NotContains(t, string(current.Metadata), "notify.")
 }
 
-func TestNotifyClearIfFromOnPushSpokeMatchesSender(t *testing.T) {
+func TestNotifyClearIfFromOnPushSpokeRequiresExactStoredSender(t *testing.T) {
 	env, project, issue := pushSpokeNotificationFixture(t)
 	base := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
 	send := func() {

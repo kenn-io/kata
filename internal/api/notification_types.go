@@ -18,8 +18,8 @@ type NotifyIssueRequest struct {
 	}
 }
 
-// ClearNotificationRequest removes a recipient's request while it is still one
-// that the given actor sent.
+// ClearNotificationRequest removes a recipient's request when its stored
+// from field equals the supplied value.
 type ClearNotificationRequest struct {
 	ProjectTarget
 	Ref  string `path:"ref" required:"true"`
