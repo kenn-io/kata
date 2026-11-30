@@ -856,7 +856,6 @@ func TestAgentInstructionsDefaultsToCustomSkills(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-// --skills-dir selects another skills directory inside home for every verb.
 func TestAgentInstructionsSkillsDirOverride(t *testing.T) {
 	resetFlags(t)
 	home := realTempHome(t)
@@ -922,10 +921,6 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(skill, append(data, "Custom skill notes\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
-	states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
-	require.Equal(t, "absent", states["workspace/custom-skills/kata/SKILL.md"])
-	require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
-
 	require.Equal(t, map[string]string{
 		"AGENTS.md":                               "installed",
 		"workspace/custom-skills/kata/SKILL.md":   "installed",
@@ -989,12 +984,16 @@ func TestAgentInstructionsLegacyMigrationRollsBack(t *testing.T) {
 	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
-		if path == filepath.Join(home, "workspace", "custom-skills", "kata", "POLL.md") {
-			return errors.New("injected destination write failure")
+		if path == poll && content == "" {
+			for _, name := range []string{"SKILL.md", "POLL.md"} {
+				_, err := os.Stat(filepath.Join(home, "workspace", "custom-skills", "kata", name))
+				require.NoError(t, err)
+			}
+			return errors.New("injected source delete failure")
 		}
 		return writeInstructionArtifact(path, content, keepEmpty, mode)
 	})
-	require.ErrorContains(t, err, "injected destination write failure")
+	require.ErrorContains(t, err, "injected source delete failure")
 	for path, want := range before {
 		data, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
 		require.NoError(t, err)

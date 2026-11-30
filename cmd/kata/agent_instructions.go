@@ -298,6 +298,7 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 	}
 	moved := make(map[string]instructionArtifact)
 	planned := artifacts[:0]
+	var legacyPlanned []instructionArtifact
 	for i := range artifacts {
 		a := &artifacts[i]
 		if err := checkInstructionPath(a.Path, home); err != nil {
@@ -397,9 +398,14 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 			a.Content, a.State = a.before, "unmanaged"
 		}
 		a.Changed = verb != "status" && a.Content != a.before
+		if a.legacy {
+			legacyPlanned = append(legacyPlanned, *a)
+			continue
+		}
 		planned = append(planned, *a)
 	}
-	return planned, nil
+	// Publish destinations before removing old copies, even if the process stops mid-batch.
+	return append(planned, legacyPlanned...), nil
 }
 
 // instructionBlockSpan locates the managed block by complete marker lines. It
