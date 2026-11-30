@@ -67,3 +67,13 @@ func TestNotificationAPIErrorShowsStoredFederatedSender(t *testing.T) {
 
 	assert.Equal(t, "held: from "+stored+": first pass", cli.Message)
 }
+
+func TestNotifyClearIfFromOnClosedIssue(t *testing.T) {
+	env, dir, _, ref := setupWorkspaceWithIssue(t, "closed request")
+	runCLIAs(t, env, dir, "worker", "notify", ref, "--to", "reader", "--message", "look")
+	runCLIAs(t, env, dir, "worker", "close", ref, "--done", "--message", "completed the requested work and checked its focused behavior", "--commit", "deadbeef")
+	out := runCLIAs(t, env, dir, "worker", "notify", ref, "--to", "reader", "--clear", "--if-from", "worker")
+	assert.Contains(t, out, "cleared")
+	metadata := notificationMetadata(t, issueMetadataJSON(t, runCLI(t, env, dir, "--json", "show", ref)))
+	assert.NotContains(t, metadata, "notify.cmVhZGVy")
+}

@@ -148,3 +148,86 @@ func TestNotifyBroadcastBackendContracts(t *testing.T) {
 		})
 	}
 }
+
+func TestNotifyGuardBackendContracts(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			var store db.Storage
+			var err error
+			if backend == "postgres" {
+				if testing.Short() {
+					t.Skip("requires postgres testcontainer")
+				}
+				dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+				t.Cleanup(cleanup)
+				store, err = pgstore.Open(t.Context(), dsn)
+			} else {
+				store, err = sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "example.db"))
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = store.Close() })
+			d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+			t.Cleanup(func() { _ = d.Close() })
+			server := httptest.NewServer(d.Handler())
+			t.Cleanup(server.Close)
+			project, err := store.CreateProject(t.Context(), "example-project")
+			require.NoError(t, err)
+			issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "worker"})
+			require.NoError(t, err)
+			path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
+
+			start := make(chan struct{})
+			var ready sync.WaitGroup
+			ready.Add(2)
+			type outcome struct {
+				status int
+				body   []byte
+				err    error
+			}
+			outcomes := make(chan outcome, 2)
+			for _, actor := range []string{"worker-a", "worker-b"} {
+				go func() {
+					ready.Done()
+					<-start
+					raw := fmt.Appendf(nil, `{"actor":%q,"to":"reader","message":"look","replace":false}`, actor)
+					req, e := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+path, bytes.NewReader(raw))
+					if e != nil {
+						outcomes <- outcome{err: e}
+						return
+					}
+					req.Header.Set("Content-Type", "application/json")
+					resp, e := server.Client().Do(req)
+					if e != nil {
+						outcomes <- outcome{err: e}
+						return
+					}
+					body, e := io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					outcomes <- outcome{status: resp.StatusCode, body: body, err: e}
+				}()
+			}
+			ready.Wait()
+			close(start)
+			statuses := map[int]int{}
+			for range 2 {
+				result := <-outcomes
+				require.NoError(t, result.err)
+				require.Contains(t, []int{http.StatusOK, http.StatusConflict}, result.status, string(result.body))
+				statuses[result.status]++
+			}
+			require.Equal(t, map[int]int{http.StatusOK: 1, http.StatusConflict: 1}, statuses)
+			held := readNotifySlot(t, store, issue.ID, "notify.cmVhZGVy")
+			require.Contains(t, []string{"worker-a", "worker-b"}, held.From)
+			_, _, _, err = store.CloseIssue(t.Context(), issue.ID, "done", "worker", "Completed the requested work", nil)
+			require.NoError(t, err)
+			resp, body := postJSON(t, server, path+"/clear", map[string]any{"actor": "worker", "to": "reader", "if_from": held.From})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			var result struct {
+				Changed bool `json:"changed"`
+			}
+			require.NoError(t, json.Unmarshal(body, &result))
+			require.True(t, result.Changed)
+			require.Equal(t, "", readNotifySlot(t, store, issue.ID, "notify.cmVhZGVy").From)
+		})
+	}
+}
