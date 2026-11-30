@@ -533,9 +533,6 @@ func (s *Store) nextEventHLCTx(ctx context.Context, tx *sql.Tx, now time.Time) (
 // recordEventHLCTx keeps the larger of the setting and hlc. Fixed-width digits
 // make the byte order of the text equal to the numeric order of the pair.
 func recordEventHLCTx(ctx context.Context, tx *sql.Tx, hlc db.EventHLCTimestamp) error {
-	if hlc.PhysicalMS < 0 || hlc.Counter < 0 {
-		return nil
-	}
 	value := fmt.Sprintf("%019d,%019d", hlc.PhysicalMS, hlc.Counter)
 	if _, err := tx.ExecContext(ctx, `SELECT set_config($1,
   greatest(coalesce(current_setting($1, true), '') COLLATE "C", $2::text COLLATE "C"), true)`,
