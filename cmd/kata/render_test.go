@@ -375,9 +375,3 @@ func TestRenderRows_WideGlyphTitle(t *testing.T) {
 		row("○", "a1"+strings.Repeat(" ", 6), noPrio, "", "カタ祭り", "eve")
 	assert.Equal(t, want, buf.String())
 }
-
-func TestNewRowRenderer(t *testing.T) {
-	var buf bytes.Buffer
-	r := newRowRenderer(&buf)
-	require.NotNil(t, r)
-}

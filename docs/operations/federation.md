@@ -483,6 +483,16 @@ already exists on the spoke and whether to print `--adopt-existing`. The
 generated token printed in the `kata federation join ...` command is a separate
 spoke transport credential.
 
+Spoke probes selected by an environment or workspace URL are anonymous; they
+do not use ambient hub credentials or inspect an unselected active catalog
+entry, even if its URL matches the spoke. An unavailable unselected ambient
+token file does not block these probes. Named catalog entries and pinned local profiles use their
+own selected credentials. An active legacy `local = true` entry without a
+profile home also uses its catalog credential for the current home's daemon,
+over either TCP or Unix. An unavailable selected credential remains an error.
+Unix catalog entries can select spokes but are excluded from HTTP hub matching;
+`--hub-url` still requires an HTTP(S) endpoint.
+
 If you omit the project argument and `--project`, `enroll` finds the project
 from your `.kata.toml` or Git alias and sends only that name or alias to the
 hub. An unbound directory fails with `project_not_initialized`, and a missing
@@ -720,6 +730,15 @@ and rereads its own project. Roles without access to application tables can
 observe wake activity and co-occurring buckets on a move. Notifications omit
 project IDs and issue content. A listener also wakes its held polls after
 reconnecting to cover notifications missed while disconnected.
+
+Each interval syncs every bound project. Between intervals, a local write wakes
+a sync for the project it changed only, so its push stays prompt without
+polling the hub for the other projects. Moving an issue wakes every project,
+because the push to the destination can depend on events another project has
+not pushed yet. Work accepted from a downstream relay and a forwarded
+cron write each wake only their own project. Events the runner pulled from a
+hub do not wake it again. Joining, rebinding, leaving, signing changes and
+configuration changes wake a sync for every project.
 
 Sync runs in turns. In one turn for a project, the runner pushes and pulls at
 most 8 batches per stream and direction (1000 deliveries per event or receipt

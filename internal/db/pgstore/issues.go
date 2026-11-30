@@ -115,19 +115,29 @@ func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateI
 			}
 		}
 		linkPayloads := make([]db.IssueDocumentLink, 0, len(links))
+		targetIDs := make([]int64, 0, len(links))
+		for _, link := range links {
+			targetIDs = append(targetIDs, link.ToNumber)
+		}
+		// Lock existing target issues in ascending ID order before
+		// inspecting and advancing their revisions to avoid lock-upgrade
+		// and cross-order deadlocks under concurrent issue creations.
+		if err := lockIssuesByIDOrderTx(ctx, tx, targetIDs...); err != nil {
+			return err
+		}
 		for _, link := range links {
 			var targetID int64
 			var targetUID, targetShortID, targetProjectUID, targetProjectName string
 			var targetProjectArchived bool
 			// Sharing the project row lock serializes against RemoveProject's
 			// FOR UPDATE, so an archival cannot commit between this check and
-			// the link insert.
+			// the link insert. The target issue row is already locked FOR UPDATE above.
 			err := tx.QueryRowContext(ctx,
 				`SELECT i.id, i.uid, i.short_id, p.uid, p.name, p.deleted_at IS NOT NULL
 				   FROM issues i
 				   JOIN projects p ON p.id = i.project_id
 				  WHERE i.id = $1 AND i.deleted_at IS NULL
-				  FOR SHARE OF i, p`, link.ToNumber,
+				  FOR SHARE OF p`, link.ToNumber,
 			).Scan(&targetID, &targetUID, &targetShortID, &targetProjectUID, &targetProjectName, &targetProjectArchived)
 			if errors.Is(err, sql.ErrNoRows) {
 				return db.ErrInitialLinkTargetNotFound
@@ -170,6 +180,9 @@ func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateI
 				Type: link.Type, ToShortID: targetShortID, ToIssueUID: targetUID,
 				Incoming: link.Incoming, Author: effectiveActor,
 			})
+		}
+		if err := bumpIssueRevisionsTx(ctx, tx, targetIDs); err != nil {
+			return err
 		}
 		payload, err := json.Marshal(db.IssueDocumentPayload{
 			UID: issueUID, ShortID: shortIDValue, Title: params.Title, Body: params.Body,

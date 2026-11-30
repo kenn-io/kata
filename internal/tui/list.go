@@ -71,29 +71,47 @@ type listModel struct {
 	// pattern but for a small finite priority space.
 	pendingPriority bool
 	// ranked is the daemon's answer to the search bar's query; see rankedSearch.
-	ranked rankedSearch
+	ranked   rankedSearch
+	limitSet bool
+	limit    int
 }
 
-const queueWorkingSetLimit = 2000
+// DefaultIssueLimit is the default maximum number of issues loaded into the
+// TUI list working set when neither [tui] limit nor --limit is configured.
+const DefaultIssueLimit = 2000
+
+const queueWorkingSetLimit = DefaultIssueLimit
 const queueFetchLimit = queueWorkingSetLimit + 1
 
-func queueFetchFilter() ListFilter {
-	return ListFilter{Limit: queueFetchLimit}
+func (lm listModel) workingSetLimit() int {
+	if !lm.limitSet {
+		return DefaultIssueLimit
+	}
+	return lm.limit
 }
 
-func queueFetchFilterForScope(sc scope) ListFilter {
-	filter := queueFetchFilter()
+func (lm listModel) fetchLimit() int {
+	limit := lm.workingSetLimit()
+	if limit <= 0 {
+		return 0
+	}
+	return limit + 1
+}
+
+func (lm listModel) queueFetchFilterForScope(sc scope) ListFilter {
+	filter := ListFilter{Limit: lm.fetchLimit()}
 	if sc.inbox {
 		filter.Status = "open"
 	}
 	return filter
 }
 
-func trimQueueWorkingSet(issues []Issue) ([]Issue, bool) {
-	if len(issues) <= queueWorkingSetLimit {
+func (lm listModel) trimWorkingSet(issues []Issue) ([]Issue, bool) {
+	limit := lm.workingSetLimit()
+	if limit <= 0 || len(issues) <= limit {
 		return issues, false
 	}
-	return issues[:queueWorkingSetLimit], true
+	return issues[:limit], true
 }
 
 // newListModel returns a listModel waiting for its first fetch. loading=true
@@ -889,13 +907,13 @@ func (lm listModel) storeFetched(msg tea.Msg) listModel {
 		lm.loading = false
 		lm.err = m.err
 		if m.err == nil {
-			lm.issues, lm.truncated = trimQueueWorkingSet(m.issues)
+			lm.issues, lm.truncated = lm.trimWorkingSet(m.issues)
 			lm = lm.narrowRanked()
 		}
 	case refetchedMsg:
 		lm.err = m.err
 		if m.err == nil {
-			lm.issues, lm.truncated = trimQueueWorkingSet(m.issues)
+			lm.issues, lm.truncated = lm.trimWorkingSet(m.issues)
 			lm = lm.narrowRanked()
 		}
 	}
@@ -1046,7 +1064,7 @@ func (lm listModel) refetchCmd(api listAPI, sc scope) tea.Cmd {
 		epoch = tracked.snapshotEpoch()
 		epochSet = true
 	}
-	filter := queueFetchFilterForScope(sc)
+	filter := lm.queueFetchFilterForScope(sc)
 	dispatchKey := cacheKey{
 		allProjects: sc.allProjects, scopeGen: sc.scopeGen, projectID: sc.projectID, limit: filter.Limit,
 	}

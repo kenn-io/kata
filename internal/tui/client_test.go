@@ -640,6 +640,75 @@ func TestModel_FetchInitialUsesQueueFetchFilter(t *testing.T) {
 	}
 }
 
+func TestModel_FetchInitialHonorsConfiguredLimit(t *testing.T) {
+	t.Run("custom positive limit", func(t *testing.T) {
+		var gotQuery string
+		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			gotQuery = r.URL.RawQuery
+			respondJSON(t, w, map[string]any{"issues": []any{}})
+		})
+		m := initialModel(Options{Limit: new(5000)})
+		m.api = c
+		m.scope = scope{projectID: 7}
+		fetched := m.fetchInitial()().(initialFetchMsg)
+		require.NoError(t, fetched.err)
+		assert.Equal(t, "limit=5001", gotQuery)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 5001}, fetched.dispatchKey)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 5001}, m.currentCacheKey())
+	})
+
+	t.Run("zero disables limit", func(t *testing.T) {
+		var gotQuery string
+		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			gotQuery = r.URL.RawQuery
+			respondJSON(t, w, map[string]any{"issues": []any{}})
+		})
+		m := initialModel(Options{Limit: new(0)})
+		m.api = c
+		m.scope = scope{projectID: 7}
+		fetched := m.fetchInitial()().(initialFetchMsg)
+		require.NoError(t, fetched.err)
+		assert.Empty(t, gotQuery)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 0}, fetched.dispatchKey)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 0}, m.currentCacheKey())
+	})
+}
+
+func TestModel_ConfiguredLimitSurvivesScopeSwitches(t *testing.T) {
+	var queries []string
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		respondJSON(t, w, map[string]any{"issues": []any{}})
+	})
+	m := initialModel(Options{Limit: new(3500)})
+	m.api = c
+	m.scope = scope{projectID: 1}
+	m.projectsByID = map[int64]string{1: "alpha", 2: "beta"}
+
+	next, cmd := m.applyProjectsViewSelection([]projectsRow{{projectID: 2, name: "beta"}})
+	require.NotNil(t, cmd)
+	fetched := cmd().(initialFetchMsg)
+	require.NoError(t, fetched.err)
+	assert.Equal(t, []string{"limit=3501"}, queries)
+	assert.Equal(t, cacheKey{projectID: 2, scopeGen: next.scope.scopeGen, limit: 3501}, next.currentCacheKey())
+
+	refetched := next.list.refetchCmd(c, next.scope)().(refetchedMsg)
+	require.NoError(t, refetched.err)
+	assert.Equal(t, []string{"limit=3501", "limit=3501"}, queries)
+	assert.Equal(t, cacheKey{projectID: 2, scopeGen: next.scope.scopeGen, limit: 3501}, refetched.dispatchKey)
+
+	next.inboxPending = true
+	inboxModel, inboxCmd := next.handleInboxProjectLoaded(inboxProjectLoadedMsg{
+		found:   true,
+		project: ProjectSummary{ID: 9, Name: "inbox"},
+	})
+	require.NotNil(t, inboxCmd)
+	inboxFetched := inboxCmd().(initialFetchMsg)
+	require.NoError(t, inboxFetched.err)
+	assert.Equal(t, []string{"limit=3501", "limit=3501", "limit=3501&status=open"}, queries)
+	assert.Equal(t, cacheKey{projectID: 9, scopeGen: inboxModel.scope.scopeGen, limit: 3501}, inboxModel.currentCacheKey())
+}
+
 func TestClient_GetIssueDetail_DecodesWrappedEnvelope(t *testing.T) {
 	var gotPath string
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {

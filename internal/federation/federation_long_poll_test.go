@@ -1,14 +1,18 @@
 package federation
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -56,6 +60,40 @@ func TestFederationRunnerSkipsIntervalPullsWhileTheHubHoldsItsPoll(t *testing.T)
 	assert.LessOrEqual(t, h.pollsWithWait.Load(), int64(3))
 }
 
+// A pass can poll the hub in the moment between two held polls and move the
+// binding's cursor after the watcher has read it, so the next held poll goes
+// out at the older cursor. The hub answers that poll as soon as anything after
+// the older cursor is visible, so later passes still skip the binding's pull.
+func TestFederationRunnerSkipsIntervalPullsWhenItsCursorPassedTheHeldPoll(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	h.holdForever.Store(true)
+	turns := make(chan int64, 4)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 100 * time.Millisecond, OnSpokeResult: func(id int64, _ error) {
+		select {
+		case turns <- id:
+		default:
+		}
+	}})
+	awaitPasses := func(count int) {
+		for range count {
+			select {
+			case <-turns:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the runner stopped its interval passes")
+			}
+		}
+	}
+	awaitPasses(3)
+	require.Equal(t, int64(1), h.pollsWithWait.Load(), "the spoke did not hold one poll at the hub")
+	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+1))
+
+	before := h.pollsWithoutWait.Load()
+	awaitPasses(10)
+	require.Equal(t, before, h.pollsWithoutWait.Load(), "interval passes polled a hub that holds a poll at an older cursor")
+}
+
 func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) {
 	h := newHubSpokeHarness(t, true)
 	h.startRunner(t, 200*time.Millisecond)
@@ -68,6 +106,110 @@ func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) 
 	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
 	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 1 },
 		5*time.Second, 20*time.Millisecond)
+}
+
+// debugLog collects the default logger's records, debug level included,
+// written from the runner's goroutines.
+type debugLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *debugLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// captureDebugLog sends the default logger to a debugLog at debug level until
+// the test ends.
+func captureDebugLog(t *testing.T) *debugLog {
+	t.Helper()
+	logs := &debugLog{}
+	original, output, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() {
+		// Restoring the default handler leaves the standard logger writing
+		// to the replaced one, so restore it too.
+		slog.SetDefault(original)
+		log.SetOutput(output)
+		log.SetFlags(flags)
+	})
+	return logs
+}
+
+// hubPoll is a plain poll a pass sent, as its debug line reports it.
+type hubPoll struct {
+	projectID int64
+	reason    string
+}
+
+// hubPolls returns, in order, the plain polls that passes logged.
+func (l *debugLog) hubPolls(t *testing.T) []hubPoll {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var polls []hubPoll
+	for line := range bytes.Lines(l.buf.Bytes()) {
+		var record struct {
+			Level     string `json:"level"`
+			Msg       string `json:"msg"`
+			ProjectID int64  `json:"project_id"`
+			Reason    string `json:"reason"`
+		}
+		require.NoError(t, json.Unmarshal(line, &record))
+		if record.Msg == "federation pass polls the hub" {
+			require.Equal(t, "DEBUG", record.Level)
+			polls = append(polls, hubPoll{projectID: record.ProjectID, reason: record.Reason})
+		}
+	}
+	return polls
+}
+
+// A pass that sends a plain poll says why at debug level, and a pass that a
+// held poll covers says nothing. A one-off pass holds no polls, a runner's
+// first pass comes before the binding has a watcher, and a pull that started
+// and never finished is retried even while a held poll covers the binding.
+func TestFederationPassLogsWhyItPollsTheHub(t *testing.T) {
+	logs := captureDebugLog(t)
+	h := newHubSpokeHarness(t, false)
+	reasons := func() []string {
+		var reasons []string
+		for _, poll := range logs.hubPolls(t) {
+			if poll.projectID == h.spokeProject.ID {
+				reasons = append(reasons, poll.reason)
+			}
+		}
+		return reasons
+	}
+
+	require.NoError(t, (&Runner{DB: h.spokeDB}).RunOnce(t.Context()))
+	require.Equal(t, []string{"held polls off"}, reasons())
+
+	h.holdForever.Store(true)
+	turns := make(chan int64, 4)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 100 * time.Millisecond, OnSpokeResult: func(id int64, _ error) {
+		select {
+		case turns <- id:
+		default:
+		}
+	}})
+	awaitPasses := func(count int) {
+		for range count {
+			select {
+			case <-turns:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the runner stopped its interval passes")
+			}
+		}
+	}
+	awaitPasses(3)
+	require.Equal(t, int64(1), h.pollsWithWait.Load(), "the spoke did not hold one poll at the hub")
+	require.Equal(t, []string{"held polls off", "no watcher"}, reasons())
+
+	require.NoError(t, h.spokeDB.RecordFederationSyncPullStarted(t.Context(), h.spokeProject.ID, time.Now().UTC()))
+	awaitPasses(3)
+	require.Equal(t, []string{"held polls off", "no watcher", "pull interrupted"}, reasons())
 }
 
 // front starts a server that sends each request to serve along with a proxy
@@ -402,13 +544,13 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 				return ok
 			}, 5*time.Second, 20*time.Millisecond, "the hub's delay was not shared with the runner")
 			before := interval.Load()
-			h.wake <- struct{}{}
+			h.wake.WakeAll()
 			//nolint:kennlint // sleeptest: allow several runner intervals and a wake.
 			time.Sleep(time.Second)
 			assert.Equal(t, before, interval.Load(), "the spoke polled before Retry-After")
 			assert.Equal(t, int64(1), held.Load(), "the spoke retried the held poll before Retry-After")
 			h.rebindTo(t, h.hubURL)
-			h.wake <- struct{}{}
+			h.wake.WakeAll()
 			//nolint:kennlint // sleeptest: the runner reads the changed binding after a wake.
 			require.Eventually(t, func() bool {
 				_, ok := retries.FederationSyncRetry(h.spokeProject.ID)

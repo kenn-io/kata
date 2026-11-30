@@ -2,7 +2,12 @@
   // The Display button and its popover, shared by the list and the board so
   // both layouts keep their view options in one place.
   import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal'
-  import { autoReposition, dismissable, floatingPopoverStyle } from '@kenn-io/kit-ui'
+  import {
+    autoReposition,
+    dismissable,
+    floatingPopoverStyle,
+    overlayScrollbars,
+  } from '@kenn-io/kit-ui'
   import { tick, type Snippet } from 'svelte'
 
   interface Props {
@@ -63,7 +68,12 @@
     <span class="action-label">Display</span>
   </button>
   {#if open}
-    <div bind:this={panel} class="display-menu__panel kit-popover-card" style={panelStyle}>
+    <div
+      bind:this={panel}
+      class="display-menu__panel kit-popover-card"
+      style={panelStyle}
+      {@attach overlayScrollbars({ axis: 'y' })}
+    >
       {@render children()}
     </div>
   {/if}

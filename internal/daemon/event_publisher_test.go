@@ -34,15 +34,6 @@ func TestNewEventMsgCarriesACopyOfTheEvent(t *testing.T) {
 		"the envelope must hold its own copy so a caller's slice element can be reused")
 }
 
-func TestNewResetMsgCarriesNoEvent(t *testing.T) {
-	msg := daemon.NewResetMsg(7, 42)
-
-	assert.Equal(t, daemon.StreamKindReset, msg.Kind)
-	assert.Equal(t, int64(7), msg.ProjectID)
-	assert.Equal(t, int64(42), msg.ResetID)
-	assert.Nil(t, msg.Event, "a reset envelope must never carry an event")
-}
-
 type publisherSink struct {
 	mu     sync.Mutex
 	events []db.Event

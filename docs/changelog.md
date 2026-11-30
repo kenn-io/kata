@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-27
+last_edited: 2026-11-30
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -30,6 +30,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   (you can turn this off), cards show their comment count, and the most
   discussed card leads among cards of the same priority. See
   [Work on a board](guide/web-ui.md#work-on-a-board).
+- Read every active project's aliases in one request with `GET /api/v1/projects?include=aliases` (combinable with `stats` and `archived`) on daemon API 0.77.0 or newer. CLI project selection now uses this batch read, removing its per-project `GET /api/v1/projects/{project_id}` loop.
+
+- Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
+
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
   history in the API, `kata tui` and the web UI shows who deleted it, when and

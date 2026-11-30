@@ -545,9 +545,18 @@ func TestRenderListInfoLine_TruncationNotice(t *testing.T) {
 	useNoColor(t)
 	lm := listModel{truncated: true, issues: []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"}}}
 	got := stripANSI(renderListInfoLine(100, viewChrome{}, lm, 10))
-	want := "showing first 2000 issues; refine filters"
+	want := "showing first 2000 issues; refine filters or raise [tui] limit"
 	if !strings.Contains(got, want) {
 		t.Fatalf("truncation notice missing %q in %q", want, got)
+	}
+
+	custom := initialModel(Options{Limit: new(500)}).list
+	custom.truncated = true
+	custom.issues = lm.issues
+	gotCustom := stripANSI(renderListInfoLine(100, viewChrome{}, custom, 10))
+	wantCustom := "showing first 500 issues; refine filters or raise [tui] limit"
+	if !strings.Contains(gotCustom, wantCustom) {
+		t.Fatalf("custom truncation notice missing %q in %q", wantCustom, gotCustom)
 	}
 }
 

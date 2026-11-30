@@ -26,7 +26,6 @@ const (
 	testProjectB = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
 	testIssue    = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 	testCallback = "https://example.com/events?route=inbox"
-	testDaemon   = "01ARZ3NDEKTSV4RRFFQ69G5FAY"
 )
 
 // opener returns a fresh, empty store for the calling (sub)test.

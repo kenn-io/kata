@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/shortid"
 	"golang.org/x/term"
 )
@@ -90,6 +91,7 @@ type Options struct {
 	DaemonName       string    // named daemon catalog entry for this run
 	Mouse            bool      // opt-in mouse capture and mouse-driven navigation
 	SkipQuitConfirm  bool      // q quits immediately instead of opening the confirm modal
+	Limit            *int      // max issues loaded into the list working set (nil = DefaultIssueLimit, 0 = no limit)
 	InitialIssueRef  string    // optional issue ref to open directly
 	ProjectName      string    // optional explicit project selector
 	Workspace        string    // optional workspace path for project and daemon resolution
@@ -100,6 +102,11 @@ type Options struct {
 // active output stream is not a terminal so callers can print a
 // friendly message.
 func Run(ctx context.Context, opts Options) error {
+	if opts.Limit != nil {
+		if err := config.ValidateTUILimit(*opts.Limit); err != nil {
+			return fmt.Errorf("tui limit %w", err)
+		}
+	}
 	if !isTerminal(os.Stdin) || !outputIsTerminal(opts.Stdout) {
 		return errNotATTY
 	}

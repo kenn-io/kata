@@ -72,6 +72,8 @@ func TestMoveIssueChecksEveryClaimAndKeepsPreviewReadOnly(t *testing.T) {
 			childProject, _ := createClaimHubIssueNamed(t, env, "child-project")
 			child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: childProject.ID, Title: "child", Author: "worker", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
 			require.NoError(t, err)
+			root, err = env.DB.IssueByID(t.Context(), root.ID)
+			require.NoError(t, err)
 			claimProject, issue := source, root
 			if claimed == "descendant" {
 				claimProject, issue = childProject, child

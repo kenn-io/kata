@@ -56,9 +56,6 @@ func padID(id int64) string {
 	return string(out)
 }
 
-// PadID renders an event id as a seven digit ULID tail for fixtures.
-var PadID = padID
-
 // EffectiveRenewInterval reports the renew interval a service built from cfg
 // would use, with the constants that bound it.
 func EffectiveRenewInterval(cfg ServiceConfig) (interval, ceiling time.Duration) {
