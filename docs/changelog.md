@@ -1,13 +1,15 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-28
+last_edited: 2026-11-30
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Read every active project's aliases in one request with `GET /api/v1/projects?include=aliases` (combinable with `stats` and `archived`) on daemon API 0.77.0 or newer. CLI project selection now uses this batch read, removing its per-project `GET /api/v1/projects/{project_id}` loop.
 
 - Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
 

@@ -1481,6 +1481,121 @@ func TestListProjects_DefaultShapeUnchangedAfterStats(t *testing.T) {
 	require.Len(t, parsed.Projects, 1)
 	_, has := parsed.Projects[0]["stats"]
 	assert.False(t, has, "stats must omit without ?include=stats")
+	_, hasAliases := parsed.Projects[0]["aliases"]
+	assert.False(t, hasAliases, "aliases must omit without ?include=aliases")
+}
+
+func TestListProjects_WithAliasesReturnsAliasesAndEmptyArray(t *testing.T) {
+	h := openTestDB(t)
+	ctx := t.Context()
+	withAliases, err := h.db.CreateProject(ctx, "alpha")
+	require.NoError(t, err)
+	withoutAliases, err := h.db.CreateProject(ctx, "empty")
+	require.NoError(t, err)
+	firstAlias, err := h.db.AttachAlias(ctx, withAliases.ID, "github.com/example/alpha", "git")
+	require.NoError(t, err)
+	secondAlias, err := h.db.AttachAlias(ctx, withAliases.ID, "local:///tmp/example-alpha", "local")
+	require.NoError(t, err)
+	srv := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	body := getBody(t, ts, "/api/v1/projects?include=aliases")
+	var parsed struct {
+		Projects []struct {
+			ID      int64             `json:"id"`
+			Aliases []db.ProjectAlias `json:"aliases"`
+		} `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &parsed))
+	require.Len(t, parsed.Projects, 2)
+	assert.Equal(t, withAliases.ID, parsed.Projects[0].ID)
+	assert.Equal(t, []db.ProjectAlias{firstAlias, secondAlias}, parsed.Projects[0].Aliases)
+	assert.Equal(t, withoutAliases.ID, parsed.Projects[1].ID)
+	require.NotNil(t, parsed.Projects[1].Aliases, "active project with zero aliases must return an empty array")
+	assert.Empty(t, parsed.Projects[1].Aliases)
+}
+
+func TestListProjects_WithStatsAndAliasesReturnsBoth(t *testing.T) {
+	h := openTestDB(t)
+	ctx := t.Context()
+	p, err := h.db.CreateProject(ctx, "alpha")
+	require.NoError(t, err)
+	alias, err := h.db.AttachAlias(ctx, p.ID, "github.com/example/alpha", "git")
+	require.NoError(t, err)
+	_, _, err = h.db.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: p.ID, Title: "i", Author: "tester",
+	})
+	require.NoError(t, err)
+	srv := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	body := getBody(t, ts, "/api/v1/projects?include=stats,aliases")
+	var parsed struct {
+		Projects []struct {
+			ID    int64 `json:"id"`
+			Stats *struct {
+				Open   int `json:"open"`
+				Closed int `json:"closed"`
+			} `json:"stats"`
+			Aliases []db.ProjectAlias `json:"aliases"`
+		} `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &parsed))
+	require.Len(t, parsed.Projects, 1)
+	require.NotNil(t, parsed.Projects[0].Stats)
+	assert.Equal(t, 1, parsed.Projects[0].Stats.Open)
+	assert.Equal(t, 0, parsed.Projects[0].Stats.Closed)
+	assert.Equal(t, []db.ProjectAlias{alias}, parsed.Projects[0].Aliases)
+}
+
+func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
+	h := openTestDB(t)
+	ctx := t.Context()
+	live, err := h.db.CreateProject(ctx, "live")
+	require.NoError(t, err)
+	arch, err := h.db.CreateProject(ctx, "arch")
+	require.NoError(t, err)
+	_, err = h.db.AttachAlias(ctx, live.ID, "github.com/example/live", "git")
+	require.NoError(t, err)
+	_, err = h.db.AttachAlias(ctx, arch.ID, "github.com/example/arch", "git")
+	require.NoError(t, err)
+	_, _, err = h.db.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: arch.ID, Actor: "tester"})
+	require.NoError(t, err)
+	srv := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	body := getBody(t, ts, "/api/v1/projects?include=archived,aliases")
+	var parsed struct {
+		Projects []map[string]any `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &parsed))
+	require.Len(t, parsed.Projects, 2)
+	assert.Contains(t, parsed.Projects[0], "aliases")
+	assert.NotContains(t, parsed.Projects[1], "aliases", "archived project must omit aliases")
+}
+
+func TestListProjects_WithAliasesRespectsScopes(t *testing.T) {
+	env := testenv.New(t)
+	f := newProjectAccessFixture(t, env.DB)
+	newScopedTokens(t, env, f.public, f.visible)
+	_, err := env.DB.AttachAlias(t.Context(), f.public.ID, "github.com/example/public", "git")
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(t.Context(), f.private.ID, "github.com/example/private", "git")
+	require.NoError(t, err)
+
+	// Issue-scoped token gets only the restricted projection without aliases.
+	status, _, body := f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.NotContains(t, string(body), `"aliases"`)
+
+	// Nonmember HTTP response exposes public project aliases and omits hidden projects.
+	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "nonmember", nil, nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), "github.com/example/public")
+	assert.NotContains(t, string(body), "github.com/example/private")
 }
 
 func TestMergeProject_ImportMappingCollisionReturns409(t *testing.T) {

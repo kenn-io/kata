@@ -72,6 +72,19 @@ func checkProjectAliases(t *testing.T, store db.Storage) error {
 	require.Len(t, secondAliases, 1)
 	assert.Equal(t, second.ID, secondAliases[0].ProjectID)
 
+	batched, err := store.BatchProjectAliases(ctx)
+	if err != nil {
+		return fmt.Errorf("batch project aliases: %w", err)
+	}
+	assert.Empty(t, batched[first.ID])
+	assert.Equal(t, secondAliases, batched[second.ID])
+
+	scopedAliases, err := store.BatchProjectAliases(db.WithAuthorizedProjects(ctx, []string{first.UID}))
+	if err != nil {
+		return fmt.Errorf("scoped batch project aliases: %w", err)
+	}
+	assert.Empty(t, scopedAliases)
+
 	_, err = store.AliasByID(ctx, alias.ID+100000)
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	resetID, err := store.HardDeleteProject(ctx, first.ID)

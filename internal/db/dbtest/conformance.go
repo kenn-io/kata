@@ -523,7 +523,7 @@ var storageScenarios = []scenario{
 	{
 		name: "project aliases",
 		methods: []string{
-			"AliasByID", "AliasByIdentity", "AttachAlias", "CreateProject", "HardDeleteProject",
+			"AliasByID", "AliasByIdentity", "AttachAlias", "BatchProjectAliases", "CreateProject", "HardDeleteProject",
 			"LatestAliasForProject", "ProjectAliases", "ProjectByID", "ReassignAlias",
 		},
 		run: checkProjectAliases,
