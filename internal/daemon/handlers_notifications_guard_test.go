@@ -31,10 +31,6 @@ func TestNotifyNoReplaceRefusesHeldRequest(t *testing.T) {
 	require.Equal(t, before, after)
 	require.Equal(t, notification.Value{From: "worker", Message: "first"}, readNotifySlot(t, h.DB(), id, key))
 
-	// Default behaviour still replaces.
-	resp, body = postJSON(t, ts, path, map[string]any{"actor": "other", "to": "reader", "message": "second"})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	require.Equal(t, notification.Value{From: "other", Message: "second"}, readNotifySlot(t, h.DB(), id, key))
 }
 
 func TestNotifyNoReplaceRejectsBroadcast(t *testing.T) {

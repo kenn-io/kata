@@ -70,21 +70,27 @@ func TestScopedNoReplaceConflictHidesRestrictedHeldRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		outside     bool
+		slot        string
 		wantDetails bool
 	}{
-		{name: "reference outside scope", outside: true, wantDetails: false},
-		{name: "reference inside scope", outside: false, wantDetails: true},
+		{name: "reference outside scope", outside: true},
+		{name: "reference inside scope", wantDetails: true},
+		{name: "number", slot: `{"from":"lead","message":"private","re":42}`},
+		{name: "empty string", slot: `{"from":"lead","message":"private","re":""}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env, p, source, target, _ := scopedReplyFixture(t, tc.outside)
 			key := "notify.cmVhZGVy"
-			_, e := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "coordinator", Patch: map[string]jsontext.Value{
-				key: jsontext.Value(fmt.Sprintf(`{"from":"lead","message":"private","re":%q}`, target.UID)),
-			}})
-			require.NoError(t, e)
-			held := readNotifySlot(t, env.DB, source.ID, key)
-			path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID)
-			resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "mine", "replace": false}, map[string]string{"Authorization": "Bearer worker-token"})
+			slot := tc.slot
+			if slot == "" {
+				slot = fmt.Sprintf(`{"from":"lead","message":"private","re":%q}`, target.UID)
+			}
+			base := fmt.Sprintf("/api/v1/projects/%d/issues/%s", p.ID, source.ShortID)
+			resp, raw := envDoRaw(t, env, http.MethodPost, base+"/metadata", map[string]any{"patch": map[string]jsontext.Value{key: jsontext.Value(slot)}}, map[string]string{"Authorization": "Bearer worker-token"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+			before, err := env.DB.IssueByID(t.Context(), source.ID)
+			require.NoError(t, err)
+			resp, body := envDoRaw(t, env, http.MethodPost, base+"/notifications", map[string]any{"to": "reader", "message": "mine", "replace": false}, map[string]string{"Authorization": "Bearer worker-token"})
 			require.Equal(t, http.StatusConflict, resp.StatusCode, string(body))
 			require.Contains(t, string(body), "notification_held")
 			if tc.wantDetails {
@@ -95,31 +101,8 @@ func TestScopedNoReplaceConflictHidesRestrictedHeldRequest(t *testing.T) {
 				require.NotContains(t, string(body), "lead")
 				require.NotContains(t, string(body), target.UID)
 			}
-			require.Equal(t, held, readNotifySlot(t, env.DB, source.ID, key))
-		})
-	}
-}
-
-func TestScopedNoReplaceConflictHidesHeldRequestWithUnusableReference(t *testing.T) {
-	for _, tc := range []struct{ name, slot string }{
-		{name: "number", slot: `{"from":"lead","message":"private","re":42}`},
-		{name: "empty string", slot: `{"from":"lead","message":"private","re":""}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			env, p, source, _, _ := scopedReplyFixture(t, false)
-			key := "notify.cmVhZGVy"
-			_, e := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: source.ID, Actor: "coordinator", Patch: map[string]jsontext.Value{key: jsontext.Value(tc.slot)}})
-			require.NoError(t, e)
-			before, e := env.DB.IssueByID(t.Context(), source.ID)
-			require.NoError(t, e)
-			path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", p.ID, source.ShortID)
-			resp, body := envDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "mine", "replace": false}, map[string]string{"Authorization": "Bearer worker-token"})
-			require.Equal(t, http.StatusConflict, resp.StatusCode, string(body))
-			require.Contains(t, string(body), "notification_held")
-			require.NotContains(t, string(body), "private")
-			require.NotContains(t, string(body), "lead")
-			after, e := env.DB.IssueByID(t.Context(), source.ID)
-			require.NoError(t, e)
+			after, err := env.DB.IssueByID(t.Context(), source.ID)
+			require.NoError(t, err)
 			require.Equal(t, before.Metadata, after.Metadata)
 		})
 	}
