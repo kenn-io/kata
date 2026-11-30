@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-27
+last_edited: 2026-11-30
 ---
 
 # Agent workflows
@@ -33,9 +33,7 @@ guide's [sync explanation](../guide/project-relays.md#what-sync-means-for-your-w
 ## Hookless harnesses
 
 For consumer Muse, you can generate standing instructions, a Kata skill, and a
-recurring poll specification. This support requires Kata 0.19.0 or later. The
-`workspace/custom-skills` default, `skill.yaml`, and `--skills-dir` arrive in
-the first release after 0.24.0.
+recurring poll specification. This support requires Kata 0.19.0 or later.
 
 ```sh
 kata agent-hook instructions install muse --home /path/to/muse-home --actor example-agent --dry --json
@@ -64,14 +62,14 @@ install, a `skill.yaml` without Kata's markers is reported as `unmanaged` and
 left untouched with a note.
 
 If your Muse reads skills from another directory, pass `--skills-dir <dir>` to
-all three commands. A relative directory is resolved against `--home`; an
-absolute one must lead into `--home`. Either way it must stay inside the home,
-and Kata adds the `kata` folder.
+all three commands. The directory must be relative to `--home` and stay inside
+it. Kata adds the `kata` folder.
 
 Kata 0.24.0 and earlier installed the skill under `workspace/skills/kata/`.
 Unless you select that directory, `status` also lists a managed copy there,
-`install` moves it to the new location, and `uninstall` removes it. Foreign text
-in those files is kept. To keep using `workspace/skills`, pass
+`install` moves it to the new location, and `uninstall` removes it. Custom text
+moves with each file when its destination is absent. If the destination already
+exists, custom text stays in the old file. To keep using `workspace/skills`, pass
 `--skills-dir workspace/skills`. If you linked `workspace/custom-skills/kata` to the old
 location with a symlink, remove the link first; the installer refuses symlinks
 in the location it writes to.

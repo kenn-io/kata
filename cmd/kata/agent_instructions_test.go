@@ -862,7 +862,7 @@ func TestAgentInstructionsSkillsDirOverride(t *testing.T) {
 	home := realTempHome(t)
 	for _, tc := range []struct{ dir, rel string }{
 		{"workspace/skills", "workspace/skills"},
-		{filepath.Join(home, "skills"), "skills"},
+		{"skills", "skills"},
 	} {
 		want := map[string]string{
 			"AGENTS.md":                 "installed",
@@ -879,31 +879,10 @@ func TestAgentInstructionsSkillsDirOverride(t *testing.T) {
 	}
 }
 
-// An absolute --skills-dir may spell a parent alias, such as macOS's /var,
-// differently from --home.
-func TestAgentInstructionsSkillsDirAcceptsParentAlias(t *testing.T) {
-	resetFlags(t)
-	root := realTempHome(t)
-	physical := filepath.Join(root, "physical")
-	home := filepath.Join(physical, "muse-home")
-	require.NoError(t, os.MkdirAll(home, 0o700))
-	alias := filepath.Join(root, "parent-alias")
-	if err := os.Symlink(physical, alias); err != nil {
-		t.Skip("symlinks unavailable")
-	}
-	report := runInstructions(t, "install", "muse", "--home", filepath.Join(alias, "muse-home"), "--actor", "example-agent", "--skills-dir", filepath.Join(home, "skills"))
-	require.Equal(t, map[string]string{
-		"AGENTS.md":              "installed",
-		"skills/kata/SKILL.md":   "installed",
-		"skills/kata/POLL.md":    "installed",
-		"skills/kata/skill.yaml": "installed",
-	}, artifactStates(report, home))
-}
-
 // Every managed file stays inside the harness home.
 func TestAgentInstructionsSkillsDirMustStayInsideHome(t *testing.T) {
 	home := realTempHome(t)
-	for _, dir := range []string{"../outside", filepath.Join(filepath.Dir(home), "outside")} {
+	for _, dir := range []string{"../outside", filepath.Join(filepath.Dir(home), "outside"), filepath.Join(home, "skills")} {
 		t.Run(dir, func(t *testing.T) {
 			resetFlags(t)
 			for _, verb := range []string{"install", "status", "uninstall"} {
@@ -942,6 +921,9 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 	resetFlags(t)
 	home := realTempHome(t)
 	skill, poll := installLegacyBundle(t, home)
+	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(skill, append(data, "Custom skill notes\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
 	require.Equal(t, map[string]string{
 		"AGENTS.md":                               "installed",
 		"workspace/custom-skills/kata/SKILL.md":   "absent",
@@ -959,12 +941,42 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 		"workspace/skills/kata/SKILL.md":          "removed",
 		"workspace/skills/kata/POLL.md":           "removed",
 	}, artifactStates(runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent"), home))
-	_, err := os.Stat(skill)
+	_, err = os.Stat(skill)
 	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(poll)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	for name, note := range map[string]string{"SKILL.md": "Custom skill notes\n", "POLL.md": "Foreign poll notes\n"} {
+		path := filepath.Join(home, "workspace", "custom-skills", "kata", name)
+		data, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+		require.NoError(t, err)
+		require.Contains(t, string(data), note)
+	}
+	require.Len(t, runInstructions(t, "status", "muse", "--home", home).Artifacts, 4)
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	for name, note := range map[string]string{"SKILL.md": "Custom skill notes\n", "POLL.md": "Foreign poll notes\n"} {
+		data, err := os.ReadFile(filepath.Join(home, "workspace", "custom-skills", "kata", name)) //nolint:gosec // G304: fixture under TempDir.
+		require.NoError(t, err)
+		require.Equal(t, note, string(data))
+	}
+}
+
+func TestAgentInstructionsLegacyMigrationKeepsCollision(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	_, poll := installLegacyBundle(t, home)
+	active := filepath.Join(home, "workspace", "custom-skills", "kata", "POLL.md")
 	data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
-	require.Equal(t, "Foreign poll notes\n", string(data))
-	require.Len(t, runInstructions(t, "status", "muse", "--home", home).Artifacts, 4)
+	data = append(data, "Active notes\n"...)
+	require.NoError(t, os.MkdirAll(filepath.Dir(active), 0o700))
+	require.NoError(t, os.WriteFile(active, data, 0o600)) //nolint:gosec // G703: fixture under TempDir.
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
+	remaining, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "Foreign poll notes\n", string(remaining))
+	after, err := os.ReadFile(active) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, data, after)
 }
 
 func TestAgentInstructionsUninstallRemovesLegacySkills(t *testing.T) {
@@ -986,30 +998,38 @@ func TestAgentInstructionsUninstallRemovesLegacySkills(t *testing.T) {
 	require.Equal(t, "Foreign poll notes\n", string(data))
 }
 
-// A failure while removing the legacy copy restores both locations.
+// A failure while writing the destination restores both locations.
 func TestAgentInstructionsLegacyMigrationRollsBack(t *testing.T) {
 	resetFlags(t)
 	home := realTempHome(t)
 	skill, poll := installLegacyBundle(t, home)
+	require.NoError(t, os.Chmod(skill, 0o640)) //nolint:gosec // G302: verify rollback preserves the fixture's mode.
 	before := map[string][]byte{}
+	modes := map[string]os.FileMode{}
 	for _, path := range []string{filepath.Join(home, "AGENTS.md"), skill, poll} {
 		data, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
 		require.NoError(t, err)
 		before[path] = data
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		modes[path] = info.Mode().Perm()
 	}
 	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
-		if path == poll && !strings.Contains(content, "BEGIN KATA HOOKLESS MUSE") {
-			return errors.New("injected legacy removal failure")
+		if path == filepath.Join(home, "workspace", "custom-skills", "kata", "POLL.md") {
+			return errors.New("injected destination write failure")
 		}
 		return writeInstructionArtifact(path, content, keepEmpty, mode)
 	})
-	require.ErrorContains(t, err, "injected legacy removal failure")
+	require.ErrorContains(t, err, "injected destination write failure")
 	for path, want := range before {
 		data, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
 		require.NoError(t, err)
 		require.Equal(t, string(want), string(data))
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, modes[path], info.Mode().Perm())
 	}
 	for _, name := range []string{"SKILL.md", "POLL.md"} {
 		_, err := os.Stat(filepath.Join(home, "workspace", "custom-skills", "kata", name))
@@ -1177,26 +1197,6 @@ func TestAgentInstructionsLegacySpellingIsNotMigratedOntoItself(t *testing.T) {
 	require.Contains(t, string(data), "BEGIN KATA HOOKLESS MUSE")
 }
 
-// Resolving an absolute --skills-dir translates aliases above home only; a
-// symlink inside home is still refused, as it is for a relative directory.
-func TestAgentInstructionsAbsoluteSkillsDirRefusesSymlinkInsideHome(t *testing.T) {
-	resetFlags(t)
-	root := realTempHome(t)
-	physical := filepath.Join(root, "physical")
-	home := filepath.Join(physical, "muse-home")
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "elsewhere"), 0o700))
-	alias := filepath.Join(root, "parent-alias")
-	if err := os.Symlink(physical, alias); err != nil {
-		t.Skip("symlinks unavailable")
-	}
-	require.NoError(t, os.Symlink(filepath.Join(home, "elsewhere"), filepath.Join(home, "workspace")))
-	out, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent", "--skills-dir", filepath.Join(alias, "muse-home", "workspace", "custom-skills"))
-	require.Error(t, err)
-	require.Empty(t, out)
-	_, err = os.Stat(filepath.Join(home, "elsewhere", "custom-skills"))
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
 // A regular file where the legacy directory would be holds no managed copy.
 func TestAgentInstructionsIgnoresLegacyPathThatIsAFile(t *testing.T) {
 	resetFlags(t)
@@ -1204,22 +1204,6 @@ func TestAgentInstructionsIgnoresLegacyPathThatIsAFile(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "workspace"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "workspace", "skills"), []byte("not a directory\n"), 0o600))
 	require.Len(t, runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent").Artifacts, 4)
-}
-
-// A first install into a new home accepts an absolute --skills-dir that
-// spells a parent alias differently.
-func TestAgentInstructionsSkillsDirAcceptsParentAliasForNewHome(t *testing.T) {
-	resetFlags(t)
-	root := realTempHome(t)
-	physical := filepath.Join(root, "physical")
-	require.NoError(t, os.MkdirAll(physical, 0o700))
-	alias := filepath.Join(root, "parent-alias")
-	if err := os.Symlink(physical, alias); err != nil {
-		t.Skip("symlinks unavailable")
-	}
-	home := filepath.Join(physical, "new-home")
-	report := runInstructions(t, "install", "muse", "--home", filepath.Join(alias, "new-home"), "--actor", "example-agent", "--skills-dir", filepath.Join(home, "skills"))
-	require.Equal(t, "installed", artifactStates(report, home)["skills/kata/SKILL.md"])
 }
 
 // skill.yaml's block owns no separator, so blank lines around it stay.

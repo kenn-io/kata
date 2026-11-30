@@ -96,8 +96,8 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 				return err
 			}
 			if skillsDir != "" {
-				if skillsDir, err = localSkillsDir(root, skillsDir); err != nil {
-					return agentHookUsage("--skills-dir must name a directory inside --home")
+				if skillsDir, err = localSkillsDir(skillsDir); err != nil {
+					return agentHookUsage("--skills-dir must name a relative directory inside --home")
 				}
 			}
 			artifacts, err := planInstructionArtifacts(root, skillsDir, actor, verb)
@@ -122,7 +122,7 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&home, "home", "", "required harness home containing AGENTS.md and the skills directory")
-	cmd.Flags().StringVar(&skillsDir, "skills-dir", "", "skills directory inside --home that holds the kata skill folder (default workspace/custom-skills)")
+	cmd.Flags().StringVar(&skillsDir, "skills-dir", "", "skills directory relative to --home (default workspace/custom-skills)")
 	if verb == "install" {
 		cmd.Flags().StringVar(&actor, "actor", "", "required exact actor or actor/teammate inbox address")
 	}
@@ -254,58 +254,12 @@ func resolveInstructionHome(home string) (string, error) {
 
 // localSkillsDir returns dir relative to home, refusing directories outside
 // it so every managed file stays under the home's path checks.
-func localSkillsDir(home, dir string) (string, error) {
+func localSkillsDir(dir string) (string, error) {
 	rel := filepath.Clean(dir)
-	if filepath.IsAbs(rel) {
-		var err error
-		if rel, err = homeRelative(home, rel); err != nil {
-			return "", err
-		}
-	}
 	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("skills directory outside home: %s", dir)
 	}
 	return rel, nil
-}
-
-// homeRelative returns dir relative to home. When dir reaches home through a
-// different parent alias, such as macOS's /var, it uses the shallowest
-// ancestor that is home and keeps the rest literal, so the path checks still
-// see any symlink below home.
-func homeRelative(home, dir string) (string, error) {
-	if rel, err := filepath.Rel(home, dir); err == nil && filepath.IsLocal(rel) {
-		return rel, nil
-	}
-	homeInfo, err := os.Stat(home)
-	if errors.Is(err, os.ErrNotExist) {
-		// Nothing exists below a new home, so resolving existing parents
-		// translates only aliases above it.
-		resolvedHome, err := resolveInstructionHome(home)
-		if err != nil {
-			return "", err
-		}
-		resolvedDir, err := resolveInstructionHome(dir)
-		if err != nil {
-			return "", err
-		}
-		return filepath.Rel(resolvedHome, resolvedDir)
-	}
-	if err != nil {
-		return "", err
-	}
-	var ancestors []string
-	for p := dir; ; p = filepath.Dir(p) {
-		ancestors = append(ancestors, p)
-		if filepath.Dir(p) == p {
-			break
-		}
-	}
-	for _, ancestor := range slices.Backward(ancestors) {
-		if info, err := os.Stat(ancestor); err == nil && os.SameFile(info, homeInfo) {
-			return filepath.Rel(ancestor, dir)
-		}
-	}
-	return "", fmt.Errorf("skills directory outside home: %s", dir)
 }
 
 // sameSkillsDir reports whether two skills directories under home are one,
@@ -334,12 +288,15 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 	migrate := !sameSkillsDir(home, skillsDir, legacyMuseSkillsDir)
 	artifacts := museInstructionArtifacts(home, skillsDir, actor)
 	if migrate {
-		for _, a := range artifacts[1:] {
+		legacy := make([]instructionArtifact, 0, 2)
+		for _, a := range artifacts[1:3] {
 			a.Path = filepath.Join(home, legacyMuseSkillsDir, "kata", filepath.Base(a.Path))
 			a.legacy = true
-			artifacts = append(artifacts, a)
+			legacy = append(legacy, a)
 		}
+		artifacts = append(append(artifacts[:1:1], legacy...), artifacts[1:]...)
 	}
+	moved := make(map[string]instructionArtifact)
 	planned := artifacts[:0]
 	for i := range artifacts {
 		a := &artifacts[i]
@@ -372,6 +329,31 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 		if a.legacy && begin < 0 {
 			continue // Only a managed legacy copy is reported or migrated.
 		}
+		if a.legacy && verb == "install" {
+			destination := filepath.Join(home, skillsDir, "kata", filepath.Base(a.Path))
+			if err := checkInstructionPath(destination, home); err != nil {
+				return nil, err
+			}
+			_, exists, err := readIfExists(destination)
+			if err != nil {
+				return nil, err
+			}
+			if !exists {
+				moved[filepath.Base(a.Path)] = *a
+			}
+		}
+		input := a.before
+		if source, ok := moved[filepath.Base(a.Path)]; ok && !a.legacy {
+			if a.exists {
+				return nil, fmt.Errorf("instruction file changed during planning: %s", a.Path)
+			}
+			input = source.before
+			a.mode = source.mode
+			begin, end, err = instructionBlockSpan(input, a.beginMarker, a.endMarker, a.fence, a.bare)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", source.Path, err)
+			}
+		}
 		a.State = "absent"
 		if begin >= 0 {
 			a.State = "installed"
@@ -387,10 +369,13 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 			a.Content = a.before
 			if begin >= 0 {
 				a.Content = a.before[:begin] + a.before[end:]
+				if _, ok := moved[filepath.Base(a.Path)]; ok && a.legacy {
+					a.Content = ""
+				}
 				a.State = "removed"
 			}
 		case "install":
-			prefix := a.before
+			prefix := input
 			if begin >= 0 {
 				prefix = prefix[:begin]
 			}
@@ -400,7 +385,7 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 				a.Content = strings.Replace(a.Content, a.beginMarker+"\n", a.beginMarker+"\n"+hooklessAddedNewline+"\n", 1)
 			}
 			if begin >= 0 {
-				a.Content = a.before[:begin] + a.Content + a.before[end:]
+				a.Content = input[:begin] + a.Content + input[end:]
 			} else if i == 0 {
 				a.Content = a.before + a.Content
 			} else if a.exists && a.before != "" && !a.keepUnmanaged {
