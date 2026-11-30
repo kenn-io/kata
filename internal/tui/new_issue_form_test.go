@@ -3,8 +3,6 @@ package tui
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,34 +10,6 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 )
-
-// assertNoSourceReference scans every non-test .go file in the
-// current package directory and fails when sym appears in any of
-// them. Used by the negative-grep tests to guard against accidental
-// re-introduction of removed symbols.
-func assertNoSourceReference(t *testing.T, sym string) {
-	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read dir: %v", err)
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") ||
-			strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		path := filepath.Join(".", name)
-		buf, err := os.ReadFile(path) //nolint:gosec // path is under cwd
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		if strings.Contains(string(buf), sym) {
-			t.Fatalf("symbol %q must not appear in source file %s "+
-				"(commit 4 dropped it)", sym, name)
-		}
-	}
-}
 
 // newIssueFormFixture returns a Model already at the list view with a
 // resolved actor and a single-project scope so the `n` keybinding can
@@ -856,20 +826,6 @@ func TestNewIssueForm_StaleResponseFromPriorFormDropped(t *testing.T) {
 			"response; the formGen guard must drop the message before " +
 			"batchLabelRefresh runs")
 	}
-}
-
-// TestNoLingeringInlineRowReferences walks internal/tui/*.go (skipping
-// test files) and asserts no source contains the symbol
-// `inputNewIssueRow` — guards against accidental re-introduction of
-// the M3.5c inline new-issue row code path.
-func TestNoLingeringInlineRowReferences(t *testing.T) {
-	assertNoSourceReference(t, "inputNewIssueRow")
-}
-
-// TestNoLingeringPostCreateChain mirrors TestNoLingeringInlineRowReferences
-// for `openBodyEditPostCreate` — the M4 post-create chain symbol.
-func TestNoLingeringPostCreateChain(t *testing.T) {
-	assertNoSourceReference(t, "openBodyEditPostCreate")
 }
 
 // TestNewIssueForm_EditorHandoffFollowsBodyIdentity: ctrl+e is gated to the

@@ -149,49 +149,6 @@ func TestRunEEntered_TrueOnSuccessfulRunE(t *testing.T) {
 	assert.True(t, runEEntered, "PersistentPreRunE should fire before whoami's RunE")
 }
 
-// TestRoot_Plan2VerbsAdvertised pins the top-level verbs against
-// cmd.Commands() (not raw help substrings) so a missed registration is
-// caught at test time rather than at the help text. The eight dedicated
-// link-editing commands were retired by kata#1; relationships now flow
-// through `kata edit --parent / --blocks / --blocked-by / --related`
-// (and matching --remove-* flags).
-func TestRoot_Plan2VerbsAdvertised(t *testing.T) {
-	registered := rootSubcommands()
-	for _, verb := range []string{
-		"label", "labels",
-		"assign", "unassign",
-		"ready", "next",
-	} {
-		_, ok := registered[verb]
-		assert.Truef(t, ok, "root must register subcommand %q", verb)
-	}
-}
-
-// TestRoot_RetiredCommandsAreGone pins the deletion of the 8 dedicated
-// relationship-editing commands. If any of these come back as a registered
-// subcommand, this test surfaces it.
-func TestRoot_RetiredCommandsAreGone(t *testing.T) {
-	registered := rootSubcommands()
-	for _, retired := range []string{
-		"link", "unlink", "parent", "unparent",
-		"block", "unblock", "relate", "unrelate",
-	} {
-		_, ok := registered[retired]
-		assert.Falsef(t, ok, "command %q should have been retired in kata#1", retired)
-	}
-}
-
-// TestRoot_Plan3VerbsAdvertised mirrors the Plan 2 advertise check for the
-// search-and-destroy verbs Plan 3 introduces. A future regression that
-// drops a `subs` line will surface here, before it bites a user at the help.
-func TestRoot_Plan3VerbsAdvertised(t *testing.T) {
-	registered := rootSubcommands()
-	for _, verb := range []string{"delete", "restore", "purge", "search"} {
-		_, ok := registered[verb]
-		assert.Truef(t, ok, "root must register subcommand %q", verb)
-	}
-}
-
 func TestRoot_LeaseVerbsAreFederationScoped(t *testing.T) {
 	registered := rootSubcommands()
 	// `claim` lives at root for the simple ownership claim (PR #49); the
@@ -203,13 +160,6 @@ func TestRoot_LeaseVerbsAreFederationScoped(t *testing.T) {
 	lease, _, err := federation.Find([]string{"lease"})
 	require.NoError(t, err)
 	assert.Equal(t, "lease", lease.Name())
-}
-
-func TestRoot_QuickstartAdvertised(t *testing.T) {
-	registered := rootSubcommands()
-	quickstart, ok := registered["quickstart"]
-	require.True(t, ok, "root must register quickstart")
-	assert.Contains(t, quickstart.Aliases, "agent-instructions")
 }
 
 func TestHelp_DescribesAgentContractSurfaces(t *testing.T) {

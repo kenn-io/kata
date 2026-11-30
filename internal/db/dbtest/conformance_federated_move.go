@@ -57,6 +57,8 @@ func checkFederatedIssueMove(t *testing.T, hub db.Storage, backend Backend) erro
 	require.NoError(t, err)
 	child, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "child", Author: "worker", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
 	require.NoError(t, err)
+	root, err = hub.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
 	child, _, _, err = hub.CloseIssueWithEvents(ctx, child.ID, "done", "worker", "Completed child", nil)
 	require.NoError(t, err)
 	_, _, err = hub.CreateComment(ctx, db.CreateCommentParams{IssueID: root.ID, Author: "worker", Body: "continue here"})

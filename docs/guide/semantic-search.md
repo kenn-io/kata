@@ -202,7 +202,8 @@ appears in the `mode` field (`lexical`, `hybrid`, or `semantic`); see the
 find an issue by what it is about, press `/` in a project, then `ctrl+t` to ask
 the daemon instead. The daemon ranks the project's issues in auto mode and
 the TUI takes its best 50 hits, flat and in the daemon's order. It shows only
-the hits among the issues it has loaded (up to 2,000 per project), and the
+the hits among the issues it has loaded (2,000 by default; configurable with
+`[tui] limit` or `--limit`), and the
 other list filters (status, labels, owner, date) narrow those. A note beside the
 search line says whether the daemon ranked by words and meaning or by words
 only, and, in a project with more issues than the TUI loads, how many of the 50

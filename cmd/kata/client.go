@@ -236,7 +236,7 @@ func httpClientForResolved(ctx context.Context, resolved client.ResolvedDaemon) 
 	if err != nil {
 		return nil, err
 	}
-	return retryingDaemonHTTPClient(resolved.BaseURL, hc, false)
+	return retryingResolvedDaemonHTTPClient(resolved, hc, false)
 }
 
 // longRunningClientFor builds a variant with no overall Client.Timeout for
@@ -263,7 +263,7 @@ func longRunningClientForResolved(ctx context.Context, resolved client.ResolvedD
 	if err != nil {
 		return nil, err
 	}
-	return retryingDaemonHTTPClient(resolved.BaseURL, hc, false)
+	return retryingResolvedDaemonHTTPClient(resolved, hc, false)
 }
 
 // streamingClientFor builds the SSE-friendly variant. Body cancellation comes
@@ -294,7 +294,7 @@ func streamingClientForResolved(ctx context.Context, resolved client.ResolvedDae
 	if err != nil {
 		return nil, err
 	}
-	return retryingDaemonHTTPClient(resolved.BaseURL, hc, true)
+	return retryingResolvedDaemonHTTPClient(resolved, hc, true)
 }
 
 func retryingDaemonHTTPClient(baseURL string, hc *http.Client, stream bool) (*http.Client, error) {
@@ -302,9 +302,21 @@ func retryingDaemonHTTPClient(baseURL string, hc *http.Client, stream bool) (*ht
 	if err != nil {
 		return nil, err
 	}
+	return withBusyRetry(marked, stream), nil
+}
+
+func retryingResolvedDaemonHTTPClient(resolved client.ResolvedDaemon, hc *http.Client, stream bool) (*http.Client, error) {
+	marked, err := markResolvedDaemonHTTPClient(resolved, hc)
+	if err != nil {
+		return nil, err
+	}
+	return withBusyRetry(marked, stream), nil
+}
+
+func withBusyRetry(marked *http.Client, stream bool) *http.Client {
 	budget, _ := client.ParseHTTPTimeout(os.Getenv(client.HTTPTimeoutEnvVar), BusyRetryBudget)
 	configureBusy(marked, budget, stream)
-	return marked, nil
+	return marked
 }
 
 type daemonTransportError struct {
@@ -421,6 +433,18 @@ func daemonBudgetFromContext(ctx context.Context) *daemonRequestBudget {
 	return state
 }
 
+func markResolvedDaemonHTTPClient(resolved client.ResolvedDaemon, hc *http.Client) (*http.Client, error) {
+	hc, err := markDaemonHTTPClient(resolved.BaseURL, hc)
+	if err != nil {
+		return nil, err
+	}
+	transport := hc.Transport.(daemonErrorTransport)
+	transport.endpoint = safeResolvedDaemonEndpoint(resolved)
+	transport.unixSocket = resolved.UnixSocket != ""
+	hc.Transport = transport
+	return hc, nil
+}
+
 // Only clients built for the selected daemon mark its dial failures. Hub
 // clients and requests redirected to other origins retain their own errors.
 func markDaemonHTTPClient(baseURL string, hc *http.Client) (*http.Client, error) {
@@ -459,8 +483,10 @@ func markDaemonHTTPClient(baseURL string, hc *http.Client) (*http.Client, error)
 
 type daemonErrorTransport struct {
 	http.RoundTripper
-	origin  *url.URL
-	timeout time.Duration
+	origin     *url.URL
+	timeout    time.Duration
+	endpoint   string
+	unixSocket bool
 }
 
 // CloseIdleConnections lets http.Client.CloseIdleConnections reach the
@@ -475,6 +501,10 @@ func (t daemonErrorTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	state := daemonBudgetFromContext(req.Context())
 	if state == nil {
 		state = newDaemonRequestBudget(req, t.timeout, t.origin)
+		if t.endpoint != "" {
+			state.selectedOrigin = t.endpoint
+			state.unixSocket = t.unixSocket
+		}
 	}
 	selected := req.URL.Scheme == t.origin.Scheme && req.URL.Host == t.origin.Host
 	request := req.Clone(state.ctx)

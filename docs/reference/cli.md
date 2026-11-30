@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-28
+last_edited: 2026-11-29
 ---
 
 # CLI reference
@@ -1470,10 +1470,10 @@ the notifications endpoint, and a refusal answers 409 `notification_held` with
 `from` and `message` in `error.data` only when the caller could read the held
 request through ordinary reads; otherwise `error.data` is empty.
 `--clear --if-from` is `POST .../notifications/clear` with `to` and `if_from`.
-Both flags need a daemon that reports API 0.75.0 or newer; an older daemon
+Both flags need a daemon that reports API 0.53.0 or newer; an older daemon
 gets an upgrade message.
 
-To ask the recipient to answer one visible comment, pass `--re <comment>`. A
+Use `--re <comment>` to ask the recipient to answer one visible comment. A
 typed reply clears the matching request and notifies the original requester on
 the issue where the request was recorded. `--broadcast` replaces `--to` and
 reaches the issue's participants and the participants of its open direct child
@@ -2055,7 +2055,7 @@ kata quickstart
 kata version [--json]
 kata --version
 kata update [--check] [--force] [--yes]
-kata tui [issue-ref]
+kata tui [issue-ref] [--limit N] [--mouse] [--uid-format none|short|full]
 ```
 
 Search stays visible above the issue list and the **Jobs**, **Runs**, and
@@ -2063,12 +2063,14 @@ Search stays visible above the issue list and the **Jobs**, **Runs**, and
 click the search line.
 In the issue list, press `ctrl+t` in the search line to have the daemon rank the
 project's issues instead of filtering the loaded rows. Of the daemon's best 50
-hits, the TUI shows those among the issues it has loaded (up to 2,000 per
-project), and a note counts the rest; see
+hits, the TUI shows those among the issues it has loaded (2,000 by default), and
+a note counts the rest; see
 [search by meaning in the TUI](../guide/semantic-search.md#search-by-meaning-in-the-tui).
 
-`kata tui` asks for confirmation when you press `q`. To quit immediately, set
-`[tui] confirm_quit = false`; see
+By default, `kata tui` loads up to 2,000 issues into the list view. Pass
+`--limit N` for one run or set `[tui] limit` in `<KATA_HOME>/config.toml` to
+change the cap (`0` disables the limit). `kata tui` asks for confirmation when
+you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
 
 ### Diagnosing setup
@@ -2230,7 +2232,10 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. The command exits 0 only when the
+survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+by systemd socket activation shows `managed: systemd socket activation` in
+human output, `socket_activation: "systemd"` in JSON, and
+`socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the
 selected daemon is ready. Stopped or unavailable selections and the
 `version_mismatch` state exit 7, an unknown named daemon exits 3, and other
 invalid routing configuration, such as a malformed `KATA_SERVER` URL, exits 1.
@@ -2269,6 +2274,8 @@ exit with code 7. The message identifies the server that refused the request.
 auth modes, including trusted private-network bearer auth, read-only
 experiments, and explicit tokenless private-network writes, see
 [Remote daemon](../operations/remote-daemon.md).
+
+### Terminal UI
 
 `kata tui` opens the interactive issue browser. To open an issue's detail view
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
@@ -2441,8 +2448,10 @@ federation lease, reopening an issue closed for a reason other than `done`, and
 switching daemons. Except when restoring a deletion, undo reads the affected
 issue or exact link and refuses an observed conflicting change. It skips that
 history entry without changing the issue, so pressing `u` again reaches earlier
-edits. The revision check also rejects intervening status or owner changes,
-including changes away and back to the same value. These checks are not atomic.
+edits. The revision check also rejects intervening changes to status, owner, priority,
+metadata, labels, or links (including initial links added when creating another
+issue), as well as changes away and back to the same value. These checks are not
+atomic.
 Another client can edit the same field between the read and the undo write. A
 failed write with an uncertain outcome clears the undo history rather than
 risking a second change.
@@ -2749,6 +2758,7 @@ route.
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
+kata cron job inputs <job-uid> --json
 kata cron job edit <job-uid>
 kata cron workflow edit <workflow-uid>
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json

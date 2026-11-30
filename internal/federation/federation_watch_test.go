@@ -515,7 +515,7 @@ func TestWatchThrottleDelaysIntervalAndWatchRetries(t *testing.T) {
 
 	watchesAfter := watches.Load()
 	pollsAfter := intervalPolls.Load()
-	h.wake <- struct{}{}
+	h.wake.WakeAll()
 	//nolint:kennlint // sleeptest: observes several intervals and a wake while Retry-After is active.
 	time.Sleep(800 * time.Millisecond)
 	assert.Equal(t, pollsAfter, intervalPolls.Load(), "hub cooldown must stop polls even for a fresh binding on the same hub")

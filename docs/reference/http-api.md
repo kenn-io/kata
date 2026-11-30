@@ -142,16 +142,37 @@ even in an archived project, and otherwise it returns `404 not_found`.
 
 ## Editing an issue safely
 
-Pass the edit precondition in the request body rather than in `If-Match`,
-because `If-Match` checks the issue `revision`, which a title or body edit does
-not change. On `PATCH /projects/{project_id}/issues/{ref}`, send the
-`content_revision` you read as `expected_content_revision`. The daemon compares
-it against the stored value in the same transaction as the write, so if someone
-edited the title or body in between, the request returns HTTP 412 with code
-`revision_conflict` and writes nothing, including any priority, owner, or link
-changes in the same payload. To make an unconditional edit, omit
-`expected_content_revision`. A new issue starts at `content_revision` `0`, so
-send `0` instead of omitting the field.
+Issue rows track two independent revision counters:
+
+- `revision` advances when an issue's status, owner, priority, metadata, labels,
+  or links change (a link write advances both endpoint issues' revisions;
+  replacing a parent also advances the old and new parent). Creating an issue
+  with initial links advances each linked existing issue's `revision` once; the
+  new issue starts at `1`. Read linked targets again before sending `If-Match`.
+- `content_revision` starts at `0` on a new issue and advances when an edit
+  changes the title or body.
+
+Existing-issue write routes accept an optional `If-Match: "rev-N"` header
+checked against `revision` in the same transaction as the write: `PATCH`
+`/projects/{project_id}/issues/{ref}`, `POST` `.../actions/reopen`, `POST`
+`.../actions/assign`, `POST` `.../actions/unassign`, `POST` `.../actions/priority`,
+`POST` `.../labels`, `PATCH` `.../labels`, `DELETE` `.../labels/{label}`,
+`POST` `.../links`, and `DELETE` `.../links/{link_id}` (in addition to
+metadata patches, close, and move). Omit `If-Match` for an unconditional write.
+An empty or malformed `If-Match` header returns HTTP `400` with code
+`validation`. A stale `If-Match` returns HTTP `412` with code
+`revision_conflict` and writes nothing, even when the requested write would be a
+no-op. No-op writes with a matching `If-Match` return `200` without advancing
+`revision`.
+
+To guard title or body edits on `PATCH /projects/{project_id}/issues/{ref}`,
+send the `content_revision` you read as `expected_content_revision`. You can
+combine `If-Match` and `expected_content_revision` in the same request; the
+daemon checks both in the write transaction, so a mismatch on either returns
+HTTP `412` with code `revision_conflict` and writes nothing, including any
+priority, owner, or link changes in the same payload. Omit
+`expected_content_revision` to skip the content check, or send `0` for an
+unedited issue.
 
 ## Recurrence timezones
 
@@ -385,7 +406,10 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.75.0` | Notification requests accept `replace: false`, which refuses with `409 notification_held` while the recipient holds a request. Added `POST /api/v1/projects/{project_id}/issues/{ref}/notifications/clear`, which clears a request only while its stored `from` equals the required `if_from` or, when `if_from` names the caller on a push-enabled spoke, the spoke's bound actor. |
+| `0.78.0` | Notification requests accept `replace: false`, which refuses with `409 notification_held` while the recipient holds a request. The notification clear endpoint accepts `if_from` to match the stored sender. |
+| `0.77.0` | `GET /api/v1/projects` accepts `include=aliases` (combinable with `stats` and `archived`) to return each active project's aliases in one request. |
+| `0.76.0` | Adds `getCronJobInputs` to resolve declared cron inputs and diagnostics. |
+| `0.75.0` | Existing-issue write routes (edit, reopen, assign, unassign, priority, labels, and links) accept an optional `If-Match: "rev-N"` precondition header; priority, label, and link changes (on both endpoints, including initial links on issue creation) advance `issues.revision`. |
 | `0.74.0` | Direct-spoke ingest (`POST /api/v1/projects/{project_id}/federation/events:ingest`) accepts optional `partial_not_enrolled=true` and returns optional `refused_events` for events touching issues in unenrolled projects (plus intra-batch dependents) while accepting unrelated events in the same batch. |
 | `0.73.0` | `POST /api/v1/projects/{project_id}/issues/{ref}/actions/delete` records its `reason` on the `issue.soft_deleted` event. |
 | `0.72.0` | Forwarded hub requests report busy refusals as `429 server_busy` and preserve `Retry-After` hints. |

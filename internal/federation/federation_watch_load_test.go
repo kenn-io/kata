@@ -130,6 +130,63 @@ func TestQuietSpokeHoldsOneRequestAtAHubThatTakesWatches(t *testing.T) {
 	require.Less(t, watchRequests*10, pollRequests, "one watch sends far fewer requests than a poll per project")
 }
 
+// A spoke whose interval is far shorter than the hub's hold still sends no
+// plain poll for a binding that a held watch covers. A pass that runs in the
+// short gap between two holds may poll, at most once per binding per hold.
+// Each pass's own debug line is the record of its choice; the hub's arrival
+// times cannot show it, because a poll chosen in a gap can reach the hub
+// after the next hold starts.
+func TestQuietSpokeSendsNoPlainPollWhileTheHubHoldsItsWatch(t *testing.T) {
+	const (
+		projects = 8
+		hold     = 2 * time.Second
+		// passes is how many interval passes the test measures, about three
+		// seconds at the interval below: longer than one hold.
+		passes = 30
+	)
+	logs := captureDebugLog(t)
+	h, _ := newQuietSpoke(t, true, projects)
+	h.holdSeconds.Store(int64(hold / time.Second))
+	turns := make(chan int64, 4*projects)
+	// A full channel drops the turn, so the runner never blocks on a test that
+	// has stopped reading; a dropped turn only makes the test wait longer.
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 100 * time.Millisecond, OnSpokeResult: func(id int64, _ error) {
+		select {
+		case turns <- id:
+		default:
+		}
+	}})
+	awaitPasses := func(count int, phase string) {
+		for range count * projects {
+			select {
+			case <-turns:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the runner stopped its interval passes during %s", phase)
+			}
+		}
+	}
+	awaitPasses(1, "the first pass")
+	// Several more passes let every binding join the watch and the hub hold it.
+	awaitPasses(5, "the watch setup")
+	require.Positive(t, h.watchRequestsWithWait.Load(), "the spoke never asked the hub to hold a watch")
+	h.resetPeakHeld()
+	started, logged, plainBefore := time.Now(), len(logs.hubPolls(t)), h.pollsWithoutWait.Load()
+	awaitPasses(passes, "the measurement")
+	elapsed, polls := time.Since(started), logs.hubPolls(t)[logged:]
+	t.Logf("%d projects over %d passes (%s) with a 100ms interval and a %s hold: %d plain polls chosen, %d reached the hub",
+		projects, passes, elapsed.Round(time.Millisecond), hold, len(polls), h.pollsWithoutWait.Load()-plainBefore)
+	require.GreaterOrEqual(t, h.peakHeldRequests(), 1, "the hub did not hold the spoke's watch during the passes")
+	perBinding := map[int64]int{}
+	for _, poll := range polls {
+		require.Equal(t, "no poll held", poll.reason, "project %d polled the hub while a held watch covered it", poll.projectID)
+		perBinding[poll.projectID]++
+	}
+	holds := int(elapsed/hold) + 1
+	for projectID, count := range perBinding {
+		require.LessOrEqual(t, count, holds, "project %d polled more often than the hub renewed its hold", projectID)
+	}
+}
+
 // BenchmarkQuietRoundAtHub times one round of asking the hub whether any of
 // 50 quiet projects has work, once through a poll per project and once through
 // one watch. Neither asks the hub to wait, so the time is the round trip over
