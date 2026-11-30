@@ -132,10 +132,10 @@ func checkIssueRelationships(t *testing.T, store db.Storage) error {
 
 	// A soft-deleted parent is still a parent: the parent query deliberately
 	// has no deleted_at filter on the peer, unlike blocks and related.
-	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, parent.ID, "relationship-author"); deleteErr != nil {
+	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, parent.ID, "relationship-author", ""); deleteErr != nil {
 		return fmt.Errorf("soft delete parent: %w", deleteErr)
 	}
-	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, peer.ID, "relationship-author"); deleteErr != nil {
+	if _, _, _, deleteErr := store.SoftDeleteIssue(ctx, peer.ID, "relationship-author", ""); deleteErr != nil {
 		return fmt.Errorf("soft delete peer: %w", deleteErr)
 	}
 	byID, err = store.RelationshipsByIssues(ctx, []int64{subject.ID})
@@ -481,7 +481,7 @@ func checkLabels(t *testing.T, store db.Storage) error {
 	}
 	assert.Empty(t, empty)
 
-	_, _, _, err = store.SoftDeleteIssue(ctx, second.ID, "label-author")
+	_, _, _, err = store.SoftDeleteIssue(ctx, second.ID, "label-author", "")
 	if err != nil {
 		return fmt.Errorf("soft delete labeled issue: %w", err)
 	}
@@ -611,7 +611,7 @@ func checkChangeLabels(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	assert.True(t, after.UpdatedAt.Equal(touchedAt), "updated_at %v is the call's timestamp %s", after.UpdatedAt, addedAt)
 	assert.True(t, after.UpdatedAt.After(before.UpdatedAt), "updated_at must move")
-	assert.Equal(t, before.Revision, after.Revision, "label edits do not bump revision")
+	assert.Equal(t, before.Revision+1, after.Revision, "label edits advance revision")
 
 	eventsBeforeNoop := eventCount()
 	labels, events, err = store.ChangeLabelsAndEvents(ctx, settled.ID, params)
@@ -624,6 +624,7 @@ func checkChangeLabels(t *testing.T, store db.Storage) error {
 	unchanged, err := store.IssueByID(ctx, settled.ID)
 	require.NoError(t, err)
 	assert.True(t, unchanged.UpdatedAt.Equal(importedAt), "no-op call must not touch updated_at")
+	assert.Equal(t, settled.Revision, unchanged.Revision, "no-op call must not bump revision")
 
 	labels, events, err = store.ChangeLabelsAndEvents(ctx, issueID, db.ChangeLabelsParams{
 		Remove: []string{"ready-for-human"}, Actor: "label-author",
@@ -993,7 +994,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	_, _, _, err = store.SoftDeleteIssue(ctx, deleted.ID, "discovery-author")
+	_, _, _, err = store.SoftDeleteIssue(ctx, deleted.ID, "discovery-author", "")
 	if err != nil {
 		return fmt.Errorf("delete discovery issue: %w", err)
 	}

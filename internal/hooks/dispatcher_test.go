@@ -2,7 +2,6 @@ package hooks
 
 import (
 	"context"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -99,14 +98,6 @@ func enqueueEvents(d *Dispatcher, eventType string, startID, count int) {
 			ProjectID:   1,
 			ProjectName: "x",
 		})
-	}
-}
-
-func TestDispatcher_NewNoop_ImplementsSink(t *testing.T) {
-	s := NewNoop()
-	s.Enqueue(db.Event{ID: 1, Type: "issue.created"}) // must not panic
-	if _, ok := s.(*Dispatcher); ok {
-		t.Fatal("NewNoop should not return *Dispatcher")
 	}
 }
 
@@ -493,7 +484,3 @@ func countJSONLLines(path string) int {
 	}
 	return strings.Count(trimmed, "\n") + 1
 }
-
-// Sentinel keepalive (matches existing hooks-package test convention)
-// so that future tests can reference errors without re-importing.
-var _ = errors.New

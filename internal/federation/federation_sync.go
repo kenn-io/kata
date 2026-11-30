@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -165,7 +166,7 @@ func syncFederationOnceWithPulledEvents(
 	binding = current
 	for {
 		pushThisTurn := allowPush && binding.PushEnabled
-		remaining, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, credentialStores...)
+		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, credentialStores...)
 		if err != nil || !remaining {
 			return err
 		}
@@ -180,9 +181,11 @@ func syncFederationOnceWithPulledEvents(
 	}
 }
 
-// syncFederationOnceWithFence runs one sync turn. It reports true when a
+// syncFederationOnceWithFence runs one sync turn. It reports remaining when a
 // relay stream stopped at its turn budget with deliveries still pending, so
 // the caller schedules another turn promptly instead of waiting an interval.
+// It reports pushed when the turn delivered its pending events to the hub,
+// even if the pull after the push failed.
 // pushThisTurn controls whether this invocation may push; binding.PushEnabled
 // remains the durable write capability used to guard destructive resets.
 func syncFederationOnceWithFence(
@@ -195,12 +198,12 @@ func syncFederationOnceWithFence(
 	onPulledEvents func(projectID int64, events []db.Event),
 	validateLease func(context.Context) error,
 	credentialStores ...config.FederationCredentialStore,
-) (bool, error) {
+) (bool, bool, error) {
 	if creds.RelayEnrollmentPending {
-		return false, ErrRelayEnrollmentPending
+		return false, false, ErrRelayEnrollmentPending
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return false, err
+		return false, false, err
 	}
 	hubURL := creds.HubURL
 	if hubURL == "" {
@@ -212,11 +215,11 @@ func syncFederationOnceWithFence(
 	}
 	if pushThisTurn {
 		if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
-			return false, err
+			return false, false, err
 		}
 	} else if binding.RelayConfig != nil {
 		if err := store.RecordFederationSyncPullStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	client, err := NewClient(ctx, hubURL, creds.Token, clientOptsForCredential(opts, creds))
@@ -224,32 +227,33 @@ func syncFederationOnceWithFence(
 		if !pushThisTurn && binding.RelayConfig == nil {
 			_, startedAt, startErr := startFederationPull(ctx, store, binding.ProjectID)
 			if startErr != nil {
-				return false, errors.Join(err, startErr)
+				return false, false, errors.Join(err, startErr)
 			}
 			at := time.Now().UTC()
 			if at.Before(startedAt) {
 				at = startedAt
 			}
-			return false, recordFederationSyncErrorAt(ctx, store, binding.ProjectID, err, at)
+			return false, false, recordFederationSyncErrorAt(ctx, store, binding.ProjectID, err, at)
 		}
-		return false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+		return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 	}
 	if binding.RelayConfig != nil {
 		turn := &relaySyncTurn{}
 		if err := syncRelayBinding(ctx, store, binding, hubProjectID, client, onPulledEvents, validateLease, turn); err != nil {
 			if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
-				return false, leaseErr
+				return false, false, leaseErr
 			}
 			err = recordRelayUpstreamRejection(ctx, store, binding, err)
-			return false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+			return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 		}
-		return turn.remaining, nil
+		return turn.remaining, true, nil
 	}
 	credentials := config.FederationCredentialStore(config.DefaultFederationCredentialStore())
 	if len(credentialStores) > 0 && credentialStores[0] != nil {
 		credentials = credentialStores[0]
 	}
-	return false, syncDirectSpoke(ctx, store, binding, pushThisTurn, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
+	pushed, err := syncDirectSpoke(ctx, store, binding, pushThisTurn, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
+	return false, pushed, err
 }
 
 // syncDirectSpoke pushes and pulls one ordinary spoke binding to completion.
@@ -267,6 +271,11 @@ func pushDirectSpoke(
 	if binding.PushEnabled {
 		retryBatchSize := 0
 		singleRunRetry := false
+		scanCursor := binding.PushCursorEventID
+		hasRefused := false
+		var refusedEvents []api.FederationIngestRefusedEvent
+		refusedDeps := db.NewFederationRefusedDependencies()
+		refusedComments := newSpokeRefusedCommentChecker(store, client.baseURL)
 	pushLoop:
 		for {
 			if q, err := store.ActiveFederationQuarantine(ctx, binding.ProjectID, db.FederationQuarantineDirectionPush); err == nil {
@@ -295,7 +304,7 @@ func pushDirectSpoke(
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
 			pending, err := store.PendingFederationPushEvents(
-				ctx, binding.ProjectID, store.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+				ctx, binding.ProjectID, store.InstanceUID(), scanCursor, federationPollLimit)
 			if err != nil {
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
@@ -310,10 +319,27 @@ func pushDirectSpoke(
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
 			if kept {
+				scanCursor = max(scanCursor, binding.PushCursorEventID)
 				continue pushLoop
 			}
 			for len(pending) > 0 {
-				segment := federationContiguousBaselinePrefix(pending)
+				submittable := pending
+				var deferred []db.Event
+				if hasRefused {
+					submittable, deferred, err = filterFederationPushPendingDependents(ctx, pending, refusedDeps, refusedComments)
+					if err != nil {
+						return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+					}
+					if len(submittable) == 0 {
+						pageEndID := pending[len(pending)-1].ID
+						if err := commitFederationPushDeferredDependencies(ctx, deferred, pageEndID, refusedComments, refusedDeps); err != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+						}
+						scanCursor = max(scanCursor, pageEndID)
+						break
+					}
+				}
+				segment := federationContiguousBaselinePrefix(submittable)
 				batchInput := federationRetryBatchInput(segment, binding.Actor, retryBatchSize, singleRunRetry)
 				batch, adoptionBaseline, adoptionBaselineEndEventID, err := nextFederationPushIngestBatch(batchInput)
 				if err != nil {
@@ -331,6 +357,7 @@ func pushDirectSpoke(
 						MoveSourceTokens:           sourceTokens,
 						AdoptionBaseline:           adoptionBaseline,
 						AdoptionBaselineEndEventID: adoptionBaselineEndEventID,
+						PartialNotEnrolled:         adoptionBaseline == "",
 					})
 				if err != nil {
 					var statusErr *HubStatusError
@@ -358,6 +385,7 @@ func pushDirectSpoke(
 							}
 							if kept {
 								retryBatchSize = 1
+								scanCursor = max(scanCursor, binding.PushCursorEventID)
 								continue pushLoop
 							}
 						}
@@ -369,11 +397,76 @@ func pushDirectSpoke(
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
+				lastSubmittedEventID := batch[len(batch)-1].ID
+				if len(ack.RefusedEvents) > 0 || hasRefused {
+					if adoptionBaseline != "" {
+						return recordFederationSyncError(ctx, store, binding.ProjectID,
+							errors.New("federation push returned partial refusal for adoption baseline"))
+					}
+					var acceptedUIDs []string
+					nextScanCursor := lastSubmittedEventID
+					if len(ack.RefusedEvents) > 0 {
+						acceptedUIDs, err = validateFederationIngestRefusedEvents(batch, ack.RefusedEvents, ack.PushCursorEventID)
+						if err != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+						}
+						hasRefused = true
+						refusedEvents = append(refusedEvents, ack.RefusedEvents...)
+						refusedComments.recordAccepted(batch, acceptedUIDs)
+						if err := recordFederationPushRefusedDependencies(
+							ctx, batch, ack.RefusedEvents, refusedComments, refusedDeps,
+						); err != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+						}
+					} else {
+						if ack.PushCursorEventID < batch[0].ID {
+							return recordFederationSyncError(ctx, store, binding.ProjectID,
+								errors.New("federation push cursor did not advance"))
+						}
+						if ack.PushCursorEventID > lastSubmittedEventID {
+							return recordFederationSyncError(ctx, store, binding.ProjectID,
+								errors.New("federation push cursor advanced beyond submitted batch"))
+						}
+						acceptedUIDs = make([]string, 0, len(batch))
+						for _, ev := range batch {
+							if ev.ID <= ack.PushCursorEventID {
+								acceptedUIDs = append(acceptedUIDs, ev.UID)
+							}
+						}
+						refusedComments.recordAccepted(batch, acceptedUIDs)
+						nextScanCursor = ack.PushCursorEventID
+					}
+					if len(deferred) > 0 {
+						if err := commitFederationPushDeferredDependencies(ctx, deferred, nextScanCursor, refusedComments, refusedDeps); err != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+						}
+					}
+					if len(acceptedUIDs) > 0 {
+						if err := federationFailpoint("before_spoke_push_cursor_advance"); err != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+						}
+						if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+							return err
+						}
+						if err := store.AcknowledgeFederationPushEvents(ctx, binding.ProjectID, acceptedUIDs); err != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+						}
+						if err := reloadFederationPushCursor(ctx, store, binding); err != nil {
+							return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+						}
+					}
+					scanCursor = max(scanCursor, nextScanCursor)
+					singleRunRetry = false
+					if retryBatchSize > 0 && batch[0].Actor != binding.Actor {
+						retryBatchSize = min(retryBatchSize*2, federationPollLimit)
+					}
+					pending = pendingFederationEventsAfterCursor(pending, nextScanCursor)
+					continue
+				}
 				if ack.PushCursorEventID <= binding.PushCursorEventID {
 					return recordFederationSyncError(ctx, store, binding.ProjectID,
 						errors.New("federation push cursor did not advance"))
 				}
-				lastSubmittedEventID := batch[len(batch)-1].ID
 				if ack.PushCursorEventID > lastSubmittedEventID {
 					return recordFederationSyncError(ctx, store, binding.ProjectID,
 						errors.New("federation push cursor advanced beyond submitted batch"))
@@ -403,12 +496,18 @@ func pushDirectSpoke(
 					}
 				}
 				binding.PushCursorEventID = ack.PushCursorEventID
+				scanCursor = max(scanCursor, ack.PushCursorEventID)
+				refusedComments.recordAcceptedThrough(batch, ack.PushCursorEventID)
 				singleRunRetry = false
 				if retryBatchSize > 0 && batch[0].Actor != binding.Actor {
 					retryBatchSize = min(retryBatchSize*2, federationPollLimit)
 				}
 				pending = pendingFederationEventsAfterCursor(pending, ack.PushCursorEventID)
 			}
+		}
+		if len(refusedEvents) > 0 {
+			return recordFederationSyncError(ctx, store, binding.ProjectID,
+				federationPartialNotEnrolledError(hubProjectID, refusedEvents))
 		}
 		if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return err
@@ -456,7 +555,7 @@ func syncDirectSpoke(
 	validateLease func(context.Context) error,
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
-) (retErr error) {
+) (pushed bool, err error) {
 	runStartBinding, awaited := binding, false
 	var pushErr error
 	if pushThisTurn {
@@ -465,30 +564,61 @@ func syncDirectSpoke(
 		err := pushDirectSpoke(ctx, store, &binding, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
 		if awaited = errors.Is(err, db.ErrFederationPushAwaitsPull); err != nil && !awaited {
 			if !isFederationProjectNotEnrolledError(err) {
-				return err
+				return false, err
 			}
 			// The hub moved an issue this push touches into a project the
 			// spoke has not joined. Pull anyway, so hub work keeps arriving
 			// and the move parks the issue. The refusal is still returned.
 			pushErr = err
-			defer func() {
-				if !errors.Is(retErr, pushErr) {
-					retErr = errors.Join(pushErr, retErr)
-				}
-			}()
 		}
 	}
-	if pushErr == nil && !awaited && hubHoldsPull(ctx, binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(hubProjectID)) {
-		interrupted, err := federationPullInterrupted(ctx, store, binding.ProjectID)
-		if err != nil {
-			return err
-		}
-		if !interrupted {
-			// A poll at this cursor is out at the hub, which answers it as
-			// soon as anything new is visible, and that answer wakes the
-			// runner. An ordinary poll now would return an empty page. The
-			// watcher records the pull when the hub answers.
-			return nil
+	pushed = pushThisTurn && pushErr == nil && !awaited
+	err = pullDirectSpoke(ctx, store, binding, runStartBinding, pushErr, awaited, hubProjectID, client, onPulledEvents, validateLease, opts)
+	if pushErr != nil && !errors.Is(err, pushErr) {
+		err = errors.Join(pushErr, err)
+	}
+	return pushed, err
+}
+
+// pullDirectSpoke pulls one ordinary spoke binding after its push. pushErr is
+// a push refusal the pull still runs after, and awaited reports a push that
+// waits for the hub's history.
+func pullDirectSpoke(
+	ctx context.Context,
+	store db.Storage,
+	binding, runStartBinding db.FederationBinding,
+	pushErr error,
+	awaited bool,
+	hubProjectID int64,
+	client *Client,
+	onPulledEvents func(projectID int64, events []db.Event),
+	validateLease func(context.Context) error,
+	opts clientpkg.Opts,
+) error {
+	// pollReason says why this pass polls the hub instead of leaving the
+	// pull to a held poll.
+	var pollReason string
+	switch {
+	case pushErr != nil:
+		pollReason = "push refused"
+	case awaited:
+		pollReason = "push awaits pull"
+	default:
+		pollReason = hubHeldPullMiss(ctx, binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(hubProjectID))
+		if pollReason == "" {
+			interrupted, err := federationPullInterrupted(ctx, store, binding.ProjectID)
+			if err != nil {
+				return err
+			}
+			if !interrupted {
+				// A poll at this cursor, or an older one, is out at the hub,
+				// which answers it as soon as anything new is visible, and
+				// that answer wakes the runner. An ordinary poll now would
+				// return an empty page. The watcher records the pull when the
+				// hub answers.
+				return nil
+			}
+			pollReason = "pull interrupted"
 		}
 	}
 	hubPull := hubPullRetriesFromContext(ctx)
@@ -519,6 +649,10 @@ func syncDirectSpoke(
 		}
 		return recordFederationSyncErrorAt(ctx, store, binding.ProjectID, pullErr, at)
 	}
+	// An operator logging at debug level can see why a spoke that holds polls
+	// still sent this one.
+	slog.DebugContext(ctx, "federation pass polls the hub",
+		"project_id", binding.ProjectID, "cursor", binding.PullCursorEventID, "reason", pollReason)
 	body, advertised, err := client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, federationPollLimit, 0)
 	if err != nil {
 		return recordPullError(err)
@@ -850,7 +984,13 @@ func shouldDeliverDuplicateLocalEcho(
 		binding, runStartBinding = actualBinding, actualBinding
 	}
 	if event.ID > binding.PushCursorEventID {
-		return true, nil
+		acknowledged, err := store.IsFederationEventAcknowledged(ctx, binding.ProjectID, event.UID)
+		if err != nil {
+			return false, err
+		}
+		if !acknowledged {
+			return true, nil
+		}
 	}
 	if event.IssueID == nil && event.IssueUID != nil {
 		return true, nil
@@ -1115,6 +1255,342 @@ func isFederationProjectNotEnrolledError(err error) bool {
 	return ok && statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == db.FederationProjectNotEnrolledCode
 }
 
+func federationDependencyEvent(ev db.Event) db.RemoteEvent {
+	return db.RemoteEvent{
+		EventUID: ev.UID,
+		IssueUID: ev.IssueUID,
+		Type:     ev.Type,
+		Payload:  jsontext.Value(ev.Payload),
+	}
+}
+
+type spokeRefusedCommentChecker struct {
+	store              db.Storage
+	hubBaseURL         string
+	canonicalHub       string
+	refusedEventUIDs   map[string]bool
+	acceptedComments   map[string]bool
+	hubCommentsByIssue map[string]map[string]bool
+	bindingsByProject  map[int64]*db.FederationBinding
+}
+
+func newSpokeRefusedCommentChecker(store db.Storage, hubBaseURL string) *spokeRefusedCommentChecker {
+	return &spokeRefusedCommentChecker{
+		store:              store,
+		hubBaseURL:         hubBaseURL,
+		refusedEventUIDs:   map[string]bool{},
+		acceptedComments:   map[string]bool{},
+		hubCommentsByIssue: map[string]map[string]bool{},
+		bindingsByProject:  map[int64]*db.FederationBinding{},
+	}
+}
+
+func (c *spokeRefusedCommentChecker) recordAccepted(batch []db.Event, acceptedUIDs []string) {
+	if len(acceptedUIDs) == 0 {
+		return
+	}
+	acceptedSet := make(map[string]bool, len(acceptedUIDs))
+	for _, uid := range acceptedUIDs {
+		acceptedSet[uid] = true
+	}
+	for _, ev := range batch {
+		if !acceptedSet[ev.UID] {
+			continue
+		}
+		for _, commentUID := range db.FederationEventCommentUIDs(federationDependencyEvent(ev)) {
+			c.acceptedComments[commentUID] = true
+		}
+	}
+}
+
+func (c *spokeRefusedCommentChecker) recordAcceptedThrough(batch []db.Event, cursor int64) {
+	for _, ev := range batch {
+		if ev.ID > cursor {
+			continue
+		}
+		for _, commentUID := range db.FederationEventCommentUIDs(federationDependencyEvent(ev)) {
+			c.acceptedComments[commentUID] = true
+		}
+	}
+}
+
+func (c *spokeRefusedCommentChecker) commentAlreadyPresentFunc(ctx context.Context, issueUID string) func(string) (bool, error) {
+	return func(commentUID string) (bool, error) {
+		if c.acceptedComments[commentUID] {
+			return true, nil
+		}
+		if issueUID == "" {
+			return false, nil
+		}
+		if c.canonicalHub == "" {
+			canonical, err := httpurl.CanonicalHTTPBaseURL(c.hubBaseURL)
+			if err != nil {
+				return false, err
+			}
+			c.canonicalHub = canonical
+		}
+		present, cached := c.hubCommentsByIssue[issueUID]
+		if !cached {
+			var err error
+			present, err = spokeIssueCommentsOnHub(
+				ctx, c.store, c.canonicalHub, issueUID, c.refusedEventUIDs, c.bindingsByProject,
+			)
+			if err != nil {
+				return false, err
+			}
+			c.hubCommentsByIssue[issueUID] = present
+		}
+		return present[commentUID], nil
+	}
+}
+
+func recordFederationPushRefusedDependencies(
+	ctx context.Context,
+	batch []db.Event,
+	refused []api.FederationIngestRefusedEvent,
+	checker *spokeRefusedCommentChecker,
+	deps *db.FederationRefusedDependencies,
+) error {
+	byUID := make(map[string]db.Event, len(batch))
+	for _, ev := range batch {
+		byUID[ev.UID] = ev
+	}
+	for _, item := range refused {
+		checker.refusedEventUIDs[item.EventUID] = true
+	}
+	for _, item := range refused {
+		ev, ok := byUID[item.EventUID]
+		if !ok {
+			continue
+		}
+		if err := deps.Record(
+			federationDependencyEvent(ev),
+			&db.FederationProjectNotEnrolledError{
+				IssueUID: item.IssueUID,
+				Err:      db.ErrFederationMoveSourceUnauthorized,
+			},
+			checker.commentAlreadyPresentFunc(ctx, db.EventIssueUID(ev.IssueUID)),
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func spokeIssueCommentsOnHub(
+	ctx context.Context,
+	store db.Storage,
+	canonicalHub string,
+	issueUID string,
+	refusedEventUIDs map[string]bool,
+	bindingsByProject map[int64]*db.FederationBinding,
+) (map[string]bool, error) {
+	present := map[string]bool{}
+	types := []string{"issue.commented", "issue.created", "issue.snapshot", "issue.moved", db.RepeatedImportEventType}
+	var afterID int64
+	for {
+		history, err := store.EventsAfter(ctx, db.EventsAfterParams{
+			AfterID:  afterID,
+			IssueUID: issueUID,
+			Types:    types,
+			Limit:    federationPollLimit,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if len(history) == 0 {
+			return present, nil
+		}
+		for _, hist := range history {
+			if hist.ID > afterID {
+				afterID = hist.ID
+			}
+			if refusedEventUIDs[hist.UID] {
+				continue
+			}
+			projBinding, known := bindingsByProject[hist.ProjectID]
+			if !known {
+				b, err := store.FederationBindingByProject(ctx, hist.ProjectID)
+				if errors.Is(err, db.ErrNotFound) {
+					bindingsByProject[hist.ProjectID] = nil
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if b.Role != db.FederationRoleSpoke {
+					bindingsByProject[hist.ProjectID] = nil
+					continue
+				}
+				base, err := httpurl.CanonicalHTTPBaseURL(b.HubURL)
+				if err != nil || base != canonicalHub {
+					bindingsByProject[hist.ProjectID] = nil
+					continue
+				}
+				projBinding = &b
+				bindingsByProject[hist.ProjectID] = projBinding
+			}
+			if projBinding == nil {
+				continue
+			}
+			onHub, err := store.IsFederationEventAcknowledged(ctx, hist.ProjectID, hist.UID)
+			if err != nil {
+				return nil, err
+			}
+			if !onHub {
+				continue
+			}
+			for _, commentUID := range db.FederationEventCommentUIDs(federationDependencyEvent(hist)) {
+				present[commentUID] = true
+			}
+		}
+		if len(history) < federationPollLimit {
+			return present, nil
+		}
+	}
+}
+
+func filterFederationPushPendingDependents(
+	ctx context.Context,
+	pending []db.Event,
+	deps *db.FederationRefusedDependencies,
+	checker *spokeRefusedCommentChecker,
+) ([]db.Event, []db.Event, error) {
+	// Evaluate the pending slice on a working copy so earlier surviving events
+	// keep their comments available to later replies without mutating confirmed
+	// dependencies until a batch is actually submitted and advanced past.
+	localDeps := deps.Clone()
+	stagedComments := map[string]bool{}
+	out := make([]db.Event, 0, len(pending))
+	var deferred []db.Event
+	for _, ev := range pending {
+		remote := federationDependencyEvent(ev)
+		if depErr := localDeps.Dependency(remote); depErr != nil {
+			deferred = append(deferred, ev)
+			baseCheck := checker.commentAlreadyPresentFunc(ctx, db.EventIssueUID(ev.IssueUID))
+			commentAlreadyPresent := func(commentUID string) (bool, error) {
+				if stagedComments[commentUID] {
+					return true, nil
+				}
+				return baseCheck(commentUID)
+			}
+			if err := localDeps.Record(remote, depErr, commentAlreadyPresent); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		for _, commentUID := range db.FederationEventCommentUIDs(remote) {
+			stagedComments[commentUID] = true
+		}
+		out = append(out, ev)
+	}
+	return out, deferred, nil
+}
+
+func commitFederationPushDeferredDependencies(
+	ctx context.Context,
+	deferred []db.Event,
+	throughEventID int64,
+	checker *spokeRefusedCommentChecker,
+	deps *db.FederationRefusedDependencies,
+) error {
+	for _, ev := range deferred {
+		if ev.ID > throughEventID {
+			break
+		}
+		remote := federationDependencyEvent(ev)
+		depErr := deps.Dependency(remote)
+		if depErr == nil {
+			continue
+		}
+		checker.refusedEventUIDs[ev.UID] = true
+		if err := deps.Record(remote, depErr, checker.commentAlreadyPresentFunc(ctx, db.EventIssueUID(ev.IssueUID))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateFederationIngestRefusedEvents(batch []db.Event, refused []api.FederationIngestRefusedEvent, pushCursor int64) ([]string, error) {
+	batchByUID := make(map[string]int64, len(batch))
+	for _, ev := range batch {
+		batchByUID[ev.UID] = ev.ID
+	}
+	refusedSet := make(map[string]bool, len(refused))
+	for _, item := range refused {
+		id, ok := batchByUID[item.EventUID]
+		if !ok || id != item.EventID {
+			return nil, fmt.Errorf("federation push refused unknown event %s (%d)", item.EventUID, item.EventID)
+		}
+		if item.Code != db.FederationProjectNotEnrolledCode {
+			return nil, fmt.Errorf("federation push refused event %s with unsupported code %q", item.EventUID, item.Code)
+		}
+		if refusedSet[item.EventUID] {
+			return nil, fmt.Errorf("federation push repeated refused event %s", item.EventUID)
+		}
+		refusedSet[item.EventUID] = true
+	}
+	var expectedPrefixCursor int64
+	prefixOpen := true
+	acceptedUIDs := make([]string, 0, len(batch)-len(refusedSet))
+	for _, ev := range batch {
+		if refusedSet[ev.UID] {
+			prefixOpen = false
+			continue
+		}
+		if prefixOpen && ev.ID > expectedPrefixCursor {
+			expectedPrefixCursor = ev.ID
+		}
+		acceptedUIDs = append(acceptedUIDs, ev.UID)
+	}
+	if pushCursor < 0 || pushCursor > expectedPrefixCursor {
+		return nil, fmt.Errorf("federation push cursor %d advanced past refused event (max prefix %d)", pushCursor, expectedPrefixCursor)
+	}
+	return acceptedUIDs, nil
+}
+
+func federationPartialNotEnrolledError(hubProjectID int64, refused []api.FederationIngestRefusedEvent) error {
+	var issueUIDs []string
+	seen := map[string]bool{}
+	hasAnonymous := false
+	for _, item := range refused {
+		if item.IssueUID == "" {
+			hasAnonymous = true
+			continue
+		}
+		if !seen[item.IssueUID] {
+			seen[item.IssueUID] = true
+			issueUIDs = append(issueUIDs, item.IssueUID)
+		}
+	}
+	var message string
+	switch {
+	case len(issueUIDs) == 1 && !hasAnonymous:
+		message = fmt.Sprintf("issue %s now belongs to a project where this spoke has no push enrollment with the same actor", issueUIDs[0])
+	case len(issueUIDs) > 0:
+		message = fmt.Sprintf("issues %s now belong to projects where this spoke has no push enrollment with the same actor", strings.Join(issueUIDs, ", "))
+	default:
+		message = "This spoke needs push access to the affected issue's project with the same actor"
+	}
+	envelope := api.ErrorEnvelope{
+		Status: http.StatusForbidden,
+		Error: api.ErrorBody{
+			Code:    db.FederationProjectNotEnrolledCode,
+			Message: message,
+			Hint:    "ask the hub operator which project holds this issue, join it from this spoke with push access and the same actor, then sync again",
+		},
+	}
+	body, err := json.Marshal(envelope)
+	if err != nil {
+		body = []byte(`{"status":403,"error":{"code":"` + db.FederationProjectNotEnrolledCode + `","message":` + strconv.Quote(message) + `}}`)
+	}
+	return &HubStatusError{
+		Path:       fmt.Sprintf("/api/v1/projects/%d/federation/events:ingest", hubProjectID),
+		StatusCode: http.StatusForbidden,
+		Body:       string(body),
+	}
+}
+
 func federationHubErrorCode(body string) string {
 	var envelope api.ErrorEnvelope
 	if err := json.Unmarshal([]byte(body), &envelope); err != nil {
@@ -1368,11 +1844,14 @@ func remoteEventFromEnvelope(ev api.EventEnvelope) db.RemoteEvent {
 
 // Runner quietly pulls every enabled spoke binding.
 type Runner struct {
-	DB            db.Storage
-	Credentials   config.FederationCredentialStore
-	Opts          clientpkg.Opts
-	Interval      time.Duration
-	Wake          <-chan struct{}
+	DB          db.Storage
+	Credentials config.FederationCredentialStore
+	Opts        clientpkg.Opts
+	Interval    time.Duration
+	// Wake carries wakes that ask for a pass before the next interval: for
+	// every spoke, or for the spokes of the projects that changed. Nil leaves
+	// only the interval.
+	Wake          *WakeQueue
 	Debounce      time.Duration
 	OnError       func(error)
 	OnSpokeResult func(projectID int64, err error)
@@ -1462,6 +1941,13 @@ func (r *Runner) runOnce(
 			return retry, true, nil, nil
 		}
 	}
+	// A pass that serves every spoke covers the wakes queued so far. Take them
+	// before listing bindings, so a wake that arrives during the listing, such
+	// as a join the listing missed, stays queued for another pass.
+	var woken bool
+	if len(only) == 0 {
+		woken, _ = r.Wake.take()
+	}
 	spokes, err := func() ([]activeSpokeBinding, error) {
 		if scan != nil {
 			defer scan.Release()
@@ -1487,7 +1973,7 @@ func (r *Runner) runOnce(
 		return active, nil
 	}()
 	if err != nil {
-		return nil, false, nil, err
+		return nil, false, nil, &spokeListingError{err: err, woken: woken}
 	}
 	active := make(map[int64]bool, len(spokes))
 	for _, spoke := range spokes {
@@ -1503,54 +1989,84 @@ func (r *Runner) runOnce(
 		credentialStore = config.DefaultFederationCredentialStore()
 	}
 	var errs []error
+	// awaiting holds the turns the hub refused because a move they push
+	// arrived before the hub had the moved issue's creation from the source
+	// project. A source that pushes cleanly later in this pass delivers that
+	// creation, so the refused turn runs again after the others.
+	var awaiting []*awaitingMoveSource
 	for _, spoke := range spokes {
 		started := retries.version(spoke.binding.ProjectID)
 		if (len(only) > 0 && !only[spoke.binding.ProjectID]) ||
 			r.retryBlocked(ctx, retries, spoke, credentialStore) {
 			continue
 		}
-		var drain *activity.Lease
-		if r.DrainAdmission != nil {
-			var admitted bool
-			drain, admitted, retry = r.DrainAdmission()
-			if !admitted {
-				return retry, true, remaining, errors.Join(errs...)
+		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started)
+		if turn.denied {
+			return turn.retry, true, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+		}
+		if endsFederationPass(turn.err) {
+			return nil, false, nil, turn.err
+		}
+		if turn.pushed && !turn.remaining {
+			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
+		}
+		if turn.err != nil {
+			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, turn.err)
+			if err != nil {
+				errs = append(errs, err)
 			}
-		}
-		pullCtx := &hubPullRetryContext{retries: retries, interval: r.effectiveInterval(), now: r.refusalNow}
-		spokeRemaining, identity, spokeErr := func() (bool, retryTurnIdentity, error) {
-			if drain != nil {
-				defer drain.Release()
+			if len(sources) > 0 {
+				awaiting = append(awaiting, &awaitingMoveSource{spoke: spoke, sources: sources, err: turn.err})
+				continue
 			}
-			return r.runSpoke(withHubPullRetries(ctx, pullCtx), spoke, credentialStore, validateLease, drain)
-		}()
-		now := r.refusalNow()
-		pullSkipped := pullCtx.pullSkipped.Load()
-		if spokeErr != nil || !pullSkipped {
-			retries.recordSchedule(spoke.binding.ProjectID, identity.full, identity.target, false, spokeErr, r.effectiveInterval(), now, &started, time.Time{})
-		}
-		if errors.Is(spokeErr, context.Canceled) || errors.Is(spokeErr, errFederationRunnerLeaseInvalid) {
-			return nil, false, nil, spokeErr
-		}
-		if spokeErr == nil && !pullSkipped {
-			r.longPolls.start(spoke)
-		}
-		if spokeErr != nil {
-			r.longPolls.stop(spoke.binding.ProjectID)
-			errs = append(errs, spokeErr)
+			errs = append(errs, turn.err)
 			// A turn that failed anywhere, including its claim retries, waits
 			// for the interval like a drained project; only a clean turn that
 			// used its budget runs again at once.
 			continue
 		}
-		if spokeRemaining {
-			if remaining == nil {
-				remaining = map[int64]bool{}
-			}
-			remaining[spoke.binding.ProjectID] = true
+		if turn.remaining {
+			remaining = withProject(remaining, spoke.binding.ProjectID)
 		}
 	}
-	return nil, false, remaining, errors.Join(errs...)
+	// A retry that pushes cleanly is itself a source another refused turn may
+	// wait on, as in a chain of moves. A refused turn runs again each time one
+	// of its sources pushes after its last attempt, until a round retries
+	// nothing. Only a turn whose own push the hub refused waits on sources,
+	// so a project pushes at most once per pass and every retry needs a new
+	// push. The loop ends even when moves form a cycle.
+	for progress := true; progress; {
+		progress = false
+		for _, refused := range awaiting {
+			if refused.err == nil || !refused.sourcePushed {
+				continue
+			}
+			refused.sourcePushed, progress = false, true
+			turn := r.runSpokeTurn(ctx, refused.spoke, credentialStore, validateLease, retries, retries.version(refused.spoke.binding.ProjectID))
+			if turn.denied {
+				return turn.retry, true, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+			}
+			if endsFederationPass(turn.err) {
+				return nil, false, nil, turn.err
+			}
+			refused.err = turn.err
+			if turn.pushed && !turn.remaining {
+				markSourcePushed(awaiting, refused.spoke.binding.HubProjectUID)
+			}
+			if turn.err != nil {
+				sources, err := pendingMoveSources(ctx, r.DB, refused.spoke.binding.ProjectID, turn.err)
+				if err != nil {
+					errs = append(errs, err)
+				}
+				refused.sources = sources
+				continue
+			}
+			if turn.remaining {
+				remaining = withProject(remaining, refused.spoke.binding.ProjectID)
+			}
+		}
+	}
+	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
 }
 
 // retryBlocked reports whether a retry schedule holds the spoke back from this
@@ -1674,32 +2190,185 @@ func (r *Runner) retryIdentityAfterTurn(
 	return retryTurnIdentity{full: full, target: target}, err
 }
 
+// markSourcePushed records that the project with this hub UID pushed its
+// events, so every refused turn waiting on it may run again.
+func markSourcePushed(awaiting []*awaitingMoveSource, hubProjectUID string) {
+	for _, refused := range awaiting {
+		refused.sourcePushed = refused.sourcePushed || refused.sources[hubProjectUID]
+	}
+}
+
+// unresolvedMoveErrors returns the errors of the refused turns whose latest
+// attempt in this pass failed.
+func unresolvedMoveErrors(awaiting []*awaitingMoveSource) []error {
+	var errs []error
+	for _, refused := range awaiting {
+		if refused.err != nil {
+			errs = append(errs, refused.err)
+		}
+	}
+	return errs
+}
+
+func withProject(projects map[int64]bool, projectID int64) map[int64]bool {
+	if projects == nil {
+		projects = map[int64]bool{}
+	}
+	projects[projectID] = true
+	return projects
+}
+
+func endsFederationPass(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid)
+}
+
+// isMovePushRefusal reports whether the hub answered an event push with 404
+// Not Found. Other requests in a turn, such as claim retries, can return 404
+// for unrelated reasons.
+func isMovePushRefusal(hubErr *HubStatusError) bool {
+	return hubErr.StatusCode == http.StatusNotFound && strings.HasSuffix(hubErr.Path, federationIngestPathSuffix)
+}
+
+// federationIngestPathSuffix ends the hub route that ingests pushed events.
+const federationIngestPathSuffix = "/federation/events:ingest"
+
+// awaitingMoveSource is a spoke turn the hub refused until a move's source
+// project pushes the moved issue's creation.
+type awaitingMoveSource struct {
+	spoke activeSpokeBinding
+	// sources holds the hub project UIDs the refused moves came from.
+	sources map[string]bool
+	// err is the error of the project's latest turn, nil once a retry
+	// succeeds.
+	err error
+	// sourcePushed reports that a source pushed its events after the turn's
+	// latest attempt.
+	sourcePushed bool
+}
+
+// spokeTurn is the outcome of one spoke's sync turn. denied reports that the
+// drain admission refused the turn, and retry fires when it may admit one.
+type spokeTurn struct {
+	remaining bool
+	// pushed reports that the turn delivered its pending events to the hub,
+	// even when err holds a failed pull or claim retry.
+	pushed bool
+	err    error
+	denied bool
+	retry  <-chan struct{}
+}
+
+// runSpokeTurn gives one spoke a sync turn under the drain admission, records
+// its retry schedule against the schedule version read at started, and starts
+// or stops the spoke's long poll.
+func (r *Runner) runSpokeTurn(
+	ctx context.Context,
+	spoke activeSpokeBinding,
+	credentialStore config.FederationCredentialStore,
+	validateLease func(context.Context) error,
+	retries *SyncRetries,
+	started uint64,
+) spokeTurn {
+	var drain *activity.Lease
+	if r.DrainAdmission != nil {
+		var admitted bool
+		var retry <-chan struct{}
+		drain, admitted, retry = r.DrainAdmission()
+		if !admitted {
+			return spokeTurn{denied: true, retry: retry}
+		}
+	}
+	var turn spokeTurn
+	var identity retryTurnIdentity
+	pullCtx := &hubPullRetryContext{retries: retries, interval: r.effectiveInterval(), now: r.refusalNow}
+	func() {
+		if drain != nil {
+			defer drain.Release()
+		}
+		turn.remaining, turn.pushed, identity, turn.err = r.runSpoke(withHubPullRetries(ctx, pullCtx), spoke, credentialStore, validateLease, drain)
+	}()
+	now := r.refusalNow()
+	pullSkipped := pullCtx.pullSkipped.Load()
+	if turn.err != nil || !pullSkipped {
+		retries.recordSchedule(spoke.binding.ProjectID, identity.full, identity.target, false, turn.err, r.effectiveInterval(), now, &started, time.Time{})
+	}
+	switch {
+	case endsFederationPass(turn.err):
+	case turn.err == nil:
+		if !pullSkipped {
+			r.longPolls.start(spoke)
+		}
+	default:
+		r.longPolls.stop(spoke.binding.ProjectID)
+	}
+	return turn
+}
+
+// pendingMoveSources returns the hub project UIDs that the project's pending
+// moves came from when the hub refused its push with 404 Not Found, the
+// answer for a move whose source creation has not arrived. A turn the hub
+// also refused or asked to wait returns none, so its retry schedule decides
+// when it runs again.
+func pendingMoveSources(ctx context.Context, store db.Storage, projectID int64, turnErr error) (map[string]bool, error) {
+	if reason, _, _ := classifySyncRetry(turnErr); reason != "" {
+		return nil, nil
+	}
+	if !slices.ContainsFunc(hubStatusErrors(turnErr), isMovePushRefusal) {
+		return nil, nil
+	}
+	binding, err := store.FederationBindingByProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := store.PendingFederationPushEvents(ctx, projectID, store.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+	if err != nil {
+		return nil, err
+	}
+	var sources map[string]bool
+	for _, event := range pending {
+		if event.Type != "issue.moved" {
+			continue
+		}
+		fromUID, _ := db.StringValue(db.PayloadMap([]byte(event.Payload))["from_project_uid"])
+		if fromUID == "" {
+			continue
+		}
+		if sources == nil {
+			sources = map[string]bool{}
+		}
+		sources[fromUID] = true
+	}
+	return sources, nil
+}
+
 // runSpoke gives one spoke a sync turn and reports whether that turn stopped
-// at its budget with deliveries still pending. A turn that ends with a
-// retryable hub refusal also returns the retry identity it used, read while
-// the turn still holds the project's sync lock.
+// at its budget with deliveries still pending. pushed reports that the turn
+// delivered its pending events to the hub, even when its pull or claim
+// retries failed. A turn that ends with a retryable hub refusal also returns
+// the retry identity it used, read while the turn still holds the project's
+// sync lock.
 func (r *Runner) runSpoke(
 	ctx context.Context,
 	spoke activeSpokeBinding,
 	credentialStore config.FederationCredentialStore,
 	validateLease func(context.Context) error,
 	drain *activity.Lease,
-) (remaining bool, identity retryTurnIdentity, resultErr error) {
+) (remaining, pushed bool, identity retryTurnIdentity, resultErr error) {
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return false, identity, err
+		return false, false, identity, err
 	}
 	finishSync, err := federationcoord.BeginSync(ctx,
 		federationcoord.Key(r.DB.InstanceUID(), spoke.binding.ProjectID), r.DB, spoke.binding.ProjectID)
 	if err != nil {
-		return false, identity, fmt.Errorf("coordinate federation sync: %w", err)
+		return false, false, identity, fmt.Errorf("coordinate federation sync: %w", err)
 	}
 	defer finishSync()
 	binding, err := r.DB.FederationBindingByProject(ctx, spoke.binding.ProjectID)
 	if err != nil {
-		return false, identity, err
+		return false, false, identity, err
 	}
 	if !binding.Enabled || binding.Role != db.FederationRoleSpoke {
-		return false, identity, nil
+		return false, false, identity, nil
 	}
 	// turnCredential is the stored credential this turn sends to the hub.
 	var turnCredential config.FederationCredential
@@ -1721,7 +2390,7 @@ func (r *Runner) runSpoke(
 	ctx = withHubLongPolls(ctx, r.longPolls)
 	cred, _, err := credentialStore.FederationCredential(ctx, spoke.project.UID)
 	if err != nil {
-		return false, identity, errors.Join(err, r.DB.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()))
+		return false, false, identity, errors.Join(err, r.DB.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()))
 	}
 	turnCredential = cred
 	cred = config.FederationTransportCredential(
@@ -1731,11 +2400,11 @@ func (r *Runner) runSpoke(
 	var errs []error
 	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
-			return false, identity, err
+			return false, false, identity, err
 		}
 		if hubAskedToWait(err) {
 			// The hub asked this binding to wait; replication waits too.
-			return false, identity, err
+			return false, false, identity, err
 		}
 		errs = append(errs, err)
 	}
@@ -1749,26 +2418,26 @@ func (r *Runner) runSpoke(
 			r.OnPulledEventsFrom(projectID, events, fork)
 		}
 	}
-	remaining, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
+	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
 	}
 	if err := syncErr; err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
-			return false, identity, err
+			return false, false, identity, err
 		}
 		errs = append(errs, err)
 	}
 	pullCtx := hubPullRetriesFromContext(ctx)
 	if len(errs) == 0 && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-			return false, identity, err
+			return false, false, identity, err
 		}
 		if err := r.DB.ClearFederationSyncError(ctx, binding.ProjectID); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	return remaining, identity, errors.Join(errs...)
+	return remaining, pushed, identity, errors.Join(errs...)
 }
 
 // RetryPendingClaimsOnce retries offline spoke claim requests against their
@@ -2091,16 +2760,21 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 		polls.stopAll()
 		r.longPolls = nil
 	}()
-	// pending holds the spokes whose last turn stopped at its budget; the next
-	// pass serves only them until a tick or external wake widens it to every spoke.
-	var pending map[int64]bool
+	// only names the spokes the next pass serves; nil serves every spoke. The
+	// first pass and every tick serve every spoke, a project wake serves the
+	// projects it names, and a budgeted turn that left deliveries pending
+	// serves those spokes again at once.
+	var only map[int64]bool
+	// woken reports that wakes started the next pass. retrying reports that
+	// it retries wakes a failed listing queued again.
+	var woken, retrying bool
 	for {
 		if validateLease != nil {
 			if err := validateLease(ctx); err != nil {
 				return err
 			}
 		}
-		retry, denied, remaining, err := r.runOnce(ctx, validateLease, pending, retries)
+		retry, denied, remaining, err := r.runOnce(ctx, validateLease, only, retries)
 		polls.passCompleted()
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
@@ -2122,40 +2796,96 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 			<-ctx.Done()
 			return ctx.Err()
 		}
-		pending = remaining
-		if len(pending) > 0 {
+		listing, listFailed := errors.AsType[*spokeListingError](err)
+		if listFailed && (woken || listing.woken) && !retrying {
+			// The pass reached no spoke, so its wakes are still owed. Queue
+			// them again so they retry after the debounce, not the interval.
+			// A retry that fails too waits for the interval, so a broken
+			// database does not keep the runner retrying.
+			r.Wake.requeue(only)
+			retrying = true
+		} else {
+			retrying = false
+		}
+		woken = false
+		if len(remaining) > 0 {
 			// A budgeted turn left deliveries pending. Serve those spokes again
-			// now instead of after an interval. A held-poll answer adds its
-			// spoke; a tick or external wake selects every spoke.
+			// now instead of after an interval, together with any wake or
+			// held-poll answer that has already arrived; a tick widens the
+			// pass to every spoke.
+			only = remaining
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-ticker.C:
-				pending = nil
+				only = nil
 			case <-polls.changed:
-				pending = polls.takeChanged(pending)
-			case <-r.Wake:
-				pending = nil
+				only = polls.takeChanged(only)
+			case <-r.Wake.readyC():
+				only, woken = mergeWake(only, r.Wake)
 			default:
 			}
 			continue
 		}
+		next, nextWoken, err := r.awaitPass(ctx, ticker.C, polls, debounce)
+		if err != nil {
+			return err
+		}
+		only, woken = next, nextWoken
+	}
+}
+
+// spokeListingError reports that a pass could not list its spoke bindings, so
+// it reached no spoke. woken reports that the pass took queued wakes.
+type spokeListingError struct {
+	err   error
+	woken bool
+}
+
+func (e *spokeListingError) Error() string { return e.err.Error() }
+
+func (e *spokeListingError) Unwrap() error { return e.err }
+
+// awaitPass waits for the next tick, wake, or held-poll answer and returns
+// the spokes the pass it causes serves; nil or empty means every spoke.
+// woken reports that a wake caused the pass.
+func (r *Runner) awaitPass(ctx context.Context, tick <-chan time.Time, polls *hubLongPolls, debounce time.Duration) (only map[int64]bool, woken bool, err error) {
+	for {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
+			return nil, false, ctx.Err()
+		case <-tick:
+			return nil, false, nil
 		case <-polls.changed:
-			pending = polls.takeChanged(nil)
-		case <-r.Wake:
+			return polls.takeChanged(nil), false, nil
+		case <-r.Wake.readyC():
 			timer := r.newDebounceTimer(debounce)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return ctx.Err()
+				return nil, false, ctx.Err()
 			case <-timer.C():
+			}
+			if woken, only := r.Wake.take(); woken {
+				return only, true, nil
 			}
 		}
 	}
+}
+
+// mergeWake adds the pending wakes to only and reports whether any were
+// pending. A wake for every spoke widens the pass to every spoke.
+func mergeWake(only map[int64]bool, wake *WakeQueue) (map[int64]bool, bool) {
+	woken, projects := wake.take()
+	if !woken {
+		return only, false
+	}
+	if projects == nil {
+		return nil, true
+	}
+	merged := maps.Clone(only)
+	maps.Copy(merged, projects)
+	return merged, true
 }
 
 // Supplemental proofs use joined credentials without crossing their configured

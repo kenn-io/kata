@@ -526,7 +526,7 @@ func TestEditIssue_CrossProjectLinkTargets(t *testing.T) {
 		ProjectID: tgt.ID, Title: "soft-deleted foreign peer", Author: "tester",
 	})
 	require.NoError(t, err)
-	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), softDeleted.ID, "tester")
+	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), softDeleted.ID, "tester", "")
 	require.NoError(t, err)
 	body = fmt.Sprintf(`{"actor":"tester","links_delta":{"add_related":[%q]}}`, softDeleted.UID)
 	resp = doPatch(t, env, subjectPath, body, "")
@@ -698,6 +698,8 @@ func TestMoveIssuePublishesSubtreeEventsOnce(t *testing.T) {
 		Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}},
 	})
 	require.NoError(t, err)
+	root, err = env.DB.IssueByID(t.Context(), root.ID)
+	require.NoError(t, err)
 	subscription := env.Broadcaster.Subscribe(daemon.SubFilter{})
 	defer subscription.Unsub()
 	response, raw := envDoRaw(t, env, http.MethodPost,
@@ -814,11 +816,13 @@ func TestMoveIssue_ArchivedDescendantConflict(t *testing.T) {
 	require.NoError(t, err)
 	child, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: archived.ID, Title: "child", Author: "tester", Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}}})
 	require.NoError(t, err)
+	root, err = env.DB.IssueByID(t.Context(), root.ID)
+	require.NoError(t, err)
 	_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: archived.ID, Actor: "tester", Force: true})
 	require.NoError(t, err)
 	for _, dry := range []bool{true, false} {
 		body := fmt.Sprintf(`{"actor":"tester","to_project_uid":%q,"dry_run":%t}`, target.UID, dry)
-		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, `"rev-1"`)
+		resp := doPostWithIfMatch(t, env, moveURL(env, source.ID, root.ShortID), body, fmt.Sprintf(`"rev-%d"`, root.Revision))
 		raw := readClose(t, resp)
 		require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 		var envelope struct {

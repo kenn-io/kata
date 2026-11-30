@@ -138,37 +138,48 @@ func withHubLongPolls(ctx context.Context, polls *hubLongPolls) context.Context 
 	return context.WithValue(ctx, hubLongPollsContextKey{}, polls)
 }
 
-// hubHoldsPull reports whether the hub is holding this binding's poll at
-// cursor for the same hub address, bearer and hub project, so an ordinary poll
-// now would return an empty page. A poll held for another target, such as the
-// address before an endpoint change, no longer stands for the binding; it is
-// ended so the watcher polls the current target.
-func hubHoldsPull(ctx context.Context, projectID, cursor int64, target string) bool {
+// hubHeldPullMiss returns why no held poll covers the binding, in a short
+// fixed phrase, or "" when the hub is holding this binding's poll at cursor,
+// or at an older one, for the same hub address, bearer and hub project, so an
+// ordinary poll now would return an empty page. A poll held for another
+// target, such as the address before an endpoint change, no longer stands for
+// the binding; it is ended so the watcher polls the current target.
+func hubHeldPullMiss(ctx context.Context, projectID, cursor int64, target string) string {
 	polls, _ := ctx.Value(hubLongPollsContextKey{}).(*hubLongPolls)
 	if polls == nil {
-		return false
+		return "held polls off"
 	}
 	polls.mu.Lock()
 	defer polls.mu.Unlock()
 	poll := polls.polls[projectID]
 	if poll == nil {
-		return false
+		return "no watcher"
 	}
 	if poll.held >= 0 {
 		if poll.heldTarget != target {
 			poll.cancelHeld()
-			return false
+			return "held poll for another target"
 		}
-		return poll.held == cursor
+		// A pass can move the binding past the cursor the watcher read just
+		// before it marked the poll held. The hub answers that poll as soon as
+		// anything after the older cursor is visible, which covers everything
+		// after the binding's cursor too.
+		if poll.held > cursor {
+			return "held poll past the cursor"
+		}
+		return ""
 	}
 	if poll.quietCursor >= 0 && polls.now().Before(poll.quietUntil) {
 		if poll.quietTarget != target {
 			poll.quietCursor, poll.quietTarget, poll.quietUntil = -1, "", time.Time{}
-			return false
+			return "quiet answer for another target"
 		}
-		return poll.quietCursor == cursor
+		if poll.quietCursor != cursor {
+			return "quiet answer at another cursor"
+		}
+		return ""
 	}
-	return false
+	return "no poll held"
 }
 
 // passCompleted releases polls that are waiting for the runner to apply what

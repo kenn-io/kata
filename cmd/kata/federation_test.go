@@ -17,11 +17,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +37,53 @@ import (
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/internal/version"
 )
+
+func TestFederationJoinMetadataBusy(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, code, message string
+		recover                   bool
+		attempts                  int32
+	}{
+		{"retry", "Rate exceeded.", "", "", true, 2},
+		{"busy", "Rate exceeded.", "server_busy", "127.0.0.1 is busy", false, 1},
+		{"rule", `{"error":{"code":"sibling_throttle","message":"too many siblings"}}`, "sibling_throttle", "too many siblings", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			previousTransport := http.DefaultTransport
+			http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if attempts.Add(1) > 1 && tc.recover {
+					return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"project_uid":"project-uid","replay_horizon_event_id":1}`)), Request: req}, nil
+				}
+				header := make(http.Header)
+				if tc.recover {
+					header.Set("Retry-After", "5")
+				} else {
+					header.Set("Retry-After", "60")
+				}
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: header, Body: io.NopCloser(strings.NewReader(tc.body)), Request: req}, nil
+			})
+			t.Cleanup(func() { http.DefaultTransport = previousTransport })
+			var err error
+			synctest.Test(t, func(t *testing.T) {
+				_, err = fetchFederationJoinMetadata(t.Context(), federationJoinBundle{HubURL: "http://127.0.0.1", HubProjectID: 1, Token: "token"})
+			})
+			if tc.recover {
+				require.NoError(t, err)
+			} else {
+				var cliErr *cliError
+				require.ErrorAs(t, err, &cliErr)
+				require.Equal(t, tc.code, cliErr.Code)
+				require.Contains(t, cliErr.Message, tc.message)
+				if tc.code == api.CodeServerBusy {
+					require.Equal(t, kindServerBusy, cliErr.Kind)
+					require.Equal(t, ExitDaemonUnavail, cliErr.ExitCode)
+				}
+			}
+			require.Equal(t, tc.attempts, attempts.Load())
+		})
+	}
+}
 
 func TestFederationStatusJSONOutput(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
@@ -953,40 +1002,49 @@ token = "hub-token"
 }
 
 func TestFederationEnrollCLIActiveLegacyLocalUsesSelectedSpokeToken(t *testing.T) {
-	t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
-	resetFlags(t)
-	hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
-	const spokeUID = "01HZZZZZZZZZZZZZZZZZZZZZ01"
-	var apiAuthorizations []string
-	spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/ping" {
-			_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
-			return
-		}
-		apiAuthorizations = append(apiAuthorizations, r.Header.Get("Authorization"))
-		if r.Header.Get("Authorization") != "Bearer spoke-token" {
-			http.Error(w, "wrong selected spoke credential", http.StatusUnauthorized)
-			return
-		}
-		switch r.URL.Path {
-		case "/api/v1/instance":
-			_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, spokeUID)
-		case "/api/v1/projects":
-			_, _ = fmt.Fprint(w, `{"projects":[{"name":"spoke-project","uid":"01HZZZZZZZZZZZZZZZZZZZZZ02"}]}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer spoke.Close()
+	for _, network := range []string{"tcp", "unix"} {
+		t.Run(network, func(t *testing.T) {
+			if network == "unix" && runtime.GOOS == "windows" {
+				t.Skip("Unix runtime fixture is unsupported on Windows")
+			}
+			t.Setenv("EXAMPLE_HUB_TOKEN", "hub-token")
+			resetFlags(t)
+			flags.Workspace = t.TempDir()
+			hub := testenv.New(t, testenv.WithAuthToken("hub-token"))
+			const spokeUID = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+			var apiAuthorizations []string
+			var authMu sync.Mutex
+			spoke := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/ping" {
+					_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
+					return
+				}
+				authMu.Lock()
+				apiAuthorizations = append(apiAuthorizations, r.Header.Get("Authorization"))
+				authMu.Unlock()
+				if r.Header.Get("Authorization") != "Bearer spoke-token" {
+					http.Error(w, "wrong selected spoke credential", http.StatusUnauthorized)
+					return
+				}
+				switch r.URL.Path {
+				case "/api/v1/instance":
+					_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, spokeUID)
+				case "/api/v1/projects":
+					_, _ = fmt.Fprint(w, `{"projects":[{"name":"spoke-project","uid":"01HZZZZZZZZZZZZZZZZZZZZZ02"}]}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer spoke.Close()
 
-	clientHome := t.TempDir()
-	t.Setenv("KATA_HOME", clientHome)
-	t.Setenv("KATA_DB", filepath.Join(clientHome, "kata.db"))
-	t.Setenv("KATA_DSN", "")
-	t.Setenv("KATA_SERVER", "")
-	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
-	t.Setenv("KATA_SKIP_DAEMON_VERSION_CHECK", "1")
-	require.NoError(t, os.WriteFile(filepath.Join(clientHome, "config.toml"), []byte(`active_daemon = "spoke"
+			clientHome := t.TempDir()
+			t.Setenv("KATA_HOME", clientHome)
+			t.Setenv("KATA_DB", filepath.Join(clientHome, "kata.db"))
+			t.Setenv("KATA_DSN", "")
+			t.Setenv("KATA_SERVER", "")
+			t.Setenv("KATA_AUTH_TOKEN", "hub-token")
+			t.Setenv("KATA_SKIP_DAEMON_VERSION_CHECK", "1")
+			require.NoError(t, os.WriteFile(filepath.Join(clientHome, "config.toml"), []byte(`active_daemon = "spoke"
 [[daemon]]
 name = "spoke"
 local = true
@@ -996,29 +1054,42 @@ name = "hub-admin"
 url = "`+hub.URL+`"
 token = "hub-token"
 `), 0600))
-	require.NoError(t, writeRuntimeFor(clientHome, strings.TrimPrefix(spoke.URL, "http://")))
+			address := strings.TrimPrefix(spoke.URL, "http://")
+			if network == "unix" {
+				socket, _ := unixConsumerEndpoint(t, spoke.URL)
+				address = "unix://" + socket
+			}
+			require.NoError(t, writeRuntimeFor(clientHome, address))
 
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{
-		"--project", "spoke-project",
-		"federation", "enroll",
-		"--spoke-instance", spokeUID,
-		"--hub-url", hub.URL,
-		"--hub-token-env", "EXAMPLE_HUB_TOKEN",
-		"--actor", "operator",
-	})
-	err := cmd.Execute()
+			cmd := newRootCmd()
+			var output strings.Builder
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs([]string{
+				"--project", "spoke-project",
+				"federation", "enroll",
+				"--spoke-instance", spokeUID,
+				"--hub-url", hub.URL,
+				"--hub-token-env", "EXAMPLE_HUB_TOKEN",
+				"--actor", "operator",
+			})
+			err := cmd.Execute()
 
-	require.NoError(t, err)
-	require.NotEmpty(t, apiAuthorizations, "the active spoke must be probed")
-	for _, authorization := range apiAuthorizations {
-		assert.Equal(t, "Bearer spoke-token", authorization)
-		assert.NotEqual(t, "Bearer hub-token", authorization, "the hub credential must not reach the spoke")
+			require.NoError(t, err)
+			assert.Contains(t, output.String(), "--adopt-existing")
+			authMu.Lock()
+			defer authMu.Unlock()
+			require.NotEmpty(t, apiAuthorizations, "the active spoke must be probed")
+			for _, authorization := range apiAuthorizations {
+				assert.Equal(t, "Bearer spoke-token", authorization)
+				assert.NotEqual(t, "Bearer hub-token", authorization, "the hub credential must not reach the spoke")
+			}
+			enrollments, err := hub.DB.ListFederationEnrollments(t.Context())
+			require.NoError(t, err)
+			require.Len(t, enrollments, 1)
+			assert.True(t, enrollments[0].AllowAdoptionSnapshotAuthors, "the selected spoke credential should permit project adoption detection")
+		})
 	}
-	enrollments, err := hub.DB.ListFederationEnrollments(t.Context())
-	require.NoError(t, err)
-	require.Len(t, enrollments, 1)
-	assert.True(t, enrollments[0].AllowAdoptionSnapshotAuthors, "the selected spoke credential should permit project adoption detection")
 }
 
 func TestFederationEnrollCLIKATAServerSpokeAuthFailureErrors(t *testing.T) {
@@ -1537,6 +1608,32 @@ func TestFederationSpokeHTTPClientDoesNotUseKATAServerGlobalAuth(t *testing.T) {
 
 	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 	assert.Empty(t, gotAuth)
+}
+
+func TestFederationSpokePreflightBusy(t *testing.T) {
+	resetFlags(t)
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_AUTH_TOKEN", "hub-token")
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
+	flags.Daemon = "spoke"
+	var calls atomic.Int32
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		if calls.Add(1) == 1 {
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": []string{"5"}}, Body: io.NopCloser(strings.NewReader("Rate exceeded")), Request: r}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"instance_uid":"01HZZZZZZZZZZZZZZZZZZZZZ01"}`)), Request: r}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf("[[daemon]]\nname = %q\nurl = %q\n", "spoke", "http://127.0.0.1")), 0o600))
+	synctest.Test(t, func(t *testing.T) {
+		err := federationSpokeProbePreflight(t.Context(), "01HZZZZZZZZZZZZZZZZZZZZZ01")
+		require.NoError(t, err)
+	})
+	require.Equal(t, int32(2), calls.Load())
 }
 
 func TestFederationSpokeHTTPClientDoesNotUseNamedDaemonGlobalAuthFallback(t *testing.T) {

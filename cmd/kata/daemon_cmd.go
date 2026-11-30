@@ -279,7 +279,10 @@ func daemonStartCmd() *cobra.Command {
 				}
 			}
 			if checkStartup {
-				_, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken)
+				startup, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken)
+				if startup.Listener != nil {
+					_ = startup.Listener.Close()
+				}
 				return err
 			}
 			if foreground {
@@ -330,6 +333,9 @@ func daemonStartCmd() *cobra.Command {
 // until its replacement is ready, so an explicit start adopts that replacement
 // instead of launching into the handoff. Restart's own startup already holds it.
 func startDetachedDaemonLocked(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) (daemonStartOutput, error) {
+	if err := requireUnmanagedCurrentDaemon(ctx); err != nil {
+		return daemonStartOutput{}, err
+	}
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {
 		return daemonStartOutput{}, err
@@ -343,6 +349,9 @@ func startDetachedDaemonLocked(ctx context.Context, listen string, insecureReado
 }
 
 func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) (daemonStartOutput, error) {
+	if err := requireUnmanagedCurrentDaemon(ctx); err != nil {
+		return daemonStartOutput{}, err
+	}
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {
 		return daemonStartOutput{}, err
@@ -360,6 +369,9 @@ func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureRead
 	}
 	replacedPID := 0
 	if rec, ok := liveDaemonRecord(ns.DataDir, 0); ok {
+		if err := requireUnmanagedRecords([]kitdaemon.RuntimeRecord{rec}); err != nil {
+			return daemonStartOutput{}, err
+		}
 		address := rec.Endpoint().ConfigAddress()
 		if effectiveListen != "" && !daemonEndpointMatches(requestedEndpoint, rec.Endpoint()) {
 			return daemonStartOutput{}, fmt.Errorf("daemon already running at %s; stop it before starting with listener %s", address, effectiveListen)
@@ -388,6 +400,9 @@ func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureRead
 		if !ok || effectiveListen != "" && !daemonEndpointMatches(requestedEndpoint, rec.Endpoint()) {
 			return daemonStartOutput{}, errors.New("daemon disappeared or changed listener while startup was waiting")
 		}
+		if err := requireUnmanagedRecords([]kitdaemon.RuntimeRecord{rec}); err != nil {
+			return daemonStartOutput{}, err
+		}
 		if !daemonRecordAdvertisesIdleShutdown(ctx, rec) {
 			out = daemonStartOutputFromRecord("already_running", rec)
 			break
@@ -408,6 +423,9 @@ func defaultStartDetachedDaemon(ctx context.Context, listen string, insecureRead
 }
 
 func stopIdleShutdownDaemon(ctx context.Context, ns *daemonruntime.Namespace, rec kitdaemon.RuntimeRecord) error {
+	if err := requireUnmanagedRecords([]kitdaemon.RuntimeRecord{rec}); err != nil {
+		return err
+	}
 	if err := daemonruntime.SignalDaemonStop(rec, ns.DBHash); err != nil {
 		return fmt.Errorf("stop auto-started daemon pid %d: %w", rec.PID, err)
 	}
@@ -677,15 +695,16 @@ func daemonStatusCmd() *cobra.Command {
 				// Match discovery, which can select a record controls skip.
 				if daemonruntime.RuntimeRecordWorthProbing(r) {
 					out.Daemons = append(out.Daemons, daemonStatusEntry{
-						PID:           r.PID,
-						AutoStarted:   r.Metadata[daemonruntime.RuntimeAutoStartKey] == "1",
-						Version:       daemonRuntimeVersion(r),
-						Address:       r.Endpoint().ConfigAddress(),
-						WebURL:        r.Metadata["web_origin"],
-						DBPath:        r.Metadata["db_path"],
-						StartedAt:     r.StartedAt,
-						MCP:           r.Metadata["mcp"],
-						ConfigSources: runtimeConfigSources(r.Metadata),
+						PID:              r.PID,
+						AutoStarted:      r.Metadata[daemonruntime.RuntimeAutoStartKey] == "1",
+						SocketActivation: r.Metadata[daemonruntime.RuntimeSocketActivationKey],
+						Version:          daemonRuntimeVersion(r),
+						Address:          r.Endpoint().ConfigAddress(),
+						WebURL:           r.Metadata["web_origin"],
+						DBPath:           r.Metadata["db_path"],
+						StartedAt:        r.StartedAt,
+						MCP:              r.Metadata["mcp"],
+						ConfigSources:    runtimeConfigSources(r.Metadata),
 					})
 				}
 			}
@@ -704,6 +723,9 @@ func daemonStatusCmd() *cobra.Command {
 				}
 				if len(out.Daemons) == 1 && out.Daemons[0].AutoStarted {
 					daemonFields += " auto_started=true"
+				}
+				if len(out.Daemons) == 1 && out.Daemons[0].SocketActivation != "" {
+					daemonFields += " socket_activation=" + agentValue(out.Daemons[0].SocketActivation)
 				}
 				message := ""
 				if selected.Message != "" {
@@ -763,6 +785,9 @@ func daemonStatusCmd() *cobra.Command {
 				if d.AutoStarted {
 					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "  started: automatically by a kata command")
 				}
+				if d.SocketActivation != "" {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  managed: %s socket activation\n", d.SocketActivation)
+				}
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  version: %s\n", d.Version)
 				if !d.StartedAt.IsZero() {
 					uptime := time.Since(d.StartedAt).Round(time.Second)
@@ -796,6 +821,8 @@ type daemonStatusEntry struct {
 	MCP           string            `json:"mcp,omitempty"` // "serving" or "unavailable" when [mcp] is enabled
 	ConfigSources map[string]string `json:"config_sources,omitempty"`
 	AutoStarted   bool              `json:"auto_started,omitzero"`
+	// SocketActivation names the service manager that owns the listener.
+	SocketActivation string `json:"socket_activation,omitempty"`
 }
 
 func runtimeConfigSources(metadata map[string]string) map[string]string {
@@ -844,6 +871,14 @@ func daemonStopCmd() *cobra.Command {
 			recs, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
 			if err != nil {
 				return err
+			}
+			// Only a live managed record refuses. The home's setting alone must
+			// not, so an ordinary daemon left over from before activation was
+			// enabled can still be stopped instead of blocking the service.
+			for _, record := range recs {
+				if mode := record.Metadata[daemonruntime.RuntimeSocketActivationKey]; mode != "" && daemonruntime.RuntimeProcessAlive(record) {
+					return config.SocketActivationControlError(mode)
+				}
 			}
 			noteSkippedDaemons(cmd.ErrOrStderr(), recs)
 			pids := make([]int, 0, len(recs))
@@ -923,6 +958,9 @@ func daemonRestartCmd() *cobra.Command {
 		Short: "restart the daemon",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
+				return err
+			}
+			if err := requireUnmanagedCurrentDaemon(cmd.Context()); err != nil {
 				return err
 			}
 			ns, err := daemonruntime.NewNamespace()
@@ -1012,6 +1050,7 @@ func daemonRestartCmd() *cobra.Command {
 }
 
 type daemonStartupPreflight struct {
+	Listener       net.Listener
 	Config         *config.DaemonConfig
 	Web            config.WebConfig
 	MCPToken       string
@@ -1029,10 +1068,27 @@ type daemonStartupPreflight struct {
 	ChoiceErr      error
 }
 
-func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) (daemonStartupPreflight, error) {
+func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) (_ daemonStartupPreflight, returnErr error) {
+	var activated net.Listener
+	defer func() {
+		if returnErr != nil && activated != nil {
+			_ = activated.Close()
+		}
+	}()
 	dcfg, err := config.ReadDaemonConfig()
 	if err != nil {
 		return daemonStartupPreflight{}, err
+	}
+	if dcfg.SocketActivation != "" {
+		if listen != "" || dcfg.Listen != "" {
+			return daemonStartupPreflight{}, fmt.Errorf("socket_activation conflicts with effective listen configuration")
+		}
+		if _, ok := listenFromPortEnv(); ok {
+			return daemonStartupPreflight{}, fmt.Errorf("socket_activation conflicts with eligible PORT listen configuration")
+		}
+		if os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1" {
+			return daemonStartupPreflight{}, config.SocketActivationControlError(dcfg.SocketActivation)
+		}
 	}
 	if err := validateFederationStartupConfig(dcfg); err != nil {
 		return daemonStartupPreflight{}, err
@@ -1055,6 +1111,14 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 	endpoint, err := chooseEndpoint(ns, listen)
 	if err != nil {
 		return daemonStartupPreflight{}, err
+	}
+	activated, err = configuredActivatedListener(ctx, dcfg.SocketActivation)
+	if err != nil {
+		return daemonStartupPreflight{}, err
+	}
+	if activated != nil {
+		endpoint = kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: activated.Addr().String()}
+		dcfg.Sources["listen"] = "socket_activation"
 	}
 	mcpToken, err := resolveDaemonMCPStartup(ctx, dcfg, endpoint)
 	if err != nil {
@@ -1132,6 +1196,7 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 		return daemonStartupPreflight{}, err
 	}
 	return daemonStartupPreflight{
+		Listener:       activated,
 		Config:         dcfg,
 		Web:            dcfg.Web,
 		MCPToken:       mcpToken,
@@ -1309,6 +1374,7 @@ func runDaemonWithListen(ctx context.Context, listen string, insecureReadonly, n
 	restart := newDaemonRestart(diagnostics)
 	err := runDaemonProcess(ctx, listen, insecureReadonly, noAutoToken, restart, diagnostics)
 	if err != nil {
+		restart.reportShutdownFailure(err)
 		err = reportRestartFailure(startedForRestartReply, err)
 	} else {
 		err = restart.exec(ctx)
@@ -1327,6 +1393,10 @@ func runDaemonProcess(
 	if err != nil {
 		return err
 	}
+	if startup.Listener != nil {
+		defer func() { _ = startup.Listener.Close() }()
+		restart = nil
+	}
 	dcfg := startup.Config
 	listen = startup.Listen
 	ns := startup.Namespace
@@ -1337,7 +1407,11 @@ func runDaemonProcess(
 	if msg, ok := daemon.UnauthenticatedPrivateNetworkWritesWarning(listen, dcfg.Auth); ok {
 		_, _ = fmt.Fprintln(diagnostics, msg)
 	}
-	if err := ns.EnsureDirs(); err != nil {
+	if dcfg.SocketActivation != "" {
+		if err := os.MkdirAll(ns.DataDir, 0o700); err != nil {
+			return err
+		}
+	} else if err := ns.EnsureDirs(); err != nil {
 		return err
 	}
 
@@ -1353,9 +1427,12 @@ func runDaemonProcess(
 			return fmt.Errorf("daemon already running pid=%d; wait for it to exit before starting another daemon; runtime record: %s; remove that file if no kata daemon owns that PID", record.PID, record.SourcePath)
 		}
 	}
-	listener, err := kitdaemon.Listen(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-	if err != nil {
-		return err
+	listener := startup.Listener
+	if listener == nil {
+		listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		if err != nil {
+			return err
+		}
 	}
 	defer func() { _ = listener.Close() }()
 
@@ -1537,9 +1614,28 @@ func runDaemonProcess(
 	}
 	maps.Copy(rec.Metadata, webRuntime.Metadata())
 	maps.Copy(rec.Metadata, restart.metadata())
+	if dcfg.SocketActivation != "" {
+		rec.Metadata[daemonruntime.RuntimeSocketActivationKey] = dcfg.SocketActivation
+	}
 
 	if startup.ChoiceErr != nil {
 		daemonLog.Printf("shared embeddings choice: %v", startup.ChoiceErr)
+	}
+
+	// Complete fallible startup initialization before launching background
+	// workers so an early error never closes the store or owner lock while
+	// workers are still running.
+	externalRootRegistry, err := rootbridge.NewRegistry(ctx, dcfg.Connectors, nil)
+	if err != nil {
+		return err
+	}
+	var signingVerifier *federationsigning.Verifier
+	if dcfg.Federation.Signing.ExternalURL != "" {
+		signingVerifier, err = federationsigning.NewVerifier(dcfg.Federation.Signing.ExternalURL, dcfg.Federation.Signing.Keys, dcfg.Federation.Signing.ReplayStateFile)
+		if err != nil {
+			return fmt.Errorf("initialize federation signing: %w", err)
+		}
+		defer func() { _ = signingVerifier.Close() }()
 	}
 
 	broadcaster := daemon.NewEventBroadcaster()
@@ -1583,11 +1679,16 @@ func runDaemonProcess(
 			restart.watch(ctx, restartSignals, idleAdmission, func() error { return restart.accept(ctx, ns.DataDir, rec) }, daemonLog, shutdownTrigger.Call)
 		})
 	}
+	// Defer periodic polling, sync, and sweeper workers until onReady publishes
+	// the listener so their initial database queries do not contend with
+	// building the HTTP server or answering /api/v1/ping.
+	workers.Hold()
 	syncOutcome := daemon.NewSyncOutcomeObserver(telemetryReporter)
 	federationRetries := federation.NewSyncRetries()
-	federationWake := startFederationRunner(
+	federationWakes := startFederationRunner(
 		ctx, workers, waitableDrainAdmission, store, publisher, daemonLog, federationRetries, syncOutcome, embeddingWake,
 	)
+	federationWake := federationWakes.WakeAll
 	startDueNotificationSweeper(
 		ctx, workers, waitableDrainAdmission, store, publisher, dcfg.Timezone, daemonLog,
 	)
@@ -1641,10 +1742,6 @@ func runDaemonProcess(
 		ctx, workers, waitableDrainAdmission, store, tickTickSyncFetcher, publisher, daemonLog, tickTickSyncProgress,
 	)
 
-	externalRootRegistry, err := rootbridge.NewRegistry(ctx, dcfg.Connectors, nil)
-	if err != nil {
-		return err
-	}
 	externalRootReconciler := rootbridge.NewReconciler(store, externalRootRegistry, rootbridge.ReconcilerConfig{
 		RetryAt:         rootbridge.ExternalRootRetryAt(nil),
 		DefaultTimezone: dcfg.Timezone,
@@ -1683,15 +1780,6 @@ func runDaemonProcess(
 	})
 	startExternalRootEventWake(ctx, workers, store, broadcaster, externalRootWake)
 
-	var signingVerifier *federationsigning.Verifier
-	if dcfg.Federation.Signing.ExternalURL != "" {
-		var err error
-		signingVerifier, err = federationsigning.NewVerifier(dcfg.Federation.Signing.ExternalURL, dcfg.Federation.Signing.Keys, dcfg.Federation.Signing.ReplayStateFile)
-		if err != nil {
-			return fmt.Errorf("initialize federation signing: %w", err)
-		}
-		defer func() { _ = signingVerifier.Close() }()
-	}
 	docbankClient := docbank.New(dcfg.Docbank)
 	var mcpHandler http.Handler
 	if dcfg.MCP.Enabled {
@@ -1753,6 +1841,7 @@ func runDaemonProcess(
 		MCPEvents:                 mcpEvents,
 		MCPEventsDisabledReason:   mcpEventsReason,
 		FederationWake:            federationWake,
+		FederationWakeProject:     federationWakes.WakeProject,
 		FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 			return federation.SyncFederationOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
 		},
@@ -1904,9 +1993,11 @@ func runDaemonProcess(
 			if idleController != nil {
 				idleController.Start()
 			}
+			startDaemonLivenessWatchdog(ctx, workers, runtimeEndpoint, path, diagnostics)
 			if listen != "" {
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
+			workers.Start()
 			return nil
 		})
 	}
@@ -2133,15 +2224,10 @@ func startFederationRunner(
 	retries *federation.SyncRetries,
 	onSpokeResult func(string, int64, error),
 	onSyncComplete ...func(),
-) func() {
-	wake := make(chan struct{}, 1)
-	wakeRunner := func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
-	workers.Go(func() { daemon.ForwardFederationWakes(ctx, publisher.Broadcaster, store.InstanceUID(), wakeRunner) })
+) *federation.WakeQueue {
+	wake := federation.NewWakeQueue()
+	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
+	workers.Go(func() { forwardWakes(ctx) })
 	runner := &federation.Runner{
 		DB:             store,
 		Interval:       federationRunnerInterval(),
@@ -2174,7 +2260,7 @@ func startFederationRunner(
 			daemonLog.Printf("claim sweeper: %v", err)
 		}
 	})
-	return wakeRunner
+	return wake
 }
 
 // vectorsPathForDSN places the semantic-search sidecar next to the SQLite

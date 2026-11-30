@@ -61,6 +61,7 @@ import type {
   CreateTokenResponseBody,
   CronCapabilitiesResponseBody,
   CronDefinitionActionBody,
+  CronJobInputsResponseBody,
   CronJobResponseBody,
   CronRunResponseBody,
   CronRunsResponseBody,
@@ -124,6 +125,7 @@ import type {
   ForceReleaseIssueLeasePathParameters,
   GetConnectorStatusPathParameters,
   GetCronCapabilitiesPathParameters,
+  GetCronJobInputsPathParameters,
   GetExternalRootBridgeParams,
   GetExternalRootBridgePathParameters,
   GetFederationBridgeStatusPathParameters,
@@ -143,6 +145,7 @@ import type {
   ImportBatchResult,
   ImportIssuesPathParameters,
   ImportRequestBody,
+  IngestFederationProjectEventsParams,
   IngestFederationProjectEventsPathParameters,
   InitProjectRequestBody,
   InitProjectResponseBody,
@@ -2845,6 +2848,41 @@ export const replaceCronJob = async (
   })
 }
 
+export type getCronJobInputsResponse200 = {
+  data: CronJobInputsResponseBody
+  status: 200
+}
+
+export type getCronJobInputsResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getCronJobInputsResponseSuccess = getCronJobInputsResponse200 & {
+  headers: Headers
+}
+export type getCronJobInputsResponseError = getCronJobInputsResponseDefault & {
+  headers: Headers
+}
+
+export type getCronJobInputsResponse =
+  | getCronJobInputsResponseSuccess
+  | getCronJobInputsResponseError
+
+export const getGetCronJobInputsUrl = ({ projectId, cronUid }: GetCronJobInputsPathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/cron/jobs/${encodeURIComponent(String(cronUid))}/inputs`
+}
+
+export const getCronJobInputs = async (
+  { projectId, cronUid }: GetCronJobInputsPathParameters,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<getCronJobInputsResponse> => {
+  return orvalFetch<getCronJobInputsResponse>(getGetCronJobInputsUrl({ projectId, cronUid }), {
+    ...options,
+    method: 'GET',
+  })
+}
+
 export type restoreCronJobResponse200 = {
   data: CronJobResponseBody
   status: 200
@@ -3832,15 +3870,29 @@ export type ingestFederationProjectEventsResponse =
   | ingestFederationProjectEventsResponseSuccess
   | ingestFederationProjectEventsResponseError
 
-export const getIngestFederationProjectEventsUrl = ({
-  projectId,
-}: IngestFederationProjectEventsPathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/events:ingest`
+export const getIngestFederationProjectEventsUrl = (
+  { projectId }: IngestFederationProjectEventsPathParameters,
+  params?: IngestFederationProjectEventsParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/events:ingest?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/events:ingest`
 }
 
 export const ingestFederationProjectEvents = async (
   { projectId }: IngestFederationProjectEventsPathParameters,
   federationIngestEventsRequestBody: FederationIngestEventsRequestBody,
+  params?: IngestFederationProjectEventsParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<ingestFederationProjectEventsResponse> => {
   const getHeaders = (
@@ -3852,7 +3904,7 @@ export const ingestFederationProjectEvents = async (
     return h
   }
   return orvalFetch<ingestFederationProjectEventsResponse>(
-    getIngestFederationProjectEventsUrl({ projectId }),
+    getIngestFederationProjectEventsUrl({ projectId }, params),
     {
       ...options,
       method: 'POST',

@@ -53,6 +53,11 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 	if err != nil {
 		return nil, true, internalAPIError(err)
 	}
+	if put != nil {
+		if err := cron.ValidateJobInputEligibility(put.Definition.Native()); err != nil {
+			return nil, true, cronAPIError(ctx, cfg, err, projectID, uid, true)
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	release, err := federationcoord.TryBeginSync(ctx, federationcoord.Key(cfg.DB.InstanceUID(), projectID), cfg.DB, projectID)
@@ -89,6 +94,7 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 	if err != nil {
 		return nil, true, cronForwardUnavailable("federation transport is unavailable")
 	}
+	observeHubBusy(client)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	path := fmt.Sprintf("%s/api/v1/projects/%d", bindingOrigin, binding.HubProjectID)
 	var meta api.ProjectFederationBody
@@ -99,6 +105,9 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 		return nil, true, api.NewError(409, "federated_read_only", "owning hub does not support native cron writes", "Upgrade the hub, or run the command against it with --daemon <hub-name>.", nil)
 	}
 	if err := cfg.FederationPushPending(ctx, binding, cred); err != nil {
+		if busy := syncHubBusy(err, bindingOrigin); busy != nil {
+			return nil, true, busy
+		}
 		return nil, true, cronForwardUnavailable("pending federation push failed; no cron write was sent")
 	}
 	// Admission excludes rebind and leave, but a rejoin can rewrite the binding
@@ -134,8 +143,9 @@ func forwardCronJob(ctx context.Context, cfg ServerConfig, projectID int64, uid,
 	}
 	localCronIdentity(&out.Body.Job, projectID)
 	out.Body.Events = nil
-	if cfg.FederationWake != nil {
-		cfg.FederationWake()
+	// Only this project's binding pulls the write back from the hub.
+	if cfg.FederationWakeProject != nil {
+		cfg.FederationWakeProject(projectID)
 	}
 	return out, true, nil
 }
@@ -194,6 +204,9 @@ func cronHubRequest(ctx context.Context, client *http.Client, method, path strin
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	response, err := client.Do(req)
 	if err != nil {
+		if busy := forwardedHubBusy(err); busy != nil {
+			return busy
+		}
 		if method == http.MethodGet {
 			return cronForwardUnavailable("hub metadata is unavailable")
 		}

@@ -1035,7 +1035,7 @@ func (d *Store) enableProjectFederationTx(
 			if err != nil {
 				return db.FederationBinding{}, err
 			}
-			if err := reconcileFederatedLinkGroup(ctx, tx, groupProjectIDs, groupProjectIDs, 0, nil); err != nil {
+			if err := reconcileFederatedLinkGroup(ctx, tx, groupProjectIDs, groupProjectIDs, 0, nil, nil); err != nil {
 				return db.FederationBinding{}, err
 			}
 		}
@@ -1361,7 +1361,8 @@ func (d *Store) materializeFederatedProjectTx(
 			return err
 		}
 	}
-	issueIDs, err := reconcileFederatedIssues(ctx, tx, projectID, projection)
+	bumped := map[int64]struct{}{}
+	issueIDs, err := reconcileFederatedIssues(ctx, tx, projectID, projection, bumped)
 	if err != nil {
 		return err
 	}
@@ -1371,11 +1372,11 @@ func (d *Store) materializeFederatedProjectTx(
 	if err := reconcileFederatedComments(ctx, tx, projectID, issueIDs, projection); err != nil {
 		return err
 	}
-	if err := reconcileFederatedLabels(ctx, tx, projectID, issueIDs, projection); err != nil {
+	if err := reconcileFederatedLabels(ctx, tx, projectID, issueIDs, projection, bumped); err != nil {
 		return err
 	}
 	if reconcileLinks {
-		if err := reconcileFederatedLinks(ctx, tx, binding, projectID, issueIDs); err != nil {
+		if err := reconcileFederatedLinks(ctx, tx, binding, projectID, issueIDs, bumped); err != nil {
 			return err
 		}
 	}
@@ -1830,14 +1831,14 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 
 func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT l.type, peer.short_id, peer.uid, 0 AS incoming, l.author, l.created_at
+		SELECT l.type, peer.short_id, peer.uid, 0 AS incoming, l.author, CAST(l.created_at AS TEXT)
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.to_issue_id
 		 WHERE l.from_issue_id = ?
 		UNION ALL
 		SELECT l.type, peer.short_id, peer.uid,
 		       CASE WHEN l.type = 'related' THEN 0 ELSE 1 END AS incoming,
-		       l.author, l.created_at
+		       l.author, CAST(l.created_at AS TEXT)
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.from_issue_id
 		 WHERE l.to_issue_id = ?
@@ -1850,14 +1851,36 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.
 	var out []db.IssueDocumentLink
 	for rows.Next() {
 		var link db.IssueDocumentLink
-		var createdAt time.Time
+		var createdAt string
 		if err := rows.Scan(&link.Type, &link.ToShortID, &link.ToIssueUID, &link.Incoming, &link.Author, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan federation snapshot link: %w", err)
 		}
-		link.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)
+		link.CreatedAt, err = snapshotLinkCreatedAt(createdAt)
+		if err != nil {
+			return nil, fmt.Errorf("federation snapshot link %s %s: %w", link.Type, link.ToIssueUID, err)
+		}
 		out = append(out, link)
 	}
 	return out, rows.Err()
+}
+
+// snapshotLinkCreatedAt keeps valid RFC3339 link timestamps verbatim (preserving
+// both SQLite's fixed 3-digit millisecond default and nanosecond snapshot dates)
+// and normalizes non-RFC3339 SQLite datetime text to RFC3339 UTC. It rejects
+// text that parses as neither, so a corrupt row never reaches peers.
+func snapshotLinkCreatedAt(raw string) (string, error) {
+	if _, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return raw, nil
+	}
+	parsed, err := db.ParseFederatedTimestamp(raw)
+	if err != nil {
+		return "", err
+	}
+	utc := parsed.UTC()
+	if utc.Nanosecond()%int(time.Millisecond) == 0 {
+		return utc.Format(sqliteTimeFormat), nil
+	}
+	return utc.Format(time.RFC3339Nano), nil
 }
 
 func federationIssueComments(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentComment, error) {
@@ -2087,16 +2110,16 @@ func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) 
 }
 
 func reconcileFederatedIssues(
-	ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection,
+	ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection, bumped map[int64]struct{},
 ) (map[string]int64, error) {
 	existing, err := federatedIssueRowsByUID(ctx, tx, projectID, nil)
 	if err != nil {
 		return nil, err
 	}
-	return reconcileFederatedIssuesFromRows(ctx, tx, projectID, projection, existing)
+	return reconcileFederatedIssuesFromRows(ctx, tx, projectID, projection, existing, bumped)
 }
 
-func reconcileFederatedIssuesFromRows(ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection, existing map[string]federatedIssueRow) (map[string]int64, error) {
+func reconcileFederatedIssuesFromRows(ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection, existing map[string]federatedIssueRow, bumped map[int64]struct{}) (map[string]int64, error) {
 	out := map[string]int64{}
 	for _, issue := range projection.SortedIssues() {
 		uid := issue.UID
@@ -2130,7 +2153,7 @@ func reconcileFederatedIssuesFromRows(ctx context.Context, tx *sql.Tx, projectID
 			args = append(args, issue.Title, issue.Body)
 			args = append(args, row.id)
 			args = append(args, issueValues...)
-			_, err := tx.ExecContext(ctx, `
+			res, err := tx.ExecContext(ctx, `
 					UPDATE issues
 					   SET short_id = ?,
 					       title = ?,
@@ -2172,6 +2195,11 @@ func reconcileFederatedIssuesFromRows(ctx context.Context, tx *sql.Tx, projectID
 			if err != nil {
 				return nil, fmt.Errorf("update federated issue %s: %w", uid, err)
 			}
+			if bumped != nil {
+				if affected, aErr := res.RowsAffected(); aErr == nil && affected > 0 {
+					bumped[row.id] = struct{}{}
+				}
+			}
 			out[uid] = row.id
 			continue
 		}
@@ -2189,6 +2217,9 @@ func reconcileFederatedIssuesFromRows(ctx context.Context, tx *sql.Tx, projectID
 		id, err := res.LastInsertId()
 		if err != nil {
 			return nil, err
+		}
+		if bumped != nil {
+			bumped[id] = struct{}{}
 		}
 		out[uid] = id
 	}
@@ -2384,12 +2415,7 @@ type federatedCommentRow struct {
 // text, so the save paths must not treat equal text as an unchanged row.
 // Local writes and federation store the time in different text formats.
 func (r federatedCommentRow) sameEditTime(folded string) bool {
-	if r.editedAt == folded {
-		return true
-	}
-	stored, storedErr := time.Parse(time.RFC3339Nano, r.editedAt)
-	want, wantErr := time.Parse(time.RFC3339Nano, folded)
-	return storedErr == nil && wantErr == nil && stored.Equal(want)
+	return db.SameFederatedTimestamp(r.editedAt, folded)
 }
 
 func federatedExternalCommentOwnedTx(ctx context.Context, tx *sql.Tx, commentID int64) (bool, error) {
@@ -2448,17 +2474,42 @@ type federatedLabelKey struct {
 	label   string
 }
 
+func bumpUnbumpedRevisionsTx(ctx context.Context, tx *sql.Tx, issueIDs []int64, bumped map[int64]struct{}) error {
+	if len(issueIDs) == 0 {
+		return nil
+	}
+	var toBump []int64
+	for _, id := range issueIDs {
+		if _, already := bumped[id]; already {
+			continue
+		}
+		toBump = append(toBump, id)
+	}
+	if len(toBump) == 0 {
+		return nil
+	}
+	if err := bumpIssueRevisionsTx(ctx, tx, toBump); err != nil {
+		return err
+	}
+	if bumped != nil {
+		for _, id := range toBump {
+			bumped[id] = struct{}{}
+		}
+	}
+	return nil
+}
+
 func reconcileFederatedLabels(
-	ctx context.Context, tx *sql.Tx, projectID int64, issueIDs map[string]int64, projection db.FoldProjection,
+	ctx context.Context, tx *sql.Tx, projectID int64, issueIDs map[string]int64, projection db.FoldProjection, bumped map[int64]struct{},
 ) error {
 	existing, err := federatedLabelKeys(ctx, tx, projectID, nil)
 	if err != nil {
 		return err
 	}
-	return reconcileFederatedLabelsFromRows(ctx, tx, issueIDs, projection, existing)
+	return reconcileFederatedLabelsFromRows(ctx, tx, issueIDs, projection, existing, bumped)
 }
 
-func reconcileFederatedLabelsFromRows(ctx context.Context, tx *sql.Tx, issueIDs map[string]int64, projection db.FoldProjection, existing map[federatedLabelKey]struct{}) error {
+func reconcileFederatedLabelsFromRows(ctx context.Context, tx *sql.Tx, issueIDs map[string]int64, projection db.FoldProjection, existing map[federatedLabelKey]struct{}, bumped map[int64]struct{}) error {
 	desired := map[federatedLabelKey]struct{}{}
 	for _, key := range projection.PresentLabels() {
 		issueID, ok := issueIDs[key.IssueUID]
@@ -2467,6 +2518,7 @@ func reconcileFederatedLabelsFromRows(ctx context.Context, tx *sql.Tx, issueIDs 
 		}
 		desired[federatedLabelKey{issueID: issueID, label: key.Label}] = struct{}{}
 	}
+	var changedIssues []int64
 	for key := range existing {
 		if _, ok := desired[key]; ok {
 			continue
@@ -2475,6 +2527,7 @@ func reconcileFederatedLabelsFromRows(ctx context.Context, tx *sql.Tx, issueIDs 
 			`DELETE FROM issue_labels WHERE issue_id = ? AND label = ?`, key.issueID, key.label); err != nil {
 			return fmt.Errorf("delete stale federated label %s: %w", key.label, err)
 		}
+		changedIssues = append(changedIssues, key.issueID)
 	}
 	for key := range desired {
 		if _, ok := existing[key]; ok {
@@ -2485,8 +2538,9 @@ func reconcileFederatedLabelsFromRows(ctx context.Context, tx *sql.Tx, issueIDs 
 			key.issueID, key.label); err != nil {
 			return fmt.Errorf("insert federated label %s: %w", key.label, err)
 		}
+		changedIssues = append(changedIssues, key.issueID)
 	}
-	return nil
+	return bumpUnbumpedRevisionsTx(ctx, tx, changedIssues, bumped)
 }
 
 func federatedLabelKeys(ctx context.Context, tx *sql.Tx, projectID int64, stamp *federationRowHasher, issueScope ...string) (map[federatedLabelKey]struct{}, error) {
@@ -2541,12 +2595,13 @@ func reconcileFederatedLinks(
 	binding db.FederationBinding,
 	currentProjectID int64,
 	currentIssueIDs map[string]int64,
+	bumped map[int64]struct{},
 ) error {
 	projectIDs, err := federationBindingGroupProjectIDs(ctx, tx, binding)
 	if err != nil {
 		return err
 	}
-	return reconcileFederatedLinkGroup(ctx, tx, projectIDs, projectIDs, currentProjectID, currentIssueIDs)
+	return reconcileFederatedLinkGroup(ctx, tx, projectIDs, projectIDs, currentProjectID, currentIssueIDs, bumped)
 }
 
 func reconcileFederatedLinkGroup(
@@ -2556,17 +2611,19 @@ func reconcileFederatedLinkGroup(
 	ownedProjectIDs []int64,
 	currentProjectID int64,
 	currentIssueIDs map[string]int64,
+	bumped map[int64]struct{},
 ) error {
 	projection, err := federationGroupFoldProjection(ctx, tx, desiredProjectIDs)
 	if err != nil {
 		return err
 	}
-	return reconcileFederatedLinkProjection(ctx, tx, projection, desiredProjectIDs, ownedProjectIDs, currentProjectID, currentIssueIDs)
+	return reconcileFederatedLinkProjection(ctx, tx, projection, desiredProjectIDs, ownedProjectIDs, currentProjectID, currentIssueIDs, bumped)
 }
 
 func reconcileFederatedLinkProjection(
 	ctx context.Context, tx *sql.Tx, projection db.FoldProjection,
 	desiredProjectIDs, ownedProjectIDs []int64, currentProjectID int64, currentIssueIDs map[string]int64,
+	bumped map[int64]struct{},
 ) error {
 	issueIDs, err := federationGroupIssueIDs(ctx, tx, desiredProjectIDs, currentProjectID, currentIssueIDs, nil, nil)
 	if err != nil {
@@ -2576,10 +2633,10 @@ func reconcileFederatedLinkProjection(
 	if err != nil {
 		return err
 	}
-	return reconcileFederatedLinkRows(ctx, tx, projection, issueIDs, existing)
+	return reconcileFederatedLinkRows(ctx, tx, projection, issueIDs, existing, bumped)
 }
 
-func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.FoldProjection, issueIDs map[string]int64, existing map[db.FoldLinkKey]federatedLinkRow) error {
+func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.FoldProjection, issueIDs map[string]int64, existing map[db.FoldLinkKey]federatedLinkRow, bumped map[int64]struct{}) error {
 	desired := map[db.FoldLinkKey]federatedLinkRow{}
 	for _, edge := range projection.PresentLinks() {
 		key, state := edge.Key, edge.State
@@ -2610,6 +2667,7 @@ func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.F
 	if err := validateFederatedParentGraph(desired); err != nil {
 		return err
 	}
+	var changedIssues []int64
 	for key, row := range existing {
 		if _, ok := desired[key]; ok {
 			continue
@@ -2617,10 +2675,11 @@ func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.F
 		if _, err := tx.ExecContext(ctx, `DELETE FROM links WHERE id = ?`, row.id); err != nil {
 			return fmt.Errorf("delete stale federated link %s %s->%s: %w", key.Type, key.FromUID, key.ToUID, err)
 		}
+		changedIssues = append(changedIssues, row.fromID, row.toID)
 	}
 	for key, row := range desired {
 		if existingRow, ok := existing[key]; ok {
-			if existingRow.fromID == row.fromID && existingRow.toID == row.toID && existingRow.author == nonEmptyAuthor(row.author) && (row.createdAt == "" || existingRow.createdAt == row.createdAt) {
+			if existingRow.fromID == row.fromID && existingRow.toID == row.toID && existingRow.author == nonEmptyAuthor(row.author) && (row.createdAt == "" || db.SameFederatedTimestamp(existingRow.createdAt, row.createdAt)) {
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `
@@ -2632,6 +2691,7 @@ func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.F
 				row.fromID, row.toID, row.fromUID, row.toUID, row.typ, nonEmptyAuthor(row.author), row.createdAt, existingRow.id); err != nil {
 				return fmt.Errorf("update federated link %s %s->%s: %w", key.Type, key.FromUID, key.ToUID, err)
 			}
+			changedIssues = append(changedIssues, existingRow.fromID, existingRow.toID, row.fromID, row.toID)
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -2640,8 +2700,9 @@ func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.F
 			row.fromID, row.toID, row.fromUID, row.toUID, row.typ, nonEmptyAuthor(row.author), row.createdAt); err != nil {
 			return fmt.Errorf("insert federated link %s %s->%s: %w", key.Type, key.FromUID, key.ToUID, err)
 		}
+		changedIssues = append(changedIssues, row.fromID, row.toID)
 	}
-	return nil
+	return bumpUnbumpedRevisionsTx(ctx, tx, changedIssues, bumped)
 }
 
 func validateFederatedParentGraph(desired map[db.FoldLinkKey]federatedLinkRow) error {
@@ -2705,7 +2766,7 @@ func reconcileFederationBindingTransitionLinks(
 			return err
 		}
 		if err := reconcileFederatedLinkGroup(
-			ctx, tx, remainingProjectIDs, remainingProjectIDs, 0, nil,
+			ctx, tx, remainingProjectIDs, remainingProjectIDs, 0, nil, nil,
 		); err != nil {
 			return err
 		}
@@ -2731,7 +2792,7 @@ func reconcileFederationBindingTransitionLinks(
 	if err := removeIncompatibleFederatedBoundaryLinks(ctx, tx, current.ProjectID, currentProjectIDs); err != nil {
 		return err
 	}
-	return reconcileFederatedLinkGroup(ctx, tx, currentProjectIDs, currentProjectIDs, 0, nil)
+	return reconcileFederatedLinkGroup(ctx, tx, currentProjectIDs, currentProjectIDs, 0, nil, nil)
 }
 
 func removeFederatedBoundaryLinksBetweenProjectAndGroup(
@@ -2750,7 +2811,7 @@ func removeFederatedBoundaryLinksBetweenProjectAndGroup(
 	args = append(args, projectID)
 	args = append(args, groupArgs...)
 	//nolint:gosec // IN values use generated ? placeholders with separately bound integer IDs.
-	if _, err := tx.ExecContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 		DELETE FROM links
 		 WHERE id IN (
 			SELECT l.id
@@ -2759,10 +2820,27 @@ func removeFederatedBoundaryLinksBetweenProjectAndGroup(
 			  JOIN issues t ON t.id = l.to_issue_id
 			 WHERE (f.project_id = ? AND t.project_id IN (`+placeholders+`))
 			    OR (t.project_id = ? AND f.project_id IN (`+placeholders+`))
-		 )`, args...); err != nil {
+		 )
+		RETURNING from_issue_id, to_issue_id`, args...)
+	if err != nil {
 		return fmt.Errorf("remove former federation group boundary links: %w", err)
 	}
-	return nil
+	var changedIssues []int64
+	for rows.Next() {
+		var fromID, toID int64
+		if err := rows.Scan(&fromID, &toID); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan removed federation group boundary link: %w", err)
+		}
+		changedIssues = append(changedIssues, fromID, toID)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close removed federation group boundary links: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate removed federation group boundary links: %w", err)
+	}
+	return bumpIssueRevisionsTx(ctx, tx, changedIssues)
 }
 
 func removeIncompatibleFederatedBoundaryLinks(
@@ -2777,6 +2855,8 @@ func removeIncompatibleFederatedBoundaryLinks(
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT l.id,
+		       l.from_issue_id,
+		       l.to_issue_id,
 		       CASE WHEN f.project_id = ? THEN t.project_id ELSE f.project_id END AS peer_project_id
 		  FROM links l
 		  JOIN issues f ON f.id = l.from_issue_id
@@ -2793,14 +2873,16 @@ func removeIncompatibleFederatedBoundaryLinks(
 		return fmt.Errorf("list incompatible federation boundary links: %w", err)
 	}
 	var stale []int64
+	var changedIssues []int64
 	for rows.Next() {
-		var linkID, peerProjectID int64
-		if err := rows.Scan(&linkID, &peerProjectID); err != nil {
+		var linkID, fromID, toID, peerProjectID int64
+		if err := rows.Scan(&linkID, &fromID, &toID, &peerProjectID); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scan incompatible federation boundary link: %w", err)
 		}
 		if _, ok := compatible[peerProjectID]; !ok {
 			stale = append(stale, linkID)
+			changedIssues = append(changedIssues, fromID, toID)
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -2814,7 +2896,7 @@ func removeIncompatibleFederatedBoundaryLinks(
 			return fmt.Errorf("delete incompatible federation boundary link %d: %w", linkID, err)
 		}
 	}
-	return nil
+	return bumpIssueRevisionsTx(ctx, tx, changedIssues)
 }
 
 func normalizedFederationHubOrigin(raw string) (string, error) {

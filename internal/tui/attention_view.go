@@ -238,9 +238,7 @@ func (m Model) prepareAttentionListNavigation() (Model, tea.Cmd) {
 	if m.attention.returnToAttention && m.scope.projectID == 0 && !m.scope.allProjects {
 		m.scopeGen++
 		m.scope = scope{allProjects: true, scopeGen: m.scopeGen}
-		actor := m.list.actor
-		m.list = newListModel()
-		m.list.actor = actor
+		m.list = m.resetListModel()
 		m.cache.markStale()
 		m.detail.allProjects = true
 		cmd = m.fetchInitial()

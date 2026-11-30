@@ -175,6 +175,7 @@ type Storage interface {
 	PatchProjectMetadata(ctx context.Context, in PatchProjectMetadataIn) (PatchProjectMetadataOut, error)
 	DesignateInboxProject(ctx context.Context, in DesignateInboxProjectIn) (DesignateInboxProjectOut, error)
 	BatchProjectStats(ctx context.Context) (map[int64]ProjectStats, error)
+	BatchProjectAliases(ctx context.Context) (map[int64][]ProjectAlias, error)
 	AliasByID(ctx context.Context, id int64) (ProjectAlias, error)
 	AliasByIdentity(ctx context.Context, identity string) (ProjectAlias, error)
 	AttachAlias(ctx context.Context, projectID int64, identity, kind string) (ProjectAlias, error)
@@ -210,7 +211,9 @@ type Storage interface {
 	// idempotency lock can compare those events with the persisted receipt.
 	CloseIssueGuarded(ctx context.Context, p CloseIssueParams) (Issue, []Event, bool, error)
 	ReopenIssue(ctx context.Context, issueID int64, actor string) (Issue, *Event, bool, error)
-	SoftDeleteIssue(ctx context.Context, issueID int64, actor string) (Issue, *Event, bool, error)
+	ReopenIssueGuarded(ctx context.Context, p ReopenIssueParams) (Issue, *Event, bool, error)
+	// SoftDeleteIssue records a non-empty reason on its issue.soft_deleted event.
+	SoftDeleteIssue(ctx context.Context, issueID int64, actor, reason string) (Issue, *Event, bool, error)
 	RestoreIssue(ctx context.Context, issueID int64, actor string) (Issue, *Event, bool, error)
 	PurgeIssue(ctx context.Context, issueID int64, actor string, reason *string) (PurgeLog, error)
 	// PurgeProject permanently deletes an archived project and all its
@@ -223,7 +226,9 @@ type Storage interface {
 	ExpireAssignments(ctx context.Context, p ExpireAssignmentsParams) ([]Event, error)
 	UpdateOwner(ctx context.Context, issueID int64, newOwner *string, actor string) (Issue, *Event, bool, error)
 	UnassignOwner(ctx context.Context, issueID int64, actor string, expectedOwner *string) (Issue, *Event, bool, error)
+	UpdateOwnerGuarded(ctx context.Context, p UpdateOwnerParams) (Issue, *Event, bool, error)
 	UpdatePriority(ctx context.Context, issueID int64, newPriority *int64, actor string) (Issue, *Event, bool, error)
+	UpdatePriorityGuarded(ctx context.Context, p UpdatePriorityParams) (Issue, *Event, bool, error)
 	PatchIssueMetadata(ctx context.Context, in PatchIssueMetadataIn) (PatchIssueMetadataOut, error)
 	// ListDueNotificationIssueIDs returns live open issues that may be due at now,
 	// or hold an automatic inbox entry that may need cleanup.
@@ -501,6 +506,16 @@ type Storage interface {
 	// transaction. It changes nothing and returns ErrFederationPushAwaitsPull
 	// while the home has no other history of one of those issues.
 	AcknowledgeFederationPush(ctx context.Context, projectID, nextCursor int64, supersededEventUIDs []string) error
+	// AcknowledgeFederationPushEvents records specific local-origin events as
+	// accepted by the hub and advances the monotonic push cursor only through
+	// consecutive acknowledged events, keeping any earlier unresolved events
+	// pending.
+	AcknowledgeFederationPushEvents(ctx context.Context, projectID int64, eventUIDs []string) error
+	// IsFederationEventAcknowledged reports whether an event in projectID is
+	// already accepted on the hub (through the push cursor, an out-of-order
+	// acknowledgement marker, or a pulled remote event), excluding locally
+	// retained events and unpushed former-instance events.
+	IsFederationEventAcknowledged(ctx context.Context, projectID int64, eventUID string) (bool, error)
 	EnableFederationPush(ctx context.Context, projectID int64, cursor int64) (FederationBinding, error)
 	// DisableFederationPushWhenSettled turns push off for a direct spoke
 	// binding in the same transaction that proves no local-origin event above

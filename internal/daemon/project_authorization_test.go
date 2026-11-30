@@ -220,12 +220,12 @@ func (s *projectAccessBeforeIssueMutationStore) PatchIssueMetadata(
 }
 
 func (s *projectAccessBeforeIssueMutationStore) SoftDeleteIssue(
-	ctx context.Context, issueID int64, actor string,
+	ctx context.Context, issueID int64, actor, reason string,
 ) (db.Issue, *db.Event, bool, error) {
 	if err := s.runBefore(ctx, issueID); err != nil {
 		return db.Issue{}, nil, false, err
 	}
-	return s.Storage.SoftDeleteIssue(ctx, issueID, actor)
+	return s.Storage.SoftDeleteIssue(ctx, issueID, actor, reason)
 }
 
 func (s *projectAccessBeforeIssueMutationStore) RestoreIssue(
@@ -750,7 +750,7 @@ func TestProjectAccessPreservesSoftDeletedShowReads(t *testing.T) {
 			ProjectID: f.public.ID, Title: "Readable deleted issue", Author: "member",
 		})
 		require.NoError(t, err)
-		_, _, _, err = store.SoftDeleteIssue(t.Context(), deleted.ID, "member")
+		_, _, _, err = store.SoftDeleteIssue(t.Context(), deleted.ID, "member", "")
 		require.NoError(t, err)
 		status, _, body := f.request(t, http.MethodGet,
 			fmt.Sprintf("/api/v1/projects/%d/issues/%s?include_deleted=true", f.public.ID, deleted.ShortID),
@@ -770,7 +770,7 @@ func TestProjectAccessPreservesSoftDeletedShowReads(t *testing.T) {
 			FromIssueID: live.ID, ToIssueID: deletedPeer.ID, Type: "related", Author: "member",
 		})
 		require.NoError(t, err)
-		_, _, _, err = store.SoftDeleteIssue(t.Context(), deletedPeer.ID, "member")
+		_, _, _, err = store.SoftDeleteIssue(t.Context(), deletedPeer.ID, "member", "")
 		require.NoError(t, err)
 		status, _, body = f.request(t, http.MethodGet,
 			fmt.Sprintf("/api/v1/projects/%d/issues/%s", f.public.ID, live.ShortID),
@@ -1277,6 +1277,17 @@ func (s *projectAccessBeforeReopenStore) ReopenIssue(
 	return s.Storage.ReopenIssue(ctx, issueID, actor)
 }
 
+func (s *projectAccessBeforeReopenStore) ReopenIssueGuarded(
+	ctx context.Context, params db.ReopenIssueParams,
+) (db.Issue, *db.Event, bool, error) {
+	if s.before != nil {
+		before := s.before
+		s.before = nil
+		before(params.IssueID)
+	}
+	return s.Storage.ReopenIssueGuarded(ctx, params)
+}
+
 func (s *projectAccessBeforeCommentsReadStore) ReadCommentGraph(ctx context.Context, query db.CommentGraphQuery) (db.CommentGraphData, error) {
 	if s.before != nil {
 		before := s.before
@@ -1688,7 +1699,9 @@ func TestProjectAccessCompoundAndMovedEvents(t *testing.T) {
 		status, _, body := f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events", f.public.ID), "nonmember", nil, nil)
 		assert.Equal(t, http.StatusOK, status, string(body))
 		assert.NotContains(t, string(body), f.issue.UID, "every compound peer must be authorized")
-		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: f.issue.ID, FromProjectID: f.private.ID, ToProjectID: f.public.ID, IfMatchRev: f.issue.Revision, Actor: "member"})
+		movedIssue, err := store.IssueByID(t.Context(), f.issue.ID)
+		require.NoError(t, err)
+		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: f.issue.ID, FromProjectID: f.private.ID, ToProjectID: f.public.ID, IfMatchRev: movedIssue.Revision, Actor: "member"})
 		require.NoError(t, err)
 		for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/events", f.public.ID), "/api/v1/ui/snapshot?view=all-open&include_history=true&selected_issue_uid=" + f.visible.UID} {
 			status, _, body := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
@@ -1697,7 +1710,9 @@ func TestProjectAccessCompoundAndMovedEvents(t *testing.T) {
 		}
 		// Moving a public issue into a private project also hides its earlier
 		// public events, which carry the original title and issue UID.
-		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: peer.ID, FromProjectID: f.public.ID, ToProjectID: f.private.ID, IfMatchRev: peer.Revision, Actor: "member"})
+		movedPeer, err := store.IssueByID(t.Context(), peer.ID)
+		require.NoError(t, err)
+		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: peer.ID, FromProjectID: f.public.ID, ToProjectID: f.private.ID, IfMatchRev: movedPeer.Revision, Actor: "member"})
 		require.NoError(t, err)
 		status, _, body = f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/events", f.public.ID), "nonmember", nil, nil)
 		assert.Equal(t, http.StatusOK, status, string(body))
@@ -1903,7 +1918,7 @@ func TestProjectAccessAnonymousPrivateNetworkLeaseActions(t *testing.T) {
 func TestProjectAccessArchivedSelectionIsIndistinguishable(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := newProjectAccessFixture(t, store)
-		_, _, _, err := store.SoftDeleteIssue(t.Context(), f.issue.ID, "member")
+		_, _, _, err := store.SoftDeleteIssue(t.Context(), f.issue.ID, "member", "")
 		require.NoError(t, err)
 		ctx := db.WithAuthorizedProjects(t.Context(), []string{f.public.UID})
 		data, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", SelectedIssueUID: f.issue.UID})

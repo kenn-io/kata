@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-11-21
+last_edited: 2026-11-29
 ---
 
 # Configuration
@@ -217,7 +217,7 @@ object as the parsed event stream.
 | `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
 | `KATA_TRANSCRIPT_SESSION_ID` | Explicit current closing session ID. Used only when close transcript attachment is enabled; overrides the configured session variables. |
 | `KATA_INBOX_USER` | Exact actor or `actor/teammate` inbox address for `kata inbox` when `--for` is omitted and the TUI Attention view (`T`), which otherwise falls back to the authenticated actor. It does not set attribution and is independent of `KATA_AUTHOR` and `KATA_TEAMMATE`. |
-| `KATA_SERVER` | Remote daemon URL. Skips local discovery and auto-start. |
+| `KATA_SERVER` | Explicit daemon endpoint: HTTP(S), or `unix:///absolute/path/daemon.sock`. Skips local discovery and auto-start. |
 | `KATA_AUTH_TOKEN` | Bearer token for daemon API auth. |
 | `KATA_AUTH_TOKEN_FILE` | Overrides `[auth].token_file`. A nonempty `KATA_AUTH_TOKEN` continues to win. A selected file failure stops startup and client construction. |
 | `KATA_LISTEN` | Daemon API bind address. Overrides `listen` in the daemon config; `--listen` wins over both. |
@@ -243,7 +243,7 @@ object as the parsed event stream.
 | `KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES` | Set to `1` to permit tokenless writes and event streams on a literal private-IP daemon bind. |
 | `KATA_ALLOW_IDENTITY_CONNECTOR_ADMINISTRATION` | Set to `1` to let database-backed identity tokens administer connectors and external-root bridges. Off by default. |
 | `KATA_ALLOW_INSECURE` | Set to `1` or `true` to allow a configured remote daemon hostname over plain HTTP. Federation uses `kata federation enroll --allow-insecure` and `kata federation join --allow-insecure` instead because enrollment credentials are stored separately. |
-| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s`; raise it for bulk imports. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. |
+| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s` per daemon request. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. |
 | `KATA_AUTOSTART` | Internal process marker for an automatically started daemon; it does not override the client `autostart` policy. |
 | `KATA_AUTOSTART_IDLE_TIMEOUT` | Overrides `autostart_idle_timeout`. Empty or `0` disables idle shutdown; positive values must be at least `10s`. |
 | `KATA_LINEAR_TOKEN` | Default daemon-owned Linear credential; `[linear_sync].token_env` selects another variable. |
@@ -367,6 +367,21 @@ version = 1
 [server]
 url = "http://100.64.0.5:7777"
 ```
+
+Not in the latest release yet: `KATA_SERVER`, workspace `server.url`, and
+catalog `url` entries also accept `unix:///absolute/path/daemon.sock`. An explicit socket is dialed
+without a runtime record and never starts a detached daemon or falls back to
+another database. Requests fail if the selected socket is unavailable. Use the
+existing `KATA_AUTH_TOKEN_FILE` or global auth configuration when it requires a
+bearer credential.
+
+An explicit socket is not a pinned local-home profile: clients do not assume it
+can access the caller's filesystem. `kata ui` requires an HTTP(S) browser origin
+and does not substitute a local gateway for an explicit Unix API target.
+Named socket entries remain URL targets, not `local = true` profiles. Their
+credentials use the existing catalog precedence; a separate
+`KATA_AUTH_TOKEN_FILE` does not replace a selected catalog token file. The
+existing deliberate `KATA_AUTH_TOKEN` override still applies.
 
 `KATA_SERVER` takes precedence over the local file unless a command passes
 `--daemon <name>`.
@@ -522,12 +537,20 @@ You can configure the terminal UI in `<KATA_HOME>/config.toml`:
 ```toml
 [tui]
 confirm_quit = false
+limit = 5000
 ```
 
 When `confirm_quit = false`, pressing `q` quits immediately when no input or
 dialog is open. Omit the setting or set it to `true` to keep the default quit
-confirmation. `Ctrl+C` remains an immediate quit shortcut in those views. This
-is a client preference and does not change the daemon or other clients.
+confirmation. `Ctrl+C` remains an immediate quit shortcut in those views.
+
+`limit` sets the maximum number of issues `kata tui` loads into its list view.
+When omitted, `kata tui` loads up to 2,000 issues. Set `limit = 0` to disable
+the cap and load every matching issue. Passing `--limit` to `kata tui` overrides
+this setting for one run. Negative values are rejected.
+
+These settings are client preferences and do not change the daemon or other
+clients.
 
 ## Daemon config
 
@@ -648,7 +671,18 @@ overrides, and empty or whitespace-only values leave the config-file value
 unchanged. Plain `kata daemon start` starts the daemon in the background and
 returns once startup is confirmed; for service-manager and hosted deployments,
 use `kata daemon start --foreground`. Auto-started daemons also read the
-config-file listener value. An empty `[storage].dsn` means no storage override,
+config-file listener value.
+
+Not in the latest release yet: on Linux, `socket_activation = "systemd"` adopts
+one systemd-owned Unix stream listener and requires foreground startup. It conflicts
+with API bind overrides and disables detached startup, stale-version replacement
+and Kata-controlled restart for that home, even while the daemon is stopped.
+`kata daemon stop` refuses only a running managed daemon.
+The empty or absent value preserves ordinary behavior. Use the service manager
+for lifecycle changes; see [Unix socket activation](../operations/socket-activation.md)
+for listener permissions, credentials and systemd user units.
+
+An empty `[storage].dsn` means no storage override,
 and environment variables or the default database path still apply.
 
 Daemon bearer credentials resolve in the order `[auth].token` >

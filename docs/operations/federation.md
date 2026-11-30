@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-11-25
+last_edited: 2026-11-27
 ---
 
 # Federation
@@ -483,6 +483,16 @@ already exists on the spoke and whether to print `--adopt-existing`. The
 generated token printed in the `kata federation join ...` command is a separate
 spoke transport credential.
 
+Spoke probes selected by an environment or workspace URL are anonymous; they
+do not use ambient hub credentials or inspect an unselected active catalog
+entry, even if its URL matches the spoke. An unavailable unselected ambient
+token file does not block these probes. Named catalog entries and pinned local profiles use their
+own selected credentials. An active legacy `local = true` entry without a
+profile home also uses its catalog credential for the current home's daemon,
+over either TCP or Unix. An unavailable selected credential remains an error.
+Unix catalog entries can select spokes but are excluded from HTTP hub matching;
+`--hub-url` still requires an HTTP(S) endpoint.
+
 If you omit the project argument and `--project`, `enroll` finds the project
 from your `.kata.toml` or Git alias and sends only that name or alias to the
 hub. An unbound directory fails with `project_not_initialized`, and a missing
@@ -696,8 +706,7 @@ Held polls need a few things from the deployment:
 - A hub holds at most 32 polls per available CPU, accounting for `GOMAXPROCS`
   and Linux CPU quotas, up to 256 total. Each spoke
   credential can hold at most half the total limit, up to 32, or 16 on a
-  one-CPU hub. Signed polls can use at most half of the hub's federation control
-  slots. Past a limit the hub answers at once. A shared watch stays multiplexed,
+  one-CPU hub. Past a limit the hub answers at once. A shared watch stays multiplexed,
   polling all of its projects with one unwaited watch per jittered interval
   while retrying a held watch with growing jittered delays up to 16 intervals;
   a solo binding records the quiet check and falls back to its interval while
@@ -722,6 +731,15 @@ observe wake activity and co-occurring buckets on a move. Notifications omit
 project IDs and issue content. A listener also wakes its held polls after
 reconnecting to cover notifications missed while disconnected.
 
+Each interval syncs every bound project. Between intervals, a local write wakes
+a sync for the project it changed only, so its push stays prompt without
+polling the hub for the other projects. Moving an issue wakes every project,
+because the push to the destination can depend on events another project has
+not pushed yet. Work accepted from a downstream relay and a forwarded
+cron write each wake only their own project. Events the runner pulled from a
+hub do not wake it again. Joining, rebinding, leaving, signing changes and
+configuration changes wake a sync for every project.
+
 Sync runs in turns. In one turn for a project, the runner pushes and pulls at
 most 8 batches per stream and direction (1000 deliveries per event or receipt
 batch, 32 manifest offers per artifact batch) and then yields so it can serve
@@ -736,7 +754,7 @@ reset checkpoint; a later turn does.
 
 ### Refused and unavailable hubs
 
-On current `main` (unreleased), the runner backs off a project whose hub keeps
+In Kata 0.24.0 and later, the runner backs off a project whose hub keeps
 turning it away, so a spoke with many projects stops sending the hub a request
 for each one on every interval and every local write:
 
@@ -2379,15 +2397,22 @@ that carry a different hash, materializes the batch, and returns the advanced
 push cursor.
 
 An event can touch an issue that the hub now holds in a project the spoke has
-not joined, for example after another peer moved the issue. When that happens,
-the hub rejects the batch with `403 federation_project_not_enrolled`. The error
+not joined, for example after another peer moved the issue. Direct spokes send
+`partial_not_enrolled=true` on ordinary pushes so the hub accepts and
+materializes unrelated events in the same batch while withholding only the
+offending events (and intra-batch dependents) in `refused_events`. Each refusal
 names the issue without naming its current project, because the spoke has not
 joined that project. `auth_invalid` is reserved for a failure of the spoke's
-own credential. The spoke still pulls, so hub changes keep arriving and the
-move takes the issue out of the joined project. The spoke's other unsent
-changes in that project wait behind the refused event. To send them, ask the
-hub operator which project holds the issue, join it with push access and the
-same actor, and sync again.
+own credential. The spoke records the accepted events out of order without
+advancing its push cursor past the refused events, surfaces the
+`federation_project_not_enrolled` refusal in sync status, and still pulls so
+hub changes keep arriving and the move takes the issue out of the joined
+project. Unrelated local edits continue pushing on subsequent syncs, while the
+refused events stay held until you join the issue's current project with push
+access and the same actor (or the issue moves back to a joined project) and
+sync again. Older hubs that ignore `partial_not_enrolled=true` reject the batch
+with `403 federation_project_not_enrolled`; the spoke still pulls and surfaces
+the refusal.
 
 On SQLite, ordinary issue pushes fold the histories of touched issues and
 reconcile only their projection rows. Cron events add the project's complete
@@ -2902,7 +2927,7 @@ A relay checkpoint can contain links between projects in the same group and
 root. An older peer receives `409 unsupported_event_features` naming
 `relay_cross_links_v1`; upgrade that peer and retry.
 
-On current `main` (unreleased), automatic retries wait at least the greater of
+In Kata 0.24.0 and later, automatic retries wait at least the greater of
 one minute and the sync interval, doubling to a ceiling of the greater of five
 minutes and the interval. Other projects keep syncing. Local edits stay
 available locally and wait until the next due attempt to reach the hub.

@@ -90,13 +90,11 @@ func (m Model) handleInboxProjectLoaded(msg inboxProjectLoadedMsg) (Model, tea.C
 		return m.inboxNotice("No Inbox project designated")
 	}
 	m.inboxReturn = &inboxReturnState{scope: m.scope, list: m.list, detail: m.detail, view: m.view, prevView: m.prevView, focus: m.focus}
-	actor := m.list.actor
 	m.scopeGen++
 	m.scope = scope{projectID: msg.project.ID, projectName: msg.project.Name, inbox: true,
 		scopeGen:      m.scopeGen,
 		homeProjectID: m.scope.homeProjectID, homeProjectName: m.scope.homeProjectName}
-	m.list = newListModel()
-	m.list.actor = actor
+	m.list = m.resetListModel()
 	m.list.inboxOnly = true
 	m.list.viewMode = issueListViewFlat
 	m.detail = newDetailModel()
@@ -124,6 +122,8 @@ func (m Model) leaveInbox() (Model, tea.Cmd) {
 	m.scopeGen++
 	previous.scope.scopeGen = m.scopeGen
 	m.scope, m.list, m.detail = previous.scope, previous.list, previous.detail
+	// The saved list may hold an ask whose answer is now dropped.
+	m.list.ranked = m.list.ranked.discardInFlight()
 	m.view, m.prevView, m.focus = previous.view, previous.prevView, previous.focus
 	m.cache.drop()
 	m.pendingRefetch = false

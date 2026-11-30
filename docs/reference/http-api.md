@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-11-24
+last_edited: 2026-11-28
 ---
 
 # HTTP API schema
@@ -81,6 +81,10 @@ CLI commands and flags, such as `--force`, rather than request fields. Hints for
 errors that only direct API calls can trigger may name request fields. In
 scripts, branch on `code` instead of matching `message` or `hint`.
 
+HTTP 429 with code `server_busy` means an upstream hub refused the request
+because it is busy. The message names the hub. A `Retry-After` header, when
+present, states when to retry.
+
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
 ```
@@ -138,16 +142,37 @@ even in an archived project, and otherwise it returns `404 not_found`.
 
 ## Editing an issue safely
 
-Pass the edit precondition in the request body rather than in `If-Match`,
-because `If-Match` checks the issue `revision`, which a title or body edit does
-not change. On `PATCH /projects/{project_id}/issues/{ref}`, send the
-`content_revision` you read as `expected_content_revision`. The daemon compares
-it against the stored value in the same transaction as the write, so if someone
-edited the title or body in between, the request returns HTTP 412 with code
-`revision_conflict` and writes nothing, including any priority, owner, or link
-changes in the same payload. To make an unconditional edit, omit
-`expected_content_revision`. A new issue starts at `content_revision` `0`, so
-send `0` instead of omitting the field.
+Issue rows track two independent revision counters:
+
+- `revision` advances when an issue's status, owner, priority, metadata, labels,
+  or links change (a link write advances both endpoint issues' revisions;
+  replacing a parent also advances the old and new parent). Creating an issue
+  with initial links advances each linked existing issue's `revision` once; the
+  new issue starts at `1`. Read linked targets again before sending `If-Match`.
+- `content_revision` starts at `0` on a new issue and advances when an edit
+  changes the title or body.
+
+Existing-issue write routes accept an optional `If-Match: "rev-N"` header
+checked against `revision` in the same transaction as the write: `PATCH`
+`/projects/{project_id}/issues/{ref}`, `POST` `.../actions/reopen`, `POST`
+`.../actions/assign`, `POST` `.../actions/unassign`, `POST` `.../actions/priority`,
+`POST` `.../labels`, `PATCH` `.../labels`, `DELETE` `.../labels/{label}`,
+`POST` `.../links`, and `DELETE` `.../links/{link_id}` (in addition to
+metadata patches, close, and move). Omit `If-Match` for an unconditional write.
+An empty or malformed `If-Match` header returns HTTP `400` with code
+`validation`. A stale `If-Match` returns HTTP `412` with code
+`revision_conflict` and writes nothing, even when the requested write would be a
+no-op. No-op writes with a matching `If-Match` return `200` without advancing
+`revision`.
+
+To guard title or body edits on `PATCH /projects/{project_id}/issues/{ref}`,
+send the `content_revision` you read as `expected_content_revision`. You can
+combine `If-Match` and `expected_content_revision` in the same request; the
+daemon checks both in the write transaction, so a mismatch on either returns
+HTTP `412` with code `revision_conflict` and writes nothing, including any
+priority, owner, or link changes in the same payload. Omit
+`expected_content_revision` to skip the content check, or send `0` for an
+unedited issue.
 
 ## Recurrence timezones
 
@@ -308,6 +333,10 @@ and refuse to render issue detail.
 
 API contract versions advance independently of Kata release versions:
 
+- Kata 0.24.0 includes API `0.71.0` (the changes from `0.44.0` through `0.71.0`
+  below). Direct-spoke hub semantic search requires `0.55.0`, held federation
+  polls require `0.67.0`, atomic label swaps require `0.70.0`, and multiplexed
+  federation event watches require `0.71.0`.
 - Kata 0.23.0 includes API `0.43.0`. Local embeddings setup requires `0.42.0`,
   and MCP Events require `0.43.0`.
 - Kata 0.22.0 includes API `0.41.0`, and Kata 0.21.0 includes API `0.40.0` (the
@@ -354,6 +383,10 @@ access controller, a soft-deleted issue's history always returns
 `issue_not_found`. The daemon uses `actor` only with `issue=` on a soft-deleted
 issue and ignores it otherwise.
 
+`POST /api/v1/projects/{project_id}/issues/{ref}/actions/delete` records its
+optional `reason` on the `issue.soft_deleted` event, so whoever reads that
+history sees why the issue was deleted.
+
 If you need close evidence, pass `include_effective_close_event_uid=true`. When
 a visible native close currently supplies the issue's closed status, the
 response includes `effective_close_event_uid`. The daemon chooses that event
@@ -373,14 +406,23 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.77.0` | `GET /api/v1/projects` accepts `include=aliases` (combinable with `stats` and `archived`) to return each active project's aliases in one request. |
+| `0.76.0` | Adds `getCronJobInputs` to resolve declared cron inputs and diagnostics. |
+| `0.75.0` | Existing-issue write routes (edit, reopen, assign, unassign, priority, labels, and links) accept an optional `If-Match: "rev-N"` precondition header; priority, label, and link changes (on both endpoints, including initial links on issue creation) advance `issues.revision`. |
+| `0.74.0` | Direct-spoke ingest (`POST /api/v1/projects/{project_id}/federation/events:ingest`) accepts optional `partial_not_enrolled=true` and returns optional `refused_events` for events touching issues in unenrolled projects (plus intra-batch dependents) while accepting unrelated events in the same batch. |
+| `0.73.0` | `POST /api/v1/projects/{project_id}/issues/{ref}/actions/delete` records its `reason` on the `issue.soft_deleted` event. |
+| `0.72.0` | Forwarded hub requests report busy refusals as `429 server_busy` and preserve `Retry-After` hints. |
 | `0.71.0` | Federation event watches hold one request for many projects; event polls advertise `X-Kata-Federation-Watch-Max`. |
 | `0.70.0` | Added `PATCH /api/v1/projects/{project_id}/issues/{ref}/labels`, which applies `add` and `remove` label lists in one transaction and answers with the issue's resulting `labels`. |
 | `0.69.0` | Close responses can include a `parent_ready` issue reference. |
+| `0.68.0` | Rejects priority labels (`p0` through `p4` and `priority:` prefixes) on label add, issue create, and recurrence template writes. |
 | `0.67.0` | Federation event polls accept `wait` and advertise `X-Kata-Federation-Poll-Wait-Max`. |
 | `0.66.0` | Federation search accepts `auto` and reports its effective mode, matched fields, and any fallback reason. |
+| `0.65.0` | Exposes the effective close event in selected task snapshots. |
 | `0.64.0` | Routes shared-project attachments to their Docbank origin. Attachment references can include `origin`; the UI attachment capability is enabled when the daemon has a local Docbank or any enabled spoke binding. A disabled spoke rejects uploads and links with `503 federation_offline`, even when it has a local vault. Federation peers advertise `docbank_origin_v1` before receiving origin references. |
 | `0.63.0` | Browser issue reference resolution accepts a project name or UID and qualified references without a project ID. |
 | `0.62.0` | Federation peers advertise `relay_cross_links_v1` in `X-Kata-Event-Features`. A common root can link issues across projects with a shared relay audience. Relays check access to each referenced project they can resolve before releasing events or checkpoints, and pause for older peers with `409 unsupported_event_features` at crossing links or links with unresolved endpoints. An unresolved endpoint may belong to another project. |
+| `0.61.0` | Federation status reports the runner retry schedule for a refused or unavailable spoke binding. |
 | `0.60.0` | Enrollment join instructions use the signing hub's external URL and include signing key placeholders. |
 | `0.59.0` | Schedule and deadline civil dates and times accept an explicit `[Zone]` suffix. |
 | `0.58.0` | `GET /api/v1/projects/{project_id}/events` accepts `actor` so callers who may restore a soft-deleted issue can read its history. |

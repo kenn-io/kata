@@ -145,7 +145,7 @@ func TestProjectAccessCommittedPatchReleasedAfterConcurrentDelete(t *testing.T) 
 		f = projectAccessFixtureWithStorage(t, f, projectAccessReleaseStore{
 			Storage: store,
 			afterPatch: func(db.PatchIssueMetadataOut) {
-				_, _, _, err := store.SoftDeleteIssue(t.Context(), f.issue.ID, "admin")
+				_, _, _, err := store.SoftDeleteIssue(t.Context(), f.issue.ID, "admin", "")
 				require.NoError(t, err)
 			},
 		})
@@ -684,9 +684,11 @@ func TestProjectAccessCachedHistoryWithheldAfterReferencedIssueMoved(t *testing.
 							return
 						}
 						moved = true
-						_, err := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
+						current, err := store.IssueByID(t.Context(), f.issue.ID)
+						require.NoError(t, err)
+						_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{
 							IssueID: f.issue.ID, FromProjectID: f.private.ID, ToProjectID: hidden.ID,
-							IfMatchRev: f.issue.Revision, Actor: "admin",
+							IfMatchRev: current.Revision, Actor: "admin",
 						})
 						require.NoError(t, err)
 					},

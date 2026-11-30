@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-21
+last_edited: 2026-11-29
 ---
 
 # CLI reference
@@ -84,7 +84,7 @@ Kata writes errors to stderr in your selected output mode.
 | 4 | Not found. |
 | 5 | Conflict. |
 | 6 | Confirmation required. |
-| 7 | Daemon unavailable. |
+| 7 | Daemon unavailable or server busy. |
 | 8 | Wait timeout. |
 
 CLI panics exit with code 1 as internal errors, while daemon and background task
@@ -267,11 +267,11 @@ this text in a harness-native response. To load it in every session, see
 
 ## Agent setup
 
-In unreleased builds, `kata agent setup [<harness>...]` installs user hooks for
-the agents you name. If you pass no names, it selects installed Claude Code and
-Codex. To check readiness without installing anything, add `--check`. When Codex
-hooks need review, open Codex and run `/hooks`. The command exits with code 1
-when a selected agent needs attention.
+In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
+for the agents you name. If you pass no names, it selects installed Claude Code
+and Codex. To check readiness without installing anything, add `--check`. When
+Codex hooks need review, open Codex and run `/hooks`. The command exits with
+code 1 when a selected agent needs attention.
 
 ## Agent hook
 
@@ -1256,7 +1256,7 @@ kata reopen <ref> [--comment TEXT]
 Delete, restore, and purge:
 
 ```sh
-kata delete <ref> --force --confirm "DELETE <qualified-id>"
+kata delete <ref> --force --confirm "DELETE <qualified-id>" [--reason TEXT]
 kata restore <ref>
 kata purge <ref> --force --confirm "PURGE <qualified-id>"
 ```
@@ -1265,6 +1265,11 @@ kata purge <ref> --force --confirm "PURGE <qualified-id>"
 confirmation string is the issue's qualified short ID, for example
 `DELETE kata#abc4`. Agents must not run `delete` or `purge` unless the user
 explicitly asks for that exact operation and ref.
+
+`delete --reason` records why on the issue's `issue.soft_deleted` event, so
+whoever reads the deleted issue's history before restoring it sees the reason.
+It needs a daemon that reports API 0.73.0 or newer; an older daemon gets an
+upgrade message and the issue is not deleted.
 
 ## Labels, ownership, and claiming
 
@@ -2022,15 +2027,22 @@ kata quickstart
 kata version [--json]
 kata --version
 kata update [--check] [--force] [--yes]
-kata tui [issue-ref]
+kata tui [issue-ref] [--limit N] [--mouse] [--uid-format none|short|full]
 ```
 
 Search stays visible above the issue list and the **Jobs**, **Runs**, and
 **Workflows** lists. To edit the current query, press `/` or, with `--mouse`,
 click the search line.
+In the issue list, press `ctrl+t` in the search line to have the daemon rank the
+project's issues instead of filtering the loaded rows. Of the daemon's best 50
+hits, the TUI shows those among the issues it has loaded (2,000 by default), and
+a note counts the rest; see
+[search by meaning in the TUI](../guide/semantic-search.md#search-by-meaning-in-the-tui).
 
-`kata tui` asks for confirmation when you press `q`. To quit immediately, set
-`[tui] confirm_quit = false`; see
+By default, `kata tui` loads up to 2,000 issues into the list view. Pass
+`--limit N` for one run or set `[tui] limit` in `<KATA_HOME>/config.toml` to
+change the cap (`0` disables the limit). `kata tui` asks for confirmation when
+you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
 
 ### Diagnosing setup
@@ -2192,7 +2204,10 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. The command exits 0 only when the
+survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+by systemd socket activation shows `managed: systemd socket activation` in
+human output, `socket_activation: "systemd"` in JSON, and
+`socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the
 selected daemon is ready. Stopped or unavailable selections and the
 `version_mismatch` state exit 7, an unknown named daemon exits 3, and other
 invalid routing configuration, such as a malformed `KATA_SERVER` URL, exits 1.
@@ -2224,10 +2239,15 @@ Failures known to occur before transmission omit that warning. Other remote
 services, including federation hubs, keep their command-specific error
 classification.
 
+When a server remains busy after retries, commands report `server_busy` and
+exit with code 7. The message identifies the server that refused the request.
+
 `kata agent-instructions` is an alias for `kata quickstart`. For TCP listener
 auth modes, including trusted private-network bearer auth, read-only
 experiments, and explicit tokenless private-network writes, see
 [Remote daemon](../operations/remote-daemon.md).
+
+### Terminal UI
 
 `kata tui` opens the interactive issue browser. To open an issue's detail view
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
@@ -2400,8 +2420,10 @@ federation lease, reopening an issue closed for a reason other than `done`, and
 switching daemons. Except when restoring a deletion, undo reads the affected
 issue or exact link and refuses an observed conflicting change. It skips that
 history entry without changing the issue, so pressing `u` again reaches earlier
-edits. The revision check also rejects intervening status or owner changes,
-including changes away and back to the same value. These checks are not atomic.
+edits. The revision check also rejects intervening changes to status, owner, priority,
+metadata, labels, or links (including initial links added when creating another
+issue), as well as changes away and back to the same value. These checks are not
+atomic.
 Another client can edit the same field between the read and the undo write. A
 failed write with an uncertain outcome clears the undo history rather than
 risking a second change.
@@ -2708,6 +2730,7 @@ route.
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
+kata cron job inputs <job-uid> --json
 kata cron job edit <job-uid>
 kata cron workflow edit <workflow-uid>
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
