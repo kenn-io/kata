@@ -1462,9 +1462,9 @@ compared, so a request from any teammate of `<actor>` matches, and an
 not verify who wrote it: any actor allowed to write issue metadata can store a
 request with another actor's name in `from`. Use the full stored value from
 the conflict or the issue's metadata, including any federation suffix. The inbox
-shows the display name without that suffix. Broadcast, reply, and `--no-replace` requests sent
-through a push-enabled spoke use its bound actor; ordinary targeted sends store
-the resolved sender.
+shows the display name without that suffix. Broadcasts and replies sent
+through a push-enabled spoke use its bound actor; ordinary targeted sends,
+including `--no-replace` sends without `--re`, store the resolved sender.
 Retries with `--no-replace` also refuse an identical request already in the slot.
 Both checks run inside the write on the daemon that handles the request, so
 they hold against concurrent senders to that daemon. They do not coordinate
