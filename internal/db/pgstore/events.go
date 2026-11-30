@@ -497,10 +497,21 @@ func (s *Store) nextEventHLCTx(ctx context.Context, tx *sql.Tx, now time.Time) (
 	if s.eventClockDB == nil {
 		return db.EventHLCTimestamp{}, errors.New("postgres event clock reader is unavailable")
 	}
+	reader, err := s.eventClockDB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	if err != nil {
+		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
+	}
+	defer func() { _ = reader.Rollback() }()
+	if _, err := reader.ExecContext(ctx, `LOCK TABLE events IN ACCESS SHARE MODE NOWAIT`); err != nil {
+		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
+	}
 	var last db.EventHLCTimestamp
-	err := s.eventClockDB.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events
+	err = reader.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events
       ORDER BY hlc_physical_ms DESC, hlc_counter DESC LIMIT 1`).Scan(&last.PhysicalMS, &last.Counter)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
+	}
+	if err := reader.Commit(); err != nil {
 		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
 	}
 	var written sql.NullString
@@ -509,16 +520,14 @@ func (s *Store) nextEventHLCTx(ctx context.Context, tx *sql.Tx, now time.Time) (
 	}
 	// An unset setting reads as NULL; one that an earlier transaction set on
 	// this connection reads as an empty string.
+	var own db.EventHLCTimestamp
 	if written.String != "" {
-		own, err := parseEventClockSetting(written.String)
+		own, err = parseEventClockSetting(written.String)
 		if err != nil {
 			return db.EventHLCTimestamp{}, err
 		}
-		if own.PhysicalMS > last.PhysicalMS || (own.PhysicalMS == last.PhysicalMS && own.Counter > last.Counter) {
-			last = own
-		}
 	}
-	return db.NextEventHLCValue(last, now), nil
+	return db.AdvanceEventHLC(last, own, now), nil
 }
 
 // recordEventHLCTx keeps the larger of the setting and hlc. Fixed-width digits
