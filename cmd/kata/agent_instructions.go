@@ -25,8 +25,7 @@ const (
 	// Kata 0.19.0 through 0.24.0 installed the skill here by default.
 	legacyMuseSkillsDir = "workspace/skills"
 
-	// SKILL.md front matter and skill.yaml share one description; consumer
-	// Muse reads it only from skill.yaml.
+	// Consumer Muse reads the shared skill description from skill.yaml.
 	museSkillDescription = "Use at conversation start and before claiming completion for Kata issue work."
 )
 
