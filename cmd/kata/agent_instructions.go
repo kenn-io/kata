@@ -20,7 +20,7 @@ const (
 	hooklessEndYAML      = "# END KATA HOOKLESS MUSE"
 	hooklessAddedNewline = "<!-- KATA HOOKLESS MUSE ADDED PREFIX NEWLINE -->"
 
-	// Consumer Muse discovers custom skills here (kenn-io/kata#1315).
+	// The reported Muse deployment discovers custom skills here (kenn-io/kata#1315).
 	museSkillsDir = "workspace/custom-skills"
 	// Kata 0.19.0 through 0.24.0 installed the skill here by default.
 	legacyMuseSkillsDir = "workspace/skills"
@@ -95,7 +95,8 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 				return err
 			}
 			if skillsDir != "" {
-				if skillsDir, err = localSkillsDir(skillsDir); err != nil {
+				skillsDir = filepath.Clean(skillsDir)
+				if !filepath.IsLocal(skillsDir) {
 					return agentHookUsage("--skills-dir must name a relative directory inside --home")
 				}
 			}
@@ -160,8 +161,7 @@ native attention support, automatic idle wakeup, or guaranteed session-end hook.
 			Content: skillStart + "name: kata\ndescription: " + museSkillDescription + "\n---\n\n" + briefing + agentContractText + end},
 		{Path: filepath.Join(home, skillsDir, "kata", "POLL.md"), beginMarker: hooklessBeginComment,
 			Content: start + musePollSpec(actor) + briefing + agentContractText + end},
-		// Without skill.yaml, consumer Muse ignores SKILL.md front matter and
-		// describes the skill by its first heading line (kenn-io/kata#1315).
+		// The reported Muse deployment reads the skill description from skill.yaml.
 		{Path: filepath.Join(home, skillsDir, "kata", "skill.yaml"), beginMarker: hooklessBeginYAML, endMarker: hooklessEndYAML, keepUnmanaged: true, bare: true,
 			Content: hooklessBeginYAML + "\n" + museSkillYAML + hooklessEndYAML + "\n"},
 	}
@@ -251,16 +251,6 @@ func resolveInstructionHome(home string) (string, error) {
 	}
 }
 
-// localSkillsDir returns dir relative to home, refusing directories outside
-// it so every managed file stays under the home's path checks.
-func localSkillsDir(dir string) (string, error) {
-	rel := filepath.Clean(dir)
-	if !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("skills directory outside home: %s", dir)
-	}
-	return rel, nil
-}
-
 // sameSkillsDir reports whether two skills directories under home are one,
 // including different spellings on a case-insensitive file system.
 func sameSkillsDir(home, a, b string) bool {
@@ -287,8 +277,8 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 	migrate := !sameSkillsDir(home, skillsDir, legacyMuseSkillsDir)
 	artifacts := museInstructionArtifacts(home, skillsDir, actor)
 	if migrate {
-		legacy := make([]instructionArtifact, 0, len(artifacts)-1)
-		for _, a := range artifacts[1:] {
+		legacy := make([]instructionArtifact, 0, 2)
+		for _, a := range artifacts[1:3] {
 			a.Path = filepath.Join(home, legacyMuseSkillsDir, "kata", filepath.Base(a.Path))
 			a.legacy = true
 			legacy = append(legacy, a)
@@ -337,6 +327,9 @@ func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructio
 			_, exists, err := readIfExists(destination)
 			if err != nil {
 				return nil, err
+			}
+			if exists && a.before[:begin]+a.before[end:] != "" {
+				return nil, fmt.Errorf("reconcile custom instructions in %s and %s before installing", a.Path, destination)
 			}
 			if !exists {
 				moved[filepath.Base(a.Path)] = *a

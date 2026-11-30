@@ -50,7 +50,7 @@ contract, plus a block in `workspace/custom-skills/kata/skill.yaml`. Pass
 `--dry` to inspect existing files and print the proposed contents without
 writing files or creating directories.
 
-Consumer Muse discovers custom skills in `workspace/custom-skills` and reads
+In the reported consumer Muse deployment, custom skills are discovered in `workspace/custom-skills`. The PR author's probes show Muse reads
 each skill's title, description, category, and `include_in_prompt` setting from
 `skill.yaml`. Kata sets `include_in_prompt: true`, which lists the skill in
 every conversation. Install refreshes only the marked block, and uninstall
@@ -69,7 +69,8 @@ Kata 0.24.0 and earlier installed the skill under `workspace/skills/kata/`.
 Unless you select that directory, `status` also lists a managed copy there,
 `install` moves it to the new location, and `uninstall` removes it. Custom text
 moves with each file when its destination is absent. If the destination already
-exists, custom text stays in the old file. To keep using `workspace/skills`, pass
+exists and the old file has custom text, install stops before writing; reconcile
+the two files, then retry. To keep using `workspace/skills`, pass
 `--skills-dir workspace/skills`. If you linked `workspace/custom-skills/kata` to the old
 location with a symlink, remove the link first; the installer refuses symlinks
 in the location it writes to.
