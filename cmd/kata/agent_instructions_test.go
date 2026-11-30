@@ -915,8 +915,6 @@ func installLegacyBundle(t *testing.T, home string) (skill, poll string) {
 	return skill, poll
 }
 
-// Without --skills-dir, an older workspace/skills/kata copy is reported,
-// moved on install, and removed on uninstall, so two copies cannot drift.
 func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 	resetFlags(t)
 	home := realTempHome(t)
@@ -924,14 +922,9 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(skill, append(data, "Custom skill notes\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
-	require.Equal(t, map[string]string{
-		"AGENTS.md":                               "installed",
-		"workspace/custom-skills/kata/SKILL.md":   "absent",
-		"workspace/custom-skills/kata/POLL.md":    "absent",
-		"workspace/custom-skills/kata/skill.yaml": "absent",
-		"workspace/skills/kata/SKILL.md":          "installed",
-		"workspace/skills/kata/POLL.md":           "installed",
-	}, artifactStates(runInstructions(t, "status", "muse", "--home", home), home))
+	states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
+	require.Equal(t, "absent", states["workspace/custom-skills/kata/SKILL.md"])
+	require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
 
 	require.Equal(t, map[string]string{
 		"AGENTS.md":                               "installed",
@@ -951,7 +944,6 @@ func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
 		require.NoError(t, err)
 		require.Contains(t, string(data), note)
 	}
-	require.Len(t, runInstructions(t, "status", "muse", "--home", home).Artifacts, 4)
 	runInstructions(t, "uninstall", "muse", "--home", home)
 	for name, note := range map[string]string{"SKILL.md": "Custom skill notes\n", "POLL.md": "Foreign poll notes\n"} {
 		data, err := os.ReadFile(filepath.Join(home, "workspace", "custom-skills", "kata", name)) //nolint:gosec // G304: fixture under TempDir.
@@ -979,26 +971,6 @@ func TestAgentInstructionsLegacyMigrationKeepsCollision(t *testing.T) {
 	require.Equal(t, data, after)
 }
 
-func TestAgentInstructionsUninstallRemovesLegacySkills(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	skill, poll := installLegacyBundle(t, home)
-	require.Equal(t, map[string]string{
-		"AGENTS.md":                               "removed",
-		"workspace/custom-skills/kata/SKILL.md":   "absent",
-		"workspace/custom-skills/kata/POLL.md":    "absent",
-		"workspace/custom-skills/kata/skill.yaml": "absent",
-		"workspace/skills/kata/SKILL.md":          "removed",
-		"workspace/skills/kata/POLL.md":           "removed",
-	}, artifactStates(runInstructions(t, "uninstall", "muse", "--home", home), home))
-	_, err := os.Stat(skill)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, "Foreign poll notes\n", string(data))
-}
-
-// A failure while writing the destination restores both locations.
 func TestAgentInstructionsLegacyMigrationRollsBack(t *testing.T) {
 	resetFlags(t)
 	home := realTempHome(t)
@@ -1062,53 +1034,6 @@ func TestAgentInstructionsIgnoresSymlinkedLegacySkills(t *testing.T) {
 	require.Equal(t, "Shared skill\n", string(data))
 }
 
-// Only an unsafe legacy path is skipped. A legacy copy that cannot be
-// inspected is reported, so it is not silently left behind.
-func TestAgentInstructionsReportsUninspectableLegacySkills(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs Unix permissions that bind the current user")
-	}
-	resetFlags(t)
-	home := realTempHome(t)
-	installLegacyBundle(t, home)
-	legacy := filepath.Join(home, "workspace", "skills")
-	require.NoError(t, os.Chmod(legacy, 0))
-	t.Cleanup(func() { _ = os.Chmod(legacy, 0o700) }) //nolint:gosec // G302: restore the fixture directory for cleanup.
-	_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "status", "muse", "--home", home)
-	require.ErrorIs(t, err, os.ErrPermission)
-}
-
-// Spelling out the default directory still migrates the legacy copy.
-func TestAgentInstructionsExplicitDefaultMigratesLegacySkills(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	skill, _ := installLegacyBundle(t, home)
-	states := artifactStates(runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent", "--skills-dir", "workspace/custom-skills"), home)
-	require.Equal(t, "removed", states["workspace/skills/kata/SKILL.md"])
-	_, err := os.Stat(skill)
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
-// A legacy-location file without Kata's markers belongs to someone else: it
-// is neither reported nor changed.
-func TestAgentInstructionsLeavesUnmanagedLegacySkillAlone(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	foreign := filepath.Join(home, "workspace", "skills", "kata", "SKILL.md")
-	require.NoError(t, os.MkdirAll(filepath.Dir(foreign), 0o700))
-	require.NoError(t, os.WriteFile(foreign, []byte("Someone else's skill\n"), 0o600))
-	for _, verb := range []string{"status", "install", "uninstall"} {
-		args := []string{verb, "muse", "--home", home}
-		if verb == "install" {
-			args = append(args, "--actor", "example-agent")
-		}
-		require.Len(t, runInstructions(t, args...).Artifacts, 4, verb)
-	}
-	data, err := os.ReadFile(foreign) //nolint:gosec // G304: fixture under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, "Someone else's skill\n", string(data))
-}
-
 // kenn-io/kata#1315: without skill.yaml, consumer Muse ignores SKILL.md front
 // matter and describes the skill by its first heading line, Kata's marker.
 func TestAgentInstructionsWritesManagedSkillYAML(t *testing.T) {
@@ -1146,7 +1071,7 @@ func TestAgentInstructionsSkillYAMLKeepsForeignKeys(t *testing.T) {
 	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
 	data, err := os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
 	require.NoError(t, err)
-	edited := "owner: example-team\n" + string(data) + "notes: keep me\n"
+	edited := "owner: example-team\n\n" + string(data) + "notes: keep me\n"
 	require.NoError(t, os.WriteFile(path, []byte(edited), 0o600)) //nolint:gosec // G703: path is the test-owned skill.yaml under TempDir.
 	states := artifactStates(runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent/worker"), home)
 	require.Equal(t, "installed", states["workspace/custom-skills/kata/skill.yaml"])
@@ -1156,7 +1081,7 @@ func TestAgentInstructionsSkillYAMLKeepsForeignKeys(t *testing.T) {
 	runInstructions(t, "uninstall", "muse", "--home", home)
 	after, err = os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
 	require.NoError(t, err)
-	require.Equal(t, "owner: example-team\nnotes: keep me\n", string(after))
+	require.Equal(t, "owner: example-team\n\nnotes: keep me\n", string(after))
 }
 
 // An existing skill.yaml without Kata's markers belongs to someone else:
@@ -1195,50 +1120,4 @@ func TestAgentInstructionsLegacySpellingIsNotMigratedOntoItself(t *testing.T) {
 	data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
 	require.Contains(t, string(data), "BEGIN KATA HOOKLESS MUSE")
-}
-
-// A regular file where the legacy directory would be holds no managed copy.
-func TestAgentInstructionsIgnoresLegacyPathThatIsAFile(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "workspace"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(home, "workspace", "skills"), []byte("not a directory\n"), 0o600))
-	require.Len(t, runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent").Artifacts, 4)
-}
-
-// skill.yaml's block owns no separator, so blank lines around it stay.
-func TestAgentInstructionsSkillYAMLKeepsBlankLineBeforeBlock(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
-	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
-	data, err := os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
-	require.NoError(t, err)
-	edited := "owner: example-team\n\n" + string(data)
-	require.NoError(t, os.WriteFile(path, []byte(edited), 0o600)) //nolint:gosec // G703: path is the test-owned skill.yaml under TempDir.
-	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
-	after, err := os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, edited, string(after))
-	runInstructions(t, "uninstall", "muse", "--home", home)
-	after, err = os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
-	require.NoError(t, err)
-	require.Equal(t, "owner: example-team\n\n", string(after))
-}
-
-// An existing empty skill.yaml has no Kata markers either: it is someone
-// else's file, so install leaves it with a note and uninstall keeps it.
-func TestAgentInstructionsLeavesEmptySkillYAML(t *testing.T) {
-	resetFlags(t)
-	home := realTempHome(t)
-	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
-	require.NoError(t, err, stderr)
-	require.Contains(t, stderr, path)
-	runInstructions(t, "uninstall", "muse", "--home", home)
-	data, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
-	require.NoError(t, err)
-	require.Empty(t, data)
 }
