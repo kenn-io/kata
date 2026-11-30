@@ -279,6 +279,7 @@ func postConcurrentCreateWithKey(
 	return concurrentCreateResult{status: resp.StatusCode, body: body, err: err}
 }
 
+// This checks the API contract; the pgstore predicate-lock test detects the reported retry.
 func TestConcurrentCreatesAcrossPostgresDaemonsPreserveEventOrder(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
@@ -370,5 +371,5 @@ func TestConcurrentCreatesAcrossPostgresDaemonsPreserveEventOrder(t *testing.T) 
 		delete(uids, *event.IssueUID)
 	}
 	require.Empty(t, uids)
-	require.True(t, events[1].HLCPhysicalMS > events[0].HLCPhysicalMS || (events[1].HLCPhysicalMS == events[0].HLCPhysicalMS && events[1].HLCCounter > events[0].HLCCounter))
+	require.Greater(t, db.CompareEventHLC(db.EventHLCTimestamp{PhysicalMS: events[1].HLCPhysicalMS, Counter: events[1].HLCCounter}, db.EventHLCTimestamp{PhysicalMS: events[0].HLCPhysicalMS, Counter: events[0].HLCCounter}), 0)
 }

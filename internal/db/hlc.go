@@ -1,12 +1,20 @@
 package db
 
-import "time"
+import (
+	"cmp"
+	"time"
+)
 
 // EventHLCTimestamp is a hybrid logical clock value split into
 // SQLite-sortable parts. Both backends share the same HLC arithmetic.
 type EventHLCTimestamp struct {
 	PhysicalMS int64
 	Counter    int64
+}
+
+// CompareEventHLC orders timestamps by physical time and then counter.
+func CompareEventHLC(a, b EventHLCTimestamp) int {
+	return cmp.Or(cmp.Compare(a.PhysicalMS, b.PhysicalMS), cmp.Compare(a.Counter, b.Counter))
 }
 
 // NextEventHLCValue returns the next local timestamp after last, using now

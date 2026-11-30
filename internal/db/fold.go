@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -1008,26 +1009,11 @@ func clockOf(e FoldEvent) FoldClock {
 }
 
 func compareClock(a, b FoldClock) int {
-	switch {
-	case a.HLCPhysicalMS < b.HLCPhysicalMS:
-		return -1
-	case a.HLCPhysicalMS > b.HLCPhysicalMS:
-		return 1
-	case a.HLCCounter < b.HLCCounter:
-		return -1
-	case a.HLCCounter > b.HLCCounter:
-		return 1
-	case a.OriginInstanceUID < b.OriginInstanceUID:
-		return -1
-	case a.OriginInstanceUID > b.OriginInstanceUID:
-		return 1
-	case a.EventUID < b.EventUID:
-		return -1
-	case a.EventUID > b.EventUID:
-		return 1
-	default:
-		return 0
-	}
+	return cmp.Or(
+		CompareEventHLC(EventHLCTimestamp{a.HLCPhysicalMS, a.HLCCounter}, EventHLCTimestamp{b.HLCPhysicalMS, b.HLCCounter}),
+		cmp.Compare(a.OriginInstanceUID, b.OriginInstanceUID),
+		cmp.Compare(a.EventUID, b.EventUID),
+	)
 }
 
 func cloneStringPtr(in *string) *string {

@@ -1,7 +1,6 @@
 package pgstore
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
@@ -42,6 +41,7 @@ END $$`)
 // Reading the newest clock value inside a writer's serializable snapshot takes
 // a predicate lock on the clock index. Any concurrent event insert then
 // conflicts with the writer, and PostgreSQL aborts one of them with 40001.
+// This guards the reported retry; the two-daemon HTTP test checks its API contract.
 func TestCreateIssueTakesNoSerializableLockOnEventClock(t *testing.T) {
 	store := openEventClockStore(t, "event_clock_predicate")
 	ctx := t.Context()
@@ -103,22 +103,18 @@ func TestEventClockFollowsSuppliedTimestampInSameTransaction(t *testing.T) {
 		return err
 	}))
 	assert.Equal(t, future, clockOf(supplied))
-	assert.Greater(t, compareClock(clockOf(local), future), 0)
+	assert.Greater(t, db.CompareEventHLC(clockOf(local), future), 0)
 
 	// A later transaction reads the committed future timestamp.
 	_, after, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "After the supplied timestamp", Author: "example-actor",
 	})
 	require.NoError(t, err)
-	assert.Greater(t, compareClock(clockOf(after), clockOf(local)), 0)
+	assert.Greater(t, db.CompareEventHLC(clockOf(after), clockOf(local)), 0)
 }
 
 func clockOf(event db.Event) db.EventHLCTimestamp {
 	return db.EventHLCTimestamp{PhysicalMS: event.HLCPhysicalMS, Counter: event.HLCCounter}
-}
-
-func compareClock(a, b db.EventHLCTimestamp) int {
-	return cmp.Or(cmp.Compare(a.PhysicalMS, b.PhysicalMS), cmp.Compare(a.Counter, b.Counter))
 }
 
 func TestEventClockRelayResetInSameTransaction(t *testing.T) {
@@ -144,7 +140,7 @@ func TestEventClockRelayResetInSameTransaction(t *testing.T) {
 		return err
 	})
 	require.NoError(t, err)
-	require.Greater(t, compareClock(clockOf(local), future), 0)
+	require.Greater(t, db.CompareEventHLC(clockOf(local), future), 0)
 }
 
 func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
@@ -213,7 +209,7 @@ func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, 2, attempts)
-	require.Greater(t, compareClock(clockOf(second), clockOf(first)), 0)
+	require.Greater(t, db.CompareEventHLC(clockOf(second), clockOf(first)), 0)
 	var count int
 	require.NoError(t, store.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE type='project.metadata_updated'`).Scan(&count))
 	require.Equal(t, 2, count)
@@ -241,7 +237,7 @@ func TestEventClockAcrossStoresRollbackAndReopen(t *testing.T) {
 		require.NoError(t, err)
 		if i > 0 {
 			require.Greater(t, event.ID, previous.ID)
-			require.Greater(t, compareClock(clockOf(event), clockOf(previous)), 0)
+			require.Greater(t, db.CompareEventHLC(clockOf(event), clockOf(previous)), 0)
 		}
 		previous = event
 	}
@@ -254,14 +250,14 @@ func TestEventClockAcrossStoresRollbackAndReopen(t *testing.T) {
 	require.NoError(t, tx.Rollback())
 	_, after, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after rollback", Author: "example-actor"})
 	require.NoError(t, err)
-	require.Greater(t, compareClock(clockOf(after), clockOf(previous)), 0)
-	require.Less(t, compareClock(clockOf(after), future), 0)
+	require.Greater(t, db.CompareEventHLC(clockOf(after), clockOf(previous)), 0)
+	require.Less(t, db.CompareEventHLC(clockOf(after), future), 0)
 	require.NoError(t, other.Close())
 	other, err = OpenWithConfig(ctx, store.dsn, Config{Schema: "event_clock_stores", SchemaMode: SchemaModeBootstrap})
 	require.NoError(t, err)
 	_, reopened, err := other.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after reopen", Author: "example-actor"})
 	require.NoError(t, err)
-	require.Greater(t, compareClock(clockOf(reopened), clockOf(after)), 0)
+	require.Greater(t, db.CompareEventHLC(clockOf(reopened), clockOf(after)), 0)
 }
 
 func TestEventClockFollowsReplay(t *testing.T) {
@@ -282,5 +278,5 @@ func TestEventClockFollowsReplay(t *testing.T) {
 	}, db.ImportOptions{}))
 	_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: 12, Title: "after replay", Author: "example-actor"})
 	require.NoError(t, err)
-	require.Greater(t, compareClock(clockOf(event), db.EventHLCTimestamp{PhysicalMS: future}), 0)
+	require.Greater(t, db.CompareEventHLC(clockOf(event), db.EventHLCTimestamp{PhysicalMS: future}), 0)
 }
