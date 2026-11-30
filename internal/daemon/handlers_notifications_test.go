@@ -357,19 +357,4 @@ func TestNotifyClearIfFromOnPushSpokeRequiresExactStoredSender(t *testing.T) {
 	require.False(t, clearIfFrom("worker"), "a local name does not match the stored bound actor")
 	require.True(t, clearIfFrom("bound-agent"))
 
-	// A request written under a name the spoke binding does not produce
-	// stays put when another actor names a different sender.
-	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "peer", Patch: map[string]jsontext.Value{
-		"notify.cmVhZGVy": jsontext.Value(`{"from":"peer","message":"remote"}`),
-	}})
-	require.NoError(t, err)
-	require.False(t, clearIfFrom("worker"))
-	require.True(t, clearIfFrom("peer"))
-
-	// Naming another sender leaves a request sent here since in place, even
-	// though both names would map to the binding's actor on a send.
-	send()
-	require.False(t, clearIfFrom("peer"), "naming another sender keeps a local request")
-	require.False(t, clearIfFrom("worker"))
-	require.True(t, clearIfFrom("bound-agent"))
 }

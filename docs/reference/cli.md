@@ -1450,8 +1450,7 @@ In `--agent` inbox output, pass `from_address` to `kata notify --to`.
 
 `--no-replace` refuses to overwrite a request the recipient still holds: the
 command exits with the conflict code and the error names the held request's
-`from` (shown as in the inbox, without any federation connection suffix) and
-`message`, which stay in place, only when the caller could read the
+`from` and `message`, which stay in place, only when the caller could read the
 held request through ordinary reads; otherwise the error carries no details and
 the CLI prints the refusal without them. Without a held request it sends
 normally. It cannot be combined with `--broadcast` or `--clear`.
@@ -1459,17 +1458,16 @@ normally. It cannot be combined with `--broadcast` or `--clear`.
 field equals `<actor>`; otherwise it changes nothing and reports
 `left unchanged`. This compares the stored field and does not verify who wrote
 it: any actor allowed to write issue metadata can store a request with another
-actor's name in `from`. Use the full stored value from the issue's metadata,
-including any federation suffix. The inbox and conflict message show the display
+actor's name in `from`. Use the full stored value from the conflict or the
+issue's metadata, including any federation suffix. The inbox shows the display
 name without that suffix. Broadcast, reply, and `--no-replace` requests sent
 through a push-enabled spoke use its bound actor; ordinary targeted sends store
 the resolved sender.
 Retries with `--no-replace` also refuse an identical request already in the slot.
 Both checks run inside the daemon's write, so they hold
 against concurrent senders. Over HTTP, `--no-replace` is `replace: false` on
-the notifications endpoint, and a refusal answers 409 `notification_held` with
-`from` and `message` in `error.data` only when the caller could read the held
-request through ordinary reads; otherwise `error.data` is empty.
+the notifications endpoint, and a refusal answers 409 `notification_held`,
+with the same details in `error.data` under the same rule.
 `--clear --if-from` is `POST .../notifications/clear` with `to` and `if_from`.
 Both flags need a daemon that reports API 0.78.0 or newer; an older daemon
 gets an upgrade message.

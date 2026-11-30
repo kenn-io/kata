@@ -35,7 +35,7 @@ it in place. A retry can conflict if an earlier send succeeded.
 Clear it after handling; --clear --if-from <actor> clears only
 while the stored sender is that actor (a check of the request's from field,
 not of who wrote it). Use the full stored sender, including any federation
-suffix, which is available in the issue metadata.
+suffix, shown in a conflict or in the issue metadata.
 --re <comment> asks the recipient to answer that comment. Their answer with
 comment --reply, --confirm, --refute, or --supersede clears the request and
 tells you on this issue, so wait --until reply here wakes.
@@ -255,7 +255,7 @@ func notificationAPIError(status int, body []byte) *cliError {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(err.Data, &held) == nil && held.From != "" {
-		err.Message = fmt.Sprintf("%s: from %s: %s", err.Message, textsafe.Line(notification.DisplayValue(notification.Value{From: held.From}).From), textsafe.Line(held.Message))
+		err.Message = fmt.Sprintf("%s: from %s: %s", err.Message, textsafe.Line(held.From), textsafe.Line(held.Message))
 	}
 	return err
 }
