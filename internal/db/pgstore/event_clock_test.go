@@ -183,10 +183,24 @@ func TestEventClockQueuedDDLIsRetryable(t *testing.T) {
 				}
 				done <- err
 			}()
-			require.Eventually(t, func() bool {
+			waitCtx, cancelWait := context.WithTimeout(ctx, 3*time.Second)
+			defer cancelWait()
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
 				var count int
-				return store.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE relation='events'::regclass AND mode='AccessExclusiveLock' AND NOT granted`).Scan(&count) == nil && count > 0
-			}, 3*time.Second, 10*time.Millisecond)
+				if err := store.QueryRowContext(waitCtx, `SELECT count(*) FROM pg_locks WHERE relation='events'::regclass AND mode='AccessExclusiveLock' AND NOT granted`).Scan(&count); err != nil {
+					return err
+				}
+				if count > 0 {
+					break
+				}
+				select {
+				case <-waitCtx.Done():
+					return waitCtx.Err()
+				case <-ticker.C:
+				}
+			}
 			writeCtx, cancel := context.WithTimeout(ctx, time.Second)
 			defer cancel()
 			_, err = store.insertEventTx(writeCtx, tx, insert)
