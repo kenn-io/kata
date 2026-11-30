@@ -20,6 +20,7 @@
   import type { UIIssueReference } from '../lib/api/generated'
   import { fetchAttachmentBlob } from '../lib/api/client'
   import { deadlineDate, closedReasonLabel } from '../lib/kata/view'
+  import { attentionReasons, type AttentionViewer } from '../lib/kata/attention'
   import { formatDay, localDateString } from '../lib/kata/dates'
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
@@ -64,6 +65,8 @@
     returnComment?: { issueUID: string; commentUID: string } | undefined
     // The latest failed mutation's message, shown where it was attempted.
     mutationError?: string | undefined
+    /** Whose attention the note reads; see AttentionViewer. */
+    attentionViewer?: AttentionViewer | undefined
     issue: KataTaskDetail
     today?: string | undefined
     events?: readonly KataTaskEvent[] | undefined
@@ -150,7 +153,18 @@
     onCloseGraph = undefined,
     statusRequest = null,
     onStatusRequestConsumed = undefined,
+    attentionViewer = undefined,
   }: Props = $props()
+
+  // What anyone is waiting on, shown in full: moving a board card out of
+  // Needs attention clears these, and on touch screens or compact cards the
+  // card cannot show them.
+  const attention = $derived(
+    attentionReasons(
+      { ...issue.issue, labels: issue.labels.map((label) => label.label) },
+      attentionViewer,
+    ),
+  )
 
   let editingTitle = $state(false)
   let editingBody = $state(false)
@@ -534,6 +548,15 @@
             >
           {/if}
         </h2>
+        {#if attention.length > 0}
+          <Notice tone="warning" live={false} title="Needs attention" class="detail-attention">
+            <ul class="attention-list">
+              {#each attention as reason (reason.key ?? reason.kind)}
+                <li>{reason.text}</li>
+              {/each}
+            </ul>
+          </Notice>
+        {/if}
         {#if titleConflict}
           <Notice tone="error" class="detail-conflict">
             {#snippet icon()}<CircleAlertIcon size={14} aria-hidden="true" />{/snippet}
@@ -801,6 +824,14 @@
   }
   .detail-top :global(.detail-conflict) {
     margin: 2px 0 6px;
+  }
+  .detail-top :global(.detail-attention) {
+    margin: 4px 0 8px;
+  }
+  .attention-list {
+    margin: 0;
+    padding-left: 1.1em;
+    overflow-wrap: anywhere;
   }
   /* The 48px header band, level with the list's header beside it; the title
      starts 8px under it. */

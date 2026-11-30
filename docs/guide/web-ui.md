@@ -84,7 +84,9 @@ The sidebar lists **Inbox**, **Needs attention**, **Today**, **Scheduled**, **De
   A task appears once, in its most urgent group, and each group keeps its own
   sort. Rows that need attention also carry a small badge in every list; its
   tooltip and the row's screen-reader text give the reasons, including the
-  agent's `work.attention_msg` and each request's sender and message. See
+  agent's `work.attention_msg` and each request's sender and message. Opening
+  the task shows the same reasons in full in a **Needs attention** note under
+  its title. See
   [Orchestration conventions](../reference/metadata.md#orchestration-conventions-work-keys)
   and [Teammate requests](../reference/metadata.md#teammate-requests-notify-keys).
 - **Today** shows tasks whose start date or deadline has arrived.

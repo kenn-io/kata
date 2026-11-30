@@ -287,3 +287,23 @@ test('a compact card shows its attention reasons when hovered', async ({ page, k
   )
   expect(tooltip).toBe('Needs a human: Linear or exponential?')
 })
+
+test('opening a compact card shows everything it needs attention for', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Choose the cache size',
+    metadata: { 'work.attention': 'needs-human', 'work.attention_msg': '256 MB or 1 GB?' },
+  })
+  await page.evaluate(() =>
+    localStorage.setItem('kata.preferences.v1', JSON.stringify({ boardCompact: true })),
+  )
+  await openBoard(page, kata)
+
+  // A tap on a touch screen opens the card; the drawer must show what moving it clears.
+  await column(page, 'Needs attention')
+    .getByRole('button', { name: issue.title, exact: true })
+    .click()
+  const note = page.getByRole('note').filter({ hasText: 'Needs attention' })
+  await expect(note).toBeVisible()
+  await expect(note.getByText('Needs a human: 256 MB or 1 GB?')).toBeVisible()
+})

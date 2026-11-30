@@ -1294,6 +1294,7 @@
         issue={projection.selected_detail}
         {today}
         {selfActor}
+        attentionViewer={viewer}
         events={[...projection.selected_history]}
         issueCatalog={projection.issues}
         {searchReferences}
