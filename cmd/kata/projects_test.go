@@ -24,12 +24,10 @@ func TestProjectResolutionHelpersUseDaemonAPI(t *testing.T) {
 	deletedAt := "2026-08-25T00:00:00Z"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects" && r.URL.Query().Get("include") == "archived":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects" && r.URL.Query().Get("include") == "archived,aliases":
 			_, _ = w.Write([]byte(`{"projects":[{"id":17,"name":"archived-project","deleted_at":"` + deletedAt + `"}]}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects":
-			_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"spoke-project"}]}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/7":
-			_, _ = w.Write([]byte(`{"aliases":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects" && r.URL.Query().Get("include") == "aliases":
+			_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"spoke-project","aliases":[{"id":1,"project_id":7,"alias_identity":"github.com/example/spoke-project","alias_kind":"git"}]}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/resolve":
 			_, _ = w.Write([]byte(`{"project":{"id":7,"name":"spoke-project"}}`))
 		default:
@@ -42,6 +40,10 @@ func TestProjectResolutionHelpersUseDaemonAPI(t *testing.T) {
 	active, err := resolveProjectSelector(a, "spoke-project")
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), active.ID)
+
+	byAlias, err := resolveProjectSelector(a, "github.com/example/spoke-project")
+	require.NoError(t, err)
+	assert.Equal(t, int64(7), byAlias.ID)
 
 	archived, err := resolveProjectSelectorIncludingArchived(a, "archived-project")
 	require.NoError(t, err)

@@ -5357,6 +5357,10 @@ components:
       properties:
         active:
           type: boolean
+        aliases:
+          items:
+            $ref: "#/components/schemas/ProjectAlias"
+          type: array
         created_at:
           format: date-time
           type: string
@@ -7693,7 +7697,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.76.0
+  version: 0.77.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

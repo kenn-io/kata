@@ -714,6 +714,67 @@ func TestBatchProjectStats_PartitionsByProject(t *testing.T) {
 	assert.Equal(t, 1, stats[b.ID].Open)
 }
 
+func TestBatchProjectAliases_PartitionsAndOrdersByProject(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	a := createProject(ctx, t, d, "alpha")
+	b := createProject(ctx, t, d, "beta")
+	empty := createProject(ctx, t, d, "empty")
+
+	a1, err := d.AttachAlias(ctx, a.ID, "github.com/example/alpha", "git")
+	require.NoError(t, err)
+	b1, err := d.AttachAlias(ctx, b.ID, "github.com/example/beta", "git")
+	require.NoError(t, err)
+	a2, err := d.AttachAlias(ctx, a.ID, "local:///tmp/example-alpha", "local")
+	require.NoError(t, err)
+
+	got, err := d.BatchProjectAliases(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []db.ProjectAlias{a1, a2}, got[a.ID])
+	assert.Equal(t, []db.ProjectAlias{b1}, got[b.ID])
+	assert.Empty(t, got[empty.ID])
+}
+
+func TestBatchProjectAliases_ExcludesArchivedProjects(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	live := createProject(ctx, t, d, "live")
+	arch := createProject(ctx, t, d, "arch")
+	liveAlias, err := d.AttachAlias(ctx, live.ID, "github.com/example/live", "git")
+	require.NoError(t, err)
+	_, err = d.AttachAlias(ctx, arch.ID, "github.com/example/arch", "git")
+	require.NoError(t, err)
+	_, _, err = d.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: arch.ID, Actor: "tester"})
+	require.NoError(t, err)
+
+	got, err := d.BatchProjectAliases(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []db.ProjectAlias{liveAlias}, got[live.ID])
+	assert.NotContains(t, got, arch.ID)
+}
+
+func TestBatchProjectAliases_RespectsAuthorizedProjects(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	visible := createProject(ctx, t, d, "visible")
+	hidden := createProject(ctx, t, d, "hidden")
+	visibleAlias, err := d.AttachAlias(ctx, visible.ID, "github.com/example/visible", "git")
+	require.NoError(t, err)
+	_, err = d.AttachAlias(ctx, hidden.ID, "github.com/example/hidden", "git")
+	require.NoError(t, err)
+
+	got, err := d.BatchProjectAliases(db.WithAuthorizedProjects(ctx, []string{visible.UID}))
+	require.NoError(t, err)
+	assert.Equal(t, map[int64][]db.ProjectAlias{visible.ID: {visibleAlias}}, got)
+
+	empty, err := d.BatchProjectAliases(db.WithAuthorizedProjects(ctx, []string{}))
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
 // TestBatchProjectStats_ParsesZonedLegacyTimestamp pins that
 // parseSQLiteTimestamp accepts the zoned legacy layout
 // ("YYYY-MM-DD HH:MM:SS.NNN-07:00") that jsonl.parseExportTime emits on

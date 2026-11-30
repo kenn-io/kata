@@ -608,10 +608,11 @@ func loadProjectRefsIncludingArchived(a daemonAPI) ([]projectRef, error) {
 }
 
 func loadProjectRefsWithArchived(a daemonAPI, includeArchived bool) ([]projectRef, error) {
-	query := &generated.ListProjectsQuery{}
+	include := "aliases"
 	if includeArchived {
-		query.Include = new("archived")
+		include = "archived,aliases"
 	}
+	query := &generated.ListProjectsQuery{Include: &include}
 	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 	if err != nil {
 		return nil, err
@@ -623,32 +624,11 @@ func loadProjectRefsWithArchived(a daemonAPI, includeArchived bool) ([]projectRe
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return nil, err
 	}
-	bs := response.Body
 	var list struct {
 		Projects []projectRef `json:"projects"`
 	}
-	if err := json.Unmarshal(bs, &list); err != nil {
+	if err := json.Unmarshal(response.Body, &list); err != nil {
 		return nil, err
-	}
-	for i := range list.Projects {
-		if list.Projects[i].DeletedAt != nil {
-			continue
-		}
-		response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: list.Projects[i].ID}})
-		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
-		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-			return nil, err
-		}
-		detail := response.Body
-		var show struct {
-			Aliases []projectAliasRef `json:"aliases"`
-		}
-		if err := json.Unmarshal(detail, &show); err != nil {
-			return nil, err
-		}
-		list.Projects[i].Aliases = show.Aliases
 	}
 	return list.Projects, nil
 }

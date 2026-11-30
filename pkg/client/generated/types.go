@@ -5757,6 +5757,7 @@ func (p ProjectFederationBody) Validate() error {
 
 type ProjectOut struct {
 	Active    bool             `json:"active"`
+	Aliases   []ProjectAlias   `json:"aliases,omitempty"`
 	CreatedAt time.Time        `json:"created_at" validate:"required"`
 	DeletedAt *time.Time       `json:"deleted_at,omitempty"`
 	ID        int64            `json:"id"`
@@ -5769,6 +5770,13 @@ type ProjectOut struct {
 
 func (p ProjectOut) Validate() error {
 	var errors runtime.ValidationErrors
+	for i, item := range p.Aliases {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Aliases[%d]", i), err)
+			}
+		}
+	}
 	if err := typesValidator.Var(p.CreatedAt, "required"); err != nil {
 		errors = errors.Append("CreatedAt", err)
 	}

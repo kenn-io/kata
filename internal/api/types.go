@@ -328,6 +328,9 @@ type ProjectOut struct {
 	// Stats is populated only when the request carries ?include=stats.
 	// Wired in Task 3.
 	Stats *ProjectStatsOut `json:"stats,omitempty"`
+
+	// Aliases is populated only when the request carries ?include=aliases.
+	Aliases []db.ProjectAlias `json:"aliases,omitzero"`
 }
 
 // ResolveProjectRequest is POST /api/v1/projects/resolve.
