@@ -84,7 +84,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 					var details map[string]any
 					visible := true
 					if notificationReadRestricted(ctx) {
-						for _, ref := range notificationReferences(raw) {
+						for _, ref := range notification.References(raw) {
 							visible, err = notificationHistoryVisibleTx(ctx, tx, ref, allowed)
 							if err != nil {
 								return nil, err
@@ -169,18 +169,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		recipients := []string{to}
 		ctx = db.WithMetadataPatchHook(ctx, func(ctx context.Context, tx *sql.Tx, current db.Issue) (map[string]jsontext.Value, error) {
-			// A send stores the binding's mapped actor, so the caller's own
-			// name also matches what its sends stored; any other if_from
-			// compares exactly, so naming someone else never over-clears.
-			storedIfFrom := in.Body.IfFrom
-			if in.Body.IfFrom == actor {
-				mapped, err := notificationMutationActorTx(ctx, tx, current.ProjectID, actor)
-				if err != nil {
-					return nil, err
-				}
-				storedIfFrom = mapped
-			}
-			return clearNotificationIfFrom(current, to, in.Body.IfFrom, storedIfFrom), nil
+			return clearNotificationIfFrom(current, to, in.Body.IfFrom), nil
 		})
 		return commitNotificationPatch(ctx, cfg, issue.ID, actor, &recipients)
 	}))
@@ -323,12 +312,10 @@ func heldNotification(issue db.Issue, recipient string) (notification.Value, jso
 }
 
 // clearNotificationIfFrom removes recipient's request only while its stored
-// from field equals ifFrom, or equals storedIfFrom, the value the caller's
-// own sends store on a push-enabled spoke; that is a comparison of stored
-// data, not a check of who wrote the request. Otherwise it patches nothing.
-func clearNotificationIfFrom(issue db.Issue, recipient, ifFrom, storedIfFrom string) map[string]jsontext.Value {
+// from field equals ifFrom. This compares stored data, not who wrote it.
+func clearNotificationIfFrom(issue db.Issue, recipient, ifFrom string) map[string]jsontext.Value {
 	held, _, ok := heldNotification(issue, recipient)
-	if !ok || (held.From != ifFrom && held.From != storedIfFrom) {
+	if !ok || held.From != ifFrom {
 		return map[string]jsontext.Value{}
 	}
 	return map[string]jsontext.Value{notification.MetadataKey(recipient): jsontext.Value("null")}

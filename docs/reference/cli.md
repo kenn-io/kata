@@ -1459,18 +1459,18 @@ normally. It cannot be combined with `--broadcast` or `--clear`.
 field equals `<actor>`; otherwise it changes nothing and reports
 `left unchanged`. This compares the stored field and does not verify who wrote
 it: any actor allowed to write issue metadata can store a request with another
-actor's name in `from`. On a direct push-enabled spoke whose binding has a
-bound actor, every local request is stored under that bound actor, so an
-`<actor>` that names the caller also matches it: a sender can clear its own
-request there, but local senders cannot be told apart, so any of them naming
-itself can clear another's. Any other `<actor>` must equal the stored `from`.
+actor's name in `from`. Use the full stored value from the issue's metadata,
+including any federation suffix. The inbox and conflict message show the display
+name without that suffix. Broadcast and reply requests sent through a push-enabled
+spoke use its bound actor; plain targeted sends store the resolved sender.
+Retries with `--no-replace` also refuse an identical request already in the slot.
 Both checks run inside the daemon's write, so they hold
 against concurrent senders. Over HTTP, `--no-replace` is `replace: false` on
 the notifications endpoint, and a refusal answers 409 `notification_held` with
 `from` and `message` in `error.data` only when the caller could read the held
 request through ordinary reads; otherwise `error.data` is empty.
 `--clear --if-from` is `POST .../notifications/clear` with `to` and `if_from`.
-Both flags need a daemon that reports API 0.53.0 or newer; an older daemon
+Both flags need a daemon that reports API 0.78.0 or newer; an older daemon
 gets an upgrade message.
 
 Use `--re <comment>` to ask the recipient to answer one visible comment. A

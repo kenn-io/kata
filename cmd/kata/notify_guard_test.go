@@ -42,7 +42,7 @@ func TestNotifyGuardFlagsRejectOldDaemon(t *testing.T) {
 	var writes atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.51.0"}`))
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.77.0"}`))
 			return
 		}
 		if r.Method == http.MethodPost && r.URL.Path != "/api/v1/projects/resolve" {
@@ -58,7 +58,7 @@ func TestNotifyGuardFlagsRejectOldDaemon(t *testing.T) {
 		{"--clear", "--if-from", "agent-a"},
 	} {
 		_, err := runCLICapture(t, &old, dir, append([]string{"notify", ref, "--to", "reviewer"}, args...)...)
-		require.ErrorContains(t, err, "requires daemon API 0.75.0")
+		require.ErrorContains(t, err, "requires daemon API 0.78.0")
 	}
 	assert.Zero(t, writes.Load())
 }

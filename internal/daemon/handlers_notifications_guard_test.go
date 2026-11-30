@@ -71,6 +71,17 @@ func TestNotifyClearIfFromClearsOnlyMatchingSender(t *testing.T) {
 	issue, err := h.DB().IssueByID(t.Context(), id)
 	require.NoError(t, err)
 	require.NotContains(t, string(issue.Metadata), key)
+
+	const federatedSender = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
+	seed(federatedSender)
+	resp, body = postJSON(t, ts, path, map[string]any{"actor": "bob", "to": "reader", "if_from": "Ana"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.NoError(t, json.Unmarshal(body, &out))
+	require.False(t, out.Changed)
+	resp, body = postJSON(t, ts, path, map[string]any{"actor": "bob", "to": "reader", "if_from": federatedSender})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.NoError(t, json.Unmarshal(body, &out))
+	require.True(t, out.Changed)
 }
 
 func TestNotifyClearIfFromValidation(t *testing.T) {

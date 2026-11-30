@@ -511,7 +511,7 @@ components:
         actor:
           type: string
         if_from:
-          description: Remove the request only while its stored from field equals this actor or, when this names the caller on a push-enabled spoke, the spoke's bound actor. A stored-field check, not proof of who wrote it
+          description: Remove the request only while its stored from field equals this value. This does not verify who wrote it
           type: string
         to:
           description: "Recipient address: <actor> or <actor>/<teammate>"
@@ -7947,7 +7947,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.77.0
+  version: 0.78.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
