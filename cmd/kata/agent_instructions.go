@@ -96,11 +96,8 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if skillsDir != "" {
-				skillsDir = filepath.Clean(skillsDir)
-				if !filepath.IsLocal(skillsDir) {
-					return agentHookUsage("--skills-dir must name a relative directory inside --home")
-				}
+			if skillsDir != "" && !filepath.IsLocal(skillsDir) {
+				return agentHookUsage("--skills-dir must name a relative directory inside --home")
 			}
 			artifacts, err := planInstructionArtifacts(root, skillsDir, actor, verb)
 			if err != nil {
@@ -111,10 +108,8 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 					return err
 				}
 			}
-			if verb == "install" {
-				if err := reportInstructionNotes(cmd, artifacts, dryRun); err != nil {
-					return err
-				}
+			if err := reportInstructionNotes(cmd, artifacts, dryRun); err != nil {
+				return err
 			}
 			return printInstructionArtifacts(cmd, verb, dryRun, artifacts)
 		},
@@ -139,10 +134,6 @@ func reportInstructionNotes(cmd *cobra.Command, artifacts []instructionArtifact,
 			}
 		} else if a.cleanup && a.Changed && !dryRun {
 			moved = true
-		} else if a.State == "unmanaged" && !flags.Quiet {
-			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: %s has no Kata markers, so install leaves it untouched\n", a.Path); err != nil {
-				return err
-			}
 		}
 	}
 	if moved && !flags.Quiet {
@@ -181,16 +172,12 @@ native attention support, automatic idle wakeup, or guaranteed session-end hook.
 			Content: skillStart + "name: kata\ndescription: " + museSkillDescription + "\n---\n\n" + briefing + agentContractText + end},
 		{Path: filepath.Join(home, skillsDir, "kata", "POLL.md"), beginMarker: hooklessBeginComment,
 			Content: start + musePollSpec(actor) + briefing + agentContractText + end},
-		// The reported Muse deployment reads the skill description from skill.yaml.
 		{Path: filepath.Join(home, skillsDir, "kata", "skill.yaml"), beginMarker: hooklessBeginYAML, endMarker: hooklessEndYAML, keepUnmanaged: true, bare: true,
 			Content: hooklessBeginYAML + "\n" + museSkillYAML + hooklessEndYAML + "\n"},
 	}
 }
 
-var museSkillYAML = fmt.Sprintf(`# Managed by Kata: refreshed on every `+"`kata agent-hook instructions install muse`"+`.
-# Add your own keys outside this block (don't repeat these); Kata leaves them alone.
-# To change these values, delete both marker lines; Kata then leaves this file alone.
-name: kata
+var museSkillYAML = fmt.Sprintf(`name: kata
 title: "Kata"
 description: %q
 category: "Work and knowledge"
@@ -484,8 +471,6 @@ func managedBlockStart(content string, marker int, fence string, addedNewline bo
 
 var errUnsafeInstructionPath = errors.New("instruction path must use regular files and real directories")
 
-// checkInstructionPath walks from home to path, so a symlink or file where a
-// directory belongs is reported as unsafe before anything below it is read.
 func checkInstructionPath(path, home string) error {
 	var chain []string
 	for p := path; ; p = filepath.Dir(p) {
@@ -514,15 +499,28 @@ func applyInstructionArtifacts(artifacts []instructionArtifact) error {
 }
 
 func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write func(string, string, bool, os.FileMode) error) error {
-	if err := checkInstructionPreimages(artifacts); err != nil {
-		return err
+	// Check every preimage before mutating any file. Each file write is atomic
+	// unless rename-over is refused; if a later artifact fails, restore
+	// completed writes newest first, so removing created files frees space.
+	home := filepath.Dir(artifacts[0].Path)
+	for _, a := range artifacts {
+		if err := checkInstructionPath(a.Path, home); err != nil {
+			return err
+		}
+		content, exists, err := readIfExists(a.Path)
+		if err != nil {
+			return err
+		}
+		if exists != a.exists || content != a.before {
+			return fmt.Errorf("instruction file changed during planning: %s", a.Path)
+		}
 	}
 	for i, a := range artifacts {
 		if !a.Changed {
 			continue
 		}
 		if err := write(a.Path, a.Content, a.retainEmpty, a.mode); err != nil {
-			if a.cleanup && !errors.Is(err, atomicfile.ErrPublished) && !errors.Is(err, errWrittenInPlace) {
+			if a.cleanup { // Removing an old copy never decides the install.
 				artifacts[i].warning, artifacts[i].State, artifacts[i].Changed = err, "retained", false
 				continue
 			}
@@ -536,23 +534,6 @@ func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write 
 				}
 			}
 			return err
-		}
-	}
-	return nil
-}
-
-func checkInstructionPreimages(artifacts []instructionArtifact) error {
-	home := filepath.Dir(artifacts[0].Path)
-	for _, a := range artifacts {
-		if err := checkInstructionPath(a.Path, home); err != nil {
-			return err
-		}
-		content, exists, err := readIfExists(a.Path)
-		if err != nil {
-			return err
-		}
-		if exists != a.exists || content != a.before {
-			return fmt.Errorf("instruction file changed during planning: %s", a.Path)
 		}
 	}
 	return nil

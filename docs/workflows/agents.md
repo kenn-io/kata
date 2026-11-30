@@ -60,7 +60,7 @@ the block, but don't repeat Kata's keys there: a key defined twice makes the
 file invalid YAML. To change one of Kata's values, remove the markers; the file
 then belongs to you. Unlike an unmarked `SKILL.md` or `POLL.md`, which stops the
 install, a `skill.yaml` without Kata's markers is reported as `unmanaged` and
-left untouched with a note.
+left untouched.
 
 If your Muse reads skills from another directory, pass `--skills-dir <dir>` to
 all three commands. The directory must be relative to `--home` and stay inside
