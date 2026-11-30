@@ -14,32 +14,29 @@ import (
 
 func requireActivationManagerRefusal(t *testing.T, err error, mode string) {
 	t.Helper()
-	manager, _, _ := strings.Cut(mode, ":")
 	require.ErrorContains(t, err, "socket_activation=")
-	require.ErrorContains(t, err, mode)
-	require.ErrorContains(t, err, "use "+manager)
+	require.ErrorContains(t, err, "use "+mode)
 	require.ErrorContains(t, err, "not kata daemon start/stop/restart")
 }
 
 func TestSocketActivationStoppedLifecycleGuards(t *testing.T) {
-	for _, mode := range []string{"systemd", "launchd:api"} {
-		for _, action := range []string{"start", "restart"} {
-			t.Run(mode+"/"+action, func(t *testing.T) {
-				resetFlags(t)
-				home := setupKataEnv(t)
-				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \""+mode+"\"\n"), 0600))
-				old := startDetachedDaemon
-				called := false
-				startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
-					called = true
-					return daemonStartOutput{}, nil
-				}
-				t.Cleanup(func() { startDetachedDaemon = old })
-				_, _, err := executeRootCapture(t, t.Context(), "daemon", action)
-				requireActivationManagerRefusal(t, err, mode)
-				require.False(t, called, "manager-owned daemon must never be spawned")
-			})
-		}
+	mode := "systemd"
+	for _, action := range []string{"start", "restart"} {
+		t.Run(action, func(t *testing.T) {
+			resetFlags(t)
+			home := setupKataEnv(t)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \""+mode+"\"\n"), 0600))
+			old := startDetachedDaemon
+			called := false
+			startDetachedDaemon = func(context.Context, string, bool, bool) (daemonStartOutput, error) {
+				called = true
+				return daemonStartOutput{}, nil
+			}
+			t.Cleanup(func() { startDetachedDaemon = old })
+			_, _, err := executeRootCapture(t, t.Context(), "daemon", action)
+			requireActivationManagerRefusal(t, err, mode)
+			require.False(t, called, "manager-owned daemon must never be spawned")
+		})
 	}
 }
 

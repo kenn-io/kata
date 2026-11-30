@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-11-23
+last_edited: 2026-11-29
 ---
 
 # Configuration
@@ -665,9 +665,8 @@ returns once startup is confirmed; for service-manager and hosted deployments,
 use `kata daemon start --foreground`. Auto-started daemons also read the
 config-file listener value.
 
-Not in the latest release yet: `socket_activation = "systemd"` or
-`socket_activation = "launchd:api"` adopts one manager-owned Unix stream listener
-and requires foreground startup. It conflicts
+Not in the latest release yet: on Linux, `socket_activation = "systemd"` adopts
+one systemd-owned Unix stream listener and requires foreground startup. It conflicts
 with API bind overrides and disables detached startup, stale-version replacement
 and Kata-controlled restart for that home, even while the daemon is stopped.
 `kata daemon stop` refuses only a running managed daemon.

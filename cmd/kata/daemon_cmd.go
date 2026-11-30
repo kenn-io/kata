@@ -695,15 +695,16 @@ func daemonStatusCmd() *cobra.Command {
 				// Match discovery, which can select a record controls skip.
 				if daemonruntime.RuntimeRecordWorthProbing(r) {
 					out.Daemons = append(out.Daemons, daemonStatusEntry{
-						PID:           r.PID,
-						AutoStarted:   r.Metadata[daemonruntime.RuntimeAutoStartKey] == "1",
-						Version:       daemonRuntimeVersion(r),
-						Address:       r.Endpoint().ConfigAddress(),
-						WebURL:        r.Metadata["web_origin"],
-						DBPath:        r.Metadata["db_path"],
-						StartedAt:     r.StartedAt,
-						MCP:           r.Metadata["mcp"],
-						ConfigSources: runtimeConfigSources(r.Metadata),
+						PID:              r.PID,
+						AutoStarted:      r.Metadata[daemonruntime.RuntimeAutoStartKey] == "1",
+						SocketActivation: r.Metadata[daemonruntime.RuntimeSocketActivationKey],
+						Version:          daemonRuntimeVersion(r),
+						Address:          r.Endpoint().ConfigAddress(),
+						WebURL:           r.Metadata["web_origin"],
+						DBPath:           r.Metadata["db_path"],
+						StartedAt:        r.StartedAt,
+						MCP:              r.Metadata["mcp"],
+						ConfigSources:    runtimeConfigSources(r.Metadata),
 					})
 				}
 			}
@@ -722,6 +723,9 @@ func daemonStatusCmd() *cobra.Command {
 				}
 				if len(out.Daemons) == 1 && out.Daemons[0].AutoStarted {
 					daemonFields += " auto_started=true"
+				}
+				if len(out.Daemons) == 1 && out.Daemons[0].SocketActivation != "" {
+					daemonFields += " socket_activation=" + agentValue(out.Daemons[0].SocketActivation)
 				}
 				message := ""
 				if selected.Message != "" {
@@ -781,6 +785,9 @@ func daemonStatusCmd() *cobra.Command {
 				if d.AutoStarted {
 					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "  started: automatically by a kata command")
 				}
+				if d.SocketActivation != "" {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  managed: %s socket activation\n", d.SocketActivation)
+				}
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  version: %s\n", d.Version)
 				if !d.StartedAt.IsZero() {
 					uptime := time.Since(d.StartedAt).Round(time.Second)
@@ -814,6 +821,8 @@ type daemonStatusEntry struct {
 	MCP           string            `json:"mcp,omitempty"` // "serving" or "unavailable" when [mcp] is enabled
 	ConfigSources map[string]string `json:"config_sources,omitempty"`
 	AutoStarted   bool              `json:"auto_started,omitzero"`
+	// SocketActivation names the service manager that owns the listener.
+	SocketActivation string `json:"socket_activation,omitempty"`
 }
 
 func runtimeConfigSources(metadata map[string]string) map[string]string {

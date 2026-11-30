@@ -250,6 +250,12 @@ func waitForSupervisedDaemon(
 		}
 		unreachable = err
 		switch found.Outcome {
+		case daemonScanNone:
+			// Only the manager's socket can wake a stopped activated home, and a
+			// plain local selection never connects to it.
+			if err == nil {
+				return false, stoppedActivatedHomeError(ctx, filepath.Dir(configPath))
+			}
 		case daemonScanCompatible:
 			running = runningDaemonForLive(found.Daemon)
 			return true, nil
@@ -326,6 +332,14 @@ func restartLocalDaemon(ctx context.Context, ns *daemonruntime.Namespace, previo
 	}
 	_, baseURL := LocalHTTPClient(record.Endpoint().ConfigAddress())
 	return runningDaemonForLive(liveDaemon{Record: record, BaseURL: baseURL}), nil
+}
+
+func stoppedActivatedHomeError(ctx context.Context, home string) error {
+	mode, err := config.ReadSocketActivationForHome(ctx, home)
+	if err != nil || mode == "" {
+		return err
+	}
+	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: only its activation socket can start it; select that socket with KATA_SERVER=unix:///path/to/api.sock", ErrDaemonManagedExternally, mode)
 }
 
 func requireUnmanagedEnsureHome(ctx context.Context, record kitdaemon.RuntimeRecord) error {

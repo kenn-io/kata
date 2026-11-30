@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux
 
 package main
 
@@ -32,8 +32,6 @@ func activationListenerFixture(t *testing.T) (*net.UnixListener, string) {
 	return listener.(*net.UnixListener), socket
 }
 
-// Darwin does not implement SO_ACCEPTCONN getsockopt. A passive launchd-style
-// descriptor must still reach serving, while connected descriptors stay invalid.
 func TestActivatedFilesServeWithoutTakingManagerOwnership(t *testing.T) {
 	manager, socket := activationListenerFixture(t)
 	before, err := os.Stat(socket)

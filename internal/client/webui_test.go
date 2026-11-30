@@ -166,7 +166,7 @@ func testUnixConsumerWebUIRejectsSelectedSocket(t *testing.T, selection string) 
 		assert.Contains(t, err.Error(), "browser access")
 		assert.Contains(t, err.Error(), "Unix API socket")
 		assert.Contains(t, err.Error(), "not supported")
-		assert.Contains(t, err.Error(), "HTTP(S) browser listener")
+		assert.Contains(t, err.Error(), "kata ui --daemon NAME")
 	})
 }
 

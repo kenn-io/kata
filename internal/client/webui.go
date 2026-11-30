@@ -123,7 +123,7 @@ func resolveWebUIHostTarget(
 		return ResolvedDaemon{}, err
 	}
 	if selection.Resolved.ConfiguredRemote() && selection.Resolved.UnixSocket != "" {
-		return ResolvedDaemon{}, errors.New("browser access to a configured Unix API socket is not supported; select the daemon's separate HTTP(S) browser listener instead")
+		return ResolvedDaemon{}, errors.New("browser access to a configured Unix API socket is not supported; open the daemon's web UI address (kata daemon status on its host shows it) in a browser, or run kata ui --daemon NAME for a catalog entry whose url is HTTP(S)")
 	}
 	if opts.DaemonName != "" {
 		return EnsureResolvedNamed(ctx, opts.DaemonName)

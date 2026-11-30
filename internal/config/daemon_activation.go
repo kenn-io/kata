@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -17,10 +16,7 @@ func ValidateSocketActivation(mode string) error {
 	if mode == "" || mode == "systemd" {
 		return nil
 	}
-	if key, ok := strings.CutPrefix(mode, "launchd:"); ok && key != "" && strings.TrimSpace(key) == key && !strings.ContainsAny(key, "\x00\r\n:") {
-		return nil
-	}
-	return errors.New("socket_activation must be empty, systemd, or launchd:NAME")
+	return errors.New("socket_activation must be empty or systemd")
 }
 
 // ReadSocketActivationForHome reads only lifecycle ownership. A config that
@@ -48,11 +44,10 @@ func ReadSocketActivationForHome(ctx context.Context, home string) (string, erro
 	return policy.Mode, ValidateSocketActivation(policy.Mode)
 }
 
-// SocketActivationControlError directs operators to the selected manager,
-// without guessing a service unit or launchd job identifier.
+// SocketActivationControlError directs operators to the service manager,
+// without guessing a unit name.
 func SocketActivationControlError(mode string) error {
-	manager, _, _ := strings.Cut(mode, ":")
-	return fmt.Errorf("daemon uses socket_activation=%q; use %s to control or restart its service (and its activation socket when stopping completely), not kata daemon start/stop/restart", mode, manager)
+	return fmt.Errorf("daemon uses socket_activation=%q; use %s to control or restart its service (and its activation socket when stopping completely), not kata daemon start/stop/restart", mode, mode)
 }
 
 // RequireUnmanagedDaemonHome refuses process control in a manager-owned home.

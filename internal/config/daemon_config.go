@@ -36,7 +36,7 @@ type DaemonConfig struct {
 	// Unix socket on Unix platforms, loopback TCP on Windows.
 	Listen string `toml:"listen"`
 	// SocketActivation delegates the API listener and process lifecycle to
-	// systemd or a named launchd socket (launchd:NAME). Empty uses own-bind.
+	// systemd ("systemd"). Empty means the daemon binds its own listener.
 	SocketActivation string `toml:"socket_activation"`
 	// AutostartIdleTimeout stops implicitly auto-started local daemons after
 	// foreground inactivity. Empty or zero disables idle shutdown.

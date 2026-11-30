@@ -9,7 +9,7 @@ import (
 )
 
 func TestSocketActivationConfiguration(t *testing.T) {
-	for _, mode := range []string{"launchd:", "launchd", "systemd:api", "unknown"} {
+	for _, mode := range []string{"launchd:api", "systemd:api", "unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \""+mode+"\"\n"), 0600))

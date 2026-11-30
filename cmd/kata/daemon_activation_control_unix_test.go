@@ -142,11 +142,11 @@ func TestSocketActivationLiveMetadataPreventsStop(t *testing.T) {
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{
 		PID: process.Pid, Network: "unix", Address: "unix:///tmp/managed-control.sock", StartedAt: time.Now().UTC(),
-		Metadata: map[string]string{daemonruntime.RuntimeSocketActivationKey: "launchd:api"},
+		Metadata: map[string]string{daemonruntime.RuntimeSocketActivationKey: "systemd"},
 	})
 	require.NoError(t, err)
 	_, _, err = executeRootCapture(t, t.Context(), "daemon", "stop")
-	requireActivationManagerRefusal(t, err, "launchd:api")
+	requireActivationManagerRefusal(t, err, "systemd")
 	require.NoError(t, process.Signal(syscall.Signal(0)), "manager-owned daemon must keep running")
 }
 
