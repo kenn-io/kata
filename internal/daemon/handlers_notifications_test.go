@@ -358,3 +358,31 @@ func TestNotifyClearIfFromOnPushSpokeRequiresExactStoredSender(t *testing.T) {
 	require.True(t, clearIfFrom("bound-agent"))
 
 }
+
+func TestNotifyNoReplaceOnPushSpokePreservesTargetedSender(t *testing.T) {
+	env, project, issue := pushSpokeNotificationFixture(t)
+	base := fmt.Sprintf("/api/v1/projects/%d/issues/%s", project.ID, issue.ShortID)
+	ordinaryKey := notification.MetadataKey("ordinary")
+	guardedKey := notification.MetadataKey("guarded")
+	resp, body := envDoRaw(t, env, http.MethodPost, base+"/metadata", map[string]any{
+		"actor": "worker", "patch": map[string]jsontext.Value{ordinaryKey: jsontext.Value(`{"from":"worker","message":"look"}`)},
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	resp, body = envDoRaw(t, env, http.MethodPost, base+"/notifications", map[string]any{
+		"actor": "worker", "to": "guarded", "message": "look", "replace": false,
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	ordinary := readNotifySlot(t, env.DB, issue.ID, ordinaryKey)
+	guarded := readNotifySlot(t, env.DB, issue.ID, guardedKey)
+	require.Equal(t, "worker", ordinary.From)
+	require.Equal(t, ordinary.From, guarded.From)
+	resp, body = envDoRaw(t, env, http.MethodPost, base+"/notifications/clear", map[string]any{
+		"actor": "worker", "to": "guarded", "if_from": "worker",
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var result struct {
+		Changed bool `json:"changed"`
+	}
+	require.NoError(t, json.Unmarshal(body, &result))
+	require.True(t, result.Changed)
+}
