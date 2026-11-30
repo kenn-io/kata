@@ -1456,18 +1456,22 @@ the CLI prints the refusal without them. Without a held request it sends
 normally. It cannot be combined with `--broadcast` or `--clear`.
 `--clear --if-from <actor>` clears the request only while its stored `from`
 field equals `<actor>`; otherwise it changes nothing and reports
-`left unchanged`. This compares the stored field and does not verify who wrote
-it: any actor allowed to write issue metadata can store a request with another
-actor's name in `from`. Use the full stored value from the conflict or the
-issue's metadata, including any federation suffix. The inbox shows the display
-name without that suffix. Broadcast, reply, and `--no-replace` requests sent
+`left unchanged`. The request's separate teammate attribution is not
+compared, so a request from any teammate of `<actor>` matches, and an
+`actor/teammate` address never matches. This compares the stored field and does
+not verify who wrote it: any actor allowed to write issue metadata can store a
+request with another actor's name in `from`. Use the full stored value from
+the conflict or the issue's metadata, including any federation suffix. The inbox
+shows the display name without that suffix. Broadcast, reply, and `--no-replace` requests sent
 through a push-enabled spoke use its bound actor; ordinary targeted sends store
 the resolved sender.
 Retries with `--no-replace` also refuse an identical request already in the slot.
-Both checks run inside the daemon's write, so they hold
-against concurrent senders. Over HTTP, `--no-replace` is `replace: false` on
-the notifications endpoint, and a refusal answers 409 `notification_held`,
-with the same details in `error.data` under the same rule.
+Both checks run inside the write on the daemon that handles the request, so
+they hold against concurrent senders to that daemon. They do not coordinate
+writes made on separate writable federation spokes before those spokes sync.
+Over HTTP, `--no-replace` is `replace: false` on the notifications endpoint,
+and a refusal answers 409 `notification_held`, with the same details in
+`error.data` under the same rule.
 `--clear --if-from` is `POST .../notifications/clear` with `to` and `if_from`.
 Both flags need a daemon that reports API 0.78.0 or newer; an older daemon
 gets an upgrade message.
