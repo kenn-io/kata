@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-30
+last_edited: 2026-12-01
 ---
 
 # CLI reference
@@ -2759,13 +2759,18 @@ and revoke the token during teardown.
 ## Cron
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
-evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents and retry semantics.
+evidence. Its definition and evidence commands return JSON, while external
+adapters schedule and launch their own work. See [Cron](cron.md) for bounded
+documents and retry semantics.
 For common native child jobs and adapter prompt jobs, use
 [typed creation flags](cron.md#create-with-typed-flags) instead of a JSON file.
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
 action choices. Advanced definitions and all updates still use the JSON file
 route.
+
+`kata cron guide` prints the embedded [authoring guide](../guide/cron-authoring.md)
+as Markdown without contacting a daemon. It matches the installed CLI version
+and covers job choices, adapter options, schedules, and delivery checks.
 
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
@@ -2778,6 +2783,7 @@ kata cron job update <job-uid> --expected-event-uid <event-uid> --file replaceme
 kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 kata cron job restore <job-uid> --expected-event-uid <event-uid> --json
 kata cron capabilities --json
+kata cron guide
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] --json
 kata cron run show <run-uid> --json
