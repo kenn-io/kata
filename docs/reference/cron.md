@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-29
+last_edited: 2026-11-30
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -546,6 +546,72 @@ Responses contain `run`, the exact committed `events`, and `replayed`. Run listi
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
 
+### Stale running runs
+
+`kata cron run list --json` and `kata cron run show <run-uid> --json` include
+`staleness` on running runs:
+
+```json
+{
+  "staleness": {
+    "stale": true,
+    "stale_at": "2026-11-03T14:15:00Z",
+    "basis": "timeout_seconds"
+  }
+}
+```
+
+List and show reads evaluate staleness. Write responses and conflict results
+contain ordinary run evidence; read the run again for a current verdict.
+
+A run becomes stale at `updated_at` plus the current job's positive
+`timeout_seconds` and a 15-minute reporting margin. Without a timeout, including
+workflow-only runs and missing jobs, the deadline is `updated_at` plus 24 hours
+and `basis` is `default`. Retained job tombstones still supply their timeout.
+Changing a job's timeout changes the warning for existing runs. Deadlines beyond
+`9999-12-31T23:59:59.999999999Z` stop there.
+
+Staleness is an advisory age warning, never a run status or proof a process
+stopped. Reading it changes no evidence, revision, or events. Kata does not stop
+processes or enforce an execution timeout. The margin allows for reporting
+latency and modest clock skew. Replicas evaluate their local clock and current
+job definition against replicated `updated_at`; verdicts can differ while
+replication catches up or clocks disagree.
+
+An identical observation retry does not refresh `updated_at`. An adapter that
+reports progress must send changed evidence, such as a new summary message.
+The TUI uses the server verdict. It marks these runs `running · stale` and shows
+the deadline in run detail. CLI and MCP reads return the server verdict at
+request time. Older daemons omit `staleness` when they have not evaluated it.
+Completed runs omit the field too.
+
+### Reap abandoned evidence
+
+Preview one run before recording an operator decision:
+
+```sh
+kata cron run reap <run-uid> --json
+kata cron run reap <run-uid> --apply --json
+```
+
+Without `--apply`, reap writes nothing. `--force` permits a running run before its deadline; it does not bypass revision checks or authorization. Reap records `unknown` using the current read revision. It preserves the starter, summary and start/end evidence; it does not stop a process. The ordinary `cron.run.observed` event names the operator. Refresh and retry after a conflict. Prefer the project's hub, where observations converge. A late adapter can report the true outcome after refreshing the revision.
+
+The HTTP route `POST /api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` accepts `expected_revision`, optional `actor`, and `force`. It requires ordinary project write authorization. A stale revision returns `409 cron_conflict`, a terminal run returns `409 cron_run_not_running`, and a fresh run returns `409 cron_run_not_stale` with `stale_at`.
+
+### Advisory run state machine
+
+Adapters should follow these transitions. Kata stores evidence without
+starting processes or enforcing this protocol.
+
+| From | To | Reported by |
+| --- | --- | --- |
+| New run | `running` | Adapter at launch |
+| `running` | `running` with changed evidence | Adapter progress; advances `updated_at` |
+| `running` | `succeeded`, `failed`, `cancelled`, or `unknown` | Adapter after execution |
+| `running` | `unknown` | Operator through `reap` |
+| `unknown` | `succeeded`, `failed`, or `cancelled` | Adapter with late evidence and the current revision |
+| Terminal outcome | Any supported status | Store permits it; adapters should preserve a known outcome |
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.
@@ -608,6 +674,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `DELETE` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `archiveCronWorkflow` | `workflow delete` | `cron_workflow_delete` |
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/restore` | `restoreCronWorkflow` | `workflow restore` | `cron_workflow_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
+| `POST` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/reap` | `reapCronRun` | `run reap` | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 

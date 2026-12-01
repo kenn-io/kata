@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -590,6 +591,34 @@ func TestSnapshot_Cron(t *testing.T) {
 	}
 }
 
+// The server deadline keeps aging even when no event or refresh replaces the
+// cached run. Older daemons omit it; those records stay unevaluated.
+func TestCronStaleRunRendering(t *testing.T) {
+	defer snapshotInit(t)()
+	m := cronFixture(t)
+	r := &m.cron.data.runs[0]
+	r.Status, r.EndedAt = "running", nil
+	deadline := snapshotFixedNow.Add(time.Minute)
+	raw := fmt.Sprintf(`{"staleness":{"stale":false,"stale_at":%q,"basis":"default"}}`, deadline.Format(time.RFC3339))
+	require.NoError(t, json.Unmarshal([]byte(raw), r))
+	m = sendRune(m, '3')
+	r.Staleness.Stale = true
+	for _, tab := range []rune{'2', '4'} {
+		view := sendRune(m, tab)
+		require.Contains(t, view.viewBody(), "running · stale", "last loaded run uses the same verdict")
+		view = sendKey(view, tea.KeyEnter)
+		_, _, lines := cronScreen(view)
+		var history strings.Builder
+		for _, line := range lines {
+			history.WriteString(line.text)
+		}
+		require.Contains(t, history.String(), "running · stale", "definition history uses the same verdict below the fold")
+	}
+	assertGolden(t, "cron-stale-runs", m.viewBody())
+	m = sendKey(m, tea.KeyEnter)
+	assertGolden(t, "cron-stale-run-detail", m.viewBody())
+}
+
 func TestCronRefreshKeepsSelectedRecord(t *testing.T) {
 	for _, tab := range []rune{'2', '3', '4'} {
 		t.Run(string(tab), func(t *testing.T) {
@@ -719,4 +748,19 @@ func TestCronRunDetailNamesDeletedDefinitionsAndDisplaysActor(t *testing.T) {
 	require.Contains(t, body, "Job: Daily summary · no longer defined")
 	require.Contains(t, body, "Workflow: Summary flow · no longer defined")
 	require.NotContains(t, body, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+}
+
+func TestCronRunStatusUsesEvaluatedEvidence(t *testing.T) {
+	defer snapshotInit(t)()
+	for _, tc := range []struct {
+		status  string
+		verdict *generated.RunStaleness
+		want    string
+	}{
+		{"running", nil, "running"},
+		{"running", &generated.RunStaleness{StaleAt: snapshotFixedNow.Add(time.Hour)}, "running"},
+		{"running", &generated.RunStaleness{Stale: true, StaleAt: snapshotFixedNow.Add(time.Hour)}, "running · stale"},
+	} {
+		require.Equal(t, tc.want, cronRunStatus(generated.CronRun{Status: tc.status, Staleness: tc.verdict}))
+	}
 }

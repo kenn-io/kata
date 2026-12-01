@@ -60,6 +60,7 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 	for _, action := range []string{"list", "show", "observe"} {
 		runs.AddCommand(newCronOperationCmd("run", action))
 	}
+	runs.AddCommand(newCronReapCmd())
 	capabilities := newCronOperationCmd("capabilities", "show")
 	capabilities.Use = "capabilities"
 	capabilities.Short = "discover local protocol support without creating cron state"
@@ -75,6 +76,13 @@ type cronCLIOptions struct {
 	limit                            int64
 	beforeUID, jobUID                string
 	author                           *cronAuthorOptions
+}
+
+func resolveCronProject(daemon daemonAPI) (projectRef, error) {
+	if strings.TrimSpace(flags.Project) != "" {
+		return resolveProjectSelectorIncludingArchived(daemon, flags.Project)
+	}
+	return resolveProjectArgFlagOrWorkspace(daemon, nil)
 }
 
 func (o cronCLIOptions) mutation() bool {
@@ -149,6 +157,10 @@ For the next page, pass the response's next_before_uid as --before-uid.`,
 		return "Show a job’s declared inputs, resolved values, and errors.", "  " + cmd + " <job-uid> --json"
 	case "run show":
 		return "Show one recorded run.", "  " + cmd + " <run-uid> --json"
+	case "run reap":
+		return `Preview one run, or record an unknown outcome with --apply.
+Reap does not stop a process.`, `  kata cron run reap <run-uid> --json
+  kata cron run reap <run-uid> --apply --json`
 	case "run observe":
 		return `Record or update the observation for one run from a JSON file (--json-input,
 or - for stdin). The adapter creates the run UID once and reuses it across
@@ -283,10 +295,8 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	var project projectRef
 	if o.parent != "" {
 		project, body, err = o.applyParent(cmd, daemon, body)
-	} else if strings.TrimSpace(flags.Project) != "" {
-		project, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
 	} else {
-		project, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
+		project, err = resolveCronProject(daemon)
 	}
 	if err != nil {
 		return err
@@ -359,12 +369,7 @@ func (o *cronCLIOptions) applyParent(cmd *cobra.Command, daemon daemonAPI, raw [
 		return projectRef{}, nil, err
 	}
 	if strings.TrimSpace(flags.Project) != "" || workspaceProjectName(start) != "" {
-		var selected projectRef
-		if strings.TrimSpace(flags.Project) != "" {
-			selected, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
-		} else {
-			selected, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
-		}
+		selected, err := resolveCronProject(daemon)
 		if err != nil {
 			return projectRef{}, nil, err
 		}

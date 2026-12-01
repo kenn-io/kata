@@ -2773,6 +2773,7 @@ kata cron capabilities --json
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] --json
 kata cron run show <run-uid> --json
+kata cron run reap <run-uid> [--apply] [--force] --json
 kata show <issue-ref> --planning-dates --json
 ```
 
@@ -2785,6 +2786,11 @@ definitions require the current expected event UID from `--expected-event-uid`
 or the request body. Independent runs use a retained run UID, exact same-write
 retry idempotency, and ordinary revision CAS for changed evidence. The
 planning-date read returns native resolved dates without changing readiness.
+
+`run reap` acts on one stale running run. By default it previews the decision
+and writes nothing. `--apply` records an `unknown` outcome, and `--force`
+permits a run before its stale deadline. See
+[Reap abandoned evidence](cron.md#reap-abandoned-evidence).
 
 ## Federation
 
