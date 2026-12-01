@@ -2778,7 +2778,9 @@ Correct the spoke's clock and inspect the batch with `kata federation quarantine
 [Skip the batch](#other-validation-quarantines) to leave its events on the spoke
 and let later local writes use the corrected clock. The skipped batch is never
 delivered, and its events can still win locally for fields they changed.
-Other future events can still set the clock for later writes.
+Local events queued while the batch was held keep their future clocks. If the
+hub refuses a queued batch, skip it separately before sending later work.
+Remote and imported future events can still set the clock for later writes.
 [Retry the batch](#other-validation-quarantines) to resend the same events; the hub
 refuses them until its clock is within 10 minutes of the latest event's clock.
 Relay deliveries, imports, and remote events retain their existing clock rules.

@@ -43,25 +43,46 @@ type federationClockWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-// RecordFederationClockRecovery records future events in the skipped batch.
-func RecordFederationClockRecovery(ctx context.Context, tx federationClockWriter, projectID int64, eventUIDs []string, now time.Time) error {
+// RecordFederationClockRecovery records unacknowledged local events with future clocks at skip time.
+func RecordFederationClockRecovery(ctx context.Context, tx federationClockWriter, now time.Time) error {
+	rows, err := tx.QueryContext(ctx, `SELECT e.id FROM events e
+JOIN projects p ON p.id=e.project_id
+WHERE e.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid')
+  AND e.hlc_physical_ms>$1
+  AND NOT (
+    e.type IN (`+FederationPushEventTypesSQL()+`)
+    AND EXISTS (
+    SELECT 1 FROM federation_bindings b
+    WHERE b.project_id=e.project_id AND b.push_cursor_event_id>=e.id
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM meta ack
+    WHERE ack.key=$2 || p.uid || '.' || e.uid AND ack.value='1'
+  )`, now.Add(MaxFederationEventClockAhead).UnixMilli(), FederationAcknowledgedEventPrefix)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
 	var ids []int64
-	for _, eventUID := range eventUIDs {
+	for rows.Next() {
 		var id int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM events WHERE project_id=$1 AND uid=$2 AND hlc_physical_ms>$3`, projectID, eventUID, now.Add(MaxFederationEventClockAhead).UnixMilli()).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
+		if err := rows.Scan(&id); err != nil {
 			return err
 		}
 		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
 	}
 	if len(ids) == 0 {
 		return nil
 	}
 	var previous string
-	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationClockRecoveryKey).Scan(&previous)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationClockRecoveryKey).Scan(&previous)
 	if err == nil {
 		recovery, err := parseFederationClockRecovery(previous)
 		if err != nil {

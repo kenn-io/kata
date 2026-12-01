@@ -55,6 +55,8 @@ type scenario struct {
 }
 
 var storageScenarios = []scenario{
+	{name: "federation held clock writes", runWithBackend: checkFederationHeldClockWrites},
+	{name: "federation clock recovery preserves acknowledged local events", run: checkFederationClockRecoveryPreservesAcknowledgedLocalEvents},
 	{name: "federation clock recovery", run: checkFederationClockRecovery},
 	{name: "federation clock other project", run: checkFederationClockOtherProject},
 	{name: "federation future ingest", run: checkFederationFutureIngest},

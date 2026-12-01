@@ -15,6 +15,7 @@ import (
 type clockRecoveryStore interface {
 	db.Storage
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
@@ -117,9 +118,15 @@ func checkFederationClockOtherProject(t *testing.T, store db.Storage) error {
 	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	first := clockRecoveryEvent(t, store, p, future)
 	otherEvent := clockRecoveryEvent(t, store, other, future+1)
-	require.NoError(t, store.AcknowledgeFederationPush(ctx, other.ID, otherEvent.ID, nil))
+	var err error
+	otherEvent.OriginInstanceUID, err = uid.New()
+	require.NoError(t, err)
+	otherEvent.ContentHash, err = db.RemoteEventContentHash(db.RemoteEventFromStored(otherEvent))
+	require.NoError(t, err)
+	_, err = store.(clockRecoveryStore).ExecContext(ctx, `UPDATE events SET origin_instance_uid=$1,content_hash=$2 WHERE uid=$3`, otherEvent.OriginInstanceUID, otherEvent.ContentHash, otherEvent.UID)
+	require.NoError(t, err)
 	q := clockRecoveryQuarantine(t, store, p, first)
-	_, err := store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
+	_, err = store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
 	require.NoError(t, err)
 	_, later, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "later", Author: "worker"})
 	require.NoError(t, err)
@@ -163,5 +170,105 @@ func checkFederationFutureIngest(t *testing.T, store db.Storage) error {
 	require.ErrorContains(t, err, remote.EventUID)
 	require.ErrorContains(t, err, "2500-01-01")
 	require.ErrorContains(t, err, fmt.Sprintf("%dd", (remote.HLCPhysicalMS-time.Now().UnixMilli())/int64(24*time.Hour/time.Millisecond)))
+	return nil
+}
+
+// Local work created while a push is quarantined inherits the held event's
+// clock. Skipping recovers later writes, while the queued work keeps its clock.
+func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage, backend Backend) error {
+	ctx := t.Context()
+	projects := []db.Project{clockRecoveryProject(t, spoke, "first-project"), clockRecoveryProject(t, spoke, "second-project")}
+	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	held := clockRecoveryEvent(t, spoke, projects[0], future)
+	q := clockRecoveryQuarantine(t, spoke, projects[0], held)
+	queued := make([]db.Event, 0, len(projects))
+	for _, p := range projects {
+		issue, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "queued while held", Author: "worker"})
+		require.NoError(t, err)
+		require.Equal(t, future, event.HLCPhysicalMS)
+		queued = append(queued, event)
+		claim, err := spoke.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: p.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: spoke.InstanceUID(), Holder: "worker", ClientKind: "agent"}, ClaimKind: "timed", TTL: time.Hour})
+		require.NoError(t, err)
+		require.Equal(t, future, claim.Event.HLCPhysicalMS)
+	}
+	_, err := spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: projects[0].ID, Actor: "worker"})
+	require.NoError(t, err)
+	retained, err := spoke.EventsByUIDs(ctx, projects[0].ID, []string{held.UID})
+	require.NoError(t, err)
+	require.Equal(t, held.ContentHash, retained[0].ContentHash)
+	require.Equal(t, held.HLCPhysicalMS, retained[0].HLCPhysicalMS)
+	hub := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, hub.Close()) })
+	for i, p := range projects {
+		issue, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "after skip", Author: "worker"})
+		require.NoError(t, err)
+		require.InDelta(t, time.Now().UnixMilli(), event.HLCPhysicalMS, 60_000)
+		claim, err := spoke.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: p.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: spoke.InstanceUID(), Holder: "worker", ClientKind: "agent"}, ClaimKind: "timed", TTL: time.Hour})
+		require.NoError(t, err)
+		require.InDelta(t, time.Now().UnixMilli(), claim.Event.HLCPhysicalMS, 60_000)
+		hubProject, err := hub.CreateProjectWithUID(ctx, p.Name, p.UID)
+		require.NoError(t, err)
+		_, err = hub.EnableProjectFederation(ctx, hubProject.ID, "worker")
+		require.NoError(t, err)
+		binding, err := spoke.FederationBindingByProject(ctx, p.ID)
+		require.NoError(t, err)
+		pending, err := spoke.PendingFederationPushEvents(ctx, p.ID, spoke.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		require.Len(t, pending, 2)
+		require.Equal(t, queued[i].UID, pending[0].UID)
+		require.Equal(t, event.UID, pending[1].UID)
+		params := db.FederationIngestParams{ProjectID: hubProject.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: pending[0].ID, Event: db.RemoteEventFromStored(pending[0])}, {SourceEventID: pending[1].ID, Event: db.RemoteEventFromStored(pending[1])}}}
+		_, err = hub.IngestFederationEvents(ctx, params)
+		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+		q := clockRecoveryQuarantine(t, spoke, p, queued[i])
+		_, err = spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
+		require.NoError(t, err)
+		binding, err = spoke.FederationBindingByProject(ctx, p.ID)
+		require.NoError(t, err)
+		pending, err = spoke.PendingFederationPushEvents(ctx, p.ID, spoke.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		require.Len(t, pending, 1)
+		params.Events = []db.FederationIngestEvent{{SourceEventID: pending[0].ID, Event: db.RemoteEventFromStored(pending[0])}}
+		result, err := hub.IngestFederationEvents(ctx, params)
+		require.NoError(t, err)
+		require.Equal(t, 1, result.Accepted)
+	}
+	return nil
+}
+
+func checkFederationClockRecoveryPreservesAcknowledgedLocalEvents(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	skippedProject := clockRecoveryProject(t, store, "skipped-project")
+	cursorProject := clockRecoveryProject(t, store, "cursor-accepted-project")
+	markerProject := clockRecoveryProject(t, store, "marker-accepted-project")
+	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+
+	cursorAccepted := clockRecoveryEvent(t, store, cursorProject, future)
+	require.NoError(t, store.AcknowledgeFederationPush(ctx, cursorProject.ID, cursorAccepted.ID, nil))
+
+	markerPending := clockRecoveryEvent(t, store, markerProject, future+1)
+	markerAccepted := clockRecoveryEvent(t, store, markerProject, future+2)
+	require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, markerProject.ID, []string{markerAccepted.UID}))
+	binding, err := store.FederationBindingByProject(ctx, markerProject.ID)
+	require.NoError(t, err)
+	require.Less(t, binding.PushCursorEventID, markerAccepted.ID, "the earlier pending event keeps this acknowledgement out of order")
+	acknowledged, err := store.IsFederationEventAcknowledged(ctx, markerProject.ID, markerAccepted.UID)
+	require.NoError(t, err)
+	require.True(t, acknowledged)
+
+	held := clockRecoveryEvent(t, store, skippedProject, future+3)
+	q := clockRecoveryQuarantine(t, store, skippedProject, held)
+	_, err = store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: skippedProject.ID, Actor: "worker"})
+	require.NoError(t, err)
+
+	latest, err := db.LatestEventHLC(ctx, store.(clockRecoveryStore))
+	require.NoError(t, err)
+	require.Equal(t, future+2, latest.PhysicalMS, "an acknowledged local event remains eligible after skip")
+	for _, event := range []db.Event{cursorAccepted, markerPending, markerAccepted, held} {
+		retained, err := store.EventsByUIDs(ctx, event.ProjectID, []string{event.UID})
+		require.NoError(t, err)
+		require.Len(t, retained, 1)
+		require.Equal(t, event.ContentHash, retained[0].ContentHash)
+	}
 	return nil
 }
