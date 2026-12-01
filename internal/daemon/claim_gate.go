@@ -267,7 +267,7 @@ func isOfflineClaimRefreshError(err error) bool {
 
 func isOfflineClaimHubStatusError(err error) bool {
 	var statusErr *claimHubStatusError
-	if !errors.As(err, &statusErr) || statusErr == nil {
+	if !errors.As(err, &statusErr) || statusErr == nil || statusErr.ReadErr != nil {
 		return false
 	}
 	code := hubStatusErrorCode(statusErr)

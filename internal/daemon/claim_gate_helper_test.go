@@ -636,3 +636,53 @@ func TestClaimGateRefreshesLeaseAfterGatewayRecovers(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, status.Held)
 }
+
+func TestClaimGateRejectsTruncatedHubResponse(t *testing.T) {
+	for _, tc := range []struct{ status, relays, want int }{
+		{429, 0, 429}, {429, 1, 429}, {429, 2, 429},
+		{500, 0, 503}, {500, 1, 503}, {502, 0, 503}, {502, 1, 503}, {504, 0, 503}, {504, 1, 503},
+	} {
+		t.Run(fmt.Sprintf("status-%d-relays-%d", tc.status, tc.relays), func(t *testing.T) {
+			root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Length", "100")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"error":{"code":"server_`))
+			}))
+			t.Cleanup(root.Close)
+			var relayStores []*sqlitestore.Store
+			var relayProjects []db.Project
+			for range tc.relays {
+				relayStore := openClaimGateHelperDB(t)
+				relayProject, _ := createClaimGateHelperIssue(t, relayStore)
+				relayStores = append(relayStores, relayStore)
+				relayProjects = append(relayProjects, relayProject)
+			}
+			store := openClaimGateHelperDB(t)
+			project, issue := createClaimGateHelperIssue(t, store)
+			hubURL, hubProjectID := root.URL, int64(99)
+			for i, relayStore := range relayStores {
+				relayProject := relayProjects[i]
+				enableClaimGateHelperSpoke(t, relayStore, relayProject, hubURL, hubProjectID)
+				relay := newClaimGateHelperStatusServer(t, relayStore, relayProject.ID)
+				t.Cleanup(relay.Close)
+				hubURL, hubProjectID = relay.URL, relayProject.ID
+			}
+			enableClaimGateHelperSpoke(t, store, project, hubURL, hubProjectID)
+			server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+			t.Cleanup(func() { _ = server.Close() })
+			spoke := httptest.NewServer(server.Handler())
+			t.Cleanup(spoke.Close)
+			endpoint := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s", spoke.URL, project.ID, issue.ShortID)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, endpoint, strings.NewReader(`{"actor":"agent","title":"updated"}`))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req) //nolint:gosec // loopback fixture
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			require.Equal(t, tc.want, resp.StatusCode)
+			var envelope api.ErrorEnvelope
+			require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+			require.Equal(t, "hub_claim_failed", envelope.Error.Code)
+		})
+	}
+}
