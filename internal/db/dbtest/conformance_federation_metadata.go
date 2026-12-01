@@ -1,6 +1,8 @@
 package dbtest
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"testing"
 
@@ -133,5 +135,37 @@ func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Stora
 	params.IssueUID = zoned.UID
 	_, err = store.ReadFederation(ctx, params)
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	return nil
+}
+
+// Retained event history can require features that the current project does not.
+func checkFederationReadRefusesNonDateFeatures(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	for _, tc := range []struct{ name, eventType, payload, supported, feature string }{
+		{"cron", "cron.job.created", `{}`, db.IssueDateZoneEventFeature, db.CronEventFeature},
+		{"move", "issue.moved", `{}`, db.IssueDateZoneEventFeature, db.IssueMoveEventFeature},
+		{"cron and zone", "issue.created", `{"metadata":{"cron.occurrence":{},"scheduled_on":"2026-09-02[Europe/Paris]"}}`, "", db.CronEventFeature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, err := store.CreateProject(ctx, "hub-"+tc.name)
+			require.NoError(t, err)
+			_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+			require.NoError(t, err)
+			_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
+			require.NoError(t, err)
+			_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "boundary", Author: "worker"})
+			require.NoError(t, err)
+			other, err := store.CreateProject(ctx, "history-"+tc.name)
+			require.NoError(t, err)
+			_, err = q.ExecContext(ctx, `UPDATE events SET project_id=$1, type=$2, payload=$3 WHERE id=$4`, other.ID, tc.eventType, tc.payload, event.ID)
+			require.NoError(t, err)
+			_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Features: tc.supported, Limit: 100})
+			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+			require.ErrorContains(t, err, tc.feature)
+		})
+	}
 	return nil
 }

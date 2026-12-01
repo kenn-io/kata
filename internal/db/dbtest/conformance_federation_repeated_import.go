@@ -450,12 +450,9 @@ func checkFederationRepeatedImportPlacement(t *testing.T, source db.Storage, bac
 	require.NoError(t, err)
 	require.Equal(t, "Newer copy", won.Title)
 
-	// An older reader receives the supported prefix, then stops at the copy.
+	// An older reader cannot apply a winning copy and must refuse the page.
 	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
-	prefix, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: older, Limit: 100})
-	require.NoError(t, err)
-	require.NotEmpty(t, prefix.Events)
-	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: older, AfterID: prefix.NextAfterID, Limit: 100})
+	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: older, Limit: 100})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: db.SupportedEventFeatures, Limit: 100})
 	require.NoError(t, err)
