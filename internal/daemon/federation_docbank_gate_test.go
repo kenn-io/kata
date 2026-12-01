@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -77,8 +78,16 @@ func TestDocbankOriginTransportFence(t *testing.T) {
 			require.True(t, changed)
 			_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: f.issue.ID, Actor: "member", Patch: map[string]jsontext.Value{"attachment.id": nil}})
 			require.NoError(t, err)
-			status, _, raw = f.request(t, http.MethodGet, projectPath(f.private.ID)+"/federation/events?after_id=0&limit=1024", "", nil, directHeaders)
-			assert.Equal(t, want, status, string(raw))
+			eventsPath := projectPath(f.private.ID) + "/federation/events?after_id="
+			status, _, raw = f.request(t, http.MethodGet, eventsPath+"0&limit=1024", "", nil, directHeaders)
+			require.Equal(t, http.StatusOK, status, string(raw))
+			if marked {
+				var prefix api.PollEventsBody
+				require.NoError(t, json.Unmarshal(raw, &prefix))
+				require.Positive(t, prefix.NextAfterID)
+				status, _, raw = f.request(t, http.MethodGet, eventsPath+fmt.Sprint(prefix.NextAfterID)+"&limit=1024", "", nil, directHeaders)
+				assert.Equal(t, http.StatusConflict, status, string(raw))
+			}
 			for _, event := range closeEvents {
 				if event.Type == "issue.closed" {
 					status, _, raw = f.request(t, http.MethodGet, projectPath(f.private.ID)+"/federation/events?after_id="+fmt.Sprint(event.ID-1)+"&limit=1", "", nil, directHeaders)
