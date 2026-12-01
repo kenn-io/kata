@@ -587,7 +587,7 @@ func syncDirectSpoke(
 		// below, which a held poll does not replace, and the next push.
 		err := pushDirectSpoke(ctx, store, &binding, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
 		if awaited = errors.Is(err, db.ErrFederationPushAwaitsPull); err != nil && !awaited {
-			if !isFederationProjectNotEnrolledError(err) && !errors.Is(err, ErrFederationPushQuarantined) && !errors.Is(err, db.ErrUnsupportedEventFeatures) && !errors.Is(err, errFederationPushAwaitsHubUpgrade) {
+			if !isFederationHeldPush(err) {
 				return false, err
 			}
 			// Keep pulling hub work while this push waits for operator action,
@@ -601,6 +601,10 @@ func syncDirectSpoke(
 		err = errors.Join(pushErr, err)
 	}
 	return pushed, err
+}
+
+func isFederationHeldPush(err error) bool {
+	return isFederationProjectNotEnrolledError(err) || errors.Is(err, ErrFederationPushQuarantined) || errors.Is(err, errFederationPushAwaitsHubUpgrade)
 }
 
 // pullDirectSpoke pulls one ordinary spoke binding after its push. pushErr is

@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"net/http"
 	"net/http/httptest"
@@ -117,6 +118,8 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			cred := spoke.credential
 			cred.HubURL = server.URL
 			spoke.credential = cred
+			ordinary, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "ordinary", Author: "worker"})
+			require.NoError(t, err)
 			local, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"deadline_on": jsontext.Value(`"2026-01-15[Europe/Paris]"`)}})
 			require.NoError(t, err)
 			later, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
@@ -130,6 +133,8 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			binding, err = spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
 			require.NoError(t, err)
 			require.Zero(t, binding.PushCursorEventID)
+			_, err = hub.DB.IssueByUID(ctx, ordinary.UID, db.IncludeDeletedNo)
+			require.ErrorIs(t, err, db.ErrNotFound)
 			status, err := spoke.store.FederationSyncStatusByProject(ctx, spoke.project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, status.LastError)
@@ -138,6 +143,8 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			upgraded.Store(true)
 			require.NoError(t, spoke.sync(t))
 			require.EqualValues(t, 2, probes.Load())
+			_, err = hub.DB.IssueByUID(ctx, ordinary.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
 			_, err = hub.DB.IssueByUID(ctx, local.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 		})
@@ -284,4 +291,31 @@ func TestPushHeldLocalUnsupportedEventDoesNotClaimHubUpgrade(t *testing.T) {
 	_, err = client.IngestProjectEvents(ctx, 42, []api.FederationIngestEventEnvelope{{Type: "unknown.event", Payload: jsontext.Value(`{}`)}})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.NotErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+}
+
+type unknownWireEventStore struct{ db.Storage }
+
+func (s unknownWireEventStore) PendingFederationPushEvents(ctx context.Context, projectID int64, origin string, afterID int64, limit int) ([]db.Event, error) {
+	events, err := s.Storage.PendingFederationPushEvents(ctx, projectID, origin, afterID, limit)
+	if len(events) > 0 {
+		events[0].Type = "unknown.event"
+	}
+	return events, err
+}
+
+func TestSyncFederationLocalUnsupportedEventDoesNotPull(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "hub-project")
+	spoke := newMoveDeliverySpoke(t, hub, projects)
+	_, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.projects[0].ID, Title: "pending", Author: "worker"})
+	require.NoError(t, err)
+	later, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
+	require.NoError(t, err)
+	binding, err := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[0].ID)
+	require.NoError(t, err)
+	err = SyncFederationOnce(ctx, unknownWireEventStore{spoke.env.DB}, binding, spoke.credentials[projects[0].UID], spoke.credentials)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.NotErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+	_, err = spoke.env.DB.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
+	require.ErrorIs(t, err, db.ErrNotFound)
 }
