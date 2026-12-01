@@ -378,7 +378,7 @@ func TestDaemonRestartPreservesWebAddress(t *testing.T) {
 	}
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestDaemonRestartPreservesWebAddress$")
+	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestDaemonRestartPreservesWebAddress$") //nolint:gosec // G204: executes the current test binary with a fixed selector.
 	cmd.Env = append(os.Environ(), "KATA_TEST_RESTART_CHILD=1")
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
