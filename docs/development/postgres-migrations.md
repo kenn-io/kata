@@ -63,6 +63,15 @@ and cannot migrate. Preserve those properties in every future migration.
 See [PostgreSQL operations](../operations/postgres.md) for the production
 upgrade ceremony and role grants.
 
+## Schema 58: federation clock recovery
+
+Schema 58 advances the recorded version so older binaries cannot ignore a
+skipped future event when stamping later writes. It changes no tables, indexes,
+or grants. Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. SQLite upgrades
+in place. Older binaries cannot open schema 58 databases or backups; rollback
+requires a pre-upgrade backup and its matching binary.
+
 ## Schema 57: relay pull completion
 
 The 56→57 migration adds a nullable timestamp to `federation_sync_status`.

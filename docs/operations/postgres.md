@@ -213,6 +213,10 @@ during a reset. Existing runtime grants remain sufficient. See the
 [schema 54 migration requirements](../development/postgres-migrations.md#schema-54-held-federation-cursors)
 and [schema 55 migration requirements](../development/postgres-migrations.md#schema-55-local-federation-event-fence).
 
+The schema 57 to 58 migration advances the recorded version to protect
+federation clock recovery. See the
+[schema 58 migration requirements](../development/postgres-migrations.md#schema-58-federation-clock-recovery).
+
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
 

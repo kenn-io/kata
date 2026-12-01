@@ -1467,6 +1467,8 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	require.NoError(t, err)
 	var full, scoped bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, source, &full, jsonl.ExportOptions{IncludeDeleted: true}))
+	records := decodeJSONLLines(t, full.Bytes())
+	require.Equal(t, "58", records[0]["data"].(map[string]any)["value"])
 	require.Contains(t, full.String(), db.FederationClockRecoveryKey)
 	require.NoError(t, jsonl.Export(ctx, source, &scoped, jsonl.ExportOptions{ProjectID: project.ID, IncludeDeleted: true}))
 	require.NotContains(t, scoped.String(), db.FederationClockRecoveryKey)
