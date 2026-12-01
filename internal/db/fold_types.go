@@ -40,6 +40,8 @@ type FoldProjection struct {
 	Warnings            []string
 	cronBlockedProjects map[string]error
 	cronAuthors         map[string]foldCronAuthorCandidate
+	// setLink and clearOlderParents maintain this index of live parent links during a fold; Links retains tombstones.
+	parentsByChild map[string]map[string]struct{}
 }
 
 // FoldCronJob retains project identity alongside the winning job document.
