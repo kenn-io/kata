@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	proxyNormal int32 = iota
-	proxyArtifactPull404
-	proxyArtifactCoded404
-	proxyAll404
-	proxyArtifactPush404
+	artifact404ProxyNormal int32 = iota
+	artifact404ProxyPull
+	artifact404ProxyCodedPull
+	artifact404ProxyAll
+	artifact404ProxyPush
 )
 
 func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
@@ -45,11 +45,11 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 			var pushRejected atomic.Bool
 			handler := root.http.Config.Handler
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if mode.Load() == proxyAll404 {
+				if mode.Load() == artifact404ProxyAll {
 					http.NotFound(w, r)
 					return
 				}
-				if mode.Load() == proxyArtifactPush404 && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/federation/relay:accept") {
+				if mode.Load() == artifact404ProxyPush && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/federation/relay:accept") {
 					raw, err := io.ReadAll(r.Body)
 					require.NoError(t, err)
 					r.Body = io.NopCloser(bytes.NewReader(raw))
@@ -61,8 +61,8 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 						return
 					}
 				}
-				if (mode.Load() == proxyArtifactPull404 || mode.Load() == proxyArtifactCoded404) && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.URL.Query().Get("stream") == db.RelayStreamArtifact {
-					if mode.Load() == proxyArtifactCoded404 {
+				if (mode.Load() == artifact404ProxyPull || mode.Load() == artifact404ProxyCodedPull) && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.URL.Query().Get("stream") == db.RelayStreamArtifact {
+					if mode.Load() == artifact404ProxyCodedPull {
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(http.StatusNotFound)
 						_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"not found"}}`))
@@ -107,14 +107,15 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}
-			mode.Store(proxyArtifactPull404)
-			require.True(t, t.Run("pull_404", checkPull))
-			mode.Store(proxyNormal)
-			syncRelayMatrixNode(t, relay)
-			mode.Store(proxyArtifactCoded404)
-			require.True(t, t.Run("coded_not_found_404", checkPull))
-			mode.Store(proxyNormal)
-			syncRelayMatrixNode(t, relay)
+			for _, tc := range []struct {
+				name string
+				mode int32
+			}{{"pull_404", artifact404ProxyPull}, {"coded_not_found_404", artifact404ProxyCodedPull}} {
+				mode.Store(tc.mode)
+				require.True(t, t.Run(tc.name, checkPull))
+				mode.Store(artifact404ProxyNormal)
+				syncRelayMatrixNode(t, relay)
+			}
 			require.True(t, t.Run("push_404", func(t *testing.T) {
 				issue, err := relay.store.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
 				require.NoError(t, err)
@@ -124,7 +125,7 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 				durable, err := relay.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
 				require.NoError(t, err)
 				require.True(t, durable)
-				mode.Store(proxyArtifactPush404)
+				mode.Store(artifact404ProxyPush)
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				pending, err := relay.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
@@ -138,9 +139,9 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 				_, err = relay.store.AuthorizeFederationToken(ctx, leaf.credential.Token, relay.project.ID, "pull")
 				require.NoError(t, err)
 			}))
-			mode.Store(proxyNormal)
+			mode.Store(artifact404ProxyNormal)
 			syncRelayMatrixNode(t, relay)
-			mode.Store(proxyAll404)
+			mode.Store(artifact404ProxyAll)
 			require.True(t, t.Run("grant_refused", func(t *testing.T) {
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)

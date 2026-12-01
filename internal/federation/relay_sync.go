@@ -359,7 +359,7 @@ func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, origina
 }
 
 // Ordinary requests have succeeded in this pass; the next handshake detects a
-// refused grant. An artifact route 404 alone does not establish revocation.
+// refused grant. Drop the 404 from the error chain so it cannot revoke the grant.
 func relayArtifactFailure(err error) error {
 	status, ok := errors.AsType[*HubStatusError](err)
 	if ok && status.StatusCode == http.StatusNotFound {
