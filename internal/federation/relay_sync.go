@@ -25,7 +25,10 @@ var relaySyncTurnBatches = 8
 var relaySyncBatchLimit = federationPollLimit
 
 // relaySyncTurn records that a budgeted loop stopped with work still pending.
-type relaySyncTurn struct{ remaining bool }
+type relaySyncTurn struct {
+	remaining      bool
+	inboundPending bool
+}
 
 // spent records one processed nonempty batch and reports whether the loop's
 // turn budget is used up. Delivery counts, manifest bytes and vector bytes all
@@ -37,6 +40,14 @@ func (t *relaySyncTurn) spent(batches int) bool {
 		return false
 	}
 	t.remaining = true
+	return true
+}
+
+func (t *relaySyncTurn) spentInbound(batches int) bool {
+	if !t.spent(batches) {
+		return false
+	}
+	t.inboundPending = true
 	return true
 }
 
@@ -210,13 +221,16 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 			if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, stream, accepted); err != nil {
 				return err
 			}
-			if turn.spent(batches) {
+			if turn.spentInbound(batches) {
 				break
 			}
 		}
 	}
 	if err := syncRelayArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
+	}
+	if turn.inboundPending {
+		return nil
 	}
 	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
@@ -318,7 +332,7 @@ func syncRelayPullReceiptsBeforeReset(ctx context.Context, store db.Storage, bin
 			break
 		}
 	}
-	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
+	return nil
 }
 
 // Validate the complete replacement path before changing a pin. An authenticated

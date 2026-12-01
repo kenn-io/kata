@@ -751,6 +751,8 @@ delays the other streams, other projects, and local indexing by at most one
 bounded turn, without making the runner poll unrelated hubs more often. A turn
 that stops before draining its outbound intent does not request a signaled
 reset checkpoint; a later turn does.
+For a relay, the last successful sync time advances only after a turn drains
+all inbound streams, even when local edits are still waiting to be pushed.
 
 ### Refused and unavailable hubs
 

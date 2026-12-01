@@ -17,8 +17,99 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 )
+
+type shortArtifactAcceptanceStore struct {
+	db.Storage
+	db.RelayArtifactStorage
+}
+
+func (s shortArtifactAcceptanceStore) AcceptRelayDeliveries(ctx context.Context, binding string, batch db.RelayBatch) (db.RelayAcceptance, error) {
+	if batch.Stream == db.RelayStreamArtifact && len(batch.Envelopes) > 0 {
+		return db.RelayAcceptance{}, nil
+	}
+	return s.Storage.AcceptRelayDeliveries(ctx, binding, batch)
+}
+
+func TestRelayPartialArtifactKeepsPullTime(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "artifact-alias", false)
+			issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: issue.UID, ProducerInstanceUID: root.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
+			artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
+			require.NoError(t, err)
+			_, err = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+			require.NoError(t, err)
+			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			var results []error
+			store := shortArtifactAcceptanceStore{Storage: relay.store, RelayArtifactStorage: relay.store.(db.RelayArtifactStorage)}
+			runner := &federation.Runner{DB: store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
+			require.NoError(t, runner.RunOnce(ctx))
+			after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Equal(t, before.LastPullSuccessAt, after.LastPullSuccessAt)
+			require.Equal(t, []error{nil}, results, "a short prefix does not request an immediate turn")
+			syncRelayMatrixNode(t, relay)
+			after, err = relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.True(t, after.LastPullSuccessAt.After(*before.LastPullSuccessAt))
+		})
+	}
+}
+
+func TestRelayResetDrainKeepsPullTime(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Checkpoint issue", Author: root.account})
+			require.NoError(t, err)
+			enrollRelayMatrixReplica(t, root, relay, "reset-alias", false)
+			syncRelayMatrixNode(t, relay)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			creator := root.store.(interface {
+				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
+			})
+			_, err = creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			executor := root.store.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			query := "DELETE FROM events WHERE project_id=?"
+			if backend == "postgres" {
+				query = "DELETE FROM events WHERE project_id=$1"
+			}
+			_, err = executor.ExecContext(ctx, query, root.project.ID)
+			require.NoError(t, err)
+			for i := range 5 {
+				_, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: fmt.Sprintf("Reset backlog %d", i), Author: relay.account})
+				require.NoError(t, err)
+			}
+			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
+			require.NoError(t, runner.RunOnce(ctx))
+			after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Equal(t, before.LastPullSuccessAt, after.LastPullSuccessAt)
+			current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Equal(t, binding.RelayConfig.ResetEpoch, current.RelayConfig.ResetEpoch, "reset waits for the outbound backlog")
+		})
+	}
+}
 
 // Partial relay turns defer outcome reports, and the runner resumes catch-up
 // without waiting for its interval.
@@ -37,12 +128,17 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 			enrollRelayMatrixReplica(t, root, relay, "budgeted-alias", false)
 			syncRelayMatrixNode(t, relay)
+			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, before.LastPullSuccessAt)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 
 			for i := range 5 {
 				_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Backlog issue %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
+			localIssue, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Local edit", Author: relay.account})
+			require.NoError(t, err)
 			mirrored := func() int {
 				issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
 				require.NoError(t, err)
@@ -55,9 +151,20 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 				require.Equal(t, relay.project.ID, id)
 				results = append(results, err)
 			}}
-			for turn, want := range []int{2, 4, 5, 5} {
+			for turn, want := range []int{3, 5, 6, 6} {
 				require.NoError(t, outcomeRunner.RunOnce(ctx))
 				require.Equal(t, want, mirrored(), "turn %d applies one budgeted batch", turn+1)
+				status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				if turn < 3 {
+					require.Equal(t, before.LastPullSuccessAt, status.LastPullSuccessAt)
+					if turn == 0 {
+						_, err := root.store.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
+						require.NoError(t, err, "the partial pull also pushed the local edit")
+					}
+				} else {
+					require.True(t, status.LastPullSuccessAt.After(*before.LastPullSuccessAt))
+				}
 				if turn < 3 {
 					require.Empty(t, results, "partial turns preserve outage state")
 				}
@@ -73,7 +180,7 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- runner.Run(runCtx) }()
 			//nolint:kennlint // sleeptest: The runner drives real HTTP relay hops; bounded polling observes the mirrored projection.
-			require.Eventually(t, func() bool { return mirrored() == 10 }, 20*time.Second, 20*time.Millisecond, "the runner reschedules budgeted turns instead of waiting an hour")
+			require.Eventually(t, func() bool { return mirrored() == 11 }, 20*time.Second, 20*time.Millisecond, "the runner reschedules budgeted turns instead of waiting an hour")
 			cancel()
 			require.ErrorIs(t, <-done, context.Canceled)
 		})
