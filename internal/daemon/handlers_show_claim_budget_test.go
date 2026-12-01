@@ -58,7 +58,7 @@ func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
 		projectFails := rapid.Bool().Draw(rt, "project lookup fails")
 		var got error
 		synctest.Test(t, func(t *testing.T) {
-			cfg := ServerConfig{DB: store, FederationCredentials: showRefreshCredentialFailure{delay: delay}, showClaimHubWaits: &showClaimHubWaits{}}
+			cfg := ServerConfig{DB: store, FederationCredentials: showRefreshCredentialFailure{delay: delay}}
 			if projectFails {
 				cfg.DB = showRefreshProjectFailure{Storage: store, delay: delay}
 			}

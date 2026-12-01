@@ -86,6 +86,33 @@ func TestSyncRetryRefusalKeepsTheTurnsRetryAfter(t *testing.T) {
 	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryRefused, HTTPStatus: http.StatusUnauthorized, Failures: 1, NextAttemptAt: completed.Add(10 * time.Minute)}, retry)
 }
 
+func TestShowAndSyncShareHubWait(t *testing.T) {
+	retries := newSyncRetries(noJitter)
+	now := time.Now()
+	hub := "https://hub.example"
+	retries.RecordHubWait(hub, now.Add(time.Hour))
+	require.True(t, retries.hubBlocked(hub, now))
+	retries.recordHubUnavailable(hub, 0, 2*time.Hour, time.Second, now)
+	require.True(t, retries.HubWaiting(hub, now.Add(30*time.Minute)))
+}
+
+func TestSigningCapacityRefusalIsNotHubWide(t *testing.T) {
+	err := &HubStatusError{StatusCode: http.StatusTooManyRequests, Body: `{"error":{"code":"signature_invalid"}}`, RetryAfter: time.Second}
+	require.False(t, hubCapacityUnavailable(err))
+}
+
+func TestSyncRefusalAfterShowWaitStartsBackoff(t *testing.T) {
+	retries := newSyncRetries(noJitter)
+	now := time.Now()
+	hub := "https://hub.example"
+	retries.RecordHubWait(hub, now.Add(time.Second))
+	release, allowed, _, probe := retries.acquireHubProbe(hub, now.Add(time.Second), time.Minute)
+	require.True(t, allowed)
+	retries.recordHubUnavailable(hub, probe.version, 0, time.Minute, now.Add(time.Second))
+	release()
+	require.True(t, retries.hubBlocked(hub, now.Add(2*time.Second)))
+}
+
 // A turn that hit several throttled responses waits for the longest hint.
 func TestSyncRetryKeepsTheLongestRetryAfter(t *testing.T) {
 	err := errors.Join(

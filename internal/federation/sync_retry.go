@@ -334,7 +334,7 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryA
 	var delay time.Duration
 	escalate := !ok || started == previous.version
 	if escalate {
-		delay = nextRetryDelay(previous.delay, ok, interval, max(unavailableRetryMaxDelay, interval))
+		delay = nextRetryDelay(previous.delay, ok && previous.delay > 0, interval, max(unavailableRetryMaxDelay, interval))
 	} else {
 		delay = previous.delay
 	}
@@ -458,6 +458,33 @@ func (s *SyncRetries) hubBlocked(hubURL string, now time.Time) bool {
 	return blocked
 }
 
+// HubWaiting reports whether the shared hub cooldown or recovery probe is active.
+func (s *SyncRetries) HubWaiting(hubURL string, now time.Time) bool {
+	return s.hubBlocked(hubURL, now)
+}
+
+// RecordHubWait shares a hub's requested deadline with sync and watch traffic.
+func (s *SyncRetries) RecordHubWait(hubURL string, until time.Time) {
+	if s == nil {
+		return
+	}
+	key := httpurl.HubKey(hubURL)
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hubs == nil {
+		s.hubs = make(map[string]hubRetry)
+	}
+	state := s.hubs[key]
+	if until.After(state.nextAttemptAt) {
+		s.next++
+		state.version, state.nextAttemptAt = s.next, until.UTC()
+		s.hubs[key] = state
+	}
+}
+
 // classifySyncRetry finds the hub response that decides a failed turn's retry
 // schedule. A refused credential outranks a throttled request because only an
 // operator or hub change can clear it. The longest Retry-After hint from any
@@ -507,7 +534,7 @@ func hubAskedToWait(err error) bool {
 // misconfigured enrollment cannot pause healthy siblings on the same hub.
 func hubCapacityUnavailable(err error) bool {
 	for _, hubErr := range hubStatusErrors(err) {
-		if hubErr.StatusCode == http.StatusTooManyRequests {
+		if hubErr.StatusCode == http.StatusTooManyRequests && federationHubErrorCode(hubErr.Body) != "signature_invalid" {
 			return true
 		}
 		if hubErr.StatusCode == http.StatusServiceUnavailable &&

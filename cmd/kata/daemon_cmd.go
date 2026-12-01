@@ -1903,6 +1903,7 @@ func runDaemonProcess(
 		ReconcilerHealth:       reconcilerHealth,
 		FederationConfigHealth: federationConfigHealth,
 		FederationSyncRetry:    federationRetries.FederationSyncRetry,
+		FederationRetries:      federationRetries,
 		IdleAdmission:          idleAdmission,
 		IdleShutdownHealth:     idleHealth,
 	})

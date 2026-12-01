@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
@@ -972,11 +973,19 @@ func showIssueCachedClaim(issue db.Issue, holder string, at time.Time) *db.Issue
 func TestShowIssueClaimHubRetryAfterSharedAcrossProjects(t *testing.T) {
 	spoke := testenv.New(t)
 	var calls atomic.Int64
+	var fresh db.Issue
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		w.Header().Set("Retry-After", "3600")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = io.WriteString(w, "busy")
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, "busy")
+			return
+		}
+		now := time.Now().UTC()
+		_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{
+			Held: true, Holder: api.ClaimPrincipalOut{HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", Holder: "fresh-holder", ClientKind: "cli"},
+			Claim: showIssueClaimOut(fresh, "fresh-holder", now), HubNow: now,
+		})
 	}))
 	t.Cleanup(hub.Close)
 	for p := range 3 {
@@ -1003,8 +1012,14 @@ func TestShowIssueClaimHubRetryAfterSharedAcrossProjects(t *testing.T) {
 			_, err := spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, issue.UID)
 			assert.ErrorIs(t, err, db.ErrNotFound)
 		}
+		fresh = issues[0]
 	}
 	assert.EqualValues(t, 1, calls.Load())
+	require.Eventually(t, func() bool {
+		result := getShowIssueClaimBody(t, spoke, fresh.ProjectID, fresh.ShortID)
+		return result.Claim != nil && result.Claim.Holder == "fresh-holder"
+	}, 3*time.Second, 50*time.Millisecond)
+	assert.EqualValues(t, 2, calls.Load())
 }
 
 func TestShowIssueClaimHubNegativeRetryAfter(t *testing.T) {
@@ -1034,4 +1049,69 @@ func TestShowIssueClaimHubNegativeRetryAfter(t *testing.T) {
 	require.NotNil(t, result.Claim)
 	assert.Equal(t, "fresh-holder", result.Claim.Holder)
 	assert.EqualValues(t, 2, calls.Load())
+}
+
+func TestShowIssueClaimSigningRefusalDoesNotBlockOtherProject(t *testing.T) {
+	spoke := testenv.New(t)
+	firstProject, first := createShowClaimSpokeProject(t, spoke)
+	secondProject, err := spoke.DB.CreateProject(t.Context(), "second-spoke")
+	require.NoError(t, err)
+	second, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: secondProject.ID, Title: "issue", Author: "tester"})
+	require.NoError(t, err)
+	var calls atomic.Int64
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"code":"signature_invalid","message":"federation signature rejected"}}`)
+			return
+		}
+		now := time.Now().UTC()
+		_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{
+			Held: true, Holder: api.ClaimPrincipalOut{HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", Holder: "fresh-holder", ClientKind: "cli"},
+			Claim: showIssueClaimOut(second, "fresh-holder", now), HubNow: now,
+		})
+	}))
+	t.Cleanup(hub.Close)
+	writeShowClaimSpokeBinding(t, spoke, firstProject, hub.URL, "claim-token", "claim")
+	writeShowClaimSpokeBinding(t, spoke, secondProject, hub.URL, "claim-token", "claim")
+	_ = getShowIssueClaimBody(t, spoke, firstProject.ID, first.ShortID)
+	result := getShowIssueClaimBody(t, spoke, secondProject.ID, second.ShortID)
+	require.NotNil(t, result.Claim)
+	assert.Equal(t, "fresh-holder", result.Claim.Holder)
+	assert.EqualValues(t, 2, calls.Load())
+}
+
+func TestShowIssueClaimNotFoundWithRetryAfterRecordsFailure(t *testing.T) {
+	spoke := testenv.New(t)
+	project, issue := createShowClaimSpokeProject(t, spoke)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "3600")
+		http.Error(w, "not found", http.StatusNotFound)
+	}))
+	t.Cleanup(hub.Close)
+	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+	_ = getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	_, err := spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, issue.UID)
+	require.NoError(t, err)
+}
+
+func TestShowIssueClaimUsesFederationHubWait(t *testing.T) {
+	retries := federation.NewSyncRetries()
+	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationRetries = retries })
+	project, first := createShowClaimSpokeProject(t, spoke)
+	second, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "second", Author: "tester"})
+	require.NoError(t, err)
+	var calls atomic.Int64
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "3600")
+		http.Error(w, "busy", http.StatusTooManyRequests)
+	}))
+	t.Cleanup(hub.Close)
+	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+	_ = getShowIssueClaimBody(t, spoke, project.ID, first.ShortID)
+	require.True(t, retries.HubWaiting(hub.URL, time.Now()))
+	_ = getShowIssueClaimBody(t, spoke, project.ID, second.ShortID)
+	assert.EqualValues(t, 1, calls.Load())
 }

@@ -880,7 +880,7 @@ type showClaimHubWaits struct {
 	until map[string]time.Time
 }
 
-func (w *showClaimHubWaits) record(hubURL string, until time.Time) {
+func (w *showClaimHubWaits) RecordHubWait(hubURL string, until time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.until == nil {
@@ -892,7 +892,7 @@ func (w *showClaimHubWaits) record(hubURL string, until time.Time) {
 	}
 }
 
-func (w *showClaimHubWaits) waiting(hubURL string, now time.Time) bool {
+func (w *showClaimHubWaits) HubWaiting(hubURL string, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	key := httpurl.HubKey(hubURL)
@@ -903,18 +903,24 @@ func (w *showClaimHubWaits) waiting(hubURL string, now time.Time) bool {
 	return false
 }
 
+func recordShowHubWait(retries HubRetrySchedule, hubURL string, until time.Time) {
+	if retries != nil {
+		retries.RecordHubWait(hubURL, until)
+	}
+}
+
 func claimHubRetryAfterHeader(value string, now time.Time) time.Duration {
 	wait, _ := httpurl.RetryAfterWait(value, now)
 	return wait
 }
 
 func claimHubRetryAfter(err error, now time.Time) time.Duration {
-	if status, ok := errors.AsType[*claimHubStatusError](err); ok {
-		return status.RetryAfter
+	if status, ok := errors.AsType[*claimHubStatusError](err); ok && (status.StatusCode == http.StatusTooManyRequests || status.StatusCode == http.StatusServiceUnavailable) && hubStatusErrorCode(status) != "signature_invalid" {
+		return min(status.RetryAfter, time.Hour)
 	}
 	if forwardedHubBusy(err) != nil {
 		if headers, ok := errors.AsType[huma.HeadersError](err); ok {
-			return claimHubRetryAfterHeader(headers.GetHeaders().Get("Retry-After"), now)
+			return min(claimHubRetryAfterHeader(headers.GetHeaders().Get("Retry-After"), now), time.Hour)
 		}
 	}
 	return 0
@@ -1532,7 +1538,7 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 		return nil, nil
 	}
 	now := time.Now().UTC()
-	if cfg.showClaimHubWaits.waiting(binding.HubURL, now) {
+	if cfg.FederationRetries != nil && cfg.FederationRetries.HubWaiting(binding.HubURL, now) {
 		return nil, nil
 	}
 	if skip, err := skipRecentShowClaimStatusError(ctx, cfg.DB, issue, now); err != nil {
@@ -1559,7 +1565,7 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 	if err != nil {
 		retryNow := time.Now()
 		if wait := claimHubRetryAfter(err, retryNow); wait > 0 {
-			cfg.showClaimHubWaits.record(binding.HubURL, retryNow.Add(wait))
+			recordShowHubWait(cfg.FederationRetries, binding.HubURL, retryNow.Add(wait))
 			return nil, nil
 		}
 		if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {

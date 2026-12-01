@@ -608,6 +608,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		FederationPushPending:     federation.DirectSpokePushPending(store, publisher.Events, federationCredentials),
 		FederationHubClient:       federation.CredentialHTTPClient,
 		FederationSyncRetry:       federationRetries.FederationSyncRetry,
+		FederationRetries:         federationRetries,
 		DisableFederationRebind:   true,
 		EmbeddingProjectAllowed:   cfg.EmbeddingProjectAllowed,
 		GitHubSyncFetcher:         gitHubSyncFetcher,

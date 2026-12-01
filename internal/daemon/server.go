@@ -177,7 +177,6 @@ type ServerConfig struct {
 	// federationPollWaits is owned by the server NewServer builds; it bounds
 	// and wakes held federation event polls.
 	federationPollWaits *federationPollWaits
-	showClaimHubWaits   *showClaimHubWaits
 
 	// Embedder is the semantic-search embedding client. Nil means semantic
 	// search is disabled and the search handler falls back to lexical-only.
@@ -203,6 +202,8 @@ type ServerConfig struct {
 	// FederationSyncRetry reports a spoke binding's automatic retry schedule
 	// for federation status. Nil means this server has no federation runner.
 	FederationSyncRetry func(projectID int64) (api.FederationSyncRetry, bool)
+	// FederationRetries shares hub cooldowns with the federation runner.
+	FederationRetries HubRetrySchedule
 
 	// HostAccess enables in-process authentication and authorization supplied
 	// by a mounting application. It is nil for the standalone daemon.
@@ -229,6 +230,18 @@ type ServerConfig struct {
 	// lifecycle is owned by a mounting application. The standalone daemon uses
 	// the zero value and retains every route.
 	EmbeddingProfile EmbeddingProfile
+}
+
+type HubRetrySchedule interface {
+	HubWaiting(string, time.Time) bool
+	RecordHubWait(string, time.Time)
+}
+
+func ensureFederationRetries(retries HubRetrySchedule) HubRetrySchedule {
+	if retries == nil {
+		return &showClaimHubWaits{}
+	}
+	return retries
 }
 
 // authPolicy returns the resolved bearer-auth policy in the form the
@@ -408,7 +421,7 @@ func NewServer(cfg ServerConfig) *Server {
 	withExternalRootAdministration(humaAPI, cfg.Auth.AllowIdentityConnectorAdministration)
 
 	cfg.federationPollWaits = newFederationPollWaits(federationPollCPUs())
-	cfg.showClaimHubWaits = &showClaimHubWaits{}
+	cfg.FederationRetries = ensureFederationRetries(cfg.FederationRetries)
 	s := &Server{
 		cfg: cfg, api: humaAPI,
 		federationIngestAdmission:   make(chan struct{}, 2),
