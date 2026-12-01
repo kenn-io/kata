@@ -8,14 +8,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Parent keys, including tombstones, remain indexed by child so replacement
-// never needs to scan unrelated links.
-func TestFoldParentIndexTracksEveryParentKey(t *testing.T) {
+func TestFoldParentIndexTracksLiveParents(t *testing.T) {
 	p := FoldEvents(nil)
-	p.setLink("child", "old", "parent", false, FoldClock{}, "a", "")
-	p.setLink("child", "new", "parent", true, FoldClock{HLCPhysicalMS: 1}, "a", "")
-	p.setLink("child", "other", "blocks", true, FoldClock{}, "a", "")
-	require.Equal(t, map[string]struct{}{"old": {}, "new": {}}, p.parentsByChild["child"])
+	for i := 0; i < 100; i++ {
+		parent := fmt.Sprintf("parent-%d", i)
+		p.setLink("child", parent, "parent", true, FoldClock{HLCPhysicalMS: int64(i + 1)}, "a", "")
+		require.Equal(t, map[string]struct{}{parent: {}}, p.parentsByChild["child"])
+	}
+	p.setLink("child", "future", "parent", true, FoldClock{HLCPhysicalMS: 200}, "a", "")
+	p.setLink("child", "concurrent", "parent", true, FoldClock{HLCPhysicalMS: 150}, "a", "")
+	require.Equal(t, map[string]struct{}{"future": {}, "concurrent": {}}, p.parentsByChild["child"])
+	p.setLink("child", "future", "parent", false, FoldClock{HLCPhysicalMS: 201}, "a", "")
+	require.Equal(t, map[string]struct{}{"concurrent": {}}, p.parentsByChild["child"])
+	p.setLink("child", "concurrent", "parent", false, FoldClock{HLCPhysicalMS: 202}, "a", "")
+	require.Empty(t, p.parentsByChild["child"])
+}
+
+func BenchmarkFoldParentRewrites(b *testing.B) {
+	for _, count := range []int{1000, 5000} {
+		b.Run(fmt.Sprintf("rewrites-%d", count), func(b *testing.B) {
+			parents := make([]string, count)
+			for i := range parents {
+				parents[i] = fmt.Sprintf("parent-%d", i)
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				p := FoldEvents(nil)
+				for j, parent := range parents {
+					p.setLink("child", parent, "parent", true, FoldClock{HLCPhysicalMS: int64(j + 1)}, "agent", "")
+				}
+			}
+		})
+	}
 }
 
 func TestFoldParentLinksMatchFullScan(t *testing.T) {
