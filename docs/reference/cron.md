@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-29
+last_edited: 2026-11-30
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -545,6 +545,39 @@ A new observation uses expected revision 0, while a changed observation requires
 Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
+
+## Read cron across projects
+
+HTTP API `0.79.0` lets one request read cron jobs or runs across projects on the selected daemon, and lets both run lists filter before paging:
+
+| Route | Scope and parameters |
+| --- | --- |
+| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set. `include_deleted=true` includes job tombstones. The list is not paginated. |
+| `GET /api/v1/cron/runs` | Active authorized projects; repeated `project_ids`, the run filters below, `limit`, and `before_uid`. |
+| `GET /api/v1/projects/{project_id}/cron/runs` | One active authorized project; the same run filters and paging. |
+
+Fleet responses include `projects`, an array of `{id, uid, name}` for the projects their rows reference. Archived projects are excluded, even with `include_deleted`. Job tombstones do not hide retained run history. Ordinary project read authority applies, and issue-subtree credentials cannot read cron. Omitting `project_ids` selects every active project the caller may read. A nonpositive or malformed project ID returns `400 validation`. As on the global issue list, an unknown project ID selects nothing; a restricted credential gets `404` for a project it cannot read.
+
+Every run filter except `job_uid` can be repeated. Values of one parameter are alternatives, and different parameters must all match. Filters apply before the page limit:
+
+| Parameter | Match |
+| --- | --- |
+| `status` | Any listed status: `running`, `succeeded`, `failed`, `cancelled`, or `unknown`. |
+| `job_uid` | The job UID. |
+| `issue_uid` | Any listed issue UID, including retained evidence for a removed issue. |
+| `executor_label` | Any listed executor label. A filter value follows the observation rule (1 to 256 bytes of nonblank UTF-8), so every stored label can be selected. |
+| `teammate` | Any listed teammate name. |
+| `since` | Runs recorded (`created_at`) at or after an RFC 3339 instant. When repeated, the latest instant applies. |
+
+A blank value, such as `teammate=`, returns `400 validation` rather than dropping that filter. An empty `job_uid` or `before_uid` is still treated as omitted.
+
+Runs are ordered by `created_at` and then `uid`, newest first. `limit` accepts 0 through 100, and both 0 and omission mean 100. Pass the returned `next_before_uid` as `before_uid` for the next page. The cursor run must belong to the selected projects but need not match the filters. A cursor that is missing or outside the selection returns `404 not_found` on both run routes. Unchanged data pages without gaps or duplicates; paging does not freeze concurrent updates.
+
+Run responses include `filters`, the applied predicates: `status`, `issue_uid`, `executor_label`, and `teammate` as sorted, distinct arrays, `job_uid`, and the effective `since`. UIDs are uppercase, the instant is UTC, and an empty predicate is omitted. An empty page still carries its filters. An older daemon ignores query parameters it does not know, so a client that sends filters must check this echo and refuse a response whose filters are missing or different. Clients can ignore echo fields they do not recognize.
+
+Fleet reads use local data as replicated. A personal hub shows its replicas as of their last sync, and selecting a company hub reads that hub's view. These reads do not forward requests or launch execution.
+
+To build each page, a fleet read sorts every run in the selected projects that matches its filters, so a page takes longer as history grows. To keep reads fast on a large history, narrow them with `project_ids`, `since`, `status`, `issue_uid`, `executor_label`, or `teammate`.
 
 ## Native issue planning dates
 
