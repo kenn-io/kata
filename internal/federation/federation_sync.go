@@ -2775,6 +2775,9 @@ func retryPendingClaim(
 			// turn and its Retry-After still counts.
 			return errors.Join(err, markErr)
 		}
+		if noAnswer(err) {
+			return err
+		}
 		return &claimUnavailableError{err: err}
 	}
 	lease := resp.canonicalLease()
