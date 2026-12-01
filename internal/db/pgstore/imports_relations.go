@@ -167,14 +167,7 @@ VALUES($1,$2,$3,$4) ON CONFLICT(issue_id,label) DO NOTHING`,
 			return nil, fmt.Errorf("label rows affected: %w", err)
 		}
 		mapping, exists := existingMappings[label]
-		unchanged := false
-		if exists && mapping.externalID == externalID && !mapping.commentID.Valid && !mapping.linkID.Valid && mapping.sourceUpdatedAt.Valid {
-			at, err := parseStoredTime(mapping.sourceUpdatedAt.String)
-			if err != nil {
-				return nil, fmt.Errorf("parse import source_updated_at: %w", err)
-			}
-			unchanged = at.Equal(item.UpdatedAt)
-		}
+		unchanged := exists && mapping.externalID == externalID && !mapping.commentID.Valid && !mapping.linkID.Valid && mapping.sourceUpdatedAt.Valid && mapping.sourceUpdatedAt.String == formatExternalObservationTime(item.UpdatedAt)
 		if (exists || affected > 0) && !unchanged {
 			if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
 				Source: params.Source, ExternalID: externalID, ObjectType: "label",
