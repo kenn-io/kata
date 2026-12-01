@@ -560,6 +560,48 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 	}
 }
 
+func TestDroppedHeldPollDelaysIntervalSync(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	answered := make(chan struct{}, 1)
+	var held, interval atomic.Int64
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if isHeldPoll(r) {
+			held.Add(1)
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			select {
+			case answered <- struct{}{}:
+			default:
+			}
+			return
+		}
+		if isEventPoll(r) {
+			interval.Add(1)
+		}
+		hub.ServeHTTP(w, r)
+	})
+	retries := newSyncRetries(noJitter)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 2 * time.Second, Retries: retries})
+	select {
+	case <-answered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("held poll did not reach the hub")
+	}
+	//nolint:kennlint // sleeptest: the response crosses a real HTTP connection.
+	require.Eventually(t, func() bool {
+		status, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+		return ok && status.Reason == syncRetryUnavailable && status.HTTPStatus == 0
+	}, 5*time.Second, 20*time.Millisecond)
+	before, beforeHeld := interval.Load(), held.Load()
+	h.wake.WakeAll()
+	//nolint:kennlint // sleeptest: a wake must not contact the hub during backoff.
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, before, interval.Load())
+	assert.Equal(t, beforeHeld, held.Load())
+}
+
 func TestRebindEndsHeldPoll(t *testing.T) {
 	h := newHubSpokeHarness(t, false)
 	started := make(chan struct{}, 1)

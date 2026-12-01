@@ -3,16 +3,12 @@ package federation
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
-	"net"
 	"net/http"
-	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -490,51 +486,26 @@ func classifySyncRetry(err error) (reason string, status int, retryAfter time.Du
 			if reason != syncRetryRefused {
 				reason, status = syncRetryRefused, hubErr.StatusCode
 			}
-		case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		default:
+			if !hubUnavailable(hubErr.StatusCode) {
+				continue
+			}
 			if reason == "" {
 				reason, status = syncRetryUnavailable, hubErr.StatusCode
 			}
 			retryAfter = max(retryAfter, hubErr.RetryAfter)
 		}
 	}
-	var urlErr *url.Error
-	var readErr replicationReadError
-	if reason == "" && (errors.As(err, &readErr) && !errors.Is(readErr, context.Canceled) || errors.As(err, &urlErr) && unansweredRequest(urlErr)) {
-		reason = syncRetryUnavailable
-	}
 	return reason, status, retryAfter
 }
 
-func unansweredRequest(err *url.Error) bool {
-	if errors.Is(err, context.Canceled) {
-		return false
-	}
-	var networkErr net.Error
-	var certErr *tls.CertificateVerificationError
-	var unknownAuthority x509.UnknownAuthorityError
-	var hostnameErr x509.HostnameError
-	var invalidCert x509.CertificateInvalidError
-	var recordErr tls.RecordHeaderError
-	return errors.As(err.Err, &networkErr) || errors.As(err.Err, &certErr) || errors.As(err.Err, &unknownAuthority) || errors.As(err.Err, &hostnameErr) || errors.As(err.Err, &invalidCert) || errors.As(err.Err, &recordErr) || errors.Is(err.Err, io.EOF) || errors.Is(err.Err, io.ErrUnexpectedEOF)
+func hubUnavailable(code int) bool {
+	return code == 0 || code == http.StatusTooManyRequests || code == http.StatusInternalServerError || code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
 }
 
 // hubAskedToWait reports whether a failed request needs unavailable backoff.
 func hubAskedToWait(err error) bool {
-	reason, _, _ := classifySyncRetry(err)
-	if reason == syncRetryUnavailable {
-		return true
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // Check each joined error even when another has higher priority.
-		for _, child := range joined.Unwrap() {
-			if hubAskedToWait(child) {
-				return true
-			}
-		}
-	}
-	if wrapped, ok := err.(interface{ Unwrap() error }); ok { //nolint:errorlint // Reach joined errors behind wrappers.
-		return hubAskedToWait(wrapped.Unwrap())
-	}
-	return false
+	return slices.ContainsFunc(hubStatusErrors(err), func(hubErr *HubStatusError) bool { return hubUnavailable(hubErr.StatusCode) })
 }
 
 // hubCapacityUnavailable reports whether err indicates hub-wide throttling or
