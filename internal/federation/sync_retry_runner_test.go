@@ -198,11 +198,14 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			fleet.now = status.NextAttemptAt.Add(-time.Second)
 			fleet.pass(t.Context(), retries)
 			require.Equal(t, before, fleet.requests.Load())
-			fleet.now = status.NextAttemptAt
-			fleet.pass(t.Context(), retries)
-			status, ok = retries.FederationSyncRetry(project.ID)
-			require.True(t, ok)
-			require.Equal(t, 2, status.Failures)
+			for i, delay := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+				fleet.now = status.NextAttemptAt
+				fleet.pass(t.Context(), retries)
+				status, ok = retries.FederationSyncRetry(project.ID)
+				require.True(t, ok)
+				require.Equal(t, i+2, status.Failures)
+				require.Equal(t, fleet.now.Add(delay), status.NextAttemptAt)
+			}
 			fleet.now = status.NextAttemptAt
 			fleet.failureMode.Store(0)
 			fleet.pass(t.Context(), retries)
@@ -423,6 +426,7 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 		delay    time.Duration
 	}{
 		{"throttled", 0, true, http.StatusServiceUnavailable, 2 * time.Minute},
+		{"500", 1, false, http.StatusInternalServerError, 30 * time.Second},
 		{"drop", 2, false, 0, 30 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
