@@ -4045,6 +4045,41 @@ func TestPendingClaimRetryDroppedConnectionIsPacedWithoutExpiry(t *testing.T) {
 	require.Len(t, queued, 1)
 }
 
+func TestPendingClaimRetry429PreservesRetryAfter(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accepted=%t", accepted), func(t *testing.T) {
+			ctx := t.Context()
+			spoke := testenv.New(t)
+			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-throttled")
+			pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client"))
+			require.NoError(t, err)
+			if accepted {
+				require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+			}
+			calls := 0
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.Header().Set("Retry-After", "1800")
+				w.WriteHeader(http.StatusTooManyRequests)
+			}))
+			t.Cleanup(hub.Close)
+			creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+			require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+			queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+			require.NoError(t, err)
+			require.Len(t, queued, 1)
+			require.NotNil(t, queued[0].LastError)
+			message := *queued[0].LastError
+			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, time.Now().Add(-16*time.Minute)))
+			require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+			require.Equal(t, 1, calls)
+			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, time.Now().Add(-31*time.Minute)))
+			require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+			require.Equal(t, 2, calls)
+		})
+	}
+}
+
 func TestPendingClaimRetryDueRequestBeyondFirstPage(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)

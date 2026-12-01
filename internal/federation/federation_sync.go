@@ -2502,7 +2502,7 @@ func (r *Runner) runSpoke(
 		errs = append(errs, err)
 	}
 	pullCtx := hubPullRetriesFromContext(ctx)
-	if len(errs) == 0 && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
+	if withoutClaimUnavailable(errors.Join(errs...)) == nil && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return false, false, identity, err
 		}
@@ -2622,6 +2622,9 @@ func retryPendingClaimsOnceWithFence(
 	if err := errors.Join(errs...); err != nil {
 		if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 			return leaseErr
+		}
+		if _, writeFailed := errors.AsType[*claimAttemptWriteError](err); !writeFailed && claimUnavailable(err) {
+			return &claimUnavailableError{err: err}
 		}
 		return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 	}
@@ -2786,7 +2789,7 @@ func retryPendingClaim(
 		if accepted {
 			prefix = pendingClaimAcceptedPrefix + ": "
 		}
-		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && statusErr.StatusCode == http.StatusServiceUnavailable && statusErr.RetryAfter > refusedRetryMaxDelay {
+		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && (statusErr.StatusCode == http.StatusServiceUnavailable || statusErr.StatusCode == http.StatusTooManyRequests) && statusErr.RetryAfter > refusedRetryMaxDelay {
 			prefix += "retry after " + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": "
 		}
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {
