@@ -39,7 +39,6 @@ type daemonRestart struct {
 	dir        string
 	reply      string
 	from       string
-	webAddress string
 	requested  atomic.Bool
 	helperPID  atomic.Int64
 }
@@ -50,7 +49,6 @@ const (
 	// daemonRestartFromEnv names the daemon generation the replacement replaces.
 	daemonRestartFromEnv   = "KATA_DAEMON_RESTART_FROM"
 	daemonRestartHelperEnv = "KATA_DAEMON_RESTART_HELPER"
-	daemonRestartAddrEnv   = "KATA_DAEMON_RESTART_WEB_ADDRESS"
 	// daemonReplacementCheckTimeout bounds the replacement's startup check,
 	// which can be slow the first time a newly installed binary runs.
 	daemonReplacementCheckTimeout = 30 * time.Second
@@ -60,7 +58,6 @@ const (
 var (
 	startedForRestartReply = takeEnv(daemonRestartReplyEnv)
 	startedForRestartFrom  = takeEnv(daemonRestartFromEnv)
-	startedForRestartAddr  = takeEnv(daemonRestartAddrEnv)
 )
 
 func takeEnv(key string) string {
@@ -144,7 +141,7 @@ func (r *daemonRestart) exec(ctx context.Context) error {
 	if r == nil || !r.requested.Load() {
 		return nil
 	}
-	env := append(os.Environ(), daemonRestartReplyEnv+"="+r.reply, daemonRestartFromEnv+"="+r.from, daemonRestartHelperEnv+"="+strconv.FormatInt(r.helperPID.Load(), 10), daemonRestartAddrEnv+"="+r.webAddress)
+	env := append(os.Environ(), daemonRestartReplyEnv+"="+r.reply, daemonRestartFromEnv+"="+r.from, daemonRestartHelperEnv+"="+strconv.FormatInt(r.helperPID.Load(), 10))
 	started := func(pid int) {
 		writeRestartReply(r.dir, r.reply, restartReplacementPIDSuffix, []byte(strconv.Itoa(pid)))
 	}

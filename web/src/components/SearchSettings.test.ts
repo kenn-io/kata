@@ -415,18 +415,16 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    { indexing: { done: 1, total: 2, failed: true }, cause: undefined, waiting: undefined },
+    { indexing: { done: 1, total: 2, failed: true }, cause: undefined },
     {
       indexing: { done: 1, total: 3, failed: true, cause: 'The embedding provider timed out.' },
       cause: 'The embedding provider timed out.',
-      waiting: '2 tasks waiting',
     },
     {
       indexing: { done: 0, total: 0, failed: true, cause: 'Preparation failed.' },
       cause: 'Preparation failed.',
-      waiting: undefined,
     },
-  ])('shows failed preparation details for $indexing', async ({ indexing, cause, waiting }) => {
+  ])('shows failed preparation details for $indexing', async ({ indexing, cause }) => {
     vi.useFakeTimers()
     setGeneratedFetch(
       vi.fn(async () =>
@@ -447,8 +445,6 @@ describe('SearchSettings', () => {
     } else {
       await fireEvent.click(screen.getByText('Show details'))
       expect(screen.getByText(cause)).not.toBeNull()
-      if (waiting) expect(screen.getByText(waiting)).not.toBeNull()
-      else expect(screen.queryByText(/tasks? waiting/)).toBeNull()
     }
   })
 

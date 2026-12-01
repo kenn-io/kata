@@ -16,7 +16,6 @@ import (
 // settings needed to select the browser listener.
 type WebEndpointOptions struct {
 	NamespaceID string
-	ReuseAddr   string
 	GOOS        string
 	Daemon      kitdaemon.Endpoint
 	Config      config.WebConfig
@@ -144,18 +143,12 @@ func resolveWebEndpoint(
 	if address == "" {
 		address = "127.0.0.1:0"
 	}
-	requestedHost, requestedPort, err := net.SplitHostPort(address)
+	_, requestedPort, err := net.SplitHostPort(address)
 	if err != nil {
 		return WebEndpoint{}, fmt.Errorf("web endpoint: invalid listen address %q: %w", address, err)
 	}
 
-	var listener net.Listener
-	if _, reusePort, reuseErr := net.SplitHostPort(options.ReuseAddr); reuseErr == nil && reusePort != "0" && requestedPort == "0" && options.Config.PublicOrigin == "" {
-		listener, _ = listen("tcp", net.JoinHostPort(requestedHost, reusePort))
-	}
-	if listener == nil {
-		listener, err = listen("tcp", address)
-	}
+	listener, err := listen("tcp", address)
 	if err != nil {
 		return WebEndpoint{}, fmt.Errorf("web endpoint: listen %q: %w", address, err)
 	}

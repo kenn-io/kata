@@ -285,14 +285,8 @@
             Couldn't prepare some tasks. Kata keeps trying.
           </Notice>
           {#if status?.indexing?.cause}
-            {@const waiting = status.indexing.total - status.indexing.done}
             <Disclosure variant="plain" title="Show details">
-              <div class="details">
-                <p class="settings-note">{status.indexing.cause}</p>
-                {#if waiting > 0}
-                  <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
-                {/if}
-              </div>
+              <p class="settings-note">{status.indexing.cause}</p>
             </Disclosure>
           {/if}
         {/if}
@@ -357,11 +351,6 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     line-height: 1.45;
-  }
-
-  .details {
-    display: grid;
-    gap: var(--space-2);
   }
 
   /* An error sits apart from the details above it, but no farther below a

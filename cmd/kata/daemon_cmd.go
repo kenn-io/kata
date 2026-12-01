@@ -1496,16 +1496,12 @@ func runDaemonProcess(
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
 	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
-		ReuseAddr:   startedForRestartAddr,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
 	})
 	if err != nil {
 		return err
-	}
-	if restart != nil && !webEndpoint.Shared && !webEndpoint.OriginStable {
-		restart.webAddress = webEndpoint.Endpoint.Address
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()

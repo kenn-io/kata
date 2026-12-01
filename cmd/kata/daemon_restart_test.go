@@ -8,7 +8,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -355,31 +354,4 @@ func TestDaemonRestart_ReportsShutdownFailureToWaitingCaller(t *testing.T) {
 
 		require.ErrorContains(t, <-result, "background workers did not stop within 25s")
 	})
-}
-
-func TestDaemonRestartPreservesWebAddress(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("replacement starts detached on Windows")
-	}
-	if os.Getenv("KATA_TEST_RESTART_CHILD") == "1" {
-		if startedForRestartAddr != "" {
-			require.Equal(t, "127.0.0.1:12345", startedForRestartAddr)
-			require.Empty(t, os.Getenv(daemonRestartAddrEnv))
-			return
-		}
-		require.Empty(t, os.Getenv("KATA_TEST_RESTART_EXECUTED"), "replacement did not receive its browser address")
-		require.NoError(t, os.Setenv("KATA_TEST_RESTART_EXECUTED", "1"))
-		executable, err := os.Executable()
-		require.NoError(t, err)
-		restart := &daemonRestart{executable: executable, args: []string{"-test.run=^TestDaemonRestartPreservesWebAddress$"}, webAddress: "127.0.0.1:12345"}
-		restart.requested.Store(true)
-		require.NoError(t, restart.exec(t.Context()))
-		t.Fatal("restart returned")
-	}
-	executable, err := os.Executable()
-	require.NoError(t, err)
-	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestDaemonRestartPreservesWebAddress$") //nolint:gosec // G204: executes the current test binary with a fixed selector.
-	cmd.Env = append(os.Environ(), "KATA_TEST_RESTART_CHILD=1")
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(output))
 }

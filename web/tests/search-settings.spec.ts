@@ -130,5 +130,4 @@ test('shows why search preparation failed', async ({ page, kata }) => {
   await page.goto(`${kata.origin}/kata?view=settings`)
   await page.getByText('Show details').click()
   await expect(page.getByText('The embedding provider refused the connection.')).toBeVisible()
-  await expect(page.getByText('2 tasks waiting')).toBeVisible()
 })
