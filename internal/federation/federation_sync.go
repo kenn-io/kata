@@ -2077,7 +2077,7 @@ func (r *Runner) runOnce(
 			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
 		}
 		if turn.err != nil {
-			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, withoutClaimUnavailable(turn.err))
+			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, turn.err)
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -2120,7 +2120,7 @@ func (r *Runner) runOnce(
 				markSourcePushed(awaiting, refused.spoke.binding.HubProjectUID)
 			}
 			if turn.err != nil {
-				sources, err := pendingMoveSources(ctx, r.DB, refused.spoke.binding.ProjectID, withoutClaimUnavailable(turn.err))
+				sources, err := pendingMoveSources(ctx, r.DB, refused.spoke.binding.ProjectID, turn.err)
 				if err != nil {
 					errs = append(errs, err)
 				}
