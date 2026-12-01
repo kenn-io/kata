@@ -15,36 +15,39 @@ import (
 // directPush pushes one direct spoke's pending events. When the hub refuses a
 // move because its source creation has not arrived, it first delivers that
 // issue's creation, or an earlier move, from the source project, as the runner
-// does for a whole pass, and then pushes the destination once more. Each
-// project is pushed at most once, so a chain or cycle of moves ends.
+// does for a whole pass, and then pushes the destination again. It repeats for
+// each later refusal while a source's push cursor advances, and never enters a
+// project whose push is already in progress, so a chain or cycle of moves ends.
 type directPush struct {
 	store       db.Storage
 	onPulled    func(int64, []db.Event)
 	credentials config.FederationCredentialStore
-	pushed      map[int64]bool
+	active      map[int64]bool
 }
 
-func (p *directPush) push(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-	p.pushed[binding.ProjectID] = true
+func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, credential config.FederationCredential) error {
+	p.active[binding.ProjectID] = true
+	defer delete(p.active, binding.ProjectID)
 	pushOnce := func() error {
 		client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
 		if err != nil {
 			return err
 		}
-		return pushDirectSpoke(ctx, p.store, &binding, credential.HubProjectID, client, p.onPulled, nil, p.credentials, clientpkg.Opts{})
+		return pushDirectSpoke(ctx, p.store, binding, credential.HubProjectID, client, p.onPulled, nil, p.credentials, clientpkg.Opts{})
 	}
-	err := pushOnce()
-	if !slices.ContainsFunc(hubStatusErrors(err), isMovePushRefusal) {
-		return err
+	for {
+		err := pushOnce()
+		if !slices.ContainsFunc(hubStatusErrors(err), isMovePushRefusal) {
+			return err
+		}
+		delivered, sourceErr := p.deliverMoveSources(ctx, *binding)
+		if sourceErr != nil {
+			return errors.Join(err, sourceErr)
+		}
+		if !delivered {
+			return err
+		}
 	}
-	delivered, sourceErr := p.deliverMoveSources(ctx, binding)
-	if sourceErr != nil {
-		return errors.Join(err, sourceErr)
-	}
-	if !delivered {
-		return err
-	}
-	return pushOnce()
 }
 
 // deliverMoveSources covers the moves the push would send, which end at the
@@ -87,7 +90,7 @@ func (p *directPush) deliverMoveSources(ctx context.Context, destination db.Fede
 // it go too, because a push keeps event order, but nothing after it does.
 func (p *directPush) deliverSource(ctx context.Context, destination db.FederationBinding, sourceUID string, issueUIDs []string) (bool, error) {
 	project, err := p.store.ProjectByUID(ctx, sourceUID)
-	if errors.Is(err, db.ErrNotFound) || (err == nil && p.pushed[project.ID]) {
+	if errors.Is(err, db.ErrNotFound) || (err == nil && p.active[project.ID]) {
 		return false, nil
 	}
 	if err != nil {
@@ -124,7 +127,9 @@ func (p *directPush) deliverSource(ctx context.Context, destination db.Federatio
 	if target == 0 {
 		return false, nil
 	}
-	return true, p.push(db.WithFederationPushThrough(ctx, target), source, config.FederationTransportCredential(source.HubURL, source.HubProjectID, source.AllowInsecure, credential))
+	cursor := source.PushCursorEventID
+	err = p.push(db.WithFederationPushThrough(ctx, target), &source, config.FederationTransportCredential(source.HubURL, source.HubProjectID, source.AllowInsecure, credential))
+	return source.PushCursorEventID > cursor, err
 }
 
 // sameOriginSourceCredential admits a source whose binding and stored credential

@@ -122,3 +122,38 @@ func TestClaimTwoMovedIssuesFromOneSource(t *testing.T) {
 	f.move(t, first, 0, 1)
 	f.claim(t, 1, f.move(t, second, 0, 1))
 }
+
+// Moves from one source can lie more than one destination page apart, and each
+// page needs its own source creation before the claim's target is delivered.
+func TestClaimMovedAcrossPushPages(t *testing.T) {
+	f := newMoveClaimFixture(t)
+	first := f.issue(t, 0, "first")
+	second := f.issue(t, 0, "second")
+	f.move(t, first, 0, 1)
+	for range 1001 {
+		f.issue(t, 1, "between pages")
+	}
+	target := f.move(t, second, 0, 1)
+	f.issue(t, 0, "later source")
+	f.issue(t, 1, "later destination")
+	f.claim(t, 1, target)
+	require.Len(t, f.pending(t, 0), 1, "the source push leaves the later unrelated create pending")
+	require.Len(t, f.pending(t, 1), 1, "the claim leaves the later destination create pending")
+}
+
+// A later page whose source cannot be delivered refuses the claim after the
+// earlier page's source and destination work were delivered.
+func TestClaimMovedAcrossPushPagesRefusedAfterProgress(t *testing.T) {
+	f := newMoveClaimFixture(t, "source-a", "source-b", "destination")
+	f.move(t, f.issue(t, 0, "first"), 0, 2)
+	for range 1001 {
+		f.issue(t, 2, "between pages")
+	}
+	target := f.move(t, f.issue(t, 1, "second"), 1, 2)
+	require.NoError(t, config.DeleteFederationCredential(f.projects[1].UID))
+	resp, raw := envDoRaw(t, f.spoke, http.MethodPost, issuePathRef(f.projects[2].ID, target.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(raw))
+	require.Empty(t, f.pending(t, 0), "the first source delivered before the refusal")
+	require.Len(t, f.pending(t, 1), 1, "the undeliverable source creation stays pending")
+	require.NotEmpty(t, f.pending(t, 2), "the target stays pending")
+}

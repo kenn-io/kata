@@ -557,8 +557,8 @@ func DirectSpokePushPending(store db.Storage, onPulledEvents func(int64, []db.Ev
 		credentials = credentialStores[0]
 	}
 	return func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-		push := directPush{store: store, onPulled: onPulledEvents, credentials: credentials, pushed: map[int64]bool{}}
-		return push.push(ctx, binding, credential)
+		push := directPush{store: store, onPulled: onPulledEvents, credentials: credentials, active: map[int64]bool{}}
+		return push.push(ctx, &binding, credential)
 	}
 }
 
