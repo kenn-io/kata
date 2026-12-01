@@ -332,19 +332,24 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 
 	t.Run("invalid request", func(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
+		t.Chdir(checkout)
 		for _, tc := range []struct {
 			name    string
 			payload map[string]any
 			want    int
+			message string
 		}{
-			{"relative path", map[string]any{"start_path": "relative"}, http.StatusBadRequest},
-			{"alias", map[string]any{"start_path": checkout, "alias": map[string]string{"kind": "local", "identity": "local:///example"}}, http.StatusForbidden},
-			{"replace", map[string]any{"start_path": checkout, "replace": true}, http.StatusForbidden},
-			{"reassign", map[string]any{"start_path": checkout, "reassign": true}, http.StatusForbidden},
+			{"relative path", map[string]any{"start_path": ".", "actor": "user-a"}, http.StatusBadRequest, "start_path must be absolute"},
+			{"alias", map[string]any{"start_path": checkout, "alias": map[string]string{"kind": "local", "identity": "local:///example"}}, http.StatusForbidden, ""},
+			{"replace", map[string]any{"start_path": checkout, "replace": true}, http.StatusForbidden, ""},
+			{"reassign", map[string]any{"start_path": checkout, "reassign": true}, http.StatusForbidden, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				response := post(t, tc.payload)
 				assert.Equal(t, tc.want, response.Code, response.Body.String())
+				if tc.message != "" {
+					assert.Contains(t, response.Body.String(), tc.message)
+				}
 			})
 		}
 	})
