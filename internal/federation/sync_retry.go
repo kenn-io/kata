@@ -60,29 +60,9 @@ type SyncRetries struct {
 	mu     sync.Mutex
 	states map[int64]syncRetry
 	hubs   map[string]hubRetry
-	claims map[int64]claimObservation
 	next   uint64
 	// jitter returns how much to adjust a delay, in [0, limit).
 	jitter func(limit time.Duration) time.Duration
-}
-
-type claimObservation struct {
-	identity [32]byte
-	cursor   int64
-}
-
-func (s *SyncRetries) claimChanged(projectID int64, identity [32]byte, cursor int64) bool {
-	if s == nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.claims == nil {
-		s.claims = make(map[int64]claimObservation)
-	}
-	previous, exists := s.claims[projectID]
-	s.claims[projectID] = claimObservation{identity, cursor}
-	return exists && (previous.identity != identity || previous.cursor < cursor)
 }
 
 // defaultHubProbeTTL bounds how long a single recovery probe reservation can
@@ -317,11 +297,6 @@ func (s *SyncRetries) retain(active map[int64]bool) {
 			delete(s.states, projectID)
 		}
 	}
-	for projectID := range s.claims {
-		if !active[projectID] {
-			delete(s.claims, projectID)
-		}
-	}
 }
 
 func (s *SyncRetries) reset() {
@@ -332,7 +307,6 @@ func (s *SyncRetries) reset() {
 	defer s.mu.Unlock()
 	clear(s.states)
 	clear(s.hubs)
-	clear(s.claims)
 }
 
 func retryHubKey(hubURL string) string {

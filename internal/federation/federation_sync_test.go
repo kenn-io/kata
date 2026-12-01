@@ -3888,18 +3888,6 @@ func TestPendingClaimRetrySetAsideAndPacing(t *testing.T) {
 	assert.Empty(t, remaining)
 }
 
-func TestPendingClaimRechecksAfterBindingOrPushChanges(t *testing.T) {
-	retries := NewSyncRetries()
-	var first, second [32]byte
-	second[0] = 1
-	assert.False(t, retries.claimChanged(1, first, 10))
-	assert.False(t, retries.claimChanged(1, first, 10))
-	assert.True(t, retries.claimChanged(1, second, 10))
-	assert.False(t, retries.claimChanged(1, second, 10))
-	assert.True(t, retries.claimChanged(1, second, 11))
-	assert.False(t, retries.claimChanged(1, second, 11))
-}
-
 func TestPendingClaimRetryAuthInvalidWaits(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
@@ -3917,6 +3905,100 @@ func TestPendingClaimRetryAuthInvalidWaits(t *testing.T) {
 	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, requests, 1)
+}
+
+func TestPendingClaimRetryOldUnknownIssueWaitsForCreationPush(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "offline-claim")
+	binding.PushEnabled = true
+	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) }))
+	t.Cleanup(hub.Close)
+	client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+	require.NoError(t, err)
+	require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil))
+	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+	events, err := spoke.DB.PendingFederationPushEvents(ctx, project.ID, spoke.DB.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	binding.PushCursorEventID = events[len(events)-1].ID
+	require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, requests[0], nil))
+	requests, err = spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	assert.Empty(t, requests)
+}
+
+func TestPendingClaimRetryRelayCredentialFailureWaits(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "relay-credential")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`))
+	}))
+	t.Cleanup(hub.Close)
+	client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+	require.NoError(t, err)
+	require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil))
+	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+	require.NotNil(t, requests[0].LastError)
+	assert.Contains(t, *requests[0].LastError, pendingClaimWaitingPrefix)
+}
+
+func TestPendingClaimRetryServerErrorIsNotPaced(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-server-error")
+	_, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client"))
+	require.NoError(t, err)
+	calls := 0
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		http.Error(w, "server error", http.StatusInternalServerError)
+	}))
+	t.Cleanup(hub.Close)
+	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+	for range 2 {
+		require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+	}
+	assert.Equal(t, 2, calls)
+}
+
+func TestPendingClaimRetryDueRequestBeyondFirstPage(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-page")
+	now := time.Now().UTC()
+	for i := 0; i < federationPollLimit+1; i++ {
+		params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, fmt.Sprintf("client-%d", i))
+		params.Now = now.Add(time.Duration(i) * time.Millisecond)
+		pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+		require.NoError(t, err)
+		if i < federationPollLimit {
+			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, now))
+		}
+	}
+	calls := 0
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+	assert.Equal(t, 1, calls)
 }
 
 func TestPendingClaimRetryUnknownCapabilitiesTransportFailureRetriesAfterReconnect(t *testing.T) {
@@ -4009,7 +4091,7 @@ func TestPendingClaimRetryUnknownCapabilitiesTransportFailureRetriesAfterReconne
 
 func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 	ctx := t.Context()
-	t.Run("known credential without claim rejects without claim request", func(t *testing.T) {
+	t.Run("known credential without claim keeps request queued", func(t *testing.T) {
 		spoke := testenv.New(t)
 		t.Setenv("KATA_HOME", spoke.Home)
 		project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "known-no-claim")
@@ -4038,10 +4120,18 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 
 		assert.Equal(t, 0, claimRequests)
-		assertPendingRejectedWithError(t, spoke.DB, pending.RequestUID, "lease capability unavailable")
+		queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		assert.Equal(t, pending.RequestUID, queued[0].RequestUID)
+		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, time.Now().UTC()))
+		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
+		queued, err = spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		require.NotNil(t, queued[0].LastError)
+		assert.Equal(t, pendingClaimAcceptedPrefix, *queued[0].LastError)
 		status := requireFederationSyncStatus(t, spoke.DB, project.ID)
-		assertStatusTimeSet(t, status.LastPushStartedAt)
-		assertStatusTimeSet(t, status.LastPushSuccessAt)
 		assert.Nil(t, status.LastErrorAt)
 		assert.Nil(t, status.LastError)
 	})

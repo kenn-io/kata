@@ -242,6 +242,34 @@ func federationKeptLocalSQL(alias string) string {
 	return `EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid AND value='local')`
 }
 
+// PendingPushMayMaterializeIssue reports whether queued work can deliver the issue to the hub.
+func PendingPushMayMaterializeIssue(ctx context.Context, store Storage, binding FederationBinding, issueUID string) (bool, error) {
+	kept, err := store.FederationKeptIssue(ctx, binding.ProjectID, issueUID)
+	if err != nil || kept {
+		return kept, err
+	}
+	afterID := binding.PushCursorEventID
+	for {
+		events, err := store.PendingFederationPushEvents(ctx, binding.ProjectID, store.InstanceUID(), afterID, 1000)
+		if err != nil {
+			return false, err
+		}
+		if len(events) == 0 {
+			return false, nil
+		}
+		for _, ev := range events {
+			if (ev.Type == "issue.created" || ev.Type == "issue.snapshot" || ev.Type == "issue.moved") && ev.IssueUID != nil && *ev.IssueUID == issueUID {
+				return true, nil
+			}
+		}
+		next := events[len(events)-1].ID
+		if next <= afterID {
+			return false, nil
+		}
+		afterID = next
+	}
+}
+
 // FederationKeptIssue reports whether a task's creation or move is retained locally.
 func FederationKeptIssue(ctx context.Context, q moveQuery, projectID int64, issueUID string) (bool, error) {
 	var kept bool

@@ -50,6 +50,18 @@ func TestBoundSpokeClaimPrincipalKeepsLegacyClientIdentity(t *testing.T) {
 	}
 }
 
+func TestClaimForwardErrorUpstreamCredentialWaits(t *testing.T) {
+	err := claimForwardError(&claimHubStatusError{StatusCode: http.StatusForbidden, Body: `{"error":{"code":"auth_invalid","message":"expired"}}`})
+	var apiErr *api.APIError
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusBadGateway, apiErr.Status)
+	require.Equal(t, "hub_credential_rejected", apiErr.Code)
+	err = claimForwardError(&claimHubStatusError{StatusCode: http.StatusBadGateway, Body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`})
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusBadGateway, apiErr.Status)
+	require.Equal(t, "hub_credential_rejected", apiErr.Code)
+}
+
 func TestApplyForwardedPendingClaimResponsePreservesCachedLease(t *testing.T) {
 	ctx := t.Context()
 	store := openClaimGateHelperDB(t)

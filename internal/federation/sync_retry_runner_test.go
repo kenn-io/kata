@@ -206,7 +206,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 	}
 }
 
-func TestPendingClaimRunnerRetriesAfterPushAndCredentialChange(t *testing.T) {
+func TestPendingClaimRunnerWaitsAfterPushAndCredentialChange(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]
@@ -216,21 +216,22 @@ func TestPendingClaimRunnerRetriesAfterPushAndCredentialChange(t *testing.T) {
 	fleet.pass(ctx, retries)
 	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "offline issue", Author: "worker"})
 	require.NoError(t, err)
-	_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	pending, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
 	require.NoError(t, err)
 	fleet.pass(ctx, retries)
 	require.EqualValues(t, 1, fleet.claimRequests.Load())
 	fleet.pass(ctx, retries)
-	require.EqualValues(t, 2, fleet.claimRequests.Load(), "the acknowledged push prompts a retry")
+	require.EqualValues(t, 1, fleet.claimRequests.Load())
 	fleet.pass(ctx, retries)
-	require.EqualValues(t, 2, fleet.claimRequests.Load(), "an empty push does not prompt another retry")
+	require.EqualValues(t, 1, fleet.claimRequests.Load())
 	credential := fleet.credentials.credentials[project.UID]
 	credential.Token = "replacement"
 	require.NoError(t, fleet.credentials.StoreFederationCredential(ctx, project.UID, credential))
 	fleet.pass(ctx, retries)
-	require.EqualValues(t, 3, fleet.claimRequests.Load(), "a changed credential prompts a retry")
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 3, fleet.claimRequests.Load())
+	require.EqualValues(t, 1, fleet.claimRequests.Load())
+	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimWaitingPrefix+"missing", time.Now().Add(-16*time.Minute)))
+	fleet.pass(ctx, NewSyncRetries())
+	require.EqualValues(t, 2, fleet.claimRequests.Load())
 }
 
 // pass runs one automatic runner pass at the fleet's current time.

@@ -2552,7 +2552,10 @@ func retryPendingClaimsOnceWithFence(
 	if !binding.Enabled || binding.Role != db.FederationRoleSpoke || strings.TrimSpace(creds.Token) == "" {
 		return nil
 	}
-	pending, err := store.ListPendingClaimRequests(ctx, binding.ProjectID, federationPollLimit)
+	if strings.TrimSpace(creds.Capabilities) != "" && !federationCredentialHasCapability(creds.Capabilities, "claim") {
+		return nil
+	}
+	pending, err := store.ListPendingClaimRequests(ctx, binding.ProjectID, 0)
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return leaseErr
 	}
@@ -2562,40 +2565,30 @@ func retryPendingClaimsOnceWithFence(
 	if len(pending) == 0 {
 		return nil
 	}
-	hasKnownCapabilities := strings.TrimSpace(creds.Capabilities) != ""
-	if pace && (!hasKnownCapabilities || federationCredentialHasCapability(creds.Capabilities, "claim")) {
-		due := pending[:0]
+	if pace {
+		due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
 		for _, req := range pending {
-			if req.LastAttemptAt != nil && req.LastError != nil && !strings.HasPrefix(*req.LastError, "status refresh ") && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
+			if req.LastAttemptAt != nil && req.LastError != nil && (strings.HasPrefix(*req.LastError, pendingClaimWaitingPrefix) || strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)) && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 				continue
 			}
 			due = append(due, req)
+			if len(due) == federationPollLimit {
+				break
+			}
 		}
 		pending = due
 		if len(pending) == 0 {
 			return nil
 		}
 	}
+	if len(pending) > federationPollLimit {
+		pending = pending[:federationPollLimit]
+	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
 	}
 	if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
-	}
-	if hasKnownCapabilities && !federationCredentialHasCapability(creds.Capabilities, "claim") {
-		now := time.Now().UTC()
-		for _, req := range pending {
-			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-				return err
-			}
-			if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", now); err != nil {
-				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
-			}
-		}
-		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-			return err
-		}
-		return store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC())
 	}
 	hubURL := creds.HubURL
 	if hubURL == "" {
@@ -2710,10 +2703,26 @@ func retryPendingClaim(
 	accepted := pending.LastError != nil && strings.HasPrefix(*pending.LastError, pendingClaimAcceptedPrefix)
 	if err != nil {
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
+			if statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected" {
+				prefix := pendingClaimWaitingPrefix
+				if accepted {
+					prefix = pendingClaimAcceptedPrefix + ": "
+				}
+				return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+statusErr.Error(), now)
+			}
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid")
 			if waiting {
 				if !accepted && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
-					return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
+					deliveryPending := false
+					if statusErr.StatusCode == http.StatusNotFound && binding.PushEnabled {
+						deliveryPending, err = db.PendingPushMayMaterializeIssue(ctx, store, binding, pending.IssueUID)
+						if err != nil {
+							return err
+						}
+					}
+					if !deliveryPending {
+						return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
+					}
 				}
 				prefix := pendingClaimWaitingPrefix
 				if accepted {
@@ -2725,7 +2734,7 @@ func retryPendingClaim(
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
 		}
-		prefix := pendingClaimWaitingPrefix
+		prefix := ""
 		if accepted {
 			prefix = pendingClaimAcceptedPrefix + ": "
 		}
