@@ -2339,6 +2339,8 @@ complete text, including tabs and line endings, until you edit them. Pressing
 `Esc` on a changed draft asks `y`/`n` before discarding the changes. Definitions
 with unsupported versions or unknown members require a newer kata for editing.
 
+For a cron trigger, the **Preset** field offers Hourly, Daily 09:00, Weekdays 09:00, Mondays 09:00, and Fridays 17:00. Use `←`, `→`, or `Space` to fill **Cron**; **Time zone** stays separate and unchanged. You can still type any expression in **Cron**. A nonblank, non-preset expression appears as **Custom**, and cycling back to Custom restores the latest custom draft, or the opening expression if you have not typed one. Common schedules appear in words in the Jobs list; the detail also keeps the raw expression. The `/` filter matches full displayed cell values, including text truncated on screen: search `weekdays` for a recognized weekday schedule, rather than its raw `1-5`. Unrecognized expressions stay visible and searchable as raw text.
+
 The form mints the job UID when it opens, so retrying a failed create never
 makes a second job. Edits are guarded on the job's `definition_event_uid`. If
 the revision changed while you edited, the form keeps your draft. When the
