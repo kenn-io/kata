@@ -125,11 +125,9 @@ const CronRunCreatedAtFormat = "2006-01-02T15:04:05.000000000Z"
 // Runs reads a bounded creation-time and UID-ordered history page for one
 // project or the fleet.
 func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error) {
-	if !in.normalized {
-		var err error
-		if in, err = NormalizeCronRunList(in); err != nil {
-			return nil, err
-		}
+	in, err := NormalizeCronRunList(in)
+	if err != nil {
+		return nil, err
 	}
 	args := []any{}
 	bind := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
