@@ -2475,7 +2475,8 @@ func (r *Runner) runSpoke(
 		}
 		errs = append(errs, err)
 	}
-	if len(errs) == 0 && !skipClaims && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
+	claimStillFailed := skipClaims && pullCtx.claimFailed
+	if len(errs) == 0 && !claimStillFailed && (pushed || pullCtx == nil || !pullCtx.pullSkipped.Load()) {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return false, false, identity, err
 		}

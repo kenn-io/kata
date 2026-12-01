@@ -10,8 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -216,25 +214,11 @@ func TestFederationPassLogsWhyItPollsTheHub(t *testing.T) {
 	require.Equal(t, []string{"held polls off", "no watcher", "pull interrupted"}, reasons())
 }
 
-// front starts a server that sends each request to serve along with a proxy
-// to the hub, and returns its URL.
-func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
-	t.Helper()
-	upstream := h.newFront(t)
-	target, err := url.Parse(upstream.url)
-	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.ErrorLog = log.New(io.Discard, "", 0)
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r, proxy) }))
-	t.Cleanup(front.Close)
-	return front.URL
-}
-
 // bindThrough points the spoke's binding and credential at a front server, as
 // a join through that address would, and returns its URL.
 func (h *hubSpokeHarness) bindThrough(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
 	t.Helper()
-	frontURL := h.front(t, serve)
+	frontURL := h.newFront(t, serve).url
 	ctx := context.WithoutCancel(t.Context())
 	binding, err := h.spokeDB.FederationBindingByProject(ctx, h.spokeProject.ID)
 	require.NoError(t, err)
@@ -334,12 +318,12 @@ func TestFederationRunnerHoldsPollsAtAMovedHubThatSupportsThem(t *testing.T) {
 	h := newHubSpokeHarness(t, true)
 	var held atomic.Int64
 	// Started before the runner, so the runner stops before this server closes.
-	movedTo := h.front(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+	movedTo := h.newFront(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
 		if isHeldPoll(r) {
 			held.Add(1)
 		}
 		hub.ServeHTTP(w, r)
-	})
+	}).url
 	h.startRunner(t, 100*time.Millisecond)
 	//nolint:kennlint // sleeptest: the runner and hub exchange polls over real HTTP.
 	require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 },
@@ -386,7 +370,7 @@ func TestHeldPollSendsItsBearerInsideTheEndpointGate(t *testing.T) {
 	h.startWatcher(t, time.Hour)
 	//nolint:kennlint // sleeptest: gives a watcher that ignores the gate time to reach the old hub over real HTTP.
 	time.Sleep(300 * time.Millisecond)
-	moved := h.newFront(t)
+	moved := h.newFront(t, nil)
 	h.moveTo(t, moved)
 	finishRebind()
 	//nolint:kennlint // sleeptest: the watcher holds its poll over real HTTP.
@@ -877,7 +861,7 @@ func TestDirectSyncStopsAfterOnePage(t *testing.T) {
 
 func TestOldHubFrontDoesNotAdvertiseHeldPolls(t *testing.T) {
 	h := newHubSpokeHarness(t, true)
-	front := h.front(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) { hub.ServeHTTP(w, r) })
+	front := h.newFront(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) { hub.ServeHTTP(w, r) }).url
 	client, err := NewClient(t.Context(), front, h.pullToken, clientOptsWithDefault(clientpkg.Opts{}))
 	require.NoError(t, err)
 	_, advertised, err := client.pollProjectEvents(t.Context(), h.hubProject.ID, "", 0, 1, 0)
@@ -1033,14 +1017,14 @@ func TestPostgresRunnerWakeRetriesClaimDuringCatchUp(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
 	var claims atomic.Int64
-	hubURL := h.front(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+	hubURL := h.newFront(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
 		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
 			claims.Add(1)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		hub.ServeHTTP(w, r)
-	})
+	}).url
 	project, err := spoke.CreateProjectWithUID(ctx, "hub-project", h.hubProject.UID)
 	require.NoError(t, err)
 	binding, err := spoke.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hubURL, HubProjectID: h.hubProject.ID, HubProjectUID: h.hubProject.UID, Actor: "tester", Enabled: true, PushEnabled: true})
@@ -1087,4 +1071,75 @@ func TestPostgresRunnerWakeRetriesClaimDuringCatchUp(t *testing.T) {
 		issues, err := spoke.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
 		return err == nil && len(issues) == 1003
 	}, 30*time.Second, 20*time.Millisecond)
+}
+
+func TestRunnerClearsRecoveredPushErrorDuringCatchUp(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			h := newHubSpokeHarness(t, true)
+			ctx := t.Context()
+			var spoke db.Storage = h.spokeDB
+			project := h.spokeProject
+			if backend == "postgres" {
+				dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+				t.Cleanup(cleanup)
+				store, err := pgstore.Open(ctx, dsn)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				spoke = store
+				project, err = spoke.CreateProjectWithUID(ctx, "hub-project", h.hubProject.UID)
+				require.NoError(t, err)
+			}
+			secondPush := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			var pushes atomic.Int64
+			hubURL := h.newFront(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+				if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+					switch pushes.Add(1) {
+					case 1:
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = io.WriteString(w, `{"error":{"code":"federation_project_not_enrolled","message":"project not enrolled"}}`)
+						return
+					case 2:
+						close(secondPush)
+						<-release
+					}
+				}
+				hub.ServeHTTP(w, r)
+			}).url
+			binding, err := spoke.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hubURL, HubProjectID: h.hubProject.ID, HubProjectUID: h.hubProject.UID, Actor: "tester", Enabled: true, PushEnabled: true})
+			require.NoError(t, err)
+			enrollment, err := h.hubDB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.InstanceUID(), ProjectID: &h.hubProject.ID, Capabilities: "pull,push", Actor: "tester"})
+			require.NoError(t, err)
+			require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: binding.HubURL, HubProjectID: binding.HubProjectID, Token: enrollment.Token, Capabilities: "pull,push", Actor: "tester"}))
+			_, _, err = spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "local work", Author: "tester"})
+			require.NoError(t, err)
+			for i := range 1001 {
+				_, _, err := h.hubDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+				require.NoError(t, err)
+			}
+			h.startConfiguredRunner(t, &Runner{DB: spoke, Interval: time.Hour, OnError: func(error) {}})
+			select {
+			case <-secondPush:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the runner did not retry the push")
+			}
+			status, err := spoke.FederationSyncStatusByProject(ctx, project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, status.LastError)
+			require.Contains(t, *status.LastError, "federation_project_not_enrolled")
+			release <- struct{}{}
+			//nolint:kennlint // sleeptest: waits for the last page and status over real HTTP.
+			require.Eventually(t, func() bool {
+				issues, err := spoke.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
+				if err != nil || len(issues) != 1002 {
+					return false
+				}
+				status, err := spoke.FederationSyncStatusByProject(ctx, project.ID)
+				return err == nil && status.LastError == nil
+			}, 10*time.Second, 20*time.Millisecond, "a successful push left the old error in status")
+		})
+	}
 }

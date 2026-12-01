@@ -107,7 +107,7 @@ func newHubSpokeHarness(tb testing.TB, oldHub bool) *hubSpokeHarness {
 	})
 	require.NoError(tb, err)
 	h.pullToken = created.Token
-	h.hubFront = h.newFront(tb)
+	h.hubFront = h.newFront(tb, nil)
 
 	h.spokeProject, err = h.spokeDB.CreateProjectWithUID(ctx, "hub-project", h.hubProject.UID)
 	require.NoError(tb, err)
@@ -124,7 +124,7 @@ func newHubSpokeHarness(tb testing.TB, oldHub bool) *hubSpokeHarness {
 }
 
 // newFront starts another counting proxy in front of the hub.
-func (h *hubSpokeHarness) newFront(tb testing.TB) *hubFront {
+func (h *hubSpokeHarness) newFront(tb testing.TB, intercept func(http.ResponseWriter, *http.Request, http.Handler)) *hubFront {
 	tb.Helper()
 	target, err := url.Parse(h.hubURL)
 	require.NoError(tb, err)
@@ -141,7 +141,7 @@ func (h *hubSpokeHarness) newFront(tb testing.TB) *hubFront {
 		}
 		return nil
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	forward := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)
 		isHeldRequest := !h.oldHub && !f.refuseHolds.Load() && (isHeldPoll(r) || (isWatch(r) && watchHasPositiveWait(r)))
 		if isHeldRequest {
@@ -193,7 +193,12 @@ func (h *hubSpokeHarness) newFront(tb testing.TB) *hubFront {
 			r.URL.RawQuery = query.Encode()
 		}
 		proxy.ServeHTTP(w, r)
-	}))
+	})
+	var handler http.Handler = forward
+	if intercept != nil {
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { intercept(w, r, forward) })
+	}
+	server := httptest.NewServer(handler)
 	tb.Cleanup(server.Close)
 	f.url = server.URL
 	return f
