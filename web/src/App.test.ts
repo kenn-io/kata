@@ -1496,8 +1496,10 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: /Switch Kata daemon/ })).toBeNull()
     expect(screen.queryByRole('heading', { name: "Kata couldn't load this workspace" })).toBeNull()
     release(new Response('', { status: 401 }))
-    expect(await screen.findByText("Couldn't sign in. Try again.")).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    const failure = await screen.findByText("Couldn't sign in. Try again.")
+    const signIn = screen.getByRole('button', { name: 'Sign in' })
+    expect(failure.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await fireEvent.click(signIn)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     expect(window.location.search).toBe('?view=all-open')
     expect(attempts).toBe(3)
@@ -1522,7 +1524,9 @@ describe('App', () => {
     ).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
     expect(
-      screen.queryByText('This Kata server only signs in browsers on its own computer.'),
+      screen.queryByText(
+        "Kata refused this browser's sign-in. Use a browser on the computer running Kata.",
+      ),
     ).toBeNull()
   })
 
@@ -1562,7 +1566,9 @@ describe('App', () => {
     render(App)
 
     expect(
-      await screen.findByText('This Kata server only signs in browsers on its own computer.'),
+      await screen.findByText(
+        "Kata refused this browser's sign-in. Use a browser on the computer running Kata.",
+      ),
     ).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
