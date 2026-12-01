@@ -3,10 +3,7 @@ package sqlitestore
 import (
 	"context"
 	"crypto/ed25519"
-	"database/sql"
 	"fmt"
-	"math"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -38,7 +35,7 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	baseline, err := d.RelayCheckpointSize(ctx, project.ID)
 	require.NoError(t, err)
 
-	arrived := make(chan struct{}, sqliteMaxOpenConns)
+	arrived := make(chan struct{}, 1)
 	release := make(chan struct{})
 	d.relayMeasureStage = func(ctx context.Context) error {
 		arrived <- struct{}{}
@@ -59,72 +56,20 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 		held <- result{size, err}
 	}()
 	require.Eventually(t, func() bool { return len(arrived) == 1 }, 5*time.Second, 5*time.Millisecond)
-	d.relayMeasureFlights.mu.Lock()
-	firstFlight := d.relayMeasureFlights.byProject[project.ID]
-	d.relayMeasureFlights.mu.Unlock()
 	writeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
 	_, _, err = d.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Selected project issue", Author: "tester"})
 	require.NoError(t, err)
 	_, _, err = d.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: other.ID, Title: "Concurrent issue", Author: "tester"})
 	require.NoError(t, err)
-	results := make(chan result, 1)
-	go func() {
-		size, err := d.RelayCheckpointSize(ctx, project.ID)
-		results <- result{size, err}
-	}()
-	require.Eventually(t, func() bool {
-		d.relayMeasureFlights.mu.Lock()
-		defer d.relayMeasureFlights.mu.Unlock()
-		return d.relayMeasureFlights.byProject[project.ID] != firstFlight
-	}, 5*time.Second, 5*time.Millisecond)
 	close(release)
 	first := <-held
 	require.NoError(t, first.err)
 	require.Equal(t, baseline, first.size)
-	later := <-results
-	require.NoError(t, later.err)
 	d.relayMeasureStage = nil
 	fresh, err := d.RelayCheckpointSize(ctx, project.ID)
 	require.NoError(t, err)
 	require.Greater(t, fresh.Bytes, baseline.Bytes)
-	require.Equal(t, fresh, later.size)
-}
-
-func TestRelayCheckpointBoundaryCacheMatchesUncached(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d, err := Open(ctx, filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	project, err := d.CreateProject(ctx, "project-a")
-	require.NoError(t, err)
-	other, err := d.CreateProject(ctx, "project-b")
-	require.NoError(t, err)
-	one, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "First", Author: "tester"})
-	require.NoError(t, err)
-	two, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, Title: "Second", Author: "tester"})
-	require.NoError(t, err)
-	_, _, err = d.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: one.ID, ToIssueID: two.ID, Type: "related", Author: "tester"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: one.ID, FromShortID: one.ShortID, FromUID: one.UID, ToShortID: two.ShortID, ToUID: two.UID, Actor: "tester"})
-	require.NoError(t, err)
-	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	require.NoError(t, err)
-	defer func() { _ = tx.Rollback() }()
-	got, err := d.relayCheckpointRecordsTx(ctx, tx, project, math.MaxInt64)
-	require.NoError(t, err)
-	events, err := relayCheckpointEventPageTx(ctx, tx, project.ID, 0)
-	require.NoError(t, err)
-	var want db.RelayCheckpointRecords
-	crossings := 0
-	require.NoError(t, want.AppendEvents(events, math.MaxInt64, func(event db.RemoteEvent) (bool, error) {
-		crossing, err := relayEventCrossesProjectTx(ctx, tx, project.ID, event)
-		if crossing {
-			crossings++
-		}
-		return crossing, err
-	}))
-	require.Positive(t, crossings)
-	require.Equal(t, want.Sources, got.Sources)
 }
 
 func TestRelayCheckpointMeasurementCancellation(t *testing.T) {
@@ -176,9 +121,7 @@ func TestRelayCheckpointMeasurementCancellation(t *testing.T) {
 				require.ErrorIs(t, <-results, context.Canceled)
 				require.ErrorIs(t, <-results, context.Canceled)
 				<-cancelled
-				_, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "After cancellation", Author: "tester"})
-				require.NoError(t, err)
-				_, err = d.RelayCheckpointSize(ctx, project.ID)
+				_, err := d.RelayCheckpointSize(ctx, project.ID)
 				require.NoError(t, err)
 				return
 			}

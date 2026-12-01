@@ -23,7 +23,6 @@ type relayMeasureFlight struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
 	waiters int
-	gen     uint64
 	size    db.RelayCheckpointSize
 	err     error
 }
@@ -32,21 +31,15 @@ type relayMeasureFlight struct {
 // the project now, from the same records and serialization as creation,
 // without writing baseline events or a checkpoint.
 func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
-	if err := ctx.Err(); err != nil {
-		return db.RelayCheckpointSize{}, err
-	}
-	// The daemon's queued writer advances this generation. Other store handles
-	// are not writers while the daemon owns the database.
-	d.writerQueue.mu.Lock()
-	d.relayMeasureFlights.mu.Lock()
 	flights := d.relayMeasureFlights
+	flights.mu.Lock()
 	if flights.byProject == nil {
 		flights.byProject = make(map[int64]*relayMeasureFlight)
 	}
 	flight := flights.byProject[projectID]
-	if flight == nil || flight.gen != d.writerQueue.gen || d.writerQueue.held {
+	if flight == nil {
 		flightCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		flight = &relayMeasureFlight{done: make(chan struct{}), cancel: cancel, gen: d.writerQueue.gen}
+		flight = &relayMeasureFlight{done: make(chan struct{}), cancel: cancel}
 		flights.byProject[projectID] = flight
 		go func() {
 			size, err := d.relayCheckpointSize(flightCtx, projectID)
@@ -61,8 +54,7 @@ func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.Re
 		}()
 	}
 	flight.waiters++
-	d.relayMeasureFlights.mu.Unlock()
-	d.writerQueue.mu.Unlock()
+	flights.mu.Unlock()
 	select {
 	case <-flight.done:
 		return flight.size, flight.err
