@@ -145,11 +145,12 @@ func TestToImportRecordNormalizesTimestampFields(t *testing.T) {
 		{
 			name: "federation sync status",
 			kind: KindFederationSyncStatus,
-			data: `{"project_id":1,"last_pull_started_at":"` + legacy + `","last_pull_success_at":"` + legacy + `","last_push_started_at":"` + legacy + `","last_push_success_at":"` + legacy + `","last_error_at":"` + legacy + `","last_reset_at":"` + legacy + `"}`,
+			data: `{"project_id":1,"last_pull_started_at":"` + legacy + `","last_pull_success_at":"` + legacy + `","last_relay_pull_success_at":"` + legacy + `","last_push_started_at":"` + legacy + `","last_push_success_at":"` + legacy + `","last_error_at":"` + legacy + `","last_reset_at":"` + legacy + `"}`,
 			assert: func(t *testing.T, rec db.ImportRecord) {
 				status := recordAs[db.FederationSyncStatusExport](t, rec)
 				assert.Equal(t, canonical, *status.LastPullStartedAt)
 				assert.Equal(t, canonical, *status.LastPullSuccessAt)
+				assert.Equal(t, canonical, *status.LastRelayPullSuccessAt)
 				assert.Equal(t, canonical, *status.LastPushStartedAt)
 				assert.Equal(t, canonical, *status.LastPushSuccessAt)
 				assert.Equal(t, canonical, *status.LastErrorAt)

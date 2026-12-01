@@ -131,7 +131,7 @@ func (d *Store) FederationSyncStatusByProject(ctx context.Context, projectID int
 	return scanFederationSyncStatus(d.QueryRowContext(ctx, `
 		SELECT project_id, last_pull_started_at, last_pull_success_at,
 		       last_push_started_at, last_push_success_at,
-		       last_error_at, last_error, last_reset_at
+		       last_error_at, last_error, last_reset_at, last_relay_pull_success_at
 		  FROM federation_sync_status
 		 WHERE project_id = ?`, projectID))
 }
@@ -151,6 +151,16 @@ COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ',last_pull_success_at,'+0.001 seconds'),ex
 // RecordFederationSyncPullSuccess records that a pull attempt completed.
 func (d *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
 	return d.upsertFederationSyncTime(ctx, projectID, "last_pull_success_at", at)
+}
+
+// RecordFederationRelayPullSuccess records a completed relay pull.
+func (d *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
+	return d.RetryTransient(ctx, func() error {
+		_, err := d.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at,last_relay_pull_success_at)
+SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=?)
+ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=excluded.last_pull_success_at, last_relay_pull_success_at=excluded.last_relay_pull_success_at`, projectID, at.UTC().Format(sqliteTimeFormat), at.UTC().Format(sqliteTimeFormat), projectID)
+		return err
+	})
 }
 
 // RecordFederationHeldPullSuccess records an idle poll without hiding an unfinished pull.
@@ -1644,23 +1654,27 @@ func scanFederationBinding(r rowScanner) (db.FederationBinding, error) {
 
 func scanFederationSyncStatus(r rowScanner) (db.FederationSyncStatus, error) {
 	var (
-		status          db.FederationSyncStatus
-		lastPullStarted sql.NullTime
-		lastPullSuccess sql.NullTime
-		lastPushStarted sql.NullTime
-		lastPushSuccess sql.NullTime
-		lastErrorAt     sql.NullTime
-		lastError       sql.NullString
-		lastResetAt     sql.NullTime
+		status               db.FederationSyncStatus
+		lastPullStarted      sql.NullTime
+		lastPullSuccess      sql.NullTime
+		lastPushStarted      sql.NullTime
+		lastPushSuccess      sql.NullTime
+		lastErrorAt          sql.NullTime
+		lastError            sql.NullString
+		lastResetAt          sql.NullTime
+		lastRelayPullSuccess sql.NullTime
 	)
 	err := r.Scan(&status.ProjectID, &lastPullStarted, &lastPullSuccess,
-		&lastPushStarted, &lastPushSuccess, &lastErrorAt, &lastError, &lastResetAt)
+		&lastPushStarted, &lastPushSuccess, &lastErrorAt, &lastError, &lastResetAt, &lastRelayPullSuccess)
 	if err == nil {
 		if lastPullStarted.Valid {
 			status.LastPullStartedAt = &lastPullStarted.Time
 		}
 		if lastPullSuccess.Valid {
 			status.LastPullSuccessAt = &lastPullSuccess.Time
+		}
+		if lastRelayPullSuccess.Valid {
+			status.LastRelayPullSuccessAt = &lastRelayPullSuccess.Time
 		}
 		if lastPushStarted.Valid {
 			status.LastPushStartedAt = &lastPushStarted.Time

@@ -63,6 +63,15 @@ and cannot migrate. Preserve those properties in every future migration.
 See [PostgreSQL operations](../operations/postgres.md) for the production
 upgrade ceremony and role grants.
 
+## Schema 57: relay pull completion
+
+The 56→57 migration adds a nullable timestamp to `federation_sync_status`.
+Existing relay pull times remain available for bridge connection status; the
+new timestamp stays empty until a relay completes an inbound pull. Stop the
+daemon and run the migration with schema-owner credentials. Adding the column
+takes a brief table lock. Existing table grants cover it. Roll back with a
+pre-upgrade backup and the matching older binary.
+
 ## Schema 30: issue status fields
 
 The 29→30 migration adds four nullable TEXT columns to `import_mappings`:

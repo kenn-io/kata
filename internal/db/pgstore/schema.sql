@@ -498,7 +498,8 @@ CREATE TABLE federation_sync_status (
   last_push_success_at    TEXT,
   last_error_at           TEXT,
   last_error              TEXT,
-  last_reset_at           TEXT
+  last_reset_at           TEXT,
+  last_relay_pull_success_at TEXT
 );
 
 CREATE TABLE issue_sync_bindings (

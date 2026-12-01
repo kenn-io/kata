@@ -1,0 +1,1 @@
+ALTER TABLE federation_sync_status ADD COLUMN last_relay_pull_success_at TEXT;

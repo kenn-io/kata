@@ -1037,6 +1037,9 @@ func normalizeFederationSyncStatusTimes(rec *db.FederationSyncStatusExport) erro
 	if err := normalizeImportTime("federation_sync_status.last_pull_success_at", rec.LastPullSuccessAt); err != nil {
 		return err
 	}
+	if err := normalizeImportTime("federation_sync_status.last_relay_pull_success_at", rec.LastRelayPullSuccessAt); err != nil {
+		return err
+	}
 	if err := normalizeImportTime("federation_sync_status.last_push_started_at", rec.LastPushStartedAt); err != nil {
 		return err
 	}

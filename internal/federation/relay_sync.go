@@ -232,7 +232,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if turn.inboundPending {
 		return nil
 	}
-	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
+	return store.RecordFederationRelayPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
 
 // syncRelayPushBeforeReset retains local event and artifact intent without

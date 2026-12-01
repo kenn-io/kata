@@ -1200,12 +1200,12 @@ func importFederationSyncStatus(ctx context.Context, tx *sql.Tx, s *db.Federatio
 		`INSERT INTO federation_sync_status(
 		   project_id, last_pull_started_at, last_pull_success_at,
 		   last_push_started_at, last_push_success_at,
-		   last_error_at, last_error, last_reset_at
+		   last_error_at, last_error, last_reset_at, last_relay_pull_success_at
 		 )
-		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ProjectID, s.LastPullStartedAt, s.LastPullSuccessAt,
 		s.LastPushStartedAt, s.LastPushSuccessAt,
-		s.LastErrorAt, s.LastError, s.LastResetAt)
+		s.LastErrorAt, s.LastError, s.LastResetAt, s.LastRelayPullSuccessAt)
 	return wrapImportErr(db.ImportKindFederationSyncStatus, err)
 }
 

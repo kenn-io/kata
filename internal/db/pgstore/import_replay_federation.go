@@ -43,10 +43,10 @@ func pgReplayFederationSyncStatus(
 ) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO federation_sync_status(
 project_id,last_pull_started_at,last_pull_success_at,last_push_started_at,
-last_push_success_at,last_error_at,last_error,last_reset_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, status.ProjectID, status.LastPullStartedAt,
+last_push_success_at,last_error_at,last_error,last_reset_at,last_relay_pull_success_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, status.ProjectID, status.LastPullStartedAt,
 		status.LastPullSuccessAt, status.LastPushStartedAt, status.LastPushSuccessAt,
-		status.LastErrorAt, status.LastError, status.LastResetAt)
+		status.LastErrorAt, status.LastError, status.LastResetAt, status.LastRelayPullSuccessAt)
 	return pgReplayError(db.ImportKindFederationSyncStatus, err)
 }
 

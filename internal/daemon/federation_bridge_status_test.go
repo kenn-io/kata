@@ -1,6 +1,8 @@
 package daemon_test
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -155,11 +157,25 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		}
 		read("connected")
 		at := time.Now().UTC()
+		executor := store.(interface {
+			ExecContext(context.Context, string, ...any) (sql.Result, error)
+		})
+		_, err = executor.ExecContext(t.Context(), `INSERT INTO federation_sync_status(project_id,last_pull_success_at) VALUES ($1,$2) ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=excluded.last_pull_success_at`, result.Project.ID, at.Add(-time.Hour).Format(time.RFC3339Nano))
+		require.NoError(t, err)
+		code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var legacy struct {
+			Federation struct {
+				LastSuccessfulSyncAt *time.Time `json:"last_successful_sync_at"`
+			} `json:"federation"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &legacy))
+		require.Nil(t, legacy.Federation.LastSuccessfulSyncAt, "an old pull time may describe an incomplete relay turn")
 		require.NoError(t, store.RecordFederationSyncError(t.Context(), result.Project.ID, errors.New("upstream unavailable"), at))
 		read("offline")
 		require.NoError(t, store.RecordFederationSyncPushSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
 		read("connected")
-		code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+		code, _, raw = request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
 		require.Equal(t, http.StatusOK, code, string(raw))
 		var bridge struct {
 			Federation struct {
@@ -170,8 +186,13 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &bridge))
 		require.Nil(t, bridge.Federation.LastSuccessfulSyncAt)
 		require.NotNil(t, bridge.Federation.LastPushSuccessAt)
-		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
+		require.NoError(t, store.RecordFederationRelayPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
 		read("connected")
+		code, _, raw = request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+		require.Equal(t, http.StatusOK, code, string(raw))
+		require.NoError(t, json.Unmarshal(raw, &bridge))
+		require.NotNil(t, bridge.Federation.LastSuccessfulSyncAt)
+		require.WithinDuration(t, at.Add(time.Second), *bridge.Federation.LastSuccessfulSyncAt, time.Millisecond)
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		binding.Enabled = false

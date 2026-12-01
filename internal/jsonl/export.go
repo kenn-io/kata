@@ -1442,19 +1442,28 @@ func exportFederationBindings(
 
 func exportFederationSyncStatus(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportOptions) error {
 	type record struct {
-		ProjectID         int64   `json:"project_id"`
-		LastPullStartedAt *string `json:"last_pull_started_at,omitempty"`
-		LastPullSuccessAt *string `json:"last_pull_success_at,omitempty"`
-		LastPushStartedAt *string `json:"last_push_started_at,omitempty"`
-		LastPushSuccessAt *string `json:"last_push_success_at,omitempty"`
-		LastErrorAt       *string `json:"last_error_at,omitempty"`
-		LastError         *string `json:"last_error,omitempty"`
-		LastResetAt       *string `json:"last_reset_at,omitempty"`
+		ProjectID              int64   `json:"project_id"`
+		LastPullStartedAt      *string `json:"last_pull_started_at,omitempty"`
+		LastPullSuccessAt      *string `json:"last_pull_success_at,omitempty"`
+		LastRelayPullSuccessAt *string `json:"last_relay_pull_success_at,omitempty"`
+		LastPushStartedAt      *string `json:"last_push_started_at,omitempty"`
+		LastPushSuccessAt      *string `json:"last_push_success_at,omitempty"`
+		LastErrorAt            *string `json:"last_error_at,omitempty"`
+		LastError              *string `json:"last_error,omitempty"`
+		LastResetAt            *string `json:"last_reset_at,omitempty"`
+	}
+	column := "NULL"
+	hasCompletion, err := tableHasColumn(ctx, d, "federation_sync_status", "last_relay_pull_success_at")
+	if err != nil {
+		return err
+	}
+	if hasCompletion {
+		column = "CAST(last_relay_pull_success_at AS TEXT)"
 	}
 	query := `SELECT project_id,
 	                 CAST(last_pull_started_at AS TEXT), CAST(last_pull_success_at AS TEXT),
 	                 CAST(last_push_started_at AS TEXT), CAST(last_push_success_at AS TEXT),
-	                 CAST(last_error_at AS TEXT), last_error, CAST(last_reset_at AS TEXT)
+	                 CAST(last_error_at AS TEXT), last_error, CAST(last_reset_at AS TEXT), ` + column + `
 	            FROM federation_sync_status`
 	args := []any{}
 	if opts.ProjectID > 0 {
@@ -1470,7 +1479,7 @@ func exportFederationSyncStatus(ctx context.Context, d exportQuerier, enc *Encod
 		var rec record
 		err := rows.Scan(&rec.ProjectID, &rec.LastPullStartedAt, &rec.LastPullSuccessAt,
 			&rec.LastPushStartedAt, &rec.LastPushSuccessAt, &rec.LastErrorAt,
-			&rec.LastError, &rec.LastResetAt)
+			&rec.LastError, &rec.LastResetAt, &rec.LastRelayPullSuccessAt)
 		return rec, err
 	})
 }

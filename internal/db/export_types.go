@@ -311,14 +311,15 @@ func (*FederationBindingExport) ImportKind() string { return ImportKindFederatio
 
 // FederationSyncStatusExport is one federation_sync_status row in export shape.
 type FederationSyncStatusExport struct {
-	ProjectID         int64   `json:"project_id"`
-	LastPullStartedAt *string `json:"last_pull_started_at,omitempty"`
-	LastPullSuccessAt *string `json:"last_pull_success_at,omitempty"`
-	LastPushStartedAt *string `json:"last_push_started_at,omitempty"`
-	LastPushSuccessAt *string `json:"last_push_success_at,omitempty"`
-	LastErrorAt       *string `json:"last_error_at,omitempty"`
-	LastError         *string `json:"last_error,omitempty"`
-	LastResetAt       *string `json:"last_reset_at,omitempty"`
+	ProjectID              int64   `json:"project_id"`
+	LastPullStartedAt      *string `json:"last_pull_started_at,omitempty"`
+	LastPullSuccessAt      *string `json:"last_pull_success_at,omitempty"`
+	LastRelayPullSuccessAt *string `json:"last_relay_pull_success_at,omitempty"`
+	LastPushStartedAt      *string `json:"last_push_started_at,omitempty"`
+	LastPushSuccessAt      *string `json:"last_push_success_at,omitempty"`
+	LastErrorAt            *string `json:"last_error_at,omitempty"`
+	LastError              *string `json:"last_error,omitempty"`
+	LastResetAt            *string `json:"last_reset_at,omitempty"`
 }
 
 // ImportKind reports the NDJSON kind this payload replays as.
