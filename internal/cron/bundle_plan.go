@@ -102,6 +102,9 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 	}
 	missing := map[string]bool{}
 	used := map[string]bool{}
+	// A mismatch between unresolved refs may disappear once they are mapped, so
+	// it is reported only after the mapping diagnostics.
+	var dateSourceErr error
 	remapIssue := func(ref *string) {
 		if *ref == "" {
 			return
@@ -133,6 +136,9 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		if job.Issue != nil {
 			remapIssue(&job.Issue.UID)
 			remapIssue(&job.Issue.ParentUID)
+		}
+		if err := ValidateIssueDateSource(job); err != nil && dateSourceErr == nil {
+			dateSourceErr = fmt.Errorf("job %s: %w", entry.UID, err)
 		}
 		job.Enabled = job.Enabled && target.KeepEnabled
 		if err := job.Validate(); err != nil {
@@ -199,6 +205,9 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		}
 		slices.Sort(refs)
 		return plan, invalid("missing issue mappings: " + strings.Join(refs, ", "))
+	}
+	if dateSourceErr != nil {
+		return plan, dateSourceErr
 	}
 	return plan, nil
 }

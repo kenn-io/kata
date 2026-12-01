@@ -201,8 +201,9 @@ completed, unchanged copies alone.
 Workflow references are remapped automatically. Runs and source delivery
 checkpoints are excluded. Import validates every planned definition against
 current write rules before the first write, including input declarations and
-fixed values against the bundled workflows, so `--dry-run` reports the same
-rejection. Optional empty fields and explicit
+fixed values against the bundled workflows and, after issue mapping, an
+`execute` job's existing issue against its issue-date trigger, so `--dry-run`
+reports the same rejection. Optional empty fields and explicit
 defaults follow current API serialization; opaque numeric tokens retain their
 exact values and spellings.
 
@@ -361,6 +362,9 @@ A `notify` job with an `issue-scheduled` or `issue-deadline` trigger targets tha
 | --- | --- |
 | `existing` | `uid`: the ULID of an existing issue. No other fields. |
 | `per-run` | `title` (not blank) and optional `body`. Optional `scheduled_offset_seconds` and `deadline_offset_seconds` are relative date offsets, in seconds, for the issue the adapter creates. No `uid`. |
+
+An `execute` job with an `issue-scheduled` trigger and an `existing` policy must
+name the trigger's issue in `uid`. A `notify` job may name a different issue.
 
 For `notify`, `per-run` instead requires `parent_uid` and a nonblank `title`. It accepts an optional `body`, with no `uid` or date offsets. This selects native recurring child delivery. Execution jobs do not accept `parent_uid`.
 

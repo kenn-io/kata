@@ -378,3 +378,65 @@ func TestBundlePlanValidatesInputsBeforeWrites(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+// The daemon refuses an execute job whose existing issue differs from its
+// date-source issue. Planning compares the remapped issues, so mappings decide
+// the result and unresolved refs keep the missing-mapping diagnostic.
+func TestBundlePlanRejectsDateSourceMismatchAfterRemap(t *testing.T) {
+	const dateSource, issueTarget = "01ARZ3NDEKTSV4RRFFQ69G5FB1", "01ARZ3NDEKTSV4RRFFQ69G5FB2"
+	const first, second = "01ARZ3NDEKTSV4RRFFQ69G5FB3", "01ARZ3NDEKTSV4RRFFQ69G5FB4"
+	const otherProject = "01ARZ3NDEKTSV4RRFFQ69G5FB5"
+	plan := func(t *testing.T, target BundleTarget, mutate func(*JobDefinition)) (ImportPlan, error) {
+		t.Helper()
+		b := bundlePlanFixture(t)
+		job, err := ParseJob(b.Jobs[0].Definition)
+		require.NoError(t, err)
+		job.Trigger.IssueUID, job.Issue.UID = dateSource, issueTarget
+		if mutate != nil {
+			mutate(&job)
+		}
+		b.Jobs[0].Definition, err = json.Marshal(job)
+		require.NoError(t, err)
+		if target.ProjectUID == "" {
+			target.ProjectUID = b.Source.ProjectUID
+		}
+		return PlanBundle(b, target)
+	}
+	notify := func(job *JobDefinition) {
+		job.Action = Action{Kind: "notify", Recipient: "operator", Message: "Review"}
+		job.CheckoutKey = ""
+	}
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprintf("differs after remap keep enabled %t", keep), func(t *testing.T) {
+			_, err := plan(t, BundleTarget{ProjectUID: otherProject, KeepEnabled: keep, IssueMappings: map[string]string{dateSource: first, issueTarget: second}}, nil)
+			require.ErrorIs(t, err, ErrInvalid)
+			require.ErrorContains(t, err, "issue target differs from date source")
+			require.ErrorContains(t, err, bundleTestUID, "the error names the bundled job")
+		})
+	}
+	t.Run("same project mismatch", func(t *testing.T) {
+		_, err := plan(t, BundleTarget{}, nil)
+		require.ErrorContains(t, err, "issue target differs from date source")
+	})
+	t.Run("unmapped refs report missing mappings", func(t *testing.T) {
+		_, err := plan(t, BundleTarget{ProjectUID: otherProject}, nil)
+		require.ErrorContains(t, err, "missing issue mappings: "+dateSource+", "+issueTarget)
+	})
+	for name, tc := range map[string]struct {
+		mappings map[string]string
+		mutate   func(*JobDefinition)
+	}{
+		"equal sources":               {map[string]string{dateSource: first}, func(job *JobDefinition) { job.Issue.UID = dateSource }},
+		"distinct sources one target": {map[string]string{dateSource: first, issueTarget: first}, nil},
+		"notify may differ":           {map[string]string{dateSource: first, issueTarget: second}, notify},
+		"per-run issue":               {map[string]string{dateSource: first}, func(job *JobDefinition) { job.Issue = &IssuePolicy{Kind: "per-run", Title: "Review"} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := plan(t, BundleTarget{ProjectUID: otherProject, IssueMappings: tc.mappings}, tc.mutate)
+			require.NoError(t, err)
+			job, err := ParseJob(got.Jobs[0].Definition)
+			require.NoError(t, err)
+			require.Equal(t, first, job.Trigger.IssueUID)
+		})
+	}
+}

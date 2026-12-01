@@ -38,8 +38,8 @@ func CheckCronDependencies(ctx context.Context, q interface {
 	}
 	issueUID := definition.Trigger.IssueUID
 	if definition.Issue != nil && definition.Issue.Kind == "existing" {
-		if issueUID != "" && issueUID != definition.Issue.UID && definition.Action.Kind != "notify" {
-			return fmt.Errorf("%w: issue target differs from date source", cron.ErrInvalid)
+		if err := cron.ValidateIssueDateSource(definition); err != nil {
+			return err
 		}
 		if err := check("issues", "source issue", issueUID); err != nil {
 			return err

@@ -311,6 +311,35 @@ func TestCronBundleImportRejectsInvalidInputsBeforeWrites(t *testing.T) {
 	}
 }
 
+// The daemon refuses an execute job whose issue differs from its date-source
+// issue. Planning must compare the remapped issues so neither a dry run nor a
+// real import gets past planning, and no workflow is saved first.
+func TestCronBundleImportRejectsDateSourceMismatchBeforeWrites(t *testing.T) {
+	env, bundle := cronImportFixture(t)
+	target, err := env.DB.ProjectByName(t.Context(), "target-project")
+	require.NoError(t, err)
+	dateSource, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "Date source", Author: "operator"})
+	require.NoError(t, err)
+	other, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: target.ID, Title: "Other issue", Author: "operator"})
+	require.NoError(t, err)
+	job, err := cron.ParseJob(bundle.Jobs[0].Definition)
+	require.NoError(t, err)
+	sourceDate, sourceTarget := cronCLIUID(t), cronCLIUID(t)
+	job.Trigger = cron.Trigger{Kind: "issue-scheduled", IssueUID: sourceDate}
+	job.Issue = &cron.IssuePolicy{Kind: "existing", UID: sourceTarget}
+	bundle.Jobs[0].Definition, err = json.Marshal(job)
+	require.NoError(t, err)
+	mappings := []string{"--map-issue", sourceDate + "=" + dateSource.ShortID, "--map-issue", sourceTarget + "=" + other.ShortID}
+	for _, extra := range [][]string{nil, {"--dry-run"}} {
+		report, _, err := importBundleCLI(t, env, bundle, append(mappings, extra...)...)
+		require.ErrorContains(t, err, "issue target differs from date source", "extra %v", extra)
+		require.Empty(t, report.Items)
+		workflows, err := env.DB.ListCronWorkflows(t.Context(), db.CronList{ProjectID: target.ID, IncludeDeleted: true})
+		require.NoError(t, err)
+		require.Empty(t, workflows, "no workflow is saved when the job would be rejected")
+	}
+}
+
 func TestCronBundleReplaceExpandedHistoricalWorkflow(t *testing.T) {
 	env, bundle := cronImportFixture(t)
 	initial, _, err := importBundleCLI(t, env, bundle)
