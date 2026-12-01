@@ -736,3 +736,42 @@ func TestHeldPollWakesKeepEveryProject(t *testing.T) {
 	<-polls.changed
 	require.Equal(t, map[int64]bool{1: true, 2: true, 3: true}, polls.takeChanged(map[int64]bool{3: true}))
 }
+
+func TestRunnerDoesNotFollowFullPageAfterClaimFailure(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	h.createHubIssue(t, "claim target")
+	h.catchUp(t)
+	issues, err := h.spokeDB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: h.spokeProject.ID})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	_, err = h.spokeDB.EnqueuePendingClaim(t.Context(), pendingClaimParams(h.spokeDB, h.spokeProject.ID, issues[0].ShortID, "tester"))
+	require.NoError(t, err)
+	for i := range 1001 {
+		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	failed := make(chan error, 1)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) {
+		select {
+		case failed <- err:
+		default:
+		}
+	}})
+	select {
+	case err := <-failed:
+		require.Error(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("claim failure did not arrive")
+	}
+	require.Equal(t, 1001, h.spokeIssueCount(t))
+	//nolint:kennlint // sleeptest: observes retries over real HTTP.
+	require.Never(t, func() bool { return h.spokeIssueCount(t) > 1001 }, 300*time.Millisecond, 20*time.Millisecond)
+}
+
