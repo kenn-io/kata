@@ -30,12 +30,13 @@ import (
 // A timed claim on a newly created spoke issue must first make it available
 // to the hub that decides the assignment.
 func TestClaim_TimedAssignmentPush(t *testing.T) {
-	for _, mode := range []string{"success", "partial-before-target", "failure", "busy", "changed-route", "fresh-backlog", "present-backlog", "no-hook", "no-pending", "missing-target", "kept"} {
+	for _, mode := range []string{"success", "partial-before-target", "failure", "busy", "changed-route", "server-bound", "fresh-backlog", "present-backlog", "no-hook", "no-pending", "missing-target", "kept"} {
 		t.Run(mode, func(t *testing.T) {
 			hub := testenv.New(t)
 			hubProject, existing := createClaimHubIssue(t, hub)
 			hubURL := hub.URL
 			var claimCalls, ingestCalls atomic.Int32
+			var pushBudget atomic.Int64
 			if mode == "partial-before-target" || mode == "fresh-backlog" || mode == "present-backlog" {
 				target, err := url.Parse(hub.URL)
 				require.NoError(t, err)
@@ -80,6 +81,12 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 					switch mode {
 					case "failure":
 						return errors.New("push failed")
+					case "server-bound":
+						deadline, ok := ctx.Deadline()
+						if ok {
+							pushBudget.Store(int64(time.Until(deadline)))
+						}
+						return errors.New("push stopped")
 					case "busy":
 						return &federation.HubStatusError{StatusCode: http.StatusTooManyRequests, Body: `{"error":{"code":"admission_limited","message":"busy"}}`, RetryAfter: 5 * time.Second}
 					case "changed-route":
@@ -173,7 +180,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				response, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 			}
 			switch mode {
-			case "failure", "changed-route", "partial-before-target":
+			case "failure", "changed-route", "partial-before-target", "server-bound":
 				assertAPIError(t, response.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
 			case "kept", "no-hook", "missing-target":
 				assertAPIError(t, response.StatusCode, raw, http.StatusNotFound, "issue_not_found")
@@ -199,6 +206,9 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				require.Zero(t, calls)
 			} else {
 				require.Equal(t, 1, calls)
+			}
+			if mode == "server-bound" {
+				require.InDelta(t, 15*time.Second, time.Duration(pushBudget.Load()), float64(time.Second))
 			}
 			if mode == "fresh-backlog" || mode == "present-backlog" {
 				require.EqualValues(t, 1, claimCalls.Load())

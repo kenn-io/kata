@@ -419,7 +419,9 @@ func forwardTimedAssignmentClaim(
 			}
 			if targetID > 0 {
 				// The push includes earlier events in ID order and stops after the target.
-				pushErr := cfg.FederationPushPending(db.WithFederationPushThrough(ctx, targetID), binding, cred)
+				pushCtx, cancelPush := context.WithTimeout(ctx, 15*time.Second)
+				pushErr := cfg.FederationPushPending(db.WithFederationPushThrough(pushCtx, targetID), binding, cred)
+				cancelPush()
 				if err := ctx.Err(); err != nil {
 					return nil, true, err
 				}
