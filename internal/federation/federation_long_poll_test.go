@@ -510,7 +510,7 @@ func TestHeldPollDoesNotFollowRedirect(t *testing.T) {
 }
 
 func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			h := newHubSpokeHarness(t, false)
 			answered := make(chan struct{}, 1)

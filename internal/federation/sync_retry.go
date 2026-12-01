@@ -3,10 +3,14 @@ package federation
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -494,19 +498,41 @@ func classifySyncRetry(err error) (reason string, status int, retryAfter time.Du
 		}
 	}
 	var urlErr *url.Error
-	if reason == "" && errors.As(err, &urlErr) && !errors.Is(urlErr, context.Canceled) {
+	var readErr replicationReadError
+	if reason == "" && (errors.As(err, &readErr) && !errors.Is(readErr, context.Canceled) || errors.As(err, &urlErr) && unansweredRequest(urlErr)) {
 		reason = syncRetryUnavailable
 	}
 	return reason, status, retryAfter
 }
 
-// hubAskedToWait reports whether the hub throttled a request or said it was
-// temporarily unavailable (429 or 503).
+func unansweredRequest(err *url.Error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var networkErr net.Error
+	var certErr *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	var invalidCert x509.CertificateInvalidError
+	var recordErr tls.RecordHeaderError
+	return errors.As(err.Err, &networkErr) || errors.As(err.Err, &certErr) || errors.As(err.Err, &unknownAuthority) || errors.As(err.Err, &hostnameErr) || errors.As(err.Err, &invalidCert) || errors.As(err.Err, &recordErr) || errors.Is(err.Err, io.EOF) || errors.Is(err.Err, io.ErrUnexpectedEOF)
+}
+
+// hubAskedToWait reports whether a failed request needs unavailable backoff.
 func hubAskedToWait(err error) bool {
-	for _, hubErr := range hubStatusErrors(err) {
-		if hubErr.StatusCode == http.StatusTooManyRequests || hubErr.StatusCode == http.StatusServiceUnavailable {
-			return true
+	reason, _, _ := classifySyncRetry(err)
+	if reason == syncRetryUnavailable {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // Check each joined error even when another has higher priority.
+		for _, child := range joined.Unwrap() {
+			if hubAskedToWait(child) {
+				return true
+			}
 		}
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok { //nolint:errorlint // Reach joined errors behind wrappers.
+		return hubAskedToWait(wrapped.Unwrap())
 	}
 	return false
 }

@@ -2,9 +2,11 @@ package federation
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -172,7 +174,10 @@ func TestSyncRetryClassification(t *testing.T) {
 		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
 		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
-		{"no answer", &url.Error{Op: "Get", URL: "https://hub.example", Err: errors.New("connection dropped")}, syncRetryUnavailable, 0},
+		{"no answer", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection dropped")}}, syncRetryUnavailable, 0},
+		{"TLS certificate", &url.Error{Op: "Get", URL: "https://hub.example", Err: x509.UnknownAuthorityError{}}, syncRetryUnavailable, 0},
+		{"timeout", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.DeadlineExceeded}, syncRetryUnavailable, 0},
+		{"invalid scheme", &url.Error{Op: "Get", URL: "bad://hub.example", Err: errors.New("unsupported protocol scheme")}, "", 0},
 		{"canceled", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.Canceled}, "", 0},
 		{"bad request", &HubStatusError{StatusCode: http.StatusBadRequest}, "", 0},
 		{"conflict", &HubStatusError{StatusCode: http.StatusConflict}, "", 0},
@@ -194,6 +199,11 @@ func TestSyncRetryClassification(t *testing.T) {
 			require.Equal(t, tc.status, status)
 		})
 	}
+}
+
+func TestHubAskedToWaitWhenRefusalAndUnavailableAreJoined(t *testing.T) {
+	err := errors.Join(refusedSyncError(http.StatusForbidden), &HubStatusError{StatusCode: http.StatusBadGateway})
+	require.True(t, hubAskedToWait(err))
 }
 
 func TestSyncRetryResets(t *testing.T) {
