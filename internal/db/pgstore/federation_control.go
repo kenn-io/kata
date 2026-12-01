@@ -19,7 +19,7 @@ const federationBindingSelect = `SELECT project_id, role, hub_url, hub_project_i
 
 const federationSyncStatusSelect = `SELECT project_id, last_pull_started_at,
        last_pull_success_at, last_push_started_at, last_push_success_at,
-       last_error_at, last_error, last_reset_at FROM federation_sync_status`
+       last_error_at, last_error, last_reset_at, last_relay_pull_success_at FROM federation_sync_status`
 
 const federationEnrollmentSelect = `SELECT id, token_hash, spoke_instance_uid,
        project_id, capabilities, bound_actor, allow_adoption_snapshot_authors,
@@ -565,6 +565,14 @@ func (s *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 	return s.upsertFederationSyncTime(ctx, projectID, "last_pull_success_at", at)
 }
 
+// RecordFederationRelayPullSuccess records a completed relay pull.
+func (s *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
+	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at,last_relay_pull_success_at)
+SELECT $1,$2,$2 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
+ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=EXCLUDED.last_pull_success_at,last_relay_pull_success_at=EXCLUDED.last_relay_pull_success_at`, projectID, storedTime(at))
+	return mapSQLError(err, nil)
+}
+
 // RecordFederationHeldPullSuccess records an idle poll without hiding an unfinished pull.
 func (s *Store) RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
 	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at)
@@ -1004,10 +1012,10 @@ func scanFederationBinding(row rowScanner) (db.FederationBinding, error) {
 func scanFederationSyncStatus(row rowScanner) (db.FederationSyncStatus, error) {
 	var status db.FederationSyncStatus
 	var pullStarted, pullSuccess, pushStarted, pushSuccess storedNullTime
-	var lastErrorAt, lastResetAt storedNullTime
+	var lastErrorAt, lastResetAt, lastRelayPullSuccess storedNullTime
 	var lastError sql.NullString
 	err := row.Scan(&status.ProjectID, &pullStarted, &pullSuccess, &pushStarted,
-		&pushSuccess, &lastErrorAt, &lastError, &lastResetAt)
+		&pushSuccess, &lastErrorAt, &lastError, &lastResetAt, &lastRelayPullSuccess)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.FederationSyncStatus{}, db.ErrNotFound
 	}
@@ -1016,6 +1024,7 @@ func scanFederationSyncStatus(row rowScanner) (db.FederationSyncStatus, error) {
 	}
 	status.LastPullStartedAt = pullStarted.Time
 	status.LastPullSuccessAt = pullSuccess.Time
+	status.LastRelayPullSuccessAt = lastRelayPullSuccess.Time
 	status.LastPushStartedAt = pushStarted.Time
 	status.LastPushSuccessAt = pushSuccess.Time
 	status.LastErrorAt = lastErrorAt.Time

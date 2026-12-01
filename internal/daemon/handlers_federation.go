@@ -1695,7 +1695,7 @@ func federationProjectStatus(
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
 	lastSuccessfulSync := latestTime(binding.LastSyncAt, syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt)
 	if binding.RelayConfig != nil {
-		lastSuccessfulSync = syncStatus.LastPullSuccessAt
+		lastSuccessfulSync = syncStatus.LastRelayPullSuccessAt
 	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,

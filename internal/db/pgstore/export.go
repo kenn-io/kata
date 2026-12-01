@@ -664,14 +664,14 @@ func (s *Store) ExportFederationBindings(ctx context.Context, filter db.ExportFi
 func (s *Store) ExportFederationSyncStatus(ctx context.Context, filter db.ExportFilter) iter.Seq2[db.FederationSyncStatusExport, error] {
 	query, args := pgProjectFilter(`SELECT project_id, last_pull_started_at,
        last_pull_success_at, last_push_started_at, last_push_success_at,
-       last_error_at, last_error, last_reset_at FROM federation_sync_status`, "project_id", filter)
+       last_error_at, last_error, last_reset_at, last_relay_pull_success_at FROM federation_sync_status`, "project_id", filter)
 	query += ` ORDER BY project_id ASC`
 	return streamExportRows(ctx, s, "federation_sync_status", query, args,
 		func(rows *sql.Rows) (db.FederationSyncStatusExport, error) {
 			var record db.FederationSyncStatusExport
 			if err := rows.Scan(&record.ProjectID, &record.LastPullStartedAt,
 				&record.LastPullSuccessAt, &record.LastPushStartedAt, &record.LastPushSuccessAt,
-				&record.LastErrorAt, &record.LastError, &record.LastResetAt); err != nil {
+				&record.LastErrorAt, &record.LastError, &record.LastResetAt, &record.LastRelayPullSuccessAt); err != nil {
 				return db.FederationSyncStatusExport{}, pgExportScanError("federation_sync_status", err)
 			}
 			return record, nil

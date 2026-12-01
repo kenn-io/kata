@@ -567,7 +567,7 @@ func (d *Store) ExportFederationSyncStatus(ctx context.Context, f db.ExportFilte
 	query := `SELECT project_id,
 	                 CAST(last_pull_started_at AS TEXT), CAST(last_pull_success_at AS TEXT),
 	                 CAST(last_push_started_at AS TEXT), CAST(last_push_success_at AS TEXT),
-	                 CAST(last_error_at AS TEXT), last_error, CAST(last_reset_at AS TEXT)
+	                 CAST(last_error_at AS TEXT), last_error, CAST(last_reset_at AS TEXT), CAST(last_relay_pull_success_at AS TEXT)
 	            FROM federation_sync_status`
 	query, args := withProjectIDFilter(query, f, "project_id")
 	query += ` ORDER BY project_id ASC`
@@ -576,7 +576,7 @@ func (d *Store) ExportFederationSyncStatus(ctx context.Context, f db.ExportFilte
 			var rec db.FederationSyncStatusExport
 			if err := rows.Scan(&rec.ProjectID, &rec.LastPullStartedAt, &rec.LastPullSuccessAt,
 				&rec.LastPushStartedAt, &rec.LastPushSuccessAt, &rec.LastErrorAt,
-				&rec.LastError, &rec.LastResetAt); err != nil {
+				&rec.LastError, &rec.LastResetAt, &rec.LastRelayPullSuccessAt); err != nil {
 				return db.FederationSyncStatusExport{}, scanError("federation_sync_status", err)
 			}
 			return rec, nil

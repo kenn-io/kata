@@ -11,12 +11,45 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kit/atomicfile"
 )
+
+func TestRelayPullCompletionCutover(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	store, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	project, err := store.CreateProject(ctx, "relay-upgrade")
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+	require.NoError(t, err)
+	old := time.Now().UTC().Truncate(time.Millisecond)
+	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, project.ID, old))
+	_, err = store.ExecContext(ctx, `ALTER TABLE federation_sync_status DROP COLUMN last_relay_pull_success_at`)
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `UPDATE meta SET value='56' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	require.NoError(t, AutoCutover(ctx, path))
+	upgraded, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
+	status, err := upgraded.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, &old, status.LastPullSuccessAt)
+	require.Nil(t, status.LastRelayPullSuccessAt)
+	completed := old.Add(time.Hour)
+	require.NoError(t, upgraded.RecordFederationRelayPullSuccess(ctx, project.ID, completed))
+	status, err = upgraded.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, &completed, status.LastRelayPullSuccessAt)
+}
 
 func TestRewriteV7EventPayloadsUsesDeterministicJSON(t *testing.T) {
 	lookup := map[issueLookupKey]issueLookupInfo{

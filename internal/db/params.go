@@ -812,14 +812,15 @@ type MaterializeNextOut struct {
 // FederationSyncStatus mirrors federation_sync_status for operator-facing
 // federation health and last-attempt state.
 type FederationSyncStatus struct {
-	ProjectID         int64
-	LastPullStartedAt *time.Time
-	LastPullSuccessAt *time.Time
-	LastPushStartedAt *time.Time
-	LastPushSuccessAt *time.Time
-	LastErrorAt       *time.Time
-	LastError         *string
-	LastResetAt       *time.Time
+	ProjectID              int64
+	LastPullStartedAt      *time.Time
+	LastPullSuccessAt      *time.Time
+	LastRelayPullSuccessAt *time.Time
+	LastPushStartedAt      *time.Time
+	LastPushSuccessAt      *time.Time
+	LastErrorAt            *time.Time
+	LastError              *string
+	LastResetAt            *time.Time
 }
 
 // RecordFederationQuarantineParams records a poisoned federation batch.
