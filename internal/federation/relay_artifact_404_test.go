@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
@@ -91,10 +92,13 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				require.False(t, binding.RelayConfig.UpstreamRevoked)
-				status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-				require.NoError(t, err)
-				require.NotNil(t, status.LastError)
-				require.Contains(t, *status.LastError, "relay artifact exchange failed")
+				code, raw := relayMatrixRequest(t, relay, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/status", relay.project.ID), "bootstrap-test-token", nil)
+				require.Equal(t, http.StatusOK, code, string(raw))
+				var status api.FederationStatusBody
+				require.NoError(t, json.Unmarshal(raw, &status))
+				require.Len(t, status.Statuses, 1)
+				require.NotNil(t, status.Statuses[0].LastError)
+				require.Contains(t, *status.Statuses[0].LastError, "relay artifact exchange failed")
 				_, err = relay.store.AuthorizeFederationToken(ctx, leaf.credential.Token, relay.project.ID, "pull")
 				require.NoError(t, err)
 				syncRelayMatrixNode(t, leaf)

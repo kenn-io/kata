@@ -341,7 +341,7 @@ func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, origina
 	if hubSignatureRejection(status) {
 		return fmt.Errorf("%w: %w", federationsigning.ErrHubRejected, syncErr)
 	}
-	if status.StatusCode == http.StatusNotFound && errors.Is(syncErr, errRelayArtifactExchange) {
+	if errors.Is(syncErr, errRelayArtifactExchange) {
 		return syncErr
 	}
 	if status.StatusCode != http.StatusUnauthorized && status.StatusCode != http.StatusForbidden && status.StatusCode != http.StatusNotFound {
