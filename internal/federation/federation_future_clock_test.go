@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -19,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -389,4 +391,90 @@ func TestFutureClockRecoveryRejectsInvalidStoredBoundary(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "new", Author: "worker"})
 	require.ErrorContains(t, err, "invalid federation clock recovery")
+}
+
+func TestFutureClockSuccessiveSkipsKeepEarlierExclusion(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			f := newFutureClockFixture(t, "sqlite", backend)
+			ctx := t.Context()
+			base := time.Now()
+			other, err := f.spoke.CreateProject(ctx, "second-project")
+			require.NoError(t, err)
+			_, err = f.spoke.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: other.ID, Role: db.FederationRoleSpoke, HubURL: f.credential.HubURL, HubProjectID: f.project.ID, HubProjectUID: other.UID, Enabled: true, PushEnabled: true, Actor: "worker"})
+			require.NoError(t, err)
+			skip := func(project db.Project, ahead time.Duration, at time.Time) db.Event {
+				_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "future", Author: "worker"})
+				require.NoError(t, err)
+				event.HLCPhysicalMS = base.Add(ahead).UnixMilli()
+				_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=$1 WHERE uid=$2`, event.HLCPhysicalMS, event.UID)
+				require.NoError(t, err)
+				q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "future clock"})
+				require.NoError(t, err)
+				_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: project.ID, Actor: "worker", Now: at})
+				require.NoError(t, err)
+				return event
+			}
+			first := skip(f.local, 12*time.Minute, base)
+			skip(other, 30*time.Minute, base.Add(5*time.Minute))
+			_, later, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "later", Author: "worker"})
+			require.NoError(t, err)
+			require.InDelta(t, base.UnixMilli(), later.HLCPhysicalMS, 60_000)
+			stored, err := f.spoke.EventsByUIDs(ctx, f.local.ID, []string{first.UID})
+			require.NoError(t, err)
+			require.Equal(t, first.HLCPhysicalMS, stored[0].HLCPhysicalMS)
+		})
+	}
+}
+
+func TestFutureClockRecoveryNewInstanceRestore(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			f := newFutureClockFixture(t, "sqlite", backend)
+			_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "future", Author: "worker"})
+			require.NoError(t, err)
+			event.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+			event.ContentHash, err = db.RemoteEventContentHash(db.RemoteEventFromStored(event))
+			require.NoError(t, err)
+			_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=$1,content_hash=$2 WHERE uid=$3`, event.HLCPhysicalMS, event.ContentHash, event.UID)
+			require.NoError(t, err)
+			q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "future clock"})
+			require.NoError(t, err)
+			_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: f.local.ID, Actor: "worker"})
+			require.NoError(t, err)
+			var backup bytes.Buffer
+			require.NoError(t, jsonl.Export(ctx, f.spoke, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
+			var target db.Storage
+			if backend == "postgres" {
+				dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+				t.Cleanup(cleanup)
+				target, err = pgstore.Open(ctx, dsn)
+			} else {
+				target, err = sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "restore.db"))
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = target.Close() })
+			targetUID := target.InstanceUID()
+			require.NotEqual(t, f.spoke.InstanceUID(), targetUID)
+			require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(backup.Bytes()), target, jsonl.ImportOptions{NewInstance: true}))
+			require.Equal(t, targetUID, target.InstanceUID())
+			retained, err := target.EventsByUIDs(ctx, f.local.ID, []string{event.UID})
+			require.NoError(t, err)
+			require.Equal(t, event.ID, retained[0].ID)
+			require.Equal(t, event.OriginInstanceUID, retained[0].OriginInstanceUID)
+			_, later, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "restored", Author: "worker"})
+			require.NoError(t, err)
+			require.InDelta(t, time.Now().UnixMilli(), later.HLCPhysicalMS, 60_000)
+			_, err = target.(clockTestStore).ExecContext(ctx, `UPDATE events SET hlc_physical_ms=$1 WHERE uid=$2`, event.HLCPhysicalMS+1, later.UID)
+			require.NoError(t, err)
+			second, err := target.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: later.ID, LastEventID: later.ID, EventUIDs: []string{later.UID}, Error: "future clock"})
+			require.NoError(t, err)
+			_, err = target.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: second.ID, ProjectID: f.local.ID, Actor: "worker"})
+			require.NoError(t, err)
+			_, afterSecond, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "after second skip", Author: "worker"})
+			require.NoError(t, err)
+			require.InDelta(t, time.Now().UnixMilli(), afterSecond.HLCPhysicalMS, 60_000)
+		})
+	}
 }

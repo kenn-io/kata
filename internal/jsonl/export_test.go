@@ -1462,7 +1462,7 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=?, content_hash=? WHERE uid=?`, old.HLCPhysicalMS, old.ContentHash, old.UID)
 	require.NoError(t, err)
-	value := fmt.Sprintf(`{"event_id":%d,"ceiling_ms":%d}`, old.ID, time.Now().Add(10*time.Minute).UnixMilli())
+	value := fmt.Sprintf(`{"boundaries":[{"origin_uid":%q,"event_id":%d,"ceiling_ms":%d}]}`, source.InstanceUID(), old.ID, time.Now().Add(10*time.Minute).UnixMilli())
 	_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, value)
 	require.NoError(t, err)
 	var full, scoped bytes.Buffer
@@ -1470,6 +1470,11 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	require.Contains(t, full.String(), db.FederationClockRecoveryKey)
 	require.NoError(t, jsonl.Export(ctx, source, &scoped, jsonl.ExportOptions{ProjectID: project.ID, IncludeDeleted: true}))
 	require.NotContains(t, scoped.String(), db.FederationClockRecoveryKey)
+	newInstance := openExportTestDB(t)
+	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(full.Bytes()), newInstance, jsonl.ImportOptions{NewInstance: true}))
+	_, newEvent, err := newInstance.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "new instance", Author: "tester"})
+	require.NoError(t, err)
+	require.InDelta(t, time.Now().UnixMilli(), newEvent.HLCPhysicalMS, 60_000)
 	standalone := openExportTestDB(t)
 	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(full.Bytes()), standalone, jsonl.ImportOptions{AsStandalone: true}))
 	var standaloneCount int

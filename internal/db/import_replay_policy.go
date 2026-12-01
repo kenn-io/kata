@@ -300,7 +300,7 @@ func validateImportRecord(record ImportRecord) error {
 			return err
 		}
 		if rec.Key == FederationClockRecoveryKey {
-			if _, _, err := ParseFederationClockRecovery(rec.Value); err != nil {
+			if err := ParseFederationClockRecovery(rec.Value); err != nil {
 				return err
 			}
 		}
