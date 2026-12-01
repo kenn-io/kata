@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,9 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 )
@@ -107,6 +111,81 @@ func TestRelayResetDrainKeepsPullTime(t *testing.T) {
 			current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, binding.RelayConfig.ResetEpoch, current.RelayConfig.ResetEpoch, "reset waits for the outbound backlog")
+		})
+	}
+}
+
+func TestRelayPartialPullSurvivesReopen(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			var open func() (db.Storage, error)
+			if backend == "sqlite" {
+				path := filepath.Join(t.TempDir(), "relay.db")
+				open = func() (db.Storage, error) { return sqlitestore.Open(ctx, path) }
+			} else {
+				dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+				t.Cleanup(cleanup)
+				open = func() (db.Storage, error) { return pgstore.Open(ctx, dsn) }
+			}
+			store, err := open()
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNodeFromStore(t, store, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "reopen-alias", false)
+			syncRelayMatrixNode(t, relay)
+			before, err := store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			for i := range 5 {
+				_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: fmt.Sprintf("Waiting issue %d", i), Author: root.account})
+				require.NoError(t, err)
+			}
+			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(2, 1))
+			runner := &federation.Runner{DB: store, Credentials: relay.credentials}
+			require.NoError(t, runner.RunOnce(ctx))
+			require.NoError(t, store.Close())
+			store, err = open()
+			require.NoError(t, err)
+			after, err := store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Equal(t, before.LastPullSuccessAt, after.LastPullSuccessAt)
+		})
+	}
+}
+
+func TestRelayOutboundArtifactsDoNotHoldPullTime(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "outbound-alias", false)
+			issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact source", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			for i := range 33 {
+				identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: issue.UID, ProducerInstanceUID: relay.store.InstanceUID(), Provider: "openai-compatible", Model: fmt.Sprintf("example-model-%d", i), Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
+				artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
+				require.NoError(t, err)
+				_, err = relay.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+				require.NoError(t, err)
+			}
+			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+			var results []error
+			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
+			require.NoError(t, runner.RunOnce(ctx))
+			after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.True(t, after.LastPullSuccessAt.After(*before.LastPullSuccessAt))
+			require.Empty(t, results, "the outbound budget requests another turn")
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			pending, err := relay.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			require.NoError(t, err)
+			require.NotEmpty(t, pending)
 		})
 	}
 }
