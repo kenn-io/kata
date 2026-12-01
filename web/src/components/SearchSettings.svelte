@@ -2,6 +2,7 @@
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
   import {
+    Disclosure,
     Notice,
     SearchByMeaningRow,
     SettingsSection,
@@ -39,9 +40,6 @@
 
   const pollMs = 2000
   const restartWaitMs = 120_000
-  const reopenGuidance =
-    'After restart, run kata ui to reopen. If this server uses a custom home, set KATA_HOME to it first.'
-  const recoveryGuidance = 'Run kata daemon status, then reopen kata ui.'
   // Ollama shows its status only; switching to the built-in server comes later.
   // The section already says Search by meaning, so the row names its status.
   const labels = { name: 'Status', keepsIndex: '', indexing: 'Preparing {done} of {total} {items}' }
@@ -87,8 +85,8 @@
         : (status?.can_restart && canAdministerDaemon) || restartPending
           ? originStable
             ? ''
-            : reopenGuidance
-          : 'Restart the server to finish: run kata daemon restart. If this server uses a custom home, set KATA_HOME to it first.',
+            : 'After the restart, open Kata again.'
+          : 'Restart the server to finish.',
   })
   let failure = $derived(
     requestError ??
@@ -185,16 +183,14 @@
         restartDeadline = 0
         posts++
         if (next.can_restart && !next.job?.error)
-          requestError = "Couldn't confirm restart. Try again or run kata daemon restart."
+          requestError = "Couldn't confirm the restart. Try again."
       }
       status = next
     }
     if (restartPending && !next?.can_restart && Date.now() >= restartDeadline) {
       requestError = remoteHost
-        ? `Couldn't reconnect. Run kata daemon status on ${remoteHost}.`
-        : originStable
-          ? `Couldn't reconnect. ${recoveryGuidance}`
-          : "Couldn't reconnect. Run kata daemon status."
+        ? `Couldn't reconnect to ${remoteHost}. It keeps trying.`
+        : "Couldn't reconnect to Kata. It keeps trying."
     }
     loading = false
     poll()
@@ -208,7 +204,7 @@
 
   async function restartDaemon(): Promise<void> {
     if (posting || restartPending || remoteHost || !page) return
-    const reopen = originStable ? '' : `\n\n${reopenGuidance}`
+    const reopen = originStable ? '' : '\n\nAfter the restart, open Kata again.'
     if (
       !confirm(
         `Restart this server? Everyone using it disconnects briefly.\n\nIf a service manager runs this server, restart it there instead.${reopen}`,
@@ -228,7 +224,7 @@
       })
       if (post === posts && !response.ok) {
         restartDeadline = 0
-        requestError = "Couldn't restart the daemon. Try again or run kata daemon restart."
+        requestError = "Couldn't restart the server. Try again."
       }
     } catch {
       // A lost response can mean the daemon is restarting.
@@ -295,8 +291,11 @@
         {/if}
         {#if indexingFailed}
           <Notice variant="inline" live tone="warning" icon={warningIcon}>
-            Couldn't prepare some tasks. Kata keeps trying; run <code>kata health --json</code> for details.
+            Couldn't prepare some tasks. Kata keeps trying.
           </Notice>
+          {#if status?.indexing?.error}
+            <Disclosure variant="plain" title="Show details">{status.indexing.error}</Disclosure>
+          {/if}
         {/if}
       </div>
     {:else if loading}

@@ -341,7 +341,7 @@ func browserAccessAdministrationRequest(r *http.Request) bool {
 	if !ok || len(parts) < 3 || parts[0] != "api" || parts[1] != "v1" {
 		return false
 	}
-	if len(parts) == 4 && parts[2] == "embeddings" && parts[3] == "local" {
+	if (len(parts) == 4 || len(parts) == 5 && parts[4] == "restart") && parts[2] == "embeddings" && parts[3] == "local" {
 		return r.Method == http.MethodPost
 	}
 	if parts[2] == "teams" {

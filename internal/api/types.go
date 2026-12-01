@@ -1907,6 +1907,7 @@ type LocalEmbeddingsJob struct {
 
 // LocalEmbeddingsIndexing reports indexing progress.
 type LocalEmbeddingsIndexing struct {
+	Error      string `json:"error,omitempty"`
 	Done       int64  `json:"done"`
 	Total      int64  `json:"total"`
 	ETASeconds *int64 `json:"eta_seconds,omitempty"`

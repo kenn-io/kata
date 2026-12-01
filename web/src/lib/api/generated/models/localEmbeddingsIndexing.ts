@@ -4,6 +4,7 @@
 
 export interface LocalEmbeddingsIndexing {
   done: number
+  error?: string
   eta_seconds?: number
   failed: boolean
   total: number

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -36,6 +37,7 @@ func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 	}
 	if snapshot.Indexing != nil {
 		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds = 0, 0, nil
+		snapshot.Indexing.Error = ""
 	}
 }
 
@@ -62,6 +64,16 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 					Done: h.Embedded + h.Skipped, Total: h.Embedded + h.Skipped + h.Backlog,
 					ETASeconds: h.ETASeconds, Failed: h.LastError != "",
 				}
+			}
+		}
+		if snapshot.Indexing != nil && snapshot.Indexing.Failed && cfg.Embedder != nil {
+			c := cfg.Embedder.CredentialHealth()
+			snapshot.Indexing.Error = c.LastError
+			if snapshot.Indexing.Error == "" {
+				snapshot.Indexing.Error = c.CredentialReason
+			}
+			if snapshot.Indexing.Error == "" && c.LastErrorStatus != 0 {
+				snapshot.Indexing.Error = fmt.Sprintf("The embedding provider answered HTTP %d.", c.LastErrorStatus)
 			}
 		}
 		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {

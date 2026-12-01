@@ -4585,6 +4585,8 @@ components:
         done:
           format: int64
           type: integer
+        error:
+          type: string
         eta_seconds:
           format: int64
           type: integer

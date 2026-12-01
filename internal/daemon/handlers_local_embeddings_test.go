@@ -13,6 +13,8 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/embedding"
 )
 
 type localEmbeddingsFixture struct {
@@ -165,5 +167,36 @@ func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 			require.Equal(t, tc.done, status.Indexing.Done)
 			require.Equal(t, tc.total, status.Indexing.Total)
 		})
+	}
+}
+
+func TestLocalEmbeddingsIndexingDetail(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("secret-token issue text"))
+	}))
+	t.Cleanup(provider.Close)
+	client, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "m", Dims: 2, Credential: config.EmbeddingCredential{Key: "example-key", Source: "inline"}})
+	require.NoError(t, err)
+	_, err = client.Embed(t.Context(), []string{"example"})
+	require.Error(t, err)
+	detail := client.CredentialHealth().LastError
+	require.NotEmpty(t, detail)
+	mux := http.NewServeMux()
+	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{
+		LocalEmbeddings: &localEmbeddingsFixture{}, Embedder: client,
+		ReconcilerHealth: func() ReconcilerHealth { return ReconcilerHealth{LastError: "secret-token issue text"} },
+	})
+	for _, tc := range []struct {
+		kind   PrincipalKind
+		detail string
+	}{{PrincipalWebLocal, detail}, {PrincipalDBToken, ""}} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.NotContains(t, rec.Body.String(), "secret-token")
+		var got api.LocalEmbeddingsStatus
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.Equal(t, tc.detail, got.Indexing.Error)
 	}
 }

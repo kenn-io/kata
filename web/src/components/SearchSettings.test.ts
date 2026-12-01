@@ -192,7 +192,7 @@ describe('SearchSettings', () => {
         expect(screen.getByText('On', { exact: true })).not.toBeNull()
       } else {
         expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
-        expect(screen.getByRole('alert').textContent).toContain("Couldn't confirm restart")
+        expect(screen.getByRole('alert').textContent).toContain("Couldn't confirm the restart")
         if (mode === 'disconnected') {
           await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
           expect(postFetch).toHaveBeenCalledTimes(2)
@@ -244,14 +244,9 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    [true, undefined, true, "Couldn't reconnect. Run kata daemon status, then reopen kata ui."],
-    [false, undefined, false, "Couldn't reconnect. Run kata daemon status."],
-    [
-      false,
-      'daemon.example',
-      true,
-      "Couldn't reconnect. Run kata daemon status on daemon.example.",
-    ],
+    [true, undefined, true, "Couldn't reconnect to Kata. It keeps trying."],
+    [false, undefined, false, "Couldn't reconnect to Kata. It keeps trying."],
+    [false, 'daemon.example', true, "Couldn't reconnect to daemon.example. It keeps trying."],
   ])(
     'gives observing admin=%s host=%s recovery guidance',
     async (canAdministerDaemon, remoteHost, originStable, message) => {
@@ -347,11 +342,14 @@ describe('SearchSettings', () => {
       'confirm',
       vi.fn(() => true),
     )
-    renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 403 })) })
+    const postFetch = vi.fn(async () => new Response(null, { status: 403 }))
+    renderSettings({ postFetch })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(screen.getByRole('alert').textContent).toContain("Couldn't restart")
-    expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+    expect(postFetch).toHaveBeenCalledTimes(2)
+    expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
   })
 
   test('permits retry after helper failure', async () => {
@@ -435,6 +433,28 @@ describe('SearchSettings', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     const warning = screen.getByText(/Couldn't prepare some tasks/).closest('[role="status"]')
     expect((warning as HTMLElement | null)?.dataset.tone).toBe('warning')
+    expect(screen.queryByText('Show details')).toBeNull()
+    expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
+  })
+
+  test('shows indexing details when supplied', async () => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn(async () =>
+        Response.json(
+          status({
+            can_change: false,
+            provider: 'built_in',
+            download_bytes: 0,
+            indexing: { done: 1, total: 2, failed: true, error: 'Missing provider key' },
+          }),
+        ),
+      ),
+    )
+    renderSettings()
+    await settle()
+    await fireEvent.click(screen.getByText('Show details'))
+    expect(screen.getByText('Missing provider key')).not.toBeNull()
   })
 
   test.each([undefined, 'daemon.example'])(
@@ -521,7 +541,7 @@ describe('SearchSettings', () => {
         screen.getByText(
           remoteHost
             ? `Restart the server on ${remoteHost} to finish.`
-            : 'Restart the server to finish: run kata daemon restart. If this server uses a custom home, set KATA_HOME to it first.',
+            : 'Restart the server to finish.',
         ),
       ).not.toBeNull()
       expect(screen.queryByRole('button', { name: 'Restart server…' })).toBeNull()
