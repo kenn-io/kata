@@ -206,17 +206,19 @@ func TestClaimGateHelperRelayOfflineResponseFallsBackToCachedClaim(t *testing.T)
 
 func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) {
 	tests := []struct {
-		name       string
-		rootStatus int
-		rootCode   string
-		offline    bool
-		wantStatus int
-		wantCode   string
+		name        string
+		rootMessage string
+		rootStatus  int
+		rootCode    string
+		offline     bool
+		wantStatus  int
+		wantCode    string
 	}{
 		{name: "offline root uses leaf cached lease", offline: true},
 		{name: "plain busy uses cached lease", rootStatus: 429},
 		{name: "coded busy remains an error", rootStatus: 429, rootCode: "server_busy", wantStatus: 429, wantCode: "server_busy"},
 		{name: "older relay refusal remains an error", rootStatus: 429, rootCode: "hub_claim_failed", wantStatus: 429, wantCode: "hub_claim_failed"},
+		{name: "older relay expanded gateway response remains an error", rootStatus: 502, rootCode: "hub_claim_failed", rootMessage: strings.Repeat("x", 4096), wantStatus: 503, wantCode: "hub_claim_failed"},
 		{name: "credential rejection remains an error", rootStatus: 401, wantStatus: 502, wantCode: "hub_credential_rejected"},
 		{name: "authorization failure remains an error", rootStatus: http.StatusForbidden, rootCode: "forbidden", wantStatus: http.StatusForbidden, wantCode: "hub_claim_failed"},
 		{name: "lease denial remains an error", rootStatus: http.StatusConflict, rootCode: "claim_denied", wantStatus: http.StatusConflict, wantCode: "hub_claim_failed"},
@@ -240,7 +242,11 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 			} else {
 				root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Retry-After", "60")
-					api.WriteEnvelope(w, tt.rootStatus, tt.rootCode, "root rejected claim status")
+					message := tt.rootMessage
+					if message == "" {
+						message = "root rejected claim status"
+					}
+					api.WriteEnvelope(w, tt.rootStatus, tt.rootCode, message)
 				}))
 				t.Cleanup(root.Close)
 				rootURL = root.URL
