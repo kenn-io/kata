@@ -52,6 +52,39 @@ func TestReadFederationMetadataHistoryBudget(t *testing.T) {
 	}
 }
 
+func TestReadFederationOlderRelayMetadataBudget(t *testing.T) {
+	d, path := openTestDBWithPath(t)
+	ctx := t.Context()
+	project := createProject(ctx, t, d, "relay-project")
+	_, err := d.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000)
+ INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ SELECT printf('%026d',x),$1,$2,'relay-project','issue.updated','tester','{}',1,0,$3 FROM n`, d.InstanceUID(), project.ID, strings.Repeat("a", 64))
+	require.NoError(t, err)
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	raw.SetMaxOpenConns(1)
+	store := &sqlitestore.Store{DB: raw}
+	measure := func(features string) int {
+		conn, err := raw.Conn(ctx)
+		require.NoError(t, err)
+		sqlitePageFetches(t, conn, true)
+		require.NoError(t, conn.Close())
+		_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: features})
+		require.NoError(t, err)
+		conn, err = raw.Conn(ctx)
+		require.NoError(t, err)
+		pages := sqlitePageFetches(t, conn, false)
+		require.NoError(t, conn.Close())
+		return pages
+	}
+	current := measure(db.SupportedEventFeatures)
+	older := measure(strings.TrimSuffix(db.SupportedEventFeatures, ","+db.RelayCrossLinksEventFeature))
+	require.LessOrEqual(t, older, current+256, "older relay metadata must avoid replaying ordinary history")
+}
+
 func TestReadFederationQuietPageBudget(t *testing.T) {
 	d, path := openTestDBWithPath(t)
 	ctx := t.Context()

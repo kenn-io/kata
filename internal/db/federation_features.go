@@ -35,8 +35,10 @@ const RepeatedAdoptionEventFeature = "repeated_adoption_v1"
 // RelayCrossLinksEventFeature identifies support for cross-project relay links.
 const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 
+const replayEventFeatures = CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature
+const SupportedEventFeatures = replayEventFeatures + "," + RelayCrossLinksEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -223,7 +225,7 @@ func EventRequiredFeatures(kind string) string {
 func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectUID string, postgres bool) (string, error) {
+}, projectUID string, postgres, includeMovedFrom bool) (string, error) {
 	var cronPresent, issueMoved bool
 	movedFrom, _ := federationCandidates(postgres)
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND (
@@ -233,7 +235,7 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	 EXISTS(SELECT 1 FROM events WHERE project_id=p.id AND type LIKE 'cron.%'))),
  EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND p.name<>$2 AND (
   EXISTS(SELECT 1 FROM events e WHERE e.project_id=p.id AND e.type='issue.moved') OR
-  EXISTS(SELECT 1 FROM events e WHERE e.type='issue.moved' AND `+movedFrom+`=$1)))`, projectUID, SystemProjectName).Scan(&cronPresent, &issueMoved)
+  ($3 AND EXISTS(SELECT 1 FROM events e WHERE e.type='issue.moved' AND `+movedFrom+`=$1))))`, projectUID, SystemProjectName, includeMovedFrom).Scan(&cronPresent, &issueMoved)
 	if err != nil {
 		return "", err
 	}
@@ -383,7 +385,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, false, err
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid, postgres)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid, postgres, true)
 	if err == nil {
 		err = RequireEventFeatures(in.Features, out.RequiredFeatures)
 	}
@@ -396,7 +398,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, postgres bool, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error)) (FederationReadResult, error) {
 	out := FederationReadResult{Project: project, Binding: binding, Events: []Event{}, NextAfterID: in.AfterID}
 	var err error
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID, postgres)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID, postgres, true)
 	if err != nil {
 		return out, err
 	}
@@ -437,7 +439,7 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 			}
 			out.Binding = binding
 		}
-		if RequireEventFeatures(in.Features, SupportedEventFeatures) != nil {
+		if RequireEventFeatures(in.Features, replayEventFeatures) != nil {
 			if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
 				return out, err
 			}
@@ -476,15 +478,10 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 		required, err := requireFederationEventFeatures(in.Features, event)
 		if err != nil {
 			if in.IssueUID == "" && errors.Is(err, ErrUnsupportedEventFeatures) && !missingProjectFeature(in.Features, required) {
-				if cut < 0 {
-					cut, cutErr = i, err
-				}
-				continue
+				cut, cutErr = i, err
+				break
 			}
 			return out, err
-		}
-		if cut >= 0 {
-			continue
 		}
 		if required != "" {
 			out.RequiredFeatures = MergeEventFeatures(out.RequiredFeatures, required)

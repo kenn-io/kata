@@ -86,7 +86,7 @@ func (d *Store) ingestFederationEventsOnce(
 			return db.FederationIngestResult{}, err
 		}
 	}
-	required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID, false)
+	required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID, false, false)
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
@@ -1093,7 +1093,7 @@ func (d *Store) negotiateEmptyFederationIngest(ctx context.Context, p db.Federat
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	required, err := db.ProjectRequiredEventFeatures(ctx, d, projectUID, false)
+	required, err := db.ProjectRequiredEventFeatures(ctx, d, projectUID, false, false)
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
