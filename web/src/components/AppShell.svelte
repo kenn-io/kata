@@ -523,12 +523,14 @@
     return { ...current, view: 'inbox' }
   }
 
-  // A card added on the board is open, unowned, unlabelled and unlinked, so
-  // an owner, label, or relationship filter always hides it, and a text search
-  // hides it unless the title matches.
+  // A card added on the board is open, ready, unowned, unlabelled and
+  // unlinked, so a Closed-only status filter, or any owner, label, or
+  // relationship filter, hides it, and so does a search its title does not
+  // match.
   function filtersHideNewCard(filters: ShareableFilters, title: string): boolean {
     const text = filters.text?.trim().toLowerCase()
     return (
+      (filters.status.length > 0 && filters.status.every((status) => status === 'closed')) ||
       filters.owner.length > 0 ||
       filters.label.length > 0 ||
       filters.relationship.length > 0 ||
@@ -536,11 +538,10 @@
     )
   }
 
+  // Back to the board's defaults: every status and no other filter, so the
+  // card just added shows.
   function clearCardFilters(): void {
-    navigate({
-      ...route,
-      filters: { status: route.filters.status, owner: [], label: [], relationship: [] },
-    })
+    navigate({ ...route, filters: { status: [], owner: [], label: [], relationship: [] } })
   }
 
   function updateFilters(

@@ -195,6 +195,41 @@ describe('AppShell', () => {
       )
     })
 
+    test('says a card added while viewing Closed is hidden, and clearing shows open cards', async () => {
+      const onNavigate = vi.fn()
+      render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            projectUID,
+            graph: false,
+            board: true,
+            filters: { ...filters, status: ['closed'] },
+          },
+          snapshot: snapshot(),
+          loading: false,
+          ...mutationProps(),
+          onCreateBoardIssue: vi.fn(async () => true),
+          onNavigate,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+      const open = () => screen.getByRole('region', { name: /^Open,/ })
+      await fireEvent.click(within(open()).getByRole('button', { name: 'Add card to Open' }))
+      const title = within(open()).getByRole('textbox', { name: 'New card in Open' })
+      await fireEvent.input(title, { target: { value: 'Card added while viewing Closed' } })
+      await fireEvent.keyDown(title, { key: 'Enter' })
+
+      await within(open()).findByText(
+        'Added Card added while viewing Closed, but the current filters hide it.',
+      )
+      await fireEvent.click(within(open()).getByRole('button', { name: 'Clear filters' }))
+      // An empty status is the board's default, All, which shows the new open card.
+      expect(onNavigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ filters: expect.objectContaining({ status: [] }) }),
+      )
+    })
+
     test('opens a clicked card in place on the board', async () => {
       const onNavigate = vi.fn()
       render(AppShell, {

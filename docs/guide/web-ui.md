@@ -208,10 +208,11 @@ back gesture closes it.
 
 On a project board, **Add card** at the foot of Open creates an issue in that
 project. Press **Enter** to add and keep typing the next card, or **Esc** to
-close the form. A new card has no owner, labels, or links, so an owner,
-label, or relationship filter hides it, as does a search its title does not
-match; the board then says the card was added but is hidden, and offers
-**Clear filters**. The board across all projects does not offer **Add card**,
+close the form. A new card is open and has no owner, labels, or links, so a
+**Closed** status filter or an owner, label, or relationship filter hides it,
+as does a search its title does not match. The board then says the card was
+added but is hidden, and offers **Clear filters**, which returns the board to
+every status with no other filters. The board across all projects does not offer **Add card**,
 because it has no single project to add to. Read-only and stale sessions show
 the board but do not move cards.
 
