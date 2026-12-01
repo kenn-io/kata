@@ -23,13 +23,18 @@ func TestSyncFederationIssueHeldByArchivedProjectQuarantinesPush(t *testing.T) {
 	second := newMoveDeliverySpoke(t, hub, projects[1:])
 	_, _, err = second.env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: second.projects[0].ID, UID: issue.UID, Title: "held task", Author: "worker"})
 	require.NoError(t, err)
+	later, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projects[1].ID, Title: "hub work", Author: "worker"})
+	require.NoError(t, err)
 
 	err = second.sync(t, 0)
+	require.ErrorIs(t, err, ErrFederationPushQuarantined)
 	var status *HubStatusError
 	require.ErrorAs(t, err, &status)
 	require.Equal(t, http.StatusBadRequest, status.StatusCode)
 	require.Contains(t, status.Body, issue.UID)
 	require.Contains(t, status.Body, "another project on this hub")
+	_, err = second.env.DB.IssueByUID(t.Context(), later.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 
 	quarantine, err := second.env.DB.ActiveFederationQuarantine(t.Context(), second.projects[0].ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err, "the refused push is quarantined, not retried forever")

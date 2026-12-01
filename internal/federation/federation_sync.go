@@ -408,8 +408,9 @@ func pushDirectSpoke(
 						if qErr := recordFederationPushQuarantine(ctx, store, binding.ProjectID, batch, err); qErr != nil {
 							return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(err, qErr))
 						}
+						err = fmt.Errorf("%w: %w", ErrFederationPushQuarantined, err)
 					}
-					if errors.Is(err, db.ErrUnsupportedEventFeatures) || (errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest && federationHubErrorCode(statusErr.Body) == "unsupported_federation_schema") {
+					if statusErr != nil && statusErr.StatusCode == http.StatusBadRequest && isFederationSchemaRefusal(statusErr) {
 						err = fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
@@ -586,7 +587,7 @@ func syncDirectSpoke(
 		// below, which a held poll does not replace, and the next push.
 		err := pushDirectSpoke(ctx, store, &binding, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
 		if awaited = errors.Is(err, db.ErrFederationPushAwaitsPull); err != nil && !awaited {
-			if !isFederationProjectNotEnrolledError(err) && !errors.Is(err, ErrFederationPushQuarantined) && !errors.Is(err, errFederationPushAwaitsHubUpgrade) {
+			if !isFederationProjectNotEnrolledError(err) && !errors.Is(err, ErrFederationPushQuarantined) && !errors.Is(err, db.ErrUnsupportedEventFeatures) && !errors.Is(err, errFederationPushAwaitsHubUpgrade) {
 				return false, err
 			}
 			// Keep pulling hub work while this push waits for operator action,
@@ -1284,10 +1285,14 @@ func isPoisonedFederationPushError(err error) bool {
 	if !errors.As(err, &statusErr) {
 		return false
 	}
-	if federationHubErrorCode(statusErr.Body) == "unsupported_federation_schema" {
+	if isFederationSchemaRefusal(statusErr) {
 		return false
 	}
 	return statusErr.StatusCode == http.StatusBadRequest || statusErr.StatusCode == http.StatusConflict
+}
+
+func isFederationSchemaRefusal(err *HubStatusError) bool {
+	return federationHubErrorCode(err.Body) == "unsupported_federation_schema"
 }
 
 func isFederationProjectNotEnrolledError(err error) bool {

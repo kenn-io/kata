@@ -266,8 +266,8 @@ Federation compatibility is asymmetric during rolling upgrades:
 - **Newer spoke, older hub:** push is rejected with
   `unsupported_federation_schema`. The spoke treats that as transient version
   skew: it records the sync error, leaves the push cursor unchanged, does not
-  create quarantine, and retries on later sync passes. Pulls continue while the push waits. Once the hub is upgraded,
-  the same pending events are sent again.
+  create quarantine, and retries on later sync passes. Pulls continue while the
+  push waits. Once the hub is upgraded, the same pending events are sent again.
 - **Malformed schema declarations:** missing schema versions fail request
   validation, and explicit non-positive versions fail with
   `invalid_federation_schema`. These are protocol errors, not rolling-upgrade
@@ -743,7 +743,8 @@ time.
 
 A validation error, hash conflict, or other permanently poisoned push batch can
 quarantine direct-spoke push or stop a relay project's sync. An operator must
-resolve the cause and retry the retained batch. Direct spokes continue pulling while push is quarantined, but a reset stays blocked.
+resolve the cause and retry the retained batch. Direct spokes continue pulling
+while push is quarantined, but a reset stays blocked.
 Only legacy push supports skipping. A skip leaves the local events in place
 but deliberately prevents their delivery to the hub.
 

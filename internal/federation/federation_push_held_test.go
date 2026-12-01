@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
@@ -94,9 +96,13 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			target, err := url.Parse(hub.URL)
 			require.NoError(t, err)
 			var upgraded atomic.Bool
+			var probes atomic.Int64
 			proxy := httputil.NewSingleHostReverseProxy(target)
 			proxy.ModifyResponse = func(resp *http.Response) error {
-				if !upgraded.Load() {
+				if strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
+					probes.Add(1)
+				}
+				if !upgraded.Load() && strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
 					resp.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
 				}
 				return nil
@@ -116,6 +122,7 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			later, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
 			require.NoError(t, err)
 			err = spoke.sync(t)
+			require.EqualValues(t, 1, probes.Load())
 			require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
 			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 			_, err = spoke.store.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
@@ -130,6 +137,7 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			require.Contains(t, *status.LastError, db.IssueDateZoneEventFeature)
 			upgraded.Store(true)
 			require.NoError(t, spoke.sync(t))
+			require.EqualValues(t, 2, probes.Load())
 			_, err = hub.DB.IssueByUID(ctx, local.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 		})
@@ -206,4 +214,74 @@ func TestSyncFederationPushHeldOlderHubReplyStillPulls(t *testing.T) {
 	require.NoError(t, err)
 	_, err = spoke.env.DB.ActiveFederationQuarantine(ctx, spoke.projects[0].ID, db.FederationQuarantineDirectionPush)
 	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestSyncFederationPushHeldOlderHubPullFailure(t *testing.T) {
+	for _, mode := range []string{"reset", "poll failure"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			hub, projects := newMoveDeliveryHub(t, "hub-project")
+			spoke := newPushHeldSpoke(t, hub, projects[0], "sqlite")
+			target, err := url.Parse(hub.URL)
+			require.NoError(t, err)
+			proxy := httputil.NewSingleHostReverseProxy(target)
+			proxy.ModifyResponse = func(resp *http.Response) error {
+				if strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
+					resp.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
+				}
+				return nil
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/federation/events") {
+					if mode == "reset" {
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = w.Write([]byte(`{"events":[],"next_after_id":0,"reset_required":true}`))
+					} else {
+						http.Error(w, "poll failed", http.StatusInternalServerError)
+					}
+					return
+				}
+				proxy.ServeHTTP(w, r)
+			}))
+			t.Cleanup(server.Close)
+			binding, err := spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
+			require.NoError(t, err)
+			binding.HubURL = server.URL
+			_, err = spoke.store.UpsertFederationBinding(ctx, binding)
+			require.NoError(t, err)
+			spoke.credential.HubURL = server.URL
+			local, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "pending", Author: "worker", Metadata: map[string]jsontext.Value{"deadline_on": jsontext.Value(`"2026-01-15[Europe/Paris]"`)}})
+			require.NoError(t, err)
+			err = spoke.sync(t)
+			require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+			if mode == "reset" {
+				require.ErrorIs(t, err, ErrFederationResetBlockedByPendingPush)
+			} else {
+				require.ErrorContains(t, err, "poll failed")
+			}
+			_, err = spoke.store.IssueByUID(ctx, local.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			after, err := spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
+			require.NoError(t, err)
+			require.Equal(t, binding.PushCursorEventID, after.PushCursorEventID)
+			require.Equal(t, binding.PullCursorEventID, after.PullCursorEventID)
+			status, err := spoke.store.FederationSyncStatusByProject(ctx, spoke.project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, status.LastError)
+			require.Contains(t, *status.LastError, "pending edits wait for the hub to upgrade")
+			require.Contains(t, *status.LastError, db.IssueDateZoneEventFeature)
+			if mode == "poll failure" {
+				require.Contains(t, *status.LastError, "poll failed")
+			}
+		})
+	}
+}
+
+func TestPushHeldLocalUnsupportedEventDoesNotClaimHubUpgrade(t *testing.T) {
+	ctx := t.Context()
+	client, err := NewClient(ctx, "http://127.0.0.1:1", "token", clientpkg.Opts{})
+	require.NoError(t, err)
+	_, err = client.IngestProjectEvents(ctx, 42, []api.FederationIngestEventEnvelope{{Type: "unknown.event", Payload: jsontext.Value(`{}`)}})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.NotErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
 }
