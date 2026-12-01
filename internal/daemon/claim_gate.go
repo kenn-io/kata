@@ -175,7 +175,7 @@ func refreshSpokeClaimStatusForGate(
 		}
 		return err
 	}
-	resp, err := remote.ClaimStatus(remoteCtx, cred.HubProjectID, issue.UID)
+	resp, err := remote.ClaimStatus(withClaimLookup(remoteCtx), cred.HubProjectID, issue.UID)
 	if err != nil {
 		if isTransportClaimError(err) || isOfflineClaimHubStatusError(err) {
 			return nil
@@ -267,10 +267,19 @@ func isOfflineClaimRefreshError(err error) bool {
 
 func isOfflineClaimHubStatusError(err error) bool {
 	var statusErr *claimHubStatusError
-	if !errors.As(err, &statusErr) || statusErr == nil || statusErr.StatusCode != http.StatusServiceUnavailable {
+	if !errors.As(err, &statusErr) || statusErr == nil {
 		return false
 	}
-	return hubStatusErrorCode(statusErr) == "federation_offline"
+	code := hubStatusErrorCode(statusErr)
+	switch statusErr.StatusCode {
+	case http.StatusTooManyRequests:
+		return code == ""
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout:
+		return code != "hub_credential_rejected"
+	case http.StatusServiceUnavailable:
+		return code == "federation_offline"
+	}
+	return false
 }
 
 func claimGateAPIError(err error) error {

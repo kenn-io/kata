@@ -506,7 +506,7 @@ func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, r
 	if err != nil {
 		return api.ClaimStatusBody{}, err
 	}
-	resp, err := remote.ClaimStatus(ctx, cred.HubProjectID, ref)
+	resp, err := remote.ClaimStatus(withClaimLookup(ctx), cred.HubProjectID, ref)
 	if err != nil {
 		return api.ClaimStatusBody{}, claimForwardError(err)
 	}
@@ -807,8 +807,15 @@ func claimForwardError(err error) error {
 		return busy
 	}
 	if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
-		if statusErr.StatusCode == http.StatusUnauthorized {
-			return federationBridgeHubRejection(statusErr.StatusCode)
+		if statusErr.StatusCode == http.StatusUnauthorized || hubStatusErrorCode(statusErr) == "hub_credential_rejected" {
+			return federationBridgeHubRejection(http.StatusUnauthorized)
+		}
+		if statusErr.StatusCode == http.StatusTooManyRequests && hubStatusErrorCode(statusErr) == "" {
+			failure := api.NewError(http.StatusTooManyRequests, "", statusErr.Error(), "", nil)
+			if statusErr.RetryAfter != "" {
+				return huma.ErrorWithHeaders(failure, http.Header{"Retry-After": []string{statusErr.RetryAfter}})
+			}
+			return failure
 		}
 		if statusErr.StatusCode == http.StatusServiceUnavailable && hubStatusErrorCode(statusErr) == "federation_offline" {
 			return api.NewError(http.StatusServiceUnavailable, "federation_offline", statusErr.Error(), "", nil)
@@ -870,6 +877,7 @@ type claimHubStatusError struct {
 	Path       string
 	StatusCode int
 	Body       string
+	RetryAfter string
 }
 
 func (e *claimHubStatusError) Error() string {
@@ -1300,7 +1308,7 @@ func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)), RetryAfter: resp.Header.Get("Retry-After")}
 	}
 	return resp, nil
 }

@@ -17,13 +17,15 @@ import (
 
 func TestHubBusyForwarding(t *testing.T) {
 	for _, tc := range []struct {
-		name, body         string
-		requestScope, busy bool
-		message            string
+		name, body                 string
+		requestScope, lookup, busy bool
+		message                    string
 	}{
-		{"proxy", "Rate exceeded.", true, true, "127.0.0.1 is busy; try again in a minute"},
-		{"relay", `{"error":{"code":"server_busy","message":"root.example is busy; try again in a minute"}}`, true, true, "root.example is busy; try again in a minute"},
-		{"background", "Rate exceeded.", false, false, ""},
+		{"proxy", "Rate exceeded.", true, false, true, "127.0.0.1 is busy; try again in a minute"},
+		{"relay", `{"error":{"code":"server_busy","message":"root.example is busy; try again in a minute"}}`, true, false, true, "root.example is busy; try again in a minute"},
+		{"lookup plain", "Rate exceeded.", true, true, false, ""},
+		{"lookup coded", `{"error":{"code":"server_busy","message":"root.example is busy; try again in a minute"}}`, true, true, true, "root.example is busy; try again in a minute"},
+		{"background", "Rate exceeded.", false, false, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -37,6 +39,9 @@ func TestHubBusyForwarding(t *testing.T) {
 			ctx := t.Context()
 			if tc.requestScope {
 				ctx = context.WithValue(ctx, hubBusyKey{}, true)
+			}
+			if tc.lookup {
+				ctx = withClaimLookup(ctx)
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, hub.URL, nil)
 			require.NoError(t, err)

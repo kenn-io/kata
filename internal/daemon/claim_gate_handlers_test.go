@@ -18,23 +18,33 @@ import (
 )
 
 func TestClaimGateCloseBusyHub(t *testing.T) {
-	env, project, issue := setupClaimGateIssue(t, false)
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", "60")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte("Rate exceeded."))
-	}))
-	t.Cleanup(hub.Close)
-	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 99, HubProjectUID: project.UID, PushEnabled: true, Actor: "agent", Enabled: true})
-	require.NoError(t, err)
-	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 99, Token: "test-token", Capabilities: "claim", Actor: "agent"}))
-	body := map[string]any{"actor": "agent", "reason": "done", "message": "Closed after verifying the implementation and tests for this issue.", "evidence": []map[string]any{{"type": "commit", "sha": "abc1234"}}}
-	resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/close"), body, nil)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
-	require.Equal(t, "60", resp.Header.Get("Retry-After"))
-	updated, err := env.DB.IssueByShortID(t.Context(), project.ID, issue.ShortID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	require.Equal(t, issue.Status, updated.Status)
+	for _, status := range []int{429, 500, 502, 504} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			for _, held := range []bool{false, true} {
+				t.Run(strconv.FormatBool(held), func(t *testing.T) {
+					env, project, issue := setupClaimGateIssue(t, false)
+					if held {
+						acquireClaimGateIssue(t, env, project, issue, "other")
+					}
+					hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+						w.WriteHeader(status)
+						_, _ = w.Write([]byte("Rate exceeded."))
+					}))
+					t.Cleanup(hub.Close)
+					_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: 99, HubProjectUID: project.UID, PushEnabled: true, Actor: "agent", Enabled: true})
+					require.NoError(t, err)
+					require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 99, Token: "test-token", Capabilities: "claim", Actor: "agent"}))
+					body := map[string]any{"actor": "agent", "reason": "done", "message": "Closed after verifying the implementation and tests for this issue.", "evidence": []map[string]any{{"type": "commit", "sha": "abc1234"}}}
+					resp, raw := envDoRaw(t, env, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/close"), body, nil)
+					if held {
+						assertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+					} else {
+						require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestClaimGateEditCloseReopenPriorityAllowsUnclaimedFederatedHubIssueMutations(t *testing.T) {

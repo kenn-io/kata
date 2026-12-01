@@ -13,6 +13,12 @@ import (
 )
 
 type hubBusyKey struct{}
+type claimLookupKey struct{}
+
+func withClaimLookup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, claimLookupKey{}, true)
+}
+
 type hubBusyTransport struct{ next http.RoundTripper }
 
 func observeHubBusy(c *http.Client) {
@@ -28,8 +34,8 @@ func (t hubBusyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || req.Context().Value(hubBusyKey{}) == nil {
 		return resp, err
 	}
-	message, _, busy := api.InspectBusyResponse(resp, req.URL.Hostname())
-	if !busy {
+	message, code, busy := api.InspectBusyResponse(resp, req.URL.Hostname())
+	if !busy || (code == "" && req.Context().Value(claimLookupKey{}) != nil) {
 		return resp, nil
 	}
 	_ = resp.Body.Close()
