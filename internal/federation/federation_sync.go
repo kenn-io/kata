@@ -2575,7 +2575,9 @@ func retryPendingClaimsOnceWithFence(
 				}
 			}
 		}
-		return nil
+		pending = slices.DeleteFunc(pending, func(req db.PendingClaimRequest) bool {
+			return req.LastError == nil || !strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)
+		})
 	}
 	if pace {
 		due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
