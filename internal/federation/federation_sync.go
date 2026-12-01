@@ -2077,7 +2077,7 @@ func (r *Runner) runOnce(
 			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
 		}
 		if turn.err != nil {
-			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, turn.err)
+			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, withoutClaimUnavailable(turn.err))
 			if err != nil {
 				errs = append(errs, err)
 			}
@@ -2120,7 +2120,7 @@ func (r *Runner) runOnce(
 				markSourcePushed(awaiting, refused.spoke.binding.HubProjectUID)
 			}
 			if turn.err != nil {
-				sources, err := pendingMoveSources(ctx, r.DB, refused.spoke.binding.ProjectID, turn.err)
+				sources, err := pendingMoveSources(ctx, r.DB, refused.spoke.binding.ProjectID, withoutClaimUnavailable(turn.err))
 				if err != nil {
 					errs = append(errs, err)
 				}
@@ -2355,12 +2355,13 @@ func (r *Runner) runSpokeTurn(
 	}()
 	now := r.refusalNow()
 	pullSkipped := pullCtx.pullSkipped.Load()
+	syncErr := withoutClaimUnavailable(turn.err)
 	if turn.err != nil || !pullSkipped {
-		retries.recordSchedule(spoke.binding.ProjectID, identity.full, identity.target, false, turn.err, r.effectiveInterval(), now, &started, time.Time{})
+		retries.recordSchedule(spoke.binding.ProjectID, identity.full, identity.target, false, syncErr, r.effectiveInterval(), now, &started, time.Time{})
 	}
 	switch {
 	case endsFederationPass(turn.err):
-	case turn.err == nil:
+	case syncErr == nil:
 		if !pullSkipped {
 			r.longPolls.start(spoke)
 		}
@@ -2568,7 +2569,7 @@ func retryPendingClaimsOnceWithFence(
 	if pace {
 		due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
 		for _, req := range pending {
-			if req.LastAttemptAt != nil && req.LastError != nil && (strings.HasPrefix(*req.LastError, pendingClaimWaitingPrefix) || strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)) && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
+			if req.LastAttemptAt != nil && req.LastError != nil && (strings.HasPrefix(*req.LastError, pendingClaimWaitingPrefix) || strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)) && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
 				continue
 			}
 			due = append(due, req)
@@ -2634,10 +2635,52 @@ const pendingClaimWaitingPrefix = "waiting for hub: "
 const pendingClaimAcceptedPrefix = "claim request remains pending upstream"
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
 
-type acceptedClaimUnavailableError struct{ err error }
+type claimUnavailableError struct{ err error }
 
-func (e *acceptedClaimUnavailableError) Error() string { return e.err.Error() }
-func (e *acceptedClaimUnavailableError) Unwrap() error { return e.err }
+func (e *claimUnavailableError) Error() string { return e.err.Error() }
+func (e *claimUnavailableError) Unwrap() error { return e.err }
+
+type claimAttemptWriteError struct{ err error }
+
+func (e *claimAttemptWriteError) Error() string { return e.err.Error() }
+func (e *claimAttemptWriteError) Unwrap() error { return e.err }
+
+func claimUnavailable(err error) bool {
+	for _, status := range hubStatusErrors(err) {
+		if status.StatusCode == http.StatusServiceUnavailable {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutClaimUnavailable(err error) error {
+	switch current := err.(type) { //nolint:errorlint // Remove only the claim branch, not errors joined with it.
+	case *claimUnavailableError:
+		return nil
+	case interface{ Unwrap() []error }:
+		var others []error
+		for _, child := range current.Unwrap() {
+			others = append(others, withoutClaimUnavailable(child))
+		}
+		return errors.Join(others...)
+	default:
+		return err
+	}
+}
+
+func pendingClaimRetryDelay(message string) time.Duration {
+	for _, prefix := range []string{pendingClaimWaitingPrefix, pendingClaimAcceptedPrefix + ": "} {
+		if rest, ok := strings.CutPrefix(message, prefix+"retry after "); ok {
+			if value, _, found := strings.Cut(rest, ": "); found {
+				if delay, err := time.ParseDuration(value); err == nil {
+					return max(refusedRetryMaxDelay, min(delay, maxHonoredRetryAfter))
+				}
+			}
+		}
+	}
+	return refusedRetryMaxDelay
+}
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
 	return recordFederationSyncErrorAt(ctx, store, projectID, syncErr, time.Now().UTC())
@@ -2743,13 +2786,13 @@ func retryPendingClaim(
 		if accepted {
 			prefix = pendingClaimAcceptedPrefix + ": "
 		}
+		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && statusErr.StatusCode == http.StatusServiceUnavailable && statusErr.RetryAfter > refusedRetryMaxDelay {
+			prefix += "retry after " + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": "
+		}
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {
 			// Keep the hub's answer so a throttled claim still ends the
 			// turn and its Retry-After still counts.
-			return errors.Join(err, markErr)
-		}
-		if statusErr, ok := errors.AsType[*HubStatusError](err); accepted && ok && statusErr.StatusCode == http.StatusServiceUnavailable {
-			return &acceptedClaimUnavailableError{err: err}
+			return errors.Join(err, &claimAttemptWriteError{err: markErr})
 		}
 		return err
 	}

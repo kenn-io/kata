@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,8 +150,10 @@ func TestRelayAcceptedClaim503StillPulls(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, relay.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "claim request remains pending upstream", old))
 	upstream := *root.handler.Load()
+	var claimCalls atomic.Int32
 	var wrapper http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			claimCalls.Add(1)
 			w.Header().Set("Retry-After", "120")
 			http.Error(w, "claim temporarily unavailable", http.StatusServiceUnavailable)
 			return
@@ -161,8 +164,15 @@ func TestRelayAcceptedClaim503StillPulls(t *testing.T) {
 	created, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "upstream update", Author: root.account})
 	require.NoError(t, err)
 	retries := federation.NewSyncRetries()
+	wake := federation.NewWakeQueue()
 	errorsSeen := make(chan error, 1)
-	runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Retries: retries, Interval: time.Hour, OnError: func(err error) {
+	synced := make(chan struct{}, 2)
+	runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Retries: retries, Wake: wake, Interval: time.Hour, OnSyncComplete: func() {
+		select {
+		case synced <- struct{}{}:
+		default:
+		}
+	}, OnError: func(err error) {
 		select {
 		case errorsSeen <- err:
 		default:
@@ -188,16 +198,26 @@ func TestRelayAcceptedClaim503StillPulls(t *testing.T) {
 	var hubErr *federation.HubStatusError
 	require.ErrorAs(t, err, &hubErr)
 	require.Equal(t, 2*time.Minute, hubErr.RetryAfter)
-	schedule, ok := retries.FederationSyncRetry(relay.project.ID)
-	require.True(t, ok)
-	require.Equal(t, http.StatusServiceUnavailable, schedule.HTTPStatus)
-	require.True(t, schedule.NextAttemptAt.After(time.Now().Add(100*time.Second)))
+	_, ok := retries.FederationSyncRetry(relay.project.ID)
+	require.False(t, ok, "a claim-only failure does not hold the relay's sync")
 	_, err = relay.store.IssueByUID(ctx, created.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastPullSuccessAt)
 	require.True(t, status.LastPullSuccessAt.After(old))
+	<-synced
+	second, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "another upstream update", Author: root.account})
+	require.NoError(t, err)
+	wake.WakeProject(relay.project.ID)
+	select {
+	case <-synced:
+	case <-time.After(10 * time.Second):
+		t.Fatal("federation runner did not pull again")
+	}
+	_, err = relay.store.IssueByUID(ctx, second.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, claimCalls.Load(), "the pending claim waits while later relay pulls continue")
 	requests, err := relay.store.ListPendingClaimRequests(ctx, relay.project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, requests, 1)
