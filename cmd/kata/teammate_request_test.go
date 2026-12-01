@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestTeammateResolutionFrozen(t *testing.T) {
@@ -170,4 +171,71 @@ func TestTeammateCloseFollowupContribution(t *testing.T) {
 			require.Equal(t, map[string]bool{"issue.closed": true, "issue.commented": true}, seen)
 		})
 	}
+}
+
+// An invalid environment default fails actions that consume explicit teammate
+// identity; other actions continue without contribution. Explicit values win.
+func TestTeammateInvalidEnvironmentDefault(t *testing.T) {
+	const closeMessage = "Implemented the requested behavior and ran focused tests."
+	contribution := func(t *testing.T, env *testenv.Env, pid int64, eventType string) (string, bool) {
+		t.Helper()
+		events, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
+		require.NoError(t, err)
+		for _, event := range events {
+			if event.Type != eventType {
+				continue
+			}
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+			value, present := payload["attributed_teammate"]
+			text, _ := value.(string)
+			return text, present
+		}
+		t.Fatalf("no %s event", eventType)
+		return "", false
+	}
+	t.Run("consuming actions fail before writing", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			args func(ref string) []string
+		}{
+			{"comment", func(ref string) []string { return []string{"comment", ref, "--body", "note"} }},
+			{"create", func(string) []string { return []string{"create", "Another issue"} }},
+			{"close comment", func(ref string) []string {
+				return []string{"close", ref, "--done", "--message", closeMessage, "--test", "go test ./internal/example", "--comment", "note"}
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
+				t.Setenv("KATA_TEAMMATE", "bad/handle")
+				before, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
+				require.NoError(t, err)
+				_, err = runCLICapture(t, env, dir, tc.args(ref)...)
+				ce := requireCLIError(t, err, ExitValidation)
+				require.Equal(t, kindValidation, ce.Kind)
+				after, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: pid, Limit: 100})
+				require.NoError(t, err)
+				require.Len(t, after, len(before), "a rejected selection must not write")
+			})
+		}
+	})
+	t.Run("other actions continue without contribution", func(t *testing.T) {
+		env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
+		t.Setenv("KATA_TEAMMATE", "bad/handle")
+		runCLI(t, env, dir, "edit", ref, "--title", "Retitled")
+		_, present := contribution(t, env, pid, "issue.updated")
+		require.False(t, present)
+	})
+	t.Run("explicit selection overrides the invalid default", func(t *testing.T) {
+		env, dir, pid, ref := setupWorkspaceWithIssue(t, "Invalid default")
+		t.Setenv("KATA_TEAMMATE", "bad/handle")
+		runCLI(t, env, dir, "edit", ref, "--title", "Retitled", "--teammate", "worker-1")
+		value, present := contribution(t, env, pid, "issue.updated")
+		require.True(t, present)
+		require.Equal(t, "worker-1", value)
+		runCLI(t, env, dir, "comment", ref, "--body", "note", "--teammate", "")
+		got := fetchIssueViaHTTPWithComments(t, env, pid, ref)
+		require.Len(t, got.Comments, 1)
+		require.Empty(t, got.Comments[0].Teammate)
+	})
 }
