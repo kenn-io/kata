@@ -25,12 +25,10 @@ func TestClaim_TimedAssignmentHistoricalRouteUsesCurrentFederation(t *testing.T)
 	require.NoError(t, err)
 	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, UID: hubIssue.UID, Title: "Moved task", Author: "tester"})
 	require.NoError(t, err)
-	move, err := spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "tester"})
+	_, err = spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
 	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: target.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
 	require.NoError(t, err)
-	// The hub already has the canonical issue; the join has acknowledged the local move.
-	require.NoError(t, spoke.DB.AdvanceFederationPushCursor(t.Context(), target.ID, move.EventID))
 	// Joining the target pulls its canonical creation baseline before later
 	// assignment events can rebuild the replica's read model.
 	createdEvents, err := hub.DB.EventsAfter(t.Context(), db.EventsAfterParams{

@@ -214,11 +214,7 @@ func isPendingSpokePushClaimStatusMiss(
 	issue db.Issue,
 	err error,
 ) (bool, error) {
-	var statusErr *claimHubStatusError
-	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound {
-		return false, nil
-	}
-	if hubStatusErrorCode(statusErr) != "issue_not_found" {
+	if !isHubIssueNotFound(err) {
 		return false, nil
 	}
 	if binding.Role != db.FederationRoleSpoke || !binding.PushEnabled {
@@ -229,6 +225,11 @@ func isPendingSpokePushClaimStatusMiss(
 		return false, internalAPIError(err)
 	}
 	return pending, nil
+}
+
+func isHubIssueNotFound(err error) bool {
+	var statusErr *claimHubStatusError
+	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound && hubStatusErrorCode(statusErr) == "issue_not_found"
 }
 
 func hubStatusErrorCode(err *claimHubStatusError) string {
