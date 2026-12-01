@@ -1927,7 +1927,7 @@ type activeSpokeBinding struct {
 // RunOnce executes one pull pass. With no spoke bindings it returns without
 // reading credentials or making network requests.
 func (r *Runner) RunOnce(ctx context.Context) error {
-	_, _, _, err := r.runOnce(ctx, nil, nil, nil, nil)
+	_, _, _, err := r.runOnce(ctx, nil, nil, nil)
 	return err
 }
 
@@ -1939,7 +1939,6 @@ func (r *Runner) runOnce(
 	validateLease func(context.Context) error,
 	only map[int64]bool,
 	retries *SyncRetries,
-	continuing map[int64]bool,
 ) (retry <-chan struct{}, denied bool, remaining map[int64]bool, err error) {
 	var scan *activity.Lease
 	if r.DrainAdmission != nil {
@@ -2008,8 +2007,7 @@ func (r *Runner) runOnce(
 			r.retryBlocked(ctx, retries, spoke, credentialStore) {
 			continue
 		}
-		claimFailed, skipClaims := continuing[spoke.binding.ProjectID]
-		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started, skipClaims, claimFailed)
+		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started)
 		if turn.denied {
 			return turn.retry, true, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
 		}
@@ -2018,9 +2016,6 @@ func (r *Runner) runOnce(
 		}
 		if turn.pushed && !turn.remaining {
 			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
-		}
-		if updateContinuation(continuing, spoke.binding.ProjectID, turn, claimFailed) {
-			remaining = withProject(remaining, spoke.binding.ProjectID)
 		}
 		if turn.err != nil {
 			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, turn.err)
@@ -2034,7 +2029,7 @@ func (r *Runner) runOnce(
 			errs = append(errs, turn.err)
 			continue
 		}
-		if turn.remaining {
+		if turn.remaining || turn.more {
 			remaining = withProject(remaining, spoke.binding.ProjectID)
 		}
 	}
@@ -2051,8 +2046,7 @@ func (r *Runner) runOnce(
 				continue
 			}
 			refused.sourcePushed, progress = false, true
-			claimFailed, skipClaims := continuing[refused.spoke.binding.ProjectID]
-			turn := r.runSpokeTurn(ctx, refused.spoke, credentialStore, validateLease, retries, retries.version(refused.spoke.binding.ProjectID), skipClaims, claimFailed)
+			turn := r.runSpokeTurn(ctx, refused.spoke, credentialStore, validateLease, retries, retries.version(refused.spoke.binding.ProjectID))
 			if turn.denied {
 				return turn.retry, true, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
 			}
@@ -2063,9 +2057,6 @@ func (r *Runner) runOnce(
 			if turn.pushed && !turn.remaining {
 				markSourcePushed(awaiting, refused.spoke.binding.HubProjectUID)
 			}
-			if updateContinuation(continuing, refused.spoke.binding.ProjectID, turn, claimFailed) {
-				remaining = withProject(remaining, refused.spoke.binding.ProjectID)
-			}
 			if turn.err != nil {
 				sources, err := pendingMoveSources(ctx, r.DB, refused.spoke.binding.ProjectID, turn.err)
 				if err != nil {
@@ -2074,25 +2065,12 @@ func (r *Runner) runOnce(
 				refused.sources = sources
 				continue
 			}
-			if turn.remaining {
+			if turn.remaining || turn.more {
 				remaining = withProject(remaining, refused.spoke.binding.ProjectID)
 			}
 		}
 	}
 	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
-}
-
-// updateContinuation keeps a successful full pull moving, including when
-// independent work in the same turn failed.
-func updateContinuation(continuing map[int64]bool, projectID int64, turn spokeTurn, claimFailed bool) bool {
-	delete(continuing, projectID)
-	if !turn.more {
-		return false
-	}
-	if continuing != nil {
-		continuing[projectID] = claimFailed || turn.claimFailed
-	}
-	return true
 }
 
 // retryBlocked reports whether a retry schedule holds the spoke back from this
@@ -2140,8 +2118,6 @@ type hubPullRetryContext struct {
 	now         func() time.Time
 	pullSkipped atomic.Bool
 	more        atomic.Bool
-	skipClaims  bool
-	claimFailed bool
 }
 
 func withHubPullRetries(ctx context.Context, pull *hubPullRetryContext) context.Context {
@@ -2284,9 +2260,8 @@ type awaitingMoveSource struct {
 // spokeTurn is the outcome of one spoke's sync turn. denied reports that the
 // drain admission refused the turn, and retry fires when it may admit one.
 type spokeTurn struct {
-	remaining   bool
-	more        bool
-	claimFailed bool
+	remaining bool
+	more      bool
 	// pushed reports that the turn delivered its pending events to the hub,
 	// even when err holds a failed pull or claim retry.
 	pushed bool
@@ -2305,7 +2280,6 @@ func (r *Runner) runSpokeTurn(
 	validateLease func(context.Context) error,
 	retries *SyncRetries,
 	started uint64,
-	skipClaims, claimFailed bool,
 ) spokeTurn {
 	var drain *activity.Lease
 	if r.DrainAdmission != nil {
@@ -2318,7 +2292,7 @@ func (r *Runner) runSpokeTurn(
 	}
 	var turn spokeTurn
 	var identity retryTurnIdentity
-	pullCtx := &hubPullRetryContext{retries: retries, interval: r.effectiveInterval(), now: r.refusalNow, skipClaims: skipClaims, claimFailed: claimFailed}
+	pullCtx := &hubPullRetryContext{retries: retries, interval: r.effectiveInterval(), now: r.refusalNow}
 	func() {
 		if drain != nil {
 			defer drain.Release()
@@ -2326,7 +2300,6 @@ func (r *Runner) runSpokeTurn(
 		turn.remaining, turn.pushed, identity, turn.err = r.runSpoke(withHubPullRetries(ctx, pullCtx), spoke, credentialStore, validateLease, drain)
 	}()
 	turn.more = pullCtx.more.Load()
-	turn.claimFailed = pullCtx.claimFailed
 	now := r.refusalNow()
 	pullSkipped := pullCtx.pullSkipped.Load()
 	if turn.err != nil || !pullSkipped {
@@ -2335,7 +2308,7 @@ func (r *Runner) runSpokeTurn(
 	switch {
 	case endsFederationPass(turn.err):
 	case turn.err == nil:
-		if !pullSkipped && !turn.more && !claimFailed {
+		if !pullSkipped && !turn.more {
 			r.longPolls.start(spoke)
 		}
 	default:
@@ -2422,8 +2395,7 @@ func (r *Runner) runSpoke(
 		}
 		pullCtx := hubPullRetriesFromContext(ctx)
 		pullSkipped := pullCtx != nil && pullCtx.pullSkipped.Load()
-		claimStillFailed := pullCtx != nil && pullCtx.skipClaims && pullCtx.claimFailed
-		if r.OnSpokeResult != nil && (resultErr != nil || (!pullSkipped && !claimStillFailed)) && (!remaining || resultErr != nil) && !errors.Is(resultErr, errFederationRunnerLeaseInvalid) {
+		if r.OnSpokeResult != nil && (resultErr != nil || !pullSkipped) && (!remaining || resultErr != nil) && !errors.Is(resultErr, errFederationRunnerLeaseInvalid) {
 			r.OnSpokeResult(spoke.binding.ProjectID, resultErr)
 		}
 	}()
@@ -2440,20 +2412,12 @@ func (r *Runner) runSpoke(
 	opts := r.clientOpts()
 	var errs []error
 	pullCtx := hubPullRetriesFromContext(ctx)
-	skipClaims := pullCtx != nil && pullCtx.skipClaims
-	var claimErr error
-	if !skipClaims {
-		claimErr = retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease)
-		if claimErr != nil {
-			if errors.Is(claimErr, context.Canceled) || errors.Is(claimErr, errFederationRunnerLeaseInvalid) {
-				return false, false, identity, claimErr
-			}
-			if hubCapacityUnavailable(claimErr) || noAnswer(claimErr) {
-				// Wait before sending more work to the unavailable hub.
-				return false, false, identity, claimErr
-			}
-			errs = append(errs, claimErr)
+	claimErr := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease)
+	if claimErr != nil {
+		if errors.Is(claimErr, context.Canceled) || errors.Is(claimErr, errFederationRunnerLeaseInvalid) || hubCapacityUnavailable(claimErr) || noAnswer(claimErr) {
+			return false, false, identity, claimErr
 		}
+		errs = append(errs, claimErr)
 	}
 	onPulledEvents := r.OnPulledEvents
 	if r.OnPulledEventsFrom != nil {
@@ -2475,17 +2439,13 @@ func (r *Runner) runSpoke(
 		}
 		errs = append(errs, err)
 	}
-	claimStillFailed := skipClaims && pullCtx.claimFailed
-	if len(errs) == 0 && !claimStillFailed && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
+	if len(errs) == 0 && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return false, false, identity, err
 		}
 		if err := r.DB.ClearFederationSyncError(ctx, binding.ProjectID); err != nil {
 			errs = append(errs, err)
 		}
-	}
-	if pullCtx != nil && claimErr != nil {
-		pullCtx.claimFailed = true
 	}
 	return remaining, pushed, identity, errors.Join(errs...)
 }
@@ -2815,9 +2775,6 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 	// projects it names, and a budgeted turn that left deliveries pending
 	// serves those spokes again at once.
 	var only map[int64]bool
-	// A continuing direct pull defers claim retries until its pages drain.
-	// The value records whether a claim failed, so its error stays visible.
-	continuing := make(map[int64]bool)
 	// woken reports that wakes started the next pass. retrying reports that
 	// it retries wakes a failed listing queued again.
 	var woken, retrying bool
@@ -2827,7 +2784,7 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 				return err
 			}
 		}
-		retry, denied, remaining, err := r.runOnce(ctx, validateLease, only, retries, continuing)
+		retry, denied, remaining, err := r.runOnce(ctx, validateLease, only, retries)
 		polls.passCompleted()
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
@@ -2871,17 +2828,15 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-ticker.C:
-				clear(continuing)
 				only = nil
 			case <-polls.changed:
 				only = polls.takeChanged(only)
 			case <-r.Wake.readyC():
-				only, woken = mergeWake(only, r.Wake, continuing)
+				only, woken = mergeWake(only, r.Wake)
 			default:
 			}
 			continue
 		}
-		clear(continuing)
 		next, nextWoken, err := r.awaitPass(ctx, ticker.C, polls, debounce)
 		if err != nil {
 			return err
@@ -2930,17 +2885,13 @@ func (r *Runner) awaitPass(ctx context.Context, tick <-chan time.Time, polls *hu
 
 // mergeWake adds the pending wakes to only and reports whether any were
 // pending. A wake for every spoke widens the pass to every spoke.
-func mergeWake(only map[int64]bool, wake *WakeQueue, continuing map[int64]bool) (map[int64]bool, bool) {
+func mergeWake(only map[int64]bool, wake *WakeQueue) (map[int64]bool, bool) {
 	woken, projects := wake.take()
 	if !woken {
 		return only, false
 	}
 	if projects == nil {
-		clear(continuing)
 		return nil, true
-	}
-	for projectID := range projects {
-		delete(continuing, projectID)
 	}
 	merged := maps.Clone(only)
 	maps.Copy(merged, projects)

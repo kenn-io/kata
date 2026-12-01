@@ -214,7 +214,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 
 // pass runs one automatic runner pass at the fleet's current time.
 func (f *spokeFleet) pass(ctx context.Context, retries *SyncRetries) {
-	_, _, _, _ = f.runner.runOnce(ctx, nil, nil, retries, nil)
+	_, _, _, _ = f.runner.runOnce(ctx, nil, nil, retries)
 }
 
 // simulateHour runs the passes one hour of a runner makes: one per interval
@@ -297,7 +297,7 @@ func TestRefusedSpokeKeepsWaitingAfterAnotherProjectsWake(t *testing.T) {
 	require.Equal(t, int64(2), fleet.requests.Load())
 
 	fleet.now = fleet.now.Add(30 * time.Second)
-	_, _, _, _ = fleet.runner.runOnce(ctx, nil, map[int64]bool{fleet.projects[0].ID: true}, retries, nil)
+	_, _, _, _ = fleet.runner.runOnce(ctx, nil, map[int64]bool{fleet.projects[0].ID: true}, retries)
 	status, ok := retries.FederationSyncRetry(fleet.projects[1].ID)
 	require.True(t, ok, "the binding the wake skipped keeps its schedule")
 	require.Equal(t, syncRetryRefused, status.Reason)
@@ -720,7 +720,7 @@ func TestThrottledHubSkippedPullAndMidPassRebind(t *testing.T) {
 		// Advance past cooldown and run only project 1: it makes 0 hub requests,
 		// so it must NOT clear the hub cooldown (a subsequent probe check still sees it).
 		fleet.now = fleet.now.Add(time.Minute)
-		_, _, _, err = fleet.runner.runOnce(ctx, nil, map[int64]bool{fleet.projects[1].ID: true}, retries, nil)
+		_, _, _, err = fleet.runner.runOnce(ctx, nil, map[int64]bool{fleet.projects[1].ID: true}, retries)
 		require.NoError(t, err)
 		require.Zero(t, fleet.requests.Load(), "quiet held project should make no HTTP request")
 		release, allowed, _, probeAfterSkip := retries.acquireHubProbe(binding1.HubURL, fleet.now, time.Minute)
