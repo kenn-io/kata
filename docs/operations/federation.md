@@ -765,7 +765,7 @@ for each one on every interval and every local write:
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429` or `503`, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, `502`, `503`, `504`, or no answer, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
 Each per-project wait doubles after a failure of the same kind, and Kata
 subtracts up to a quarter at random so spokes spread out their retries. A
@@ -792,7 +792,8 @@ failure count, and next attempt, for example `sync retry: hub refused the
 credential (403) on 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
 now, enroll again on the hub and run the join command it prints`. A
 provider-managed spoke gets no join hint; its provider line says what to
-do. The JSON output carries these fields in `sync_retry`. The schedule lives in
+do. When the hub gives no answer, status shows `no answer from hub` without a
+status code. The JSON output carries these fields in `sync_retry`. The schedule lives in
 the daemon running the federation runner, so restarting that daemon makes a
 fresh attempt for every project, and with PostgreSQL only the runner leader
 reports it.
