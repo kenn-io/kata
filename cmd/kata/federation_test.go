@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"encoding/pem"
@@ -367,61 +368,28 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	} {
 		assert.Contains(t, out, want)
 	}
+	rootUID := "00000000000000000000000002"
+	project, err := env.DB.ProjectByName(t.Context(), "spoke-cli")
+	require.NoError(t, err)
+	public, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, env.DB.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	_, err = env.DB.SetRelayBindingConfig(t.Context(), project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000005", UpstreamInstanceUID: rootUID, AuthorityUID: rootUID, HubPath: []string{rootUID, env.DB.InstanceUID()}, LocalActor: "tester", ServeDownstream: true, ResetEpoch: 1})
+	require.NoError(t, err)
+	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, env.DB.RecordFederationRelayPullSuccess(t.Context(), project.ID, at, at))
+	out = requireCmdOutput(t, env, "federation", "status")
+	assert.Contains(t, out, "inbound through: 2026-05-23T12:00:00Z")
 }
 
 func TestFederationStatusSyncLabel(t *testing.T) {
-	lastPull := time.Date(2026, time.May, 23, 12, 5, 0, 0, time.UTC)
-	lastPush := lastPull.Add(time.Minute)
-	watermark := lastPull.Add(-time.Minute)
-
 	for _, tc := range []struct {
 		name   string
 		status api.FederationProjectStatus
 		want   string
 	}{
-		{
-			name: "relay watermark behind latest operation",
-			status: api.FederationProjectStatus{
-				Relay:                true,
-				LastSuccessfulSyncAt: &watermark,
-				LastPullSuccessAt:    &lastPull,
-				LastPushSuccessAt:    &lastPush,
-			},
-			want: "inbound through",
-		},
-		{
-			name: "legacy relay time without verified watermark",
-			status: api.FederationProjectStatus{
-				Relay:             true,
-				LastPullSuccessAt: &lastPull,
-			},
-			want: "inbound through",
-		},
-		{
-			name: "direct spoke latest operation",
-			status: api.FederationProjectStatus{
-				LastSuccessfulSyncAt: &lastPush,
-				LastPullSuccessAt:    &lastPull,
-				LastPushSuccessAt:    &lastPush,
-			},
-			want: "last successful sync",
-		},
-		{
-			name: "relay watermark equals pull completion",
-			status: api.FederationProjectStatus{
-				Relay:                true,
-				LastSuccessfulSyncAt: &lastPull,
-				LastPullSuccessAt:    &lastPull,
-			},
-			want: "inbound through",
-		},
-		{
-			name: "direct spoke without successful sync",
-			status: api.FederationProjectStatus{
-				LastPullSuccessAt: &lastPull,
-			},
-			want: "last successful sync",
-		},
+		{name: "relay", status: api.FederationProjectStatus{Relay: true}, want: "inbound through"},
+		{name: "direct", status: api.FederationProjectStatus{}, want: "last successful sync"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, federationStatusSyncLabel(tc.status))

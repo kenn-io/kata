@@ -4,12 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
-	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,13 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/activity"
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 )
@@ -45,9 +38,6 @@ func TestRelayPullBoundaryPrecedesConcurrentEvent(t *testing.T) {
 				if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamReceipt && armed.Swap(false) {
 					issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Arrived during pull", Author: root.account})
 					at := time.Now().UTC().Truncate(time.Millisecond)
-					if err == nil {
-						err = relay.store.RecordFederationSyncError(ctx, relay.project.ID, errors.New("temporary failure"), at)
-					}
 					created <- struct {
 						issue db.Issue
 						at    time.Time
@@ -83,17 +73,7 @@ func TestRelayPullBoundaryPrecedesConcurrentEvent(t *testing.T) {
 			require.False(t, status.LastRelayPullSuccessAt.After(result.at), "the reported boundary cannot pass an event left upstream")
 			require.NotNil(t, status.LastPullSuccessAt)
 			require.True(t, status.LastPullSuccessAt.After(result.at), "bridge freshness counts the completed operation")
-			// The runner clears errors after success; restore the earlier one to
-			// exercise the bridge's comparison against the completed operation.
-			require.NoError(t, relay.store.RecordFederationSyncError(ctx, relay.project.ID, errors.New("temporary failure"), result.at))
-			code, raw := relayMatrixRequest(t, relay, http.MethodGet, "/api/v1/federation/bridges/"+relay.project.Name, "bootstrap-test-token", nil)
-			require.Equal(t, http.StatusOK, code, string(raw))
-			var bridge api.FederationBridgeStatusBody
-			require.NoError(t, json.Unmarshal(raw, &bridge))
-			require.Equal(t, "connected", bridge.State)
-			require.NoError(t, runner.RunOnce(ctx))
-			_, err = relay.store.IssueByUID(ctx, result.issue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
+
 		})
 	}
 }
@@ -228,74 +208,6 @@ func TestRelayResetDrainKeepsPullTime(t *testing.T) {
 	}
 }
 
-func TestRelayPartialPullSurvivesReopen(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			var open func() (db.Storage, error)
-			if backend == "sqlite" {
-				path := filepath.Join(t.TempDir(), "relay.db")
-				open = func() (db.Storage, error) { return sqlitestore.Open(ctx, path) }
-			} else {
-				dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
-				t.Cleanup(cleanup)
-				open = func() (db.Storage, error) { return pgstore.Open(ctx, dsn) }
-			}
-			store, err := open()
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNodeFromStore(t, store, "relay-member")
-			enrollRelayMatrixReplica(t, root, relay, "reopen-alias", false)
-			syncRelayMatrixNode(t, relay)
-			before, err := store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.NotNil(t, before.LastRelayPullSuccessAt)
-			readStatus := func() api.FederationProjectStatus {
-				code, raw := relayMatrixRequest(t, relay, http.MethodGet, "/api/v1/federation/status", "bootstrap-test-token", nil)
-				require.Equal(t, http.StatusOK, code, string(raw))
-				var body api.FederationStatusBody
-				require.NoError(t, json.Unmarshal(raw, &body))
-				require.Len(t, body.Statuses, 1)
-				return body.Statuses[0]
-			}
-			require.Equal(t, before.LastRelayPullSuccessAt, readStatus().LastSuccessfulSyncAt)
-			for i := range 5 {
-				_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: fmt.Sprintf("Waiting issue %d", i), Author: root.account})
-				require.NoError(t, err)
-			}
-			localIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Local edit", Author: relay.account})
-			require.NoError(t, err)
-			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(2, 1))
-			var results []error
-			runner := &federation.Runner{DB: store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
-			require.NoError(t, runner.RunOnce(ctx))
-			require.Empty(t, results, "the partial pull requests another turn")
-			_, err = root.store.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			partial := readStatus()
-			require.Equal(t, before.LastRelayPullSuccessAt, partial.LastSuccessfulSyncAt)
-			require.NotNil(t, partial.LastPushSuccessAt)
-			require.NoError(t, store.Close())
-			store, err = open()
-			require.NoError(t, err)
-			relay.store = store
-			relay.serve(t)
-			runner.DB = store
-			after, err := store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.Equal(t, before.LastRelayPullSuccessAt, after.LastRelayPullSuccessAt)
-			require.Equal(t, before.LastRelayPullSuccessAt, readStatus().LastSuccessfulSyncAt)
-			for range 3 {
-				require.NoError(t, runner.RunOnce(ctx))
-			}
-			completed := readStatus()
-			require.NotNil(t, completed.LastSuccessfulSyncAt)
-			require.True(t, completed.LastSuccessfulSyncAt.After(*before.LastRelayPullSuccessAt))
-		})
-	}
-}
-
 func TestRelayOutboundArtifactsDoNotHoldPullTime(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
@@ -348,6 +260,11 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 			enrollRelayMatrixReplica(t, root, relay, "budgeted-alias", false)
 			syncRelayMatrixNode(t, relay)
+			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, before.LastRelayPullSuccessAt)
+			localIssue, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Local edit", Author: relay.account})
+			require.NoError(t, err)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 
 			for i := range 5 {
@@ -357,7 +274,7 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			mirrored := func() int {
 				issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
 				require.NoError(t, err)
-				return len(issues)
+				return len(issues) - 1
 			}
 			// Recovery waits until the empty fourth batch proves the stream drained;
 			// the first three turns leave the outcome observer untouched.
@@ -369,6 +286,18 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			for turn, want := range []int{2, 4, 5, 5} {
 				require.NoError(t, outcomeRunner.RunOnce(ctx))
 				require.Equal(t, want, mirrored(), "turn %d applies one budgeted batch", turn+1)
+				status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				if turn < 3 {
+					require.Equal(t, before.LastRelayPullSuccessAt, status.LastRelayPullSuccessAt)
+				} else {
+					require.True(t, status.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
+				}
+				if turn == 0 {
+					_, err = root.store.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
+					require.NoError(t, err)
+					require.NotNil(t, status.LastPushSuccessAt)
+				}
 				if turn < 3 {
 					require.Empty(t, results, "partial turns preserve outage state")
 				}

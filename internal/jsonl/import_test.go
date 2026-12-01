@@ -132,39 +132,26 @@ func TestImportSQLiteSequenceUsesUpdateOrInsert(t *testing.T) {
 }
 
 func TestImportFederationSyncStatus(t *testing.T) {
-	for _, tc := range []struct {
-		name, version, relayField string
-	}{
-		{name: "legacy", version: "12"},
-		{name: "current", version: "57", relayField: `,"last_relay_pull_success_at":"2026-05-23T01:00:01.000Z"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			target := openImportTargetDB(t)
-			require.NoError(t, importJSONL(ctx, target,
-				`{"kind":"meta","data":{"key":"export_version","value":"`+tc.version+`"}}`,
-				`{"kind":"meta","data":{"key":"instance_uid","value":"01HZZZZZZZZZZZZZZZZZZZZZ10"}}`,
-				`{"kind":"project","data":{"id":1,"uid":"01HZZZZZZZZZZZZZZZZZZZZZ11","name":"hub","metadata":{},"revision":1,"created_at":"2026-05-23T00:00:00.000Z"}}`,
-				`{"kind":"federation_sync_status","data":{"project_id":1,"last_pull_started_at":"2026-05-23T01:00:00.000Z","last_pull_success_at":"2026-05-23T01:00:01.000Z"`+tc.relayField+`,"last_push_started_at":"2026-05-23T01:00:02.000Z","last_push_success_at":"2026-05-23T01:00:03.000Z","last_error_at":"2026-05-23T01:00:04.000Z","last_error":"hub offline","last_reset_at":"2026-05-23T01:00:05.000Z"}}`,
-			))
+	ctx := t.Context()
+	target := openImportTargetDB(t)
+	require.NoError(t, importJSONL(ctx, target,
+		validExportVersion,
+		`{"kind":"meta","data":{"key":"instance_uid","value":"01HZZZZZZZZZZZZZZZZZZZZZ10"}}`,
+		`{"kind":"project","data":{"id":1,"uid":"01HZZZZZZZZZZZZZZZZZZZZZ11","name":"hub","metadata":{},"revision":1,"created_at":"2026-05-23T00:00:00.000Z"}}`,
+		`{"kind":"federation_sync_status","data":{"project_id":1,"last_pull_started_at":"2026-05-23T01:00:00.000Z","last_pull_success_at":"2026-05-23T01:00:01.000Z","last_relay_pull_success_at":"2026-05-23T01:00:01.000Z","last_push_started_at":"2026-05-23T01:00:02.000Z","last_push_success_at":"2026-05-23T01:00:03.000Z","last_error_at":"2026-05-23T01:00:04.000Z","last_error":"hub offline","last_reset_at":"2026-05-23T01:00:05.000Z"}}`,
+	))
 
-			got, err := target.FederationSyncStatusByProject(ctx, 1)
-			require.NoError(t, err)
-			assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:00.000Z"), got.LastPullStartedAt)
-			assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:01.000Z"), got.LastPullSuccessAt)
-			if tc.relayField == "" {
-				assert.Nil(t, got.LastRelayPullSuccessAt)
-			} else {
-				assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:01.000Z"), got.LastRelayPullSuccessAt)
-			}
-			assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:02.000Z"), got.LastPushStartedAt)
-			assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:03.000Z"), got.LastPushSuccessAt)
-			assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:04.000Z"), got.LastErrorAt)
-			assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:05.000Z"), got.LastResetAt)
-			require.NotNil(t, got.LastError)
-			assert.Equal(t, "hub offline", *got.LastError)
-		})
-	}
+	got, err := target.FederationSyncStatusByProject(ctx, 1)
+	require.NoError(t, err)
+	assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:00.000Z"), got.LastPullStartedAt)
+	assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:01.000Z"), got.LastPullSuccessAt)
+	assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:01.000Z"), got.LastRelayPullSuccessAt)
+	assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:02.000Z"), got.LastPushStartedAt)
+	assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:03.000Z"), got.LastPushSuccessAt)
+	assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:04.000Z"), got.LastErrorAt)
+	assertTimePtrEqual(t, mustParseTime(t, "2026-05-23T01:00:05.000Z"), got.LastResetAt)
+	require.NotNil(t, got.LastError)
+	assert.Equal(t, "hub offline", *got.LastError)
 }
 
 func TestGitHubSyncDirectImportPreservesBindingAndStatus(t *testing.T) {

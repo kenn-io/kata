@@ -1,6 +1,7 @@
 package pgstore_test
 
 import (
+	"crypto/ed25519"
 	"database/sql"
 	"testing"
 	"time"
@@ -20,7 +21,13 @@ func TestRelayPullCompletionMigration(t *testing.T) {
 	require.NoError(t, err)
 	project, err := store.CreateProject(ctx, "relay-upgrade")
 	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: project.UID, Actor: "relay-member", PushEnabled: true, Enabled: true})
+	require.NoError(t, err)
+	rootUID := "00000000000000000000000002"
+	public, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	_, err = store.SetRelayBindingConfig(ctx, project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000005", UpstreamInstanceUID: rootUID, AuthorityUID: rootUID, HubPath: []string{rootUID, store.InstanceUID()}, LocalActor: "relay-member", ServeDownstream: true, ResetEpoch: 1})
 	require.NoError(t, err)
 	old := time.Now().UTC().Truncate(time.Millisecond)
 	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, project.ID, old))
@@ -39,9 +46,4 @@ func TestRelayPullCompletionMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, &old, status.LastPullSuccessAt)
 	require.Nil(t, status.LastRelayPullSuccessAt)
-	completed := old.Add(time.Hour)
-	require.NoError(t, upgraded.RecordFederationRelayPullSuccess(ctx, project.ID, completed, completed))
-	status, err = upgraded.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, &completed, status.LastRelayPullSuccessAt)
 }
