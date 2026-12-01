@@ -69,7 +69,7 @@ func checkRunNames(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		require.Equal(t, expected, of(run), "show row %s", id)
 	}
-	byJob, err := store.ListCronRuns(ctx, db.CronRunList{ProjectID: project.ID, JobUID: job.UID})
+	byJob, err := store.ListCronRuns(ctx, db.CronRunList{ProjectID: project.ID, CronRunFilters: db.CronRunFilters{JobUID: job.UID}})
 	require.NoError(t, err)
 	require.Len(t, byJob, 2)
 

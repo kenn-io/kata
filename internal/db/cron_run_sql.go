@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,6 +18,33 @@ import (
 
 // CronObservationLimit bounds a complete run observation or event in bytes.
 const CronObservationLimit = 96 * 1024
+
+// validateCronRunLabel admits a teammate or executor label. Run filters use
+// the same rule, so every stored label stays selectable.
+func validateCronRunLabel(label string) error {
+	if strings.TrimSpace(label) == "" || len(label) > 256 || !utf8.ValidString(label) {
+		return fmt.Errorf("%w: invalid run label", cron.ErrInvalid)
+	}
+	return nil
+}
+
+func validateCronRunTeammate(name string) error {
+	if err := validateCronRunLabel(name); err != nil {
+		return err
+	}
+	if err := teammate.Validate(name); err != nil {
+		return fmt.Errorf("%w: %v", cron.ErrInvalid, err)
+	}
+	return nil
+}
+
+func validateCronRunStatus(status string) error {
+	switch status {
+	case "running", "succeeded", "failed", "cancelled", "unknown":
+		return nil
+	}
+	return fmt.Errorf("%w: unknown run status", cron.ErrInvalid)
+}
 
 func validateCronRun(value CronRun) error {
 	if !cronUID(value.UID) || value.ProjectID <= 0 || strings.TrimSpace(value.Actor) == "" || len(value.Actor) > 256 || !utf8.ValidString(value.Actor) {
@@ -40,19 +68,19 @@ func validateCronRun(value CronRun) error {
 		return fmt.Errorf("%w: invalid occurrence key", cron.ErrInvalid)
 	}
 	for _, label := range []*string{value.Teammate, value.ExecutorLabel} {
-		if label != nil && (strings.TrimSpace(*label) == "" || len(*label) > 256 || !utf8.ValidString(*label)) {
-			return fmt.Errorf("%w: invalid run label", cron.ErrInvalid)
+		if label != nil {
+			if err := validateCronRunLabel(*label); err != nil {
+				return err
+			}
 		}
 	}
 	if value.Teammate != nil {
-		if err := teammate.Validate(*value.Teammate); err != nil {
-			return fmt.Errorf("%w: %v", cron.ErrInvalid, err)
+		if err := validateCronRunTeammate(*value.Teammate); err != nil {
+			return err
 		}
 	}
-	switch value.Status {
-	case "running", "succeeded", "failed", "cancelled", "unknown":
-	default:
-		return fmt.Errorf("%w: unknown run status", cron.ErrInvalid)
+	if err := validateCronRunStatus(value.Status); err != nil {
+		return err
 	}
 	summary, err := json.Marshal(value.Summary)
 	if err != nil {
@@ -93,61 +121,66 @@ func (a CronSQL) Run(ctx context.Context, projectID int64, id string) (CronRunVi
 // indexes serve history pages directly. Both schemas enforce this width.
 const CronRunCreatedAtFormat = "2006-01-02T15:04:05.000000000Z"
 
-// Runs reads a bounded creation-time and UID-ordered project history page.
+// Runs reads a bounded creation-time and UID-ordered history page for one
+// project or the fleet.
 func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error) {
-	var err error
-	in, err = NormalizeCronRunList(in)
-	if err != nil {
-		return nil, err
+	if !in.normalized {
+		var err error
+		if in, err = NormalizeCronRunList(in); err != nil {
+			return nil, err
+		}
 	}
 	args := []any{}
-	scope := ""
-	if in.AllProjects {
-		scope = cronProjectPredicate(ctx, in.ProjectIDs, &args)
+	bind := func(value any) string { args = append(args, value); return fmt.Sprintf("$%d", len(args)) }
+	var scope string
+	if in.ProjectID > 0 {
+		scope = "project_id=" + bind(in.ProjectID)
 	} else {
-		args = append(args, in.ProjectID)
-		scope = "project_id=$1"
+		scope = cronProjectPredicate(ctx, in.ProjectIDs, &args)
 	}
-	var query strings.Builder
-	query.WriteString("SELECT " + cronRunReadColumns + " FROM cron_runs WHERE " + scope)
+	query := "SELECT " + cronRunReadColumns + " FROM cron_runs WHERE " + scope
 	if in.BeforeUID != "" {
-		// Cursor scope is independent of mutable filters (for example status).
-		cursorArgs := append([]any(nil), args...)
-		cursorArgs = append(cursorArgs, in.BeforeUID)
-		before, readErr := scanCronRunRow(a.Query.QueryRowContext(ctx, "SELECT "+cronRunColumns+" FROM cron_runs WHERE "+scope+fmt.Sprintf(" AND uid=$%d", len(cursorArgs)), cursorArgs...))
-		if errors.Is(readErr, sql.ErrNoRows) {
-			if in.AllProjects {
-				return nil, fmt.Errorf("%w: cursor not in scope", cron.ErrInvalid)
-			}
+		// The cursor must be in scope but need not match the filters. A
+		// missing and an out-of-scope cursor fail alike on every route.
+		lookup := fmt.Sprintf("SELECT "+cronRunColumns+" FROM cron_runs WHERE %s AND uid=$%d", scope, len(args)+1)
+		before, err := scanCronRunRow(a.Query.QueryRowContext(ctx, lookup, append(slices.Clone(args), in.BeforeUID)...))
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
-		if readErr != nil {
-			return nil, readErr
+		if err != nil {
+			return nil, err
 		}
-		args = append(args, before.CreatedAt.UTC().Format(CronRunCreatedAtFormat), before.UID)
-		fmt.Fprintf(&query, " AND (created_at<$%d OR (created_at=$%d AND uid<$%d))", len(args)-1, len(args)-1, len(args))
+		at, id := bind(before.CreatedAt.UTC().Format(CronRunCreatedAtFormat)), bind(before.UID)
+		query += " AND (created_at<" + at + " OR (created_at=" + at + " AND uid<" + id + "))"
 	}
-	if len(in.Statuses) > 0 {
-		places := make([]string, len(in.Statuses))
-		for i, status := range in.Statuses {
-			args = append(args, status)
-			places[i] = fmt.Sprintf("$%d", len(args))
-		}
-		query.WriteString(" AND status IN (" + strings.Join(places, ",") + ")")
+	if in.JobUID != "" {
+		query += " AND job_uid=" + bind(in.JobUID)
 	}
-	for _, filter := range []struct{ column, value string }{{"job_uid", in.JobUID}, {"issue_uid", in.IssueUID}, {"executor_label", in.ExecutorLabel}, {"teammate", in.Teammate}} {
-		if filter.value != "" {
-			args = append(args, filter.value)
-			fmt.Fprintf(&query, " AND %s=$%d", filter.column, len(args))
+	labels := in.ExecutorLabels
+	if a.Postgres {
+		// PostgreSQL text cannot hold NUL, so no stored label contains one.
+		labels = slices.DeleteFunc(slices.Clone(labels), func(label string) bool { return strings.ContainsRune(label, 0) })
+		if len(labels) == 0 && len(in.ExecutorLabels) > 0 {
+			return []CronRunView{}, nil
 		}
 	}
-	if !in.Since.IsZero() {
-		args = append(args, in.Since.Format(CronRunCreatedAtFormat))
-		fmt.Fprintf(&query, " AND created_at>=$%d", len(args))
+	for _, filter := range []struct {
+		column string
+		values []string
+	}{{"status", in.Statuses}, {"issue_uid", in.IssueUIDs}, {"executor_label", labels}, {"teammate", in.Teammates}} {
+		if len(filter.values) > 0 {
+			places := make([]string, len(filter.values))
+			for n, value := range filter.values {
+				places[n] = bind(value)
+			}
+			query += " AND " + filter.column + " IN (" + strings.Join(places, ",") + ")"
+		}
 	}
-	args = append(args, in.Limit)
-	fmt.Fprintf(&query, " ORDER BY created_at DESC,uid DESC LIMIT $%d", len(args))
-	rows, err := a.Query.QueryContext(ctx, query.String(), args...)
+	if in.Since != nil {
+		query += " AND created_at>=" + bind(in.Since.Format(CronRunCreatedAtFormat))
+	}
+	query += " ORDER BY created_at DESC,uid DESC LIMIT " + bind(in.Limit)
+	rows, err := a.Query.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

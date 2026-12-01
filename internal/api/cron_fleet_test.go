@@ -38,7 +38,7 @@ func TestCronFleetLegacyEmptyPaginationAllowed(t *testing.T) {
 	ctx := humatest.NewContext(&huma.Operation{}, req, httptest.NewRecorder())
 	var in CronRunsRequest
 	require.Empty(t, in.Resolve(ctx))
-	native, err := in.Native(1, nil, false)
+	native, err := in.Native(1, nil)
 	require.NoError(t, err)
 	require.Empty(t, native.JobUID)
 	require.Empty(t, native.BeforeUID)

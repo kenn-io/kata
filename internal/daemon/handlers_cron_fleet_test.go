@@ -15,44 +15,129 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// Contract: filters intersect before the page limit, on both run routes.
+type cronFleetRunPage struct {
+	Runs          []db.CronRun   `json:"runs"`
+	NextBeforeUID string         `json:"next_before_uid"`
+	Filters       map[string]any `json:"filters"`
+	Projects      []struct {
+		ID   int64  `json:"id"`
+		UID  string `json:"uid"`
+		Name string `json:"name"`
+	} `json:"projects"`
+}
+
+// observeCronFleetRun records one run through the public write route.
+func observeCronFleetRun(t *testing.T, env *testenv.Env, projectID int64, job db.CronJob, fields map[string]any) string {
+	t.Helper()
+	id := cronHTTPUID(t)
+	body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "summary": map[string]any{"version": 1}, "expected_revision": 0}
+	for key, value := range fields {
+		body[key] = value
+	}
+	code, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", projectID, id), body)
+	require.Equalf(t, 200, code, "%s", raw)
+	return id
+}
+
+func readCronFleetRuns(t *testing.T, env *testenv.Env, path string) cronFleetRunPage {
+	t.Helper()
+	code, raw := cronHTTP(t, env, http.MethodGet, path, nil)
+	require.Equalf(t, 200, code, "%s", raw)
+	var out cronFleetRunPage
+	require.NoError(t, json.Unmarshal(raw, &out))
+	return out
+}
+
+func cronFleetRunUIDs(page cronFleetRunPage) []string {
+	out := []string{}
+	for _, run := range page.Runs {
+		out = append(out, run.UID)
+	}
+	return out
+}
+
+// Contract (#831): both run lists accept repeated status, issue_uid,
+// executor_label, teammate and since. Values of one field are alternatives,
+// fields intersect before the page limit, and the echo carries every value.
 func TestCronFleetRunFilters(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	project := seedProject(t, env, "example-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
-	var want string
-	for _, status := range []string{"failed", "succeeded"} {
-		id := cronHTTPUID(t)
-		body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": status, "executor_label": "executor-a", "teammate": "runner", "summary": map[string]any{"version": 1}, "expected_revision": 0}
-		code, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, id), body)
-		require.Equalf(t, 200, code, "%s", raw)
-		if status == "failed" {
-			want = id
-		}
+	issues := make([]string, 3)
+	for n := range issues {
+		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Task %d", n), Author: "operator"})
+		require.NoError(t, err)
+		issues[n] = issue.UID
 	}
+	runs := make([]string, 3)
+	for n, status := range []string{"failed", "cancelled", "succeeded"} {
+		runs[n] = observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": status, "issue_uid": issues[n], "executor_label": fmt.Sprintf("executor-%d", n), "teammate": fmt.Sprintf("runner-%d", n)})
+	}
+	query := "?status=failed&status=cancelled&status=succeeded" +
+		"&issue_uid=" + issues[0] + "&issue_uid=" + issues[1] + "&issue_uid=" + issues[2] +
+		"&executor_label=executor-0&executor_label=executor-1" +
+		"&teammate=runner-1&teammate=runner-0" +
+		"&since=2000-01-01T00:00:00Z&since=2001-01-01T00:00:00%2B01:00"
 	for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID), "/api/v1/cron/runs"} {
-		code, raw := cronHTTP(t, env, http.MethodGet, path+"?status=failed&status=failed&executor_label=executor-a&teammate=runner&since=2000-01-01T00:00:00Z&limit=1", nil)
-		require.Equalf(t, 200, code, "%s", raw)
-		var out struct {
-			Runs     []db.CronRun   `json:"runs"`
-			Filters  map[string]any `json:"filters"`
-			Projects []struct {
-				ID   int64  `json:"id"`
-				UID  string `json:"uid"`
-				Name string `json:"name"`
-			} `json:"projects"`
-		}
-		require.NoError(t, json.Unmarshal(raw, &out))
-		require.Len(t, out.Runs, 1)
-		require.Equal(t, want, out.Runs[0].UID)
-		require.Equal(t, []any{"failed"}, out.Filters["status"])
+		page := readCronFleetRuns(t, env, path+query+"&limit=1")
+		require.Equal(t, []string{runs[1]}, cronFleetRunUIDs(page))
+		require.Equal(t, runs[1], page.NextBeforeUID)
+		require.Equal(t, []any{"cancelled", "failed", "succeeded"}, page.Filters["status"])
+		require.ElementsMatch(t, []any{issues[0], issues[1], issues[2]}, page.Filters["issue_uid"])
+		require.Equal(t, []any{"executor-0", "executor-1"}, page.Filters["executor_label"])
+		require.Equal(t, []any{"runner-0", "runner-1"}, page.Filters["teammate"])
+		require.Equal(t, "2000-12-31T23:00:00Z", page.Filters["since"], "the latest since bound applies, in UTC")
+		next := readCronFleetRuns(t, env, path+query+"&limit=1&before_uid="+page.NextBeforeUID)
+		require.Equal(t, []string{runs[0]}, cronFleetRunUIDs(next))
 		if path == "/api/v1/cron/runs" {
-			require.Len(t, out.Projects, 1)
-			require.Equal(t, project.ID, out.Projects[0].ID)
-			require.Equal(t, project.UID, out.Projects[0].UID)
-			require.Equal(t, project.Name, out.Projects[0].Name)
+			require.Len(t, page.Projects, 1)
+			require.Equal(t, project.ID, page.Projects[0].ID)
+			require.Equal(t, project.UID, page.Projects[0].UID)
+			require.Equal(t, project.Name, page.Projects[0].Name)
 		}
+		future := readCronFleetRuns(t, env, path+"?since=2000-01-01T00:00:00Z&since=2999-01-01T00:00:00Z&teammate=runner-0")
+		require.Empty(t, future.Runs)
+		require.Equal(t, "2999-01-01T00:00:00Z", future.Filters["since"])
+		require.Equal(t, []any{"runner-0"}, future.Filters["teammate"], "an empty page still echoes its filters")
+	}
+}
+
+// Contract: a filter selects every executor label the observe route accepts,
+// including stored labels the old filter rejected (SQLite keeps a NUL byte).
+func TestCronFleetFindsAcceptedExecutorLabel(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	project := seedProject(t, env, "example-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	require.NoError(t, err)
+	want := observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime\u0000suffix"})
+	observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime"})
+	for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID), "/api/v1/cron/runs"} {
+		page := readCronFleetRuns(t, env, path+"?executor_label=runtime%00suffix")
+		require.Equal(t, []string{want}, cronFleetRunUIDs(page))
+		require.Equal(t, []any{"runtime\x00suffix"}, page.Filters["executor_label"])
+	}
+}
+
+// Contract: the same cursor outside the selected history gets the same error
+// on the project and fleet routes.
+func TestCronFleetCursorOutsideScope(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	project := seedProject(t, env, "example-project")
+	other := seedProject(t, env, "other-project")
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	require.NoError(t, err)
+	foreign := observeCronFleetRun(t, env, other.ID, job, map[string]any{"status": "failed"})
+	missing := cronHTTPUID(t)
+	for _, target := range []string{
+		fmt.Sprintf("/api/v1/projects/%d/cron/runs?before_uid=%s", project.ID, foreign),
+		fmt.Sprintf("/api/v1/cron/runs?project_ids=%d&before_uid=%s", project.ID, foreign),
+		fmt.Sprintf("/api/v1/projects/%d/cron/runs?before_uid=%s", project.ID, missing),
+		"/api/v1/cron/runs?before_uid=" + missing,
+	} {
+		code, raw := cronHTTP(t, env, http.MethodGet, target, nil)
+		require.Equalf(t, 404, code, "%s: %s", target, raw)
+		require.Containsf(t, string(raw), `"not_found"`, "%s", target)
 	}
 }
 
@@ -133,7 +218,7 @@ func TestCronFleetFilterValidation(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	project := seedProject(t, env, "example-project")
 	for _, path := range []string{"/api/v1/cron/runs", fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)} {
-		for _, query := range []string{"status=bogus", "status=failed&status=bogus", "status=", "issue_uid=bad", "executor_label=%20", "teammate=bad/name", "since=yesterday", "since=", "executor_label=a&executor_label=b"} {
+		for _, query := range []string{"status=bogus", "status=failed&status=bogus", "status=", "issue_uid=bad", "issue_uid=", "executor_label=%20", "executor_label=", "executor_label=a&executor_label=", "teammate=bad/name", "teammate=", "since=yesterday", "since=", "since=2000-01-01T00:00:00Z&since=", "status=failed%ZZ"} {
 			code, raw := cronHTTP(t, env, http.MethodGet, path+"?"+query, nil)
 			require.Equalf(t, 400, code, "%s: %s", query, raw)
 		}

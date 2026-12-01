@@ -38,7 +38,7 @@ func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		query, err := in.Native(0, ids, true)
+		query, err := in.Native(0, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -56,7 +56,7 @@ func registerCronFleetHandlers(h huma.API, cfg ServerConfig) {
 		if len(runs) == query.Limit {
 			out.Body.NextBeforeUID = runs[len(runs)-1].UID
 		}
-		filters := query.Filters()
+		filters := query.CronRunFilters
 		out.Body.Filters = &filters
 		out.Body.Projects, err = cronFleetProjects(ctx, cfg.DB, projectIDs)
 		if err != nil {

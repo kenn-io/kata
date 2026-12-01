@@ -83,22 +83,31 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 		}
 		return strings.Compare(b.UID, a.UID)
 	})
+	pick := func(ht *hegel.T, format string, upper int) []string {
+		out := []string{}
+		for range hegel.Draw(ht, hegel.Integers(1, 2)) {
+			out = append(out, fmt.Sprintf(format, hegel.Draw(ht, hegel.Integers(0, upper))))
+		}
+		return out
+	}
 	hegel.Test(t, func(ht *hegel.T) {
-		in := db.CronRunList{AllProjects: true, Limit: hegel.Draw(ht, hegel.Integers(1, 100))}
+		in := db.CronRunList{Limit: hegel.Draw(ht, hegel.Integers(1, 100))}
 		if hegel.Draw(ht, hegel.Booleans()) {
 			in.Statuses = []string{hegel.Draw(ht, hegel.SampledFrom(states)), hegel.Draw(ht, hegel.SampledFrom(states))}
 		}
 		if hegel.Draw(ht, hegel.Booleans()) {
-			in.IssueUID = hegel.Draw(ht, hegel.SampledFrom(issueUIDs))
+			in.IssueUIDs = []string{hegel.Draw(ht, hegel.SampledFrom(issueUIDs)), strings.ToLower(hegel.Draw(ht, hegel.SampledFrom(issueUIDs)))}
 		}
 		if hegel.Draw(ht, hegel.Booleans()) {
-			in.ExecutorLabel = fmt.Sprintf("executor-%d", hegel.Draw(ht, hegel.Integers(0, 3)))
+			// executor-3 and the NUL label match no stored run on either backend.
+			in.ExecutorLabels = append(pick(ht, "executor-%d", 3), hegel.Draw(ht, hegel.SampledFrom([]string{"executor-0", "executor\x00absent"})))
 		}
 		if hegel.Draw(ht, hegel.Booleans()) {
-			in.Teammate = fmt.Sprintf("runner-%d", hegel.Draw(ht, hegel.Integers(0, 2)))
+			in.Teammates = pick(ht, "runner-%d", 2)
 		}
 		if hegel.Draw(ht, hegel.Booleans()) {
-			in.Since = base.Add(time.Duration(hegel.Draw(ht, hegel.Integers(0, 5))) * time.Second)
+			since := base.Add(time.Duration(hegel.Draw(ht, hegel.Integers(0, 5))) * time.Second)
+			in.Since = &since
 		}
 		if hegel.Draw(ht, hegel.Booleans()) {
 			in.ProjectIDs = []int64{projects[hegel.Draw(ht, hegel.Integers(0, 2))].ID}
@@ -132,16 +141,10 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 			if len(in.Statuses) > 0 && !slices.Contains(in.Statuses, run.Status) {
 				continue
 			}
-			if in.IssueUID != "" && (run.IssueUID == nil || *run.IssueUID != in.IssueUID) {
+			if !matchesCronFleetValue(in.IssueUIDs, run.IssueUID, strings.ToUpper) || !matchesCronFleetValue(in.ExecutorLabels, run.ExecutorLabel, nil) || !matchesCronFleetValue(in.Teammates, run.Teammate, nil) {
 				continue
 			}
-			if in.ExecutorLabel != "" && (run.ExecutorLabel == nil || *run.ExecutorLabel != in.ExecutorLabel) {
-				continue
-			}
-			if in.Teammate != "" && (run.Teammate == nil || *run.Teammate != in.Teammate) {
-				continue
-			}
-			if !in.Since.IsZero() && run.CreatedAt.Before(in.Since) {
+			if in.Since != nil && run.CreatedAt.Before(*in.Since) {
 				continue
 			}
 			want = append(want, run.UID)
@@ -163,7 +166,7 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 	for _, p := range projects[:2] {
 		scoped, err := store.ListCronRuns(ctx, db.CronRunList{ProjectID: p.ID})
 		require.NoError(t, err)
-		global, err := store.ListCronRuns(ctx, db.CronRunList{AllProjects: true, ProjectIDs: []int64{p.ID}})
+		global, err := store.ListCronRuns(ctx, db.CronRunList{ProjectIDs: []int64{p.ID}})
 		require.NoError(t, err)
 		require.Equal(t, scoped, global)
 	}
@@ -175,7 +178,7 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 			break
 		}
 	}
-	page, err := store.ListCronRuns(ctx, db.CronRunList{AllProjects: true, BeforeUID: anchor.UID, Statuses: []string{"failed"}})
+	page, err := store.ListCronRuns(ctx, db.CronRunList{BeforeUID: anchor.UID, CronRunFilters: db.CronRunFilters{Statuses: []string{"failed"}}})
 	require.NoError(t, err)
 	wantIDs := []string{}
 	for _, record := range records {
@@ -192,15 +195,22 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 	}
 	require.Equal(t, wantIDs, gotIDs)
 
-	for _, in := range []db.CronRunList{
-		{AllProjects: true, Statuses: []string{"bogus"}}, {AllProjects: true, IssueUID: "bad"},
-		{AllProjects: true, ExecutorLabel: " "}, {AllProjects: true, Teammate: "bad/name"},
-		{AllProjects: true, BeforeUID: records[0].UID, ProjectIDs: []int64{projects[0].ID}},
-		{AllProjects: true, BeforeUID: "01ARZ3NDEKTSV4RRFFQ69G5FAZ"},
+	for _, filters := range []db.CronRunFilters{
+		{Statuses: []string{"bogus"}}, {IssueUIDs: []string{"bad"}}, {ExecutorLabels: []string{" "}},
+		{Teammates: []string{"bad/name"}}, {Teammates: []string{"runner-0", ""}},
 	} {
-		// The first sorted row belongs to the archived project.
-		_, err := store.ListCronRuns(ctx, in)
+		_, err := store.ListCronRuns(ctx, db.CronRunList{CronRunFilters: filters})
 		require.ErrorIs(t, err, cron.ErrInvalid)
+	}
+	// A cursor outside the selection fails like a missing one, on both
+	// scopes; the first sorted row belongs to the archived project.
+	for _, in := range []db.CronRunList{
+		{BeforeUID: records[0].UID, ProjectIDs: []int64{projects[0].ID}},
+		{BeforeUID: records[0].UID, ProjectID: projects[0].ID},
+		{BeforeUID: "01ARZ3NDEKTSV4RRFFQ69G5FAZ"},
+	} {
+		_, err := store.ListCronRuns(ctx, in)
+		require.ErrorIs(t, err, db.ErrNotFound)
 	}
 	for _, include := range []bool{false, true} {
 		got, err := store.ListAllCronJobs(ctx, db.CronAllList{IncludeDeleted: include})
@@ -217,12 +227,12 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 	// Retained run evidence can still be selected by a removed issue's UID.
 	issue, err := store.IssueByUID(ctx, issueUIDs[0], db.IncludeDeletedNo)
 	require.NoError(t, err)
-	before, err := store.ListCronRuns(ctx, db.CronRunList{AllProjects: true, IssueUID: issue.UID})
+	before, err := store.ListCronRuns(ctx, db.CronRunList{CronRunFilters: db.CronRunFilters{IssueUIDs: []string{issue.UID}}})
 	require.NoError(t, err)
 	require.NotEmpty(t, before)
 	_, _, _, err = store.SoftDeleteIssue(ctx, issue.ID, "operator", "")
 	require.NoError(t, err)
-	after, err := store.ListCronRuns(ctx, db.CronRunList{AllProjects: true, IssueUID: strings.ToLower(issue.UID)})
+	after, err := store.ListCronRuns(ctx, db.CronRunList{CronRunFilters: db.CronRunFilters{IssueUIDs: []string{strings.ToLower(issue.UID)}}})
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 
@@ -230,4 +240,23 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Empty(t, hidden)
 	return nil
+}
+
+// matchesCronFleetValue is the reference model for one repeated filter.
+func matchesCronFleetValue(want []string, got *string, canonical func(string) string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	if got == nil {
+		return false
+	}
+	for _, value := range want {
+		if canonical != nil {
+			value = canonical(value)
+		}
+		if value == *got {
+			return true
+		}
+	}
+	return false
 }

@@ -68,7 +68,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
-		query, err := in.Native(in.ProjectID, nil, false)
+		query, err := in.Native(in.ProjectID, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -77,7 +77,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, "")
 		}
 		out := &api.CronRunsResponse{}
-		filters := query.Filters()
+		filters := query.CronRunFilters
 		out.Body.Filters = &filters
 		out.Body.Runs = []api.CronRun{}
 		for _, run := range runs {

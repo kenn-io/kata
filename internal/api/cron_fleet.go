@@ -2,7 +2,7 @@ package api
 
 import (
 	"net/url"
-	"strconv"
+	"slices"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -11,25 +11,30 @@ import (
 
 // CronRunQuery applies the same filters on project and fleet history.
 type CronRunQuery struct {
-	JobUID        string   `query:"job_uid"`
-	Limit         int      `query:"limit" minimum:"0" maximum:"100"`
-	BeforeUID     string   `query:"before_uid"`
-	Statuses      []string `query:"status,explode"`
-	IssueUID      string   `query:"issue_uid"`
-	ExecutorLabel string   `query:"executor_label"`
-	Teammate      string   `query:"teammate"`
-	Since         string   `query:"since" doc:"Inclusive recording time (created_at), as an RFC 3339 instant"`
+	JobUID         string   `query:"job_uid"`
+	Limit          int      `query:"limit" minimum:"0" maximum:"100"`
+	BeforeUID      string   `query:"before_uid"`
+	Statuses       []string `query:"status,explode" doc:"Repeatable; matches any listed run status"`
+	IssueUIDs      []string `query:"issue_uid,explode" doc:"Repeatable; matches any listed issue UID"`
+	ExecutorLabels []string `query:"executor_label,explode" doc:"Repeatable; matches any listed executor label"`
+	Teammates      []string `query:"teammate,explode" doc:"Repeatable; matches any listed teammate"`
+	Since          []string `query:"since,explode" doc:"Inclusive recording time (created_at) as an RFC 3339 instant; when repeated, the latest applies"`
 }
 
-// Native validates and normalizes filters before they reach storage.
-func (in CronRunQuery) Native(projectID int64, projectIDs []int64, all bool) (db.CronRunList, error) {
-	out := db.CronRunList{ProjectID: projectID, ProjectIDs: projectIDs, AllProjects: all, JobUID: in.JobUID, Limit: in.Limit, BeforeUID: in.BeforeUID, Statuses: in.Statuses, IssueUID: in.IssueUID, ExecutorLabel: in.ExecutorLabel, Teammate: in.Teammate}
-	if in.Since != "" {
-		at, err := time.Parse(time.RFC3339Nano, in.Since)
+// Native validates and normalizes the request once, for storage and the
+// filter echo.
+func (in CronRunQuery) Native(projectID int64, projectIDs []int64) (db.CronRunList, error) {
+	out := db.CronRunList{ProjectID: projectID, ProjectIDs: projectIDs, Limit: in.Limit, BeforeUID: in.BeforeUID, CronRunFilters: db.CronRunFilters{
+		JobUID: in.JobUID, Statuses: in.Statuses, IssueUIDs: in.IssueUIDs, ExecutorLabels: in.ExecutorLabels, Teammates: in.Teammates,
+	}}
+	for _, raw := range in.Since {
+		at, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil || at.IsZero() {
 			return out, NewError(400, "validation", "since must be a nonzero RFC 3339 instant", "", nil)
 		}
-		out.Since = at
+		if out.Since == nil || at.After(*out.Since) {
+			out.Since = &at
+		}
 	}
 	normalized, err := db.NormalizeCronRunList(out)
 	if err != nil {
@@ -38,16 +43,22 @@ func (in CronRunQuery) Native(projectID int64, projectIDs []int64, all bool) (db
 	return normalized, nil
 }
 
+// resolve reads every repeated filter value from the strictly parsed query,
+// so no adapter can keep only the first value, and rejects a blank value
+// instead of dropping that filter.
 func (in *CronRunQuery) resolve(ctx huma.Context) []error {
 	q, err := cronQueryValues(ctx)
 	if err != nil {
 		return []error{err}
 	}
-	in.Statuses = append([]string(nil), q["status"]...)
-	for _, name := range []string{"issue_uid", "executor_label", "teammate", "since"} {
-		if q.Has(name) && (len(q[name]) != 1 || q.Get(name) == "") {
-			return []error{NewError(400, "validation", name+" must have one nonempty value", "", nil)}
+	for _, field := range []struct {
+		name   string
+		values *[]string
+	}{{"status", &in.Statuses}, {"issue_uid", &in.IssueUIDs}, {"executor_label", &in.ExecutorLabels}, {"teammate", &in.Teammates}, {"since", &in.Since}} {
+		if slices.Contains(q[field.name], "") {
+			return []error{NewError(400, "validation", field.name+" values must be nonempty", "", nil)}
 		}
+		*field.values = slices.Clone(q[field.name])
 	}
 	return nil
 }
@@ -63,16 +74,8 @@ func (in *CronProjectSelection) resolve(ctx huma.Context) []error {
 	if err != nil {
 		return []error{err}
 	}
-	if !q.Has("project_ids") {
-		return nil
-	}
-	in.ProjectIDs = make([]int64, 0, len(q["project_ids"]))
-	for _, raw := range q["project_ids"] {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
-			return []error{NewError(400, "validation", "project_ids must contain positive integers", "", nil)}
-		}
-		in.ProjectIDs = append(in.ProjectIDs, id)
+	if in.ProjectIDs, err = parseProjectIDs(q); err != nil {
+		return []error{err}
 	}
 	return nil
 }

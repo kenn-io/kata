@@ -71,19 +71,18 @@ type CronRunObservationResult struct {
 	Replayed bool        `json:"replayed"`
 }
 
-// CronRunList bounds and scopes ordinary run-history pagination.
+// CronRunList bounds and scopes ordinary run-history pagination. A positive
+// ProjectID reads that project's history. Otherwise the page spans the fleet:
+// the active, authorized projects in ProjectIDs, or all of them when nil.
 type CronRunList struct {
-	ProjectIDs    []int64
-	AllProjects   bool
-	Statuses      []string
-	IssueUID      string
-	ExecutorLabel string
-	Teammate      string
-	Since         time.Time
-	ProjectID     int64
-	JobUID        string
-	Limit         int
-	BeforeUID     string
+	ProjectID  int64
+	ProjectIDs []int64
+	CronRunFilters
+	Limit     int
+	BeforeUID string
+	// normalized lets storage skip a second pass over a list that
+	// NormalizeCronRunList already returned.
+	normalized bool
 }
 
 // CronJobExport is the portable backup representation of a job row.
