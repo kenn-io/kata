@@ -3635,7 +3635,7 @@ func TestFederationRunnerRunOnceKeepsClaimRetryErrorWhenPullSucceeds(t *testing.
 		case "/api/v1/projects/42/federation/events":
 			require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{NextAfterID: binding.PullCursorEventID}))
 		case "/api/v1/projects/42/issues/" + issue.UID + "/lease/actions/acquire":
-			http.Error(w, "claim failure", http.StatusInternalServerError)
+			http.Error(w, "temporary claim failure", http.StatusInternalServerError)
 		default:
 			http.NotFound(w, r)
 		}

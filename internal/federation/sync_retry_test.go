@@ -168,8 +168,8 @@ func TestSyncRetryClassification(t *testing.T) {
 	var batch struct {
 		Events []any `json:"events"`
 	}
-	truncated := decodeReplicationResponse(response, []byte(`{"events":`), &batch)
-	require.Error(t, truncated)
+	malformed := decodeReplicationResponse(response, []byte(`{"events":`), &batch)
+	require.Error(t, malformed)
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -178,7 +178,7 @@ func TestSyncRetryClassification(t *testing.T) {
 	}{
 		{"success", nil, "", 0},
 		{"local failure", errors.New("disk full"), "", 0},
-		{"truncated response", truncated, "", 0},
+		{"malformed response", malformed, "", 0},
 		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
 		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
