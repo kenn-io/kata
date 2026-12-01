@@ -2380,6 +2380,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		if status.LastPushSuccessAt != nil {
 			lines = append(lines, "last push success: "+formatFederationStatusTime(status.LastPushSuccessAt))
 		}
+		if status.Relay && status.HubURL != "" {
+			lines = append(lines, "upstream (root hub or relay): "+textsafe.Line(status.HubURL))
+		}
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
@@ -2441,6 +2444,15 @@ func federationStatusSyncLabel(status api.FederationProjectStatus) string {
 		return "inbound through"
 	}
 	return "last successful sync"
+}
+
+// federationStatusSyncKey is the agent-row key for LastSuccessfulSyncAt: a
+// relay's value is its inbound watermark, not a sync time.
+func federationStatusSyncKey(status api.FederationProjectStatus) string {
+	if status.Relay {
+		return "inbound_through"
+	}
+	return "last_sync"
 }
 
 // formatFederationSyncRetry describes a binding's retry schedule. A refused
@@ -2545,6 +2557,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
+		var lastPush string
+		if status.LastPushSuccessAt != nil {
+			lastPush = formatFederationStatusTime(status.LastPushSuccessAt)
+		}
 		var retryReason, retryStatus, retryFailures, retryNext string
 		if retry := status.SyncRetry; retry != nil {
 			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
@@ -2560,7 +2576,8 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("pull_cursor", strconv.FormatInt(status.PullCursorEventID, 10)),
 			agentRowField("push_cursor", strconv.FormatInt(status.PushCursorEventID, 10)),
 			agentRowField("pending_push", strconv.FormatInt(status.PendingPushCount, 10)),
-			agentRowField("last_sync", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
+			agentRowField(federationStatusSyncKey(status), formatFederationStatusTime(status.LastSuccessfulSyncAt)),
+			agentOptionalRowField("last_push_success", &lastPush),
 			agentRowField("last_error", formatFederationStatusError(status.LastErrorAt, status.LastError)),
 			agentRowField("live_leases", strconv.FormatInt(status.LiveClaimCount, 10)),
 			agentRowField("pending_leases", strconv.FormatInt(status.PendingClaimCount, 10)),

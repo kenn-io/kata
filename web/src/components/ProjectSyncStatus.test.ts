@@ -87,6 +87,21 @@ describe('ProjectSyncStatus', () => {
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
     expect(screen.getByText('12m ago')).not.toBeNull()
+    expect(screen.getByText('Last successful sync')).not.toBeNull()
+    expect(screen.queryByText('Last push')).toBeNull()
+  })
+
+  it('labels a relay watermark and shows the last push', async () => {
+    const result = await response().json()
+    result.statuses[0].relay = true
+    result.statuses[0].last_push_success_at = '2026-10-01T12:05:00Z'
+    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(result)))
+    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
+    await openSync()
+    expect(screen.getByText('Inbound through')).not.toBeNull()
+    expect(screen.getByText('Last push')).not.toBeNull()
+    expect(screen.getByText('Syncs with daemon.example, a root hub or relay')).not.toBeNull()
+    expect(screen.queryByText('Last successful sync')).toBeNull()
   })
 
   it('shows an unavailable status for an unknown role and recovers on refresh', async () => {

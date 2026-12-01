@@ -108,6 +108,42 @@ func TestFederationView_EnterOpensSelectedStatusDetail(t *testing.T) {
 	assert.Contains(t, rendered, "hub rejected deferred peer")
 }
 
+func TestFederationView_DetailLabelsRelayWatermark(t *testing.T) {
+	for _, relay := range []bool{false, true} {
+		row := federationStatusFixture("spoke-project", "spoke")
+		row.Relay = relay
+		m := setupFederationViewWithStatuses(row)
+		m.height = 100
+		m.federation.mode = federationModeDetail
+		rendered := stripANSI(renderFederation(m))
+		if relay {
+			assert.Contains(t, rendered, "inbound through:")
+			assert.Contains(t, rendered, "upstream URL (root hub or relay):")
+			assert.NotContains(t, rendered, "last successful sync:")
+		} else {
+			assert.Contains(t, rendered, "last successful sync:")
+			assert.Contains(t, rendered, "hub URL:")
+			assert.NotContains(t, rendered, "inbound through:")
+		}
+		assert.Contains(t, rendered, "last push success:")
+	}
+}
+
+func TestFederationView_ListLabelsRelayWatermark(t *testing.T) {
+	direct := federationStatusFixture("direct-project", "spoke")
+	relay := federationStatusFixture("relay-project", "spoke")
+	relay.Relay = true
+	m := setupFederationViewWithStatuses(direct, relay)
+	m.width = 160
+	rendered := stripANSI(renderFederation(m))
+	assert.Contains(t, rendered, "Synced")
+	assert.Contains(t, stripANSI(renderFederationRow(relay, false, m.width)), "thru ")
+	assert.NotContains(t, stripANSI(renderFederationRow(direct, false, m.width)), "thru ")
+	assert.Contains(t, rendered, "hub http://hub.internal:7777/project 42")
+	m.federation.cursor = 1
+	assert.Contains(t, stripANSI(renderFederation(m)), "upstream http://hub.internal:7777/project 42")
+}
+
 func TestFederationView_RenderIncludesActiveSpokeStatus(t *testing.T) {
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
 	m.federation.instance.Auth = AuthInfo{Kind: "db_token", Actor: "operator"}

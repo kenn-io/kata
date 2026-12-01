@@ -368,6 +368,10 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	} {
 		assert.Contains(t, out, want)
 	}
+	agent := requireCmdOutput(t, env, "--agent", "federation", "status")
+	assert.Contains(t, agent, "last_sync=2026-05-23T12:05:00Z")
+	assert.Contains(t, agent, "last_push_success=2026-05-23T12:05:00Z")
+	assert.NotContains(t, agent, "inbound_through=")
 	rootUID := "00000000000000000000000002"
 	project, err := env.DB.ProjectByName(t.Context(), "spoke-cli")
 	require.NoError(t, err)
@@ -380,6 +384,21 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	require.NoError(t, env.DB.RecordFederationRelayPullSuccess(t.Context(), project.ID, at))
 	out = requireCmdOutput(t, env, "federation", "status")
 	assert.Contains(t, out, "inbound through: 2026-05-23T12:00:00Z")
+	assert.Contains(t, out, "upstream (root hub or relay):")
+	agent = requireCmdOutput(t, env, "--agent", "federation", "status")
+	assert.Contains(t, agent, "inbound_through=2026-05-23T12:00:00Z")
+	assert.Contains(t, agent, "last_push_success=2026-05-23T12:05:00Z")
+	assert.NotContains(t, agent, "last_sync=")
+	var result struct {
+		Statuses []api.FederationProjectStatus `json:"statuses"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(requireCmdOutput(t, env, "--json", "federation", "status")), &result))
+	require.Len(t, result.Statuses, 1)
+	assert.True(t, result.Statuses[0].Relay)
+	require.NotNil(t, result.Statuses[0].LastSuccessfulSyncAt)
+	assert.Equal(t, at, *result.Statuses[0].LastSuccessfulSyncAt)
+	require.NotNil(t, result.Statuses[0].LastPushSuccessAt)
+	assert.Equal(t, time.Date(2026, 5, 23, 12, 5, 0, 0, time.UTC), *result.Statuses[0].LastPushSuccessAt)
 }
 
 func TestFederationStatusSyncLabel(t *testing.T) {

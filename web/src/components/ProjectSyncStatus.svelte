@@ -78,11 +78,13 @@
   let hubLine = $derived.by(() => {
     if (!status) return ''
     if (status.role === 'hub') return 'Other servers sync with this one'
-    if (!status.hub_url) return 'Syncs with a hub'
+    const upstream = status.relay ? 'a root hub or relay' : 'a hub'
+    if (!status.hub_url) return `Syncs with ${upstream}`
     try {
-      return `Syncs with ${new URL(status.hub_url).host}`
+      const host = new URL(status.hub_url).host
+      return status.relay ? `Syncs with ${host}, ${upstream}` : `Syncs with ${host}`
     } catch {
-      return 'Syncs with a hub'
+      return `Syncs with ${upstream}`
     }
   })
 
@@ -327,15 +329,25 @@
               >
             </div>
           {/if}
-          {#if status.last_successful_sync_at || status.credential_status || status.embedding}
+          {#if status.last_successful_sync_at || (status.relay && status.last_push_success_at) || status.credential_status || status.embedding}
             <dl class="sync-facts">
               {#if status.last_successful_sync_at}
-                <dt>Last sync</dt>
+                <dt>{status.relay ? 'Inbound through' : 'Last successful sync'}</dt>
                 <dd>
                   <time
                     datetime={status.last_successful_sync_at}
                     title={new Date(status.last_successful_sync_at).toLocaleString()}
                     >{formatRelativeTime(status.last_successful_sync_at)}</time
+                  >
+                </dd>
+              {/if}
+              {#if status.relay && status.last_push_success_at}
+                <dt>Last push</dt>
+                <dd>
+                  <time
+                    datetime={status.last_push_success_at}
+                    title={new Date(status.last_push_success_at).toLocaleString()}
+                    >{formatRelativeTime(status.last_push_success_at)}</time
                   >
                 </dd>
               {/if}
