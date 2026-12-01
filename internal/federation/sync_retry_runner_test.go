@@ -94,10 +94,19 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			fleet.beforeAnswer()
 		}
 		switch fleet.failureMode.Load() {
+		case 1:
+			http.Error(w, "hub failure", http.StatusInternalServerError)
+			return
 		case 2:
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
 				_ = conn.Close()
+			}
+			return
+		case 3:
+			select {
+			case <-r.Context().Done():
+			case <-stopHub:
 			}
 			return
 		case 6:
@@ -194,6 +203,43 @@ func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {
 			pass()
 			_, ok = retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
+		})
+	}
+}
+
+func TestUnavailableFleetRetryCeilingAndRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   int32
+		status int
+	}{{"500", 1, http.StatusInternalServerError}, {"disconnect", 2, 0}, {"no response", 3, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fleet := newSpokeFleet(t, 3)
+			for _, project := range fleet.projects {
+				fleet.refuse.Delete(project.UID)
+			}
+			fleet.failureMode.Store(tc.mode)
+			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond}
+			retries := newSyncRetries(noJitter)
+			for attempt, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+				fleet.pass(t.Context(), retries)
+				for _, project := range fleet.projects {
+					status, ok := retries.FederationSyncRetry(project.ID)
+					require.True(t, ok)
+					require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: attempt + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
+				}
+				before := fleet.requests.Load()
+				fleet.now = fleet.now.Add(delay - time.Second)
+				_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{fleet.projects[0].ID: true}, retries)
+				require.Equal(t, before, fleet.requests.Load())
+				fleet.now = fleet.now.Add(time.Second)
+			}
+			fleet.failureMode.Store(0)
+			fleet.pass(t.Context(), retries)
+			for _, project := range fleet.projects {
+				_, ok := retries.FederationSyncRetry(project.ID)
+				require.False(t, ok)
+			}
 		})
 	}
 }
