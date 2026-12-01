@@ -169,3 +169,37 @@ func checkFederationReadRefusesNonDateFeatures(t *testing.T, store db.Storage) e
 	}
 	return nil
 }
+
+func checkFederationReadStopsBeforeOtherFeatures(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	for _, tc := range []struct{ name, kind, payload, feature string }{
+		{"docbank", "issue.created", `{"metadata":{"attachment.id":{"origin":"local"}}}`, db.DocbankOriginEventFeature},
+		{"repeated adoption", db.RepeatedImportEventType, `{}`, db.RepeatedAdoptionEventFeature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, err := store.CreateProject(ctx, "hub-"+tc.name)
+			require.NoError(t, err)
+			_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+			require.NoError(t, err)
+			_, prior, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
+			require.NoError(t, err)
+			_, boundary, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "boundary", Author: "worker"})
+			require.NoError(t, err)
+			_, err = q.ExecContext(ctx, `UPDATE events SET type=$1, payload=$2 WHERE id=$3`, tc.kind, tc.payload, boundary.ID)
+			require.NoError(t, err)
+			params := db.FederationReadParams{ProjectID: project.ID, Features: db.CronEventFeature + "," + db.IssueMoveEventFeature + "," + db.IssueDateZoneEventFeature, Limit: 100}
+			prefix, err := store.ReadFederation(ctx, params)
+			require.NoError(t, err)
+			require.Equal(t, prior.ID, prefix.NextAfterID)
+			require.NotContains(t, prefix.RequiredFeatures, tc.feature)
+			params.AfterID = prefix.NextAfterID
+			_, err = store.ReadFederation(ctx, params)
+			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+			require.ErrorContains(t, err, tc.feature)
+		})
+	}
+	return nil
+}

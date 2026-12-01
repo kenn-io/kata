@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -389,7 +390,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 
 // ReadFederationTransaction supplies common decisions while each backend owns
 // its isolation/retry/fences, baseline event writer and event row decoder.
-// Project pages stop before an unsupported zoned date if a supported prefix exists.
+// Project pages stop before an unsupported event if a supported prefix exists.
 func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error)) (FederationReadResult, error) {
 	out := FederationReadResult{Project: project, Binding: binding, Events: []Event{}, NextAfterID: in.AfterID}
 	var err error
@@ -469,7 +470,7 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 		required, err := requireFederationEventFeatures(in.Features, event)
 		if err != nil {
 			if i > 0 && in.IssueUID == "" && errors.Is(err, ErrUnsupportedEventFeatures) &&
-				RequireEventFeatures(MergeEventFeatures(in.Features, IssueDateZoneEventFeature), required) == nil {
+				!missingProjectFeature(in.Features, required) {
 				out.Events = out.Events[:i]
 				break
 			}
@@ -481,6 +482,18 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 		out.NextAfterID = event.ID
 	}
 	return out, nil
+}
+
+// Cron and move requirements refuse the whole project page, including when
+// retained history exposes them outside the project-wide feature check.
+func missingProjectFeature(supported, required string) bool {
+	features := strings.Split(required, ",")
+	for _, feature := range []string{CronEventFeature, IssueMoveEventFeature} {
+		if slices.Contains(features, feature) && RequireEventFeatures(supported, feature) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // WithRelayPeerEventFeatures carries the requesting peer's advertised formats.
