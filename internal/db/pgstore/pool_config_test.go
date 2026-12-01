@@ -2,6 +2,7 @@ package pgstore
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -166,17 +167,22 @@ func TestConfigResolvePoolSizes(t *testing.T) {
 	}.resolvePoolSizes())
 }
 
-func TestOpenWithConfigRejectsSingleConnectionInServingMode(t *testing.T) {
+func TestOpenWithConfigRejectsInsufficientConnectionsInServingMode(t *testing.T) {
 	t.Parallel()
 
-	store, err := OpenWithConfig(t.Context(), "not-a-postgres-dsn", Config{
-		Schema:       DefaultSchema,
-		SchemaMode:   SchemaModeBootstrap,
-		MaxOpenConns: 1,
-	}, db.Serving())
-	assert.Nil(t, store)
-	require.Error(t, err)
-	assert.ErrorContains(t, err, "serving mode requires at least 2")
+	for _, maxOpen := range []int{1, 2} {
+		t.Run(fmt.Sprintf("max_open_%d", maxOpen), func(t *testing.T) {
+			t.Parallel()
+			store, err := OpenWithConfig(t.Context(), "not-a-postgres-dsn", Config{
+				Schema:       DefaultSchema,
+				SchemaMode:   SchemaModeBootstrap,
+				MaxOpenConns: maxOpen,
+			}, db.Serving())
+			assert.Nil(t, store)
+			require.Error(t, err)
+			assert.ErrorContains(t, err, "serving mode requires at least 3")
+		})
+	}
 }
 
 func TestOpenWithConfigPoolSizing(t *testing.T) {
@@ -239,11 +245,11 @@ func TestOpenWithConfigPoolSizing(t *testing.T) {
 		release3()
 	})
 
-	t.Run("serving store works with small pool caps", func(t *testing.T) {
+	t.Run("serving store works at minimum 3 connections with federation runner lease", func(t *testing.T) {
 		store, err := OpenWithConfig(ctx, dsn, Config{
 			Schema:                     DefaultSchema,
 			SchemaMode:                 SchemaModeBootstrap,
-			MaxOpenConns:               4,
+			MaxOpenConns:               3,
 			FederationLockMaxOpenConns: 4,
 			IdempotencyMaxOpenConns:    2,
 		}, db.Serving())
@@ -251,11 +257,16 @@ func TestOpenWithConfigPoolSizing(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, store.Close()) })
 
 		assert.NotNil(t, store.servingConn)
-		assert.Equal(t, 4, store.DB.Stats().MaxOpenConnections)
-		assert.GreaterOrEqual(t, store.DB.Stats().InUse, 1)
+		assert.Equal(t, 3, store.DB.Stats().MaxOpenConnections)
 		assert.Equal(t, 4, store.federationLockDB.Stats().MaxOpenConnections)
 		assert.Equal(t, 4, cap(store.federationLockSlots))
 		assert.Equal(t, 2, store.idempotencyDB.Stats().MaxOpenConnections)
+
+		releaseRunner, err := store.AcquireFederationRunnerLease(ctx)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, releaseRunner()) }()
+		assert.GreaterOrEqual(t, store.DB.Stats().InUse, 2)
+		require.NoError(t, store.ValidateFederationRunnerLease(ctx))
 
 		project, err := store.CreateProject(ctx, "small-pool-project")
 		require.NoError(t, err)

@@ -29,6 +29,10 @@ var statementTimeout = "30s"
 const (
 	defaultMaxOpenConns     = 25
 	defaultMaxIdleConns     = 5
+	// Serving stores hold one primary connection for the serving lease and a
+	// second when the federation runner holds leadership, leaving at least one
+	// connection for ordinary queries.
+	minServingMaxOpenConns  = 3
 	idempotencyMaxOpenConns = 4
 	idempotencyMaxIdleConns = 1
 	// Only the holder of the event sequence lock reads the clock, so one
@@ -89,10 +93,10 @@ func openInternal(
 		return nil, fmt.Errorf("postgres schema owner is required in validation mode")
 	}
 	pools := pgConfig.resolvePoolSizes()
-	if !bypassLifecycle && serving && pools.maxOpen < 2 {
+	if !bypassLifecycle && serving && pools.maxOpen < minServingMaxOpenConns {
 		return nil, fmt.Errorf(
-			"invalid postgres max_open_conns %d: serving mode requires at least 2 connections",
-			pools.maxOpen,
+			"invalid postgres max_open_conns %d: serving mode requires at least %d connections",
+			pools.maxOpen, minServingMaxOpenConns,
 		)
 	}
 	connConfig, err := pgx.ParseConfig(dsn)

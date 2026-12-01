@@ -80,8 +80,10 @@ type PostgresConfig struct {
 	SchemaOwner            string
 	AllowInsecureTransport bool
 	// MaxOpenConns caps the primary PostgreSQL pool. Zero uses the default
-	// (25). Serving services reserve one connection for the serving lease, so
-	// non-zero values must be at least 2.
+	// (25). Serving services reserve primary connections for the serving lease
+	// and federation runner lease, so non-zero values must be at least 3, or
+	// at least 4 when Config.Embeddings is enabled for the semantic-search
+	// reconciler lease.
 	MaxOpenConns int
 	// MaxIdleConns caps idle connections in the primary pool. Zero uses
 	// min(5, effective MaxOpenConns). Values greater than the effective
@@ -349,6 +351,16 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		}
 		if backend != storeopen.BackendPostgres {
 			return nil, errors.New("kata: embeddings require Postgres")
+		}
+		// Serving lease, federation runner lease, and semantic-search
+		// reconciler lease each hold one primary connection, leaving at least
+		// one connection for ordinary queries.
+		const minEmbeddingsServingMaxOpenConns = 4
+		if cfg.Postgres.MaxOpenConns > 0 && cfg.Postgres.MaxOpenConns < minEmbeddingsServingMaxOpenConns {
+			return nil, fmt.Errorf(
+				"kata: invalid postgres max_open_conns %d: embeddings require at least %d connections",
+				cfg.Postgres.MaxOpenConns, minEmbeddingsServingMaxOpenConns,
+			)
 		}
 	}
 	usesAccess := cfg.Access != nil

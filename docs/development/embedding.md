@@ -829,8 +829,9 @@ Multi-replica deployments sharing a bounded PostgreSQL instance can cap
 per-service pools through `PostgresConfig`:
 
 - `MaxOpenConns`: primary pool ceiling (zero uses `25`; serving services
-  reserve one connection for the serving lease, so non-zero values must be at
-  least `2`).
+  reserve primary connections for the serving lease and federation runner
+  lease, so non-zero values must be at least `3`, or at least `4` when
+  `Config.Embeddings` is enabled for the semantic-search reconciler lease).
 - `MaxIdleConns`: primary idle connection ceiling (zero uses
   `min(5, effective MaxOpenConns)`; values above the effective `MaxOpenConns`
   are rejected).
