@@ -67,7 +67,9 @@ describe('AddRepositoryDialog', () => {
         name: 'example-repo',
       }),
     )
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo'))
+    await waitFor(() =>
+      expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo'),
+    )
     await fireEvent.click(screen.getByRole('button', { name: 'Up' }))
     await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
   })
