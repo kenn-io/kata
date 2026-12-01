@@ -348,7 +348,11 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			TargetProjectID: in.ProjectID,
 			TargetName:      namePtr,
 			Actor:           actor,
+			Access:          cronRequestAccess(ctx),
 		})
+		if errors.Is(err, db.ErrCronPermissionDenied) {
+			return nil, cronPermissionAPIError(err, 403)
+		}
 		if errors.Is(err, db.ErrProjectMergeSameProject) {
 			return nil, api.NewError(400, "validation", "cannot merge a project into itself", "", nil)
 		}

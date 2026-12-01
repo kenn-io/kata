@@ -102,6 +102,14 @@ func (s *Store) Close() error {
 	)
 }
 
+// exportQueryFunc adapts exportQueryContext, which reads through the export
+// snapshot when one is pinned, to a query surface for shared export helpers.
+type exportQueryFunc func(context.Context, string, ...any) (*sql.Rows, error)
+
+func (f exportQueryFunc) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return f(ctx, query, args...)
+}
+
 type exportQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
