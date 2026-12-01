@@ -726,8 +726,23 @@ func TestFederationRunnerPullsWhilePushWaitsForUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.spokeProject.ID, Title: "pending", Author: "tester"})
 	require.NoError(t, err)
-	h.startRunner(t, 300*time.Millisecond)
+	results := make(chan error, 1)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 300 * time.Millisecond, OnSpokeResult: func(_ int64, err error) {
+		select {
+		case results <- err:
+		default:
+		}
+	}})
+	select {
+	case err := <-results:
+		require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the runner did not report the push refusal")
+	}
 	h.createHubIssue(t, "hub issue")
 	//nolint:kennlint // sleeptest: the runner pulls hub work over HTTP on its interval.
 	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 2 }, 5*time.Second, 20*time.Millisecond)
+	after, err := h.spokeDB.FederationBindingByProject(ctx, h.spokeProject.ID)
+	require.NoError(t, err)
+	require.Equal(t, binding.PushCursorEventID, after.PushCursorEventID, "the rejected push must remain pending")
 }
