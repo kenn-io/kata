@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -875,40 +874,6 @@ type claimHubStatusError struct {
 	RetryAfter time.Duration
 }
 
-type showClaimHubWaits struct {
-	mu    sync.Mutex
-	until map[string]time.Time
-}
-
-func (w *showClaimHubWaits) RecordHubWait(hubURL string, until time.Time) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.until == nil {
-		w.until = make(map[string]time.Time)
-	}
-	key := httpurl.HubKey(hubURL)
-	if until.After(w.until[key]) {
-		w.until[key] = until
-	}
-}
-
-func (w *showClaimHubWaits) HubWaiting(hubURL string, now time.Time) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	key := httpurl.HubKey(hubURL)
-	if now.Before(w.until[key]) {
-		return true
-	}
-	delete(w.until, key)
-	return false
-}
-
-func recordShowHubWait(retries HubRetrySchedule, hubURL string, until time.Time) {
-	if retries != nil {
-		retries.RecordHubWait(hubURL, until)
-	}
-}
-
 func claimHubRetryAfterHeader(value string, now time.Time) time.Duration {
 	wait, _ := httpurl.RetryAfterWait(value, now)
 	return wait
@@ -1564,8 +1529,8 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 	cancelRemote()
 	if err != nil {
 		retryNow := time.Now()
-		if wait := claimHubRetryAfter(err, retryNow); wait > 0 {
-			recordShowHubWait(cfg.FederationRetries, binding.HubURL, retryNow.Add(wait))
+		if wait := claimHubRetryAfter(err, retryNow); wait > 0 && cfg.FederationRetries != nil {
+			cfg.FederationRetries.RecordHubWait(binding.HubURL, retryNow.Add(wait))
 			return nil, nil
 		}
 		if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {

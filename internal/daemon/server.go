@@ -237,13 +237,6 @@ type HubRetrySchedule interface {
 	RecordHubWait(string, time.Time)
 }
 
-func ensureFederationRetries(retries HubRetrySchedule) HubRetrySchedule {
-	if retries == nil {
-		return &showClaimHubWaits{}
-	}
-	return retries
-}
-
 // authPolicy returns the resolved bearer-auth policy in the form the
 // middleware consumes. Keeping the conversion here means the middleware
 // stays unaware of ServerConfig and config.AuthConfig.
@@ -421,7 +414,6 @@ func NewServer(cfg ServerConfig) *Server {
 	withExternalRootAdministration(humaAPI, cfg.Auth.AllowIdentityConnectorAdministration)
 
 	cfg.federationPollWaits = newFederationPollWaits(federationPollCPUs())
-	cfg.FederationRetries = ensureFederationRetries(cfg.FederationRetries)
 	s := &Server{
 		cfg: cfg, api: humaAPI,
 		federationIngestAdmission:   make(chan struct{}, 2),

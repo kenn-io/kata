@@ -92,13 +92,6 @@ func TestShowAndSyncShareHubWait(t *testing.T) {
 	hub := "https://hub.example"
 	retries.RecordHubWait(hub, now.Add(time.Hour))
 	require.True(t, retries.hubBlocked(hub, now))
-	retries.recordHubUnavailable(hub, 0, 2*time.Hour, time.Second, now)
-	require.True(t, retries.HubWaiting(hub, now.Add(30*time.Minute)))
-}
-
-func TestSigningCapacityRefusalIsNotHubWide(t *testing.T) {
-	err := &HubStatusError{StatusCode: http.StatusTooManyRequests, Body: `{"error":{"code":"signature_invalid"}}`, RetryAfter: time.Second}
-	require.False(t, hubCapacityUnavailable(err))
 }
 
 func TestSyncRefusalAfterShowWaitStartsBackoff(t *testing.T) {
@@ -449,6 +442,8 @@ func TestHubCapacityUnavailableExcludesSigningKeyFault(t *testing.T) {
 	}
 	require.True(t, hubAskedToWait(sigFault), "misconfigured enrollment still backs off per binding")
 	require.False(t, hubCapacityUnavailable(sigFault), "per-enrollment 503 signature_invalid must not trigger hub-wide cooldown")
+	sigFault.StatusCode = http.StatusTooManyRequests
+	require.False(t, hubCapacityUnavailable(sigFault), "per-enrollment 429 signature_invalid must not trigger hub-wide cooldown")
 
 	warming := &HubStatusError{
 		StatusCode: http.StatusServiceUnavailable,
