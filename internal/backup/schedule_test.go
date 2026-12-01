@@ -52,59 +52,90 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 // Contract: immediate consistent export, serial intervals, retention scoped to
 // this database's owned regular files, and cancellation stops future exports.
 func TestScheduleIntervalsRetentionAndIsolation(t *testing.T) {
-	root := t.TempDir()
-	own := filepath.Join(root, "012345abcdef")
-	other := filepath.Join(root, "fedcba543210")
-	require.NoError(t, os.MkdirAll(own, 0o700))
-	require.NoError(t, os.MkdirAll(other, 0o700))
-	old := "kata-backup-20260901T000000.000000000Z-abcdef.jsonl"
-	for _, path := range []string{filepath.Join(own, old), filepath.Join(other, old), filepath.Join(own, "notes.jsonl")} {
-		require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
-	}
-	link := filepath.Join(own, "kata-backup-20260901T000000.000000000Z-123456.jsonl")
-	linkCreated := os.Symlink(filepath.Join(other, old), link) == nil
-	exports := make(chan string, 4)
-	schedule, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Retain: 24 * time.Hour, Export: func(_ context.Context, path string) error {
-		require.NoError(t, os.WriteFile(path, []byte("snapshot"), 0o600))
-		exports <- path
-		return nil
-	}})
-	require.NoError(t, err)
-	clock := newFakeClock()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { schedule.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
-	first := receive(t, exports)
-	clock.advance(t, time.Hour)
-	second := receive(t, exports)
-	require.NotEqual(t, first, second)
-	clock.advance(t, 25*time.Hour)
-	third := receive(t, exports)
-	select {
-	case <-clock.armed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("schedule did not finish retention")
-	}
-	for _, path := range []string{filepath.Join(own, old), first, second} {
-		_, err := os.Stat(path)
-		require.True(t, os.IsNotExist(err), path)
-	}
-	for _, path := range []string{filepath.Join(other, old), filepath.Join(own, "notes.jsonl"), third} {
-		_, err := os.Stat(path)
-		require.NoError(t, err)
-	}
-	if linkCreated {
-		info, err := os.Lstat(link)
-		require.NoError(t, err)
-		require.NotZero(t, info.Mode()&os.ModeSymlink)
-	}
-	cancel()
-	receive(t, done)
-	select {
-	case <-exports:
-		t.Fatal("export after cancellation")
-	default:
+	for _, tc := range []struct {
+		name   string
+		retain time.Duration
+		keep   int
+	}{
+		{name: "duration", retain: 24 * time.Hour},
+		{name: "count", keep: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			own := filepath.Join(root, "012345abcdef")
+			other := filepath.Join(root, "fedcba543210")
+			require.NoError(t, os.MkdirAll(own, 0o700))
+			old := "kata-backup-20260901T000000.000000000Z-abcdef.jsonl"
+			require.NoError(t, os.WriteFile(filepath.Join(own, old), []byte("old"), 0o600))
+			link := filepath.Join(own, "kata-backup-20260901T000000.000000000Z-123456.jsonl")
+			linkCreated := false
+			if tc.retain > 0 {
+				require.NoError(t, os.MkdirAll(other, 0o700))
+				for _, path := range []string{filepath.Join(other, old), filepath.Join(own, "notes.jsonl")} {
+					require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+				}
+				linkCreated = os.Symlink(filepath.Join(other, old), link) == nil
+			}
+			newer := filepath.Join(own, "kata-backup-20260902T000000.000000000Z-abcdef.jsonl")
+			if tc.keep > 0 {
+				require.NoError(t, os.WriteFile(newer, []byte("old"), 0o600))
+			}
+			exports := make(chan string, 4)
+			schedule, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Retain: tc.retain, Keep: tc.keep, Export: func(_ context.Context, path string) error {
+				require.NoError(t, os.WriteFile(path, []byte("snapshot"), 0o600))
+				exports <- path
+				return nil
+			}})
+			require.NoError(t, err)
+			clock := newFakeClock()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan struct{})
+			go func() { schedule.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+			first := receive(t, exports)
+			if tc.keep > 0 {
+				receive(t, clock.armed)
+				_, err := os.Stat(filepath.Join(own, old))
+				require.True(t, os.IsNotExist(err))
+				_, err = os.Stat(newer)
+				require.NoError(t, err)
+				_, err = os.Stat(first)
+				require.NoError(t, err)
+				cancel()
+				receive(t, done)
+				return
+			}
+			clock.advance(t, time.Hour)
+			second := receive(t, exports)
+			require.NotEqual(t, first, second)
+			clock.advance(t, 25*time.Hour)
+			third := receive(t, exports)
+			select {
+			case <-clock.armed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("schedule did not finish retention")
+			}
+			for _, path := range []string{filepath.Join(own, old), first, second} {
+				_, err := os.Stat(path)
+				require.True(t, os.IsNotExist(err), path)
+			}
+			for _, path := range []string{filepath.Join(other, old), filepath.Join(own, "notes.jsonl"), third} {
+				_, err := os.Stat(path)
+				require.NoError(t, err)
+			}
+			if linkCreated {
+				info, err := os.Lstat(link)
+				require.NoError(t, err)
+				require.NotZero(t, info.Mode()&os.ModeSymlink)
+			}
+			cancel()
+			receive(t, done)
+			select {
+			case <-exports:
+				t.Fatal("export after cancellation")
+			default:
+			}
+		})
 	}
 }
 

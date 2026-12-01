@@ -15,7 +15,7 @@ func startDaemonBackups(
 	ctx context.Context, workers *daemonWorkerGroup, store db.Storage,
 	cfg config.BackupConfig, storageID string, logger *log.Logger,
 ) error {
-	interval, retain, err := cfg.Durations()
+	interval, retain, keep, err := cfg.Durations()
 	if err != nil {
 		return err
 	}
@@ -23,7 +23,7 @@ func startDaemonBackups(
 		return nil
 	}
 	schedule, err := backup.New(backup.Settings{
-		Dir: cfg.Dir, StorageID: storageID, Interval: interval, Retain: retain,
+		Dir: cfg.Dir, StorageID: storageID, Interval: interval, Retain: retain, Keep: keep,
 		Export: func(ctx context.Context, path string) error {
 			return writeExportOutput(ctx, store, path, jsonl.ExportOptions{IncludeDeleted: true})
 		},

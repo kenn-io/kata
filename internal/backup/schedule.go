@@ -25,6 +25,7 @@ var ownedFilename = regexp.MustCompile(`^kata-backup-([0-9]{8}T[0-9]{6}\.[0-9]{9
 type Settings struct {
 	Dir, StorageID   string
 	Interval, Retain time.Duration
+	Keep             int
 	Export           func(context.Context, string) error
 }
 
@@ -51,8 +52,8 @@ type Schedule struct {
 
 // New prepares an owner-only subdirectory keyed by the selected storage.
 func New(settings Settings) (*Schedule, error) {
-	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || settings.Retain <= 0 || settings.Export == nil {
-		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive durations, and an exporter")
+	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
+		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, and an exporter")
 	}
 	dir := filepath.Join(settings.Dir, settings.StorageID)
 	if err := safefileio.EnsurePrivateDir(dir); err != nil {
@@ -92,6 +93,7 @@ func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("backup retention: %w", err)
 	}
+	owned := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -104,11 +106,22 @@ func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
 			continue
 		}
 		created, err := time.Parse(timestampLayout, match[1])
+		if err == nil && s.settings.Keep > 0 {
+			owned = append(owned, entry.Name())
+			continue
+		}
 		if err != nil || !created.Before(now.Add(-s.settings.Retain)) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.dir, entry.Name())); err != nil {
 			return fmt.Errorf("backup retention: %w", err)
+		}
+	}
+	if s.settings.Keep > 0 {
+		for _, name := range owned[:max(0, len(owned)-s.settings.Keep+1)] {
+			if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
+				return fmt.Errorf("backup retention: %w", err)
+			}
 		}
 	}
 	return nil
