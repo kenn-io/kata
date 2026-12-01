@@ -190,6 +190,12 @@
       // The daemon is restarting.
     }
     if (signal.aborted || !expected) return
+    if (current?.restart_error) {
+      expected = undefined
+      error = current.restart_error
+      adopt(current)
+      return
+    }
     if (current && matches(current, expected)) {
       expected = undefined
       saved = true

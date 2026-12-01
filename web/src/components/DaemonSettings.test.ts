@@ -225,6 +225,22 @@ describe('DaemonSettings', () => {
     expect(screen.getByText("Couldn't reconnect. Refresh this page and try again.")).not.toBeNull()
   })
 
+  test('reports a rejected restart without waiting for the timeout', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('confirm', () => true)
+    const server = daemon(settings())
+    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
+    await settle()
+    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/b' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await settle()
+    server.restartInto(settings({ restart_error: 'Restart failed.' }))
+    server.restart()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(screen.getByText('Restart failed.')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Restarting…' })).toBeNull()
+  })
+
   test('shows a load failure', async () => {
     vi.useFakeTimers()
     const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 500 }))

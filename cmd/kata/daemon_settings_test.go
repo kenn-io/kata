@@ -61,6 +61,7 @@ func TestDaemonSettingsRejectsInvalidAndRestores(t *testing.T) {
 		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
 		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}, field: "backup.dir"},
 		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "5m"}, field: "backup.interval"},
+		{name: "empty interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: ""}, field: "backup.interval"},
 		{name: "locked", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
 		{name: "restart failure", zone: "Europe/Paris", restartErr: true},
 	} {
@@ -96,11 +97,62 @@ func TestDaemonSettingsRejectsInvalidAndRestores(t *testing.T) {
 	}
 }
 
+func TestDaemonSettingsRestartFailureRemovesNewBackupFolder(t *testing.T) {
+	home := clearLocalEmbeddingsEnv(t)
+	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
+	folder := filepath.Join(home, "new", "backups")
+	settings := daemonSettings{storageID: "0123456789ab", restart: func() error { return errors.New("restart failed") }}
+	err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}})
+	require.ErrorContains(t, err, "restart failed")
+	_, err = os.Stat(filepath.Join(home, "new"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestDaemonSettingsReportsAsyncRestartFailure(t *testing.T) {
+	home := clearLocalEmbeddingsEnv(t)
+	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
+	path := filepath.Join(home, "kata", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	original := []byte("timezone = 'UTC'\n")
+	require.NoError(t, os.WriteFile(path, original, 0600))
+	zone := "Europe/Paris"
+	settings := daemonSettings{storageID: "0123456789ab", restart: func() error { return nil }}
+	require.NoError(t, settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone}))
+	require.NoError(t, settings.restartExited())
+	status, err := settings.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "Couldn't restart. Try again.", status.RestartError)
+	data, exists, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, original, data)
+}
+
+func TestDaemonSettingsRestartFailureKeepsConcurrentEdit(t *testing.T) {
+	home := clearLocalEmbeddingsEnv(t)
+	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
+	path := filepath.Join(home, "kata", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(t, os.WriteFile(path, []byte("timezone = 'UTC'\n"), 0600))
+	edited := []byte("timezone = 'Asia/Tokyo'\n")
+	settings := daemonSettings{restart: func() error {
+		require.NoError(t, os.WriteFile(path, edited, 0600))
+		return errors.New("restart failed")
+	}}
+	zone := "Europe/Paris"
+	require.ErrorContains(t, settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone}), "restart failed")
+	data, exists, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.True(t, exists)
+	require.Equal(t, edited, data)
+}
+
 func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
 	for _, tc := range []struct{ name, original string }{
 		{"table", "# header\ntimezone = 'UTC' # zone\n[backup]\ndir = '/old' # directory\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n"},
 		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n"},
 		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n"},
+		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			empty := ""
@@ -113,7 +165,11 @@ func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
 			require.NoError(t, err)
 			require.NotContains(t, doc, "timezone")
 			if b, ok := doc["backup"].(map[string]any); ok {
-				require.Empty(t, b)
+				require.NotContains(t, b, "dir")
+				require.NotContains(t, b, "retain")
+				if tc.name == "subtable" {
+					require.Equal(t, map[string]any{"future": true}, b["extra"])
+				}
 			}
 		})
 	}

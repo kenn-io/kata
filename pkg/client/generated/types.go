@@ -1952,6 +1952,7 @@ type DaemonSettings struct {
 	Backup       DaemonBackupSettings `json:"backup"`
 	BackupLocked bool                 `json:"backup_locked"`
 	CanChange    bool                 `json:"can_change"`
+	RestartError *string              `json:"restart_error,omitempty"`
 	Timezone     string               `json:"timezone" validate:"required"`
 }
 

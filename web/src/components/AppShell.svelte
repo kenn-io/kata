@@ -304,7 +304,7 @@
   // An unavailable section falls back to General without reading its data.
   let settingsSection = $derived.by<SettingsSectionID>(() => {
     if (route.view === 'credentials') return credentialAuditAvailable ? 'credentials' : 'appearance'
-    const section = route.section ?? 'appearance'
+    const section = route.section ?? 'search'
     return (section === 'access' && !accessAdministrationAvailable) ||
       (section === 'backups' && !daemonSettingsAvailable)
       ? 'appearance'

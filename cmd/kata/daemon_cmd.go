@@ -1494,14 +1494,22 @@ func runDaemonProcess(
 	}
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
+	webConfig := startup.Web
+	if startedForRestartFrom != "" && startedForRestartWebListen != "" && webConfig.Listen == startedForRestartWebConfig {
+		webConfig.Listen = startedForRestartWebListen
+	}
 	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
-		Config:      startup.Web,
+		Config:      webConfig,
 	})
 	if err != nil {
 		return err
+	}
+	if restart != nil && webEndpoint.Listener != nil && (!webEndpoint.OriginStable || webConfig.Listen != startup.Web.Listen) {
+		restart.webListen = webEndpoint.Endpoint.Address
+		restart.webConfig = startup.Web.Listen
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()
@@ -1790,13 +1798,13 @@ func runDaemonProcess(
 			rec.Metadata["mcp"] = "unavailable"
 		}
 	}
+	settings := &daemonSettings{config: *dcfg, storageID: ns.DBHash}
 	localSetup := &localEmbeddingsSetup{
 		embeddings: dcfg.Search.Embeddings, idle: idleAdmission,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
-	var restartSelf func() error
 	if restart != nil {
-		restartSelf = func() error {
+		restartSelf := func(exited func(error)) error {
 			var output bytes.Buffer
 			// The helper acquires the start lock before replacing this daemon.
 			return kitdaemon.StartDetached(context.WithoutCancel(ctx), kitdaemon.StartDetachedOptions{
@@ -1809,12 +1817,18 @@ func runDaemonProcess(
 					if err == nil {
 						return
 					}
-					localSetup.restartExited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
+					restartErr := fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String()))
+					exited(restartErr)
 				},
 			})
 		}
+		localSetup.restart = func() error { return restartSelf(localSetup.restartExited) }
+		settings.restart = func() error {
+			return restartSelf(func(err error) {
+				daemonLog.Printf("settings restart: %v", errors.Join(err, settings.restartExited()))
+			})
+		}
 	}
-	localSetup.restart = restartSelf
 	if pg, ok := store.(*pgstore.Store); ok {
 		localSetup.vectorReady = func(ctx context.Context) error {
 			idx, err := vector.OpenPostgres(ctx, pg.DB)
@@ -1824,8 +1838,6 @@ func runDaemonProcess(
 			return idx.Close()
 		}
 	}
-
-	settings := &daemonSettings{config: *dcfg, storageID: ns.DBHash, restart: restartSelf}
 
 	// Start the Events worker only after the last fallible startup step, so an
 	// earlier failure cannot leave it running past the store closing.

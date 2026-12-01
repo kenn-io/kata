@@ -211,18 +211,12 @@ func checkIssueIfMatch(raw string, revision int64) error {
 }
 
 // repeatZone picks the zone for the recurrence: --timezone, then the zone the
-// recurrence already has, then the issue's timezone metadata, then the
-// caller's own zone.
+// recurrence already has, then the issue's timezone metadata.
 func repeatZone(flagZone, recurrenceZone string, metadata map[string]jsontext.Value) (string, error) {
-	zone, err := recurrenceclient.ResolveZone(flagZone, recurrenceZone, metadataString(metadata, "timezone"), localTimeZoneName)
+	zone, err := recurrenceclient.ResolveZone(flagZone, recurrenceZone, metadataString(metadata, "timezone"))
 	switch {
 	case errors.Is(err, recurrenceclient.ErrLocalZone):
 		return "", &cliError{Message: `"Local" is not an IANA zone; pass --timezone with a name like Europe/Paris`, Kind: kindValidation, ExitCode: ExitValidation}
-	case errors.Is(err, recurrenceclient.ErrNoZone):
-		return "", &cliError{
-			Message: "no timezone known for this recurrence; pass --timezone with an IANA name like Europe/Paris",
-			Kind:    kindValidation, ExitCode: ExitValidation,
-		}
 	}
 	return zone, err
 }

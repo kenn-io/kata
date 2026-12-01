@@ -1332,7 +1332,7 @@ describe('AppShell', () => {
     )
     render(AppShell, {
       props: {
-        route: settingsRoute('search'),
+        route: settingsRoute(),
         snapshot: snapshot(),
         loading: false,
         daemons: [

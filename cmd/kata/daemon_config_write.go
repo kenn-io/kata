@@ -30,6 +30,44 @@ func readDaemonConfig(path string) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
+// writeConfigSnapshot refuses a changed config before atomically replacing it.
+func writeConfigSnapshot(path string, original []byte, existed bool, proposed []byte) error {
+	latest, latestExists, err := readDaemonConfig(path)
+	if err != nil {
+		return fmt.Errorf("read configuration before writing: %w", err)
+	}
+	if latestExists != existed || !bytes.Equal(latest, original) {
+		return fmt.Errorf("configuration %q changed; try again", path)
+	}
+	if bytes.Equal(original, proposed) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink())
+}
+
+// restoreConfigSnapshot preserves changes made after the proposed config was written.
+func restoreConfigSnapshot(path string, original []byte, existed bool, proposed []byte) (bool, error) {
+	if bytes.Equal(original, proposed) {
+		return false, nil
+	}
+	latest, latestExists, err := readDaemonConfig(path)
+	if err != nil {
+		return false, err
+	}
+	if !latestExists || !bytes.Equal(latest, proposed) {
+		return false, nil
+	}
+	if existed {
+		err = atomicfile.WriteFile(path, original, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink())
+	} else {
+		err = os.Remove(path)
+	}
+	return err == nil, err
+}
+
 // writeDaemonConfigAndRestart replaces the snapshot readDaemonConfig returned with proposed and restarts
 // this home's running daemons. It refuses when the file changed since the snapshot, and restores the
 // snapshot when a restart fails.
@@ -61,39 +99,16 @@ func writeDaemonConfigAndRestart(ctx context.Context, stderr io.Writer, path str
 	if err := requireRestartable(running); err != nil {
 		return err
 	}
-	latest, err := os.ReadFile(path) // #nosec G304 -- same config snapshot read before setup
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read configuration before writing: %w", err)
-	}
-	if (err == nil) != originalExists || !bytes.Equal(latest, original) {
-		return fmt.Errorf("configuration %q changed during setup; rerun the command", path)
-	}
-	if !bytes.Equal(original, proposed) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
-		}
-		if err := atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink()); err != nil {
-			return err
-		}
+	if err := writeConfigSnapshot(path, original, originalExists, proposed); err != nil {
+		return err
 	}
 	if _, _, err := restartRunningDaemons(ctx, ns, running, nil); err != nil {
-		if !bytes.Equal(original, proposed) {
-			latest, readErr := os.ReadFile(path) // #nosec G304 -- compare the snapshot before restoring it
-			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-				return errors.Join(err, readErr)
-			}
-			if readErr == nil && bytes.Equal(latest, proposed) {
-				var restoreErr error
-				if originalExists {
-					restoreErr = atomicfile.WriteFile(path, original, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink())
-				} else {
-					restoreErr = os.Remove(path)
-				}
-				if restoreErr != nil {
-					return errors.Join(err, restoreErr)
-				}
-				return fmt.Errorf("%w; configuration restored", err)
-			}
+		restored, restoreErr := restoreConfigSnapshot(path, original, originalExists, proposed)
+		if restoreErr != nil {
+			return errors.Join(err, restoreErr)
+		}
+		if restored {
+			return fmt.Errorf("%w; configuration restored", err)
 		}
 		return err
 	}

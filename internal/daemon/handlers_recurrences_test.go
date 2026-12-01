@@ -633,7 +633,11 @@ func TestPostRecurrenceAcceptedTimezoneProperty(t *testing.T) {
 			raw := readClose(t, resp)
 			require.Equal(rt, http.StatusCreated, resp.StatusCode, string(raw))
 			require.NoError(rt, json.Unmarshal(raw, &out))
-			require.Equal(rt, zone, out.Recurrence.Timezone)
+			wantZone := zone
+			if wantZone == "" {
+				wantZone = "UTC"
+			}
+			require.Equal(rt, wantZone, out.Recurrence.Timezone)
 			require.Equal(rt, rule, out.Recurrence.RRule)
 			require.Equal(rt, date, out.Recurrence.DTStart)
 			require.Equal(rt, title, out.Recurrence.TemplateTitle)
@@ -849,6 +853,7 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 		{"configured default", "America/New_York", "", "America/New_York"},
 		{"UTC default", "", "", "UTC"},
 		{"explicit timezone", "America/New_York", `,"timezone":"Europe/Paris"`, "Europe/Paris"},
+		{"explicit empty", "America/New_York", `,"timezone":""`, "America/New_York"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = tc.configured })

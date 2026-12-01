@@ -178,7 +178,7 @@ unedited issue.
 
 When you create a recurrence with
 `POST /api/v1/projects/{project_id}/recurrences`, use an IANA time zone such as
-`America/New_York` or `UTC`. Omit `timezone` to use the daemon's default time zone, or UTC if none is configured:
+`America/New_York` or `UTC`. Omit `timezone` or leave it empty to use the daemon's default time zone, or UTC if none is configured:
 
 ```json
 {

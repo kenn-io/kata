@@ -1536,6 +1536,8 @@ components:
           type: boolean
         can_change:
           type: boolean
+        restart_error:
+          type: string
         timezone:
           type: string
       required:

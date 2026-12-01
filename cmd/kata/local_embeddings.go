@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -25,7 +24,6 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -173,40 +171,19 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	}
 	applied := false
 	err = run.restart(ctx, func() error {
-		latest, err := os.ReadFile(path) // #nosec G304 -- same config snapshot read before installation
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("read configuration before writing: %w", err)
-		}
-		if (err == nil) != originalExists || !bytes.Equal(latest, original) {
-			return fmt.Errorf("configuration %q changed during setup; rerun the command", path)
-		}
-		if !bytes.Equal(original, proposed) {
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return err
-			}
-			if err := atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink()); err != nil {
-				return err
-			}
+		if err := writeConfigSnapshot(path, original, originalExists, proposed); err != nil {
+			return err
 		}
 		applied = true
 		return nil
 	})
 	if err != nil {
-		if applied && !bytes.Equal(original, proposed) {
-			latest, readErr := os.ReadFile(path) // #nosec G304 -- compare the snapshot before restoring it
-			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-				return "", errors.Join(err, readErr)
+		if applied {
+			restored, restoreErr := restoreConfigSnapshot(path, original, originalExists, proposed)
+			if restoreErr != nil {
+				return "", errors.Join(err, restoreErr)
 			}
-			if readErr == nil && bytes.Equal(latest, proposed) {
-				var restoreErr error
-				if originalExists {
-					restoreErr = atomicfile.WriteFile(path, original, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink())
-				} else {
-					restoreErr = os.Remove(path)
-				}
-				if restoreErr != nil {
-					return "", errors.Join(err, restoreErr)
-				}
+			if restored {
 				return "", fmt.Errorf("%w; configuration restored", err)
 			}
 		}

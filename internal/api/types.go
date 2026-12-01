@@ -1922,6 +1922,7 @@ type DaemonSettings struct {
 	Backup       DaemonBackupSettings `json:"backup"`
 	BackupLocked bool                 `json:"backup_locked"`
 	CanChange    bool                 `json:"can_change"`
+	RestartError string               `json:"restart_error,omitempty"`
 }
 
 // DaemonBackupSettings reports the effective backup schedule.

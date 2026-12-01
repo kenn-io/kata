@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -198,6 +199,73 @@ func TestDaemonLifecycle(t *testing.T) {
 	fixture := daemonLifecycle(t)
 	t.Run("update", func(t *testing.T) { testUpdateInstallDaemonLifecycle(t, fixture) })
 	t.Run("restart", func(t *testing.T) { testDaemonRestartLifecycle(t, fixture) })
+	t.Run("settings reconnect", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the default Windows listener already has a fixed address")
+		}
+		setupKataEnv(t)
+		f := fixture(t, "settings reconnect")
+		before := f.record()
+		origin := before.Metadata["web_origin"]
+		require.NotEmpty(t, origin)
+		jar, err := cookiejar.New(nil)
+		require.NoError(t, err)
+		browser := &http.Client{Jar: jar, Timeout: 15 * time.Second}
+		openSession := func() api.UISessionResponse {
+			code, body, err := httpDoJSONHeaders(t.Context(), browser, http.MethodPost, origin+"/api/v1/ui/session/local", map[string]string{"return_path": "/kata"}, map[string]string{"Origin": origin})
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, code, string(body))
+			var session api.UISessionResponse
+			require.NoError(t, json.Unmarshal(body, &session))
+			return session
+		}
+		session := openSession()
+		code, body, err := httpDoJSONHeaders(t.Context(), browser, http.MethodPut, origin+"/api/v1/daemon/settings", map[string]any{"timezone": "Europe/Paris"}, map[string]string{"Origin": origin, "X-Kata-Web-Session": session.Session, "X-Kata-CSRF": session.CSRF})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusAccepted, code, string(body))
+		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the replacement to publish its runtime record
+			after := f.record()
+			return after.StartedAt.After(before.StartedAt)
+		}, 30*time.Second, 50*time.Millisecond)
+		require.Equal(t, origin, f.record().Metadata["web_origin"])
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
+		require.NoError(t, err)
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		defer func() { _ = response.Body.Close() }()
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		session = openSession()
+		code, body, err = httpDoJSONHeaders(t.Context(), browser, http.MethodGet, origin+"/api/v1/daemon/settings", nil, map[string]string{"X-Kata-Web-Session": session.Session})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code, string(body))
+		var status api.DaemonSettings
+		require.NoError(t, json.Unmarshal(body, &status))
+		require.Equal(t, "Europe/Paris", status.Timezone)
+	})
+	t.Run("settings restart rejected", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("uses a shell replacement executable")
+		}
+		setupKataEnv(t)
+		f := fixture(t, "settings restart rejected")
+		before := f.record()
+		stub := f.binary + ".next"
+		require.NoError(t, os.WriteFile(stub, []byte("#!/bin/sh\nexit 1\n"), 0700)) // #nosec G306 -- the isolated replacement fixture must be executable
+		require.NoError(t, os.Rename(stub, f.binary))
+		httpClient, baseURL := client.LocalHTTPClient(before.Endpoint().ConfigAddress())
+		httpClient.Timeout = 15 * time.Second
+		code, body, err := httpDoJSON(t.Context(), httpClient, http.MethodPut, baseURL+"/api/v1/daemon/settings", map[string]any{"timezone": "Europe/Paris"})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusAccepted, code, string(body))
+		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the detached helper to report failure
+			_, body, err := httpDoJSON(t.Context(), httpClient, http.MethodGet, baseURL+"/api/v1/daemon/settings", nil)
+			var status api.DaemonSettings
+			return err == nil && json.Unmarshal(body, &status) == nil && status.RestartError != ""
+		}, 10*time.Second, 20*time.Millisecond)
+		_, err = os.Stat(filepath.Join(f.home, "config.toml"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+		require.Equal(t, before.StartedAt, f.record().StartedAt)
+	})
 	t.Run("settings helper exit", func(t *testing.T) {
 		setupKataEnv(t)
 		f := fixture(t, "settings helper exit")
