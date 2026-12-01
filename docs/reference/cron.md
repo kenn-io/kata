@@ -12,6 +12,9 @@ You can browse jobs, runs, and workflows for the current project in `kata tui` u
 
 For a run organized as dependent issues with human approval, see [Gated workflows](../workflows/gated-workflows.md).
 
+Before authoring a job, read [Author cron jobs with an agent](../guide/cron-authoring.md)
+or run `kata cron guide` for decision rules matched to your CLI.
+
 ## Declared inputs
 
 For example, a workflow definition can include:

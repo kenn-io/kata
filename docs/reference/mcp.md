@@ -606,13 +606,16 @@ guide. Call it with no arguments to list the catalog, or pass a guide name:
 
 In Kata 0.23.0 and later, the available guide names are `setup`, `quickstart`,
 `workflow`, `issues`, `claiming`, `closing`, `teammates`, `scheduling`, and
-`events`. Read `workflow` at the start of a session and before your first
-write. `quickstart` walks through search, creation, ownership, findings, and
-completion using native JSON tool calls. The guides describe the connected
-server's scope, section loaders, required idempotency keys, and typed close
-evidence without requiring shell commands. The Markdown body comes back once
-as text content, while structured content holds the guide's name, title, and
-summary. `setup` also returns `managed_block`.
+`events`. Newer servers add `cron`, which returns the embedded
+[cron authoring guide](../guide/cron-authoring.md) that `kata cron guide`
+prints; read it before defining a cron job. Read `workflow` at the start of a
+session and before your first write. `quickstart` walks through search,
+creation, ownership, findings, and completion using native JSON tool calls.
+The guides describe the connected server's scope, section loaders, required
+idempotency keys, and typed close evidence without requiring shell commands.
+The Markdown body comes back once as text content, while structured content
+holds the guide's name, title, and summary. `setup` also returns
+`managed_block`.
 
 ### Install MCP-only instructions
 
