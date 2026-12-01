@@ -16,6 +16,8 @@ require Kata 0.19.0 or later. Direct-spoke enrollment uses daemon-owner
 credentials. In identity mode, the owner uses the bootstrap token and names an
 existing hub account with `--actor`.
 
+For abandoned adapter evidence, see [stale running runs](../reference/cron.md#stale-running-runs).
+
 Use this page for operator details:
 
 | Task | Start here |

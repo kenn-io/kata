@@ -57,8 +57,8 @@ type ServerConfig struct {
 	// UIStore supplies coherent browser projections. Nil defaults to DB when
 	// the configured storage backend implements db.UIStore.
 	UIStore db.UIStore
-	// UIClock supplies the current time for browser readiness.
-	// Nil uses time.Now. Tests inject it to verify timed schedule transitions.
+	// UIClock supplies the current time for browser readiness, token status,
+	// and cron run staleness. Nil uses the system clock.
 	UIClock func() time.Time
 	// DefaultTimezone applies to civil schedules without an issue-level
 	// timezone. Empty preserves the UTC default.

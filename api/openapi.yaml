@@ -1343,6 +1343,8 @@ components:
         revision:
           format: int64
           type: integer
+        staleness:
+          $ref: "#/components/schemas/RunStaleness"
         started_at:
           format: date-time
           type: string
@@ -6954,6 +6956,24 @@ components:
         - status
         - import
       type: object
+    RunStaleness:
+      additionalProperties: true
+      properties:
+        basis:
+          enum:
+            - timeout_seconds
+            - default
+          type: string
+        stale:
+          type: boolean
+        stale_at:
+          format: date-time
+          type: string
+      required:
+        - stale
+        - stale_at
+        - basis
+      type: object
     SearchHit:
       additionalProperties: true
       properties:
@@ -7932,7 +7952,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.78.0
+  version: 0.79.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
