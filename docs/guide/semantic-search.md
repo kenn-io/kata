@@ -49,8 +49,11 @@ every project on the daemon. **Turn on** downloads any missing files and saves
 the setting. When prompted, choose **Restart daemon** and confirm.
 
 Every project and client on the daemon disconnects briefly during the restart.
-Kata keeps the browser address after the restart when it is available. Direct local sessions reconnect automatically, while token-login users log in again. Only a
-local owner session or a daemon access administrator can use this action. Other
+Kata keeps the browser address after the restart when it is available. Direct
+local sessions reconnect automatically, while token-login users log in again.
+If the address changes, run `kata ui` to reopen it; if the daemon uses a custom
+home, set `KATA_HOME` first. Only a local owner session or a daemon access
+administrator can use this action. Other
 viewers, including viewers connected through the daemon switcher, see the
 status.
 
