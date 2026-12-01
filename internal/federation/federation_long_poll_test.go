@@ -220,16 +220,16 @@ func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *h
 	t.Helper()
 	target, err := url.Parse(h.hubURL)
 	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.ErrorLog = log.New(io.Discard, "", 0)
-	direct := proxy.Director
-	proxy.Director = func(r *http.Request) {
-		direct(r)
-		if h.oldHub {
-			query := r.URL.Query()
-			query.Del("wait")
-			r.URL.RawQuery = query.Encode()
-		}
+	proxy := &httputil.ReverseProxy{
+		ErrorLog: log.New(io.Discard, "", 0),
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+			if h.oldHub {
+				query := r.Out.URL.Query()
+				query.Del("wait")
+				r.Out.URL.RawQuery = query.Encode()
+			}
+		},
 	}
 	proxy.ModifyResponse = func(response *http.Response) error {
 		h.hideWatch(response)
