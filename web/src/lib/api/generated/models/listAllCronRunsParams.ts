@@ -11,12 +11,24 @@ export type ListAllCronRunsParams = {
    */
   limit?: number
   before_uid?: string
-  status?: string[]
-  issue_uid?: string
-  executor_label?: string
-  teammate?: string
   /**
-   * Inclusive recording time (created_at), as an RFC 3339 instant
+   * Repeatable; matches any listed run status
    */
-  since?: string
+  status?: string[]
+  /**
+   * Repeatable; matches any listed issue UID
+   */
+  issue_uid?: string[]
+  /**
+   * Repeatable; matches any listed executor label
+   */
+  executor_label?: string[]
+  /**
+   * Repeatable; matches any listed teammate
+   */
+  teammate?: string[]
+  /**
+   * Inclusive recording time (created_at) as an RFC 3339 instant; when repeated, the latest applies
+   */
+  since?: string[]
 }

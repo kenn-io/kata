@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-29
+last_edited: 2026-11-30
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -548,49 +548,36 @@ An adapter with a machine-readable cause for a run's outcome starts `summary.mes
 
 ## Read cron across projects
 
-HTTP API `0.39.0` adds fleet reads on the selected daemon:
+HTTP API `0.79.0` lets one request read cron jobs or runs across projects on the selected daemon, and lets both run lists filter before paging:
 
 | Route | Scope and parameters |
 | --- | --- |
-| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set. `include_deleted=true` includes job tombstones. |
-| `GET /api/v1/cron/runs` | Active authorized projects; repeated `project_ids`, run filters below, `limit` and `before_uid`. |
+| `GET /api/v1/cron/jobs` | Active authorized projects; repeated `project_ids` narrows the set. `include_deleted=true` includes job tombstones. The list is not paginated. |
+| `GET /api/v1/cron/runs` | Active authorized projects; repeated `project_ids`, the run filters below, `limit`, and `before_uid`. |
 | `GET /api/v1/projects/{project_id}/cron/runs` | One active authorized project; the same run filters and paging. |
 
-Fleet responses include `projects`, an array of `{id, uid, name}` for projects
-referenced by their rows. Archived projects are excluded even with
-`include_deleted`. Job tombstones do not hide retained run history. Ordinary
-project read authority applies; issue-subtree credentials cannot read cron.
-Omitting `project_ids` selects the authorized active set. Explicit empty,
-nonpositive or malformed project IDs are rejected.
+Fleet responses include `projects`, an array of `{id, uid, name}` for the projects their rows reference. Archived projects are excluded, even with `include_deleted`. Job tombstones do not hide retained run history. Ordinary project read authority applies, and issue-subtree credentials cannot read cron. Omitting `project_ids` selects every active project the caller may read. A nonpositive or malformed project ID returns `400 validation`. As on the global issue list, an unknown project ID selects nothing; a restricted credential gets `404` for a project it cannot read.
 
-Run filters intersect before the page limit:
+Every run filter except `job_uid` can be repeated. Values of one parameter are alternatives, and different parameters must all match. Filters apply before the page limit:
 
 | Parameter | Match |
 | --- | --- |
-| `status` (repeatable) | Any selected status: `running`, `succeeded`, `failed`, `cancelled`, `unknown`. |
-| `job_uid` | Exact job UID. |
-| `issue_uid` | Exact issue UID, including retained evidence for a removed issue. |
-| `executor_label` | Exact runtime label, 1–256 bytes of nonblank UTF-8. |
-| `teammate` | Exact teammate handle. |
-| `since` | Inclusive recording time (`created_at`), as an RFC 3339 instant. |
+| `status` | Any listed status: `running`, `succeeded`, `failed`, `cancelled`, or `unknown`. |
+| `job_uid` | The job UID. |
+| `issue_uid` | Any listed issue UID, including retained evidence for a removed issue. |
+| `executor_label` | Any listed executor label. A filter value follows the observation rule (1 to 256 bytes of nonblank UTF-8), so every stored label can be selected. |
+| `teammate` | Any listed teammate name. |
+| `since` | Runs recorded (`created_at`) at or after an RFC 3339 instant. When repeated, the latest instant applies. |
 
-Runs page across projects by `created_at DESC, uid DESC`; `limit` defaults to
-100; HTTP accepts values from 0 (the default) through 100 and rejects larger values. Use the returned `next_before_uid` for the next page.
-The anchor must belong to the same active authorized project selection, but
-need not still match mutable filters. Missing and inaccessible global anchors
-return the same `400 validation` error. Unchanged data traverses without gaps or
-duplicates; paging does not freeze concurrent updates.
+A blank value, such as `teammate=`, returns `400 validation` rather than dropping that filter. An empty `job_uid` or `before_uid` is still treated as omitted.
 
-Run responses include an optional `filters` object containing the applied
-`status`, `job_uid`, `issue_uid`, `executor_label`, `teammate` and `since` values.
-Empty predicates are omitted; statuses are sorted and deduplicated, UIDs are
-uppercase and instants are UTC. Clients using new filters must check this echo
-and refuse missing or different predicates, because older daemons can ignore
-unknown query parameters. Unknown future echo fields can be ignored.
+Runs are ordered by `created_at` and then `uid`, newest first. `limit` accepts 0 through 100, and both 0 and omission mean 100. Pass the returned `next_before_uid` as `before_uid` for the next page. The cursor run must belong to the selected projects but need not match the filters. A cursor that is missing or outside the selection returns `404 not_found` on both run routes. Unchanged data pages without gaps or duplicates; paging does not freeze concurrent updates.
 
-Fleet reads use local data as replicated. A personal hub shows its replicas at
-their last sync; selecting a company hub reads that hub's view. These reads do
-not forward requests or launch execution.
+Run responses include `filters`, the applied predicates: `status`, `issue_uid`, `executor_label`, and `teammate` as sorted, distinct arrays, `job_uid`, and the effective `since`. UIDs are uppercase, the instant is UTC, and an empty predicate is omitted. An empty page still carries its filters. An older daemon ignores query parameters it does not know, so a client that sends filters must check this echo and refuse a response whose filters are missing or different. Clients can ignore echo fields they do not recognize.
+
+Fleet reads use local data as replicated. A personal hub shows its replicas as of their last sync, and selecting a company hub reads that hub's view. These reads do not forward requests or launch execution.
+
+A fleet page sorts every run that matches its filters in the selected projects, using the existing per-project indexes; a global time index would need a schema change. Narrow large histories with `project_ids`, `since`, or `status`.
 
 ## Native issue planning dates
 

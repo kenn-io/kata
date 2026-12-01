@@ -3,11 +3,11 @@
  */
 
 export interface CronRunFilters {
-  executor_label?: string
-  issue_uid?: string
+  executor_label?: string[]
+  issue_uid?: string[]
   job_uid?: string
   since?: string
   status?: string[]
-  teammate?: string
+  teammate?: string[]
   [key: string]: unknown
 }
