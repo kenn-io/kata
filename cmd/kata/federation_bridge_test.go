@@ -66,7 +66,7 @@ func TestFederationBridgeStatusUsesLocalProject(t *testing.T) {
 		calls++
 		require.Equal(t, http.MethodGet, r.Method)
 		require.Equal(t, "/api/v1/federation/bridges/shared-replica", r.URL.Path)
-		writeFederationRebindJSON(t, w, map[string]any{"project_name": "shared-replica", "project_uid": "00000000000000000000000003", "hub_catalog": "example-hub", "hub_url": "https://hub.example", "upstream_account": "member", "local_account": "local-member", "direction": "bidirectional", "state": "enrollment_pending", "credential_status": "enrollment_pending"})
+		writeFederationRebindJSON(t, w, map[string]any{"project_name": "shared-replica", "project_uid": "00000000000000000000000003", "hub_catalog": "example-hub", "hub_url": "https://hub.example", "upstream_account": "member", "local_account": "local-member", "direction": "bidirectional", "state": "offline", "credential_status": "enrollment_pending", "federation": map[string]any{"last_error": "relay artifact exchange failed: 404"}})
 	})
 	out, err := runFederationRebindAgainstServer(t, server.URL, "--json", "--project", "shared-replica", "federation", "bridge", "status")
 	require.NoError(t, err)
@@ -74,12 +74,6 @@ func TestFederationBridgeStatusUsesLocalProject(t *testing.T) {
 	require.Contains(t, out, "enrollment_pending")
 	require.Contains(t, out, "local-member")
 	require.NotContains(t, out, "spoke-daemon-secret")
-}
-
-func TestFederationBridgeStatusShowsFederationError(t *testing.T) {
-	server := newFederationRebindCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
-		writeFederationRebindJSON(t, w, map[string]any{"project_name": "shared-replica", "state": "offline", "direction": "bidirectional", "federation": map[string]any{"last_error": "relay artifact exchange failed: 404"}})
-	})
 	for _, tc := range []struct{ mode, want string }{
 		{"human", "last error: relay artifact exchange failed: 404"},
 		{"agent", `last_error="relay artifact exchange failed: 404"`},
