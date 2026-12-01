@@ -2,13 +2,11 @@ package federation
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -174,11 +172,7 @@ func TestSyncRetryClassification(t *testing.T) {
 		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
 		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
-		{"no answer", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection dropped")}}, syncRetryUnavailable, 0},
-		{"TLS certificate", &url.Error{Op: "Get", URL: "https://hub.example", Err: x509.UnknownAuthorityError{}}, syncRetryUnavailable, 0},
-		{"timeout", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.DeadlineExceeded}, syncRetryUnavailable, 0},
-		{"invalid scheme", &url.Error{Op: "Get", URL: "bad://hub.example", Err: errors.New("unsupported protocol scheme")}, "", 0},
-		{"canceled", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.Canceled}, "", 0},
+		{"no answer", &HubStatusError{Err: errors.New("connection dropped")}, syncRetryUnavailable, 0},
 		{"bad request", &HubStatusError{StatusCode: http.StatusBadRequest}, "", 0},
 		{"conflict", &HubStatusError{StatusCode: http.StatusConflict}, "", 0},
 		{"forbidden", refusedSyncError(http.StatusForbidden), syncRetryRefused, http.StatusForbidden},
@@ -199,6 +193,40 @@ func TestSyncRetryClassification(t *testing.T) {
 			require.Equal(t, tc.status, status)
 		})
 	}
+}
+
+func TestSyncRetryUntrustedTLSHub(t *testing.T) {
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer hub.Close()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
+	require.NoError(t, err)
+	_, err = (replicationDoer{client: &http.Client{}}).Do(t.Context(), req)
+	require.Error(t, err)
+	reason, status, _ := classifySyncRetry(err)
+	require.Equal(t, syncRetryUnavailable, reason)
+	require.Zero(t, status)
+}
+
+func TestReplicationDoerClassifiesTransportFailure(t *testing.T) {
+	want := errors.New("transport failed")
+	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(*http.Request) (*http.Response, error) { return nil, want })}}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example/events", nil)
+	require.NoError(t, err)
+	_, err = doer.Do(t.Context(), req)
+	require.ErrorIs(t, err, want)
+	reason, status, _ := classifySyncRetry(err)
+	require.Equal(t, syncRetryUnavailable, reason)
+	require.Zero(t, status)
+	require.False(t, isPoisonedFederationPushError(err))
+	routeRefused, leadDenied := watchRefusal(err)
+	require.False(t, routeRefused)
+	require.False(t, leadDenied)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = doer.Do(ctx, req)
+	require.Error(t, err)
+	reason, _, _ = classifySyncRetry(err)
+	require.Empty(t, reason)
 }
 
 func TestHubAskedToWaitWhenRefusalAndUnavailableAreJoined(t *testing.T) {

@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -24,12 +25,13 @@ import (
 
 var errRelayCrossProjectLinks = errors.New("hub relay cross-project links refusal")
 
-// HubStatusError reports a non-2xx response from the configured hub.
+// HubStatusError reports a failed response or request to the configured hub.
 type HubStatusError struct {
 	relayCrossProjectLinks bool
 	Path                   string
 	StatusCode             int
 	Body                   string
+	Err                    error
 	// RetryAfter is the hub's Retry-After hint, or zero when it sent none.
 	RetryAfter time.Duration
 }
@@ -49,8 +51,13 @@ func (e *HubStatusError) HTTPBody() string { return e.Body }
 func (e *HubStatusError) HTTPRetryAfter() time.Duration { return e.RetryAfter }
 
 func (e *HubStatusError) Error() string {
+	if e.StatusCode == 0 {
+		return fmt.Sprintf("hub %s: no answer: %v", e.Path, e.Err)
+	}
 	return fmt.Sprintf("hub %s returned %d: %s", e.Path, e.StatusCode, e.Body)
 }
+
+func (e *HubStatusError) Unwrap() error { return e.Err }
 
 // Client is the outbound hub client used by pull replication.
 type Client struct {
@@ -411,25 +418,14 @@ func (c *Client) AckRelayDeliveries(ctx context.Context, projectID, epoch int64,
 // Keep the replication error body bounded before the generated runtime reads it.
 type replicationDoer struct{ client *http.Client }
 
-type replicationBody struct{ io.ReadCloser }
-
-type replicationReadError struct{ error }
-
-func (e replicationReadError) Unwrap() error { return e.error }
-
-func (b replicationBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return n, replicationReadError{err}
-	}
-	return n, err
-}
-
 func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	resp, err := d.client.Do(req.WithContext(ctx)) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, &HubStatusError{Path: req.URL.Path, Err: err}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
@@ -449,7 +445,15 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 		_ = resp.Body.Close()
 		return nil, err
 	}
-	resp.Body = replicationBody{resp.Body}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, &HubStatusError{Path: req.URL.Path, Err: err}
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
 }
 
