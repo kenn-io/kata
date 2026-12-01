@@ -58,6 +58,7 @@ func FoldEvents(events []FoldEvent) FoldProjection {
 	for _, e := range ordered {
 		p.apply(e)
 	}
+	p.parentsByChild = nil
 	return p
 }
 
@@ -748,10 +749,7 @@ func (p *FoldProjection) clearOlderParents(childUID, keepParentUID string, clock
 	for parentUID := range p.parentsByChild[childUID] {
 		key := FoldLinkKey{FromUID: childUID, ToUID: parentUID, Type: "parent"}
 		state := p.Links[key]
-		if parentUID == keepParentUID || !state.Present {
-			continue
-		}
-		if compareClock(state.Clock, clock) > 0 {
+		if parentUID == keepParentUID || compareClock(state.Clock, clock) > 0 {
 			continue
 		}
 		p.Links[key] = FoldElementState{Present: false, Clock: clock, Author: state.Author}
