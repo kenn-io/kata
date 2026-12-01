@@ -180,14 +180,9 @@ func refreshSpokeClaimStatusForGate(
 		if isTransportClaimError(err) || isOfflineClaimHubStatusError(err) {
 			return nil
 		}
-		var pending bool
-		var statusErr *claimHubStatusError
-		if binding.Role == db.FederationRoleSpoke && binding.PushEnabled && errors.As(err, &statusErr) && statusErr != nil && statusErr.StatusCode == http.StatusNotFound && hubStatusErrorCode(statusErr) == "issue_not_found" {
-			var pendingErr error
-			pending, pendingErr = pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
-			if pendingErr != nil {
-				return internalAPIError(pendingErr)
-			}
+		pending, pendingErr := isPendingSpokePushClaimStatusMiss(ctx, cfg, binding, issue, err)
+		if pendingErr != nil {
+			return pendingErr
 		}
 		var status *claimHubStatusError
 		missingRelayIssue := result != nil && binding.RelayConfig != nil && errors.As(err, &status) && status != nil && status.StatusCode == http.StatusNotFound && (hubStatusErrorCode(status) == "issue_not_found" || hubStatusErrorCode(status) == "hub_claim_failed")
@@ -210,6 +205,30 @@ func refreshSpokeClaimStatusForGate(
 		return claimAPIError(err)
 	}
 	return nil
+}
+
+func isPendingSpokePushClaimStatusMiss(
+	ctx context.Context,
+	cfg ServerConfig,
+	binding db.FederationBinding,
+	issue db.Issue,
+	err error,
+) (bool, error) {
+	var statusErr *claimHubStatusError
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound {
+		return false, nil
+	}
+	if hubStatusErrorCode(statusErr) != "issue_not_found" {
+		return false, nil
+	}
+	if binding.Role != db.FederationRoleSpoke || !binding.PushEnabled {
+		return false, nil
+	}
+	pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
+	if err != nil {
+		return false, internalAPIError(err)
+	}
+	return pending, nil
 }
 
 func hubStatusErrorCode(err *claimHubStatusError) string {

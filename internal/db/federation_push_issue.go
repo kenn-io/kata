@@ -6,9 +6,9 @@ const federationMaterializingPageSize = 100
 
 // PendingFederationMaterializingEventID returns the latest unacknowledged local
 // create, snapshot or move of issueUID above the project's push cursor, or zero
-// when the hub already has the issue. A later move or snapshot supersedes an
-// earlier creation. It reads only the issue's own events, so an unrelated push
-// backlog is never loaded.
+// when no unacknowledged materializing event remains. A later move or snapshot
+// supersedes an earlier creation. It reads only the issue's own events, so an
+// unrelated push backlog is never loaded.
 func PendingFederationMaterializingEventID(ctx context.Context, store Storage, projectID, cursor int64, issueUID string) (int64, error) {
 	// This is internal federation transport over a binding the caller already
 	// validated, and a delivery must see every event of the issue, including a
