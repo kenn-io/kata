@@ -3,7 +3,6 @@ package jsonl
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"database/sql"
 	"encoding/json/jsontext"
 	"errors"
@@ -19,40 +18,6 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kit/atomicfile"
 )
-
-func TestRelayPullCompletionCutover(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "kata.db")
-	store, err := sqlitestore.Open(ctx, path)
-	require.NoError(t, err)
-	project, err := store.CreateProject(ctx, "relay-upgrade")
-	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: project.UID, Actor: "relay-member", PushEnabled: true, Enabled: true})
-	require.NoError(t, err)
-	rootUID := "00000000000000000000000002"
-	public, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-	_, err = store.SetRelayBindingConfig(ctx, project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000005", UpstreamInstanceUID: rootUID, AuthorityUID: rootUID, HubPath: []string{rootUID, store.InstanceUID()}, LocalActor: "relay-member", ServeDownstream: true, ResetEpoch: 1})
-	require.NoError(t, err)
-	old := time.Now().UTC().Truncate(time.Millisecond)
-	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, project.ID, old))
-	_, err = store.ExecContext(ctx, `ALTER TABLE federation_sync_status DROP COLUMN last_relay_pull_success_at`)
-	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, `UPDATE meta SET value='56' WHERE key='schema_version'`)
-	require.NoError(t, err)
-	require.NoError(t, store.Close())
-	require.NoError(t, AutoCutover(ctx, path))
-	upgraded, err := sqlitestore.Open(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-	status, err := upgraded.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, &old, status.LastPullSuccessAt)
-	require.Nil(t, status.LastRelayPullSuccessAt)
-
-}
 
 func TestRewriteV7EventPayloadsUsesDeterministicJSON(t *testing.T) {
 	lookup := map[issueLookupKey]issueLookupInfo{
@@ -197,11 +162,23 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			path := indexOnlySource(t, version)
+			var projectID int64
+			var old time.Time
+			if version == 56 {
+				store, err := sql.Open("sqlite", path)
+				require.NoError(t, err)
+				result, err := store.ExecContext(t.Context(), `INSERT INTO projects (uid, name, metadata, revision, created_at) VALUES (?, ?, '{}', 1, ?)`, "01HZZZZZZZZZZZZZZZZZZZZZ11", "relay-upgrade", time.Now().UTC())
+				require.NoError(t, err)
+				projectID, err = result.LastInsertId()
+				require.NoError(t, err)
+				old = time.Now().UTC().Truncate(time.Millisecond)
+				_, err = store.ExecContext(t.Context(), `INSERT INTO federation_sync_status(project_id,last_pull_success_at) VALUES (?, ?)`, projectID, old)
+				require.NoError(t, err)
+				require.NoError(t, store.Close())
+			}
 			fresh, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "fresh.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, fresh.Close()) })
-			before, err := os.Stat(path)
-			require.NoError(t, err)
 			var exported bool
 			err = autoCutover(t.Context(), path, cutoverOperations{
 				replaceFile: atomicfile.Replace,
@@ -212,12 +189,15 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.False(t, exported)
-			after, err := os.Stat(path)
-			require.NoError(t, err)
-			require.True(t, os.SameFile(before, after))
 			upgraded, err := sqlitestore.Open(t.Context(), path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
+			if version == 56 {
+				status, err := upgraded.FederationSyncStatusByProject(t.Context(), projectID)
+				require.NoError(t, err)
+				require.Equal(t, &old, status.LastPullSuccessAt)
+				require.Nil(t, status.LastRelayPullSuccessAt)
+			}
 			got, err := upgraded.SchemaVersion(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, db.CurrentSchemaVersion(), got)

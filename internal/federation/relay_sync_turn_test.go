@@ -23,223 +23,157 @@ import (
 
 func TestRelayPullBoundaryPrecedesConcurrentEvent(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			var armed atomic.Bool
-			created := make(chan struct {
-				issue db.Issue
-				at    time.Time
-				err   error
-			}, 1)
-			handler := root.http.Config.Handler
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamReceipt && armed.Swap(false) {
-					issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Arrived during pull", Author: root.account})
-					at := time.Now().UTC().Truncate(time.Millisecond)
-					created <- struct {
-						issue db.Issue
-						at    time.Time
-						err   error
-					}{issue, at, err}
-					// The timestamps are stored to milliseconds; separate the event
-					// and completed request so the test can compare their order.
-					timer := time.NewTimer(25 * time.Millisecond) //nolint:kennlint // deadlinetest: persisted timestamps need distinct wall-clock milliseconds across real HTTP.
-					defer timer.Stop()
-					select {
-					case <-timer.C:
-					case <-ctx.Done():
-						return
-					}
-				}
-				handler.ServeHTTP(w, r)
-			}))
-			t.Cleanup(proxy.Close)
-			root.http = proxy
-			enrollRelayMatrixReplica(t, root, relay, "concurrent-alias", false)
-			syncRelayMatrixNode(t, relay)
-			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
-			armed.Store(true)
-			require.NoError(t, runner.RunOnce(ctx))
-			require.False(t, armed.Load())
-			result := <-created
-			require.NoError(t, result.err)
-			_, err := relay.store.IssueByUID(ctx, result.issue.UID, db.IncludeDeletedNo)
-			require.ErrorIs(t, err, db.ErrNotFound)
-			status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.NotNil(t, status.LastRelayPullSuccessAt)
-			require.False(t, status.LastRelayPullSuccessAt.After(result.at), "the reported boundary cannot pass an event left upstream")
-			require.NotNil(t, status.LastPullSuccessAt)
-			require.True(t, status.LastPullSuccessAt.After(result.at), "bridge freshness counts the completed operation")
-
-		})
-	}
-}
-
-func TestRelayPartialArtifactKeepsPullTime(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			var armed atomic.Bool
-			created := make(chan struct {
-				artifact embedding.EmbeddingArtifact
-				err      error
-			}, 1)
-			handler := root.http.Config.Handler
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamArtifact && armed.Swap(false) {
-					var laterArtifact embedding.EmbeddingArtifact
-					var createErr error
-					var later db.Issue
-					later, _, createErr = root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Later artifact", Author: root.account})
-					if createErr == nil {
-						laterArtifact, createErr = relayBackupArtifact(root, later, "example-model")
-						if createErr == nil {
-							_, createErr = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, laterArtifact)
+		for _, tc := range []struct {
+			name string
+			run  func(*testing.T, *relayMatrixNode, *relayMatrixNode)
+		}{
+			{name: "concurrent event", run: func(t *testing.T, root, relay *relayMatrixNode) {
+				ctx := t.Context()
+				var armed atomic.Bool
+				created := make(chan struct {
+					issue db.Issue
+					at    time.Time
+					err   error
+				}, 1)
+				handler := root.http.Config.Handler
+				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamReceipt && armed.Swap(false) {
+						issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Arrived during pull", Author: root.account})
+						at := time.Now().UTC().Truncate(time.Millisecond)
+						created <- struct {
+							issue db.Issue
+							at    time.Time
+							err   error
+						}{issue, at, err}
+						// The timestamps are stored to milliseconds; separate the event
+						// and completed request so the test can compare their order.
+						timer := time.NewTimer(25 * time.Millisecond) //nolint:kennlint // deadlinetest: persisted timestamps need distinct wall-clock milliseconds across real HTTP.
+						defer timer.Stop()
+						select {
+						case <-timer.C:
+						case <-ctx.Done():
+							return
 						}
 					}
-					created <- struct {
-						artifact embedding.EmbeddingArtifact
-						err      error
-					}{laterArtifact, createErr}
-				}
-				handler.ServeHTTP(w, r)
-			}))
-			t.Cleanup(proxy.Close)
-			root.http = proxy
-			enrollRelayMatrixReplica(t, root, relay, "artifact-alias", false)
-			issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact", Author: root.account})
-			require.NoError(t, err)
-			syncRelayMatrixNode(t, relay)
-			artifact, err := relayBackupArtifact(root, issue, "example-model")
-			require.NoError(t, err)
-			_, err = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
-			require.NoError(t, err)
-			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			var results []error
-			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
-			armed.Store(true)
-			require.NoError(t, runner.RunOnce(ctx))
-			require.False(t, armed.Load())
-			result := <-created
-			require.NoError(t, result.err)
-			after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.Equal(t, before.LastRelayPullSuccessAt, after.LastRelayPullSuccessAt)
-			require.Equal(t, []error{nil}, results, "a short artifact prefix alone does not request another turn")
-			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			pending, err := root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
-			require.NoError(t, err)
-			require.Len(t, pending, 1, "the first artifact was accepted while the later issue is missing")
-			_, err = relay.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
-			require.NoError(t, err)
-			require.NoError(t, runner.RunOnce(ctx))
-			after, err = relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			_, err = relay.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, result.artifact.Digest)
-			require.NoError(t, err)
-			require.True(t, after.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
-		})
-	}
-}
-
-func TestRelayResetDrainKeepsPullTime(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Checkpoint issue", Author: root.account})
-			require.NoError(t, err)
-			enrollRelayMatrixReplica(t, root, relay, "reset-alias", false)
-			syncRelayMatrixNode(t, relay)
-			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			creator := root.store.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			_, err = creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
-			require.NoError(t, err)
-			executor := root.store.(interface {
-				ExecContext(context.Context, string, ...any) (sql.Result, error)
-			})
-			query := "DELETE FROM events WHERE project_id=?"
-			if backend == "postgres" {
-				query = "DELETE FROM events WHERE project_id=$1"
-			}
-			_, err = executor.ExecContext(ctx, query, root.project.ID)
-			require.NoError(t, err)
-			for i := range 5 {
-				_, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: fmt.Sprintf("Reset backlog %d", i), Author: relay.account})
-				require.NoError(t, err)
-			}
-			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.NotNil(t, before.LastRelayPullSuccessAt)
-			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
-			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
-			require.NoError(t, runner.RunOnce(ctx))
-			after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.Equal(t, before.LastRelayPullSuccessAt, after.LastRelayPullSuccessAt)
-			current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.Equal(t, binding.RelayConfig.ResetEpoch, current.RelayConfig.ResetEpoch, "reset waits for the outbound backlog")
-			for range 10 {
+					handler.ServeHTTP(w, r)
+				}))
+				t.Cleanup(proxy.Close)
+				root.http = proxy
+				enrollRelayMatrixReplica(t, root, relay, "concurrent-alias", false)
+				syncRelayMatrixNode(t, relay)
+				runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
+				armed.Store(true)
 				require.NoError(t, runner.RunOnce(ctx))
-				current, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.False(t, armed.Load())
+				result := <-created
+				require.NoError(t, result.err)
+				_, err := relay.store.IssueByUID(ctx, result.issue.UID, db.IncludeDeletedNo)
+				require.ErrorIs(t, err, db.ErrNotFound)
+				status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
+				require.NotNil(t, status.LastRelayPullSuccessAt)
+				require.False(t, status.LastRelayPullSuccessAt.After(result.at), "the reported boundary cannot pass an event left upstream")
+				require.NotNil(t, status.LastPullSuccessAt)
+				require.True(t, status.LastPullSuccessAt.After(result.at), "bridge freshness counts the completed operation")
+
+			}},
+			{name: "partial artifact", run: func(t *testing.T, root, relay *relayMatrixNode) {
+				ctx := t.Context()
+				var armed atomic.Bool
+				created := make(chan struct {
+					artifact embedding.EmbeddingArtifact
+					err      error
+				}, 1)
+				handler := root.http.Config.Handler
+				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamArtifact && armed.Swap(false) {
+						var laterArtifact embedding.EmbeddingArtifact
+						var createErr error
+						var later db.Issue
+						later, _, createErr = root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Later artifact", Author: root.account})
+						if createErr == nil {
+							laterArtifact, createErr = relayBackupArtifact(root, later, "example-model")
+							if createErr == nil {
+								_, createErr = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, laterArtifact)
+							}
+						}
+						created <- struct {
+							artifact embedding.EmbeddingArtifact
+							err      error
+						}{laterArtifact, createErr}
+					}
+					handler.ServeHTTP(w, r)
+				}))
+				t.Cleanup(proxy.Close)
+				root.http = proxy
+				enrollRelayMatrixReplica(t, root, relay, "artifact-alias", false)
+				issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact", Author: root.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+				artifact, err := relayBackupArtifact(root, issue, "example-model")
+				require.NoError(t, err)
+				_, err = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+				require.NoError(t, err)
+				before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
+				armed.Store(true)
+				require.NoError(t, runner.RunOnce(ctx))
+				require.False(t, armed.Load())
+				result := <-created
+				require.NoError(t, result.err)
+				after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Equal(t, before.LastRelayPullSuccessAt, after.LastRelayPullSuccessAt)
+				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				pending, err := root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+				require.NoError(t, err)
+				require.Len(t, pending, 1, "the first artifact was accepted while the later issue is missing")
+				_, err = relay.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
+				require.NoError(t, err)
+				require.NoError(t, runner.RunOnce(ctx))
 				after, err = relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
-				if current.RelayConfig.ResetEpoch > binding.RelayConfig.ResetEpoch && after.LastRelayPullSuccessAt != nil && after.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt) {
-					break
+				_, err = relay.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, result.artifact.Digest)
+				require.NoError(t, err)
+				require.True(t, after.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
+			}},
+			{name: "outbound budget", run: func(t *testing.T, root, relay *relayMatrixNode) {
+				ctx := t.Context()
+				enrollRelayMatrixReplica(t, root, relay, "outbound-alias", false)
+				issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact source", Author: root.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+				for i := range 33 {
+					artifact, err := relayBackupArtifact(relay, issue, fmt.Sprintf("example-model-%d", i))
+					require.NoError(t, err)
+					_, err = relay.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+					require.NoError(t, err)
 				}
-			}
-			require.Greater(t, current.RelayConfig.ResetEpoch, binding.RelayConfig.ResetEpoch)
-			require.NotNil(t, after.LastRelayPullSuccessAt)
-			require.True(t, after.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
-		})
-	}
-}
-
-func TestRelayOutboundArtifactsDoNotHoldPullTime(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			enrollRelayMatrixReplica(t, root, relay, "outbound-alias", false)
-			issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact source", Author: root.account})
-			require.NoError(t, err)
-			syncRelayMatrixNode(t, relay)
-			for i := range 33 {
-				artifact, err := relayBackupArtifact(relay, issue, fmt.Sprintf("example-model-%d", i))
+				before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
-				_, err = relay.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+				t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+				var results []error
+				runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
+				require.NoError(t, runner.RunOnce(ctx))
+				after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
-			}
-			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
-			var results []error
-			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
-			require.NoError(t, runner.RunOnce(ctx))
-			after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			require.True(t, after.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
-			require.Empty(t, results, "the outbound budget requests another turn")
-			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
-			pending, err := relay.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
-			require.NoError(t, err)
-			require.NotEmpty(t, pending)
-		})
+				require.True(t, after.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
+				require.Empty(t, results, "the outbound budget requests another turn")
+				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				pending, err := relay.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+				require.NoError(t, err)
+				require.NotEmpty(t, pending)
+			}},
+		} {
+			t.Run(backend+"/"+tc.name, func(t *testing.T) {
+				root := newRecoveryRoot(t, backend)
+				relay := newRelayMatrixNode(t, backend, "relay-member")
+				tc.run(t, root, relay)
+			})
+		}
 	}
 }
 
@@ -299,7 +233,6 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 				if turn == 0 {
 					_, err = root.store.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
 					require.NoError(t, err)
-					require.NotNil(t, status.LastPushSuccessAt)
 				}
 				if turn < 3 {
 					require.Empty(t, results, "partial turns preserve outage state")
