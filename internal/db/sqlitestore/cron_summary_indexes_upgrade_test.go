@@ -11,10 +11,10 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-// Contract: schema 57 upgrades to 58 in place by building both partial summary
+// Contract: schema 56 upgrades to 57 in place by building both partial summary
 // indexes from existing rows, matching a fresh install, and required features
 // stay exact for v1 history and existing structured evidence.
-func TestCronSummaryIndexesUpgradeVersion57InPlace(t *testing.T) {
+func TestCronSummaryIndexesUpgradeVersion56InPlace(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
@@ -57,11 +57,11 @@ func TestCronSummaryIndexesUpgradeVersion57InPlace(t *testing.T) {
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)
 	}
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='57' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='56' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	require.True(t, sqlitestore.UpgradesInPlace(57))
+	require.True(t, sqlitestore.UpgradesInPlace(56))
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
 	d, err = sqlitestore.Open(ctx, path)
 	require.NoError(t, err)

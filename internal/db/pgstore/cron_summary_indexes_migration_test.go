@@ -18,9 +18,9 @@ import (
 
 var cronSummaryIndexNames = []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}
 
-// dropSchema58CronSummaryIndexes returns a fresh schema's indexes to their
-// schema 57 shape.
-func dropSchema58CronSummaryIndexes(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+// dropSchema57CronSummaryIndexes returns a fresh schema's indexes to their
+// schema 56 shape.
+func dropSchema57CronSummaryIndexes(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	for _, name := range cronSummaryIndexNames {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.%s`, schema, name)) // #nosec G201 -- schema and name are fixed test identifiers.
@@ -44,11 +44,11 @@ func cronSummaryIndexes(ctx context.Context, t *testing.T, admin *sql.DB, schema
 	return out
 }
 
-// Contract: schema 57 upgrades to 58 by building both partial summary indexes
+// Contract: schema 56 upgrades to 57 by building both partial summary indexes
 // from existing rows, matching a fresh install, and a project's required
 // features stay exact: v1 history needs only cron_v1, and existing structured
 // evidence still needs cron_run_summary_v2.
-func TestCronSummaryIndexesMigrationUpgradesVersion57(t *testing.T) {
+func TestCronSummaryIndexesMigrationUpgradesVersion56(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -85,8 +85,8 @@ func TestCronSummaryIndexesMigrationUpgradesVersion57(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	dropSchema58CronSummaryIndexes(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE cron_summary_index_upgrade.meta SET value='57' WHERE key='schema_version'`)
+	dropSchema57CronSummaryIndexes(ctx, t, admin, schema)
+	_, err = admin.ExecContext(ctx, `UPDATE cron_summary_index_upgrade.meta SET value='56' WHERE key='schema_version'`)
 	require.NoError(t, err)
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})

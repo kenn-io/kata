@@ -17,9 +17,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   cannot read stored v2 summaries after a downgrade. See
   [run summaries](reference/cron.md#structured-run-summaries). Hubs check
   for structured evidence through two new indexes, so polls and pushes do not
-  slow down as run history grows. Existing stores upgrade to schema 58 in place
+  slow down as run history grows. Existing stores upgrade to schema 57 in place
   on SQLite or through the
-  [offline PostgreSQL migration](development/postgres-migrations.md#schema-58-cron-run-summary-indexes).
+  [offline PostgreSQL migration](development/postgres-migrations.md#schema-57-cron-run-summary-indexes).
 
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw

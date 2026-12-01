@@ -77,7 +77,7 @@ func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
-	// A schema 53 database predates the schema 58 cron summary indexes.
+	// A schema 53 database predates the schema 57 cron summary indexes.
 	for _, name := range []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"} {
 		_, err = d.ExecContext(ctx, `DROP INDEX `+name)
 		require.NoError(t, err)

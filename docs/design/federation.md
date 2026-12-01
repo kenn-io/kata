@@ -498,7 +498,7 @@ requirement; it is not a persisted latch.
 
 Metadata reads, event polls and ingest compute this requirement for every
 cron project; relay offers and resets do the same for peers without v2 support.
-Schema 58 keeps the cost independent of run history. Two partial indexes,
+Schema 57 keeps the cost independent of run history. Two partial indexes,
 `idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`, hold only rows
 whose summary has a structured member (`reason`, `trigger`, `usage`, `steps` or
 `log_ref`); JSON path lookups decode escaped member names. One statement reads
