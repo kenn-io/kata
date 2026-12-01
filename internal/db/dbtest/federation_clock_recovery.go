@@ -102,9 +102,14 @@ func checkFederationFutureIngest(t *testing.T, store db.Storage) error {
 	remote.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	remote.ContentHash, err = db.RemoteEventContentHash(remote)
 	require.NoError(t, err)
+	params := db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: remote.OriginInstanceUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: remote}}}
+	_, err = store.IngestFederationEvents(ctx, params)
+	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+	_, afterRefusal, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after refusal", Author: "worker"})
+	require.NoError(t, err)
+	require.InDelta(t, time.Now().UnixMilli(), afterRefusal.HLCPhysicalMS, 60_000)
 	_, err = store.InsertRemoteEvent(ctx, project.ID, remote)
 	require.NoError(t, err)
-	params := db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: remote.OriginInstanceUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: remote}}}
 	got, err := store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, 1, got.Duplicates)

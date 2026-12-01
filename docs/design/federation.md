@@ -694,7 +694,8 @@ known pending moves until the destination acknowledges them, retaining the
 source credential needed for delivery. Deferred work includes
 element-level array CRDTs for metadata,
 a snapshot fast-path for very large projects, and
-federated authoring of recurrences from spokes.
+federated authoring of recurrences from spokes. HLC skew guards for relay
+deliveries and imports also remain deferred.
 
 ## Consistency Limitations
 

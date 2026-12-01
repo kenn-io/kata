@@ -125,7 +125,7 @@ func LatestEventHLC(ctx context.Context, q federationClockQueryer) (EventHLCTime
 	for _, id := range recovery.EventIDs {
 		excluded[id] = struct{}{}
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id,hlc_physical_ms,hlc_counter FROM events ORDER BY hlc_physical_ms DESC,hlc_counter DESC`)
+	rows, err := q.QueryContext(ctx, `SELECT id,hlc_physical_ms,hlc_counter FROM events ORDER BY hlc_physical_ms DESC,hlc_counter DESC LIMIT $1`, len(recovery.EventIDs)+1)
 	if err != nil {
 		return EventHLCTimestamp{}, err
 	}

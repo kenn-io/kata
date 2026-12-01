@@ -2211,6 +2211,7 @@ func federationQuarantineSkipCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "skip <id>",
 		Short: "skip a quarantined federation batch",
+		Long:  "Skip a quarantined federation batch. Correct the spoke's clock before skipping a batch held for a future clock.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := parseFederationQuarantineID(args[0])
