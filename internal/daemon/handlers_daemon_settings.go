@@ -10,6 +10,7 @@ import (
 )
 
 // DaemonSettings reads and saves daemon configuration.
+//
 //nolint:revive // This service manages daemon-wide settings, not project settings.
 type DaemonSettings interface {
 	Status(context.Context) (api.DaemonSettings, error)
