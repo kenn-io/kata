@@ -252,7 +252,7 @@ func EventRequiredFeatures(kind string) string {
 func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectUID string) (string, error) {
+}, projectUID string, postgres bool) (string, error) {
 	var cronPresent, issueMoved bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND (
  EXISTS(SELECT 1 FROM cron_jobs WHERE project_id=p.id) OR
@@ -270,7 +270,7 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	}
 	if cronPresent {
 		required = MergeEventFeatures(required, CronEventFeature)
-		structured, err := projectSummaryRequired(ctx, q, projectUID)
+		structured, err := projectSummaryRequired(ctx, q, projectUID, postgres)
 		if err != nil {
 			return "", err
 		}
@@ -417,7 +417,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, false, err
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid, postgres)
 	if err == nil {
 		err = RequireEventFeatures(in.Features, out.RequiredFeatures)
 	}
@@ -426,10 +426,10 @@ func QuietFederationPoll(ctx context.Context, q interface {
 
 // ReadFederationTransaction supplies common decisions while each backend owns
 // its isolation/retry/fences, baseline event writer and event row decoder.
-func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error)) (FederationReadResult, error) {
+func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error), postgres bool) (FederationReadResult, error) {
 	out := FederationReadResult{Project: project, Binding: binding, Events: []Event{}, NextAfterID: in.AfterID}
 	var err error
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID, postgres)
 	if err != nil {
 		return out, err
 	}

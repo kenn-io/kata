@@ -32,7 +32,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, *grant.ProjectID).Scan(&projectUID); err != nil {
 			return err
 		}
-		if err := db.RequireProjectEventFeatures(ctx, tx, projectUID); err != nil {
+		if err := db.RequireProjectEventFeatures(ctx, tx, projectUID, true); err != nil {
 			return err
 		}
 		// Event and artifact rows a forwarded root reset superseded stay as

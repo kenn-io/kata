@@ -98,7 +98,8 @@ func checkCronSummaryFeatures(t *testing.T, store db.Storage, backend Backend) e
 	return nil
 }
 
-func checkCronSummaryRelaySkew(t *testing.T, store db.Storage) error {
+func checkCronSummaryRelaySkew(t *testing.T, store db.Storage, backend Backend) error {
+	postgres := backend.Name == "postgres"
 	ctx := t.Context()
 	fixture := newRelayLinkBoundaryFixture(t, store, "summary-project", true)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.sibling.ID, Title: "Moved work", Author: "relay-member"})
@@ -116,7 +117,7 @@ func checkCronSummaryRelaySkew(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: fixture.project.ID, UID: v1UID, Actor: "relay-member", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "failed", Summary: cron.Summary{Version: 1}})
 	require.NoError(t, err)
-	features, err := db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), fixture.project.UID)
+	features, err := db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), fixture.project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.MergeEventFeatures(db.CronEventFeature, db.IssueMoveEventFeature), features)
 	for _, support := range []string{"", "cron_v1", "cron_v1,issue_move_v1"} {
@@ -155,7 +156,7 @@ func checkCronSummaryRelaySkew(t *testing.T, store db.Storage) error {
 	require.Equal(t, before, after)
 	checkpoint, err := resetter.CreateRelayReset(db.WithFederationEventFeatures(ctx, "cron_run_summary_v2,cron_v1"), binding, fixture.signer)
 	require.NoError(t, err)
-	features, err = db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), fixture.project.UID)
+	features, err = db.ProjectRequiredEventFeatures(ctx, store.(recurringProbeQuerier), fixture.project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature, db.IssueMoveEventFeature), features, "exact cron, v2 and issue-move union")
 	pin, err := store.RootAuthority(ctx, fixture.project.UID)
@@ -233,7 +234,8 @@ func checkCronSummaryRelayAcceptance(t *testing.T, store db.Storage) error {
 }
 
 // Candidate filtering excludes v1 history while retaining plain and escaped keys.
-func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage) error {
+func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Backend) error {
+	postgres := backend.Name == "postgres"
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "summary-probe-project")
 	require.NoError(t, err)
@@ -243,7 +245,7 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage) error {
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: id, Actor: "operator", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "failed", Summary: cron.Summary{Version: 1, Message: "reason: timeout"}})
 	require.NoError(t, err)
 	probe := &recurringCountingProbe{recurringProbeQuerier: store.(recurringProbeQuerier)}
-	features, err := db.ProjectRequiredEventFeatures(ctx, probe, project.UID)
+	features, err := db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
 	require.Equal(t, []int{0, 0}, probe.candidates, "v1 rows must not reach summary decoding")
@@ -253,7 +255,7 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage) error {
 	_, err = exec.ExecContext(ctx, `UPDATE cron_runs SET summary_json=$1 WHERE uid=$2`, `{"version":1,"steps":[]}`, id)
 	require.NoError(t, err)
 	probe.candidates = nil
-	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID)
+	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature), features)
 	require.Equal(t, []int{1, 0}, probe.candidates, "projection-only structured evidence remains a candidate")
@@ -263,12 +265,12 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage) error {
 	_, err = exec.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE project_id=$2 AND type='cron.run.observed'`, `{"summary":{"version":1,"\u0073teps":[]}}`, project.ID)
 	require.NoError(t, err)
 	probe.candidates = nil
-	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID)
+	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature), features)
 	require.Equal(t, []int{1, 0}, probe.candidates)
 	probe.candidates = nil
-	require.NoError(t, db.RequireProjectEventFeatures(db.WithFederationEventFeatures(ctx, db.CronRunSummaryV2Feature), probe, project.UID))
+	require.NoError(t, db.RequireProjectEventFeatures(db.WithFederationEventFeatures(ctx, db.CronRunSummaryV2Feature), probe, project.UID, postgres))
 	require.Empty(t, probe.candidates, "a fully capable relay gate must not read candidates")
 	return nil
 }

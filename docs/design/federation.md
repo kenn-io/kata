@@ -496,18 +496,18 @@ history requires `cron_v1`; structured run evidence additionally requires
 v1 replacement. A baseline that removes the last evidence can remove a
 requirement; it is not a persisted latch.
 
-Each metadata read, event poll and ingest reads every retained `cron.run.*`
-payload and every current `cron_runs.summary_json` row in the project through
-a substring prefilter. Relay offers and resets do the same for peers without
-v2 support. No index covers this scan. Matching candidates are JSON-decoded;
-the scan stops at the first v2 document. Projects without v2 evidence pay the
-full cost. Projections use canonical member names; retained events also match
-escaped keys. On ingest the scan runs inside the write transaction holding the
-project lock. Its cost grows with retained run history.
-
-A cheaper approach would need persisted state or an index and therefore a
-migration. Classifying only a returned page would change the exact-header
-contract. This change adds no migration.
+Metadata reads, event polls and ingest compute this requirement for every
+cron project; relay offers and resets do the same for peers without v2 support.
+Schema 58 keeps the cost independent of run history. Two partial indexes,
+`idx_events_cron_summary_v2` and `idx_cron_runs_summary_v2`, hold only rows
+whose summary has a structured member (`reason`, `trigger`, `usage`, `steps` or
+`log_ref`); JSON path lookups decode escaped member names. One statement reads
+both indexes for the project, so retained events and current rows share a
+snapshot, and v1 history is never read. Each candidate is still classified by
+the same Go summary decoder. Because the database maintains the indexes in the
+writing transaction, removing the last structured evidence removes the
+requirement at commit, and a rollback keeps it. Adding a structured summary
+member requires a migration that rebuilds both indexes.
 
 Missing support causes HTTP 409 `unsupported_event_features` before returning
 events or a reset cursor, accepting a push, or advancing relay progress.

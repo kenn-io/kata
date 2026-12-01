@@ -36,7 +36,7 @@ func BenchmarkProjectSummaryFeatureScan(b *testing.B) {
 			require.NoError(b, tx.Commit())
 			b.Run("requirements", func(b *testing.B) {
 				for b.Loop() {
-					features, err := db.ProjectRequiredEventFeatures(ctx, store, project.UID)
+					features, err := db.ProjectRequiredEventFeatures(ctx, store, project.UID, false)
 					require.NoError(b, err)
 					require.Equal(b, db.CronEventFeature, features)
 				}

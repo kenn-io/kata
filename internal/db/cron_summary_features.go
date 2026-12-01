@@ -18,11 +18,11 @@ func WithFederationEventFeatures(ctx context.Context, supported string) context.
 // RequireProjectEventFeatures fences peer reads before any relay progress write.
 func RequireProjectEventFeatures(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectUID string) error {
+}, projectUID string, postgres bool) error {
 	if !relayNeedsSummaryGate(ctx) {
 		return nil
 	}
-	required, err := projectSummaryRequired(ctx, q, projectUID)
+	required, err := projectSummaryRequired(ctx, q, projectUID, postgres)
 	if err != nil {
 		return err
 	}
@@ -39,20 +39,32 @@ func relayNeedsSummaryGate(ctx context.Context) bool {
 	return peer && RequireEventFeatures(supported, CronRunSummaryV2Feature) != nil
 }
 
-// Current projections cover imports without events; retained payloads cover v2
-// observations later replaced by v1. Projections marshal typed summaries with
-// literal member names; retained event bytes may contain escaped member names.
-// No process cache survives replacement state.
+// The summary marker predicates repeat the partial index definitions
+// idx_events_cron_summary_v2 and idx_cron_runs_summary_v2 verbatim, so each
+// planner can prove the index applies. A row is marked when its summary has
+// any structured member; ParseSummary and PayloadRequiredFeatures remain the
+// only classifiers. JSON path lookups decode escaped member names.
+const (
+	sqliteSummaryEventMarker = `type IN ('cron.run.observed','cron.run.snapshot') AND (json_type(payload,'$.summary.reason') IS NOT NULL OR json_type(payload,'$.summary.trigger') IS NOT NULL OR json_type(payload,'$.summary.usage') IS NOT NULL OR json_type(payload,'$.summary.steps') IS NOT NULL OR json_type(payload,'$.summary.log_ref') IS NOT NULL)`
+	sqliteSummaryRunMarker   = `(json_type(summary_json,'$.reason') IS NOT NULL OR json_type(summary_json,'$.trigger') IS NOT NULL OR json_type(summary_json,'$.usage') IS NOT NULL OR json_type(summary_json,'$.steps') IS NOT NULL OR json_type(summary_json,'$.log_ref') IS NOT NULL)`
+	pgSummaryEventMarker     = `type IN ('cron.run.observed','cron.run.snapshot') AND ((payload::jsonb)->'summary'->'reason' IS NOT NULL OR (payload::jsonb)->'summary'->'trigger' IS NOT NULL OR (payload::jsonb)->'summary'->'usage' IS NOT NULL OR (payload::jsonb)->'summary'->'steps' IS NOT NULL OR (payload::jsonb)->'summary'->'log_ref' IS NOT NULL)`
+	pgSummaryRunMarker       = `((summary_json::jsonb)->'reason' IS NOT NULL OR (summary_json::jsonb)->'trigger' IS NOT NULL OR (summary_json::jsonb)->'usage' IS NOT NULL OR (summary_json::jsonb)->'steps' IS NOT NULL OR (summary_json::jsonb)->'log_ref' IS NOT NULL)`
+)
+
+// projectSummaryRequired reads retained events and current projections in one
+// statement, so both sources share a snapshot. Partial indexes hold only
+// marked rows, so v1 history is never read. Retained v2 events still require
+// the feature after a v1 rewrite of the current row, and removing the last
+// marked row removes the requirement in the same transaction.
 func projectSummaryRequired(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectUID string) (bool, error) {
-	const query = `SELECT e.type,e.payload FROM events e JOIN projects p ON p.id=e.project_id
-WHERE p.uid=$1 AND e.type IN ('cron.run.observed','cron.run.snapshot') AND (
- e.payload LIKE '%"reason"%' OR e.payload LIKE '%"trigger"%' OR e.payload LIKE '%"usage"%' OR
- e.payload LIKE '%"steps"%' OR e.payload LIKE '%"log_ref"%' OR e.payload LIKE '%\u%' ESCAPE '!')
-UNION ALL SELECT 'summary',r.summary_json FROM cron_runs r JOIN projects p ON p.id=r.project_id WHERE p.uid=$1 AND (
- r.summary_json LIKE '%"reason"%' OR r.summary_json LIKE '%"trigger"%' OR r.summary_json LIKE '%"usage"%' OR
- r.summary_json LIKE '%"steps"%' OR r.summary_json LIKE '%"log_ref"%')`
+}, projectUID string, postgres bool) (bool, error) {
+	eventMarker, runMarker := sqliteSummaryEventMarker, sqliteSummaryRunMarker
+	if postgres {
+		eventMarker, runMarker = pgSummaryEventMarker, pgSummaryRunMarker
+	}
+	query := `SELECT type,payload FROM events WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND ` + eventMarker + `
+UNION ALL SELECT 'summary',summary_json FROM cron_runs WHERE project_id=(SELECT id FROM projects WHERE uid=$1) AND ` + runMarker
 	rows, err := q.QueryContext(ctx, query, projectUID)
 	if err != nil {
 		return false, err
