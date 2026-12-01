@@ -78,6 +78,11 @@ VALUES($1,$2,$3,$4,$5) RETURNING id`, commentUID, issue.ID, commentInput.Author,
 	return events, created, nil
 }
 
+func sameImportLabelTimestamp(stored string, incoming time.Time) bool {
+	at, err := parseStoredTime(stored)
+	return err == nil && at.Equal(incoming)
+}
+
 func (s *Store) reconcileImportLabels(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -167,7 +172,7 @@ VALUES($1,$2,$3,$4) ON CONFLICT(issue_id,label) DO NOTHING`,
 			return nil, fmt.Errorf("label rows affected: %w", err)
 		}
 		mapping, exists := existingMappings[label]
-		unchanged := exists && mapping.externalID == externalID && !mapping.commentID.Valid && !mapping.linkID.Valid && mapping.sourceUpdatedAt.Valid && mapping.sourceUpdatedAt.String == formatExternalObservationTime(item.UpdatedAt)
+		unchanged := exists && mapping.externalID == externalID && !mapping.commentID.Valid && !mapping.linkID.Valid && mapping.sourceUpdatedAt.Valid && sameImportLabelTimestamp(mapping.sourceUpdatedAt.String, item.UpdatedAt)
 		if (exists || affected > 0) && !unchanged {
 			if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
 				Source: params.Source, ExternalID: externalID, ObjectType: "label",

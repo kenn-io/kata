@@ -132,3 +132,50 @@ func checkImportMappingTargetRepair(t *testing.T, store db.Storage, backend Back
 	}
 	return nil
 }
+
+func checkRestoredImportLabelTimestamps(t *testing.T, store db.Storage, backend Backend) error {
+	t.Helper()
+	ctx := t.Context()
+	source := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, source.Close()) })
+	project, err := source.CreateProject(ctx, "restored-label-versions")
+	require.NoError(t, err)
+	at := time.Date(2026, 5, 1, 10, 0, 0, 123000000, time.UTC)
+	batch := db.ImportBatchParams{ProjectID: project.ID, Source: "example", Actor: "importer", ReconcileLabelsForUnchanged: map[string][]string{}}
+	for _, id := range []string{"a", "b", "c"} {
+		batch.Items = append(batch.Items, db.ImportItem{ExternalID: id, Title: id, Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at, Labels: []string{"example"}})
+		batch.ReconcileLabelsForUnchanged[id] = []string{"example"}
+	}
+	_, _, err = source.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	records, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
+	require.NoError(t, err)
+	labels := 0
+	for _, record := range records {
+		if mapping, ok := record.(*db.ImportMappingExport); ok && mapping.ObjectType == "label" {
+			stamp := at.Format("2006-01-02T15:04:05.000Z07:00")
+			if labels == 1 {
+				stamp = at.Format("2006-01-02T15:04:05.000000000Z07:00")
+			}
+			mapping.SourceUpdatedAt = &stamp
+			labels++
+		}
+	}
+	require.Equal(t, 3, labels)
+	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
+	count, remove, err := backend.InstallImportMappingUpdateCounter(ctx, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, remove()) })
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	updates, err := count(ctx, "label")
+	require.NoError(t, err)
+	require.Zero(t, updates)
+	batch.Items[0].UpdatedAt = at.Add(time.Nanosecond)
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	updates, err = count(ctx, "label")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), updates)
+	return nil
+}
