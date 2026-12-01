@@ -1,7 +1,11 @@
 package daemon_test
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,7 +17,9 @@ import (
 )
 
 type moveClaimFixture struct {
-	spoke *testenv.Env
+	hub         *testenv.Env
+	hubProjects []db.Project
+	spoke       *testenv.Env
 	// projects are the spoke's projects in creation order.
 	projects []db.Project
 }
@@ -21,30 +27,29 @@ type moveClaimFixture struct {
 func newMoveClaimFixture(t *testing.T, names ...string) *moveClaimFixture {
 	t.Helper()
 	f := &moveClaimFixture{}
-	hub := testenv.New(t)
-	var hubProjects []db.Project
+	f.hub = testenv.New(t)
 	if len(names) == 0 {
 		names = []string{"source-project", "target-project"}
 	}
 	for _, name := range names {
-		p, err := hub.DB.CreateProject(t.Context(), name)
+		p, err := f.hub.DB.CreateProject(t.Context(), name)
 		require.NoError(t, err)
-		_, err = hub.DB.EnableProjectFederation(t.Context(), p.ID, "tester")
+		_, err = f.hub.DB.EnableProjectFederation(t.Context(), p.ID, "tester")
 		require.NoError(t, err)
-		hubProjects = append(hubProjects, p)
+		f.hubProjects = append(f.hubProjects, p)
 	}
 	f.spoke = testenv.New(t, func(cfg *daemon.ServerConfig) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events, cfg.FederationCredentials)
 	})
-	for _, h := range hubProjects {
+	for _, h := range f.hubProjects {
 		p, err := f.spoke.DB.CreateProjectWithUID(t.Context(), h.Name, h.UID)
 		require.NoError(t, err)
 		f.projects = append(f.projects, p)
-		_, err = f.spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: h.ID, HubProjectUID: h.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
+		_, err = f.spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: f.hub.URL, HubProjectID: h.ID, HubProjectUID: h.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
 		require.NoError(t, err)
-		grant, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: f.spoke.DB.InstanceUID(), ProjectID: &h.ID, Capabilities: "claim,push", Actor: "tester"})
+		grant, err := f.hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: f.spoke.DB.InstanceUID(), ProjectID: &h.ID, Capabilities: "claim,push", Actor: "tester"})
 		require.NoError(t, err)
-		require.NoError(t, config.WriteFederationCredential(p.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: h.ID, Token: grant.Token, Capabilities: "claim,push", Actor: "tester"}))
+		require.NoError(t, config.WriteFederationCredential(p.UID, config.FederationCredential{HubURL: f.hub.URL, HubProjectID: h.ID, Token: grant.Token, Capabilities: "claim,push", Actor: "tester"}))
 	}
 	return f
 }
@@ -163,4 +168,136 @@ func TestClaimMovedAcrossPushPagesRefusedAfterProgress(t *testing.T) {
 	require.Empty(t, f.pending(t, 0), "the first source delivered before the refusal")
 	require.Len(t, f.pending(t, 1), 1, "the undeliverable source creation stays pending")
 	require.NotEmpty(t, f.pending(t, 2), "the target stays pending")
+}
+
+// A->B->C->B moves before syncing deliver A, retry B after A's lasting progress,
+// and succeed without spinning when a source makes no progress.
+func TestClaimMovedCycleThroughThirdProject(t *testing.T) {
+	t.Run("a-b-c-b", func(t *testing.T) {
+		f := newMoveClaimFixture(t, "cycle-a", "cycle-b", "cycle-c")
+		issue := f.issue(t, 0, "cycle")
+		moved := f.move(t, f.move(t, f.move(t, issue, 0, 1), 1, 2), 2, 1)
+		f.issue(t, 0, "later unrelated in a")
+		f.claim(t, 1, moved)
+		require.Len(t, f.pending(t, 0), 1, "the source push leaves the later unrelated create pending")
+	})
+
+	t.Run("reverse-source-order-c-before-a", func(t *testing.T) {
+		f := newMoveClaimFixture(t, "order-a", "order-b", "order-c")
+		// Record a C->B move in B ahead of A->B so deliverMoveSources visits C first.
+		prefix := f.issue(t, 1, "prefix")
+		f.move(t, f.move(t, prefix, 1, 2), 2, 1)
+		target := f.issue(t, 0, "target")
+		moved := f.move(t, f.move(t, f.move(t, target, 0, 1), 1, 2), 2, 1)
+		f.claim(t, 1, moved)
+	})
+
+	t.Run("four-project-cycle", func(t *testing.T) {
+		f := newMoveClaimFixture(t, "hop-a", "hop-b", "hop-c", "hop-d")
+		issue := f.issue(t, 0, "four-hop")
+		moved := f.move(t, f.move(t, f.move(t, f.move(t, issue, 0, 1), 1, 2), 2, 3), 3, 1)
+		f.claim(t, 1, moved)
+	})
+
+	t.Run("no-progress-ends", func(t *testing.T) {
+		f := newMoveClaimFixture(t, "stall-a", "stall-b", "stall-c")
+		issue := f.issue(t, 0, "stalled")
+		moved := f.move(t, f.move(t, f.move(t, issue, 0, 1), 1, 2), 2, 1)
+		require.NoError(t, config.DeleteFederationCredential(f.projects[0].UID))
+		resp, raw := envDoRaw(t, f.spoke, http.MethodPost, issuePathRef(f.projects[1].ID, moved.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
+		assertAPIError(t, resp.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
+		require.Len(t, f.pending(t, 0), 1)
+	})
+}
+
+// Editing an already-synced comment and immediately moving its issue must push
+// the pending comment edit from the source before retrying the destination move,
+// while leaving later unrelated source events pending.
+func TestClaimMovedAfterEditingSyncedComment(t *testing.T) {
+	f := newMoveClaimFixture(t)
+	issue := f.issue(t, 0, "synced issue")
+	comment, _, err := f.spoke.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "original"})
+	require.NoError(t, err)
+
+	// Push source-project so both issue.created and issue.commented are acknowledged.
+	binding, err := f.spoke.DB.FederationBindingByProject(t.Context(), f.projects[0].ID)
+	require.NoError(t, err)
+	cred, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), f.projects[0].UID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NoError(t, federation.DirectSpokePushPending(f.spoke.DB, nil)(t.Context(), binding, cred))
+	require.Empty(t, f.pending(t, 0))
+
+	_, _, changed, err := f.spoke.DB.EditComment(t.Context(), db.EditCommentParams{IssueID: issue.ID, CommentUID: comment.UID, Actor: "tester", Body: "edited before move"})
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	moved := f.move(t, issue, 0, 1)
+	f.issue(t, 0, "later unrelated in source")
+	f.claim(t, 1, moved)
+
+	require.Len(t, f.pending(t, 0), 1, "the source push leaves the later unrelated create pending")
+	hubIssue, err := f.hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, f.hubProjects[1].ID, hubIssue.ProjectID)
+	comments, err := f.hub.DB.CommentsByIssue(t.Context(), hubIssue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "edited before move", comments[0].Body)
+}
+
+// When the destination move upload receives 404 and source recovery receives
+// 429, the claim preserves 429 server_busy and the Retry-After delay.
+func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
+	hub := testenv.New(t)
+	var hubProjects []db.Project
+	for _, name := range []string{"source-busy", "target-busy"} {
+		p, err := hub.DB.CreateProject(t.Context(), name)
+		require.NoError(t, err)
+		_, err = hub.DB.EnableProjectFederation(t.Context(), p.ID, "tester")
+		require.NoError(t, err)
+		hubProjects = append(hubProjects, p)
+	}
+	targetURL, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(targetURL)
+	sourceIngestPath := fmt.Sprintf("/api/v1/projects/%d/federation/events:ingest", hubProjects[0].ID)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == sourceIngestPath {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "7")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":"admission_limited","message":"busy"}}`))
+			return
+		}
+		r.Host = targetURL.Host
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+
+	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events, cfg.FederationCredentials)
+	})
+	var projects []db.Project
+	for _, h := range hubProjects {
+		p, err := spoke.DB.CreateProjectWithUID(t.Context(), h.Name, h.UID)
+		require.NoError(t, err)
+		projects = append(projects, p)
+		_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: front.URL, HubProjectID: h.ID, HubProjectUID: h.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
+		require.NoError(t, err)
+		grant, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &h.ID, Capabilities: "claim,push", Actor: "tester"})
+		require.NoError(t, err)
+		require.NoError(t, config.WriteFederationCredential(p.UID, config.FederationCredential{HubURL: front.URL, HubProjectID: h.ID, Token: grant.Token, Capabilities: "claim,push", Actor: "tester"}))
+	}
+
+	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projects[0].ID, Title: "rate-limited move", Author: "tester"})
+	require.NoError(t, err)
+	moved, err := spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[0].ID, ToProjectID: projects[1].ID, IfMatchRev: issue.Revision, Actor: "tester"})
+	require.NoError(t, err)
+
+	resp, raw := envDoRaw(t, spoke, http.MethodPost, issuePathRef(projects[1].ID, moved.Issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
+	assertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
+	require.Equal(t, "7", resp.Header.Get("Retry-After"))
+	_, err = hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.ErrorIs(t, err, db.ErrNotFound)
 }

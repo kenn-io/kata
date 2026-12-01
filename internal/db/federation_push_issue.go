@@ -10,12 +10,25 @@ const federationMaterializingPageSize = 100
 // supersedes an earlier creation. It reads only the issue's own events, so an
 // unrelated push backlog is never loaded.
 func PendingFederationMaterializingEventID(ctx context.Context, store Storage, projectID, cursor int64, issueUID string) (int64, error) {
+	return pendingFederationIssueEventID(ctx, store, projectID, cursor, issueUID, []string{"issue.created", "issue.snapshot", "issue.moved"})
+}
+
+// PendingFederationMoveSourceEventID returns the latest unacknowledged local
+// pushable event of issueUID above the source project's push cursor, or zero
+// when none remains. Move recovery uses this so pending source changes needed
+// by a move snapshot (for example, an edit to an already-synced comment) are
+// pushed before retrying the destination move while leaving later unrelated
+// source events pending.
+func PendingFederationMoveSourceEventID(ctx context.Context, store Storage, projectID, cursor int64, issueUID string) (int64, error) {
+	return pendingFederationIssueEventID(ctx, store, projectID, cursor, issueUID, nil)
+}
+
+func pendingFederationIssueEventID(ctx context.Context, store Storage, projectID, cursor int64, issueUID string, types []string) (int64, error) {
 	// This is internal federation transport over a binding the caller already
 	// validated, and a delivery must see every event of the issue, including a
 	// source project outside the request's scope. The read is keyed by one issue
 	// and returns only an event ID, so it exposes no row to the caller.
 	ctx = WithAuthorizedProjects(ctx, nil)
-	types := []string{"issue.created", "issue.snapshot", "issue.moved"}
 	var latest int64
 	for afterID := cursor; ; {
 		events, err := store.EventsAfter(ctx, EventsAfterParams{AfterID: afterID, ProjectID: projectID, IssueUID: issueUID, Types: types, Limit: federationMaterializingPageSize})
@@ -26,6 +39,11 @@ func PendingFederationMaterializingEventID(ctx context.Context, store Storage, p
 			// The project query also returns moves that left this project.
 			if event.ProjectID != projectID || event.OriginInstanceUID != store.InstanceUID() {
 				continue
+			}
+			if len(types) == 0 {
+				if _, pushable := lookupFederationEventType(event.Type); !pushable {
+					continue
+				}
 			}
 			acknowledged, err := store.IsFederationEventAcknowledged(ctx, projectID, event.UID)
 			if err != nil {

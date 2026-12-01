@@ -79,5 +79,42 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 		}
 		require.Zero(t, got, "an acknowledged issue is settled")
 	}
+
+	// Move-source lookup must still find a pending comment edit after creation
+	// and comment creation are acknowledged, while ignoring later unrelated issues.
+	editedIssue, editedCreated, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "commented", Author: "tester"})
+	if err != nil {
+		return err
+	}
+	comment, commentCreated, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: editedIssue.ID, Author: "tester", Body: "before"})
+	if err != nil {
+		return err
+	}
+	require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, projects[0].ID, []string{editedCreated.UID, commentCreated.UID}))
+	_, editEvent, changed, err := store.EditComment(ctx, db.EditCommentParams{IssueID: editedIssue.ID, CommentUID: comment.UID, Actor: "tester", Body: "after"})
+	if err != nil {
+		return err
+	}
+	require.True(t, changed)
+	require.NotNil(t, editEvent)
+	if _, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "later unrelated", Author: "tester"}); err != nil {
+		return err
+	}
+	matID, err := db.PendingFederationMaterializingEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
+	if err != nil {
+		return err
+	}
+	require.Zero(t, matID, "comment edit does not materialize an already-acknowledged issue")
+	srcID, err := db.PendingFederationMoveSourceEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
+	if err != nil {
+		return err
+	}
+	require.Equal(t, editEvent.ID, srcID)
+	require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, projects[0].ID, []string{editEvent.UID}))
+	srcID, err = db.PendingFederationMoveSourceEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
+	if err != nil {
+		return err
+	}
+	require.Zero(t, srcID, "an acknowledged comment edit settles move-source lookup")
 	return nil
 }

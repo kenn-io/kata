@@ -60,7 +60,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			hubURL := hub.URL
 			partial := mode == "partial-before-target" || mode == "partial-before-target-postgres"
 			var claimCalls, ingestCalls atomic.Int32
-			if partial || mode == "canceled" || mode == "no-pending" || mode == "success" {
+			if partial || mode == "canceled" || mode == "changed-route" || mode == "no-pending" || mode == "success" {
 				target, err := url.Parse(hub.URL)
 				require.NoError(t, err)
 				proxy := httputil.NewSingleHostReverseProxy(target)
@@ -113,15 +113,21 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 						return errors.New("push failed")
 					case "busy":
 						return &federation.HubStatusError{StatusCode: http.StatusTooManyRequests, Body: `{"error":{"code":"admission_limited","message":"busy"}}`, RetryAfter: 5 * time.Second}
-					case "changed-route":
-						binding.HubURL = "https://other.example"
-						_, err := store.UpsertFederationBinding(ctx, binding)
-						return err
 					}
 					if err := push(ctx, binding, cred); err != nil {
 						return err
 					}
 					switch mode {
+					case "changed-route":
+						// Complete delivery first so pendingPushMayMaterializeIssue is
+						// false and only route revalidation causes the 503.
+						current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
+						if err != nil {
+							return err
+						}
+						current.HubURL = "https://other.example"
+						_, err = store.UpsertFederationBinding(ctx, current)
+						return err
 					case "concurrent-delivery":
 						return errors.New("push reported an error after delivery")
 					case "canceled":
@@ -279,7 +285,21 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				require.Equal(t, http.StatusOK, status, string(raw))
 				require.EqualValues(t, 1, claimCalls.Load())
 			}
-			if mode == "failure" || mode == "busy" || mode == "changed-route" || mode == "no-hook" {
+			if mode == "changed-route" {
+				require.Zero(t, claimCalls.Load())
+				current, err := store.FederationBindingByProject(ctx, project.ID)
+				require.NoError(t, err)
+				target, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, current.PushCursorEventID, issue.UID)
+				require.NoError(t, err)
+				require.Zero(t, target, "delivery finished before route changed")
+				hubIssue, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Nil(t, hubIssue.Owner)
+				local, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Nil(t, local.Owner)
+			}
+			if mode == "failure" || mode == "busy" || mode == "no-hook" {
 				_, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 				require.ErrorIs(t, err, db.ErrNotFound)
 				local, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
