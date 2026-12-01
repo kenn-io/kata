@@ -62,6 +62,8 @@ var ErrFederationResetBlockedByPendingPush = db.ErrFederationResetBlockedByPendi
 // requires explicit operator action before push can continue.
 var ErrFederationPushQuarantined = db.ErrFederationPushQuarantined
 
+var errFederationPushAwaitsHubUpgrade = errors.New("pending edits wait for the hub to upgrade")
+
 // ErrFederationResetBlockedByQuarantine reports that reset is blocked by an
 // unresolved poisoned federation batch.
 var ErrFederationResetBlockedByQuarantine = db.ErrFederationResetBlockedByQuarantine
@@ -407,6 +409,9 @@ func pushDirectSpoke(
 							return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(err, qErr))
 						}
 					}
+					if errors.Is(err, db.ErrUnsupportedEventFeatures) || (errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest && federationHubErrorCode(statusErr.Body) == "unsupported_federation_schema") {
+						err = fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
+					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
 				baselineOpen = adoptionBaseline == api.FederationAdoptionBaselineOpen
@@ -581,12 +586,11 @@ func syncDirectSpoke(
 		// below, which a held poll does not replace, and the next push.
 		err := pushDirectSpoke(ctx, store, &binding, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
 		if awaited = errors.Is(err, db.ErrFederationPushAwaitsPull); err != nil && !awaited {
-			if !isFederationProjectNotEnrolledError(err) {
+			if !isFederationProjectNotEnrolledError(err) && !errors.Is(err, ErrFederationPushQuarantined) && !errors.Is(err, errFederationPushAwaitsHubUpgrade) {
 				return false, err
 			}
-			// The hub moved an issue this push touches into a project the
-			// spoke has not joined. Pull anyway, so hub work keeps arriving
-			// and the move parks the issue. The refusal is still returned.
+			// Keep pulling hub work while this push waits for operator action,
+			// a hub upgrade, or a move into an unjoined project.
 			pushErr = err
 		}
 	}

@@ -937,7 +937,9 @@ func TestSyncFederationOnceActiveQuarantineStopsPushBeforeNetwork(t *testing.T) 
 	require.NoError(t, err)
 	requests := 0
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			requests++
+		}
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(hub.Close)
@@ -1206,8 +1208,10 @@ func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforeNe
 	})
 	require.NoError(t, err)
 	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests++
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			requests++
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(hub.Close)
@@ -1262,8 +1266,10 @@ func TestSyncFederationOnceUnknownPrimaryQuarantineStillStopsBeforeNetwork(t *te
 	})
 	require.NoError(t, err)
 	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests++
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			requests++
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(hub.Close)
@@ -4790,7 +4796,8 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 		HubURL: hub.URL, HubProjectID: 42, Token: "token",
 	})
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+	require.ErrorContains(t, err, "schema_version")
 	assert.Equal(t, 1, requests)
 	_, err = spoke.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	assert.ErrorIs(t, err, db.ErrNotFound)
