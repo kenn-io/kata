@@ -179,7 +179,7 @@
   let daemonRosterLoaded = false
   let daemonRosterAbort: AbortController | undefined
   let daemonRefreshAbort: AbortController | undefined
-  let authenticationRecoveryPending = false
+  let authenticationRecoveryPending = $state(false)
   let authenticationRecoveryCompletion: Promise<boolean> | undefined
   let daemonSwitching = $state(false)
   let daemonError = $state<string | undefined>()
@@ -1449,7 +1449,7 @@
             activeId={activeDaemonID}
             activeStatusLabel={daemonError}
             activeStatusTone="error"
-            disabled={daemonSwitching}
+            disabled={daemonSwitching || authenticationRecoveryPending}
             onSelect={(id) => void switchDaemon(id)}
             onOpen={() => void refreshDaemonRoster()}
           />
@@ -1469,7 +1469,7 @@
             activeId={activeDaemonID}
             activeStatusLabel={daemonError}
             activeStatusTone={daemonError ? 'error' : undefined}
-            disabled={daemonSwitching}
+            disabled={daemonSwitching || authenticationRecoveryPending}
             onSelect={(id) => void switchDaemon(id)}
             onOpen={() => void refreshDaemonRoster()}
           />
@@ -1506,7 +1506,7 @@
         activeId={activeDaemonID}
         activeStatusLabel={daemonError}
         activeStatusTone={daemonError ? 'error' : undefined}
-        disabled={daemonSwitching}
+        disabled={daemonSwitching || authenticationRecoveryPending}
         onSelect={(id) => void switchDaemon(id)}
         onOpen={() => void refreshDaemonRoster()}
       />

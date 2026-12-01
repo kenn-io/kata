@@ -1530,13 +1530,23 @@ describe('App', () => {
     const signIn = await screen.findByRole('button', { name: 'Sign in' })
     await fireEvent.click(signIn)
     await fireEvent.click(signIn)
-    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
+    const switcher = screen.getByRole('button', { name: 'Switch Kata daemon: example-local' })
+    await fireEvent.click(switcher)
+    const pendingRemote = screen.getByRole('menuitemradio', { name: /example-remote/ })
+    expect(pendingRemote.getAttribute('aria-disabled')).toBe('true')
+    await fireEvent.click(pendingRemote)
     expect(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' })).not.toBeNull()
     expect(location.search).toBe('?view=all-open')
     expect(attempts).toBe(2)
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     release(new Response('', { status: 401 }))
     expect(await screen.findByText("Couldn't sign in. Try again.")).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
+    await waitFor(() =>
+      expect(
+        screen.getByRole('menuitemradio', { name: /example-remote/ }).getAttribute('aria-disabled'),
+      ).not.toBe('true'),
+    )
   })
 
   it('directs a refused local tab to the host computer', async () => {
