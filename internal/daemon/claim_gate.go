@@ -180,9 +180,14 @@ func refreshSpokeClaimStatusForGate(
 		if isTransportClaimError(err) || isOfflineClaimHubStatusError(err) {
 			return nil
 		}
-		pending, pendingErr := isPendingSpokePushClaimStatusMiss(ctx, cfg, binding, issue, err)
-		if pendingErr != nil {
-			return pendingErr
+		var pending bool
+		var statusErr *claimHubStatusError
+		if binding.Role == db.FederationRoleSpoke && binding.PushEnabled && errors.As(err, &statusErr) && statusErr != nil && statusErr.StatusCode == http.StatusNotFound && hubStatusErrorCode(statusErr) == "issue_not_found" {
+			var pendingErr error
+			pending, pendingErr = pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
+			if pendingErr != nil {
+				return internalAPIError(pendingErr)
+			}
 		}
 		var status *claimHubStatusError
 		missingRelayIssue := result != nil && binding.RelayConfig != nil && errors.As(err, &status) && status != nil && status.StatusCode == http.StatusNotFound && (hubStatusErrorCode(status) == "issue_not_found" || hubStatusErrorCode(status) == "hub_claim_failed")
@@ -207,31 +212,6 @@ func refreshSpokeClaimStatusForGate(
 	return nil
 }
 
-func isPendingSpokePushClaimStatusMiss(
-	ctx context.Context,
-	cfg ServerConfig,
-	binding db.FederationBinding,
-	issue db.Issue,
-	err error,
-) (bool, error) {
-	if !isHubIssueNotFound(err) {
-		return false, nil
-	}
-	if binding.Role != db.FederationRoleSpoke || !binding.PushEnabled {
-		return false, nil
-	}
-	pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
-	if err != nil {
-		return false, internalAPIError(err)
-	}
-	return pending, nil
-}
-
-func isHubIssueNotFound(err error) bool {
-	var statusErr *claimHubStatusError
-	return errors.As(err, &statusErr) && statusErr != nil && statusErr.StatusCode == http.StatusNotFound && hubStatusErrorCode(statusErr) == "issue_not_found"
-}
-
 func hubStatusErrorCode(err *claimHubStatusError) string {
 	if err == nil {
 		return ""
@@ -253,23 +233,30 @@ func pendingPushMayMaterializeIssue(
 	if err != nil || kept {
 		return kept, err
 	}
+	id, err := pendingPushMaterializingEventID(ctx, store, binding, issueUID)
+	return id > 0, err
+}
+
+// A later move or snapshot can supersede an earlier creation in the same stream.
+func pendingPushMaterializingEventID(ctx context.Context, store db.Storage, binding db.FederationBinding, issueUID string) (int64, error) {
 	afterID := binding.PushCursorEventID
+	var lastID int64
 	for {
 		events, err := store.PendingFederationPushEvents(ctx, binding.ProjectID, store.InstanceUID(), afterID, 1000)
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 		if len(events) == 0 {
-			return false, nil
+			return lastID, nil
 		}
 		for _, ev := range events {
 			if pushEventMaterializesIssue(ev, issueUID) {
-				return true, nil
+				lastID = ev.ID
 			}
 		}
 		nextAfterID := events[len(events)-1].ID
 		if nextAfterID <= afterID {
-			return false, nil
+			return lastID, nil
 		}
 		afterID = nextAfterID
 	}

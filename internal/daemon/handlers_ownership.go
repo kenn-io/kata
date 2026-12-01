@@ -407,27 +407,34 @@ func forwardTimedAssignmentClaim(
 	if err != nil {
 		return nil, true, err
 	}
-	var pushErr error
 	if binding.RelayConfig == nil && cfg.FederationPushPending != nil {
-		// Retained issues cannot be delivered, so leave unrelated work queued.
 		kept, err := cfg.DB.FederationKeptIssue(ctx, binding.ProjectID, issue.UID)
 		if err != nil {
 			return nil, true, internalAPIError(err)
 		}
 		if !kept {
-			pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
+			targetID, err := pendingPushMaterializingEventID(ctx, cfg.DB, binding, issue.UID)
 			if err != nil {
 				return nil, true, internalAPIError(err)
 			}
-			if pending {
-				pushCtx, cancelPush := context.WithTimeout(ctx, 15*time.Second)
-				pushErr = cfg.FederationPushPending(pushCtx, binding, cred)
-				cancelPush()
+			if targetID > 0 {
+				// The push includes earlier events in ID order and stops after the target.
+				pushErr := cfg.FederationPushPending(db.WithFederationPushThrough(ctx, targetID), binding, cred)
 				if err := ctx.Err(); err != nil {
 					return nil, true, err
 				}
 				current, routeErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
 				if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
+					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+				}
+				pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, current, issue.UID)
+				if err != nil {
+					return nil, true, internalAPIError(err)
+				}
+				if pending {
+					if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
+						return nil, true, busy
+					}
 					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
 				}
 			}
@@ -436,12 +443,6 @@ func forwardTimedAssignmentClaim(
 	body := in.Body
 	body.Actor = actor
 	forwarded, err := remote.ClaimIssue(ctx, cred.HubProjectID, issue.UID, body)
-	if pushErr != nil && isHubIssueNotFound(err) {
-		if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
-			return nil, true, busy
-		}
-		return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
-	}
 	if err != nil {
 		return nil, true, assignmentClaimForwardError(err)
 	}

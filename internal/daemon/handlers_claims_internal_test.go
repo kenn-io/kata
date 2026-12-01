@@ -491,8 +491,3 @@ func TestApplyForwardedAssignmentClaimRecordsReloadedIssue(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorContains(t, decision.revalidateRelease(requestCtx), "not found", "a project the member lost withholds the reloaded issue")
 }
-
-func TestIsHubIssueNotFoundTypedNil(t *testing.T) {
-	var status *claimHubStatusError
-	require.False(t, isHubIssueNotFound(status))
-}

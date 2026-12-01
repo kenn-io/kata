@@ -255,6 +255,14 @@ func TestSyncFederationRepeatedAdoptionKeepsItsSnapshotUntilTheHubHistoryArrives
 // A direct push can rebuild an unrelated issue before its caller retries a
 // claim. The committed reset must be published before that retry can fail.
 func TestDirectSpokePushPendingPublishesAdoptionReset(t *testing.T) {
+	testDirectSpokePushPendingPublishesAdoptionReset(t, false)
+}
+
+func TestDirectSpokePushPendingPublishesAdoptionResetEarlyStop(t *testing.T) {
+	testDirectSpokePushPendingPublishesAdoptionReset(t, true)
+}
+
+func testDirectSpokePushPendingPublishesAdoptionReset(t *testing.T, early bool) {
 	ctx := t.Context()
 	hub := testenv.New(t)
 	hubProject := createFederatedHubForPush(t, hub)
@@ -271,7 +279,15 @@ func TestDirectSpokePushPendingPublishesAdoptionReset(t *testing.T) {
 	push := DirectSpokePushPending(failingPushSuccessStore{home.env.DB}, func(_ int64, events []db.Event) {
 		published = append(published, events...)
 	})
-	require.ErrorContains(t, push(ctx, binding, home.creds), "push status unavailable")
+	if early {
+		events, err := home.env.DB.PendingFederationPushEvents(ctx, home.projectID, home.env.DB.InstanceUID(), binding.PushCursorEventID, 1000)
+		require.NoError(t, err)
+		require.NotEmpty(t, events)
+		ctx = db.WithFederationPushThrough(ctx, events[0].ID)
+		require.NoError(t, push(ctx, binding, home.creds))
+	} else {
+		require.ErrorContains(t, push(ctx, binding, home.creds), "push status unavailable")
+	}
 	title, _ := repeatedAdoptionState(t, home.env.DB, seed.UID)
 	require.Equal(t, "hub copy", title)
 	cursor, err := home.env.DB.MaxEventID(ctx)

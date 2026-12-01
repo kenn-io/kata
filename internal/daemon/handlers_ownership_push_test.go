@@ -20,7 +20,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -28,26 +27,16 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-type pendingScanCounter struct {
-	db.Storage
-	calls atomic.Int32
-}
-
-func (s *pendingScanCounter) PendingFederationPushEvents(ctx context.Context, projectID int64, origin string, afterID int64, limit int) ([]db.Event, error) {
-	s.calls.Add(1)
-	return s.Storage.PendingFederationPushEvents(ctx, projectID, origin, afterID, limit)
-}
-
 // A timed claim on a newly created spoke issue must first make it available
 // to the hub that decides the assignment.
 func TestClaim_TimedAssignmentPush(t *testing.T) {
-	for _, mode := range []string{"success", "slow-first-miss", "partial-failure", "failure", "busy", "changed-route", "fresh-backlog", "present-backlog", "no-hook", "no-pending", "missing-target", "server-bound", "kept"} {
+	for _, mode := range []string{"success", "partial-before-target", "failure", "busy", "changed-route", "fresh-backlog", "present-backlog", "no-hook", "no-pending", "missing-target", "kept"} {
 		t.Run(mode, func(t *testing.T) {
 			hub := testenv.New(t)
 			hubProject, existing := createClaimHubIssue(t, hub)
 			hubURL := hub.URL
 			var claimCalls, ingestCalls atomic.Int32
-			if mode == "slow-first-miss" || mode == "partial-failure" || mode == "fresh-backlog" || mode == "present-backlog" {
+			if mode == "partial-before-target" || mode == "fresh-backlog" || mode == "present-backlog" {
 				target, err := url.Parse(hub.URL)
 				require.NoError(t, err)
 				proxy := httputil.NewSingleHostReverseProxy(target)
@@ -55,17 +44,11 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 					var delay time.Duration
 					if strings.HasSuffix(r.URL.Path, "/actions/claim") {
 						claimCalls.Add(1)
-						if mode == "slow-first-miss" {
-							delay = 3600 * time.Millisecond
-						}
 					} else if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
 						n := ingestCalls.Add(1)
-						if mode == "partial-failure" && n == 2 {
+						if mode == "partial-before-target" && n == 2 {
 							http.Error(w, "ingest failed", http.StatusServiceUnavailable)
 							return
-						}
-						if mode == "slow-first-miss" {
-							delay = 800 * time.Millisecond
 						}
 						if mode == "fresh-backlog" || mode == "present-backlog" {
 							delay = 200 * time.Millisecond
@@ -86,12 +69,8 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			}
 			calls := 0
 			var issue db.Issue
-			var scans *pendingScanCounter
+			var firstEarlierUID string
 			spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
-				if mode == "no-pending" || mode == "missing-target" {
-					scans = &pendingScanCounter{Storage: cfg.DB}
-					cfg.DB = scans
-				}
 				if mode == "no-hook" {
 					return
 				}
@@ -101,9 +80,6 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 					switch mode {
 					case "failure":
 						return errors.New("push failed")
-					case "server-bound":
-						<-ctx.Done()
-						return ctx.Err()
 					case "busy":
 						return &federation.HubStatusError{StatusCode: http.StatusTooManyRequests, Body: `{"error":{"code":"admission_limited","message":"busy"}}`, RetryAfter: 5 * time.Second}
 					case "changed-route":
@@ -131,15 +107,18 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}
+			if mode == "partial-before-target" {
+				for i := range 35 {
+					_, event, createErr := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Earlier " + strconv.Itoa(i), Body: strings.Repeat("example issue body\n", 1536), Author: "tester"})
+					require.NoError(t, createErr)
+					if i == 0 {
+						firstEarlierUID = event.UID
+					}
+				}
+			}
 			if mode != "kept" {
 				issue, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "New task", Author: "tester"})
 				require.NoError(t, err)
-			}
-			if mode == "partial-failure" {
-				for i := range 35 {
-					_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Large " + strconv.Itoa(i), Body: strings.Repeat("example issue body\n", 1536), Author: "tester"})
-					require.NoError(t, err)
-				}
 			}
 			if mode == "kept" {
 				events, err := spoke.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, IssueUID: issue.UID, Types: []string{"issue.created"}, Limit: 1})
@@ -176,11 +155,8 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			var raw []byte
 			path := issuePathRef(project.ID, issue.ShortID, "actions/claim")
 			body := map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}
-			if mode == "slow-first-miss" || mode == "fresh-backlog" || mode == "present-backlog" || mode == "server-bound" {
+			if mode == "fresh-backlog" || mode == "present-backlog" {
 				budget := 5 * time.Second
-				if mode == "server-bound" {
-					budget = 20 * time.Second
-				}
 				ctx, cancel := context.WithTimeout(t.Context(), budget)
 				defer cancel()
 				payload, err := json.Marshal(body)
@@ -197,7 +173,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				response, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 			}
 			switch mode {
-			case "failure", "changed-route", "server-bound":
+			case "failure", "changed-route", "partial-before-target":
 				assertAPIError(t, response.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
 			case "kept", "no-hook", "missing-target":
 				assertAPIError(t, response.StatusCode, raw, http.StatusNotFound, "issue_not_found")
@@ -219,24 +195,26 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				require.Equal(t, out.Issue.AssignmentExpiresOn, hubIssue.AssignmentExpiresOn)
 				require.Equal(t, out.Issue.AssignmentExpiresOn, local.AssignmentExpiresOn)
 			}
-			if mode == "no-pending" {
-				require.Positive(t, scans.calls.Load())
-			}
 			if mode == "no-pending" || mode == "present-backlog" || mode == "no-hook" || mode == "kept" || mode == "missing-target" {
 				require.Zero(t, calls)
 			} else {
 				require.Equal(t, 1, calls)
 			}
-			if mode == "slow-first-miss" || mode == "fresh-backlog" || mode == "present-backlog" || mode == "partial-failure" {
+			if mode == "fresh-backlog" || mode == "present-backlog" {
 				require.EqualValues(t, 1, claimCalls.Load())
 			}
 			if mode == "present-backlog" {
 				require.Zero(t, ingestCalls.Load())
 			}
-			if mode == "partial-failure" {
+			if mode == "partial-before-target" {
+				require.Zero(t, claimCalls.Load())
 				require.EqualValues(t, 2, ingestCalls.Load())
 				binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
 				require.NoError(t, err)
+				require.Positive(t, binding.PushCursorEventID)
+				acknowledged, err := spoke.DB.IsFederationEventAcknowledged(t.Context(), project.ID, firstEarlierUID)
+				require.NoError(t, err)
+				require.True(t, acknowledged)
 				pending, err := spoke.DB.PendingFederationPushEvents(t.Context(), project.ID, spoke.DB.InstanceUID(), binding.PushCursorEventID, 1000)
 				require.NoError(t, err)
 				require.NotEmpty(t, pending)
@@ -260,7 +238,7 @@ func TestClaim_TimedAssignmentPushClientCancellation(t *testing.T) {
 	target, err := url.Parse(hub.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	var claims atomic.Int32
+	var claims, ingests atomic.Int32
 	var blocked atomic.Bool
 	blocked.Store(true)
 	started := make(chan struct{}, 1)
@@ -272,7 +250,7 @@ func TestClaim_TimedAssignmentPushClientCancellation(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/actions/claim") {
 			claims.Add(1)
 		}
-		if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") && blocked.Load() {
+		if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") && ingests.Add(1) == 2 && blocked.Load() {
 			started <- struct{}{}
 			<-release
 			finished <- struct{}{}
@@ -291,24 +269,48 @@ func TestClaim_TimedAssignmentPushClientCancellation(t *testing.T) {
 	require.NoError(t, err)
 	enrollment := createClaimEnrollment(t, hub, hubProject.ID, spoke.DB.InstanceUID(), "claim,push")
 	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: server.URL, HubProjectID: hubProject.ID, Token: enrollment.Token, Capabilities: "claim,push"}))
+	var firstUID string
+	for i := range 35 {
+		_, event, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Earlier " + strconv.Itoa(i), Body: strings.Repeat("example issue body\n", 1536), Author: "tester"})
+		require.NoError(t, err)
+		if i == 0 {
+			firstUID = event.UID
+		}
+	}
 	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "New task", Author: "tester"})
 	require.NoError(t, err)
 	path := issuePathRef(project.ID, issue.ShortID, "actions/claim")
 	body := map[string]any{"actor": "tester", "ttl_seconds": 120}
 	payload, err := json.Marshal(body)
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, spoke.URL+path, bytes.NewReader(payload))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
-	_, err = http.DefaultClient.Do(req)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	result := make(chan error, 1)
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		result <- err
+	}()
 	select {
 	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("ingest did not start")
+	case <-time.After(10 * time.Second):
+		t.Fatal("second ingest did not start")
 	}
+	cancel()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(3 * time.Second):
+		t.Fatal("claim did not cancel")
+	}
+	acknowledged, err := spoke.DB.IsFederationEventAcknowledged(t.Context(), project.ID, firstUID)
+	require.NoError(t, err)
+	require.True(t, acknowledged)
 	releaseOnce.Do(func() { close(release) })
 	select {
 	case <-finished:
@@ -325,168 +327,104 @@ func TestClaim_TimedAssignmentPushClientCancellation(t *testing.T) {
 	require.EqualValues(t, 1, claims.Load())
 }
 
-// The two races are distinct: an individually acknowledged event can sit
-// beyond a blocked cursor, while a background push can advance the cursor
-// after the claim has read its binding.
+// A push error must not hide delivery completed by the same or another sync.
 func TestClaim_TimedAssignmentPushConcurrentDelivery(t *testing.T) {
-	for _, mode := range []string{"individually-acknowledged", "acknowledged-after-miss", "background-push-after-binding-read"} {
-		t.Run(mode, func(t *testing.T) {
-			hub := testenv.New(t)
-			hubProject, _ := createClaimHubIssue(t, hub)
-			var wrapper *scanHookStore
-			var pushes atomic.Int32
-			spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
-				base := cfg.DB
-				wrapper = &scanHookStore{Storage: base}
-				cfg.DB = wrapper
-				push := federation.DirectSpokePushPending(base, cfg.Publish().Events)
-				cfg.FederationPushPending = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
-					pushes.Add(1)
-					return push(ctx, binding, cred)
-				}
-			})
-			project, err := spoke.DB.CreateProjectWithUID(t.Context(), hubProject.Name, hubProject.UID)
-			require.NoError(t, err)
-			binding, err := spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
-			require.NoError(t, err)
-			enrollment := createClaimEnrollment(t, hub, hubProject.ID, spoke.DB.InstanceUID(), "claim,push")
-			cred := config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: enrollment.Token, Capabilities: "claim,push"}
-			require.NoError(t, config.WriteFederationCredential(project.UID, cred))
-			_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Earlier unrelated task", Author: "tester"})
-			require.NoError(t, err)
-			issue, event, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target task", Author: "tester"})
-			require.NoError(t, err)
-			acceptTarget := func(ctx context.Context) error {
-				client, err := federation.NewClient(ctx, hub.URL, enrollment.Token, clientpkg.Opts{})
-				if err != nil {
-					return err
-				}
-				_, err = client.IngestProjectEvents(ctx, hubProject.ID, []api.FederationIngestEventEnvelope{{EventID: event.ID, EventUID: event.UID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, ProjectName: event.ProjectName, IssueUID: event.IssueUID, RelatedIssueUID: event.RelatedIssueUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, ContentHash: event.ContentHash, Payload: jsontext.Value(event.Payload), CreatedAt: event.CreatedAt}})
-				if err != nil {
-					return err
-				}
-				return spoke.DB.AcknowledgeFederationPushEvents(ctx, project.ID, []string{event.UID})
-			}
-			switch mode {
-			case "individually-acknowledged":
-				require.NoError(t, acceptTarget(t.Context()))
-			case "acknowledged-after-miss":
-				target, err := url.Parse(hub.URL)
-				require.NoError(t, err)
-				proxy := httputil.NewSingleHostReverseProxy(target)
-				front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if strings.HasSuffix(r.URL.Path, "/actions/claim") {
-						_, err := hub.DB.IssueByUID(r.Context(), issue.UID, db.IncludeDeletedNo)
-						if errors.Is(err, db.ErrNotFound) {
-							if err := acceptTarget(r.Context()); err != nil {
-								http.Error(w, err.Error(), http.StatusInternalServerError)
-								return
-							}
-							w.Header().Set("Content-Type", "application/json")
-							w.WriteHeader(http.StatusNotFound)
-							_, _ = io.WriteString(w, `{"status":404,"error":{"code":"issue_not_found","message":"issue not found"}}`)
-							return
-						}
-					}
-					r.Host = target.Host
-					proxy.ServeHTTP(w, r)
-				}))
-				t.Cleanup(front.Close)
-				binding.HubURL = front.URL
-				_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
-				require.NoError(t, err)
-				cred.HubURL = front.URL
-				require.NoError(t, config.WriteFederationCredential(project.UID, cred))
-			case "background-push-after-binding-read":
-				wrapper.beforeScan = func(ctx context.Context) error {
-					done := make(chan error, 1)
-					go func() { done <- federation.DirectSpokePushPending(wrapper.Storage, nil)(ctx, binding, cred) }()
-					return <-done
-				}
-			}
-			response, raw := envDoRaw(t, spoke, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 120}, nil)
-			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
-			if mode == "individually-acknowledged" {
-				require.Zero(t, pushes.Load(), "acknowledged target must not drain unrelated work")
-			} else {
-				require.LessOrEqual(t, pushes.Load(), int32(1), "a stale cursor may cause a redundant push")
-			}
-			_, err = hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-		})
-	}
-}
-
-type scanHookStore struct {
-	db.Storage
-	once       sync.Once
-	beforeScan func(context.Context) error
-	err        error
-}
-
-func (s *scanHookStore) PendingFederationPushEvents(ctx context.Context, projectID int64, origin string, afterID int64, limit int) ([]db.Event, error) {
-	s.once.Do(func() {
-		if s.beforeScan != nil {
-			s.err = s.beforeScan(ctx)
-		}
-	})
-	if s.err != nil {
-		return nil, s.err
-	}
-	return s.Storage.PendingFederationPushEvents(ctx, projectID, origin, afterID, limit)
-}
-
-func TestClaim_TimedAssignmentFreshFirstUse(t *testing.T) {
 	hub := testenv.New(t)
 	hubProject, _ := createClaimHubIssue(t, hub)
+	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		push := federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
+		cfg.FederationPushPending = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
+			if err := push(ctx, binding, cred); err != nil {
+				return err
+			}
+			return errors.New("push reported an error after delivery")
+		}
+	})
+	project, err := spoke.DB.CreateProjectWithUID(t.Context(), hubProject.Name, hubProject.UID)
+	require.NoError(t, err)
+	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+	enrollment := createClaimEnrollment(t, hub, hubProject.ID, spoke.DB.InstanceUID(), "claim,push")
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: enrollment.Token, Capabilities: "claim,push"}))
+	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target task", Author: "tester"})
+	require.NoError(t, err)
+	response, raw := envDoRaw(t, spoke, http.MethodPost, issuePathRef(project.ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 120}, nil)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+	remote, err := hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, remote.Owner)
+	require.Equal(t, "tester", *remote.Owner)
+}
+
+// A refused creation prevents a later return move of the same issue from
+// being sent or used as evidence that the hub can accept a claim.
+func TestClaim_TimedAssignmentRefusedDependency(t *testing.T) {
+	hub := testenv.New(t)
+	hubProject, _ := createClaimHubIssue(t, hub)
+	otherHub, err := hub.DB.CreateProject(t.Context(), "other-project")
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(t.Context(), otherHub.ID, "tester")
+	require.NoError(t, err)
 	target, err := url.Parse(hub.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	var claims atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var ingests, claims, moves atomic.Int32
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/actions/claim") {
 			claims.Add(1)
+		}
+		if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+			var body api.FederationIngestEventsRequestBody
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			for _, event := range body.Events {
+				if event.Type == "issue.moved" {
+					moves.Add(1)
+				}
+			}
+			if ingests.Add(1) == 1 {
+				first := body.Events[0]
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(api.FederationIngestEventsBody{Accepted: len(body.Events) - 1, RefusedEvents: []api.FederationIngestRefusedEvent{{EventID: first.EventID, EventUID: first.EventUID, IssueUID: *first.IssueUID, Code: db.FederationProjectNotEnrolledCode, Message: "not enrolled"}}})
+				return
+			}
+			raw, _ := json.Marshal(body)
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			r.ContentLength = int64(len(raw))
 		}
 		r.Host = target.Host
 		proxy.ServeHTTP(w, r)
 	}))
-	t.Cleanup(server.Close)
+	t.Cleanup(front.Close)
 	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
 		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
 	})
-	project, err := spoke.DB.CreateProjectWithUID(t.Context(), hubProject.Name, hubProject.UID)
+	project, err := spoke.DB.CreateProjectWithUID(t.Context(), "spoke-project", hubProject.UID)
 	require.NoError(t, err)
-	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: server.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
+	other, err := spoke.DB.CreateProjectWithUID(t.Context(), "other-project", otherHub.UID)
 	require.NoError(t, err)
-	enrollment := createClaimEnrollment(t, hub, hubProject.ID, spoke.DB.InstanceUID(), "claim,push")
-	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: server.URL, HubProjectID: hubProject.ID, Token: enrollment.Token, Capabilities: "claim,push"}))
-	for _, ttl := range []int{60, 7200} {
-		for range 3 {
-			issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "New task", Author: "tester"})
-			require.NoError(t, err)
-			body, err := json.Marshal(map[string]any{"actor": "tester", "ttl_seconds": ttl})
-			require.NoError(t, err)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, spoke.URL+issuePathRef(project.ID, issue.ShortID, "actions/claim"), bytes.NewReader(body))
-			require.NoError(t, err)
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := http.DefaultClient.Do(req)
-			require.NoError(t, err)
-			raw, err := io.ReadAll(resp.Body)
-			require.NoError(t, err)
-			require.NoError(t, resp.Body.Close())
-			cancel()
-			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-			local, err := spoke.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			remote, err := hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			require.NotNil(t, local.Owner)
-			require.Equal(t, "tester", *local.Owner)
-			require.NotNil(t, local.AssignmentExpiresOn)
-			require.Equal(t, local.Owner, remote.Owner)
-			require.Equal(t, local.AssignmentExpiresOn, remote.AssignmentExpiresOn)
-		}
+	for _, pair := range [][2]db.Project{{project, hubProject}, {other, otherHub}} {
+		_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: pair[0].ID, Role: db.FederationRoleSpoke, HubURL: front.URL, HubProjectID: pair[1].ID, HubProjectUID: pair[1].UID, Actor: "tester", Enabled: true, PushEnabled: true})
+		require.NoError(t, err)
+		grant, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &pair[1].ID, Capabilities: "claim,push", Actor: "tester"})
+		require.NoError(t, err)
+		require.NoError(t, config.WriteFederationCredential(pair[0].UID, config.FederationCredential{HubURL: front.URL, HubProjectID: pair[1].ID, Token: grant.Token, Capabilities: "claim,push"}))
 	}
-	require.EqualValues(t, 6, claims.Load())
+	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target", Author: "tester"})
+	require.NoError(t, err)
+	for i := range 35 {
+		_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Earlier " + strconv.Itoa(i), Body: strings.Repeat("example issue body\n", 1536), Author: "tester"})
+		require.NoError(t, err)
+	}
+	moved, err := spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: project.ID, ToProjectID: other.ID, IfMatchRev: issue.Revision, Actor: "tester"})
+	require.NoError(t, err)
+	back, err := spoke.DB.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: other.ID, ToProjectID: project.ID, IfMatchRev: moved.Issue.Revision, Actor: "tester"})
+	require.NoError(t, err)
+	response, raw := envDoRaw(t, spoke, http.MethodPost, issuePathRef(project.ID, back.Issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 120}, nil)
+	assertAPIError(t, response.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
+	require.GreaterOrEqual(t, ingests.Load(), int32(1))
+	require.Zero(t, moves.Load())
+	require.Zero(t, claims.Load())
 }

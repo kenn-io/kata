@@ -272,12 +272,19 @@ func pushDirectSpoke(
 		retryBatchSize := 0
 		singleRunRetry := false
 		scanCursor := binding.PushCursorEventID
+		through := db.FederationPushThrough(ctx)
+		baselineOpen := false
+		stoppedEarly := false
 		hasRefused := false
 		var refusedEvents []api.FederationIngestRefusedEvent
 		refusedDeps := db.NewFederationRefusedDependencies()
 		refusedComments := newSpokeRefusedCommentChecker(store, client.baseURL)
 	pushLoop:
 		for {
+			if through > 0 && scanCursor >= through && !baselineOpen {
+				stoppedEarly = true
+				break
+			}
 			if q, err := store.ActiveFederationQuarantine(ctx, binding.ProjectID, db.FederationQuarantineDirectionPush); err == nil {
 				quarantinedEvents, eventErr := store.EventsByUIDs(ctx, binding.ProjectID, q.EventUIDs)
 				if eventErr != nil {
@@ -323,6 +330,10 @@ func pushDirectSpoke(
 				continue pushLoop
 			}
 			for len(pending) > 0 {
+				if through > 0 && scanCursor >= through && !baselineOpen {
+					stoppedEarly = true
+					break pushLoop
+				}
 				submittable := pending
 				var deferred []db.Event
 				if hasRefused {
@@ -397,6 +408,7 @@ func pushDirectSpoke(
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
+				baselineOpen = adoptionBaseline == api.FederationAdoptionBaselineOpen
 				lastSubmittedEventID := batch[len(batch)-1].ID
 				if len(ack.RefusedEvents) > 0 || hasRefused {
 					if adoptionBaseline != "" {
@@ -508,6 +520,9 @@ func pushDirectSpoke(
 		if len(refusedEvents) > 0 {
 			return recordFederationSyncError(ctx, store, binding.ProjectID,
 				federationPartialNotEnrolledError(hubProjectID, refusedEvents))
+		}
+		if stoppedEarly {
+			return nil
 		}
 		if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return err

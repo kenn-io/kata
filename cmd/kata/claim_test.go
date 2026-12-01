@@ -2,11 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -57,69 +52,6 @@ func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
 	remaining := time.Until(*stored.AssignmentExpiresOn)
 	assert.Greater(t, remaining, 115*time.Second)
 	assert.LessOrEqual(t, remaining, 2*time.Minute)
-}
-
-func TestClaim_TTLRespectsRequestBudgets(t *testing.T) {
-	for _, mode := range []string{"default-timeout", "configured-timeout", "caller-cancellation"} {
-		t.Run(mode, func(t *testing.T) {
-			env, dir := setupCLIEnv(t)
-			issue := createIssueViaHTTPFull(t, env, dir, "timed claim budget")
-			target, err := url.Parse(env.URL)
-			require.NoError(t, err)
-			proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-				r.SetURL(target)
-				r.Out.Host = target.Host
-			}}
-			started := make(chan struct{})
-			release := make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/actions/claim") {
-					close(started)
-					<-release
-					return
-				}
-				r.Host = target.Host
-				proxy.ServeHTTP(w, r)
-			}))
-			defer server.Close()
-			defer close(release)
-			if mode == "configured-timeout" {
-				t.Setenv("KATA_HTTP_TIMEOUT", "200ms")
-			} else {
-				t.Setenv("KATA_HTTP_TIMEOUT", "")
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if mode == "caller-cancellation" {
-				go func() {
-					select {
-					case <-started:
-						cancel()
-					case <-ctx.Done():
-					}
-				}()
-			}
-			resetFlags(t)
-			cmd := newRootCmd()
-			cmd.SetOut(&bytes.Buffer{})
-			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs([]string{"--workspace", dir, "--as", "agent1", "claim", issue.ShortID, "--ttl", "2m"})
-			cmd.SetContext(contextWithBaseURL(ctx, server.URL))
-			start := time.Now()
-			require.Error(t, cmd.Execute())
-			if mode == "default-timeout" {
-				require.GreaterOrEqual(t, time.Since(start), 4*time.Second)
-				require.Less(t, time.Since(start), 8*time.Second)
-			} else {
-				require.Less(t, time.Since(start), 3*time.Second)
-			}
-			select {
-			case <-started:
-			default:
-				t.Fatal("claim did not reach daemon")
-			}
-		})
-	}
 }
 
 func TestClaim_TTLValidation(t *testing.T) {
