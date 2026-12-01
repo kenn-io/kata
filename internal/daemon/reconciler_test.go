@@ -7,8 +7,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -445,15 +448,15 @@ func TestReconcileErrorReportsPendingBacklog(t *testing.T) {
 		}
 	}
 	idx := openTestVectorIndex(t)
-	emb := &fakeEmbedder{model: "m1", dims: 2, err: &embedclient.APIError{StatusCode: 500}}
+	emb := &fakeEmbedder{model: "m1", dims: 2, err: errors.New("private task text")}
 	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
 
 	if err := r.reconcileOnce(ctx); err == nil {
 		t.Fatal("expected fill error")
 	}
-	if h := r.Health(); h.Backlog != 2 {
-		t.Fatalf("backlog after failed fill = %d, want 2 (documents still pending)", h.Backlog)
-	}
+	h := r.Health()
+	require.EqualValues(t, 2, h.Backlog)
+	require.Equal(t, "Kata couldn't finish preparing tasks and will try again.", h.FailureCause)
 }
 
 func TestReconcileReportsProgressDuringFill(t *testing.T) {
@@ -888,4 +891,50 @@ func TestReconcileDefersProjectAfterArtifactSyncUnavailable(t *testing.T) {
 	require.NoError(t, r.reconcileOnce(ctx))
 	require.Len(t, emb.inputs(), 2)
 	require.Zero(t, r.Health().Backlog)
+}
+
+func TestReconcilerFailureCause(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("private task text"), "Kata couldn't finish preparing tasks and will try again."},
+		{&embedding.CredentialError{Reason: "path /secret/key"}, "Embedding credentials need attention."},
+		{&embedclient.APIError{StatusCode: 500}, "The embedding provider returned HTTP 500."},
+		{&embedclient.TransportError{Err: syscall.ECONNREFUSED}, "The embedding provider refused the connection."},
+	} {
+		r := &Reconciler{}
+		r.markError(tc.err)
+		require.Equal(t, tc.want, r.Health().FailureCause)
+		r.markSuccess()
+		require.Empty(t, r.Health().FailureCause)
+	}
+}
+
+func TestReconcileCauseSurvivesQueryUntilSuccessfulPass(t *testing.T) {
+	fail := true
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"embedding":[3,4]}]}`))
+	}))
+	t.Cleanup(provider.Close)
+	client, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "m", Dims: 2})
+	require.NoError(t, err)
+	store := newReconcilerTestStore(t)
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "private task text", Author: "member"})
+	require.NoError(t, err)
+	r := NewReconciler(store, openTestVectorIndex(t), client, ReconcilerConfig{BatchSize: 64})
+	require.Error(t, r.reconcileOnce(t.Context()))
+	require.Equal(t, "The embedding provider returned HTTP 500.", r.Health().FailureCause)
+	fail = false
+	_, err = client.EmbedQuery(t.Context(), []string{"query"})
+	require.NoError(t, err)
+	require.Equal(t, "The embedding provider returned HTTP 500.", r.Health().FailureCause)
+	require.NoError(t, r.reconcileOnce(t.Context()))
+	require.Empty(t, r.Health().FailureCause)
 }

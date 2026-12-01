@@ -4913,10 +4913,11 @@ func (l ListTokensResponseBody) Validate() error {
 }
 
 type LocalEmbeddingsIndexing struct {
-	Done       int64  `json:"done"`
-	EtaSeconds *int64 `json:"eta_seconds,omitempty"`
-	Failed     bool   `json:"failed"`
-	Total      int64  `json:"total"`
+	Cause      *string `json:"cause,omitempty"`
+	Done       int64   `json:"done"`
+	EtaSeconds *int64  `json:"eta_seconds,omitempty"`
+	Failed     bool    `json:"failed"`
+	Total      int64   `json:"total"`
 }
 
 type LocalEmbeddingsJob struct {
@@ -4933,7 +4934,6 @@ func (l LocalEmbeddingsJob) Validate() error {
 type LocalEmbeddingsStatus struct {
 	CanChange         bool                          `json:"can_change"`
 	CanRestart        *bool                         `json:"can_restart,omitempty"`
-	Diagnostics       *EmbeddingsHealth             `json:"diagnostics,omitempty"`
 	DownloadBytes     int64                         `json:"download_bytes"`
 	Indexing          *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
 	Job               *LocalEmbeddingsJob           `json:"job,omitempty"`
@@ -4944,13 +4944,6 @@ type LocalEmbeddingsStatus struct {
 
 func (l LocalEmbeddingsStatus) Validate() error {
 	var errors runtime.ValidationErrors
-	if l.Diagnostics != nil {
-		if v, ok := any(l.Diagnostics).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Diagnostics", err)
-			}
-		}
-	}
 	if l.Indexing != nil {
 		if v, ok := any(l.Indexing).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {

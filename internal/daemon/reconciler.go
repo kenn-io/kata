@@ -3,10 +3,12 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
@@ -46,6 +48,7 @@ type ReconcilerHealth struct {
 	Configured      bool       `json:"configured"`
 	LastSuccessAt   *time.Time `json:"last_success_at,omitempty"`
 	LastError       string     `json:"-"`
+	FailureCause    string     `json:"-"`
 	LastErrorStatus int        `json:"last_error_status,omitempty"`
 	Embedded        int64      `json:"embedded"`
 	Skipped         int64      `json:"skipped"`
@@ -434,6 +437,7 @@ func (r *Reconciler) markSuccess() {
 	defer r.mu.Unlock()
 	r.health.LastSuccessAt = &now
 	r.health.LastError = ""
+	r.health.FailureCause = ""
 	r.health.LastErrorStatus = 0
 }
 
@@ -441,12 +445,32 @@ func (r *Reconciler) markError(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.health.LastError = err.Error()
+	r.health.FailureCause = failureCause(err)
 	r.health.ETASeconds = nil
 	if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok {
 		r.health.LastErrorStatus = apiErr.StatusCode
 	} else {
 		r.health.LastErrorStatus = 0
 	}
+}
+
+func failureCause(err error) string {
+	if _, ok := errors.AsType[*embedding.CredentialError](err); ok {
+		return "Embedding credentials need attention."
+	}
+	if e, ok := errors.AsType[*embedclient.APIError](err); ok {
+		return fmt.Sprintf("The embedding provider returned HTTP %d.", e.StatusCode)
+	}
+	if e, ok := errors.AsType[*embedclient.TransportError](err); ok {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			return "The embedding provider refused the connection."
+		}
+		if e.Timeout() {
+			return "The embedding provider timed out."
+		}
+		return "The embedding provider couldn't be reached."
+	}
+	return "Kata couldn't finish preparing tasks and will try again."
 }
 
 func (r *Reconciler) setCoverage(generation string, embedded, skipped, backlog int64) {

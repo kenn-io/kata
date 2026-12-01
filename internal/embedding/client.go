@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"cloud.google.com/go/auth"
@@ -178,7 +177,14 @@ func (c *Client) embed(ctx context.Context, role embedconfig.Role, texts []strin
 	if c.endpoint != nil {
 		options.Deployment.BaseURL, err = c.endpoint(ctx)
 		if err != nil {
-			c.recordFailure(revision, err.Error(), 0)
+			c.mu.Lock()
+			if revision == c.credentialRevision {
+				now := time.Now().UTC()
+				c.credentialHealth.LastError = err.Error()
+				c.credentialHealth.LastErrorAt = &now
+				c.credentialHealth.LastErrorStatus = 0
+			}
+			c.mu.Unlock()
 			return nil, err
 		}
 	}
@@ -202,34 +208,8 @@ func (c *Client) embed(ctx context.Context, role embedconfig.Role, texts []strin
 		if rejected, ok := errors.AsType[*embedclient.APIError](err); ok && rejected.CredentialsRejected() {
 			return nil, c.rejectCredential(credential, revision, rejected)
 		}
-		if ctx.Err() == nil {
-			if transport, ok := errors.AsType[*embedclient.TransportError](err); ok {
-				message := "embedding provider unreachable"
-				if errors.Is(err, syscall.ECONNREFUSED) {
-					message = "embedding provider: connection refused"
-				} else if transport.Timeout() {
-					message = "embedding provider: timed out"
-				}
-				c.recordFailure(revision, message, 0)
-			} else if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok {
-				c.recordFailure(revision, "embedding provider returned an error", apiErr.StatusCode)
-			} else {
-				c.recordFailure(revision, "embedding request failed", 0)
-			}
-		}
 		return nil, err
 	}
 	c.credentialSucceeded(revision)
 	return vectors, nil
-}
-
-func (c *Client) recordFailure(revision uint64, message string, status int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if revision == c.credentialRevision {
-		now := time.Now().UTC()
-		c.credentialHealth.LastError = message
-		c.credentialHealth.LastErrorAt = &now
-		c.credentialHealth.LastErrorStatus = status
-	}
 }

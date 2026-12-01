@@ -54,7 +54,32 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 			out.Body.DBPath = cfg.DB.Path()
 		}
 		if diagnostics && cfg.ReconcilerHealth != nil {
-			out.Body.Embeddings = embeddingsHealth(cfg, cfg.ReconcilerHealth())
+			h := cfg.ReconcilerHealth()
+			out.Body.Embeddings = &api.EmbeddingsHealth{
+				Configured:      h.Configured,
+				ErrorPresent:    h.LastError != "",
+				LastSuccessAt:   h.LastSuccessAt,
+				LastErrorStatus: h.LastErrorStatus,
+				Embedded:        h.Embedded,
+				Skipped:         h.Skipped,
+				Backlog:         h.Backlog,
+				RatePerSecond:   h.RatePerSecond,
+				ETASeconds:      h.ETASeconds,
+				StartedAt:       h.StartedAt,
+				LastProgressAt:  h.LastProgressAt,
+			}
+			if cfg.Embedder != nil {
+				c := cfg.Embedder.CredentialHealth()
+				out.Body.Embeddings.Credential = c.Credential
+				out.Body.Embeddings.CredentialSource = c.CredentialSource
+				out.Body.Embeddings.CredentialReason = c.CredentialReason
+				// Credential and built-in setup errors exclude provider-reflected issue text.
+				out.Body.Embeddings.LastError = c.LastError
+				out.Body.Embeddings.LastErrorAt = c.LastErrorAt
+				if c.LastErrorStatus != 0 || h.LastErrorStatus == 401 || h.LastErrorStatus == 403 {
+					out.Body.Embeddings.LastErrorStatus = c.LastErrorStatus
+				}
+			}
 		}
 		if diagnostics && cfg.Docbank != nil {
 			if checked, err := cfg.Docbank.CheckKey(); checked {
@@ -138,33 +163,4 @@ func probeDocbank(ctx context.Context, c *docbank.Client) api.DocbankProbe {
 		return api.DocbankProbe{Reachable: true, HTTPStatus: e.Status}
 	}
 	return api.DocbankProbe{}
-}
-
-func embeddingsHealth(cfg ServerConfig, h ReconcilerHealth) *api.EmbeddingsHealth {
-	out := &api.EmbeddingsHealth{
-		Configured:      h.Configured,
-		ErrorPresent:    h.LastError != "",
-		LastSuccessAt:   h.LastSuccessAt,
-		LastErrorStatus: h.LastErrorStatus,
-		Embedded:        h.Embedded,
-		Skipped:         h.Skipped,
-		Backlog:         h.Backlog,
-		RatePerSecond:   h.RatePerSecond,
-		ETASeconds:      h.ETASeconds,
-		StartedAt:       h.StartedAt,
-		LastProgressAt:  h.LastProgressAt,
-	}
-	if cfg.Embedder != nil {
-		c := cfg.Embedder.CredentialHealth()
-		out.Credential = c.Credential
-		out.CredentialSource = c.CredentialSource
-		out.CredentialReason = c.CredentialReason
-		// Credential and built-in setup errors exclude provider-reflected issue text.
-		out.LastError = c.LastError
-		out.LastErrorAt = c.LastErrorAt
-		if c.LastErrorStatus != 0 || h.LastErrorStatus == 401 || h.LastErrorStatus == 403 {
-			out.LastErrorStatus = c.LastErrorStatus
-		}
-	}
-	return out
 }

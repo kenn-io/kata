@@ -13,7 +13,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -171,69 +170,27 @@ func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 }
 
 func TestLocalEmbeddingsIndexingDetail(t *testing.T) {
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte("secret-token issue text"))
-	}))
-	t.Cleanup(provider.Close)
-	client, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "m", Dims: 2, Credential: config.EmbeddingCredential{Key: "example-key", Source: "inline"}})
+	client, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:12345", Model: "m", Dims: 2})
 	require.NoError(t, err)
-	_, err = client.Embed(t.Context(), []string{"example"})
-	require.Error(t, err)
-	detail := client.CredentialHealth().LastError
-	require.NotEmpty(t, detail)
 	mux := http.NewServeMux()
 	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{
 		LocalEmbeddings: &localEmbeddingsFixture{}, Embedder: client,
-		ReconcilerHealth: func() ReconcilerHealth { return ReconcilerHealth{LastError: "secret-token issue text"} },
-	})
-	for _, tc := range []struct {
-		kind   PrincipalKind
-		detail string
-	}{{PrincipalWebLocal, detail}, {PrincipalDBToken, ""}} {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.NotContains(t, rec.Body.String(), "secret-token")
-		var got api.LocalEmbeddingsStatus
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-		if tc.detail == "" {
-			require.Nil(t, got.Diagnostics)
-		} else {
-			require.NotNil(t, got.Diagnostics)
-			require.Equal(t, tc.detail, got.Diagnostics.LastError)
-			require.Equal(t, http.StatusUnauthorized, got.Diagnostics.LastErrorStatus)
-		}
-	}
-}
-
-func TestLocalEmbeddingsTransportDetail(t *testing.T) {
-	provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	address := provider.URL
-	provider.Close()
-	client, err := embedding.New(embedding.Config{BaseURL: address, Model: "m", Dims: 2})
-	require.NoError(t, err)
-	_, err = client.Embed(t.Context(), []string{"private task one", "private task two", "private task three"})
-	require.Error(t, err)
-	mux := http.NewServeMux()
-	reads := 0
-	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{
-		LocalEmbeddings: &localEmbeddingsFixture{}, Embedder: client,
-		ReconcilerHealth: func() ReconcilerHealth { reads++; return ReconcilerHealth{LastError: "private task", Backlog: 3} },
+		ReconcilerHealth: func() ReconcilerHealth {
+			return ReconcilerHealth{LastError: "private task text", FailureCause: "Kata couldn't finish preparing tasks and will try again.", Backlog: 3}
+		},
 	})
 	for _, kind := range []PrincipalKind{PrincipalWebLocal, PrincipalDBToken} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
 		require.Equal(t, http.StatusOK, rec.Code)
-		require.NotContains(t, rec.Body.String(), "private task")
+		require.NotContains(t, rec.Body.String(), "private task text")
 		var got api.LocalEmbeddingsStatus
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		require.NotNil(t, got.Indexing)
 		if kind == PrincipalWebLocal {
-			require.NotNil(t, got.Diagnostics)
-			require.Equal(t, "embedding provider: connection refused", got.Diagnostics.LastError)
+			require.Equal(t, "Kata couldn't finish preparing tasks and will try again.", got.Indexing.Cause)
 		} else {
-			require.Nil(t, got.Diagnostics)
+			require.Empty(t, got.Indexing.Cause)
 		}
 	}
-	require.Equal(t, 2, reads)
 }

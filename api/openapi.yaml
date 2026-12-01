@@ -4713,6 +4713,8 @@ components:
     LocalEmbeddingsIndexing:
       additionalProperties: true
       properties:
+        cause:
+          type: string
         done:
           format: int64
           type: integer
@@ -4754,8 +4756,6 @@ components:
           type: boolean
         can_restart:
           type: boolean
-        diagnostics:
-          $ref: "#/components/schemas/EmbeddingsHealth"
         download_bytes:
           format: int64
           type: integer

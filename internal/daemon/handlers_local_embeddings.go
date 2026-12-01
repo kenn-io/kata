@@ -29,14 +29,13 @@ func localEmbeddingsAdministrator(ctx context.Context, insecureReadonly bool, se
 // redactLocalEmbeddingsStatus removes the setup detail and indexing counts
 // reserved for daemon administrators while keeping the active indexing state.
 func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
-	snapshot.Diagnostics = nil
 	snapshot.CanChange = false
 	snapshot.CanRestart = false
 	if snapshot.Job != nil && snapshot.Job.Error != "" {
 		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
 	}
 	if snapshot.Indexing != nil {
-		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds = 0, 0, nil
+		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds, snapshot.Indexing.Cause = 0, 0, nil, ""
 	}
 }
 
@@ -65,7 +64,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 			if snapshot.Indexing != nil && snapshot.Indexing.Failed {
-				snapshot.Diagnostics = embeddingsHealth(cfg, h)
+				snapshot.Indexing.Cause = h.FailureCause
 			}
 		}
 		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
