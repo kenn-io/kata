@@ -63,6 +63,13 @@ and cannot migrate. Preserve those properties in every future migration.
 See [PostgreSQL operations](../operations/postgres.md) for the production
 upgrade ceremony and role grants.
 
+## Schema 57: accepted federation claims
+
+Schema 57 records upstream acceptance and retry delays for queued claims. Stop
+daemons and imports, back up the database, and run the PostgreSQL migration as
+the schema owner. SQLite upgrades in place. Older binaries cannot open the new
+schema; rollback requires the backup and its matching binary.
+
 ## Schema 30: issue status fields
 
 The 29→30 migration adds four nullable TEXT columns to `import_mappings`:

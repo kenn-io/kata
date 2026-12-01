@@ -681,6 +681,10 @@ func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	require.Equal(t, 2*time.Minute, retryAfter)
 }
 
+func (failingClaimAttemptStore) MarkPendingClaimThrottled(context.Context, string, string, time.Time, time.Duration) error {
+	return errors.New("disk full")
+}
+
 type failingClaimRejectionStore struct{ *sqlitestore.Store }
 
 func (failingClaimRejectionStore) RejectPendingClaim(context.Context, string, string, time.Time) error {

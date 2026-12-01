@@ -231,11 +231,34 @@ func isPendingSpokePushClaimStatusMiss(
 	if kept {
 		return true, nil
 	}
-	pending, err := db.PendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
+	pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
 	if err != nil {
 		return false, internalAPIError(err)
 	}
 	return pending, nil
+}
+
+func pendingPushMayMaterializeIssue(ctx context.Context, store db.Storage, binding db.FederationBinding, issueUID string) (bool, error) {
+	afterID := binding.PushCursorEventID
+	for {
+		events, err := store.PendingFederationPushEvents(ctx, binding.ProjectID, store.InstanceUID(), afterID, 1000)
+		if err != nil {
+			return false, err
+		}
+		if len(events) == 0 {
+			return false, nil
+		}
+		for _, ev := range events {
+			if (ev.Type == "issue.created" || ev.Type == "issue.snapshot" || ev.Type == "issue.moved") && ev.IssueUID != nil && *ev.IssueUID == issueUID {
+				return true, nil
+			}
+		}
+		next := events[len(events)-1].ID
+		if next <= afterID {
+			return false, nil
+		}
+		afterID = next
+	}
 }
 
 func hubStatusErrorCode(err *claimHubStatusError) string {

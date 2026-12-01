@@ -409,6 +409,8 @@ type Storage interface {
 	CountLiveClaims(ctx context.Context, projectID int64) (int64, error)
 	CountPendingClaims(ctx context.Context, projectID int64) (int64, error)
 	MarkPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time) error
+	MarkPendingClaimAccepted(ctx context.Context, requestUID, lastError string, now time.Time) error
+	MarkPendingClaimThrottled(ctx context.Context, requestUID, lastError string, now time.Time, delay time.Duration) error
 	ClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string) (ClaimStatusRefreshError, error)
 	MarkClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string, statusCode int, lastError string, now time.Time) error
 	ClearClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string) error

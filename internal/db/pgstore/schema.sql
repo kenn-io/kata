@@ -661,6 +661,8 @@ CREATE TABLE pending_claim_requests (
   last_error      TEXT,
   rejected_at     TEXT,
   resolved_at     TEXT,
+  accepted_upstream BOOLEAN NOT NULL DEFAULT FALSE,
+  retry_delay_ms BIGINT NOT NULL DEFAULT 0,
   CHECK (length(request_uid) = 26),
   CHECK (length(issue_uid) = 26),
   CHECK (length(trim(holder)) > 0)

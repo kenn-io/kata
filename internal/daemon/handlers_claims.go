@@ -1542,19 +1542,6 @@ func skipRecentShowClaimStatusError(ctx context.Context, store db.Storage, issue
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return false, err
 	}
-	pending, err := store.ListPendingClaimRequestsForIssue(ctx, issue.ProjectID, issue.UID, 0)
-	if err != nil {
-		return false, err
-	}
-	for _, req := range pending {
-		if req.LastAttemptAt == nil || req.LastError == nil {
-			continue
-		}
-		if strings.HasPrefix(*req.LastError, "status refresh ") &&
-			now.Sub(req.LastAttemptAt.UTC()) < showClaimStatusRetryAfter {
-			return true, nil
-		}
-	}
 	return false, nil
 }
 

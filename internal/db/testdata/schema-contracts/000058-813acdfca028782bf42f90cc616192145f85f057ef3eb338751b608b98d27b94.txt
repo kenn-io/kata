@@ -1,0 +1,1 @@
+Record upstream acceptance for pending federation claims.
