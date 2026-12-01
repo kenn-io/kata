@@ -2,3 +2,6 @@
 # Bun installs only versions published at least 7 days ago (604800 seconds),
 # matching the shared Renovate release-age preset in kenn-io/actions.
 minimumReleaseAge = 604800
+# Temporary exclusion for the GHSA-ghv9-86vm-4v8m security fix (cross-spawn 7.1.2,
+# published 2026-11-29). Remove after 2026-12-06 once it passes the 7-day wait.
+minimumReleaseAgeExcludes = ["cross-spawn"]

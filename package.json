@@ -6,6 +6,7 @@
     "vite-plus": "1.5.1"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
     "devalue": "5.9.4",
     "dompurify": "3.4.17",
     "fast-uri": "3.1.9",
