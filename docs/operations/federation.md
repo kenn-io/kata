@@ -292,7 +292,8 @@ replica exists, and it never returns tokens. This status check does not contact
 the hub: `connected` reflects the configured connection and last recorded
 outcome, while `offline`, `paused`, and `revoked` describe observed local
 state. `revoked` records an upstream `401`, `403`, or `404` other than a
-recognized signature failure, and it can clear after access returns. Explicit
+recognized signature failure. An artifact-only `404` revokes only when it
+contains an access-denial code. The state can clear after access returns. Explicit
 enrollment revocation, such as running `kata federation revoke <id>` on the
 hub, is permanent and requires a new enrollment.
 

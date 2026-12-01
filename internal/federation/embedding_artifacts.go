@@ -2,6 +2,8 @@ package federation
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -9,13 +11,22 @@ import (
 // relayArtifactBatchLimit is the manifest offers one artifact batch carries.
 const relayArtifactBatchLimit = 32
 
+var errRelayArtifactExchange = errors.New("relay artifact exchange failed")
+
+func wrapRelayArtifactError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errRelayArtifactExchange, err)
+}
+
 // Artifact exchange follows both directions of ordinary content delivery.
 // Staging can leave this independent stream pending until a later content sync.
 func syncRelayArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
-		return err
+		return wrapRelayArtifactError(err)
 	}
-	return syncRelayPullArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn)
+	return wrapRelayArtifactError(syncRelayPullArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn))
 }
 
 func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
