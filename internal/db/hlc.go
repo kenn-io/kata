@@ -2,6 +2,7 @@ package db
 
 import (
 	"cmp"
+	"fmt"
 	"time"
 )
 
@@ -41,4 +42,19 @@ func AdvanceEventHLC(local, incoming EventHLCTimestamp, now time.Time) EventHLCT
 	default:
 		return EventHLCTimestamp{PhysicalMS: maxPhysical, Counter: 0}
 	}
+}
+
+// MaxFederationEventClockAhead limits clock skew on direct spoke pushes.
+const MaxFederationEventClockAhead = 10 * time.Minute
+
+// ValidateFederationEventClocks refuses a batch containing a future clock.
+func ValidateFederationEventClocks(events []FederationIngestEvent, now time.Time) error {
+	for _, item := range events {
+		event := item.Event
+		if event.HLCPhysicalMS > now.Add(MaxFederationEventClockAhead).UnixMilli() {
+			clock := time.UnixMilli(event.HLCPhysicalMS).UTC()
+			return fmt.Errorf("%w: event %s clock %s is %s ahead of the hub's clock; the limit is %s", ErrFederationIngestValidation, event.EventUID, clock.Format(time.RFC3339Nano), clock.Sub(now), MaxFederationEventClockAhead)
+		}
+	}
+	return nil
 }

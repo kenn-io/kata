@@ -693,7 +693,7 @@ local/federated projects remain unsupported. Source leave and archive refuse
 known pending moves until the destination acknowledges them, retaining the
 source credential needed for delivery. Deferred work includes
 element-level array CRDTs for metadata,
-HLC skew-guard thresholds, a snapshot fast-path for very large projects, and
+a snapshot fast-path for very large projects, and
 federated authoring of recurrences from spokes.
 
 ## Consistency Limitations

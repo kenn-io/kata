@@ -2769,6 +2769,16 @@ Current hubs accept a missing link peer as deferred state, so the original
 batch can advance and the edge materializes after both endpoint projects reach
 the same hub federation group.
 
+### Event clock ahead of the hub
+
+A direct spoke push with an event more than 10 minutes ahead of the hub's
+clock is quarantined as a whole. `kata federation status` and `kata federation
+quarantine show <id>` show the event, its clock, and how far ahead it is.
+Correct the spoke's clock, then [retry the batch](#other-validation-quarantines)
+once real time is within 10 minutes of the event's clock. You can instead
+[skip the batch](#other-validation-quarantines), leaving its events on the spoke.
+Relay deliveries do not use this limit.
+
 ### Issue held by another project
 
 A push that creates an issue whose UID another project on the hub holds returns

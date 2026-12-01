@@ -43,3 +43,29 @@ func TestCompareEventHLC(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, CompareEventHLC(tc.a, tc.b)) })
 	}
 }
+
+func TestValidateFederationEventClocks(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		ahead   time.Duration
+		refused bool
+	}{
+		{"past", -time.Minute, false},
+		{"nine minutes", 9 * time.Minute, false},
+		{"at limit", 10 * time.Minute, false},
+		{"past limit", 10*time.Minute + time.Millisecond, true},
+		{"eleven minutes", 11 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := []FederationIngestEvent{{Event: RemoteEvent{EventUID: "event-a", HLCPhysicalMS: now.Add(tc.ahead).UnixMilli()}}}
+			err := ValidateFederationEventClocks(events, now)
+			if tc.refused {
+				assert.ErrorIs(t, err, ErrFederationIngestValidation)
+				assert.ErrorContains(t, err, "event-a")
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
