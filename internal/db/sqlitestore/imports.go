@@ -352,6 +352,14 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (p.ReconcileLabelsForUnchanged != nil && !observedPresentation)) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
+	updateMapping := func(issueID int64) error {
+		params := db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &issueID, SourceUpdatedAt: &sourceUpdatedAt}
+		if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
+			return validateImportMappingAccess(ctx, tx, params, false)
+		}
+		_, err := upsertImportMapping(ctx, tx, params)
+		return err
+	}
 	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
 		if err != nil {
@@ -364,7 +372,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt})
+		err = updateMapping(updated.ID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -386,7 +394,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &healed.ID, SourceUpdatedAt: &sourceUpdatedAt})
+		err = updateMapping(healed.ID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -397,13 +405,13 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt})
+		err = updateMapping(updated.ID)
 		if err != nil {
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
-	_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &sourceUpdatedAt})
+	err = updateMapping(existing.ID)
 	if err != nil {
 		return nil, nil, err
 	}
