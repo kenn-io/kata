@@ -166,7 +166,10 @@
     | undefined
   let pendingComment: { identity: string; key: string } | undefined
   let automaticSessionAttempted: 'loopback' | 'proxy' | undefined
-  let advertisedAuthentication: 'loopback' | 'login' | 'proxy' | 'unavailable' | undefined
+  let advertisedAuthentication = $state<
+    'loopback' | 'login' | 'proxy' | 'unavailable' | undefined
+  >()
+  let localSignInRefused = $state(false)
   let preferences = $state(loadPreferences())
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
@@ -1080,6 +1083,7 @@
     authentication: 'loopback' | 'proxy',
   ): Promise<boolean> {
     automaticSessionAttempted = authentication
+    localSignInRefused = false
     try {
       const session =
         authentication === 'proxy'
@@ -1097,11 +1101,21 @@
         if (!accepted && snapshots.state.authenticationRequired) requireAuthentication()
         return accepted
       }
+      localSignInRefused = authentication === 'loopback'
     } catch {
       // Fall through to ordinary anonymous/login authority discovery.
     }
     authenticationRecoveryPending = false
     return startAuthority()
+  }
+
+  function signIn(): Promise<boolean> {
+    if (authenticationRecoveryPending) return Promise.resolve(false)
+    authenticationRecoveryPending = true
+    return startAutomaticSession(
+      returnPath,
+      advertisedAuthentication === 'proxy' ? 'proxy' : 'loopback',
+    )
   }
 
   async function startAuthority(): Promise<boolean> {
@@ -1223,6 +1237,7 @@
     if (restored.kind === 'route-error') return
 
     daemonSwitching = true
+    localSignInRefused = false
     daemonError = undefined
     scheduler.stop()
     stream.stop()
@@ -1477,7 +1492,11 @@
     />
   {:else}
     {#if mode === 'launch'}
-      <LaunchHint issueRef={undefined} />
+      <LaunchHint
+        canSignIn={advertisedAuthentication === 'proxy' ||
+          (advertisedAuthentication === 'loopback' && !localSignInRefused)}
+        onSignIn={signIn}
+      />
     {:else if mode === 'login'}
       <LoginView {returnPath} onLogin={login} />
     {/if}
