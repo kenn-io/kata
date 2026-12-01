@@ -3,7 +3,7 @@
   "workspaces": ["web", "packages/*"],
   "packageManager": "bun@1.4.4",
   "devDependencies": {
-    "vite-plus": "1.4.0"
+    "vite-plus": "1.5.1"
   },
   "overrides": {
     "devalue": "5.9.4",
