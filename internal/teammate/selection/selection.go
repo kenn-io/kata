@@ -83,6 +83,13 @@ type requestTransport struct {
 	origin string
 }
 
+// CloseIdleConnections forwards client cleanup to the wrapped transport.
+func (t requestTransport) CloseIdleConnections() {
+	if closer, ok := t.RoundTripper.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
 func (t requestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	request := req.Clone(req.Context())
 	if err := EditRequest(request.Context(), request, t.origin); err != nil {
