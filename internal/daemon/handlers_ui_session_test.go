@@ -236,15 +236,6 @@ func TestIssueTrustedProxyUISession(t *testing.T) {
 }
 
 func TestWebLocalSessionProjectInitPath(t *testing.T) {
-	for _, item := range os.Environ() {
-		key, _, _ := strings.Cut(item, "=")
-		if strings.HasPrefix(key, "GIT_") {
-			t.Setenv(key, "")
-			require.NoError(t, os.Unsetenv(key))
-		}
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	store := openAuthTestDB(t)
 	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
