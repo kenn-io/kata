@@ -680,7 +680,8 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		closedStatement := statement + ` AND i.status = 'closed'`
 		closedArgs := append(slices.Clone(args), query.ClosedLimit)
 		closedPage, err := scan(
-			closedStatement+fmt.Sprintf(` ORDER BY i.closed_at DESC, i.id DESC LIMIT $%d`, len(closedArgs)), // #nosec G202 -- only a generated placeholder number is interpolated.
+			// Federation sync keeps a peer's timestamp text, so order by instant, not text.
+			closedStatement+` ORDER BY `+instantKeySQL("i", "closed_at")+fmt.Sprintf(` DESC, i.id DESC LIMIT $%d`, len(closedArgs)), // #nosec G202 -- only package-built SQL and a generated placeholder number are interpolated.
 			closedArgs, query.ClosedLimit,
 		)
 		if err != nil {
