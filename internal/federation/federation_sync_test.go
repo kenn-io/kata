@@ -3479,7 +3479,7 @@ func TestFederationRunnerRetriesAfterSyncError(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	wake := make(chan struct{}, 1)
+	wake := NewWakeQueue()
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errCh := make(chan error, 1)
@@ -3507,7 +3507,7 @@ func TestFederationRunnerRetriesAfterSyncError(t *testing.T) {
 	binding, err := spoke.DB.FederationBindingByProject(ctx, spokeProject.ID)
 	require.NoError(t, err)
 	setFederationBindingHubURL(t, spoke.DB, binding, hub.URL)
-	wake <- struct{}{}
+	wake.WakeAll()
 	require.Eventually(t, func() bool {
 		_, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 		return err == nil
@@ -5083,7 +5083,7 @@ func TestSyncFederationMoveProofRejectsOtherOrigin(t *testing.T) {
 			binding, err := spoke.DB.FederationBindingByProject(ctx, replicas[1].ID)
 			require.NoError(t, err)
 			runner := Runner{DB: spoke.DB}
-			_, _, err = runner.runSpoke(ctx, activeSpokeBinding{project: replicas[1], binding: binding}, credentials, nil, nil)
+			_, _, _, err = runner.runSpoke(ctx, activeSpokeBinding{project: replicas[1], binding: binding}, credentials, nil, nil)
 			require.Error(t, err, "a pending move must not cross an altered source credential origin")
 			var status *HubStatusError
 			require.False(t, errors.As(err, &status), "reject the target mismatch locally before sending source proof")

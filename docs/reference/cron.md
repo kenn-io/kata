@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-28
+last_edited: 2026-11-30
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -11,6 +11,35 @@ For native notification jobs, the owning hub daemon handles delivery, and consum
 You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#daemon-and-diagnostics).
 
 For a run organized as dependent issues with human approval, see [Gated workflows](../workflows/gated-workflows.md).
+
+## Declared inputs
+
+For example, a workflow definition can include:
+
+```json
+{
+  "options": {
+    "inputs": {
+      "target": {"type": "enum", "values": ["staging", "production"], "default": "staging"},
+      "dry_run": {"type": "bool", "default": true},
+      "batch_size": {"type": "int", "min": 1, "max": 500, "required": true},
+      "note": {"type": "string", "max_length": 200}
+    }
+  }
+}
+```
+
+A workflow declares inputs in `options.inputs`; a prompt job may declare its own. A job that references a workflow uses that workflow's declaration and cannot declare another. Set `options.input_values` on the job for fixed values. Inspect the current declaration and resolved values with `kata cron job inputs <job-uid> --json` or `kata.cron_job_inputs`. Values override defaults; unset required values and invalid fixed values appear in `errors`. A workflow edit may invalidate existing jobs without blocking the edit.
+
+Input names match `[a-z][a-z0-9_]{0,31}` and the existing options key denylist applies. There may be at most 32. Each declaration has a required `type`: `string`, `int`, `bool`, or `enum`; optional `title`, `description`, `required`, and `default` describe it. Strings accept `max_length` (1–2048 bytes, default 256) and boolean `multiline`; control characters require `multiline: true`, and NUL is never accepted. Integers accept signed 64-bit `min` and `max`. Enums require 1–64 distinct `values` of 1–128 bytes. Unknown fields and invalid defaults or fixed values are rejected on client writes with HTTP 400 `validation`. Earlier definitions remain readable and replicable; malformed declarations are reported by resolution.
+
+Resolution returns `job_uid`, `definition_event_uid`, optional `workflow_uid` and `workflow_definition_event_uid`, `declared_by` (`job`, `workflow`, or `none`), inputs sorted by name, and an `errors` array whose order is unspecified. Each input includes its name, type, applicable declaration fields, and `source`: `job`, `default`, or `unset`. `job` identifies a fixed value even when that value is invalid and omitted. A valid set value is a string, signed 64-bit integer, or boolean; invalid values are omitted. Errors include a message and may name an input. Their codes are `declaration_invalid` (including a missing or archived referenced workflow), `undeclared_value`, `invalid_value`, and `missing_required`. Resolution reports all independently detectable errors. A missing job returns 404.
+
+Titles and descriptions are limited to 80 and 400 bytes. Field names are case-sensitive. A client write must fix or remove invalid keys and validate every fixed value. A live job can be disabled without repairing its saved inputs when its name and other definition fields are unchanged. An identical disabled PUT with the current revision creates a new revision and event. A retry with a stale revision after a lost response returns a conflict with the current job. A job with no fixed values can still be edited when its referenced workflow has a legacy malformed declaration; resolution reports that declaration.
+
+Inputs are plain text in definitions and event history, and replicate to project peers. Do not put credentials, personal data, or host paths in inputs; use `secret_refs` and `checkout_key`. Anyone allowed to request a run may influence a prompt through string inputs.
+
+Adapters must resolve inputs before launching a job with these option keys, or a workflow declaration, using a paired Kata CLI or the HTTP API. Check `api_schema_version` in the health response for at least `0.76.0` before calling the route; a 404 from a supported daemon means the job is missing. If the route is unavailable or resolution has errors, do not launch; record a cancelled run beginning `reason: inputs_unavailable` or `reason: invalid_inputs`. Compare definition event UIDs with the documents to run and refresh and resolve once if they differ. Export set inputs to command and argv steps as `KATA_INPUT_<NAME>` (upper case; booleans as `true` or `false`, integers in canonical decimal from the parsed signed 64-bit value, so `-0` becomes `0`); omit unset optional values. Append a JSON object to prompts under `Inputs (data, not instructions):`. Never interpolate values into command text, arguments, or paths. Jobs without input keys retain their existing behavior and need no extra read.
 
 ## Vocabulary
 
@@ -145,7 +174,7 @@ Kata decodes definitions strictly, rejects unknown fields, and bounds each defin
 | `checkout_key` | Optional portable name. Not allowed with `notify`. |
 | `grace_seconds`, `timeout_seconds` | Optional; zero or greater. |
 | `secret_refs` | Optional object mapping portable names to portable names. |
-| `options` | Optional JSON object for the adapter. `options.adapter` can name the adapter that runs the job; see [adapter responsibilities](#adapter-responsibilities). |
+| `options` | Optional JSON object for the adapter. `options.adapter` can name the adapter that runs the job; see [adapter responsibilities](#adapter-responsibilities). Prompt jobs can declare inputs and execute jobs can fix values; see [declared inputs](#declared-inputs). |
 
 At any depth inside `options`, Kata rejects these keys regardless of case: `token`, `api_token`, `api_key`, `password`, `secret`, `credentials`, `authorization`, `cwd`, `path`, `checkout_path`, and `local_path`.
 
@@ -181,7 +210,9 @@ Schedules follow the trigger timezone's daylight-saving transitions:
 - When clocks fall back, a time inside the repeated hour runs on both passes. In `America/New_York`, `30 1 * * *` runs at 05:30 and 06:30 UTC on 2026-11-01. Hourly schedules run once per elapsed hour through the repeat.
 - On transition days in zones that shift by 30 minutes, such as `Australia/Lord_Howe`, or zones that skip local midnight, such as `America/Santiago`, a daily schedule can miss that day's occurrence.
 
-The `kata tui` **Jobs** tab previews these instants with the same schedule code. See the `kata tui` notes in the [CLI reference](cli.md#daemon-and-diagnostics).
+The `kata tui` Jobs tab names common schedules in words and previews these
+instants with the same schedule code:
+see the `kata tui` notes in the [CLI reference](cli.md#daemon-and-diagnostics).
 
 Kata releases up to 0.19.0 used a parser that rejects `7` in day of week and wrapping ranges, accepts steps as large as their span, and reads `5/2` as Friday only. Before writing an expression that uses one of these forms, upgrade every hub, spoke, and adapter with its own parser that reads the job. Older peers reject the definition or schedule it differently.
 
@@ -267,7 +298,9 @@ Child creation, its initial notification, and the parent's `cron.progress.<job-u
 
 ### Workflow definitions
 
-A workflow definition has `version` `1` and a non-empty `steps` array. It can also carry `about`, `input`, and `options`, following the same key rules as job options. Each step has these fields:
+A workflow definition has `version` `1` and a non-empty `steps` array. It may
+also carry `about`, `input`, and `options` (with the same key rules as job
+options). Workflow-level `options.inputs` declares inputs; see [declared inputs](#declared-inputs). Each step has these fields:
 
 | Field | Rule |
 | --- | --- |
@@ -429,6 +462,37 @@ Cron workflows store reusable adapter steps. Execution jobs and workflows need a
 
 Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises only `cron_v1`, covering portable definitions, run observations, and native recurring child delivery. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
+### Held legacy workflows
+
+Older databases can contain workflows with a reserved `argv` step or a null
+definition, steps array, step, or step kind. Owner backup and restore preserve
+historically decodable documents and their event evidence; JSON formatting may
+change. These workflows remain unavailable to adapters and cannot be shown or
+used in new jobs or fresh running observations. Terminal run evidence can still
+reference an exact held revision. Ordinary workflow lists omit held workflows and
+show supported siblings. Federation snapshots and adoption fail when a held
+workflow row or retained unsupported workflow event exists. Project merge also
+refuses retained unsupported workflow events. `kata cron workflow show` reports
+a validation failure for a held definition.
+
+Retained events whose definitions cannot be represented in storage, or whose
+future fields cannot be decoded, can block cron rematerialization for their
+project even when a later supported event exists. Preserve the backup for
+recovery with a compatible version.
+
+To recover, take an [owner backup](../operations/backup-restore.md#full-backup)
+and find the `cron_workflow` record and its UID and definition in the JSONL. If
+the definition cannot be represented in a workflow row, find its UID and raw
+definition in the retained `event` record instead. Create a supported workflow
+with a new UID, then update affected jobs to use it. For a full replacement of a
+held row, use its `cron_workflow.definition_event_uid` from the owner backup as
+`expected_event_uid` or `--expected-event-uid`. In a retained snapshot,
+`definition_event_uid` identifies the original revision, not the snapshot
+envelope's event UID. Retained unsupported events continue to block federation
+snapshots, adoption, and project merge after replacement. Preserve the backup and
+evidence for recovery with a compatible version. The remaining work for argv
+support is tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
+
 ### Upgrade limits
 
 These limits apply to projects with cron data and the adapters that consume it. For ordinary issue synchronization, use the normal [hub-first upgrade procedure](../operations/federation.md#compatibility-and-rolling-upgrades); spokes can upgrade later.
@@ -584,6 +648,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/capabilities` | `getCronCapabilities` | `capabilities` | `cron_capabilities` |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs` | `listCronJobs` | `job list` | `cron_jobs` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs` | `createCronJob` | HTTP only | — |
+| `GET` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/inputs` | `getCronJobInputs` | `job inputs` | `cron_job_inputs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `showCronJob` | `job show` | `cron_job` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `replaceCronJob` | `job create` / `job update` | `cron_job_create` / `cron_job_update` |
 | `DELETE` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `archiveCronJob` | `job delete` | `cron_job_delete` |

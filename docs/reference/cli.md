@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-28
+last_edited: 2026-11-30
 ---
 
 # CLI reference
@@ -1421,8 +1421,11 @@ the job. Put the repeating work under the issue with
 ```sh
 kata notify <ref> [--to <recipient> | --broadcast] \
   [--re <comment>] [--teammates] --message TEXT
-kata notify <ref> --to <recipient> --clear
+kata notify <ref> --to <recipient> [--if-from <actor>] --clear
+kata notify <ref> --to <recipient> --no-replace --message TEXT
 kata notify abc4 --to coordinator --message "Please decide"
+kata notify abc4 --to coordinator --message "Second ask" --no-replace
+kata notify abc4 --to coordinator --clear --if-from worker
 kata notify abc4 --to coordinator/teammate-1 --message "Please check the reproduction"
 kata notify abc4 --to coordinator/teammate-1 --re c:xbzxrq --message "Please check this finding"
 kata notify abc4 --broadcast --message "Please review the latest findings"
@@ -1445,7 +1448,35 @@ request stays hidden while the issue is closed. Messages must be nonblank and at
 most 1024 bytes. Requests do not change ownership or readiness.
 In `--agent` inbox output, pass `from_address` to `kata notify --to`.
 
-To ask the recipient to answer one visible comment, pass `--re <comment>`. A
+`--no-replace` refuses to overwrite a request the recipient still holds: the
+command exits with the conflict code and the error names the held request's
+`from` and `message`, which stay in place, only when the caller could read the
+held request through ordinary reads; otherwise the error carries no details and
+the CLI prints the refusal without them. Without a held request it sends
+normally. It cannot be combined with `--broadcast` or `--clear`.
+`--clear --if-from <actor>` clears the request only when you can see it and
+its stored `from` field exactly matches `<actor>`; otherwise it changes nothing
+and reports `left unchanged`. If another write replaces or clears the request
+after the command reads it, the command does not clear the new value.
+The request's separate teammate attribution is not
+compared, so a request from any teammate of `<actor>` matches, and an
+`actor/teammate` address never matches. This compares the stored field and does
+not verify who wrote it: any actor allowed to write issue metadata can store a
+request with another actor's name in `from`. Use the full stored value from
+the conflict or the issue's metadata, including any federation suffix. The inbox
+shows the display name without that suffix. Broadcasts and replies sent
+through a push-enabled spoke use its bound actor; ordinary targeted sends,
+including `--no-replace` sends without `--re`, store the resolved sender.
+Retries with `--no-replace` also refuse an identical request already in the slot.
+Both checks hold against concurrent writes on the daemon that handles the
+request. They do not coordinate writes made on separate writable federation
+spokes before those spokes sync.
+Over HTTP, `--no-replace` is `replace: false` on the notifications endpoint,
+and a refusal answers 409 `notification_held`, with the same details in
+`error.data` under the same rule. `--no-replace` needs a daemon that reports
+API 0.78.0 or newer; an older daemon gets an upgrade message.
+
+Use `--re <comment>` to ask the recipient to answer one visible comment. A
 typed reply clears the matching request and notifies the original requester on
 the issue where the request was recorded. `--broadcast` replaces `--to` and
 reaches the issue's participants and the participants of its open direct child
@@ -2027,7 +2058,7 @@ kata quickstart
 kata version [--json]
 kata --version
 kata update [--check] [--force] [--yes]
-kata tui [issue-ref]
+kata tui [issue-ref] [--limit N] [--mouse] [--uid-format none|short|full]
 ```
 
 Search stays visible above the issue list and the **Jobs**, **Runs**, and
@@ -2035,12 +2066,14 @@ Search stays visible above the issue list and the **Jobs**, **Runs**, and
 click the search line.
 In the issue list, press `ctrl+t` in the search line to have the daemon rank the
 project's issues instead of filtering the loaded rows. Of the daemon's best 50
-hits, the TUI shows those among the issues it has loaded (up to 2,000 per
-project), and a note counts the rest; see
+hits, the TUI shows those among the issues it has loaded (2,000 by default), and
+a note counts the rest; see
 [search by meaning in the TUI](../guide/semantic-search.md#search-by-meaning-in-the-tui).
 
-`kata tui` asks for confirmation when you press `q`. To quit immediately, set
-`[tui] confirm_quit = false`; see
+By default, `kata tui` loads up to 2,000 issues into the list view. Pass
+`--limit N` for one run or set `[tui] limit` in `<KATA_HOME>/config.toml` to
+change the cap (`0` disables the limit). `kata tui` asks for confirmation when
+you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
 
 ### Diagnosing setup
@@ -2202,7 +2235,10 @@ shows `started: automatically by a kata command` and JSON includes
 the startup origin is unknown. Agent output includes `auto_started=true` when
 there is exactly one process and it was automatically started, and omits the
 field when multiple processes are listed. An existing process's startup marker
-survives an in-place restart or re-exec. The command exits 0 only when the
+survives an in-place restart or re-exec. Not in the latest release yet: a daemon started
+by systemd socket activation shows `managed: systemd socket activation` in
+human output, `socket_activation: "systemd"` in JSON, and
+`socket_activation=systemd` in agent output when it is the only process. The command exits 0 only when the
 selected daemon is ready. Stopped or unavailable selections and the
 `version_mismatch` state exit 7, an unknown named daemon exits 3, and other
 invalid routing configuration, such as a malformed `KATA_SERVER` URL, exits 1.
@@ -2241,6 +2277,8 @@ exit with code 7. The message identifies the server that refused the request.
 auth modes, including trusted private-network bearer auth, read-only
 experiments, and explicit tokenless private-network writes, see
 [Remote daemon](../operations/remote-daemon.md).
+
+### Terminal UI
 
 `kata tui` opens the interactive issue browser. To open an issue's detail view
 directly, pass an optional issue ref, such as `kata tui abc4`. The ref accepts
@@ -2300,6 +2338,8 @@ open `$VISUAL` or `$EDITOR`, with `vi` as the fallback. Those fields keep their
 complete text, including tabs and line endings, until you edit them. Pressing
 `Esc` on a changed draft asks `y`/`n` before discarding the changes. Definitions
 with unsupported versions or unknown members require a newer kata for editing.
+
+For a cron trigger, the **Preset** field offers Hourly, Daily 09:00, Weekdays 09:00, Mondays 09:00, and Fridays 17:00. Use `←`, `→`, or `Space` to fill **Cron**; **Time zone** stays separate and unchanged. You can still type any expression in **Cron**. A nonblank, non-preset expression appears as **Custom**, and cycling back to Custom restores the latest custom draft, or the opening expression if you have not typed one. Common schedules appear in words in the Jobs list; the detail also keeps the raw expression. The `/` filter matches full displayed cell values, including text truncated on screen: search `weekdays` for a recognized weekday schedule, rather than its raw `1-5`. Unrecognized expressions stay visible and searchable as raw text.
 
 The form mints the job UID when it opens, so retrying a failed create never
 makes a second job. Edits are guarded on the job's `definition_event_uid`. If
@@ -2723,6 +2763,7 @@ route.
 kata cron job create --uid <job-uid> --file job.json --json
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
+kata cron job inputs <job-uid> --json
 kata cron job edit <job-uid>
 kata cron workflow edit <workflow-uid>
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json

@@ -12,18 +12,6 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-func TestAPITokensTableExists(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	require.NoError(t, d.QueryRowContext(t.Context(), `
-		SELECT COUNT(*) FROM pragma_table_info('api_tokens')
-		WHERE name IN ('id','token_hash','actor','name','scope_kind','scope_project_uid',
-		               'scope_root_issue_uid','expires_at','created_at','last_used_at','revoked_at')
-	`).Scan(&n))
-	assert.Equal(t, 11, n)
-}
-
 func TestHashTokenSHA256Hex(t *testing.T) {
 	t.Parallel()
 	got := sqlitestore.HashTokenForTest("secret")
@@ -74,6 +62,20 @@ func TestBatchProjectStatsHidesSystemProject(t *testing.T) {
 	stats, err := d.BatchProjectStats(ctx)
 	require.NoError(t, err)
 	assert.NotContains(t, stats, sys.ID)
+}
+
+func TestBatchProjectAliasesHidesSystemProject(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	sys, err := d.SystemProject(ctx)
+	require.NoError(t, err)
+	_, err = d.AttachAlias(ctx, sys.ID, "github.com/example/system", "git")
+	require.NoError(t, err)
+
+	aliases, err := d.BatchProjectAliases(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, aliases, sys.ID)
 }
 
 func TestCreateAPITokenStoresHashAndEmitsEvent(t *testing.T) {

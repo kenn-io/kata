@@ -466,3 +466,10 @@ func TestFoldSnapshotKeepsUnsentSpokeLabel(t *testing.T) {
 	}
 	require.True(t, FoldEvents(events).Labels[FoldLabelKey{IssueUID: "issue-1", Label: "spoke-only"}].Present)
 }
+
+func TestFoldClockTieBreakers(t *testing.T) {
+	base := FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "a", EventUID: "a"}
+	assert.Less(t, compareClock(base, FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "b", EventUID: "a"}), 0)
+	assert.Less(t, compareClock(base, FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "a", EventUID: "b"}), 0)
+	assert.Greater(t, compareClock(base, FoldClock{HLCPhysicalMS: 9, HLCCounter: 99, OriginInstanceUID: "z", EventUID: "z"}), 0)
+}

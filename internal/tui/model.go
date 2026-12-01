@@ -239,6 +239,10 @@ func initialModel(opts Options) Model {
 	applyDefaultColorMode()
 	lm := newListModel()
 	lm.actor = resolveTUIActor()
+	if opts.Limit != nil {
+		lm.limitSet = true
+		lm.limit = *opts.Limit
+	}
 	uidFormat := parseUIDDisplayFormat(opts.DisplayUIDFormat)
 	return Model{
 		opts:                  opts,
@@ -366,6 +370,14 @@ func (m Model) fetchProjects() tea.Cmd {
 	}
 }
 
+func (m Model) resetListModel() listModel {
+	lm := newListModel()
+	lm.actor = m.list.actor
+	lm.limitSet = m.list.limitSet
+	lm.limit = m.list.limit
+	return lm
+}
+
 // fetchInitial returns a command that issues the first list fetch. The
 // scope drives whether this is single-project or cross-project. The
 // 5s ceiling matches the daemon's typical p95 list latency.
@@ -375,7 +387,7 @@ func (m Model) fetchProjects() tea.Cmd {
 // filter since dispatch so a slow initial fetch can't clobber a fresh
 // post-toggle list.
 func (m Model) fetchInitial() tea.Cmd {
-	api, sc, filter := m.api, m.scope, queueFetchFilterForScope(m.scope)
+	api, sc, filter := m.api, m.scope, m.list.queueFetchFilterForScope(m.scope)
 	connGen := m.connGen
 	epoch := m.mutationEpoch
 	dispatchKey := cacheKey{
@@ -2828,7 +2840,7 @@ func (m Model) staleConnResult(msg tea.Msg) bool {
 func (m Model) populateCache(msg tea.Msg) Model {
 	_, issues, err := fetchPayload(msg)
 	if err == nil && m.cache != nil {
-		issues, _ = trimQueueWorkingSet(issues)
+		issues, _ = m.list.trimWorkingSet(issues)
 		m.cache.put(m.currentCacheKey(), issues)
 	}
 	m.list = m.list.applyFetched(msg)
@@ -2842,7 +2854,7 @@ func (m Model) currentCacheKey() cacheKey {
 		allProjects: m.scope.allProjects,
 		scopeGen:    m.scope.scopeGen,
 		projectID:   m.scope.projectID,
-		limit:       queueFetchLimit,
+		limit:       m.list.fetchLimit(),
 	}
 }
 

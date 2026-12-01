@@ -31,6 +31,9 @@ func TestTUI_CommandRegistered(t *testing.T) {
 	if !strings.Contains(out, "--mouse") {
 		t.Fatalf("--mouse missing from help: %s", out)
 	}
+	if !strings.Contains(out, "--limit") {
+		t.Fatalf("--limit missing from help: %s", out)
+	}
 	if !strings.Contains(out, "kata tui [issue-ref]") {
 		t.Fatalf("optional issue ref missing from help: %s", out)
 	}
@@ -188,7 +191,7 @@ func TestTUI_MouseOptionReadsConfigToml(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := newTUICmd()
-	got, err := resolveTUIConfig(cmd, false)
+	got, err := resolveTUIConfig(cmd, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,11 +210,69 @@ func TestTUI_MouseFlagOverridesConfigToml(t *testing.T) {
 	if err := cmd.Flags().Set("mouse", "true"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := resolveTUIConfig(cmd, true)
+	got, err := resolveTUIConfig(cmd, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !got.Mouse {
 		t.Fatal("mouse option = false, want true from --mouse")
 	}
+}
+
+func TestTUI_LimitConfigAndFlag(t *testing.T) {
+	tests := []struct {
+		name      string
+		config    string
+		args      []string
+		wantLimit *int
+	}{
+		{name: "default when unset", args: []string{"tui"}},
+		{name: "config positive limit", config: "[tui]\nlimit = 5000\n", args: []string{"tui"}, wantLimit: new(5000)},
+		{name: "config zero unlimited", config: "[tui]\nlimit = 0\n", args: []string{"tui"}, wantLimit: new(0)},
+		{name: "flag overrides config positive", config: "[tui]\nlimit = 5000\n", args: []string{"tui", "--limit", "4000"}, wantLimit: new(4000)},
+		{name: "flag zero overrides config", config: "[tui]\nlimit = 5000\n", args: []string{"tui", "--limit", "0"}, wantLimit: new(0)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("KATA_HOME", home)
+			if tt.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tt.config), 0o600))
+			}
+
+			var got tui.Options
+			old := runTUI
+			runTUI = func(_ context.Context, opts tui.Options) error {
+				got = opts
+				return nil
+			}
+			t.Cleanup(func() { runTUI = old })
+
+			_, err := runCmdOutput(t, nil, tt.args...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantLimit, got.Limit)
+		})
+	}
+}
+
+func TestTUI_RejectsInvalidLimitBeforeLaunch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	old := runTUI
+	runTUI = func(_ context.Context, _ tui.Options) error {
+		t.Fatal("runTUI should not be called on invalid limit")
+		return nil
+	}
+	t.Cleanup(func() { runTUI = old })
+
+	_, err := runCmdOutput(t, nil, "tui", "--limit", "-1")
+	require.Error(t, err)
+	ce := requireCLIError(t, err, ExitValidation)
+	assert.Equal(t, kindValidation, ce.Kind)
+	assert.Contains(t, ce.Message, "--limit")
+
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[tui]\nlimit = -1\n"), 0o600))
+	_, err = runCmdOutput(t, nil, "tui")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tui.limit")
 }

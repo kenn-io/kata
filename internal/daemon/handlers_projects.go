@@ -265,6 +265,22 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
+		if includeContains(in.Include, "aliases") {
+			aliases, err := cfg.DB.BatchProjectAliases(ctx)
+			if err != nil {
+				return nil, internalAPIError(err)
+			}
+			for i, p := range ps {
+				if p.DeletedAt != nil {
+					continue
+				}
+				if list := aliases[p.ID]; len(list) > 0 {
+					outs[i].Aliases = list
+				} else {
+					outs[i].Aliases = []db.ProjectAlias{}
+				}
+			}
+		}
 		out := &api.ListProjectsResponse{}
 		out.Body.Projects = outs
 		return out, nil

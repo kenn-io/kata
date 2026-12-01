@@ -323,7 +323,7 @@ func TestBridgeUnbindResolvesArchivedQualifiedProject(t *testing.T) {
 				"code": "project_not_initialized", "message": "project is not active",
 			}})
 		case "GET /api/v1/projects":
-			require.Equal(t, "archived", r.URL.Query().Get("include"))
+			require.Equal(t, "archived,aliases", r.URL.Query().Get("include"))
 			writeExternalCLITestJSON(t, w, map[string]any{"projects": []any{map[string]any{
 				"id": 42, "uid": "01HAAAAAAAAAAAAAAAAAAAAAAA", "name": "archived-project",
 				"deleted_at": "2026-08-22T12:00:00.000Z",
@@ -341,7 +341,7 @@ func TestBridgeUnbindResolvesArchivedQualifiedProject(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []externalCLIRequest{
 		{Method: http.MethodPost, Path: "/api/v1/projects/resolve"},
-		{Method: http.MethodGet, Path: "/api/v1/projects", Query: "include=archived"},
+		{Method: http.MethodGet, Path: "/api/v1/projects", Query: "include=archived%2Caliases"},
 		{Method: http.MethodDelete, Path: "/api/v1/projects/42/issues/abc4/bridge", Query: "actor=operator"},
 	}, requests)
 }

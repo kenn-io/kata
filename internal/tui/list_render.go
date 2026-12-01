@@ -311,7 +311,7 @@ func renderListInfoLine(width int, chrome viewChrome, lm listModel, dataBudget i
 	case chrome.toast != nil:
 		body = chrome.toast.text
 	case lm.truncated:
-		body = fmt.Sprintf("showing first %d issues; refine filters", queueWorkingSetLimit)
+		body = fmt.Sprintf("showing first %d issues; refine filters or raise [tui] limit", lm.workingSetLimit())
 	default:
 		visible := lm.visibleRows()
 		position := ""

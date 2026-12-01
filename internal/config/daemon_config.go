@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -35,6 +36,9 @@ type DaemonConfig struct {
 	// An empty value (or a missing file) means the platform default:
 	// Unix socket on Unix platforms, loopback TCP on Windows.
 	Listen string `toml:"listen"`
+	// SocketActivation delegates the API listener and process lifecycle to
+	// systemd ("systemd"). Empty means the daemon binds its own listener.
+	SocketActivation string `toml:"socket_activation"`
 	// AutostartIdleTimeout stops implicitly auto-started local daemons after
 	// foreground inactivity. Empty or zero disables idle shutdown.
 	AutostartIdleTimeout string `toml:"autostart_idle_timeout"`
@@ -334,6 +338,21 @@ type TUIConfig struct {
 	// click/wheel navigation. Default false preserves native selection.
 	Mouse       bool  `toml:"mouse"`
 	ConfirmQuit *bool `toml:"confirm_quit"`
+	// Limit caps the issues loaded into the TUI queue working set.
+	// Nil uses the default (2000); 0 disables the limit.
+	Limit *int `toml:"limit"`
+}
+
+// ValidateTUILimit checks that limit is non-negative and leaves room for the
+// TUI and daemon one-row truncation probes.
+func ValidateTUILimit(limit int) error {
+	if limit < 0 {
+		return errors.New("must be non-negative")
+	}
+	if limit > math.MaxInt-2 {
+		return errors.New("must allow truncation probing")
+	}
+	return nil
 }
 
 // DisplayConfig holds client-only display preferences from <KATA_HOME>/config.toml.
@@ -524,6 +543,9 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 	default:
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	if err := ValidateSocketActivation(cfg.SocketActivation); err != nil {
+		return nil, err
+	}
 	initializeDeploymentSources(&cfg)
 	if mergeEnv {
 		applyDaemonConfigEnv(&cfg, true)
@@ -647,6 +669,11 @@ func ReadTUIConfig() (TUIConfig, error) {
 	}
 	if _, err := decodeConfigSection("tui", &file); err != nil {
 		return TUIConfig{}, err
+	}
+	if file.TUI.Limit != nil {
+		if err := ValidateTUILimit(*file.TUI.Limit); err != nil {
+			return TUIConfig{}, fmt.Errorf("tui.limit %w", err)
+		}
 	}
 	return file.TUI, nil
 }

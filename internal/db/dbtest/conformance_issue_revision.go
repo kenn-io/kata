@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"sync"
@@ -969,8 +970,70 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.Equal(t, a2Updated.Revision, a2UpdatedRepeat.Revision)
 	require.Equal(t, b2Updated.Revision, b2UpdatedRepeat.Revision)
 
+	// A snapshot carrying a link created_at that represents the same instant in
+	// a different RFC3339 spelling (trimmed trailing zeros, extra precision, or
+	// explicit UTC offset) must not rewrite the link or bump endpoint revisions
+	// on either full materialization or incremental ingest.
+	snapWithLink := func(clock int64, linkCreatedAt string) db.RemoteEvent {
+		fields := issueDocumentFields(uidA, "remote")
+		fields["title"] = "issue-a"
+		fields["updated_at"] = "2026-05-23T12:17:00.000Z"
+		fields["labels"] = []string{"review-ready"}
+		fields["links"] = []map[string]any{{
+			"type": "blocks", "to_issue_uid": uidB,
+			"author": "remote-2", "created_at": linkCreatedAt,
+		}}
+		return newRemoteEvent(t, project, &uidA, "issue.snapshot", "remote", origin, clock, marshalIssueDocument(t, fields))
+	}
+	inserted, err = store.InsertRemoteEvent(ctx, project.ID, snapWithLink(106, "2026-05-23T12:15:00.120Z"))
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	aLinkDated, err := store.IssueByUID(ctx, uidA, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	bLinkDated, err := store.IssueByUID(ctx, uidB, db.IncludeDeletedNo)
+	require.NoError(t, err)
+
+	for i, sameInstant := range []string{
+		"2026-05-23T12:15:00.12Z",
+		"2026-05-23T12:15:00.120000000Z",
+		"2026-05-23T12:15:00.12+00:00",
+	} {
+		ev := snapWithLink(int64(107+i), sameInstant)
+		inserted, err = store.InsertRemoteEvent(ctx, project.ID, ev)
+		require.NoError(t, err)
+		require.True(t, inserted)
+		if incremental, ok := store.(interface {
+			MaterializeFederatedEvents(context.Context, int64, []string) error
+		}); ok && i == 0 {
+			// Exercise incremental pulled-event materialization alongside full rebuild.
+			require.NoError(t, incremental.MaterializeFederatedEvents(ctx, project.ID, []string{ev.EventUID}))
+		} else {
+			require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+		}
+		aCheck, checkErr := store.IssueByUID(ctx, uidA, db.IncludeDeletedNo)
+		require.NoError(t, checkErr)
+		bCheck, checkErr := store.IssueByUID(ctx, uidB, db.IncludeDeletedNo)
+		require.NoError(t, checkErr)
+		require.Equal(t, aLinkDated.Revision, aCheck.Revision, "equivalent link created_at %q must not bump source revision", sameInstant)
+		require.Equal(t, bLinkDated.Revision, bCheck.Revision, "equivalent link created_at %q must not bump peer revision", sameInstant)
+	}
+
+	// A genuinely different link created_at instant must still update the row
+	// and advance both endpoints' revisions.
+	inserted, err = store.InsertRemoteEvent(ctx, project.ID, snapWithLink(110, "2026-05-23T12:15:00.121Z"))
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+	aLinkReDated, err := store.IssueByUID(ctx, uidA, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	bLinkReDated, err := store.IssueByUID(ctx, uidB, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, aLinkDated.Revision+1, aLinkReDated.Revision, "different link created_at instant must advance source revision")
+	require.Equal(t, bLinkDated.Revision+1, bLinkReDated.Revision, "different link created_at instant must advance peer revision")
+
 	// Remote unlink with older updated_at must still advance both endpoints.
-	unlinkEv := newRemoteEvent(t, project, &uidA, "issue.unlinked", "remote", origin, 106,
+	unlinkEv := newRemoteEvent(t, project, &uidA, "issue.unlinked", "remote", origin, 111,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","link_from_uid":"`+uidA+`","link_to_uid":"`+uidB+`","updated_at":"2026-05-23T12:12:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, unlinkEv)
 	require.NoError(t, err)
@@ -981,8 +1044,8 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	b3, err := store.IssueByUID(ctx, uidB, db.IncludeDeletedNo)
 	require.NoError(t, err)
-	require.Equal(t, a2Updated.Revision+1, a3.Revision)
-	require.Equal(t, b2Updated.Revision+1, b3.Revision)
+	require.Equal(t, aLinkReDated.Revision+1, a3.Revision)
+	require.Equal(t, bLinkReDated.Revision+1, b3.Revision)
 
 	// Disconnecting a project from a shared hub removes cross-project boundary
 	// links and must advance both endpoints' revisions without changing
@@ -1000,11 +1063,11 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	peerFields := issueDocumentFields(uidC, "remote")
 	peerFields["title"] = "peer-issue-c"
 	peerFields["updated_at"] = "2026-05-23T12:10:00.000Z"
-	peerSnap := newRemoteEvent(t, peerProject, &uidC, "issue.snapshot", "remote", origin, 107, marshalIssueDocument(t, peerFields))
+	peerSnap := newRemoteEvent(t, peerProject, &uidC, "issue.snapshot", "remote", origin, 112, marshalIssueDocument(t, peerFields))
 	inserted, err = store.InsertRemoteEvent(ctx, peerProject.ID, peerSnap)
 	require.NoError(t, err)
 	require.True(t, inserted)
-	crossLinkEv := newRemoteEvent(t, project, &uidA, "issue.linked", "remote", origin, 108,
+	crossLinkEv := newRemoteEvent(t, project, &uidA, "issue.linked", "remote", origin, 113,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidC+`","updated_at":"2026-05-23T12:18:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, crossLinkEv)
 	require.NoError(t, err)

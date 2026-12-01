@@ -175,6 +175,7 @@ type Storage interface {
 	PatchProjectMetadata(ctx context.Context, in PatchProjectMetadataIn) (PatchProjectMetadataOut, error)
 	DesignateInboxProject(ctx context.Context, in DesignateInboxProjectIn) (DesignateInboxProjectOut, error)
 	BatchProjectStats(ctx context.Context) (map[int64]ProjectStats, error)
+	BatchProjectAliases(ctx context.Context) (map[int64][]ProjectAlias, error)
 	AliasByID(ctx context.Context, id int64) (ProjectAlias, error)
 	AliasByIdentity(ctx context.Context, identity string) (ProjectAlias, error)
 	AttachAlias(ctx context.Context, projectID int64, identity, kind string) (ProjectAlias, error)

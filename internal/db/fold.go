@@ -1,10 +1,12 @@
 package db
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"sort"
+	"time"
 )
 
 // FoldEvents applies events in deterministic HLC order and returns the resulting
@@ -1007,26 +1009,11 @@ func clockOf(e FoldEvent) FoldClock {
 }
 
 func compareClock(a, b FoldClock) int {
-	switch {
-	case a.HLCPhysicalMS < b.HLCPhysicalMS:
-		return -1
-	case a.HLCPhysicalMS > b.HLCPhysicalMS:
-		return 1
-	case a.HLCCounter < b.HLCCounter:
-		return -1
-	case a.HLCCounter > b.HLCCounter:
-		return 1
-	case a.OriginInstanceUID < b.OriginInstanceUID:
-		return -1
-	case a.OriginInstanceUID > b.OriginInstanceUID:
-		return 1
-	case a.EventUID < b.EventUID:
-		return -1
-	case a.EventUID > b.EventUID:
-		return 1
-	default:
-		return 0
-	}
+	return cmp.Or(
+		CompareEventHLC(EventHLCTimestamp{a.HLCPhysicalMS, a.HLCCounter}, EventHLCTimestamp{b.HLCPhysicalMS, b.HLCCounter}),
+		cmp.Compare(a.OriginInstanceUID, b.OriginInstanceUID),
+		cmp.Compare(a.EventUID, b.EventUID),
+	)
 }
 
 func cloneStringPtr(in *string) *string {
@@ -1043,4 +1030,35 @@ func cloneInt64Ptr(in *int64) *int64 {
 	}
 	v := *in
 	return &v
+}
+
+// SameFederatedTimestamp reports whether two stored or folded timestamp strings
+// denote the same instant even when formatted with different RFC3339 fractional
+// zero padding or UTC offsets (for example ".120Z" vs ".12Z").
+func SameFederatedTimestamp(stored, folded string) bool {
+	if stored == folded {
+		return true
+	}
+	left, leftErr := ParseFederatedTimestamp(stored)
+	right, rightErr := ParseFederatedTimestamp(folded)
+	return leftErr == nil && rightErr == nil && left.Equal(right)
+}
+
+// ParseFederatedTimestamp parses a stored or folded federation timestamp string,
+// accepting RFC3339Nano as well as legacy SQLite and Go datetime layouts.
+func ParseFederatedTimestamp(value string) (time.Time, error) {
+	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return parsed, nil
+	}
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("parse federated timestamp %q", value)
 }
