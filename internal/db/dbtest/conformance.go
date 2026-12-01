@@ -1099,6 +1099,11 @@ var storageScenarios = []scenario{
 	{name: "federation rejoin move gate", run: checkFederationRejoinMoveGate},
 	{name: "federation rejoin comment reply", methods: []string{"KeepFederationCommentDependentLocal"}, run: checkFederationRejoinCommentReply},
 	{
+		name:    "federation materializing event",
+		methods: []string{"CreateProject", "CreateIssue", "UpsertFederationBinding", "MoveIssueProject", "PendingFederationPushEvents", "EventsAfter", "IsFederationEventAcknowledged", "AcknowledgeFederationPushEvents"},
+		run:     checkFederationMaterializingEvent,
+	},
+	{
 		name:    "federation push snapshot runs",
 		methods: []string{"CreateProject", "CreateIssue", "InsertRemoteEvent", "PendingFederationPushEvents"},
 		run:     checkFederationPushSnapshotRuns,

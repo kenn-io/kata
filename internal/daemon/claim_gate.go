@@ -233,40 +233,8 @@ func pendingPushMayMaterializeIssue(
 	if err != nil || kept {
 		return kept, err
 	}
-	id, err := pendingPushMaterializingEventID(ctx, store, binding, issueUID)
+	id, err := db.PendingFederationMaterializingEventID(ctx, store, binding.ProjectID, binding.PushCursorEventID, issueUID)
 	return id > 0, err
-}
-
-// A later move or snapshot can supersede an earlier creation in the same stream.
-func pendingPushMaterializingEventID(ctx context.Context, store db.Storage, binding db.FederationBinding, issueUID string) (int64, error) {
-	afterID := binding.PushCursorEventID
-	var lastID int64
-	for {
-		events, err := store.PendingFederationPushEvents(ctx, binding.ProjectID, store.InstanceUID(), afterID, 1000)
-		if err != nil {
-			return 0, err
-		}
-		if len(events) == 0 {
-			return lastID, nil
-		}
-		for _, ev := range events {
-			if pushEventMaterializesIssue(ev, issueUID) {
-				lastID = ev.ID
-			}
-		}
-		nextAfterID := events[len(events)-1].ID
-		if nextAfterID <= afterID {
-			return lastID, nil
-		}
-		afterID = nextAfterID
-	}
-}
-
-func pushEventMaterializesIssue(ev db.Event, issueUID string) bool {
-	if ev.Type != "issue.created" && ev.Type != "issue.snapshot" && ev.Type != "issue.moved" {
-		return false
-	}
-	return ev.IssueUID != nil && *ev.IssueUID == issueUID
 }
 
 func isOfflineClaimRefreshError(err error) bool {

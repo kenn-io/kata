@@ -352,12 +352,13 @@ func pushDirectSpoke(
 				}
 				segment := federationContiguousBaselinePrefix(submittable)
 				batchInput := federationRetryBatchInput(segment, binding.Actor, retryBatchSize, singleRunRetry)
-				batch, adoptionBaseline, adoptionBaselineEndEventID, err := nextFederationPushIngestBatch(batchInput)
+				batch, adoptionBaseline, adoptionBaselineEndEventID, err := federationPushIngestBatch(segment, batchInput, through)
 				if err != nil {
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
-				if shape := federationPushAdoptionBaselineShape(segment); len(batchInput) < len(segment) && shape.valid && shape.hasSnapshot {
-					adoptionBaseline, adoptionBaselineEndEventID = api.FederationAdoptionBaselineOpen, segment[len(segment)-1].ID
+				if len(batch) == 0 {
+					stoppedEarly = true
+					break pushLoop
 				}
 				sourceTokens, err := federationMoveSourceTokens(ctx, store, credentials, *binding, client.baseURL, batch, opts)
 				if err != nil {
@@ -548,14 +549,16 @@ func CredentialHTTPClient(ctx context.Context, credential config.FederationCrede
 }
 
 // DirectSpokePushPending returns the daemon hook that drains a direct spoke's
-// pending events to its hub with the stored credential.
-func DirectSpokePushPending(store db.Storage, onPulledEvents func(int64, []db.Event)) func(context.Context, db.FederationBinding, config.FederationCredential) error {
+// pending events to its hub with the stored credential. Supplemental proofs and
+// move sources use the given credential store, or the default one.
+func DirectSpokePushPending(store db.Storage, onPulledEvents func(int64, []db.Event), credentialStores ...config.FederationCredentialStore) func(context.Context, db.FederationBinding, config.FederationCredential) error {
+	credentials := config.FederationCredentialStore(config.DefaultFederationCredentialStore())
+	if len(credentialStores) > 0 && credentialStores[0] != nil {
+		credentials = credentialStores[0]
+	}
 	return func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-		client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
-		if err != nil {
-			return err
-		}
-		return pushDirectSpoke(ctx, store, &binding, credential.HubProjectID, client, onPulledEvents, nil, config.DefaultFederationCredentialStore(), clientpkg.Opts{})
+		push := directPush{store: store, onPulled: onPulledEvents, credentials: credentials, pushed: map[int64]bool{}}
+		return push.push(ctx, binding, credential)
 	}
 }
 
@@ -1060,6 +1063,26 @@ func nextFederationPushIngestBatch(events []db.Event) ([]db.Event, string, int64
 		}
 	}
 	return events, "", 0, nil
+}
+
+// federationPushIngestBatch shapes one ingest batch from a pending segment. A
+// bounded push ends an ordinary batch at its target. An adoption baseline keeps
+// its whole segment and end marker, so the cut never reclassifies it.
+func federationPushIngestBatch(segment, input []db.Event, through int64) ([]db.Event, string, int64, error) {
+	batch, baseline, endEventID, err := nextFederationPushIngestBatch(input)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if shape := federationPushAdoptionBaselineShape(segment); shape.valid && shape.hasSnapshot {
+		if len(input) < len(segment) {
+			baseline, endEventID = api.FederationAdoptionBaselineOpen, segment[len(segment)-1].ID
+		}
+		return batch, baseline, endEventID, nil
+	}
+	if i := slices.IndexFunc(batch, func(event db.Event) bool { return event.ID > through }); through > 0 && i >= 0 {
+		batch = batch[:i]
+	}
+	return batch, baseline, endEventID, nil
 }
 
 // federationRetryBatchInput narrows a page after a refusal so one retry never

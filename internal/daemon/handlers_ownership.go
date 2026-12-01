@@ -413,7 +413,7 @@ func forwardTimedAssignmentClaim(
 			return nil, true, internalAPIError(err)
 		}
 		if !kept {
-			targetID, err := pendingPushMaterializingEventID(ctx, cfg.DB, binding, issue.UID)
+			targetID, err := db.PendingFederationMaterializingEventID(ctx, cfg.DB, binding.ProjectID, binding.PushCursorEventID, issue.UID)
 			if err != nil {
 				return nil, true, internalAPIError(err)
 			}

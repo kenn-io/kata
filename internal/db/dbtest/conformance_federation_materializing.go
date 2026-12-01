@@ -1,0 +1,68 @@
+package dbtest
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+)
+
+// The issue-keyed lookup must pick the same latest create, move or snapshot a
+// full pending scan would, across a round trip, and settle once acknowledged.
+func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	var projects [2]db.Project
+	for i, name := range []string{"materializing-a", "materializing-b"} {
+		project, err := store.CreateProject(ctx, name)
+		if err != nil {
+			return err
+		}
+		projects[i] = project
+		if _, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: int64(i + 1), HubProjectUID: project.UID, Actor: "tester", Enabled: true, PushEnabled: true}); err != nil {
+			return err
+		}
+	}
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "round trip", Author: "tester"})
+	if err != nil {
+		return err
+	}
+	if _, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "unrelated", Author: "tester"}); err != nil {
+		return err
+	}
+	for _, leg := range [][2]int{{0, 1}, {1, 0}, {0, 1}} {
+		moved, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[leg[0]].ID, ToProjectID: projects[leg[1]].ID, IfMatchRev: issue.Revision, Actor: "tester"})
+		if err != nil {
+			return err
+		}
+		issue = moved.Issue
+	}
+	for _, project := range projects {
+		pending, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), 0, 1000)
+		if err != nil {
+			return err
+		}
+		var want []db.Event
+		for _, event := range pending {
+			if event.IssueUID != nil && *event.IssueUID == issue.UID && slices.Contains([]string{"issue.created", "issue.snapshot", "issue.moved"}, event.Type) {
+				want = append(want, event)
+			}
+		}
+		require.NotEmpty(t, want)
+		for len(want) > 0 {
+			got, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, issue.UID)
+			if err != nil {
+				return err
+			}
+			require.Equal(t, want[len(want)-1].ID, got)
+			require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, project.ID, []string{want[len(want)-1].UID}))
+			want = want[:len(want)-1]
+		}
+		got, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, issue.UID)
+		if err != nil {
+			return err
+		}
+		require.Zero(t, got, "an acknowledged issue is settled")
+	}
+	return nil
+}
