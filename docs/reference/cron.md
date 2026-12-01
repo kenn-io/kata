@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-29
+last_edited: 2026-11-30
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -9,6 +9,61 @@ Kata creates recurring child issues and inbox requests from enabled native notif
 For native notification jobs, the owning hub daemon handles delivery, and consumers read the ordinary inbox and decide what to do. For other jobs, external adapters schedule the work, resolve checkout and provider configuration, create or update ordinary issues, deliver notifications, and launch processes. Run observations record evidence only; an observation's status does not control whether anything runs.
 
 You can browse jobs, runs, and workflows for the current project in `kata tui` using the `2`, `3`, and `4` tabs. From the **Jobs** and **Workflows** tabs, you can also create and edit jobs and workflows. For shortcuts, see the [`kata tui` keys](cli.md#daemon-and-diagnostics).
+
+### Actor and runtime visibility
+
+The Jobs and Workflows lists add an **Author** column: the definition's
+creator, preserved when someone edits it. On narrow terminals the lists drop
+Author first, then other columns, so each list keeps its name and Jobs keeps
+**State**. Filtering still matches every column.
+
+Open a definition to see who is responsible for running it:
+
+- **Actor** and **Runtime** read `unknown` for adapter jobs and workflows,
+  because Kata has no runtime registration that says who runs the next
+  occurrence.
+- Native recurring issue jobs show **Runtime** `owning daemon (health unknown)`.
+  This names the delivery mechanism, not a particular host.
+- A definition version this Kata build does not support shows
+  `not classified`, with no runtime or preferences inferred.
+
+The detail also shows any **Adapter preference** or **Executor preference** from
+string-valued `options.adapter` and `options.executor`. These are adapter
+configuration, not proof of an active runtime installation. Workflow
+preferences describe that workflow's document; they do not override or inherit
+a job's preferences.
+
+The Runs list adds **Actor** and **Executor** columns. On narrow terminals it
+drops Occurrence, Started, and Ended before them. Run details and definition run
+history also show the reported actor and executor. The executor is the run's
+`executor_label`; missing or blank labels read `unreported`. Labels are
+self-reported evidence. Past runs do not assign future work. The teammate is
+separately available in run details.
+
+CLI `job`, `workflow`, and `run` **list/show** output includes a derived
+`responsibility` object in every record, with the same JSON shape in `--json`
+and `--agent` mode:
+
+| Field | Meaning |
+| --- | --- |
+| `actor` | `null` for definitions; the reported actor for runs. The existing definition `author` remains separate. |
+| `runtime` | `null` when unknown or unreported; `owning daemon` for native jobs; the reported executor label for labeled runs. |
+| `runtime_status` | `unknown`, `daemon`, `reported`, or `unreported`, respectively. |
+| `adapter` | Nonblank string from definition `options.adapter`, otherwise `null`. |
+| `executor` | Nonblank string from definition `options.executor`, otherwise `null`. |
+
+This object is a CLI presentation field. REST responses, stored definitions,
+and mutation output retain their existing shape. Empty lists remain empty;
+pagination and filtering retain their existing scope. If any record in the
+response cannot be classified, the CLI prints the daemon response unchanged,
+without `responsibility`. This applies to a definition version other than 1, a
+record that already has `responsibility`, and a run without a string `actor`.
+
+Kata has no registry of active adapter installations. `unknown` means no runtime
+assignment is known, not that no runtime exists. Federation enrollment proves
+replication/access, not execution eligibility. Detecting a known empty set of
+eligible runtimes requires a future registration mechanism; see
+[the runtime eligibility design note](https://github.com/kenn-io/kata/issues/824).
 
 For a run organized as dependent issues with human approval, see [Gated workflows](../workflows/gated-workflows.md).
 
