@@ -189,7 +189,7 @@ type FederationProjectStatus struct {
 	RecentViolationCount        int64                         `json:"recent_violation_count"`
 	RecentViolations            []FederationViolationSummary  `json:"recent_violations"`
 	LastSyncAt                  *time.Time                    `json:"last_sync_at,omitempty"`
-	LastSuccessfulSyncAt        *time.Time                    `json:"last_successful_sync_at,omitempty"`
+	LastSuccessfulSyncAt        *time.Time                    `json:"last_successful_sync_at,omitempty" doc:"For relay bindings, the conservative time through which all inbound streams have drained. For other bindings, the latest successful sync operation."`
 	LastPullStartedAt           *time.Time                    `json:"last_pull_started_at,omitempty"`
 	LastPullSuccessAt           *time.Time                    `json:"last_pull_success_at,omitempty"`
 	LastPushStartedAt           *time.Time                    `json:"last_push_started_at,omitempty"`

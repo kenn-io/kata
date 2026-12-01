@@ -3068,17 +3068,19 @@ type FederationProjectStatus struct {
 	EnrollmentCount       int64                         `json:"enrollment_count"`
 
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
-	HasSyncError                *bool                        `json:"has_sync_error,omitempty"`
-	HubProjectID                *int64                       `json:"hub_project_id,omitempty"`
-	HubProjectUID               *string                      `json:"hub_project_uid,omitempty"`
-	HubURL                      *string                      `json:"hub_url,omitempty"`
-	LastError                   *string                      `json:"last_error,omitempty"`
-	LastErrorAt                 *time.Time                   `json:"last_error_at,omitempty"`
-	LastPullStartedAt           *time.Time                   `json:"last_pull_started_at,omitempty"`
-	LastPullSuccessAt           *time.Time                   `json:"last_pull_success_at,omitempty"`
-	LastPushStartedAt           *time.Time                   `json:"last_push_started_at,omitempty"`
-	LastPushSuccessAt           *time.Time                   `json:"last_push_success_at,omitempty"`
-	LastResetAt                 *time.Time                   `json:"last_reset_at,omitempty"`
+	HasSyncError      *bool      `json:"has_sync_error,omitempty"`
+	HubProjectID      *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID     *string    `json:"hub_project_uid,omitempty"`
+	HubURL            *string    `json:"hub_url,omitempty"`
+	LastError         *string    `json:"last_error,omitempty"`
+	LastErrorAt       *time.Time `json:"last_error_at,omitempty"`
+	LastPullStartedAt *time.Time `json:"last_pull_started_at,omitempty"`
+	LastPullSuccessAt *time.Time `json:"last_pull_success_at,omitempty"`
+	LastPushStartedAt *time.Time `json:"last_push_started_at,omitempty"`
+	LastPushSuccessAt *time.Time `json:"last_push_success_at,omitempty"`
+	LastResetAt       *time.Time `json:"last_reset_at,omitempty"`
+
+	// LastSuccessfulSyncAt For relay bindings, the conservative time through which all inbound streams have drained. For other bindings, the latest successful sync operation.
 	LastSuccessfulSyncAt        *time.Time                   `json:"last_successful_sync_at,omitempty"`
 	LastSyncAt                  *time.Time                   `json:"last_sync_at,omitempty"`
 	LiveClaimCount              int64                        `json:"live_claim_count"`

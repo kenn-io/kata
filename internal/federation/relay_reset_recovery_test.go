@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -170,6 +173,58 @@ func TestRelayResetDrainsPending(t *testing.T) {
 			syncRelayMatrixNode(t, replica)
 		})
 	}
+}
+
+func TestRelayResetReceiptPassKeepsInboundWatermark(t *testing.T) {
+	root, replica := relayResetRecoveryRoot(t, "sqlite")
+	ctx := t.Context()
+	_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Author: root.account, Title: "Compacted original"})
+	require.NoError(t, err)
+	_, err = root.store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	}).ExecContext(ctx, "DELETE FROM events WHERE project_id=?", root.project.ID)
+	require.NoError(t, err)
+	var receiptPulls atomic.Int32
+	upstream := root.http.Config.Handler
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamReceipt {
+			receiptPulls.Add(1)
+		}
+		upstream.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+	root.http = proxy
+	enrollRelayMatrixReplica(t, root, replica, "replica-project", false)
+	var first db.Issue
+	for i := range 5 {
+		issue, _, err := replica.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.project.ID, Author: replica.account, Title: fmt.Sprintf("Offline work %d", i)})
+		require.NoError(t, err)
+		if i == 0 {
+			first = issue
+		}
+	}
+	before := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, replica.store.RecordFederationRelayPullSuccess(ctx, replica.project.ID, before))
+	t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+	runner := &federation.Runner{DB: replica.store, Credentials: replica.credentials}
+	require.NoError(t, runner.RunOnce(ctx))
+	require.Positive(t, receiptPulls.Load())
+	verified, err := replica.store.IssueByUID(ctx, first.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "verified", verified.Verification)
+	status, err := replica.store.FederationSyncStatusByProject(ctx, replica.project.ID)
+	require.NoError(t, err)
+	require.True(t, before.Equal(*status.LastRelayPullSuccessAt))
+	binding, err := replica.store.FederationBindingByProject(ctx, replica.project.ID)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), binding.RelayConfig.ResetEpoch)
+	syncRelayMatrixNode(t, replica)
+	status, err = replica.store.FederationSyncStatusByProject(ctx, replica.project.ID)
+	require.NoError(t, err)
+	require.True(t, status.LastRelayPullSuccessAt.After(before))
+	binding, err = replica.store.FederationBindingByProject(ctx, replica.project.ID)
+	require.NoError(t, err)
+	require.Greater(t, binding.RelayConfig.ResetEpoch, int64(1))
 }
 
 // R4: a second purge after an installed checkpoint must advertise and install
