@@ -1,6 +1,8 @@
 package db
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"time"
 
 	"go.kenn.io/kata/internal/cron"
@@ -30,6 +32,17 @@ type CronRun struct {
 	UpdatedAt                  time.Time    `json:"updated_at"`
 }
 
+// CronRunView is a run as the API reads it: the stored observation plus the
+// names its references resolve to at read time, deleted referents included.
+// The names are not stored, so only this type carries them; CronRun, exports
+// and federated payloads cannot.
+type CronRunView struct {
+	CronRun
+	JobName      *string `json:"job_name,omitempty"`
+	WorkflowName *string `json:"workflow_name,omitempty"`
+	IssueShortID *string `json:"issue_short_id,omitempty"`
+}
+
 // ObserveCronRun replaces the mutable evidence of one immutable identity.
 // ExpectedRevision is zero for creation; exact retries return the current row.
 type ObserveCronRun struct {
@@ -53,9 +66,9 @@ type ObserveCronRun struct {
 
 // CronRunObservationResult retains the row and exact events of one write.
 type CronRunObservationResult struct {
-	Run      CronRun `json:"run"`
-	Events   []Event `json:"events"`
-	Replayed bool    `json:"replayed"`
+	Run      CronRunView `json:"run"`
+	Events   []Event     `json:"events"`
+	Replayed bool        `json:"replayed"`
 }
 
 // CronRunList bounds and scopes ordinary run-history pagination.
@@ -71,6 +84,43 @@ type CronJobExport CronJob
 
 // CronWorkflowExport is the portable backup representation of a workflow row.
 type CronWorkflowExport CronWorkflow
+
+// MarshalJSON preserves a held document in the existing definition member.
+func (v CronWorkflowExport) MarshalJSON() ([]byte, error) {
+	type wire struct {
+		CronDefinition
+		Definition jsontext.Value `json:"definition"`
+	}
+	raw := v.RawDefinition
+	if len(raw) == 0 {
+		var err error
+		raw, err = json.Marshal(v.Definition)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(wire{CronDefinition: v.CronDefinition, Definition: raw})
+}
+
+// UnmarshalJSON keeps the original representation when strict reads refuse it.
+func (v *CronWorkflowExport) UnmarshalJSON(input []byte) error {
+	var wire struct {
+		CronDefinition
+		Definition jsontext.Value `json:"definition"`
+	}
+	if err := json.Unmarshal(input, &wire, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	definition, err := cron.DecodeHistoricalWorkflow(wire.Definition)
+	if err != nil {
+		return err
+	}
+	*v = CronWorkflowExport{CronDefinition: wire.CronDefinition, Definition: definition}
+	if _, err := cron.DecodeWorkflow(wire.Definition); err != nil {
+		v.RawDefinition = append(jsontext.Value(nil), wire.Definition...)
+	}
+	return nil
+}
 
 // CronRunExport is the portable backup representation of a run observation.
 type CronRunExport CronRun

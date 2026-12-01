@@ -31,17 +31,24 @@ import (
 // derived from it.
 type Store struct {
 	*sql.DB
-	dsn                          string
-	schema                       string
-	schemaOwner                  string
-	instanceUID                  string
-	readOnly                     bool
-	installedFreshSchema         bool
-	servingConn                  *sql.Conn
-	federationLease              *federationRunnerLeaseState
-	federationLockSlots          chan struct{}
-	federationLockDB             *sql.DB
+	dsn                  string
+	schema               string
+	schemaOwner          string
+	instanceUID          string
+	readOnly             bool
+	installedFreshSchema bool
+	servingConn          *sql.Conn
+	federationLease      *federationRunnerLeaseState
+	federationLockSlots  chan struct{}
+	federationLockDB     *sql.DB
+	pollWakeDB           *sql.DB
+	// pollWakeCtx ends the wake listeners when Close cancels it; the store
+	// owns its lifetime. The wake bridge reads pollWakeDB from its own
+	// goroutines, so Close keeps the field in place.
+	pollWakeCtx                  context.Context
+	stopPollWake                 context.CancelFunc
 	idempotencyDB                *sql.DB
+	eventClockDB                 *sql.DB
 	exportQ                      exportQueryer
 	rotationStage                func(context.Context) error
 	uiReadStage                  func(context.Context) error
@@ -70,15 +77,27 @@ func (s *Store) Close() error {
 		idempotencyErr = s.idempotencyDB.Close()
 		s.idempotencyDB = nil
 	}
+	var eventClockErr error
+	if s.eventClockDB != nil {
+		eventClockErr = s.eventClockDB.Close()
+		s.eventClockDB = nil
+	}
 	var federationLockErr error
 	if s.federationLockDB != nil {
 		federationLockErr = s.federationLockDB.Close()
 		s.federationLockDB = nil
 	}
+	var pollWakeErr error
+	if s.pollWakeDB != nil && !s.pollWakeClosed() {
+		s.stopPollWake()
+		pollWakeErr = s.pollWakeDB.Close()
+	}
 	return errors.Join(
 		leaseErr,
 		idempotencyErr,
+		eventClockErr,
 		federationLockErr,
+		pollWakeErr,
 		s.DB.Close(),
 	)
 }

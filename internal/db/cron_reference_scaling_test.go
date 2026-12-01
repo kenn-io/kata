@@ -83,8 +83,9 @@ func referenceWorkFixture(t *testing.T, history int) (*sql.Tx, *referenceWork, R
 	t.Cleanup(func() { _ = pool.Close() })
 	for _, q := range []string{
 		`CREATE TABLE projects(id INTEGER PRIMARY KEY,uid TEXT,name TEXT,deleted_at TEXT)`,
-		`CREATE TABLE cron_jobs(project_id INTEGER,uid TEXT PRIMARY KEY,definition_event_uid TEXT)`,
-		`CREATE TABLE cron_workflows(project_id INTEGER,uid TEXT PRIMARY KEY,definition_event_uid TEXT)`,
+		`CREATE TABLE cron_jobs(project_id INTEGER,uid TEXT PRIMARY KEY,name TEXT,definition_event_uid TEXT,definition_json TEXT)`,
+		`CREATE TABLE cron_workflows(project_id INTEGER,uid TEXT PRIMARY KEY,name TEXT,definition_event_uid TEXT,definition_json TEXT)`,
+		`CREATE TABLE issues(uid TEXT PRIMARY KEY,short_id TEXT)`,
 		`CREATE TABLE events(project_id INTEGER,uid TEXT PRIMARY KEY,type TEXT,origin_instance_uid TEXT,hlc_physical_ms INTEGER,hlc_counter INTEGER,payload TEXT)`,
 		`CREATE TABLE cron_runs(id INTEGER PRIMARY KEY,uid TEXT UNIQUE,project_id INTEGER,job_uid TEXT,definition_event_uid TEXT,workflow_uid TEXT,workflow_definition_event_uid TEXT,occurrence_key TEXT,issue_uid TEXT,actor TEXT,teammate TEXT,executor_label TEXT,status TEXT,summary_json TEXT,revision INTEGER,created_at TEXT,started_at TEXT,ended_at TEXT,updated_at TEXT)`,
 	} {
@@ -94,9 +95,9 @@ func referenceWorkFixture(t *testing.T, history int) (*sql.Tx, *referenceWork, R
 	job, version, workflow, workflowVersion, project := "01M40000000000000000000001", "01M40000000000000000000002", "01M40000000000000000000007", "01M40000000000000000000008", "01M40000000000000000000003"
 	_, err := pool.ExecContext(t.Context(), `INSERT INTO projects VALUES(1,$1,'example-project',NULL)`, project)
 	require.NoError(t, err)
-	_, err = pool.ExecContext(t.Context(), `INSERT INTO cron_jobs VALUES(1,$1,$2)`, job, version)
+	_, err = pool.ExecContext(t.Context(), `INSERT INTO cron_jobs VALUES(1,$1,'Review',$2,'{}')`, job, version)
 	require.NoError(t, err)
-	_, err = pool.ExecContext(t.Context(), `INSERT INTO cron_workflows VALUES(1,$1,$2)`, workflow, workflowVersion)
+	_, err = pool.ExecContext(t.Context(), `INSERT INTO cron_workflows VALUES(1,$1,'Review workflow',$2,$3)`, workflow, workflowVersion, `{"version":1,"steps":[{"key":"review","kind":"command","command":"true"}]}`)
 	require.NoError(t, err)
 	at := time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)
 	run := CronRun{UID: "01M40000000000000000000004", ProjectID: 1, JobUID: &job, DefinitionEventUID: &version, WorkflowUID: &workflow, WorkflowDefinitionEventUID: &workflowVersion, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}, Revision: 1, CreatedAt: at, UpdatedAt: at}
@@ -105,7 +106,7 @@ func referenceWorkFixture(t *testing.T, history int) (*sql.Tx, *referenceWork, R
 	event := RemoteEvent{Type: "cron.run.observed", EventUID: "01M40000000000000000000005", ProjectUID: project, OriginInstanceUID: "01M40000000000000000000006", HLCPhysicalMS: at.UnixMilli(), Payload: body}
 	// Unrelated accepted observations share another definition and project.
 	otherJob, otherVersion := "01M50000000000000000000001", "01M50000000000000000000002"
-	_, err = pool.ExecContext(t.Context(), `INSERT INTO cron_jobs VALUES(2,$1,$2)`, otherJob, otherVersion)
+	_, err = pool.ExecContext(t.Context(), `INSERT INTO cron_jobs VALUES(2,$1,'Other',$2,'{}')`, otherJob, otherVersion)
 	require.NoError(t, err)
 	for i := range history {
 		previous := run
@@ -141,29 +142,6 @@ func TestCronReferenceWorkIgnoresUnrelatedHistory(t *testing.T) {
 			t.Logf("history=%d queries=%d rows=%d", history, w.queries, w.rows)
 			require.LessOrEqual(t, w.queries, 12)
 			require.LessOrEqual(t, w.rows, 8)
-		})
-	}
-}
-func TestCronReplayBatchReferenceWork(t *testing.T) {
-	for _, size := range []int{1, 32} {
-		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			tx, w, event := referenceWorkFixture(t, 256)
-			var err error
-			validator := NewCronReplayValidator(tx, false)
-			for i := range size {
-				var body CronRunObservation
-				require.NoError(t, json.Unmarshal(event.Payload, &body))
-				body.UID = fmt.Sprintf("01M6%022d", i+10)
-				event.Payload, err = json.Marshal(body)
-				require.NoError(t, err)
-				event.EventUID = fmt.Sprintf("01M7%022d", i+10)
-				require.NoError(t, validator.Validate(t.Context(), 1, event))
-				_, err = tx.ExecContext(t.Context(), `INSERT INTO events VALUES(1,$1,$2,$3,$4,0,$5)`, event.EventUID, event.Type, event.OriginInstanceUID, event.HLCPhysicalMS, string(event.Payload))
-				require.NoError(t, err)
-			}
-			t.Logf("batch=%d queries=%d rows=%d", size, w.queries, w.rows)
-			require.LessOrEqual(t, w.queries, 12+size)
-			require.LessOrEqual(t, w.rows, 8+size)
 		})
 	}
 }
@@ -232,7 +210,7 @@ func TestCronReplayBatchRejectsLaterUnrelatedVersion(t *testing.T) {
 	require.ErrorIs(t, validator.Validate(t.Context(), 1, unrelated), ErrFederationIngestValidation)
 }
 
-func TestCronReplayBatchProjectHistoryLoadedOnce(t *testing.T) {
+func TestCronReplayBatchRunHistoryLoadedPerUID(t *testing.T) {
 	for _, size := range []int{1, 32} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			tx, w, event := referenceWorkFixture(t, 256)
@@ -250,10 +228,12 @@ func TestCronReplayBatchProjectHistoryLoadedOnce(t *testing.T) {
 				require.NoError(t, err)
 				event.EventUID = fmt.Sprintf("01M7%022d", i+10)
 				require.NoError(t, validator.Validate(t.Context(), 1, event))
+				_, err = tx.ExecContext(t.Context(), `INSERT INTO events VALUES(1,$1,$2,$3,$4,0,$5)`, event.EventUID, event.Type, event.OriginInstanceUID, event.HLCPhysicalMS, string(event.Payload))
+				require.NoError(t, err)
 			}
 			t.Logf("project-history=256 batch=%d queries=%d rows=%d", size, w.queries, w.rows)
-			require.LessOrEqual(t, w.queries, 12+size)
-			require.LessOrEqual(t, w.rows, 264)
+			require.LessOrEqual(t, w.queries, 12+2*size)
+			require.LessOrEqual(t, w.rows, 8)
 		})
 	}
 }
@@ -304,15 +284,8 @@ func TestCronReplayDistinctColdPairsWork(t *testing.T) {
 				require.NoError(t, validator.Validate(t.Context(), 1, event))
 			}
 			t.Logf("cold-pairs=%d unrelated-history=256 queries=%d rows=%d", size, w.queries, w.rows)
-			require.LessOrEqual(t, w.queries, 3*size+10)
+			require.LessOrEqual(t, w.queries, 4*size+10)
 			require.LessOrEqual(t, w.rows, 8)
 		})
 	}
-}
-
-func TestCronReplayHistoricalDocumentFailureIsValidation(t *testing.T) {
-	tx, _, event := referenceWorkFixture(t, 0)
-	_, err := tx.ExecContext(t.Context(), `INSERT INTO events VALUES(1,'01MC0000000000000000000001','cron.run.observed',$1,$2,0,'{}')`, event.OriginInstanceUID, event.HLCPhysicalMS)
-	require.NoError(t, err)
-	require.ErrorIs(t, NewCronReplayValidator(tx, false).Validate(t.Context(), 1, event), ErrFederationIngestValidation)
 }

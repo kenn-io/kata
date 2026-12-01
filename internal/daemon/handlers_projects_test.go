@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -261,6 +262,7 @@ func TestResolve_ByProjectName_NotRegistered(t *testing.T) {
 	})
 	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"project": "never-registered"}, map[string]any(envelope.Error.Data), string(bs))
+	assert.Equal(t, `run kata projects create -- never-registered`, envelope.Error.Hint)
 }
 
 // TestResolve_NeitherFieldSet rejects a request that supplies neither
@@ -318,6 +320,10 @@ func TestResolve_ByAliasInput_NotRegistered(t *testing.T) {
 	})
 	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"alias": "github.com/wesm/never-seen"}, map[string]any(envelope.Error.Data), string(bs))
+	assert.Equal(t, `run "kata init": it attaches this workspace to the active project "never-seen", or creates it if none exists`, envelope.Error.Hint)
+
+	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"alias": map[string]any{"identity": "github.com/example/", "kind": "git"}})
+	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
 
 	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{
 		"alias": map[string]any{
@@ -328,6 +334,69 @@ func TestResolve_ByAliasInput_NotRegistered(t *testing.T) {
 	})
 	envelope = assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"project": "ghost-project"}, map[string]any(envelope.Error.Data), string(bs))
+	assert.Equal(t, `run "kata init" with --project set to "ghost-project": it attaches this workspace to the active project "ghost-project", or creates it if none exists`, envelope.Error.Hint)
+}
+
+func TestResolve_NotInitializedHint(t *testing.T) {
+	for _, shape := range []string{"alias", "alias with name", "name", "path with config", "path"} {
+		for _, state := range []string{"missing", "active", "archived"} {
+			if shape != "path" && state != "archived" {
+				continue
+			}
+			t.Run(shape+"/"+state, func(t *testing.T) {
+				ts, h := startDefaultTestServer(t)
+				name := "remote-project"
+				request := map[string]any{}
+				if shape == "path" || shape == "path with config" {
+					dir := t.TempDir()
+					testfix.RunGit(t, dir, "init", "--quiet")
+					testfix.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example/remote-project.git")
+					request["start_path"] = dir
+					if shape == "path with config" {
+						testfix.WriteKataToml(t, dir, "saved-project")
+					}
+				}
+				if shape == "alias" || shape == "alias with name" {
+					request = map[string]any{"alias": map[string]any{"identity": "github.com/example/remote-project", "kind": "git"}}
+					if shape == "alias with name" {
+						name = "saved-project"
+						request["name"] = name
+					}
+				}
+				if shape == "name" || shape == "path with config" {
+					name = "saved-project"
+					if shape == "name" {
+						request = map[string]any{"name": name}
+					}
+				}
+				hint := fmt.Sprintf(`run "kata init": it attaches this workspace to the active project %q, or creates it if none exists`, name)
+				switch shape {
+				case "name":
+					hint = fmt.Sprintf(`run kata projects create -- %s`, name)
+				case "alias with name":
+					hint = fmt.Sprintf(`run "kata init" with --project set to %q: it attaches this workspace to the active project %q, or creates it if none exists`, name, name)
+				}
+				if state != "missing" {
+					project, err := h.db.CreateProject(t.Context(), name)
+					require.NoError(t, err)
+					if state == "archived" {
+						_, _, err = h.db.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: project.ID, Actor: "tester"})
+						require.NoError(t, err)
+						hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" in this workspace`, project.ID)
+						switch shape {
+						case "name":
+							hint = fmt.Sprintf(`run "kata projects restore %d"`, project.ID)
+						case "alias with name":
+							hint = fmt.Sprintf(`run "kata projects restore %d", then run "kata init" with --project set to %q in this workspace`, project.ID, name)
+						}
+					}
+				}
+				resp, bs := postJSON(t, ts, "/api/v1/projects/resolve", request)
+				envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+				assert.Equal(t, hint, envelope.Error.Hint)
+			})
+		}
+	}
 }
 
 // TestResolve_ByStartPath_KataTomlNamesUnregisteredProject reports the
@@ -344,6 +413,7 @@ func TestResolve_ByStartPath_KataTomlNamesUnregisteredProject(t *testing.T) {
 	})
 	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 	assert.Equal(t, map[string]any{"project": "ghost-project"}, map[string]any(envelope.Error.Data), string(bs))
+	assert.Equal(t, `run "kata init": it attaches this workspace to the active project "ghost-project", or creates it if none exists`, envelope.Error.Hint)
 }
 
 func TestListProjects_IncludeArchived(t *testing.T) {
@@ -1411,6 +1481,121 @@ func TestListProjects_DefaultShapeUnchangedAfterStats(t *testing.T) {
 	require.Len(t, parsed.Projects, 1)
 	_, has := parsed.Projects[0]["stats"]
 	assert.False(t, has, "stats must omit without ?include=stats")
+	_, hasAliases := parsed.Projects[0]["aliases"]
+	assert.False(t, hasAliases, "aliases must omit without ?include=aliases")
+}
+
+func TestListProjects_WithAliasesReturnsAliasesAndEmptyArray(t *testing.T) {
+	h := openTestDB(t)
+	ctx := t.Context()
+	withAliases, err := h.db.CreateProject(ctx, "alpha")
+	require.NoError(t, err)
+	withoutAliases, err := h.db.CreateProject(ctx, "empty")
+	require.NoError(t, err)
+	firstAlias, err := h.db.AttachAlias(ctx, withAliases.ID, "github.com/example/alpha", "git")
+	require.NoError(t, err)
+	secondAlias, err := h.db.AttachAlias(ctx, withAliases.ID, "local:///tmp/example-alpha", "local")
+	require.NoError(t, err)
+	srv := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	body := getBody(t, ts, "/api/v1/projects?include=aliases")
+	var parsed struct {
+		Projects []struct {
+			ID      int64             `json:"id"`
+			Aliases []db.ProjectAlias `json:"aliases"`
+		} `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &parsed))
+	require.Len(t, parsed.Projects, 2)
+	assert.Equal(t, withAliases.ID, parsed.Projects[0].ID)
+	assert.Equal(t, []db.ProjectAlias{firstAlias, secondAlias}, parsed.Projects[0].Aliases)
+	assert.Equal(t, withoutAliases.ID, parsed.Projects[1].ID)
+	require.NotNil(t, parsed.Projects[1].Aliases, "active project with zero aliases must return an empty array")
+	assert.Empty(t, parsed.Projects[1].Aliases)
+}
+
+func TestListProjects_WithStatsAndAliasesReturnsBoth(t *testing.T) {
+	h := openTestDB(t)
+	ctx := t.Context()
+	p, err := h.db.CreateProject(ctx, "alpha")
+	require.NoError(t, err)
+	alias, err := h.db.AttachAlias(ctx, p.ID, "github.com/example/alpha", "git")
+	require.NoError(t, err)
+	_, _, err = h.db.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: p.ID, Title: "i", Author: "tester",
+	})
+	require.NoError(t, err)
+	srv := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	body := getBody(t, ts, "/api/v1/projects?include=stats,aliases")
+	var parsed struct {
+		Projects []struct {
+			ID    int64 `json:"id"`
+			Stats *struct {
+				Open   int `json:"open"`
+				Closed int `json:"closed"`
+			} `json:"stats"`
+			Aliases []db.ProjectAlias `json:"aliases"`
+		} `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &parsed))
+	require.Len(t, parsed.Projects, 1)
+	require.NotNil(t, parsed.Projects[0].Stats)
+	assert.Equal(t, 1, parsed.Projects[0].Stats.Open)
+	assert.Equal(t, 0, parsed.Projects[0].Stats.Closed)
+	assert.Equal(t, []db.ProjectAlias{alias}, parsed.Projects[0].Aliases)
+}
+
+func TestListProjects_WithArchivedAndAliasesOmitsArchivedAliases(t *testing.T) {
+	h := openTestDB(t)
+	ctx := t.Context()
+	live, err := h.db.CreateProject(ctx, "live")
+	require.NoError(t, err)
+	arch, err := h.db.CreateProject(ctx, "arch")
+	require.NoError(t, err)
+	_, err = h.db.AttachAlias(ctx, live.ID, "github.com/example/live", "git")
+	require.NoError(t, err)
+	_, err = h.db.AttachAlias(ctx, arch.ID, "github.com/example/arch", "git")
+	require.NoError(t, err)
+	_, _, err = h.db.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: arch.ID, Actor: "tester"})
+	require.NoError(t, err)
+	srv := daemon.NewServer(daemon.ServerConfig{DB: h.db, StartedAt: h.now})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	body := getBody(t, ts, "/api/v1/projects?include=archived,aliases")
+	var parsed struct {
+		Projects []map[string]any `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &parsed))
+	require.Len(t, parsed.Projects, 2)
+	assert.Contains(t, parsed.Projects[0], "aliases")
+	assert.NotContains(t, parsed.Projects[1], "aliases", "archived project must omit aliases")
+}
+
+func TestListProjects_WithAliasesRespectsScopes(t *testing.T) {
+	env := testenv.New(t)
+	f := newProjectAccessFixture(t, env.DB)
+	newScopedTokens(t, env, f.public, f.visible)
+	_, err := env.DB.AttachAlias(t.Context(), f.public.ID, "github.com/example/public", "git")
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(t.Context(), f.private.ID, "github.com/example/private", "git")
+	require.NoError(t, err)
+
+	// Issue-scoped token gets only the restricted projection without aliases.
+	status, _, body := f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "", nil, map[string]string{"Authorization": "Bearer worker-token"})
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.NotContains(t, string(body), `"aliases"`)
+
+	// Nonmember HTTP response exposes public project aliases and omits hidden projects.
+	status, _, body = f.request(t, http.MethodGet, "/api/v1/projects?include=aliases", "nonmember", nil, nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), "github.com/example/public")
+	assert.NotContains(t, string(body), "github.com/example/private")
 }
 
 func TestMergeProject_ImportMappingCollisionReturns409(t *testing.T) {

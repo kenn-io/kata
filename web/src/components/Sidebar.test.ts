@@ -1,3 +1,4 @@
+import { FlashBanner } from '@kenn-io/kit-ui'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
 import type { ComponentProps } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -76,12 +77,10 @@ describe('Sidebar', () => {
     renderSidebar()
 
     const navigation = screen.getByRole('region', { name: 'Kata navigation' })
-    const systemViewLabels = ['Inbox', 'Today 0', 'Delegated', 'Scheduled']
+    const systemViewLabels = ['Inbox', 'Today 0', 'Scheduled', 'Delegated', 'All open', 'Logbook']
     const systemViewButtons = systemViewLabels.map((name) =>
       within(navigation).getByRole('button', { name }),
     )
-    expect(within(navigation).queryByRole('button', { name: 'All Open' })).toBeNull()
-    expect(within(navigation).queryByRole('button', { name: 'Logbook' })).toBeNull()
     expect(within(navigation).queryByRole('button', { name: 'Upcoming' })).toBeNull()
     expect(within(navigation).queryByRole('button', { name: /^Deadlines?$/ })).toBeNull()
     const personal = within(navigation).getByRole('button', { name: /^Personal\s+1$/ })
@@ -152,6 +151,23 @@ describe('Sidebar', () => {
       screen.getByRole('button', { name: /^example-project\b/ }).classList.contains('active'),
     ).toBe(true)
     expect(screen.getByRole('button', { name: 'Inbox' }).classList.contains('active')).toBe(false)
+    expect(screen.getByRole('button', { name: 'All open' }).classList.contains('active')).toBe(
+      false,
+    )
+  })
+
+  it('opens Settings from its one footer entry and clears the current view highlight', async () => {
+    const onOpenSettings = vi.fn()
+    renderSidebar({ settingsActive: true, onOpenSettings })
+    const footer = screen.getByRole('navigation', { name: 'Settings' })
+    expect(
+      within(footer)
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['Settings'])
+    expect(screen.getByRole('button', { name: 'Today 0' }).classList.contains('active')).toBe(false)
+    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(onOpenSettings).toHaveBeenCalledOnce()
   })
 
   it('keeps area collapse state while mounted and resets it after remount', async () => {
@@ -186,6 +202,9 @@ describe('Sidebar', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Delegated' }))
     expect(onOpenView).toHaveBeenCalledWith('delegated')
 
+    await fireEvent.click(screen.getByRole('button', { name: 'Logbook' }))
+    expect(onOpenView).toHaveBeenCalledWith('logbook')
+
     await fireEvent.click(screen.getByRole('button', { name: /^example-project\b/ }))
     expect(onOpenProject).toHaveBeenCalledWith('project-example')
   })
@@ -212,8 +231,11 @@ describe('Sidebar', () => {
     expect(onOpenProject).toHaveBeenCalledWith('project-example')
   })
 
-  it('submits project creation without deriving navigation from the mutation result', async () => {
-    const onCreateProject = vi.fn(async () => ({ changed: true }))
+  it('keeps a refused project draft for retry and leaves navigation to the caller', async () => {
+    render(FlashBanner)
+    const onCreateProject = vi
+      .fn(async () => ({ changed: true }))
+      .mockRejectedValueOnce(new Error('Project creation refused'))
     const onOpenProject = vi.fn()
 
     renderSidebar({ onCreateProject, onOpenProject })
@@ -224,8 +246,12 @@ describe('Sidebar', () => {
     await fireEvent.input(input, { target: { value: 'New Project' } })
     await fireEvent.submit(input.closest('form')!)
 
+    expect(await screen.findByText('Project creation refused')).not.toBeNull()
+    expect((input as HTMLInputElement).value).toBe('New Project')
+    await fireEvent.submit(input.closest('form')!)
     await waitFor(() => {
       expect(onCreateProject).toHaveBeenCalledWith('New Project')
+      expect(onCreateProject).toHaveBeenCalledTimes(2)
     })
     expect(onOpenProject).not.toHaveBeenCalled()
     expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull()
@@ -252,6 +278,18 @@ describe('Sidebar', () => {
     expect(input.disabled).toBe(true)
     await fireEvent.submit(input.closest('form')!)
     expect(onCreateProject).not.toHaveBeenCalled()
+  })
+
+  it('discards its local draft when shared project creation ends', async () => {
+    const view = renderSidebar({ creationIntent: 'task' })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
+      target: { value: 'cancelled-project' },
+    })
+    await view.rerender({ creationIntent: null })
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    expect(
+      (screen.getByRole('textbox', { name: 'New project name' }) as HTMLInputElement).value,
+    ).toBe('')
   })
 
   it('resets a project draft after authentication authority changes', async () => {

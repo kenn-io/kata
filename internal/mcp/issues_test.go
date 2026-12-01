@@ -13,6 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -110,27 +113,79 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 	}
 }
 
-func TestSearchFanoutReturnsNoPartialResultWhenOneProjectFails(t *testing.T) {
-	session, _ := connectMultiProjectServer(t, func(writer http.ResponseWriter, request *http.Request) bool {
-		if !strings.HasSuffix(request.URL.Path, "/search") {
-			return false
-		}
-		if strings.Contains(request.URL.Path, "/projects/2/") {
-			writer.WriteHeader(http.StatusServiceUnavailable)
-			writeJSON(writer, map[string]any{"status": 503, "error": map[string]any{"code": "unavailable", "message": "search unavailable"}})
-			return true
-		}
-		writeJSON(writer, map[string]any{
-			"query": "shared", "mode": "lexical",
-			"results": []any{map[string]any{"issue": issueJSON(1, "spoke-project", "spk1"), "score": 2.0, "matched_in": []string{"title"}}},
+func TestSearchFanoutWhenOneProjectFails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		code     string
+		message  string
+		allFail  bool
+		project  string
+		retained bool
+		empty    bool
+	}{
+		{name: "local unavailable", status: 503, code: "unavailable", message: "vector index unavailable", retained: true},
+		{name: "hub search failed", status: 503, code: "hub_search_failed", message: "invalid hub search response", retained: true},
+		{name: "hub unavailable", status: 503, code: "hub_unreachable", message: "hub unreachable: connection refused", retained: true},
+		{name: "retained semantic", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, retained: true},
+		{name: "retained hybrid", status: 400, message: `mode "hybrid" is unavailable: embeddings are not configured`, retained: true},
+		{name: "empty successful project", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, retained: true, empty: true},
+		{name: "other validation", status: 400, message: "invalid search"},
+		{name: "all missing embeddings", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, allFail: true},
+		{name: "single project missing embeddings", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, project: "hub-project"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mode := "semantic"
+			if strings.Contains(tc.message, `mode "hybrid"`) {
+				mode = "hybrid"
+			}
+			session, _ := connectMultiProjectServer(t, func(writer http.ResponseWriter, request *http.Request) bool {
+				if !strings.HasSuffix(request.URL.Path, "/search") {
+					return false
+				}
+				if tc.allFail || strings.Contains(request.URL.Path, "/projects/2/") {
+					code := "validation"
+					if tc.code != "" {
+						code = tc.code
+					}
+					writer.WriteHeader(tc.status)
+					writeJSON(writer, map[string]any{"status": tc.status, "error": map[string]any{"code": code, "message": tc.message}})
+					return true
+				}
+				issue := issueJSON(1, "spoke-project", "spk1")
+				if tc.empty {
+					writeJSON(writer, map[string]any{"query": "shared", "mode": mode, "complete": true, "results": []any{}})
+					return true
+				}
+				writeJSON(writer, map[string]any{
+					"query": "shared", "mode": mode, "complete": true,
+					"results": []any{map[string]any{"issue": issue, "score": 0.9, "matched_in": []string{"semantic"}}},
+				})
+				return true
+			})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.search", Arguments: map[string]any{"query": "shared", "mode": mode, "project": tc.project}})
+			require.NoError(t, err)
+			if !tc.retained {
+				require.True(t, result.IsError)
+				require.Nil(t, result.StructuredContent)
+				return
+			}
+			require.False(t, result.IsError, "%+v", result.Content)
+			output := result.StructuredContent.(map[string]any)
+			hits := output["results"].([]any)
+			if tc.empty {
+				require.Empty(t, hits)
+			} else {
+				require.Len(t, hits, 1)
+				hit := hits[0].(map[string]any)
+				issue := hit["issue"].(map[string]any)
+				require.Equal(t, "spoke-project#spk1", issue["qualified_ref"])
+			}
+			require.Equal(t, true, output["degraded"])
+			require.Equal(t, false, output["complete"])
+			require.Equal(t, "hub-project: "+tc.message, output["degraded_reason"])
 		})
-		return true
-	})
-
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.search", Arguments: map[string]any{"query": "shared"}})
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	require.Nil(t, result.StructuredContent)
+	}
 }
 
 func TestSchedulingAndForceInputsAreFirstClass(t *testing.T) {
@@ -162,6 +217,8 @@ func TestSchedulingMetadataAcceptsCivilTimeFormatsAndSomeday(t *testing.T) {
 		require.NoError(t, err, scheduledOn)
 		require.Equal(t, true, metadata["someday"])
 	}
+	_, err := createMetadata(CreateInput{Metadata: map[string]any{"work.attention": "working"}})
+	require.ErrorIs(t, err, metadata.ErrInvalidValue)
 
 	patch, err := editMetadata(EditInput{Metadata: map[string]any{"someday": nil}, ClearScheduledOn: true})
 	require.NoError(t, err)
@@ -425,4 +482,55 @@ func globalIssueJSON(projectID int64, projectUID, projectName, shortID string) m
 
 func writeJSON(writer http.ResponseWriter, value any) {
 	_ = json.NewEncoder(writer).Encode(value)
+}
+
+// An initial every-word miss explains the empty result. A single word and
+// an empty continuation page get no hint.
+func TestSearchEmptyMultiWordHints(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	var ids []int64
+	for _, issue := range []db.CreateIssueParams{
+		{Title: "inventory export stalls", Labels: []string{"bug"}},
+		{Title: "inventory export retries", Labels: []string{"bug"}},
+		{Title: "paginate drops the last partial page"},
+	} {
+		issue.ProjectID, issue.Author = project.ID, "example-agent"
+		created, _, err := env.DB.CreateIssue(t.Context(), issue)
+		require.NoError(t, err)
+		ids = append(ids, created.ID)
+	}
+	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"})
+	want := []any{map[string]any{"code": "every_word_required", "message": "no issue contains every word; search again with fewer words"}}
+	assert.Equal(t, want, callWorkflowTool(t, session, "kata.search", map[string]any{"query": "paginate inventory"})["hints"])
+
+	single := callWorkflowTool(t, session, "kata.search", map[string]any{"query": "absent"})
+	assert.Empty(t, single["results"])
+	assert.NotContains(t, single, "hints")
+
+	page := map[string]any{"query": "inventory export", "mode": "lexical", "project": "example-project", "limit": 1}
+	first := callWorkflowTool(t, session, "kata.search", page)
+	require.Len(t, first["results"], 1)
+	require.NotEmpty(t, first["next_cursor"])
+	for _, id := range ids {
+		_, _, _, err := env.DB.EditIssue(t.Context(), db.EditIssueParams{IssueID: id, Title: new("unrelated"), Actor: "example-agent"})
+		require.NoError(t, err)
+	}
+	page["cursor"] = first["next_cursor"]
+	continued := callWorkflowTool(t, session, "kata.search", page)
+	assert.Empty(t, continued["results"])
+	assert.NotContains(t, continued, "hints")
+}
+
+func TestSearchEmptyCatalogHasNoEveryWordHint(t *testing.T) {
+	env := testenv.New(t)
+	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"})
+	out := callWorkflowTool(t, session, "kata.search", map[string]any{"query": "paginate inventory"})
+	assert.Empty(t, out["results"])
+	assert.NotContains(t, out, "hints")
 }

@@ -36,7 +36,7 @@ func (s *Store) RemoveProject(ctx context.Context, params db.RemoveProjectParams
 		if project.DeletedAt != nil {
 			return db.ErrProjectAlreadyArchived
 		}
-		if err := s.validateRelayLifecycleTx(ctx, tx, project.ID); err != nil {
+		if err := s.validateRelayLifecycleTx(ctx, tx, project.ID, false); err != nil {
 			return err
 		}
 		var openIssues, aliasCount int64
@@ -137,6 +137,9 @@ func (s *Store) restoreProject(
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET deleted_at = NULL WHERE id = $1`, project.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = $1 AND EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = $2)`, db.FederationRetainedProjectPrefix+project.UID, project.ID); err != nil {
+			return err
+		}
 		created, err := s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			Type: "project.restored", Actor: actor, Payload: `{}`,
@@ -203,21 +206,21 @@ func (s *Store) DetachProjectAlias(ctx context.Context, params db.DetachAliasPar
 	return alias, &event, nil
 }
 
+const batchProjectStatsSQL = `
+SELECT
+  p.id,
+  (SELECT count(*) FROM issues i WHERE i.project_id = p.id AND i.status = 'open' AND i.deleted_at IS NULL),
+  (SELECT count(*) FROM issues i WHERE i.project_id = p.id AND i.status = 'closed' AND i.deleted_at IS NULL),
+  (SELECT e.created_at FROM events e WHERE e.id = (SELECT max(m.id) FROM events m WHERE m.project_id = p.id))
+FROM projects p
+WHERE p.deleted_at IS NULL AND p.name <> $1
+ORDER BY p.id`
+
 // BatchProjectStats returns active-project issue counts and event timestamps.
+// Correlated per-project subqueries cannot multiply rows (spec §6.1).
+// LastEventAt follows the newest event by id, as in readUIProjectStats.
 func (s *Store) BatchProjectStats(ctx context.Context) (map[int64]db.ProjectStats, error) {
-	rows, err := s.QueryContext(ctx, `WITH issue_counts AS (
-      SELECT project_id,
-             COUNT(*) FILTER (WHERE status = 'open') AS open_count,
-             COUNT(*) FILTER (WHERE status = 'closed') AS closed_count
-        FROM issues WHERE deleted_at IS NULL GROUP BY project_id
-    ), event_max AS (
-      SELECT project_id, MAX(created_at) AS last_event_at FROM events GROUP BY project_id
-    )
-    SELECT p.id, COALESCE(i.open_count, 0), COALESCE(i.closed_count, 0), e.last_event_at
-      FROM projects p
-      LEFT JOIN issue_counts i ON i.project_id = p.id
-      LEFT JOIN event_max e ON e.project_id = p.id
-     WHERE p.deleted_at IS NULL AND p.name <> $1 ORDER BY p.id`, db.SystemProjectName)
+	rows, err := s.QueryContext(ctx, batchProjectStatsSQL, db.SystemProjectName)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
@@ -235,6 +238,7 @@ func (s *Store) BatchProjectStats(ctx context.Context) (map[int64]db.ProjectStat
 			if err != nil {
 				return nil, err
 			}
+			value = value.UTC()
 			stats.LastEventAt = &value
 		}
 		result[id] = stats
@@ -268,17 +272,28 @@ func (s *Store) PurgeProject(ctx context.Context, params db.PurgeProjectParams) 
 		}
 		var role string
 		err = tx.QueryRowContext(ctx, `SELECT role FROM federation_bindings WHERE project_id = $1`, project.ID).Scan(&role)
-		if err == nil {
+		retireHub := err == nil && params.RetireHubBinding && role == string(db.FederationRoleHub)
+		if err == nil && !retireHub {
 			return &db.ProjectFederatedError{Role: db.FederationRole(role)}
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return mapSQLError(err, nil)
 		}
 		if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 			return err
 		}
+		if err := db.ClearFederationRetainedProject(ctx, tx, project.UID); err != nil {
+			return err
+		}
 		if err := rejectActiveExternalRootProjectPurge(ctx, tx, project.ID); err != nil {
 			return err
+		}
+		if retireHub {
+			// The project is archived, so no spoke can sync it. Its enrollments
+			// go with the project rows below.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM federation_bindings WHERE project_id = $1`, project.ID); err != nil {
+				return mapSQLError(err, nil)
+			}
 		}
 
 		counts, err := countProjectPurgeTx(ctx, tx, project.ID)

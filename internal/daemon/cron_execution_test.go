@@ -300,9 +300,9 @@ func (s executionReadErrorStore) FederationBindingByProject(ctx context.Context,
 	}
 	return s.Storage.FederationBindingByProject(ctx, id)
 }
-func (s executionReadErrorStore) CronRun(ctx context.Context, id int64, run string) (db.CronRun, error) {
+func (s executionReadErrorStore) CronRun(ctx context.Context, id int64, run string) (db.CronRunView, error) {
 	if s.fail == "run" {
-		return db.CronRun{}, errors.New("lookup unavailable")
+		return db.CronRunView{}, errors.New("lookup unavailable")
 	}
 	return s.Storage.CronRun(ctx, id, run)
 }

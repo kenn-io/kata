@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
@@ -28,7 +30,8 @@ type DiscoverRequest struct {
 	ReadOnly bool
 	// StartWith is a kata executable. When the selected local daemon has no
 	// live runtime, it runs `daemon start`, or `daemon recover` for a pinned
-	// local profile, and discovery looks again. A remote is never started.
+	// local profile, and discovery looks again. With autostart disabled, it waits
+	// for the supervisor instead. A remote is never started.
 	StartWith string
 }
 
@@ -79,7 +82,7 @@ func bringUpSelection(
 	case selection.Profile != nil:
 		return up.profile(ctx, selection)
 	case selection.Resolved.ConfiguredRemote():
-		if probe && !probeRemote(ctx, selection.Resolved.BaseURL) {
+		if probe && !probeConfigured(ctx, selection.Resolved) {
 			return ResolvedDaemon{}, false, remoteUnavailableError(ctx, selection.Resolved, workspaceStart)
 		}
 		return selection.Resolved, true, nil
@@ -106,7 +109,7 @@ func remoteUnavailableError(ctx context.Context, d ResolvedDaemon, workspaceStar
 	case DaemonSourceNamedCatalog:
 		source = fmt.Sprintf("%s daemon %q", daemonConfigSource(), d.Name)
 	}
-	return fmt.Errorf("%w: %s (%s)", ErrRemoteUnavailable, d.BaseURL, source)
+	return fmt.Errorf("%w: %s (%s)", ErrRemoteUnavailable, d.Address, source)
 }
 
 // liveDiscovery finds a running daemon and never starts one.
@@ -144,6 +147,10 @@ type executableStart struct {
 }
 
 func (s executableStart) profile(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
+	if !selection.Profile.Config.AutostartEnabled() {
+		return supervisedDiscovery(ctx, filepath.Join(selection.Profile.Home, "config.toml"),
+			profileCutoverLocked(*selection.Profile), selection, s.discover.profile)
+	}
 	args := []string{"daemon", "recover"}
 	switch {
 	case s.request.Name != "":
@@ -155,7 +162,27 @@ func (s executableStart) profile(ctx context.Context, selection DaemonSelection)
 }
 
 func (s executableStart) local(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
+	if enabled, configPath, err := config.ReadAutostartEnabled(); err != nil {
+		return ResolvedDaemon{}, false, err
+	} else if !enabled {
+		return supervisedDiscovery(ctx, configPath, sqliteCutoverLocked, selection, s.discover.local)
+	}
 	return s.startIfStopped(ctx, selection, s.discover.local, []string{"daemon", "start"})
+}
+
+// supervisedDiscovery polls the selection's own discovery, which accepts any
+// daemon version, through the supervised waiter's bound and error handling.
+func supervisedDiscovery(
+	ctx context.Context, configPath string, migrating func(context.Context) bool, selection DaemonSelection,
+	discover func(context.Context, DaemonSelection) (ResolvedDaemon, bool, error),
+) (resolved ResolvedDaemon, ok bool, err error) {
+	_, err = waitForSupervisedDaemon(ctx, configPath, migrating, func(ctx context.Context) (ensureDiscovery, error) {
+		if resolved, ok, err = discover(ctx, selection); ok {
+			return ensureDiscovery{Outcome: daemonScanCompatible}, nil
+		}
+		return ensureDiscovery{}, err
+	})
+	return resolved, ok, err
 }
 
 func (s executableStart) startIfStopped(
@@ -165,6 +192,18 @@ func (s executableStart) startIfStopped(
 	resolved, ok, err := discover(ctx, selection)
 	if err != nil || ok {
 		return resolved, ok, err
+	}
+	var home string
+	if selection.Resolved.LocalProfile != nil {
+		home = selection.Resolved.LocalProfile.Home
+	} else {
+		home, err = config.KataHome()
+		if err != nil {
+			return resolved, false, err
+		}
+	}
+	if err := config.RequireUnmanagedDaemonHome(ctx, home); err != nil {
+		return resolved, false, err
 	}
 	output, err := exec.CommandContext(ctx, s.executable, args...).CombinedOutput() //nolint:gosec // G204: the caller names its kata executable; arguments are fixed or caller-selected names.
 	if err != nil {
@@ -180,7 +219,7 @@ func (s executableStart) startIfStopped(
 type inProcessStart struct{}
 
 func (inProcessStart) profile(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
-	resolved, err := ensureLocalProfile(ctx, selection)
+	resolved, err := EnsureLocalProfileSelection(ctx, selection)
 	return resolved, err == nil, err
 }
 

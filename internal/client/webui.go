@@ -25,8 +25,9 @@ var errRemoteWebUILoginRequired = errors.New("remote web UI login required")
 // PrepareWebUIOptions selects the browser gateway or an explicitly named
 // daemon target.
 type PrepareWebUIOptions struct {
-	WorkspaceStart string
-	DaemonName     string
+	WorkspaceStart   string
+	DaemonName       string
+	RequireWebAssets bool
 }
 
 // PreparedWebUI is a validated daemon target ready for resolution and launch.
@@ -54,6 +55,9 @@ type WebUIOpener func(context.Context, WebUILaunch) error
 // PrepareWebUI resolves and probes the selected daemon and validates local
 // browser runtime metadata.
 func PrepareWebUI(ctx context.Context, opts PrepareWebUIOptions) (PreparedWebUI, error) {
+	if opts.RequireWebAssets {
+		ctx = context.WithValue(ctx, requireWebAssetsKey{}, true)
+	}
 	resolved, err := resolveWebUIHostTarget(ctx, opts)
 	if err != nil {
 		return PreparedWebUI{}, err
@@ -114,12 +118,15 @@ func PrepareWebUI(ctx context.Context, opts PrepareWebUIOptions) (PreparedWebUI,
 func resolveWebUIHostTarget(
 	ctx context.Context, opts PrepareWebUIOptions,
 ) (ResolvedDaemon, error) {
-	if opts.DaemonName != "" {
-		return EnsureResolvedNamed(ctx, opts.DaemonName)
-	}
-	selection, err := InspectSelection(ctx, opts.WorkspaceStart, "")
+	selection, err := InspectSelection(ctx, opts.WorkspaceStart, opts.DaemonName)
 	if err != nil {
 		return ResolvedDaemon{}, err
+	}
+	if selection.Resolved.ConfiguredRemote() && selection.Resolved.UnixSocket != "" {
+		return ResolvedDaemon{}, errors.New("browser access to a configured Unix API socket is not supported; open the daemon's web UI address (kata daemon status on its host shows it) in a browser, or run kata ui --daemon NAME for a catalog entry whose url is HTTP(S)")
+	}
+	if opts.DaemonName != "" {
+		return EnsureResolvedNamed(ctx, opts.DaemonName)
 	}
 	if selection.Profile != nil {
 		return EnsureLocalProfileSelection(ctx, selection)

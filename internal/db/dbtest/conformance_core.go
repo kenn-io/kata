@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -70,6 +71,19 @@ func checkProjectAliases(t *testing.T, store db.Storage) error {
 	}
 	require.Len(t, secondAliases, 1)
 	assert.Equal(t, second.ID, secondAliases[0].ProjectID)
+
+	batched, err := store.BatchProjectAliases(ctx)
+	if err != nil {
+		return fmt.Errorf("batch project aliases: %w", err)
+	}
+	assert.Empty(t, batched[first.ID])
+	assert.Equal(t, secondAliases, batched[second.ID])
+
+	scopedAliases, err := store.BatchProjectAliases(db.WithAuthorizedProjects(ctx, []string{first.UID}))
+	if err != nil {
+		return fmt.Errorf("scoped batch project aliases: %w", err)
+	}
+	assert.Empty(t, scopedAliases)
 
 	_, err = store.AliasByID(ctx, alias.ID+100000)
 	assert.ErrorIs(t, err, db.ErrNotFound)
@@ -240,6 +254,21 @@ func checkProjects(t *testing.T, store db.Storage) error {
 		assert.Equal(t, alpha.Name, got.Name)
 		assert.Equal(t, alpha.UID, got.UID)
 	}
+	beginner, ok := store.(interface {
+		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+	})
+	require.True(t, ok)
+	tx, err := beginner.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin project lookup: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	byUIDTx, err := store.ProjectByUIDTx(ctx, tx, alpha.UID)
+	require.NoError(t, err)
+	assert.Equal(t, alpha, byUIDTx)
+	_, err = store.ProjectByUIDTx(ctx, tx, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	assert.ErrorIs(t, err, db.ErrNotFound)
+	require.NoError(t, tx.Rollback())
 
 	renamed, renamedEvent, changed, err := store.RenameProjectAndEvent(ctx, beta.ID, "renamed-project", "user-a")
 	if err != nil {
@@ -852,12 +881,33 @@ func checkIssueLifecycle(t *testing.T, store db.Storage) error {
 	assert.False(t, changed)
 	assert.Nil(t, noEvent)
 
+	// Reconnecting spokes can relay older events after newer ones.
+	originUID, err := uid.New()
+	require.NoError(t, err)
+	for _, createdAt := range []time.Time{
+		time.Date(2050, 1, 1, 0, 0, 1, 0, time.UTC),
+		time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		event := newRemoteEvent(t, project, &issue.UID, "issue.updated", "conformance-agent",
+			originUID, createdAt.UnixMilli(), jsontext.Value(`{"title":"relayed title"}`))
+		event.CreatedAt = createdAt
+		event.ContentHash = remoteEventHash(t, event)
+		inserted, err := store.InsertRemoteEvent(ctx, project.ID, event)
+		require.NoError(t, err)
+		require.True(t, inserted)
+	}
+
 	stats, err := store.BatchProjectStats(ctx)
 	if err != nil {
 		return fmt.Errorf("project stats: %w", err)
 	}
 	assert.Equal(t, 1, stats[project.ID].Closed)
 	assert.Equal(t, 0, stats[project.ID].Open)
+	require.NotNil(t, stats[project.ID].LastEventAt)
+	expected := time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC)
+	assert.True(t, stats[project.ID].LastEventAt.Equal(expected),
+		"batch event time: got %v, want %v", stats[project.ID].LastEventAt, expected)
+	assert.Equal(t, time.UTC, stats[project.ID].LastEventAt.Location())
 
 	reopened, reopenEvent, changed, err := store.ReopenIssue(ctx, issue.ID, "conformance-agent")
 	if err != nil {
@@ -867,15 +917,31 @@ func checkIssueLifecycle(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "open", reopened.Status)
 	require.NotNil(t, reopenEvent)
 
-	deleted, deleteEvent, changed, err := store.SoftDeleteIssue(ctx, issue.ID, "conformance-agent")
+	deleted, deleteEvent, changed, err := store.SoftDeleteIssue(ctx, issue.ID, "conformance-agent", "duplicate of the import task")
 	if err != nil {
 		return fmt.Errorf("soft delete issue: %w", err)
 	}
 	assert.True(t, changed)
 	require.NotNil(t, deleted.DeletedAt)
 	require.NotNil(t, deleteEvent)
+	var deletePayload struct {
+		DeletedAt string `json:"deleted_at"`
+		Reason    string `json:"reason"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(deleteEvent.Payload), &deletePayload))
+	assert.NotEmpty(t, deletePayload.DeletedAt)
+	assert.Equal(t, "duplicate of the import task", deletePayload.Reason)
 	_, err = store.IssueByShortID(ctx, project.ID, issue.ShortID, db.IncludeDeletedNo)
 	assert.ErrorIs(t, err, db.ErrNotFound)
+	for _, lookupCtx := range []context.Context{ctx, db.WithAuthorizedProjects(ctx, []string{project.UID})} {
+		matches, err := store.IssueUIDPrefixMatch(lookupCtx, issue.UID[:8], 20, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Empty(t, matches)
+		matches, err = store.IssueUIDPrefixMatch(lookupCtx, issue.UID[:8], 20, db.IncludeDeletedYes)
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		require.Equal(t, issue.UID, matches[0].UID)
+	}
 
 	restored, restoreEvent, changed, err := store.RestoreIssue(ctx, issue.ID, "conformance-agent")
 	if err != nil {
@@ -925,6 +991,32 @@ func checkIssueLifecycle(t *testing.T, store db.Storage) error {
 		}
 	}
 	assert.Equal(t, 1, changedCount)
+	other, err := store.CreateProject(ctx, "prefix-other-project")
+	require.NoError(t, err)
+	for _, row := range []struct {
+		uid       string
+		projectID int64
+	}{
+		{"01HZNQ7V000000000000000003", project.ID},
+		{"01HZNQ7V000000000000000002", project.ID},
+		{"01HZNQ7V000000000000000001", other.ID},
+	} {
+		_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: row.projectID, UID: row.uid, Title: "Prefix match", Author: "conformance-agent"})
+		require.NoError(t, err)
+	}
+	prefixMatches, err = store.IssueUIDPrefixMatch(ctx, "01HZNQ7V", 2, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Len(t, prefixMatches, 2)
+	require.Equal(t, "01HZNQ7V000000000000000001", prefixMatches[0].UID)
+	require.Equal(t, "01HZNQ7V000000000000000002", prefixMatches[1].UID)
+	prefixMatches, err = store.IssueUIDPrefixMatch(db.WithAuthorizedProjects(ctx, []string{project.UID}), "01HZNQ7V", 20, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Len(t, prefixMatches, 2)
+	require.Equal(t, "01HZNQ7V000000000000000002", prefixMatches[0].UID)
+	require.Equal(t, "01HZNQ7V000000000000000003", prefixMatches[1].UID)
+	prefixMatches, err = store.IssueUIDPrefixMatch(db.WithAuthorizedProjects(ctx, []string{}), "01HZNQ7V", 20, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Empty(t, prefixMatches)
 	return nil
 }
 
@@ -1352,6 +1444,82 @@ func checkTimedAssignmentOwnerMutations(t *testing.T, store db.Storage) error {
 	assert.Nil(t, unassigned.Owner)
 	assert.Nil(t, unassigned.AssignmentExpiresOn)
 	assert.Equal(t, revision+1, unassigned.Revision)
+	return nil
+}
+
+func checkExpiredAssignmentAttentionHandoff(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "expiry-handoff-project")
+	require.NoError(t, err)
+	base := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	// claimed creates an issue at attention and claims it for worker until base+1m.
+	claimed := func(t *testing.T, title, attention string) (db.Issue, db.ClaimResult) {
+		t.Helper()
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "worker"})
+		require.NoError(t, err)
+		_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "worker", Patch: map[string]jsontext.Value{"work.attention": jsontext.Value(attention)}})
+		require.NoError(t, err)
+		claim, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "worker", TTL: time.Minute, Now: base})
+		require.NoError(t, err)
+		return issue, claim
+	}
+	t.Run("replacement before expiry", func(t *testing.T) {
+		issue, _ := claimed(t, "replacement before expiry", `"ok"`)
+		claim, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "next-worker", TTL: time.Hour, Force: true, Now: base.Add(30 * time.Second)})
+		require.NoError(t, err)
+		events, err := store.ExpireAssignments(ctx, db.ExpireAssignmentsParams{ProjectID: project.ID, Now: base.Add(2 * time.Minute)})
+		require.NoError(t, err)
+		assert.Empty(t, events)
+		stored, err := store.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		assert.Equal(t, claim.Issue.Owner, stored.Owner)
+		assert.JSONEq(t, `"ok"`, string(db.PayloadMap(jsontext.Value(stored.Metadata))["work.attention"]))
+	})
+	for _, tc := range []struct {
+		name, attention string
+		flip            bool
+	}{
+		{"ok", `"ok"`, true},
+		{"stuck", `"stuck"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue, claim := claimed(t, tc.name, tc.attention)
+			events, err := store.ExpireAssignments(ctx, db.ExpireAssignmentsParams{ProjectID: project.ID, Now: base.Add(2 * time.Minute)})
+			require.NoError(t, err)
+			if tc.flip {
+				require.Len(t, events, 2)
+				assert.Equal(t, "issue.metadata_updated", events[1].Type)
+				assert.Equal(t, "system", events[1].Actor)
+			} else {
+				require.Len(t, events, 1)
+			}
+			assert.Equal(t, "issue.assignment_expired", events[0].Type)
+			stored, err := store.IssueByID(ctx, issue.ID)
+			require.NoError(t, err)
+			meta := db.PayloadMap(jsontext.Value(stored.Metadata))
+			if tc.flip {
+				assert.JSONEq(t, `"needs-human"`, string(meta["work.attention"]))
+				assert.JSONEq(t, `"claim expired without hand-off"`, string(meta["work.attention_msg"]))
+				assert.Equal(t, claim.Issue.Revision+2, stored.Revision)
+				replacement, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "next-worker", TTL: time.Minute, Now: base.Add(2 * time.Minute)})
+				require.NoError(t, err)
+				meta = db.PayloadMap(jsontext.Value(replacement.Issue.Metadata))
+				assert.JSONEq(t, `"needs-human"`, string(meta["work.attention"]))
+				assert.JSONEq(t, `"claim expired without hand-off"`, string(meta["work.attention_msg"]))
+			} else {
+				assert.JSONEq(t, tc.attention, string(meta["work.attention"]))
+			}
+		})
+	}
+	issue, _ := claimed(t, "reclaimed", `"ok"`)
+	reclaimed, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "next-worker", TTL: time.Minute, Now: base.Add(2 * time.Minute)})
+	require.NoError(t, err)
+	assert.Equal(t, new("next-worker"), reclaimed.Issue.Owner)
+	assert.JSONEq(t, `"ok"`, string(db.PayloadMap(jsontext.Value(reclaimed.Issue.Metadata))["work.attention"]))
+	for _, event := range reclaimed.Events {
+		assert.NotEqual(t, "issue.metadata_updated", event.Type)
+	}
 	return nil
 }
 

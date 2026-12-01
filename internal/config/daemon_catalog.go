@@ -3,7 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
-	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -18,32 +18,37 @@ func (e *TokenEnvError) Error() string {
 	return fmt.Sprintf("daemon %q: token_env %q is unset or empty", e.Daemon, e.Env)
 }
 
-// ClientToken returns the bearer credential a client sends to this entry: its
-// token, or the value of the variable token_env names. An unset or empty
-// token_env variable returns a *TokenEnvError, so a client never falls back to
-// a credential meant for another daemon.
+// ClientToken resolves token > token_file > token_env. A failed selected
+// source never falls back to another credential.
+// An unset or empty selected token_env retains the *TokenEnvError contract.
 func (d CatalogDaemonConfig) ClientToken() (string, error) {
-	if d.TokenEnv == "" {
-		return d.Token, nil
+	token, source, err := ResolveSecret(d.Token, d.TokenFile, d.TokenEnv)
+	if err != nil {
+		if strings.HasPrefix(source, "env:") {
+			return "", &TokenEnvError{Daemon: d.Name, Env: strings.TrimSpace(d.TokenEnv)}
+		}
+		return "", fmt.Errorf("daemon %q: %w", d.Name, err)
 	}
-	if token := strings.TrimSpace(os.Getenv(d.TokenEnv)); token != "" {
-		return token, nil
-	}
-	return "", &TokenEnvError{Daemon: d.Name, Env: d.TokenEnv}
+	return token, nil
 }
 
-// HasClientToken reports that the entry configures token or token_env. It
-// does not read the token_env variable.
+// HasClientToken reports a configured token selector without reading any
+// credential file or environment variable.
 func (d CatalogDaemonConfig) HasClientToken() bool {
-	return d.Token != "" || d.TokenEnv != ""
+	return d.Token != "" || d.TokenFile != "" || d.TokenEnv != ""
 }
 
-// DisplayEndpoint names where the entry points, for display: "local" for a
-// local entry, otherwise the URL's host and port. It never includes URL
-// userinfo; a URL without a host gives "".
+// DisplayEndpoint names where the entry points: "local", a Unix socket endpoint,
+// or an HTTP(S) host and port. It never includes HTTP URL userinfo.
 func (d CatalogDaemonConfig) DisplayEndpoint() string {
 	if d.Local {
 		return "local"
+	}
+	if socket, unix := strings.CutPrefix(d.URL, "unix://"); unix {
+		if filepath.IsAbs(socket) {
+			return d.URL
+		}
+		return ""
 	}
 	u, err := url.Parse(d.URL)
 	if err != nil {
@@ -60,6 +65,18 @@ func (c *DaemonConfig) CatalogDaemon(name string) (CatalogDaemonConfig, bool) {
 		}
 	}
 	return CatalogDaemonConfig{}, false
+}
+
+// WebSyncHubs names mapped hubs without browsing credentials.
+func (c *DaemonConfig) WebSyncHubs() []string {
+	var hubs []string
+	for _, project := range c.Federation.Projects {
+		daemon, ok := c.CatalogDaemon(project.Hub)
+		if ok && !daemon.HasClientToken() {
+			hubs = append(hubs, daemon.Name)
+		}
+	}
+	return hubs
 }
 
 // ActiveCatalogDaemon returns the entry active_daemon names.

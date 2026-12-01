@@ -185,13 +185,6 @@ func TestGitHubSyncOnceAllowsLongRunningRequest(t *testing.T) {
 	assert.Equal(t, int64(1), f.runner.runs)
 }
 
-func TestRootRegistersSyncGitHub(t *testing.T) {
-	syncCmd, ok := rootSubcommands()["sync"]
-	require.True(t, ok, "root command should register sync")
-	_, _, err := syncCmd.Find([]string{"github"})
-	require.NoError(t, err)
-}
-
 type githubSyncCLIFixture struct {
 	progress  *githubsync.ProgressTracker
 	env       *testenv.Env
@@ -246,6 +239,10 @@ func (f *fakeGitHubSyncCLIFetcher) Issues(context.Context, githubsync.Binding, *
 
 func (f *fakeGitHubSyncCLIFetcher) Comments(context.Context, githubsync.Binding, int) ([]githubsync.Comment, error) {
 	return nil, errors.New("CLI tests should not fetch GitHub comments")
+}
+
+func (f *fakeGitHubSyncCLIFetcher) RepositoryComments(_ context.Context, _ githubsync.Binding, _ *time.Time) (map[int][]githubsync.Comment, bool, error) {
+	return nil, false, errors.New("CLI tests should not fetch GitHub comments")
 }
 
 func (f *fakeGitHubSyncCLIFetcher) ParentData(context.Context, githubsync.Binding, githubsync.ParentRequest) (githubsync.ParentData, error) {

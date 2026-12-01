@@ -444,6 +444,50 @@ func TestIssues_PatchEditTitleAndBody(t *testing.T) {
 	assert.Contains(t, string(bs), `"title":"new"`)
 }
 
+func TestEditIssue_ExpectedContentRevision(t *testing.T) {
+	env := testenv.New(t)
+	projectID := mkProject(t, env, "github.com/test/expected-content-revision", "expected-content-revision")
+	created, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: projectID, Title: "title", Body: "opened body", Author: "tester",
+	})
+	require.NoError(t, err)
+	url := issueURLRef(projectID, created.ShortID, "")
+
+	getContentRevision := func() float64 {
+		resp, bs := envDoRaw(t, env, http.MethodGet, url, nil, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+		var out struct {
+			Issue map[string]any `json:"issue"`
+		}
+		require.NoError(t, json.Unmarshal(bs, &out), string(bs))
+		revision, ok := out.Issue["content_revision"].(float64)
+		require.True(t, ok, "issue reads carry content_revision: %s", string(bs))
+		return revision
+	}
+	opened := getContentRevision()
+
+	resp, bs := envDoRaw(t, env, http.MethodPatch, url,
+		map[string]any{"actor": "first", "body": "first editor's body", "expected_content_revision": opened}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	assert.Contains(t, string(bs), `"content_revision":1`)
+
+	resp, bs = envDoRaw(t, env, http.MethodPatch, url,
+		map[string]any{"actor": "second", "body": "second editor's body", "expected_content_revision": opened}, nil)
+	envelope := assertAPIError(t, resp.StatusCode, bs, http.StatusPreconditionFailed, "revision_conflict")
+	assert.Contains(t, envelope.Error.Message, "content revision is 1")
+	stored, err := env.DB.IssueByID(t.Context(), created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "first editor's body", stored.Body)
+
+	resp, bs = envDoRaw(t, env, http.MethodPatch, url,
+		map[string]any{"actor": "third", "body": "unguarded body"}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+
+	resp, bs = envDoRaw(t, env, http.MethodPatch, url,
+		map[string]any{"actor": "third", "body": "x", "expected_content_revision": -1}, nil)
+	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+}
+
 func TestEditIssueExternalRootContentOwnedReturnsNeutralConflict(t *testing.T) {
 	env := testenv.New(t)
 	projectID := mkProject(t, env, "https://daemon.example/example-project", "example-project")
@@ -1686,6 +1730,26 @@ func TestCreateIssue_InvalidLabelIs400(t *testing.T) {
 	assert.Equal(t, 400, resp.StatusCode)
 }
 
+func TestCreateIssue_PriorityLabelRejected(t *testing.T) {
+	env := testenv.New(t)
+	pid := initLocalWorkspace(t, env, "kata")
+	resp, body := envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues", map[string]any{
+		"actor": "tester", "title": "priority label", "labels": []string{"p2"},
+	}, nil)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Contains(t, string(body), "kata create --priority N")
+	labels := []string{"p2"}
+	_, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "priority label", Author: "tester", Labels: labels,
+		IdempotencyKey: "retry-key", IdempotencyFingerprint: db.Fingerprint("priority label", "", nil, labels, nil, nil, nil),
+	})
+	require.NoError(t, err)
+	resp, body = envDoRaw(t, env, http.MethodPost, projectPath(pid)+"/issues", map[string]any{
+		"actor": "tester", "title": "priority label", "labels": labels,
+	}, map[string]string{"Idempotency-Key": "retry-key"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+}
+
 // TestCreateIssue_InitialSelfLinkIs400 verifies that an initial link whose
 // to_number equals the issue being created (which lands as #1 in a fresh
 // project) surfaces as a 400 validation error, not a 500. The DB layer
@@ -2072,7 +2136,7 @@ func TestCreate_IdempotencyDeletedIs409(t *testing.T) {
 	// Soft-delete the issue at the DB layer (Task 5 ships SoftDeleteIssue;
 	// the daemon wraps it in Task 10. We can call DB directly because the
 	// test server shares the same *sqlitestore.Store as the handler.)
-	_, _, _, err := h.DB().SoftDeleteIssue(t.Context(), firstResp.Issue.ID, "agent-1")
+	_, _, _, err := h.DB().SoftDeleteIssue(t.Context(), firstResp.Issue.ID, "agent-1", "")
 	require.NoError(t, err)
 
 	second := postWithHeader(t, ts, path, map[string]string{"Idempotency-Key": "K-DEL"},
@@ -2102,6 +2166,33 @@ func TestCreate_LookalikeSoftBlock(t *testing.T) {
 	require.Equal(t, 409, second.status, string(second.body))
 	assert.Contains(t, string(second.body), `"code":"duplicate_candidates"`)
 	assert.Contains(t, string(second.body), `"candidates"`)
+}
+
+func TestCreate_LookalikeMissingBody(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	ts := h.ts.(*httptest.Server)
+	path := issuesURL(pid)
+	body := map[string]any{"actor": "agent-1", "title": "!!!"}
+	first := postWithHeader(t, ts, path, nil, body)
+	requireOK(t, first)
+	firstShortID := issueShortIDFromCreate(t, first.body)
+
+	second := postWithHeader(t, ts, path, nil, body)
+	require.Equal(t, http.StatusConflict, second.status, string(second.body))
+	var conflict struct {
+		Error struct {
+			Code string `json:"code"`
+			Data struct {
+				Candidates []struct {
+					ShortID string `json:"short_id"`
+				} `json:"candidates"`
+			} `json:"data"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(second.body, &conflict))
+	assert.Equal(t, "duplicate_candidates", conflict.Error.Code)
+	require.Len(t, conflict.Error.Data.Candidates, 1)
+	assert.Equal(t, firstShortID, conflict.Error.Data.Candidates[0].ShortID)
 }
 
 // TestCreate_ForceNewBypassesLookalike verifies that force_new=true on a body

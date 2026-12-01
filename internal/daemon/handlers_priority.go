@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -10,6 +12,13 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func rejectPriorityLabels(labels []string, useInstead string) error {
+	if slices.ContainsFunc(labels, db.IsPriorityLabel) {
+		return api.NewError(400, "validation", "use the priority field: "+useInstead, "", nil)
+	}
+	return nil
+}
+
 func registerPriorityHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "setIssuePriority",
@@ -17,6 +26,10 @@ func registerPriorityHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/actions/priority",
 	}, func(ctx context.Context, in *api.PriorityRequest) (*api.MutationResponse, error) {
 		actor, err := attributedActor(ctx, in.Body.Actor)
+		if err != nil {
+			return nil, err
+		}
+		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
 		if err != nil {
 			return nil, err
 		}
@@ -30,8 +43,13 @@ func registerPriorityHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := requireFederatedIssueClaim(ctx, cfg, in.ProjectID, issue, actor); err != nil {
 			return nil, err
 		}
-		updated, evt, changed, err := cfg.DB.UpdatePriority(ctx, issue.ID, in.Body.Priority, actor)
+		updated, evt, changed, err := cfg.DB.UpdatePriorityGuarded(ctx, db.UpdatePriorityParams{
+			IssueID: issue.ID, Priority: in.Body.Priority, Actor: actor, IfMatchRev: ifMatchRev,
+		})
 		if err != nil {
+			if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
+				return nil, issueRevisionConflictError(conflict.CurrentRevision)
+			}
 			if apiErr := federationReadOnlyError(err); apiErr != nil {
 				return nil, apiErr
 			}
@@ -59,7 +77,7 @@ func validatePriorityRange(priority *int64) error {
 	if priority == nil {
 		return nil
 	}
-	if *priority < 0 || *priority > 4 {
+	if *priority < db.MinPriority || *priority > db.MaxPriority {
 		return api.NewError(400, "validation",
 			"priority must be between 0 and 4", "0 = highest, 4 = lowest", nil)
 	}
@@ -78,7 +96,7 @@ func parsePriorityQuery(raw, field string) (*int64, error) {
 		return nil, api.NewError(400, "validation",
 			field+" must be an integer 0..4", "", nil)
 	}
-	if n < 0 || n > 4 {
+	if n < db.MinPriority || n > db.MaxPriority {
 		return nil, api.NewError(400, "validation",
 			field+" must be between 0 and 4", "0 = highest, 4 = lowest", nil)
 	}

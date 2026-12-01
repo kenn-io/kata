@@ -165,11 +165,13 @@ func isRevisionConflict(err error) bool {
 // save, so the form can show the values that beat it. When the read fails the
 // response is returned unchanged and the form reports the refusal as it is.
 func withCurrentIssue(ctx context.Context, apiClient any, target formTarget, resp *MutationResp) *MutationResp {
-	reader, ok := apiClient.(detailAPI)
+	reader, ok := apiClient.(interface {
+		readIssue(context.Context, int64, string) (*IssueDetail, error)
+	})
 	if !ok {
 		return resp
 	}
-	detail, err := reader.GetIssueDetail(ctx, target.projectID, target.issueShortID)
+	detail, err := reader.readIssue(ctx, target.projectID, target.issueShortID)
 	if err != nil || detail == nil || detail.Issue == nil {
 		return resp
 	}
@@ -195,9 +197,11 @@ func (m Model) reloadDatesForm(current Issue) Model {
 
 // withCurrentIssue refreshes conflict-owned fields while keeping list projections.
 func (lm listModel) withCurrentIssue(current Issue) listModel {
-	for i := range lm.issues {
-		if lm.issues[i].UID == current.UID {
-			lm.issues[i] = lm.issues[i].withCurrentDates(current)
+	for _, issues := range [][]Issue{lm.issues, lm.ranked.hits} {
+		for i := range issues {
+			if issues[i].UID == current.UID {
+				issues[i] = issues[i].withCurrentDates(current)
+			}
 		}
 	}
 	return lm

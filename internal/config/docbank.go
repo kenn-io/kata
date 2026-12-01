@@ -2,11 +2,12 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"net/url"
 	"path"
 	"strings"
 	"unicode"
+
+	"go.kenn.io/kit/embedconfig"
 
 	"go.kenn.io/kata/internal/httpurl"
 )
@@ -14,20 +15,37 @@ import (
 // DocbankConfig selects a vault shared by every issue reader and metadata writer
 // served by this daemon. Folder placement is organization, not authorization.
 type DocbankConfig struct {
+	// Local finds the Docbank on this machine through its runtime record instead of a configured URL.
+	Local      bool   `toml:"local"`
 	URL        string `toml:"url"`
 	APIKey     string `toml:"api_key"`
 	APIKeyFile string `toml:"api_key_file"`
 	APIKeyEnv  string `toml:"api_key_env"`
 	Folder     string `toml:"folder"`
+	// TrustPrivateNetwork allows plain HTTP to a private address or a host name,
+	// such as a container name on a private network the operator trusts.
+	TrustPrivateNetwork bool `toml:"trust_private_network"`
 }
 
-// Enabled reports whether an operator configured a Docbank endpoint.
-func (c DocbankConfig) Enabled() bool { return c.URL != "" }
+// Enabled reports whether an operator configured a Docbank endpoint or selected the local one.
+func (c DocbankConfig) Enabled() bool { return c.URL != "" || c.Local }
+
+// UsesLocal reports whether the local Docbank is selected without a configured URL.
+func (c DocbankConfig) UsesLocal() bool { return c.Local && c.URL == "" }
 
 // NormalizeDocbankConfig applies daemon defaults and validates without reading secrets.
 func NormalizeDocbankConfig(c DocbankConfig) (DocbankConfig, error) {
 	err := normalizeDocbank(&c)
 	return c, err
+}
+
+// ParseDocbankFile reads [docbank] as written, without environment overrides or defaults.
+func ParseDocbankFile(data []byte) (DocbankConfig, error) {
+	var file struct {
+		Docbank DocbankConfig `toml:"docbank"`
+	}
+	err := decodeSectionData(data, "docbank", &file)
+	return file.Docbank, err
 }
 
 // ResolveKey reads the selected secret on every request, permitting key rotation.
@@ -50,7 +68,7 @@ func normalizeDocbank(c *DocbankConfig) error {
 	if !strings.HasPrefix(c.Folder, "/") || path.Clean(c.Folder) != c.Folder || strings.ContainsAny(c.Folder, `\`) || strings.ContainsFunc(c.Folder, unicode.IsControl) {
 		return fmt.Errorf("docbank.folder must be a clean absolute path")
 	}
-	if !c.Enabled() {
+	if !c.Enabled() || c.UsesLocal() {
 		return nil
 	}
 	base, err := httpurl.CanonicalHTTPBaseURL(c.URL)
@@ -61,10 +79,10 @@ func normalizeDocbank(c *DocbankConfig) error {
 	if err != nil {
 		return fmt.Errorf("docbank.url is invalid")
 	}
-	if u.Scheme == "http" && u.Hostname() != "localhost" {
-		ip := net.ParseIP(u.Hostname())
-		if ip == nil || !ip.IsLoopback() {
-			return fmt.Errorf("docbank.url requires HTTPS except on loopback")
+	// kit's embedconfig.CanonicalEndpoint states the plaintext rule every kenn-io integration shares.
+	if u.Scheme == "http" {
+		if _, err := embedconfig.CanonicalEndpoint(base, c.TrustPrivateNetwork); err != nil {
+			return fmt.Errorf("docbank.url requires HTTPS except on loopback, or on a trusted private network with docbank.trust_private_network = true")
 		}
 	}
 	c.URL = base

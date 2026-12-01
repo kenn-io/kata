@@ -333,3 +333,16 @@ func TestNotifyRejectsDetachedScopedSource(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(current.Metadata), "notify.")
 }
+
+func TestNotifyNoReplaceOnPushSpokePreservesTargetedSender(t *testing.T) {
+	env, project, issue := pushSpokeNotificationFixture(t)
+	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
+	resp, body := envDoRaw(t, env, http.MethodPost, path,
+		map[string]any{"actor": "worker", "to": "ordinary", "message": "look"}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Equal(t, "bound-agent", readNotifySlot(t, env.DB, issue.ID, notification.MetadataKey("ordinary")).From)
+	resp, body = envDoRaw(t, env, http.MethodPost, path,
+		map[string]any{"actor": "worker", "to": "guarded", "message": "look", "replace": false}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Equal(t, "worker", readNotifySlot(t, env.DB, issue.ID, notification.MetadataKey("guarded")).From)
+}

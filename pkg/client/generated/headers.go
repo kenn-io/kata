@@ -35,12 +35,33 @@ type RestoreCronJobHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }
 
+type FederatedDocbankCapabilitiesHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
+type LinkFederatedDocbankHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
+type UploadFederatedDocbankHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
+type FederatedDocbankContentHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
 type PollFederationProjectEventsHeaders struct {
 	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
 	Authorization      *string `json:"Authorization,omitempty"`
 }
 
 type IngestFederationProjectEventsHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+	Authorization      *string `json:"Authorization,omitempty"`
+}
+
+type WatchFederationProjectEventsHeaders struct {
 	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
 	Authorization      *string `json:"Authorization,omitempty"`
 }
@@ -59,11 +80,13 @@ type SkipFederationQuarantineHeaders struct {
 }
 
 type OfferRelayDeliveriesHeaders struct {
-	Authorization *string `json:"Authorization,omitempty"`
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+	Authorization      *string `json:"Authorization,omitempty"`
 }
 
 type GetRelayResetHeaders struct {
-	Authorization *string `json:"Authorization,omitempty"`
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+	Authorization      *string `json:"Authorization,omitempty"`
 }
 
 type AcceptRelayDeliveriesHeaders struct {
@@ -75,6 +98,10 @@ type AckRelayDeliveriesHeaders struct {
 }
 
 type DisconnectRelayEnrollmentHeaders struct {
+	Authorization *string `json:"Authorization,omitempty"`
+}
+
+type SearchFederationProjectHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }
 
@@ -96,6 +123,11 @@ type EditIssueHeaders struct {
 
 	// XKataProjectAliasKind Workspace alias kind; required with X-Kata-Project-Alias
 	XKataProjectAliasKind *string `json:"X-Kata-Project-Alias-Kind,omitempty"`
+	IfMatch               *string `json:"If-Match,omitempty"`
+}
+
+type AssignIssueHeaders struct {
+	IfMatch *string `json:"If-Match,omitempty"`
 }
 
 type ClaimIssueHeaders struct {
@@ -117,8 +149,20 @@ type MoveIssueHeaders struct {
 	IfMatch *string `json:"If-Match,omitempty"`
 }
 
+type SetIssuePriorityHeaders struct {
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
 type PurgeIssueHeaders struct {
 	XKataConfirm *string `json:"X-Kata-Confirm,omitempty"`
+}
+
+type ReopenIssueHeaders struct {
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
+type UnassignIssueHeaders struct {
+	IfMatch *string `json:"If-Match,omitempty"`
 }
 
 type CreateCommentHeaders struct {
@@ -130,12 +174,26 @@ type CreateCommentHeaders struct {
 	IdempotencyKey        *string `json:"Idempotency-Key,omitempty"`
 }
 
+type UpdateLabelsHeaders struct {
+	// XKataProjectAlias Workspace alias identity; requires a name: selector
+	XKataProjectAlias *string `json:"X-Kata-Project-Alias,omitempty"`
+
+	// XKataProjectAliasKind Workspace alias kind; required with X-Kata-Project-Alias
+	XKataProjectAliasKind *string `json:"X-Kata-Project-Alias-Kind,omitempty"`
+	IfMatch               *string `json:"If-Match,omitempty"`
+}
+
 type AddLabelHeaders struct {
 	// XKataProjectAlias Workspace alias identity; requires a name: selector
 	XKataProjectAlias *string `json:"X-Kata-Project-Alias,omitempty"`
 
 	// XKataProjectAliasKind Workspace alias kind; required with X-Kata-Project-Alias
 	XKataProjectAliasKind *string `json:"X-Kata-Project-Alias-Kind,omitempty"`
+	IfMatch               *string `json:"If-Match,omitempty"`
+}
+
+type RemoveLabelHeaders struct {
+	IfMatch *string `json:"If-Match,omitempty"`
 }
 
 type GetIssueLeaseStatusHeaders struct {
@@ -156,6 +214,14 @@ type ReleaseIssueLeaseHeaders struct {
 
 type RenewIssueLeaseHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
+}
+
+type CreateLinkHeaders struct {
+	IfMatch *string `json:"If-Match,omitempty"`
+}
+
+type DeleteLinkHeaders struct {
+	IfMatch *string `json:"If-Match,omitempty"`
 }
 
 type PatchIssueMetadataHeaders struct {

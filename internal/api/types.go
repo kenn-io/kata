@@ -45,6 +45,7 @@ type HealthResponse struct {
 		Uptime           string                  `json:"uptime"`
 		StartedAt        time.Time               `json:"started_at"`
 		Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
+		Docbank          *DocbankHealth          `json:"docbank,omitempty"`
 		FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
 		IdleShutdown     *IdleShutdownHealth     `json:"idle_shutdown,omitempty"`
 		RootSigning      *RootSigningHealth      `json:"root_signing,omitempty"`
@@ -96,6 +97,29 @@ type UISessionResponse struct {
 	TokenAuditRead        bool           `json:"token_audit_read,omitempty,omitzero"`
 }
 
+// DocbankHealth reports whether the daemon can resolve its Docbank API key.
+// It is present only when [docbank] is configured, and it never contacts Docbank.
+type DocbankHealth struct {
+	// Not an enum: a generated DocbankHealthCredential would take the Missing/Ok
+	// constant names from EmbeddingsHealthCredential in pkg/client.
+	Credential       string `json:"credential" doc:"Docbank API key state, ok or missing; an advisory warning that does not change health.ok."`
+	CredentialSource string `json:"credential_source,omitempty" doc:"Key source that failed: file:<path> or env:<NAME>; never the key value."`
+	CredentialReason string `json:"credential_reason,omitempty" doc:"Why the key source cannot supply a key."`
+}
+
+// DocbankProbeResponse is the outcome of GET /api/v1/docbank/probe.
+type DocbankProbeResponse struct {
+	Body DocbankProbe
+}
+
+// DocbankProbe is the outcome of one authenticated read-only request the
+// daemon makes to Docbank.
+type DocbankProbe struct {
+	Reachable   bool `json:"reachable" doc:"Whether Docbank answered the request."`
+	KeyAccepted bool `json:"key_accepted" doc:"Whether Docbank accepted the daemon's key; false when it answered with an error status or was not reached."`
+	HTTPStatus  int  `json:"http_status,omitempty,omitzero" doc:"Docbank's HTTP status when it answered with an error."`
+}
+
 // EmbeddingsHealth is the semantic-search reconciler's operator-visible state
 // on the wire. It is present only when the daemon has embeddings configured;
 // an absent block means semantic search is disabled. It mirrors
@@ -105,8 +129,8 @@ type EmbeddingsHealth struct {
 	Credential       string     `json:"credential,omitempty" enum:"missing,rejected,ok" doc:"Embedding credential state; an advisory warning that does not change health.ok."`
 	CredentialSource string     `json:"credential_source,omitempty" doc:"Selected credential source: inline, file:<path>, env:<NAME>, or none; never the key value."`
 	CredentialReason string     `json:"credential_reason,omitempty" doc:"Readable missing or rejected credential reason, without provider response bodies."`
-	LastError        string     `json:"last_error,omitempty" doc:"Sanitized credential rejection; cleared after the next successful embedding call."`
-	LastErrorAt      *time.Time `json:"last_error_at,omitempty" doc:"Time of the credential rejection; cleared after the next successful embedding call."`
+	LastError        string     `json:"last_error,omitempty" doc:"Sanitized credential rejection or built-in server setup failure; cleared after the next successful embedding call."`
+	LastErrorAt      *time.Time `json:"last_error_at,omitempty" doc:"Time of the credential rejection or built-in server setup failure; cleared after the next successful embedding call."`
 	Configured       bool       `json:"configured"`
 	LastSuccessAt    *time.Time `json:"last_success_at,omitempty" doc:"Time of the last successful reconciliation, including cycles with no pending issues; query requests do not update it."`
 	LastErrorStatus  int        `json:"last_error_status,omitempty,omitzero"`
@@ -278,8 +302,8 @@ type PendingClaimOut struct {
 }
 
 // ProjectStatsOut is the per-project aggregate returned by GET
-// /api/v1/projects?include=stats. LastEventAt is nil for a project with
-// zero events. Spec §7.2.
+// /api/v1/projects?include=stats. LastEventAt is the created_at of the project's
+// newest event by id, or nil for zero events. Spec §7.2.
 type ProjectStatsOut struct {
 	Open        int        `json:"open"`
 	Closed      int        `json:"closed"`
@@ -304,6 +328,9 @@ type ProjectOut struct {
 	// Stats is populated only when the request carries ?include=stats.
 	// Wired in Task 3.
 	Stats *ProjectStatsOut `json:"stats,omitempty"`
+
+	// Aliases is populated only when the request carries ?include=aliases.
+	Aliases []db.ProjectAlias `json:"aliases,omitzero"`
 }
 
 // ResolveProjectRequest is POST /api/v1/projects/resolve.
@@ -325,6 +352,11 @@ type ResolveProjectRequest struct {
 		Alias     *AliasInput `json:"alias,omitempty" doc:"client-derived alias metadata; daemon resolves alias first, then falls back to name"`
 		StartPath string      `json:"start_path,omitempty" doc:"absolute path to resolve from (daemon-side filesystem); legacy local-only fallback"`
 	}
+}
+
+// ReadProjectByNameRequest selects an existing project by name.
+type ReadProjectByNameRequest struct {
+	Name string `query:"name" required:"true" doc:"project name"`
 }
 
 // ProjectResolveBody is the JSON body field of a successful resolve response.
@@ -517,6 +549,7 @@ type MutationResponse struct {
 		OriginalEvent *db.Event `json:"original_event,omitempty"`
 		Changed       bool      `json:"changed"`
 		Reused        bool      `json:"reused,omitzero"`
+		ParentReady   *IssueRef `json:"parent_ready,omitempty" doc:"Open parent with no open children after this close; set only by close."`
 	}
 }
 
@@ -527,6 +560,7 @@ type MutationResponse struct {
 type ListIssuesRequest struct {
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
+	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
 
 	ProjectID     int64    `path:"project_id" required:"true"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -554,6 +588,7 @@ type ListAllIssuesRequest struct {
 
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
+	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
 
 	ProjectID     int64    `query:"project_id,omitempty"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -615,8 +650,11 @@ type IssueOut struct {
 	Blocked bool `json:"blocked,omitempty,omitzero"`
 	// ScheduledOnDate and DeadlineOnDate are the issue's planning dates as
 	// calendar dates, resolved by the same rule as the browser snapshot.
-	ScheduledOnDate string `json:"scheduled_on_date,omitempty" doc:"scheduled_on as a YYYY-MM-DD calendar date in the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable."`
-	DeadlineOnDate  string `json:"deadline_on_date,omitempty" doc:"deadline_on as a YYYY-MM-DD calendar date in the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable."`
+	ScheduledOnDate string `json:"scheduled_on_date,omitempty" doc:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable."`
+	DeadlineOnDate  string `json:"deadline_on_date,omitempty" doc:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable."`
+	// Oversized marks a compact row too large to send whole. It then carries
+	// only the issue's identity and status.
+	Oversized bool `json:"oversized,omitempty,omitzero" doc:"Set on a compact row too large to send whole; the row then carries only the issue's identity and status."`
 }
 
 // PageMetadata distinguishes terminal pages from bounded discovery results.
@@ -790,8 +828,8 @@ type ReachableGraphResponse struct {
 type ShowIssueOut struct {
 	db.Issue
 	Labels          []string `json:"labels"`
-	ScheduledOnDate string   `json:"scheduled_on_date,omitempty" doc:"scheduled_on as a YYYY-MM-DD calendar date in the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable."`
-	DeadlineOnDate  string   `json:"deadline_on_date,omitempty" doc:"deadline_on as a YYYY-MM-DD calendar date in the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable."`
+	ScheduledOnDate string   `json:"scheduled_on_date,omitempty" doc:"scheduled_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then (for a recurring occurrence without one) the recurrence timezone, then the daemon timezone, then UTC; omitted when scheduled_on is absent or unreadable."`
+	DeadlineOnDate  string   `json:"deadline_on_date,omitempty" doc:"deadline_on as a YYYY-MM-DD calendar date; date-only values keep their written date; other values use their saved zone, then the issue timezone, then the daemon timezone, then UTC; omitted when deadline_on is absent or unreadable."`
 }
 
 // ShowIssueResponse is the per-issue read payload (Plan 2: + links, + labels).
@@ -856,8 +894,9 @@ type ClaimViolationOut struct {
 // EditIssueRequest is PATCH /api/v1/projects/{id}/issues/{ref}.
 type EditIssueRequest struct {
 	ProjectTarget
-	Ref  string `path:"ref" required:"true"`
-	Body struct {
+	Ref     string `path:"ref" required:"true"`
+	IfMatch string `header:"If-Match"`
+	Body    struct {
 		Actor         string      `json:"actor,omitempty"`
 		Title         *string     `json:"title,omitempty"`
 		Body          *string     `json:"body,omitempty"`
@@ -865,6 +904,10 @@ type EditIssueRequest struct {
 		SetPriority   *int64      `json:"set_priority,omitempty"`
 		ClearPriority bool        `json:"clear_priority,omitempty,omitzero"`
 		LinksDelta    *LinksDelta `json:"links_delta,omitempty"`
+		// ExpectedContentRevision is the issue's content_revision the caller
+		// read before drafting the edit. A stale value answers 412
+		// revision_conflict and writes nothing; absent means unconditional.
+		ExpectedContentRevision *int64 `json:"expected_content_revision,omitempty" minimum:"0" doc:"Current content_revision of the issue; a title or body edit since then returns 412 revision_conflict and writes nothing."`
 	}
 }
 
@@ -976,6 +1019,7 @@ type CommentResponse struct {
 type ActionRequest struct {
 	ProjectID int64  `path:"project_id" required:"true"`
 	Ref       string `path:"ref" required:"true"`
+	IfMatch   string `header:"If-Match"`
 	Body      ActionRequestBody
 }
 
@@ -995,8 +1039,15 @@ type CloseActionRequest struct {
 // fields before they can ignore retry headers or provenance and mutate an issue.
 type CloseActionRequestBody struct {
 	ActionRequestBody
-	RetryProtocol string                 `json:"retry_protocol,omitempty" enum:"close-v1,"`
-	Transcript    *transcript.Transcript `json:"transcript,omitempty"`
+	RetryProtocol       string                 `json:"retry_protocol,omitempty" enum:"close-v1,"`
+	Transcript          *transcript.Transcript `json:"transcript,omitempty"`
+	TranscriptSelection *TranscriptSelection   `json:"transcript_selection,omitempty"`
+}
+
+// TranscriptSelection binds a candidate session to the chosen project policy.
+type TranscriptSelection struct {
+	ProjectID int64 `json:"project_id" minimum:"0"`
+	Record    bool  `json:"record" required:"true"`
 }
 
 // ActionRequestBody is the shared JSON body for close and reopen actions.
@@ -1021,6 +1072,7 @@ type ActionRequestBody struct {
 type CreateLinkRequest struct {
 	ProjectID int64  `path:"project_id" required:"true"`
 	Ref       string `path:"ref" required:"true"`
+	IfMatch   string `header:"If-Match"`
 	Body      struct {
 		Actor   string `json:"actor,omitempty"`
 		Type    string `json:"type" required:"true" enum:"parent,blocks,related"`
@@ -1073,6 +1125,7 @@ type DeleteLinkRequest struct {
 	Ref       string `path:"ref" required:"true"`
 	LinkID    int64  `path:"link_id" required:"true"`
 	Actor     string `query:"actor" required:"true"`
+	IfMatch   string `header:"If-Match"`
 }
 
 // RemoveProjectRequest is DELETE /api/v1/projects/{id} — archives the project
@@ -1151,8 +1204,9 @@ type DetachProjectAliasResponse struct {
 // AddLabelRequest is POST /api/v1/projects/{id}/issues/{ref}/labels.
 type AddLabelRequest struct {
 	ProjectTarget
-	Ref  string `path:"ref" required:"true"`
-	Body struct {
+	Ref     string `path:"ref" required:"true"`
+	IfMatch string `header:"If-Match"`
+	Body    struct {
 		Actor string `json:"actor,omitempty"`
 		Label string `json:"label" required:"true"`
 	}
@@ -1169,18 +1223,45 @@ type AddLabelResponse struct {
 	}
 }
 
+// UpdateLabelsRequest is PATCH /api/v1/projects/{id}/issues/{ref}/labels.
+// Remove is applied before Add, both inside one transaction.
+type UpdateLabelsRequest struct {
+	ProjectTarget
+	Ref     string `path:"ref" required:"true"`
+	IfMatch string `header:"If-Match"`
+	Body    struct {
+		Actor  string   `json:"actor,omitempty"`
+		Add    []string `json:"add,omitempty" doc:"Labels to attach. Labels already attached change nothing."`
+		Remove []string `json:"remove,omitempty" doc:"Labels to detach. Labels not attached change nothing. A label must not appear in both add and remove."`
+	}
+}
+
+// UpdateLabelsResponse answers with the issue's labels after the change, read
+// in the same transaction, so a caller never has to guess which labels remain.
+type UpdateLabelsResponse struct {
+	ProjectNameHeader
+	Body struct {
+		Issue   db.Issue   `json:"issue"`
+		Labels  []string   `json:"labels" doc:"The issue's labels after the change, sorted."`
+		Events  []db.Event `json:"events" doc:"issue.unlabeled then issue.labeled events the request recorded; empty when nothing changed."`
+		Changed bool       `json:"changed"`
+	}
+}
+
 // RemoveLabelRequest is DELETE /api/v1/projects/{id}/issues/{ref}/labels/{label}.
 type RemoveLabelRequest struct {
 	ProjectID int64  `path:"project_id" required:"true"`
 	Ref       string `path:"ref" required:"true"`
 	Label     string `path:"label" required:"true"`
 	Actor     string `query:"actor"`
+	IfMatch   string `header:"If-Match"`
 }
 
 // AssignRequest is POST /api/v1/projects/{id}/issues/{ref}/actions/assign.
 type AssignRequest struct {
 	ProjectID int64  `path:"project_id" required:"true"`
 	Ref       string `path:"ref" required:"true"`
+	IfMatch   string `header:"If-Match"`
 	Body      struct {
 		Actor string `json:"actor,omitempty"`
 		Owner string `json:"owner" required:"true"`
@@ -1195,6 +1276,7 @@ type AssignRequest struct {
 type PriorityRequest struct {
 	ProjectID int64  `path:"project_id" required:"true"`
 	Ref       string `path:"ref" required:"true"`
+	IfMatch   string `header:"If-Match"`
 	Body      struct {
 		Actor    string `json:"actor,omitempty"`
 		Priority *int64 `json:"priority,omitempty"`
@@ -1206,6 +1288,7 @@ type PriorityRequest struct {
 type UnassignRequest struct {
 	ProjectID int64  `path:"project_id" required:"true"`
 	Ref       string `path:"ref" required:"true"`
+	IfMatch   string `header:"If-Match"`
 	Body      struct {
 		Actor         string  `json:"actor,omitempty"`
 		ExpectedOwner *string `json:"expected_owner,omitempty"`
@@ -1253,6 +1336,7 @@ type ClaimResponseBody struct {
 // ReadyRequest is GET /api/v1/projects/{id}/ready.
 type ReadyRequest struct {
 	ProjectID     int64    `path:"project_id" required:"true"`
+	Sort          string   `query:"sort,omitempty" enum:"priority," doc:"priority = priority ascending, unprioritized last, then updated_at descending and id descending; empty preserves ready order"`
 	Limit         int      `query:"limit,omitempty"`
 	Unowned       bool     `query:"unowned,omitempty"`
 	Owner         string   `query:"owner,omitempty"`
@@ -1272,6 +1356,7 @@ type ReadyResponse struct {
 // ReadyGlobalRequest is GET /api/v1/ready (no project_id; spans every
 // non-archived project).
 type ReadyGlobalRequest struct {
+	Sort          string   `query:"sort,omitempty" enum:"priority," doc:"priority = priority ascending, unprioritized last, then updated_at descending and id descending; empty preserves ready order"`
 	Limit         int      `query:"limit,omitempty"`
 	Unowned       bool     `query:"unowned,omitempty"`
 	Owner         string   `query:"owner,omitempty"`
@@ -1316,7 +1401,7 @@ type DestructiveActionRequest struct {
 	Confirm   string `header:"X-Kata-Confirm"`
 	Body      struct {
 		Actor  string `json:"actor" required:"true"`
-		Reason string `json:"reason,omitempty"` // purge only; lands in purge_log.reason
+		Reason string `json:"reason,omitempty" doc:"Why the issue is removed. Delete records it on the issue.soft_deleted event; purge stores it in purge_log.reason."`
 	}
 }
 
@@ -1456,7 +1541,8 @@ type SearchHit struct {
 // response is byte-identical to its pre-semantic shape apart from the
 // always-present mode echo.
 type SearchResponse struct {
-	Body struct {
+	EmbeddingsConfigured string `header:"X-Kata-Embeddings-Configured" doc:"Whether the daemon has an embeddings provider configured."`
+	Body                 struct {
 		PageMetadata
 
 		Query          string      `json:"query"`
@@ -1784,8 +1870,7 @@ type MoveIssueResponse struct {
 	}
 }
 
-// Server-reserved issue metadata keys (mirrors internal/metadata.IssueRegistry).
-// Keys outside this set are accepted opaquely by the daemon.
+// Common server-reserved issue metadata keys (see internal/metadata.IssueRegistry).
 const (
 	MetadataKeyScheduledOn = "scheduled_on"
 	MetadataKeyDeadlineOn  = "deadline_on"
@@ -1799,3 +1884,34 @@ const (
 const (
 	ProjectMetadataKeyArea = "area"
 )
+
+// LocalEmbeddingsStatus reports daemon-wide search setup and its current work.
+type LocalEmbeddingsStatus struct {
+	Provider          string                   `json:"provider" enum:"none,ollama,built_in,other"`
+	DownloadBytes     int64                    `json:"download_bytes"`
+	OllamaAvailable   bool                     `json:"ollama_available"`
+	CanChange         bool                     `json:"can_change"`
+	CanRestart        bool                     `json:"can_restart,omitempty"`
+	RestartInProgress bool                     `json:"restart_in_progress,omitempty"`
+	Job               *LocalEmbeddingsJob      `json:"job,omitempty"`
+	Indexing          *LocalEmbeddingsIndexing `json:"indexing,omitempty"`
+}
+
+// LocalEmbeddingsJob reports the current installation or restart.
+type LocalEmbeddingsJob struct {
+	State      string `json:"state"`
+	Downloaded int64  `json:"downloaded"`
+	Total      int64  `json:"total"`
+	Error      string `json:"error,omitempty"`
+}
+
+// LocalEmbeddingsIndexing reports indexing progress.
+type LocalEmbeddingsIndexing struct {
+	Done       int64  `json:"done"`
+	Total      int64  `json:"total"`
+	ETASeconds *int64 `json:"eta_seconds,omitempty"`
+	Failed     bool   `json:"failed"`
+}
+
+// LocalEmbeddingsResponse carries the daemon-wide setup status.
+type LocalEmbeddingsResponse struct{ Body LocalEmbeddingsStatus }

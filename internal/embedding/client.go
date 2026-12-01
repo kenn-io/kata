@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"cloud.google.com/go/auth"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
@@ -17,6 +18,8 @@ import (
 )
 
 type Config struct {
+	API                 embedconfig.API
+	Endpoint            func(context.Context) (string, error)
 	BaseURL             string
 	Model               string
 	Credential          config.EmbeddingCredential
@@ -33,14 +36,17 @@ type Config struct {
 }
 
 type Client struct {
+	endpoint           func(context.Context) (string, error)
 	options            embedclient.Options
 	space              embedmodel.Descriptor
 	generation         kitvec.Generation
 	http               *http.Client
+	google             *http.Client
 	mu                 sync.Mutex
 	credential         config.EmbeddingCredential
 	credentialRevision uint64
 	credentialHealth   CredentialHealth
+	batchLimit         int
 }
 
 const (
@@ -62,13 +68,18 @@ func New(cfg Config) (*Client, error) {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
+	baseURL := cfg.BaseURL
+	if cfg.Endpoint != nil {
+		baseURL = "http://127.0.0.1"
+	}
 	parts, err := (embedconfig.Embedder{
-		BaseURL: cfg.BaseURL, Model: cfg.Model, Dims: dims,
-		FingerprintSalt: cfg.Salt, BatchSize: batch,
-		TrustPrivateNetwork: cfg.TrustPrivateNetwork,
+		API: cfg.API, BaseURL: baseURL, Model: cfg.Model, Dims: dims, FingerprintSalt: cfg.Salt, BatchSize: batch, TrustPrivateNetwork: cfg.TrustPrivateNetwork,
 	}).Parts()
 	if err != nil {
 		return nil, fmt.Errorf("embedding: configure client: %w", err)
+	}
+	if cfg.API == embedconfig.APIVertex && parts.Model.Name == "gemini-embedding-001" {
+		parts.Batch.Items = 1
 	}
 	parts.Model.RequestDimensions = cfg.RequestDimensions
 	parts.Roles.DocumentPrefix = cfg.DocumentPrefix
@@ -84,6 +95,9 @@ func New(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("embedding: configure client: %w", err)
 	}
 	params := map[string]string{"recipe": strconv.Itoa(RecipeVersion)}
+	if cfg.API == embedconfig.APIVertex {
+		params["api"] = "vertex"
+	}
 	if cfg.Salt != "" {
 		params["salt"] = cfg.Salt
 	}
@@ -107,7 +121,7 @@ func New(cfg Config) (*Client, error) {
 	if err := space.Validate(); err != nil {
 		return nil, fmt.Errorf("embedding: configure identity: %w", err)
 	}
-	client := &Client{options: options, space: space, generation: generation, http: &http.Client{Timeout: timeout}}
+	client := &Client{options: options, space: space, generation: generation, http: &http.Client{Timeout: timeout}, endpoint: cfg.Endpoint}
 	client.SetCredential(cfg.Credential)
 	return client, nil
 }
@@ -150,19 +164,47 @@ func (c *Client) embed(ctx context.Context, role embedconfig.Role, texts []strin
 	if len(texts) == 0 {
 		return [][]float32{}, nil
 	}
-	credential, revision, err := c.requestCredential()
+	credential, revision, httpClient, err := c.requestCredential()
 	if err != nil {
 		return nil, err
 	}
 	options := c.options
+	c.mu.Lock()
+	if c.batchLimit > 0 {
+		options.Batch.Items = min(options.Batch.Items, c.batchLimit)
+	}
+	c.mu.Unlock()
+	if c.endpoint != nil {
+		options.Deployment.BaseURL, err = c.endpoint(ctx)
+		if err != nil {
+			c.mu.Lock()
+			if revision == c.credentialRevision {
+				now := time.Now().UTC()
+				c.credentialHealth.LastError = err.Error()
+				c.credentialHealth.LastErrorAt = &now
+				c.credentialHealth.LastErrorStatus = 0
+			}
+			c.mu.Unlock()
+			return nil, err
+		}
+	}
 	options.APIKey = credential.Key
-	options.HTTP = c.http
+	options.HTTP = httpClient
 	provider, err := embedclient.New(options)
 	if err != nil {
 		return nil, err
 	}
 	vectors, err := provider.EmbedTexts(ctx, role, texts)
 	if err != nil {
+		if authErr, ok := errors.AsType[*auth.Error](err); ok && options.Deployment.API == embedconfig.APIVertex && !authErr.Temporary() {
+			return nil, c.failCredential(revision, "rejected", "Google credentials rejected; check application default credentials", 0, true)
+		}
+		// Start later built-in fills with single inputs after a timeout.
+		if transport, ok := errors.AsType[*embedclient.TransportError](err); c.endpoint != nil && ok && transport.Timeout() && ctx.Err() == nil {
+			c.mu.Lock()
+			c.batchLimit = 1
+			c.mu.Unlock()
+		}
 		if rejected, ok := errors.AsType[*embedclient.APIError](err); ok && rejected.CredentialsRejected() {
 			return nil, c.rejectCredential(credential, revision, rejected)
 		}

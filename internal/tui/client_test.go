@@ -19,7 +19,9 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/testfix"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // newTestClient stands up an httptest server with handler, registers
@@ -145,8 +147,9 @@ func TestTUIFederationClientsKeepAuthRolesSeparate(t *testing.T) {
 	require.NoError(t, err)
 	spoke := NewClient(spokeSrv.URL, spokeHTTP)
 	hubAdmin, _, err := newHubAdminClient(ctx, daemonTarget{
-		Name: "hub",
-		URL:  hubSrv.URL,
+		Name:  "hub",
+		Token: "hub-admin-token",
+		URL:   hubSrv.URL,
 		resolved: clientpkg.ResolvedDaemon{
 			Source: clientpkg.DaemonSourceInjected, BaseURL: hubSrv.URL, Token: "hub-admin-token",
 		},
@@ -264,8 +267,9 @@ func TestClientListTokensDecodesRedactedAuditInventory(t *testing.T) {
 
 func TestTUIHubAdminClientRejectsPlainHTTPHostnameWithoutAllowInsecure(t *testing.T) {
 	_, _, err := newHubAdminClient(t.Context(), daemonTarget{
-		Name: "hub",
-		URL:  "http://hub.internal:7777",
+		Name:  "hub",
+		Token: "hub-admin-token",
+		URL:   "http://hub.internal:7777",
 		resolved: clientpkg.ResolvedDaemon{
 			Source: clientpkg.DaemonSourceInjected, BaseURL: "http://hub.internal:7777", Token: "hub-admin-token",
 		},
@@ -636,14 +640,87 @@ func TestModel_FetchInitialUsesQueueFetchFilter(t *testing.T) {
 	}
 }
 
+func TestModel_FetchInitialHonorsConfiguredLimit(t *testing.T) {
+	t.Run("custom positive limit", func(t *testing.T) {
+		var gotQuery string
+		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			gotQuery = r.URL.RawQuery
+			respondJSON(t, w, map[string]any{"issues": []any{}})
+		})
+		m := initialModel(Options{Limit: new(5000)})
+		m.api = c
+		m.scope = scope{projectID: 7}
+		fetched := m.fetchInitial()().(initialFetchMsg)
+		require.NoError(t, fetched.err)
+		assert.Equal(t, "limit=5001", gotQuery)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 5001}, fetched.dispatchKey)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 5001}, m.currentCacheKey())
+	})
+
+	t.Run("zero disables limit", func(t *testing.T) {
+		var gotQuery string
+		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			gotQuery = r.URL.RawQuery
+			respondJSON(t, w, map[string]any{"issues": []any{}})
+		})
+		m := initialModel(Options{Limit: new(0)})
+		m.api = c
+		m.scope = scope{projectID: 7}
+		fetched := m.fetchInitial()().(initialFetchMsg)
+		require.NoError(t, fetched.err)
+		assert.Empty(t, gotQuery)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 0}, fetched.dispatchKey)
+		assert.Equal(t, cacheKey{projectID: 7, limit: 0}, m.currentCacheKey())
+	})
+}
+
+func TestModel_ConfiguredLimitSurvivesScopeSwitches(t *testing.T) {
+	var queries []string
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RawQuery)
+		respondJSON(t, w, map[string]any{"issues": []any{}})
+	})
+	m := initialModel(Options{Limit: new(3500)})
+	m.api = c
+	m.scope = scope{projectID: 1}
+	m.projectsByID = map[int64]string{1: "alpha", 2: "beta"}
+
+	next, cmd := m.applyProjectsViewSelection([]projectsRow{{projectID: 2, name: "beta"}})
+	require.NotNil(t, cmd)
+	fetched := cmd().(initialFetchMsg)
+	require.NoError(t, fetched.err)
+	assert.Equal(t, []string{"limit=3501"}, queries)
+	assert.Equal(t, cacheKey{projectID: 2, scopeGen: next.scope.scopeGen, limit: 3501}, next.currentCacheKey())
+
+	refetched := next.list.refetchCmd(c, next.scope)().(refetchedMsg)
+	require.NoError(t, refetched.err)
+	assert.Equal(t, []string{"limit=3501", "limit=3501"}, queries)
+	assert.Equal(t, cacheKey{projectID: 2, scopeGen: next.scope.scopeGen, limit: 3501}, refetched.dispatchKey)
+
+	next.inboxPending = true
+	inboxModel, inboxCmd := next.handleInboxProjectLoaded(inboxProjectLoadedMsg{
+		found:   true,
+		project: ProjectSummary{ID: 9, Name: "inbox"},
+	})
+	require.NotNil(t, inboxCmd)
+	inboxFetched := inboxCmd().(initialFetchMsg)
+	require.NoError(t, inboxFetched.err)
+	assert.Equal(t, []string{"limit=3501", "limit=3501", "limit=3501&status=open"}, queries)
+	assert.Equal(t, cacheKey{projectID: 9, scopeGen: inboxModel.scope.scopeGen, limit: 3501}, inboxModel.currentCacheKey())
+}
+
 func TestClient_GetIssueDetail_DecodesWrappedEnvelope(t *testing.T) {
 	var gotPath string
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/projects/7/recurrences" {
+			respondJSON(t, w, map[string]any{"recurrences": []any{}})
+			return
+		}
 		gotPath = r.URL.Path
 		respondJSON(t, w, map[string]any{
 			"issue": map[string]any{
 				"uid": "01JZ0000000000000000000001", "project_uid": "01JZ0000000000000000000002",
-				"short_id": "abc4", "title": "fix", "status": "open",
+				"short_id": "abc4", "project_id": 7, "title": "fix", "status": "open",
 				"revision": 9, "recurrence_id": 23,
 			},
 			"lease":    map[string]any{"claim_uid": "lease-1", "issue_uid": "01JZ0000000000000000000001"},
@@ -1505,4 +1582,29 @@ func TestTelemetrySkipsLocalDaemonRecovery(t *testing.T) {
 	})
 	require.Error(t, c.ReportScreenViewed(t.Context(), "issues"))
 	require.False(t, refreshed)
+}
+
+func TestRecurrenceHistoricalRefUsesCurrentProject(t *testing.T) {
+	h := newRecurrenceHarness(t, viewDetail)
+	oldProject, oldRef := h.issue.ProjectID, h.issue.ShortID
+	destination, err := h.env.DB.CreateProject(t.Context(), "destination-project")
+	require.NoError(t, err)
+	moved, err := h.api.MoveIssueWithResponse(t.Context(), &generated.MoveIssueRequestOptions{
+		PathParams: &generated.MoveIssuePath{ProjectID: oldProject, Ref: oldRef},
+		Body:       &generated.MoveIssueBody{ToProjectUID: destination.UID, Actor: new("alice")},
+		Header:     &generated.MoveIssueHeaders{IfMatch: new(recurrenceclient.ETag(h.issue.Revision))},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, moved.HTTPResponse.StatusCode, string(moved.Body))
+	h.issue.ProjectID = destination.ID
+	h.startBehindTheTUI("FREQ=WEEKLY", "2026-11-09", "Europe/Paris")
+	detail, err := h.client.GetIssueDetail(t.Context(), oldProject, oldRef)
+	require.NoError(t, err)
+	assert.NotNil(t, detail.Recurrence, "historical references show the destination's recurrence")
+	changed, err := h.client.SaveRecurrence(t.Context(), oldProject, oldRef, RecurrenceInput{
+		Rule: "FREQ=DAILY", Start: "2026-11-09", Zone: "Europe/Paris", Recurrence: new(h.rows()[0]), Actor: "alice",
+	})
+	require.NoError(t, err)
+	assert.True(t, changed.Changed)
+	assert.Equal(t, "FREQ=DAILY", h.rows()[0].RRule, "saves through a historical reference use the current project")
 }

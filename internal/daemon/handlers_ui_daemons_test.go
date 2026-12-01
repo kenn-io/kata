@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -84,7 +85,9 @@ func TestWebDaemonRosterIsSanitizedAndReportsHealth(t *testing.T) {
 			api.UISnapshotContractVersion)
 	}))
 	t.Cleanup(connected.Close)
+	var authCalls atomic.Int64
 	authRequired := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		authCalls.Add(1)
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	t.Cleanup(authRequired.Close)
@@ -129,6 +132,77 @@ func TestWebDaemonRosterIsSanitizedAndReportsHealth(t *testing.T) {
 	assert.True(t, roster.Daemons[1].Default)
 	assert.Equal(t, "token", roster.Daemons[1].Auth)
 	assert.Equal(t, "auth_required", roster.Daemons[2].Health)
+	assert.Zero(t, authCalls.Load(), "roster must not probe with an unavailable credential")
+}
+
+func TestWebDaemonRosterMappedHubs(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(down.Close)
+
+	for _, tc := range []struct {
+		name, active, selected string
+		wantIDs, wantHealth    []string
+	}{
+		{"down hub", "", "", []string{"local"}, []string{"connected"}},
+		{"selected down hub", "", "hub", []string{"local", "hub"}, []string{"connected", "down"}},
+		{"active down hub", "hub", "", []string{"local", "hub"}, []string{"connected", "down"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{Name: "local", Local: true}, {Name: "hub", URL: down.URL, AllowInsecure: true}}, WebSyncHubs: []string{"hub"}, ActiveWebDaemon: tc.active})
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
+			require.NoError(t, err)
+			if tc.selected != "" {
+				req.Header.Set("X-Kata-Web-Daemon", tc.selected)
+			}
+			response, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			defer func() { _ = response.Body.Close() }()
+			require.Equal(t, http.StatusOK, response.StatusCode)
+			var roster struct {
+				Daemons []struct {
+					ID      string `json:"id"`
+					Health  string `json:"health"`
+					Default bool   `json:"default"`
+				} `json:"daemons"`
+			}
+			require.NoError(t, json.NewDecoder(response.Body).Decode(&roster))
+			require.Len(t, roster.Daemons, len(tc.wantIDs))
+			for i, entry := range roster.Daemons {
+				assert.Equal(t, tc.wantIDs[i], entry.ID)
+				assert.Equal(t, tc.wantHealth[i], entry.Health)
+			}
+			if tc.active != "" {
+				assert.True(t, roster.Daemons[len(roster.Daemons)-1].Default)
+			}
+		})
+	}
+}
+
+func TestWebDaemonRosterCachesUnrelatedTargets(t *testing.T) {
+	var otherProbes atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/api/v1/instance", r.URL.Path)
+		assert.Empty(t, r.Header.Get("Authorization"))
+		otherProbes.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"web_ui_contract_version":%q}`, api.UISnapshotContractVersion)
+	}))
+	t.Cleanup(other.Close)
+	d := openTestDB(t)
+	server := startTestServer(t, daemon.ServerConfig{DB: d.db, StartedAt: d.now, WebDaemons: []config.CatalogDaemonConfig{{Name: "other", URL: other.URL, AllowInsecure: true}}})
+	for range 2 {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.NoError(t, resp.Body.Close())
+	}
+	assert.EqualValues(t, 1, otherProbes.Load())
 }
 
 func TestWebDaemonRosterReportsTargetsWithoutWebUIContract(t *testing.T) {
@@ -327,6 +401,8 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 		{name: "ordinary metadata", path: "/api/v1/projects/7/metadata", body: `{}`, want: http.StatusNoContent},
 		{name: "project lookup", path: "/api/v1/projects/resolve", body: `{"name":"example-project"}`, want: http.StatusNoContent},
 		{name: "filesystem project", path: "/api/v1/projects", body: `{"start_path":" "}`, want: http.StatusForbidden},
+		{name: "local embeddings setup", path: "/api/v1/embeddings/local", body: `{}`, want: http.StatusForbidden},
+		{name: "local embeddings restart", path: "/api/v1/embeddings/local/restart", body: `{}`, want: http.StatusForbidden},
 		{name: "federation", path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
 		{name: "purge", path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
 	} {
@@ -540,5 +616,88 @@ func TestLocalProfileGatewayOmitsAndRejectsHomeEntries(t *testing.T) {
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 			})
 		}
+	}
+}
+
+func TestWebDaemonGatewayOmitsUnixTargetsAndKeepsSupportedDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name, socketName, visibleName, target string
+	}{
+		{"unix only", "socket", "local", "fallback"},
+		{"fallback ID collision", "local", "local-local", "fallback"},
+		{"mixed HTTP", "socket", "remote", "http"},
+		{"mixed local", "socket", "source", "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := openTestDB(t)
+			entries := []config.CatalogDaemonConfig{{
+				Name: tc.socketName, URL: "unix://" + t.TempDir() + "/api.sock",
+			}}
+			switch tc.target {
+			case "http":
+				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/api/v1/instance":
+						_, _ = fmt.Fprintf(w, `{"web_ui_contract_version":%q}`, api.UISnapshotContractVersion)
+					case "/api/v1/ping":
+						_, _ = io.WriteString(w, `{"ok":true,"service":"kata"}`)
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				t.Cleanup(target.Close)
+				entries = append(entries, config.CatalogDaemonConfig{Name: tc.visibleName, URL: target.URL})
+			case "local":
+				entries = append(entries, config.CatalogDaemonConfig{Name: tc.visibleName, Local: true})
+			}
+			server := startTestServer(t, daemon.ServerConfig{
+				DB: d.db, StartedAt: d.now, ActiveWebDaemon: tc.socketName, WebDaemons: entries,
+			})
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/daemons", nil)
+			require.NoError(t, err)
+			response, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			body, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, response.Body.Close())
+			require.Equal(t, http.StatusOK, response.StatusCode, string(body))
+			var roster struct {
+				Daemons []struct {
+					ID      string `json:"id"`
+					Local   bool   `json:"local"`
+					Default bool   `json:"default"`
+				} `json:"daemons"`
+			}
+			require.NoError(t, json.Unmarshal(body, &roster))
+			require.Len(t, roster.Daemons, 1)
+			assert.Equal(t, tc.visibleName, roster.Daemons[0].ID)
+			assert.Equal(t, tc.target != "http", roster.Daemons[0].Local)
+			assert.True(t, roster.Daemons[0].Default)
+
+			fetchPing := func(ctx context.Context, target string) (int, []byte) {
+				t.Helper()
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/ui/proxy/api/v1/ping", nil)
+				require.NoError(t, err)
+				if target != "" {
+					req.Header.Set("X-Kata-Web-Daemon", target)
+				}
+				response, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				body, err := io.ReadAll(response.Body)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				return response.StatusCode, body
+			}
+			status, body := fetchPing(t.Context(), "")
+			require.Equal(t, http.StatusOK, status, string(body))
+			var ping struct {
+				OK bool `json:"ok"`
+			}
+			require.NoError(t, json.Unmarshal(body, &ping))
+			assert.True(t, ping.OK)
+			status, body = fetchPing(t.Context(), tc.socketName)
+			assertAPIError(t, status, body, http.StatusBadRequest, "unknown_daemon")
+		})
 	}
 }

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"iter"
@@ -100,15 +101,40 @@ func ExportCronRunsSQL(ctx context.Context, query CronQuery, filter ExportFilter
 	return cronExport(ctx, query, filter, "cron_runs", cronRunColumns, false, scanCronRun)
 }
 func scanCronRun(row *sql.Rows) (CronRunExport, error) { return scanCronRunRow(row) }
+
+// scanCronRunRow reads a row selected with cronRunColumns.
 func scanCronRunRow(row interface{ Scan(...any) error }) (CronRunExport, error) {
 	var value CronRunExport
+	return value, scanCronRunInto(row, &value)
+}
+
+// cronRunNameColumns resolve a run's job, workflow and issue names at read
+// time. Definitions and issues stay readable after a soft delete, so a deleted
+// referent still names its runs. A cron_runs row must be in scope.
+const cronRunNameColumns = `(SELECT name FROM cron_jobs WHERE cron_jobs.uid=cron_runs.job_uid),(SELECT name FROM cron_workflows WHERE cron_workflows.uid=cron_runs.workflow_uid),(SELECT short_id FROM issues WHERE issues.uid=cron_runs.issue_uid)`
+
+// cronRunReadColumns is the run row with its resolved names appended.
+const cronRunReadColumns = cronRunColumns + "," + cronRunNameColumns
+
+// scanCronRunNamedRow reads a row selected with cronRunReadColumns.
+func scanCronRunNamedRow(row interface{ Scan(...any) error }) (CronRunView, error) {
+	var export CronRunExport
+	var view CronRunView
+	err := scanCronRunInto(row, &export, &view.JobName, &view.WorkflowName, &view.IssueShortID)
+	view.CronRun = CronRun(export)
+	return view, err
+}
+
+// scanCronRunInto scans the cronRunColumns fields, then any extra columns.
+func scanCronRunInto(row interface{ Scan(...any) error }, value *CronRunExport, extra ...any) error {
 	var summary string
-	if err := row.Scan(&value.ID, &value.UID, &value.ProjectID, &value.JobUID, &value.DefinitionEventUID, &value.WorkflowUID, &value.WorkflowDefinitionEventUID, &value.OccurrenceKey, &value.IssueUID, &value.Actor, &value.Teammate, &value.ExecutorLabel, &value.Status, &summary, &value.Revision, cronTime{&value.CreatedAt}, cronOptionalTime{&value.StartedAt}, cronOptionalTime{&value.EndedAt}, cronTime{&value.UpdatedAt}); err != nil {
-		return value, err
+	dest := append([]any{&value.ID, &value.UID, &value.ProjectID, &value.JobUID, &value.DefinitionEventUID, &value.WorkflowUID, &value.WorkflowDefinitionEventUID, &value.OccurrenceKey, &value.IssueUID, &value.Actor, &value.Teammate, &value.ExecutorLabel, &value.Status, &summary, &value.Revision, cronTime{&value.CreatedAt}, cronOptionalTime{&value.StartedAt}, cronOptionalTime{&value.EndedAt}, cronTime{&value.UpdatedAt}}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return err
 	}
 	var err error
 	value.Summary, err = cron.ParseSummary([]byte(summary))
-	return value, err
+	return err
 }
 func replayCronRun(ctx context.Context, tx *sql.Tx, value *CronRunExport, postgres bool) error {
 	return insertCronRun(ctx, tx, CronRun(*value), postgres, true)
@@ -177,8 +203,15 @@ func ExportCronWorkflowsSQL(ctx context.Context, query CronQuery, filter ExportF
 		if err != nil {
 			return CronWorkflowExport{}, err
 		}
-		value, err := workflowFromRow(row)
-		return CronWorkflowExport(value), err
+		definition, err := cron.DecodeHistoricalWorkflow(row.document)
+		if err != nil {
+			return CronWorkflowExport{}, err
+		}
+		value := CronWorkflowExport{CronDefinition: row.CronDefinition, Definition: definition}
+		if _, err := cron.DecodeWorkflow(row.document); err != nil {
+			value.RawDefinition = append([]byte(nil), row.document...)
+		}
+		return value, nil
 	})
 }
 
@@ -191,13 +224,16 @@ func ReplayCronRecord(ctx context.Context, tx *sql.Tx, record ImportRecord, post
 	case *CronJobExport:
 		return replayCronDefinition(ctx, tx, value.CronDefinition, value.Definition, true, postgres)
 	case *CronWorkflowExport:
+		if len(value.RawDefinition) != 0 {
+			return replayCronDefinition(ctx, tx, value.CronDefinition, value.RawDefinition, false, postgres)
+		}
 		return replayCronDefinition(ctx, tx, value.CronDefinition, value.Definition, false, postgres)
 	default:
 		return fmt.Errorf("unsupported cron record %T", record)
 	}
 }
 func replayCronDefinition(ctx context.Context, tx *sql.Tx, value CronDefinition, definition any, job bool, postgres bool) error {
-	document, err := json.Marshal(definition)
+	document, err := cronDefinitionJSON(definition)
 	if err != nil {
 		return err
 	}
@@ -217,4 +253,11 @@ func replayCronDefinition(ctx context.Context, tx *sql.Tx, value CronDefinition,
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO "+cronTable(job)+"("+columns+")"+override+" VALUES("+strings.Join(slots, ",")+")", args...) //nolint:gosec // Only fixed schema columns, Boolean-selected tables/identity syntax and generated placeholders enter SQL; row values are bound.
 	return err
+}
+
+func cronDefinitionJSON(definition any) ([]byte, error) {
+	if raw, ok := definition.(jsontext.Value); ok {
+		return raw, nil
+	}
+	return json.Marshal(definition)
 }

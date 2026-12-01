@@ -43,7 +43,11 @@ type viewChrome struct {
 	daemon        string           // active daemon display label
 	modal         modalKind        // active confirmation; takes footer precedence
 	undoAvailable bool             // session history has an eligible action
+	moveStep      moveStep         // the Move form step, for its footer
 	deleteHidden  bool             // the connected credentials cannot delete
+	moveHidden    bool             // move is not on offer (credentials, saved context, or a pending lookup)
+	daemonSearch  daemonSearchHint // the search bar can ask the daemon (one project in scope)
+	statusOnInfo  bool             // the info line draws the list's status (full list, or split with list focus)
 }
 
 // View renders the list under the M3.5 chrome layer:
@@ -63,7 +67,8 @@ func (lm listModel) View(width, height int, chrome viewChrome) string {
 		return lm.renderTinyFallback(width, height, chrome)
 	}
 	title := renderTitleBar(width, chrome.scope, chrome.version, chrome.daemon)
-	stats := renderStatsLine(width, lm.issueCounts(), lm.filter, chrome.input)
+	chrome.statusOnInfo = true
+	stats := renderStatsLine(width, lm.issueCounts(), lm.filter, chrome.input, lm.statsNote(chrome))
 	helpRows := listHelpRows(lm, chrome)
 	footerLines := helpLines(helpRows, width)
 	footer := renderFooterHelpTable(helpRows, width)
@@ -93,13 +98,33 @@ func (lm listModel) View(width, height int, chrome viewChrome) string {
 // title-bar / info-line / footer are composed by renderSplit, not
 // here — this returns just the body region.
 func (lm listModel) ViewBody(width, bodyRows int, chrome viewChrome) string {
-	return renderStatsLine(width, lm.issueCounts(), lm.filter, chrome.input) + "\n" +
+	return renderStatsLine(width, lm.issueCounts(), lm.filter, chrome.input, lm.statsNote(chrome)) + "\n" +
 		lm.renderBodyArea(width, bodyRows-1, chrome)
+}
+
+// statsNote is the daemon-search note for the stats line. A failure before
+// any answer is left off while the info line draws that failure in full.
+func (lm listModel) statsNote(chrome viewChrome) string {
+	if chrome.statusOnInfo && lm.ranked.err != nil && !lm.rankedShown() && lm.status == searchFailedStatus(lm.ranked.err) {
+		return ""
+	}
+	return lm.rankedNote()
 }
 
 // listMinHeight is the smallest height for the full list chrome.
 // Below this we keep the title and search but omit the footer.
 const listMinHeight = 10
+
+// tooNarrowWidth is the width below which the TUI draws only its too-narrow
+// screen.
+const tooNarrowWidth = 80
+
+// footerDrawn reports whether the footer key table is on screen: the
+// too-narrow screen has none, and the list drops it in short terminals. Forms
+// that would otherwise rely on the footer to name their keys ask it.
+func footerDrawn(width, height int) bool {
+	return width >= tooNarrowWidth && height >= listMinHeight
+}
 
 // listBodyFloor is the smallest row count the table body will ever
 // render. Keeps a usable list visible even when the chrome math is
@@ -113,7 +138,7 @@ func (lm listModel) renderTinyFallback(width, height int, chrome viewChrome) str
 	if height <= 1 {
 		return title
 	}
-	rows := []string{title, renderStatsLine(width, lm.issueCounts(), lm.filter, chrome.input)}
+	rows := []string{title, renderStatsLine(width, lm.issueCounts(), lm.filter, chrome.input, lm.rankedNote())}
 	if height > 2 {
 		rows = append(rows, lm.renderBodyArea(width, height-2, chrome))
 	}
@@ -228,7 +253,7 @@ func titleBarInnerWidth(width int) int {
 // SSE state and the actor used to live here in M1; both are gone
 // (SSE surfaces as a flash on the info line when degraded; actor
 // stays in lm.actor for mutation dispatch but isn't surfaced).
-func renderStatsLine(width int, c issueCounts, f ListFilter, input inputState) string {
+func renderStatsLine(width int, c issueCounts, f ListFilter, input inputState, note string) string {
 	left := "/ search"
 	if f.Search != "" {
 		left = "/" + sanitizeForLine(f.Search)
@@ -240,6 +265,9 @@ func renderStatsLine(width int, c issueCounts, f ListFilter, input inputState) s
 	right := statsCountsText(c)
 	if chips := renderChips(f); chips != "" {
 		right += " · " + chips
+	}
+	if note != "" {
+		right = note + " · " + right
 	}
 	body := padLeftRightInside(left, right, titleBarInnerWidth(width))
 	return statsLineStyle.Render(body)
@@ -283,7 +311,7 @@ func renderListInfoLine(width int, chrome viewChrome, lm listModel, dataBudget i
 	case chrome.toast != nil:
 		body = chrome.toast.text
 	case lm.truncated:
-		body = fmt.Sprintf("showing first %d issues; refine filters", queueWorkingSetLimit)
+		body = fmt.Sprintf("showing first %d issues; refine filters or raise [tui] limit", lm.workingSetLimit())
 	default:
 		visible := lm.visibleRows()
 		position := ""
@@ -898,7 +926,8 @@ func buildRows(queueRows []queueRow, cursor, titleW int, narrow bool, chrome vie
 // a row belongs to under the R toggle. The prefix is rendered as
 // "[name] " (or "[#PID] " when projectsByID is missing the entry, e.g.
 // after a freshly-created project before the cache refresh) and is
-// truncated together with the title to fit titleW.
+// truncated together with the title to fit titleW. A leading "! " marks an
+// issue whose work.attention is stuck or needs-human.
 //
 // In single-project scope the prefix is omitted — every row belongs to
 // the same project so repeating the name on every line is noise.
@@ -906,6 +935,9 @@ func titleForRow(iss Issue, chrome viewChrome, titleW int) string {
 	clean := sanitizeForDisplay(iss.Title)
 	if chrome.scope.allProjects {
 		clean = projectPrefix(iss.ProjectID, chrome.projectsByID) + clean
+	}
+	if iss.marksRowForAttention() {
+		clean = "! " + clean
 	}
 	dates := rowDatesText(iss)
 	// Keep at least rowDatesMinTitle cells of title; on a cell too narrow

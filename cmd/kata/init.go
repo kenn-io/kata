@@ -16,40 +16,47 @@ import (
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 
+	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/fslink"
+	"go.kenn.io/kit/pathresolve"
 )
 
 // initOptions holds the flags specific to `kata init`.
 type initOptions struct {
-	Project        string
-	Replace        bool
-	Reassign       bool
-	WithAgents     bool
-	WithHooks      bool
-	WithCodexHooks bool
-	WithAgentHooks []string
-	AgentHooks     []string
-	ContractOnly   bool
-	OpenCodeAPI    string
-	Actor          string
+	Project         string
+	Replace         bool
+	Reassign        bool
+	WithAgents      bool
+	AgentMode       string
+	WithHooks       bool
+	WithCodexHooks  bool
+	WithAgentHooks  []string
+	AgentHooks      []string
+	ContractOnly    bool
+	OpenCodeAPI     string
+	Actor           string
+	SkipLocalWrites bool
 }
 
 // callInitOpts is the parameter bag passed to callInit.
 type callInitOpts struct {
-	Project        string
-	Replace        bool
-	Reassign       bool
-	WithAgents     bool
-	WithHooks      bool
-	WithCodexHooks bool
-	WithAgentHooks []string
-	AgentHooks     []string
-	ContractOnly   bool
-	OpenCodeAPI    string
-	Actor          string
+	Project         string
+	Replace         bool
+	Reassign        bool
+	WithAgents      bool
+	AgentMode       string
+	WithHooks       bool
+	WithCodexHooks  bool
+	WithAgentHooks  []string
+	AgentHooks      []string
+	ContractOnly    bool
+	OpenCodeAPI     string
+	Actor           string
+	SkipLocalWrites bool
 }
 
 // cliError is a structured error that carries an exit code for main().
@@ -85,6 +92,7 @@ const (
 	kindConflict      errKind = "conflict"
 	kindConfirm       errKind = "confirm"
 	kindDaemonUnavail errKind = "daemon_unavailable"
+	kindServerBusy    errKind = "server_busy"
 	kindInternal      errKind = "internal"
 	kindChecksFailed  errKind = "checks_failed"
 )
@@ -126,6 +134,83 @@ func kindForStatus(status int) errKind {
 	return kindInternal
 }
 
+// checkExplicitWorkspaceBinding refuses an explicit --workspace whose binding
+// lives outside it and would be changed, or whose symlink resolves elsewhere.
+func checkExplicitWorkspaceBinding(workspace string, opts *initOptions) error {
+	if flags.Workspace == "" {
+		return nil
+	}
+	paths, err := config.DiscoverPaths(workspace)
+	if err != nil {
+		return nil
+	}
+	dest := config.WriteDestination(paths, workspace)
+	if paths.WorkspaceRoot != "" && !sameAgentHookFile(dest, workspace) {
+		return checkEnclosingBinding(workspace, dest, opts)
+	}
+	return checkBindingLinks(workspace, dest)
+}
+
+func checkEnclosingBinding(workspace, dest string, opts *initOptions) error {
+	if enclosingInitIsNoOp(dest, *opts) {
+		opts.SkipLocalWrites = true
+		return nil
+	}
+	return initBindingConflict(fmt.Sprintf("%q already binds %q.", filepath.Join(dest, config.ProjectConfigFilename), workspace),
+		"To change the enclosing binding, set --workspace to its folder, keep your other options, and use --replace when changing projects.")
+}
+
+func checkBindingLinks(workspace, dest string) error {
+	for _, dir := range []string{workspace, dest} {
+		if _, err := bindingTarget(workspace, filepath.Join(dir, config.ProjectConfigFilename)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func enclosingInitIsNoOp(dest string, opts initOptions) bool {
+	if opts.Reassign || opts.WithAgents || opts.WithHooks || opts.WithCodexHooks || len(opts.WithAgentHooks) != 0 || len(opts.AgentHooks) != 0 {
+		return false
+	}
+	cfg, err := config.ReadProjectConfig(dest)
+	if err != nil || (strings.TrimSpace(opts.Project) != "" && strings.TrimSpace(opts.Project) != cfg.Project.Name) {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(dest, config.ProjectConfigFilename)) //nolint:gosec // dest is the discovered binding directory
+	if err != nil || !config.HasProjectConfigHeader(data) {
+		return false
+	}
+	data, err = os.ReadFile(filepath.Join(dest, ".gitignore")) //nolint:gosec // dest is the discovered binding directory
+	return err == nil && hasGitignoreEntry(data, ".kata.local.toml")
+}
+
+// bindingTarget refuses a binding symlink, dangling or not, that resolves
+// outside the explicit workspace. A regular or missing file passes.
+func bindingTarget(workspace, bindingPath string) (string, error) {
+	dir, err := pathresolve.EvalSymlinks(workspace)
+	if err != nil {
+		return "", err
+	}
+	target, err := pathresolve.EvalSymlinksAllowMissing(bindingPath)
+	if err != nil {
+		return "", err
+	}
+	parent, err := pathresolve.EvalSymlinks(filepath.Dir(bindingPath))
+	if err != nil {
+		return "", err
+	}
+	if rel, err := filepath.Rel(dir, target); target != filepath.Join(parent, filepath.Base(bindingPath)) && (err != nil || !filepath.IsLocal(rel)) {
+		return "", initBindingConflict(fmt.Sprintf("%q links to %q, outside %q.", bindingPath, target, workspace),
+			"Replace this workspace's .kata.toml symlink with a local binding before retrying.")
+	}
+	return target, nil
+}
+
+func initBindingConflict(message, hint string) error {
+	return &cliError{Message: message, Hint: hint, Kind: kindConflict, Code: "project_binding_conflict", ExitCode: ExitConflict}
+}
+
 // newInitCmd returns the cobra.Command for `kata init`.
 func newInitCmd() *cobra.Command {
 	var opts initOptions
@@ -153,6 +238,14 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 		Example: `  kata init --project example-project --agent
   kata init --with-agents --agent`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Flags().Changed("agent-mode") {
+				if opts.AgentMode != "cli" && opts.AgentMode != "mcp" {
+					return agentHookUsage("--agent-mode must be cli or mcp")
+				}
+				if !opts.WithAgents {
+					return agentHookUsage("--agent-mode requires --with-agents")
+				}
+			}
 			if cmd.Flags().Changed("agent-hooks") {
 				for name := range strings.SplitSeq(agentHooksCSV, ",") {
 					name = strings.TrimSpace(name)
@@ -165,11 +258,15 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 			if cmd.Flags().Changed("contract-only") && len(opts.AgentHooks) == 0 {
 				return agentHookUsage("init --contract-only requires --agent-hooks")
 			}
-			callOpts, err := prepareInitHookOptions(cmd.Context(), callInitOpts(opts))
+			startPath, err := resolveStartPath(flags.Workspace)
 			if err != nil {
 				return err
 			}
-			startPath, err := resolveStartPath(flags.Workspace)
+			opts.Project = flags.Project
+			if err := checkExplicitWorkspaceBinding(startPath, &opts); err != nil {
+				return err
+			}
+			callOpts, err := prepareInitHookOptions(cmd.Context(), callInitOpts(opts))
 			if err != nil {
 				return err
 			}
@@ -193,6 +290,7 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 	cmd.Flags().BoolVar(&opts.Replace, "replace", false, "overwrite .kata.toml binding when it conflicts")
 	cmd.Flags().BoolVar(&opts.Reassign, "reassign", false, "move an existing alias to this project")
 	cmd.Flags().BoolVar(&opts.WithAgents, "with-agents", false, "write kata agent guidance into AGENTS.md/CLAUDE.md in the workspace")
+	cmd.Flags().StringVar(&opts.AgentMode, "agent-mode", "", "with --with-agents, select cli (default) or mcp instructions")
 	cmd.Flags().BoolVar(&opts.WithHooks, "with-hooks", false, "install work.attention harness hooks into the workspace's Claude Code config (.claude/)")
 	cmd.Flags().StringVar(&agentHooksCSV, "agent-hooks", "", "install project contract and available attention hooks for comma-separated agents")
 	cmd.Flags().BoolVar(&opts.ContractOnly, "contract-only", false, "with --agent-hooks, install contracts without adding attention")
@@ -361,11 +459,28 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 	}
 
 	dest := config.WriteDestination(in.Disc, in.StartPath)
+	if opts.SkipLocalWrites {
+		return formatInitOutput(bs, resp.Project.Name, dest, resp.Created, resp.Created, nil, "")
+	}
+	bindingPath := filepath.Join(dest, config.ProjectConfigFilename)
+	if flags.Workspace != "" {
+		bindingPath, err = bindingTarget(in.StartPath, bindingPath)
+	} else {
+		bindingPath, err = pathresolve.EvalSymlinksAllowMissing(bindingPath)
+	}
+	if err != nil {
+		return "", err
+	}
+	guidanceWarning := ""
 	tomlChanged := needsTomlWrite(in.ExistingToml, resp.Project.Name)
 	if tomlChanged {
-		if err := config.WriteProjectConfig(dest, resp.Project.Name); err != nil {
+		if err := config.ReplaceProjectConfig(bindingPath, resp.Project.Name); err != nil {
 			return "", fmt.Errorf("write .kata.toml: %w", err)
 		}
+	} else if tomlChanged, err = config.EnsureProjectConfigHeader(bindingPath); err != nil {
+		err = fmt.Errorf("write .kata.toml: %w", err)
+		warnAgentsUpdate(err)
+		guidanceWarning = err.Error()
 	}
 	gitignoreChanged, err := ensureGitignoreEntry(dest, ".kata.local.toml")
 	if err != nil {
@@ -373,9 +488,13 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 	}
 	agentsChanged := false
 	if opts.WithAgents {
-		agentsChanged, err = applyAgentGuidance(dest)
+		agentsChanged, err = applyAgentGuidance(dest, opts.AgentMode)
 		if err != nil {
 			warnAgentsUpdate(err)
+			if guidanceWarning != "" {
+				guidanceWarning += "; "
+			}
+			guidanceWarning += err.Error()
 		}
 	}
 	hooksChanged := false
@@ -399,7 +518,7 @@ func runNameInit(ctx context.Context, baseURL string, in localInit, opts callIni
 	if err != nil {
 		return "", initAgentHooksFailure(bs, resp.Project.Name, dest, resp.Created, nativeHooksChanged, err)
 	}
-	return formatInitOutput(bs, resp.Project.Name, dest, resp.Created, resp.Created || tomlChanged || gitignoreChanged || agentsChanged || hooksChanged || codexHooksChanged || nativeHooksChanged, hookResults)
+	return formatInitOutput(bs, resp.Project.Name, dest, resp.Created, resp.Created || tomlChanged || gitignoreChanged || agentsChanged || hooksChanged || codexHooksChanged || nativeHooksChanged, hookResults, guidanceWarning)
 }
 
 // runStartPathInit is the fallback used when the client cannot derive a name
@@ -445,11 +564,12 @@ func runStartPathInit(ctx context.Context, baseURL, startPath string, opts callI
 	if err != nil {
 		warnGitignoreUpdate(err)
 	}
-	agentsChanged := false
+	agentsChanged, guidanceWarning := false, ""
 	if opts.WithAgents {
-		agentsChanged, err = applyAgentGuidance(gitignoreDir)
+		agentsChanged, err = applyAgentGuidance(gitignoreDir, opts.AgentMode)
 		if err != nil {
 			warnAgentsUpdate(err)
+			guidanceWarning = err.Error()
 		}
 	}
 	hooksChanged := false
@@ -475,7 +595,7 @@ func runStartPathInit(ctx context.Context, baseURL, startPath string, opts callI
 	}
 	// The path-based daemon flow writes workspace files remotely and exposes no
 	// local file-change bit today; project creation is the closest stable signal.
-	return formatInitOutput(bs, resp.Project.Name, gitignoreDir, resp.Created, resp.Created || gitignoreChanged || agentsChanged || hooksChanged || codexHooksChanged || nativeHooksChanged, hookResults)
+	return formatInitOutput(bs, resp.Project.Name, gitignoreDir, resp.Created, resp.Created || gitignoreChanged || agentsChanged || hooksChanged || codexHooksChanged || nativeHooksChanged, hookResults, guidanceWarning)
 }
 
 func warnGitignoreUpdate(err error) {
@@ -604,10 +724,10 @@ func needsTomlWrite(existing *config.ProjectConfig, name string) bool {
 
 // formatInitOutput renders the selected output mode for init, shared between
 // the path-free and path-based flows.
-func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed bool, hookResults []agentHookMutation) (string, error) {
+func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed bool, hookResults []agentHookMutation, guidanceWarning string) (string, error) {
 	switch currentOutputMode() {
 	case outputJSON:
-		if hookResults != nil {
+		if hookResults != nil || guidanceWarning != "" {
 			var response map[string]jsontext.Value
 			if err := json.Unmarshal(bs, &response); err != nil {
 				return "", err
@@ -615,11 +735,21 @@ func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed
 			if response == nil {
 				return "", errors.New("init response must be a JSON object")
 			}
-			encoded, err := json.Marshal(hookResults)
-			if err != nil {
-				return "", err
+			if hookResults != nil {
+				encoded, err := json.Marshal(hookResults)
+				if err != nil {
+					return "", err
+				}
+				response["agent_hooks"] = encoded
 			}
-			response["agent_hooks"] = encoded
+			if guidanceWarning != "" {
+				encoded, err := json.Marshal(guidanceWarning)
+				if err != nil {
+					return "", err
+				}
+				response["agent_guidance_warning"] = encoded
+			}
+			var err error
 			bs, err = json.Marshal(response, json.Deterministic(true))
 			if err != nil {
 				return "", err
@@ -633,6 +763,9 @@ func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed
 	case outputAgent:
 		var out strings.Builder
 		fmt.Fprintf(&out, "OK init project=%s workspace=%s changed=%t\n", agentValue(name), agentValue(workspace), changed)
+		if guidanceWarning != "" {
+			fmt.Fprintf(&out, "agent_guidance_warning=%s\n", agentValue(guidanceWarning))
+		}
 		for _, result := range hookResults {
 			fmt.Fprintf(&out, "agent_hooks_harness=%s agent_hooks_state=%s changed=%t reason=%s\n", agentValue(result.Harness), result.State, result.Changed, agentValue(result.Reason))
 		}
@@ -650,6 +783,7 @@ func formatInitOutput(bs []byte, name, workspace string, projectCreated, changed
 			out.WriteString(textsafe.Line(result.Reason) + "\n")
 		}
 	}
+	out.WriteString("Run kata agent setup to connect Claude Code or Codex.\n")
 	return out.String(), nil
 }
 
@@ -685,21 +819,26 @@ func apiErrFromBody(status int, bs []byte) *cliError {
 			ExitCode:   mapStatusToExit(status, ""),
 		}
 	}
+	kind := kindForStatus(status)
+	if env.Error.Code == api.CodeServerBusy {
+		kind = kindServerBusy
+	}
 	return &cliError{
 		HTTPStatus: status,
 		Hint:       env.Error.Hint,
 		Message:    env.Error.Message,
 		Code:       env.Error.Code,
-		Kind:       kindForStatus(status),
+		Kind:       kind,
 		ExitCode:   mapStatusToExit(status, env.Error.Code),
 		Data:       env.Error.Data,
 	}
 }
 
-// mapStatusToExit maps an HTTP status to a CLI exit code. The code parameter
-// is reserved for future per-code overrides (e.g. distinguishing
-// project_not_found from project_not_initialized within 404s).
-func mapStatusToExit(status int, _ string) int {
+// mapStatusToExit maps an HTTP status and error code to a CLI exit code.
+func mapStatusToExit(status int, code string) int {
+	if code == api.CodeServerBusy {
+		return ExitDaemonUnavail
+	}
 	switch status {
 	case http.StatusBadRequest:
 		return ExitValidation
@@ -714,6 +853,15 @@ func mapStatusToExit(status int, _ string) int {
 	}
 }
 
+func hasGitignoreEntry(data []byte, entry string) bool {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.TrimSpace(line) == entry {
+			return true
+		}
+	}
+	return false
+}
+
 // ensureGitignoreEntry appends a single line to <dir>/.gitignore if the entry
 // is not already present. It creates the file if absent and returns whether the
 // file changed. Re-running on a file that already lists the entry is a no-op.
@@ -724,10 +872,8 @@ func ensureGitignoreEntry(dir, entry string) (bool, error) {
 	case err == nil:
 		// Walk lines so we don't false-match a substring inside a longer
 		// pattern (e.g. ".kata.local.toml.bak").
-		for line := range strings.SplitSeq(string(existing), "\n") {
-			if strings.TrimSpace(line) == entry {
-				return false, nil
-			}
+		if hasGitignoreEntry(existing, entry) {
+			return false, nil
 		}
 		// Preserve trailing-newline convention: if the file ends without
 		// a newline, add one before appending so we don't merge our line
@@ -774,7 +920,11 @@ const agentsProposalSuffix = ".kata-proposed"
 // a destructive edit: if a file still carries a beads integration block, kata
 // leaves it untouched and writes a <file>.kata-proposed copy (beads block
 // removed, kata block added) for the user to adopt or discard.
-func applyAgentGuidance(dir string) (bool, error) {
+func applyAgentGuidance(dir, mode string) (bool, error) {
+	block, err := agentguide.ManagedBlock(mode)
+	if err != nil {
+		return false, err
+	}
 	changed := false
 
 	agentsPath := filepath.Join(dir, "AGENTS.md")
@@ -795,22 +945,24 @@ func applyAgentGuidance(dir string) (bool, error) {
 		return changed, err
 	}
 
-	if agentsExists || !claudeExists {
-		c, err := applyAgentGuidanceFile(agentsPath, agentsExists)
-		if err != nil {
-			return changed, err
-		}
+	// A conflict stays confined to its file so one bad file cannot leave the
+	// other on a stale instruction mode.
+	var failures []error
+	apply := func(path string, exists bool) {
+		c, err := applyAgentGuidanceFile(path, exists, block)
 		changed = changed || c
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", filepath.Base(path), err))
+		}
+	}
+	if agentsExists || !claudeExists {
+		apply(agentsPath, agentsExists)
 	}
 	if claudeExists {
-		c, err := applyAgentGuidanceFile(claudePath, true)
-		if err != nil {
-			return changed, err
-		}
-		changed = changed || c
+		apply(claudePath, true)
 	}
 
-	return changed, nil
+	return changed, errors.Join(failures...)
 }
 
 // regularGuidanceFileExists reports whether path is an existing real guidance
@@ -827,21 +979,21 @@ func regularGuidanceFileExists(path string) (bool, error) {
 	}
 }
 
-func applyAgentGuidanceFile(path string, exists bool) (bool, error) {
+func applyAgentGuidanceFile(path string, exists bool, block string) (bool, error) {
 	content, readExists, err := readIfExists(path)
 	if err != nil {
 		return false, err
 	}
 	exists = exists && readExists
 	if exists && hasBeadsBlock(content) {
-		sidecar, err := writeMigrationProposal(path, content)
+		sidecar, err := writeMigrationProposal(path, content, block)
 		if err != nil {
 			return false, err
 		}
 		warnBeadsConflict(path, sidecar)
 		return true, nil
 	}
-	return ensureAgentsBlock(path, content, exists)
+	return ensureAgentsBlock(path, content, exists, block)
 }
 
 // ensureAgentsBlock writes kata's block into an agent guidance file whose
@@ -849,8 +1001,8 @@ func applyAgentGuidanceFile(path string, exists bool) (bool, error) {
 // the block when the file has no kata markers, and rewrites the block in place
 // when its content drifts. A begin marker with no matching end marker is an
 // error rather than a guessed span. Returns whether the file changed.
-func ensureAgentsBlock(path, content string, exists bool) (bool, error) {
-	updated, err := upsertKataBlock(content)
+func ensureAgentsBlock(path, content string, exists bool, block string) (bool, error) {
+	updated, err := agentguide.UpsertManagedBlock(content, block)
 	if err != nil {
 		return false, err
 	}
@@ -867,39 +1019,11 @@ func ensureAgentsBlock(path, content string, exists bool) (bool, error) {
 	return true, nil
 }
 
-// upsertKataBlock returns content with kata's managed block present: appended
-// (with a blank line of separation) when absent, or rewritten in place when a
-// stale block already exists. A non-empty result always ends with a newline.
-func upsertKataBlock(content string) (string, error) {
-	block := agentsManagedBlock()
-	begin := strings.Index(content, agentsBlockBegin)
-	if begin == -1 {
-		var prefix string
-		switch {
-		case len(content) == 0, strings.HasSuffix(content, "\n\n"):
-		case strings.HasSuffix(content, "\n"):
-			prefix = "\n"
-		default:
-			prefix = "\n\n"
-		}
-		return content + prefix + block + "\n", nil
-	}
-	rel := strings.Index(content[begin:], agentsBlockEnd)
-	if rel == -1 {
-		return "", fmt.Errorf("agent guidance file has %q without a matching %q", agentsBlockBegin, agentsBlockEnd)
-	}
-	end := begin + rel + len(agentsBlockEnd)
-	if content[begin:end] == block {
-		return content, nil
-	}
-	return content[:begin] + block + content[end:], nil
-}
-
 // writeMigrationProposal writes a <path><suffix> copy of an existing file with
 // the beads block stripped and kata's block added, leaving the original
 // untouched. Returns the sidecar path.
-func writeMigrationProposal(path, content string) (string, error) {
-	proposed, err := upsertKataBlock(stripBeadsBlock(content))
+func writeMigrationProposal(path, content, block string) (string, error) {
+	proposed, err := agentguide.UpsertManagedBlock(stripBeadsBlock(content), block)
 	if err != nil {
 		return "", err
 	}

@@ -54,7 +54,7 @@ type rebindFailingLeaveFenceStore struct {
 	fenceRelease chan struct{}
 }
 
-func (s *rebindFailingLeaveFenceStore) FenceRelayDisconnect(
+func (s *rebindFailingLeaveFenceStore) FenceFederationLeave(
 	ctx context.Context,
 	_ int64,
 ) error {
@@ -67,12 +67,12 @@ func (s *rebindFailingLeaveFenceStore) FenceRelayDisconnect(
 	}
 }
 
-func (s *rebindLeaveValidationBarrierStore) ValidateRelayLifecycle(
+func (s *rebindLeaveValidationBarrierStore) ValidateFederationLeave(
 	ctx context.Context,
 	projectID int64,
 ) error {
 	validator := s.Storage.(db.RelayLifecycleStore)
-	if err := validator.ValidateRelayLifecycle(ctx, projectID); err != nil {
+	if err := validator.ValidateFederationLeave(ctx, projectID); err != nil {
 		return err
 	}
 	close(s.validated)
@@ -84,7 +84,19 @@ func (s *rebindLeaveValidationBarrierStore) ValidateRelayLifecycle(
 	}
 }
 
+func (s *rebindLeaveValidationBarrierStore) ValidateRelayLifecycle(ctx context.Context, projectID int64) error {
+	return s.Storage.(db.RelayLifecycleStore).ValidateRelayLifecycle(ctx, projectID)
+}
+
+func (s *rebindLeaveValidationBarrierStore) FenceFederationLeave(ctx context.Context, projectID int64) error {
+	return s.Storage.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID)
+}
+
 func (s *rebindLeaveValidationBarrierStore) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
+	return s.Storage.(db.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
+}
+
+func (s *rebindFailingLeaveFenceStore) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
 	return s.Storage.(db.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
 }
 
@@ -1423,4 +1435,26 @@ func cancelPrepareWhileDraining(
 	require.ErrorIs(t, <-prepareErr, context.Canceled)
 	_, err = endOperation(t.Context(), 0)
 	require.NoError(t, err)
+}
+
+func TestRebindFederationReplicaBusyHub(t *testing.T) {
+	store, project, _ := prepareFederationRebind(t, rebindSourceURL)
+	credentials := newReplicaCredentialStore()
+	originalCredential := rebindCredential(rebindSourceURL, false, false)
+	credentials.put(project.UID, originalCredential)
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(429)
+		_, _ = w.Write([]byte("Rate exceeded."))
+	}))
+	t.Cleanup(hub.Close)
+	// Top-level tests run serially; parallel tests wait until this test and its
+	// server cleanup finish before they can use the default transport.
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = hub.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	server := startTestServer(t, daemon.ServerConfig{DB: store, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "primary-hub", URL: hub.URL, AllowInsecure: true}}})
+	path := fmt.Sprintf("/api/v1/federation/replicas/%d/actions/rebind", project.ID)
+	resp, raw := doReq(t, server, http.MethodPost, path, map[string]any{"hub_catalog": "primary-hub"}, nil)
+	assertAPIError(t, resp.StatusCode, raw, 429, "server_busy")
 }

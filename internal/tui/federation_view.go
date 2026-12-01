@@ -30,6 +30,9 @@ const (
 	// enroll preview and execution for adoption operations, which rewrite the
 	// local project's event history.
 	federationModeAdoptConfirm
+	federationModeSpokes
+	federationModeSpokeDetail
+	federationModeSpokeName
 )
 
 type federationOperation string
@@ -44,6 +47,7 @@ const (
 )
 
 type federationDraft struct {
+	SpokeName            string
 	Operation            federationOperation
 	SpokeProjectID       int64
 	SpokeProjectName     string
@@ -141,6 +145,7 @@ type federationOp struct {
 // zero-value assignment makes a forgotten field unrepresentable rather than
 // merely absent.
 type federationState struct {
+	spokes              federationHubSpokesState
 	instance            InstanceInfo
 	statuses            []FederationProjectStatus
 	cursor              int
@@ -235,6 +240,7 @@ var (
 
 func (m Model) transitionToFederation() (Model, tea.Cmd) {
 	m = m.invalidateFederationOp()
+	m.federation.spokes.gen++
 	m = m.captureFederationSelectedProject()
 	m.prevView = m.view
 	m.view = viewFederation
@@ -357,6 +363,10 @@ func (m Model) handleFederationEnrollResult(msg federationEnrollResultMsg) (Mode
 func (m Model) routeFederationViewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	rows := federationSpokeStatuses(m.federation.statuses)
 	switch m.federation.mode {
+	case federationModeSpokes, federationModeSpokeDetail:
+		return m.routeFederationSpokesKey(msg)
+	case federationModeSpokeName:
+		return m.routeFederationSpokeNameKey(msg)
 	case federationModeDetail:
 		return m.routeFederationDetailKey(msg)
 	case federationModeSelectLocalProject:
@@ -386,6 +396,9 @@ func (m Model) routeFederationViewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.escFromFederationView()
 	case "n":
 		return m.startFederationEnrollment()
+	case "s":
+		m.federation.mode = federationModeSpokes
+		return m.loadFederationSpokes()
 	case "r":
 		m.federation.loading = true
 		m.federation.err = nil
@@ -531,6 +544,11 @@ func (m Model) routeFederationBrowseHubsKey(msg tea.KeyPressMsg) (Model, tea.Cmd
 
 func (m Model) routeFederationPreviewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
+	case "N":
+		if m.federation.op.running {
+			return m, nil
+		}
+		return m.startFederationSpokeName("", m.federation.draft.SpokeName)
 	case "esc", "backspace":
 		m.federation.mode = federationModeSelectHubProject
 		return m, nil
@@ -699,7 +717,7 @@ func (m Model) executeFederationLeave(attempt uint64) tea.Cmd {
 }
 
 // federationLeaveHubTarget resolves the hub admin daemonTarget for a leave by
-// matching the binding's hub URL against the catalog (so its token/token_env
+// matching the binding's hub URL against the catalog (so its credential
 // is used), falling back to an unauthenticated target. The catalog entry whose
 // URL matches the binding's hub_url supplies only the admin token; global daemon
 // auth is never sent to a hub. The target URL is ALWAYS the binding's hub URL —
@@ -713,7 +731,7 @@ func (m Model) federationLeaveHubTarget(hubURL string, allowInsecure bool) daemo
 			continue
 		}
 		if strings.TrimRight(target.URL, "/") == want {
-			// Token/token_env come from the catalog entry, but pin the URL to
+			// Credentials come from the catalog entry, but pin the URL to
 			// the binding's hub URL so the admin token is sent only to the
 			// bound origin. allow_insecure is the UNION of the binding's
 			// join-time opt-in and the same-origin catalog entry's: the
@@ -1285,6 +1303,7 @@ func runFederationEnrollment(
 	}
 	enrollment, err := hubAdmin.CreateFederationEnrollment(ctx, CreateFederationEnrollmentInput{
 		SpokeInstanceUID:             instanceUID,
+		SpokeName:                    draft.SpokeName,
 		ProjectID:                    &hubProject.ID,
 		Capabilities:                 draft.APICapabilities,
 		Actor:                        draft.RequestedActor,

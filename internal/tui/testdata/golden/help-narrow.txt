@@ -28,11 +28,13 @@ left        collapse
 E           expand/collapse all
 n           new issue (form)
 v           toggle flat/nested view
-o           toggle graph order
+o           cycle child order
 x           close
+V           close with evidence
 r           reopen
 d           set dates
 X           delete issue
+M           move to another project
 u           undo last issue action
 
 Detail
@@ -54,6 +56,7 @@ a              assign owner
 A              clear owner
 t              timed assignment
 !              set priority
+O              set repeat
 
 Children
 N      new child
@@ -70,6 +73,7 @@ ctrl+u         clear prompt
 
 Filters
 /       search
+ctrl+t  daemon search (in /)
 s       cycle status filter
 f       filter (form)
 c       clear filters

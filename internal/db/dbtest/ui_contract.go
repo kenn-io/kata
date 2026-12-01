@@ -12,6 +12,73 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// RunUISnapshotGraphReachContract checks that graph traversal stays within visible issues.
+func RunUISnapshotGraphReachContract(t *testing.T, open func(*testing.T) db.Storage) {
+	t.Helper()
+	store := open(t)
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	spoke, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	archived, err := store.CreateProject(ctx, "archived-project")
+	require.NoError(t, err)
+	source := createCursorIssue(ctx, t, store, project.ID, "S")
+	a := createCursorIssue(ctx, t, store, project.ID, "A")
+	b := createCursorIssue(ctx, t, store, project.ID, "B")
+	x := createCursorIssue(ctx, t, store, project.ID, "X")
+	y := createCursorIssue(ctx, t, store, project.ID, "Y")
+	d := createCursorIssue(ctx, t, store, project.ID, "D")
+	z := createCursorIssue(ctx, t, store, project.ID, "Z")
+	removed := createCursorIssue(ctx, t, store, archived.ID, "Archived bridge")
+	w := createCursorIssue(ctx, t, store, project.ID, "W")
+	p := createCursorIssue(ctx, t, store, spoke.ID, "P")
+	q := createCursorIssue(ctx, t, store, project.ID, "Q")
+	for _, link := range []struct {
+		from, to db.Issue
+		kind     string
+	}{
+		{source, a, "blocks"}, {b, a, "parent"}, {x, y, "related"},
+		{source, d, "related"}, {d, z, "blocks"},
+		{source, removed, "related"}, {removed, w, "blocks"},
+		{source, p, "related"}, {p, q, "blocks"},
+	} {
+		createCursorLink(ctx, t, store, link.from, link.to, link.kind)
+	}
+	_, _, _, err = store.SoftDeleteIssue(ctx, d.ID, "user-a", "")
+	require.NoError(t, err)
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archived.ID, Actor: "user-a", Force: true})
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		query  db.UISnapshotQuery
+		issues []string
+		links  [][3]string
+	}{
+		{"reachable", ctx, db.UISnapshotQuery{SelectedIssueUID: source.UID},
+			[]string{source.UID, a.UID, b.UID, p.UID, q.UID},
+			[][3]string{{source.UID, a.UID, "blocks"}, {b.UID, a.UID, "parent"}, {source.UID, p.UID, "related"}, {p.UID, q.UID, "blocks"}}},
+		{"authorized projects", db.WithAuthorizedProjects(ctx, []string{project.UID}), db.UISnapshotQuery{SelectedIssueUID: source.UID},
+			[]string{source.UID, a.UID, b.UID}, [][3]string{{source.UID, a.UID, "blocks"}, {b.UID, a.UID, "parent"}}},
+		{"allowlist", ctx, db.UISnapshotQuery{SelectedIssueUID: source.UID, AllowedIssueIDs: []int64{source.ID, b.ID}},
+			[]string{source.UID}, nil},
+		{"no selection", ctx, db.UISnapshotQuery{}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.query.View = "all-open"
+			tc.query.IncludeGraph = true
+			snapshot, err := store.(db.UIStore).ReadUISnapshot(tc.ctx, tc.query)
+			require.NoError(t, err)
+			require.ElementsMatch(t, tc.issues, uiIssueUIDs(snapshot.GraphIssues))
+			links := make([][3]string, 0, len(snapshot.GraphLinks))
+			for _, link := range snapshot.GraphLinks {
+				links = append(links, [3]string{link.FromIssueUID, link.ToIssueUID, link.Type})
+			}
+			require.ElementsMatch(t, tc.links, links)
+		})
+	}
+}
+
 // RunUISnapshotCompletenessContract verifies that an unbounded browser
 // snapshot returns the complete matching authority set.
 func RunUISnapshotCompletenessContract(t *testing.T, open func(*testing.T) db.Storage) {
@@ -218,7 +285,7 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	createCursorLink(ctx, t, store, child, parent, "parent")
 	createCursorLink(ctx, t, store, blocker, blocked, "blocks")
 	createCursorLink(ctx, t, store, removed, parent, "parent")
-	_, _, changed, err := store.SoftDeleteIssue(ctx, removed.ID, "user-a")
+	_, _, changed, err := store.SoftDeleteIssue(ctx, removed.ID, "user-a", "")
 	require.NoError(t, err)
 	require.True(t, changed)
 
@@ -373,7 +440,7 @@ func RunUISnapshotChildLinkContract(t *testing.T, open func(*testing.T) db.Stora
 	_, _, changed, err := store.CloseIssue(ctx, closedChild.ID, "done", "user-a", "Completed", nil)
 	require.NoError(t, err)
 	require.True(t, changed)
-	_, _, changed, err = store.SoftDeleteIssue(ctx, deletedChild.ID, "user-a")
+	_, _, changed, err = store.SoftDeleteIssue(ctx, deletedChild.ID, "user-a", "")
 	require.NoError(t, err)
 	require.True(t, changed)
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{
@@ -737,11 +804,35 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, "2026-08-31", snapshot.Issues[0].DeadlineOnDate)
 	})
 
-	t.Run("selected issues project timed deadline dates", func(t *testing.T) {
+	t.Run("selected issue keeps bare schedule unprojected", func(t *testing.T) {
+		store := open(t)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "Bare schedule", Author: "user-a",
+			Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-11-12T23:30"`)},
+		})
+		require.NoError(t, err)
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+			ProjectUID: project.UID, View: "all-open", SelectedIssueUID: issue.UID,
+			TimeZone: "Asia/Tokyo", DefaultTimezone: "UTC",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, snapshot.SelectedIssue)
+		require.Empty(t, snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-11-13", snapshot.Issues[0].ScheduledOnDate)
+	})
+
+	t.Run("selected issues project timed planning dates", func(t *testing.T) {
 		for _, test := range []struct {
-			name     string
-			metadata map[string]jsontext.Value
+			name      string
+			metadata  map[string]jsontext.Value
+			scheduled bool
+			timezone  string
 		}{
+			{name: "named zone schedule", scheduled: true, timezone: "America/New_York", metadata: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2027-05-12T08:30[Asia/Tokyo]"`),
+			}},
 			{name: "UTC instant", metadata: map[string]jsontext.Value{
 				"deadline_on": jsontext.Value(`"2026-09-01T00:30:00Z"`),
 			}},
@@ -751,6 +842,9 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 			}},
 		} {
 			t.Run(test.name, func(t *testing.T) {
+				if test.timezone == "" {
+					test.timezone = "America/Los_Angeles"
+				}
 				store := open(t)
 				uiStore := store.(db.UIStore)
 				ctx := t.Context()
@@ -763,11 +857,18 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 
 				snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 					ProjectUID: project.UID, View: "all-open", SelectedIssueUID: issue.UID,
-					TimeZone: "America/Los_Angeles", DefaultTimezone: "UTC",
+					TimeZone: test.timezone, DefaultTimezone: "UTC",
 				})
 				require.NoError(t, err)
 				require.NotNil(t, snapshot.SelectedIssue)
-				require.Equal(t, "2026-08-31", snapshot.SelectedIssue.DeadlineOnDate)
+				require.Len(t, snapshot.Issues, 1)
+				if test.scheduled {
+					require.Equal(t, "2027-05-11", snapshot.SelectedIssue.ScheduledOnDate)
+					require.Equal(t, snapshot.Issues[0].ScheduledOnDate, snapshot.SelectedIssue.ScheduledOnDate)
+				} else {
+					require.Equal(t, "2026-08-31", snapshot.SelectedIssue.DeadlineOnDate)
+					require.Equal(t, snapshot.Issues[0].DeadlineOnDate, snapshot.SelectedIssue.DeadlineOnDate)
+				}
 			})
 		}
 	})
@@ -1038,7 +1139,7 @@ func cursorReopen(ctx context.Context, t *testing.T, store db.Storage) {
 func cursorDelete(ctx context.Context, t *testing.T, store db.Storage) {
 	t.Helper()
 	issue := createCursorFixtureIssue(ctx, t, store)
-	_, _, changed, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a")
+	_, _, changed, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a", "")
 	require.NoError(t, err)
 	require.True(t, changed)
 }
@@ -1046,7 +1147,7 @@ func cursorDelete(ctx context.Context, t *testing.T, store db.Storage) {
 func cursorRestore(ctx context.Context, t *testing.T, store db.Storage) {
 	t.Helper()
 	issue := createCursorFixtureIssue(ctx, t, store)
-	_, _, _, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a")
+	_, _, _, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a", "")
 	require.NoError(t, err)
 	_, _, changed, err := store.RestoreIssue(ctx, issue.ID, "user-a")
 	require.NoError(t, err)

@@ -504,7 +504,7 @@ type cronCLIState struct {
 	maxEventID int64
 	jobs       []db.CronJob
 	workflows  []db.CronWorkflow
-	runs       []db.CronRun
+	runs       []db.CronRunView
 }
 
 func readCronCLIState(t *testing.T, store db.Storage, projectID int64) cronCLIState {
@@ -531,6 +531,11 @@ func TestCronCLIRequestValidationLeavesStateUnchanged(t *testing.T) {
 	require.NoError(t, err)
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Definition: cronCLIJob(t).Definition.Native(), Actor: "worker"})
 	require.NoError(t, err)
+	parent, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Recurring review", Author: "worker"})
+	require.NoError(t, err)
+	impossible := cronCLIRecurringJob(t)
+	impossible.Definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 0 30 2 *"}
+	impossible.Definition.Issue.ParentUID = parent.UID
 	createWithEvent := cronCLIJob(t)
 	createWithEvent.ExpectedEventUID = job.DefinitionEventUID
 	observe := api.ObserveCronRunBody{JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}}
@@ -544,6 +549,12 @@ func TestCronCLIRequestValidationLeavesStateUnchanged(t *testing.T) {
 		body string
 		want string
 	}{
+		{
+			name: "schedule that never fires",
+			args: []string{"job", "create", "--file", "-"},
+			body: string(mustCronJSON(t, impossible)),
+			want: "never fires",
+		},
 		{
 			name: "create with expected event",
 			args: []string{"job", "create", "--file", "-"},
@@ -801,4 +812,39 @@ func TestCronCLIParentUpdateKeepsBindingProtections(t *testing.T) {
 	stored, err := env.DB.CronJob(t.Context(), project.ID, jobUID)
 	require.NoError(t, err)
 	require.Equal(t, parents[0].UID, stored.Definition.Issue.ParentUID)
+}
+
+func TestCronCLIJobInputs(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "worker")
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	jobUID := cronCLIUID(t)
+	input := cronCLIJob(t)
+	input.Definition.Options = api.JSONRawObject(`{"inputs":{"dry_run":{"type":"bool"}}}`)
+	_, _, err = executeCronCLI(t, env.URL, nil, "job", "create", "--uid", jobUID, "--file", cronCLIFile(t, input))
+	require.NoError(t, err)
+	out, _, err := executeCronCLI(t, env.URL, nil, "job", "inputs", jobUID)
+	require.NoError(t, err)
+	var resolved struct {
+		DeclaredBy string `json:"declared_by"`
+		JobUID     string `json:"job_uid"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &resolved))
+	require.Equal(t, "job", resolved.DeclaredBy)
+	require.Equal(t, jobUID, resolved.JobUID)
+}
+
+func TestCronCLIJobInputsRequiresAPI076(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.75.0"}`))
+			return
+		}
+		t.Errorf("unexpected request: %s", r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+	_, _, err := executeCronCLI(t, server.URL, nil, "job", "inputs", "01J00000000000000000000010")
+	require.ErrorContains(t, err, "requires daemon API 0.76.0 or newer")
 }

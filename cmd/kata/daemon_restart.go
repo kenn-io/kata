@@ -40,13 +40,15 @@ type daemonRestart struct {
 	reply      string
 	from       string
 	requested  atomic.Bool
+	helperPID  atomic.Int64
 }
 
 const (
 	// daemonRestartReplyEnv names the accepted request in the replacement's environment.
 	daemonRestartReplyEnv = "KATA_DAEMON_RESTART_REPLY"
 	// daemonRestartFromEnv names the daemon generation the replacement replaces.
-	daemonRestartFromEnv = "KATA_DAEMON_RESTART_FROM"
+	daemonRestartFromEnv   = "KATA_DAEMON_RESTART_FROM"
+	daemonRestartHelperEnv = "KATA_DAEMON_RESTART_HELPER"
 	// daemonReplacementCheckTimeout bounds the replacement's startup check,
 	// which can be slow the first time a newly installed binary runs.
 	daemonReplacementCheckTimeout = 30 * time.Second
@@ -139,7 +141,7 @@ func (r *daemonRestart) exec(ctx context.Context) error {
 	if r == nil || !r.requested.Load() {
 		return nil
 	}
-	env := append(os.Environ(), daemonRestartReplyEnv+"="+r.reply, daemonRestartFromEnv+"="+r.from)
+	env := append(os.Environ(), daemonRestartReplyEnv+"="+r.reply, daemonRestartFromEnv+"="+r.from, daemonRestartHelperEnv+"="+strconv.FormatInt(r.helperPID.Load(), 10))
 	started := func(pid int) {
 		writeRestartReply(r.dir, r.reply, restartReplacementPIDSuffix, []byte(strconv.Itoa(pid)))
 	}
@@ -147,6 +149,15 @@ func (r *daemonRestart) exec(ctx context.Context) error {
 		return reportRestartFailure(r.reply, fmt.Errorf("restart daemon: %w", err))
 	}
 	return nil
+}
+
+// reportShutdownFailure reports a daemon shutdown error to the caller waiting
+// on an already-accepted restart request before re-execution was skipped.
+func (r *daemonRestart) reportShutdownFailure(err error) {
+	if r == nil || err == nil || !r.requested.Load() || r.reply == "" {
+		return
+	}
+	writeRestartFailure(r.dir, r.reply, fmt.Errorf("shutdown before restart: %w", err))
 }
 
 // metadata advertises restart support and the request this daemon was started
@@ -285,6 +296,22 @@ func restartGeneration(rec kitdaemon.RuntimeRecord) string {
 	return fmt.Sprintf("%d.%d", rec.PID, rec.StartedAt.UnixNano())
 }
 
+func selectRestartGeneration(records []kitdaemon.RuntimeRecord, generation string) (kitdaemon.RuntimeRecord, error) {
+	for _, rec := range records {
+		if restartGeneration(rec) == generation {
+			return rec, nil
+		}
+	}
+	return kitdaemon.RuntimeRecord{}, errors.New("daemon generation is no longer running")
+}
+
+func restartLockContext(ctx context.Context, generation string) (context.Context, context.CancelFunc) {
+	if generation != "" {
+		return context.WithTimeout(ctx, 30*time.Second)
+	}
+	return context.WithCancel(ctx)
+}
+
 func restartRequestPath(dir string, rec kitdaemon.RuntimeRecord) string {
 	return filepath.Join(dir, "restart."+restartGeneration(rec))
 }
@@ -351,4 +378,37 @@ func requestDaemonRestart(ctx context.Context, ns *daemonruntime.Namespace, prev
 		return kitdaemon.RuntimeRecord{}, fmt.Errorf("signal daemon pid %d: %w", previous.PID, err)
 	}
 	return waitForDaemonReplacement(ctx, kitdaemon.RuntimeStore{Dir: ns.DataDir}, previous, reply)
+}
+
+func restartRunningDaemons(ctx context.Context, ns *daemonruntime.Namespace, running []kitdaemon.RuntimeRecord, flags []string) ([]int, daemonStartOutput, error) {
+	var out daemonStartOutput
+	pids := make([]int, 0, len(running))
+	if len(running) == 0 {
+		return pids, out, nil
+	}
+	target := newDaemonRestart(io.Discard)
+	if target == nil {
+		return nil, out, errors.New("cannot resolve the installed restart executable")
+	}
+	for _, rec := range running {
+		replacement, err := requestDaemonRestart(ctx, ns, rec, target.executable, flags)
+		if err != nil {
+			return nil, out, err
+		}
+		pids = append(pids, rec.PID)
+		out = daemonStartOutputFromRecord("restarted", replacement)
+	}
+	return pids, out, nil
+}
+
+func requireRestartable(running []kitdaemon.RuntimeRecord) error {
+	if err := requireUnmanagedRecords(running); err != nil {
+		return err
+	}
+	for _, rec := range running {
+		if rec.Metadata[daemonruntime.RuntimeRestartExecutableKey] != "1" {
+			return unsupportedDaemonRestartError(rec)
+		}
+	}
+	return nil
 }

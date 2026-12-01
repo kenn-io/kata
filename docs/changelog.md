@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-05
+last_edited: 2026-12-01
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -18,11 +18,850 @@ All notable changes to kata, grouped by release. Versioned releases start with
   fresh run before launch; existing-run updates and replicated ingest continue.
   `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
   See the [adapter contract](reference/cron.md#adapter-responsibilities).
+
+- Choose common cron schedules from the `kata tui` job form's Preset field.
+  The Jobs list shows readable schedule labels, and the detail keeps the raw
+  expression. Custom drafts survive cycling through presets; the time zone
+  stays unchanged. See the [CLI reference](reference/cli.md#daemon-and-diagnostics).
+
+- Read every active project's aliases in one request with `GET /api/v1/projects?include=aliases` (combinable with `stats` and `archived`) on daemon API 0.77.0 or newer. CLI project selection now uses this batch read, removing its per-project `GET /api/v1/projects/{project_id}` loop.
+
+- Send a [request without replacing one](reference/cli.md#teammate-requests) the recipient still holds with `kata notify --no-replace`, and clear a request only while its stored `from` field is a given actor with `kata notify --clear --if-from <actor>`. `--no-replace` does not combine with `--broadcast` or `--clear`; `--if-from` needs `--clear`, compares the stored `from` and does not verify who wrote the request, and a plain `--clear` still clears unconditionally. If no visible request has a matching stored `from`, or the request changes before the clear, the request is left unchanged. `--no-replace` needs a daemon on API 0.78.0 or newer.
+
+- Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
+
+- Say why you delete an issue with `kata delete --reason <text>`. The reason
+  is recorded on the `issue.soft_deleted` event, so the deleted issue's
+  history in the API, `kata tui` and the web UI shows who deleted it, when and
+  why. `POST .../actions/delete` and the MCP `kata.delete` tool already
+  accepted a `reason`, and a daemon on API 0.73.0 or newer now keeps it;
+  `kata delete --reason` refuses to delete through an older daemon.
+- Find an issue in `kata tui` by what it is about: press `/` in a project, then
+  `ctrl+t` to ask the daemon for ranked results instead of filtering the loaded
+  rows. Of the daemon's best 50 hits, the TUI shows those among the issues it
+  has loaded (up to 2,000 per project); a note shows whether the daemon ranked
+  by words and meaning or by words only, and counts the hits beyond them.
+  See [search by meaning in the TUI](guide/semantic-search.md#search-by-meaning-in-the-tui).
+
+## 0.24.0
+<small>2026-11-27</small>
+
+Kata 0.24.0 redesigns the web UI around a resizable, collapsible sidebar, a
+side-by-side task list, inline task editing, tabbed Settings, and a header sync
+chip. Direct spokes now receive hub changes within milliseconds through held
+polls and multiplexed watches, search shared projects by meaning through the
+hub, switch replica intent in place, and recover cleanly after rejoining a
+project. This release also adds Vertex AI embeddings, `kata agent setup`, bulk
+`kata move`, typed `kata cron job create` flags, shared-project attachments,
+and zoned scheduling dates.
+
+[Release downloads](https://github.com/kenn-io/kata/releases/tag/v0.24.0)
+· [Changes since 0.23.0](https://github.com/kenn-io/kata/compare/v0.23.0...v0.24.0)
+
+**Before upgrading**
+
+- Keep a [backup](operations/backup-restore.md) from before the upgrade. Kata
+  0.24.0 upgrades the database from schema 50 to schema 55, and older binaries
+  cannot open the result. Rollback requires that backup and its matching binary.
+- SQLite: the upgrade runs in place at startup and does not export and reimport
+  the store. See
+  [Slow or interrupted upgrade startup](operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+- PostgreSQL: stop daemons and imports, then run
+  `kata storage postgres migrate` with schema-owner credentials. The migration
+  rebuilds an index on `events` and blocks event writes, converts existing
+  vector rows and rebuilds their index, adds another index on `events`, and
+  advances through the schema 54 and 55 version fences. Allow an offline window
+  that fits the event log and vector data sizes. Existing runtime role grants
+  stay sufficient when upgrading from schema 50 because schemas 51 through 55
+  add no new tables, sequences, or functions; if upgrading from before schema
+  50, reapply runtime grants per the
+  [upgrade procedure](operations/postgres.md#upgrade-ceremony). See the
+  [schema 51 migration requirements](development/postgres-migrations.md#schema-51-issue-history-index-on-the-event-header),
+  [schema 52 migration requirements](development/postgres-migrations.md#schema-52-shared-vector-catalog),
+  [schema 53 migration requirements](development/postgres-migrations.md#schema-53-move-events-by-destination-project),
+  [schema 54 migration requirements](development/postgres-migrations.md#schema-54-held-federation-cursors),
+  and [schema 55 migration requirements](development/postgres-migrations.md#schema-55-local-federation-event-fence).
+- Federation hubs before spokes: upgrade hubs before their spokes. Direct-spoke
+  semantic search needs hub API `0.55.0` (older hubs fall back to lexical search
+  in auto mode), and held edits on returned issues, rejoin reconciliation, and
+  cross-project actor proofs require an upgraded hub first. A parent replacement
+  queued by v0.19.0 through v0.23.0 can sync after the hub upgrade; an
+  already-quarantined batch requires an
+  [explicit retry](operations/federation.md#other-validation-quarantines). See
+  [semantic search on direct spokes](operations/federation.md#semantic-search-on-direct-spokes).
+- Cross-project relay links and shared-project attachments: upgrade peers
+  together before linking issues across projects that share an audience (until
+  a peer upgrades, a relay stops it with `409 unsupported_event_features`), and
+  upgrade every daemon on the route before using attachments through project
+  relays.
+- Adoption: run 0.24.0 on the hub and the pushing spoke to repeat or resume an
+  adoption push. Once a newer copy wins on the hub, every spoke and relay of
+  that project must upgrade before it can pull again. See
+  [repeating an adoption](operations/federation.md#repeating-an-adoption).
+- Zoned dates: upgrade the hub, every spoke and relay, and every daemon that
+  shares the database before anyone writes a date with an explicit `[Zone]`.
+  Older peers cannot read them, so newer peers refuse to exchange them. See
+  [compatibility and rolling upgrades](operations/federation.md#compatibility-and-rolling-upgrades).
+- Cron: Kata now refuses schedules that never fire, such as `0 0 30 2 *`
+  (February 30), and the `@manual`, `@triggered`, and `@none` descriptors. Fix
+  any existing job with `kata cron job edit <job-uid>`. Upgrade a federated hub
+  and its spokes in one window: a hub that refuses a pushed definition can
+  quarantine that spoke's relay batch.
+- Scripts: `kata meta get <ref> <key>` now exits 0 for an unset key (empty
+  human value, `count=0` in agent mode, and `value: null` in JSON; previously
+  exit 4). Update scripts to check `value: null` after handling command errors.
+  `kata daemon status` now exits 0 only for a ready selected daemon (7 for
+  stopped, unavailable, or `version_mismatch`, 3 for an unknown named daemon,
+  and 1 for other invalid routing configuration).
+- Building from source requires Go 1.27.4 or later, which fixes the `net/http`
+  vulnerability GO-2026-6859.
+
+**New features**
+
+- Direct spokes now receive hub changes within milliseconds through held polls,
+  replacing the up-to-30-second wait for the next sync interval. At a hub that
+  advertises watches (API `0.71.0`), an idle spoke holds one watch request for
+  all of its direct bindings there, and the hub answers when an event commits
+  or 45 seconds pass while still checking each project against its own
+  credential. Projects with a signing key, and hubs that advertise only held
+  polls (API `0.67.0`), hold one request per project. Hubs without held polls
+  keep pulling on the interval. See
+  [sync scheduling](operations/federation.md#sync-scheduling).
+- Switch a credential-provider replica between `read_only` and `collaborate` in
+  place by editing `intent` and restarting the daemon. The binding, tasks,
+  events, and sync cursors stay. Downgrading to `read_only` waits until the hub
+  has accepted every local change and local claims are released. See
+  [change replica intent](operations/federation.md#change-replica-intent).
+- Keep a catalog daemon's bearer token in an owner-only file with `token_file`
+  in a `[[daemon]]` entry. Credentials resolve as `token`, then `token_file`,
+  then `token_env`, and a missing or unreadable selected file fails the
+  connection without falling back. See
+  [catalog credentials](reference/configuration.md#daemon-config).
+- Link issues across projects that share an audience in a relay group.
+  Enrollment no longer fails when an existing cross-project link joins two
+  projects. Relays check the peer's current access to each referenced project
+  before releasing events or checkpoints, and stop older peers with
+  `409 unsupported_event_features` before sending a crossing link.
+- Open every task view, project, and **Settings** from the web sidebar, which
+  replaces the desktop top bar. **Logbook** now has a sidebar link, and
+  **Settings** holds the theme choice. On a narrow window, a menu button in a
+  slim top bar opens the sidebar as a drawer. See [Web UI](guide/web-ui.md).
+- Resize the web sidebar by dragging its edge between 180px and 600px, or
+  collapse it to a thin strip with the button beside **New task**. Kata saves
+  the width and collapsed state with your other browser preferences.
+- Keep the web task list in view beside the open task. With a task open, the
+  Project column shrinks to its color mark, and hovering a row shows its short
+  ID with a copy button. Sort by **Due**, resize columns from their headings,
+  and find filters under **Filter** and column choices under **Display**.
+- Edit a task's title, description, project, priority, owner, dates, labels,
+  and repeat rule directly in the web task view without switching to a separate
+  editor. Choose **Complete** > **Won't do** to stop work on a task with an
+  optional note.
+- Pick a project in the web **New task** dialog, which starts on the designated
+  Inbox. **Complete** previews what closing changes, **Move** names the task
+  before listing destinations, and **Repeat** copies the task's title, body,
+  owner, priority, and labels. Project headers list each repeat rule's next
+  date and latest task ID, with **Edit** and **Stop**.
+- Open a task's relationship graph at two thirds of the web pane, click a node
+  to open that task beside the graph, and read `Blocks`, `Parent → child`, and
+  `Related` lines from the key card. The graph refits when the pane changes
+  size.
+- Check a synced project's status from a chip beside the project name in the
+  web UI, replacing the full-width Project sync strip. The chip's panel has a
+  **Refresh** button and, when sync fails, a CLI status command quoted for
+  Bash/Zsh and PowerShell. Local projects show no sync status.
+- Project readers can run the web UI's sync diagnostic command, which uses the
+  read-only `GET /api/v1/projects/resolve?name=` route (daemon API `0.49.0`).
+  On an older daemon, the command falls back to owner-only global status.
+- Review credentials and manage teams and project visibility under web
+  **Settings**, which groups **Appearance**, **Search by meaning**,
+  **Credentials**, and **Teams and visibility** as tabs under the Settings
+  heading. Saved `?view=settings&section=...` and `?view=credentials` links
+  still open their section, and access edits survive section switches and
+  failed saves.
+- Open an issue's PR from its web page when `work.pr_url` holds a plain `http`
+  or `https` URL without embedded credentials. Agent guides explain how to
+  record the URL and attach PR evidence when closing work.
+- See which parent is ready to close when you close its last open child. Kata
+  prints a hint with the `kata close` command for the parent and leaves the
+  parent open. `--json` reports it in `hints` as `parent_ready` (daemon API
+  `0.69.0`), and `--quiet` hides it.
+- Identify open Kata browser tabs by their issue, project, or view as you
+  navigate, such as `Fix login race (example-project#jbv1) · Kata`.
+- Set `[close.transcript] enabled = "auto"` or
+  `KATA_CLOSE_TRANSCRIPT_ENABLED=auto` to attach the closing session when one
+  is named and close quietly when none is. `true` and invalid or ambiguous named
+  sessions still warn. A mistyped `enabled` value warns at close and no longer
+  stops the daemon.
+- Select a closing-session transcript target per project, including for moved
+  issues, or turn recording off for a project with
+  `[close.transcript.project.<name>]` entries. Against a daemon older than HTTP
+  API `0.52.0`, a project with an entry closes without a transcript. See
+  [closing-session transcripts](reference/configuration.md#closing-session-transcripts).
+- Keep scheduled dates and deadlines in their own timezones when issues move
+  between daemons by adding an explicit `[Zone]` suffix such as
+  `2026-12-10T09:00[America/New_York]`. Future timezone rule updates apply to
+  stored zones. Uploads and event pages check whether the receiving peer
+  supports zoned dates (API `0.59.0`).
+- Stop `kata tui` from overwriting a body that someone else changed while you
+  were editing it. Against a daemon on API `0.53.0` or newer, the editor and
+  undo of a body edit send the issue's `content_revision` in
+  `expected_content_revision`, and the daemon refuses a stale save and writes
+  nothing. See the
+  [HTTP API reference](reference/http-api.md#editing-an-issue-safely).
+- Follow the event stream from Go with
+  [`api.Events`](reference/go-client.md#follow-the-event-stream)
+  (`(*Client).Events`), which frames events, skips frames over 8 MiB as
+  oversized, and reports required resets as a typed value. `kata tui` reads its
+  live updates through it, refetches after oversized events, and accepts `id:`,
+  `event:`, and `data:` lines with no space after the colon.
+- Deliver MCP Events to an HTTPS receiver on a private network by pinning its
+  origin to RFC1918, CGNAT, or IPv6 ULA addresses under
+  `[[mcp_events.trusted_callbacks]]`. Other callbacks stay public-only, and a
+  policy refusal reports `destination_not_allowed`. See
+  [trusted private callbacks](reference/configuration.md#trusted-private-callbacks).
+- Subscribe to `kata.inbox.changed` through the daemon's `/mcp` endpoint with
+  static or identity tokens when `[mcp_events]` is enabled, without running a
+  separate `kata mcp serve --http` process.
+- Purge an archived project from an embedding host with
+  `Service.PurgeArchivedProject`, including a project that is a federation hub.
+  The purge retires the hub binding, deletes enrollments, and writes the usual
+  purge log; joined spokes must run `kata federation leave <project> --local-only`.
+  See [embedding](development/embedding.md#host-managed-projects).
+- Replace an issue's body from a file or stdin with
+  `kata edit <issue-ref> --body-file <path>` or `--body-stdin`. Both keep
+  backticks and trim trailing line feeds. Empty input is rejected and leaves
+  the body unchanged; pass `--body ""` to clear it.
+- Move up to 5,000 issues at once with `kata move <ref>... <project>` or
+  `--refs-from <file>` (rows of `ref` or `ref<TAB>project`). Each issue moves
+  alone and reports `moved`, `refused`, `unknown`, or `unattempted`, so one
+  refusal does not stop the rest.
+- Create native recurring child jobs and adapter prompt jobs without a JSON
+  file using [typed cron flags](reference/cron.md#create-with-typed-flags) such
+  as `--name`, `--title`, `--every`, `--cron` with `--timezone`, or `--once`.
+- Install user hooks for Claude Code and Codex with `kata agent setup`, which
+  prints a readiness report for each agent, and use `kata doctor` to find Codex
+  hooks that still need `/hooks` trust. See
+  [agent setup](workflows/agents.md#contract-in-every-session).
+- Use attachments through project relays with Docbank configured only on the
+  root (API `0.64.0`), and connect Docbank over plain HTTP on a trusted private
+  network with `[docbank] trust_private_network = true` or
+  `KATA_DOCBANK_TRUST_PRIVATE_NETWORK=true`. A disabled spoke returns
+  `federation_offline` for uploads and links until re-enabled. See
+  [Issue attachments](guide/attachments.md#use-attachments-through-project-relays).
+- Retry an attachment upload without creating a duplicate reference with
+  `kata docbank attachments add --reuse-existing` (daemon API `0.47.0`). Reuse
+  on both `add` and `link` now returns `attachment_invalid` when the daemon
+  cannot read an existing reference. See
+  [issue attachments](reference/cli.md#issue-attachments).
+- Press `V` in `kata tui` to open the close form on any daemon and cite an
+  issue's attachment as `done` evidence, alone or with typed evidence. `x`
+  still closes at once unless the daemon requires evidence. See
+  [cite a document when closing work](guide/attachments.md#cite-a-document-when-closing-work).
+- See in `kata tui` which issues an agent marked `stuck` or `needs-human`: the
+  list row gets a leading `!`, and the issue detail shows the `work.attention`
+  value with its `work.attention_msg`. See
+  [work conventions](reference/metadata.md#orchestration-conventions-work-keys).
+- Order an expanded parent's children by priority in `kata tui`: `o` now cycles
+  topological, temporal, and priority order, matching `kata next`.
+- Name, rename, or clear an enrolled spoke from `kata tui`: press `F`, then `s`
+  for the hub's spoke list, and `N` on a spoke. See the
+  [TUI enrollment workflow](operations/federation.md#tui-enrollment-workflow).
+- Inspect recent cron job and workflow outcomes in `kata tui`: the detail view
+  counts outcomes and draws an outcome strip from the project's latest 100
+  runs.
+- Choose which projects send issue text to the embedding provider from apps
+  that embed Kata by setting `Config.EmbeddingProjectAllowed`. Daemons sharing
+  a PostgreSQL schema must return the same decision for each project. See
+  [semantic search](development/embedding.md#semantic-search).
+- Run semantic search on Google's `gemini-embedding-001` through Vertex AI,
+  authenticating with Google Application Default Credentials (no API key
+  needed). Set `api = "vertex"` under `[search.embeddings]`, or set
+  `KATA_SEARCH_EMBEDDINGS_API`. Leaving it unset keeps the OpenAI-compatible
+  behavior. See
+  [semantic search configuration](reference/configuration.md#semantic-search).
+- Add and remove an issue's labels in one transaction with
+  `PATCH /api/v1/projects/{project_id}/issues/{ref}/labels` (daemon API
+  `0.70.0`), which applies `add` and `remove` lists fully or not at all and
+  returns the issue's resulting labels. See
+  [labels](reference/http-api.md#label-endpoints).
+- Search shared projects by meaning from a direct spoke as soon as it joins,
+  before the first pull finishes. The hub ranks shared issues, so the spoke
+  embeds only its local projects. See
+  [semantic search on direct spokes](operations/federation.md#semantic-search-on-direct-spokes).
+- Keep Linear discussion when you sync a Linear team: comments on imported
+  issues now arrive once with their Linear author and creation time. Later
+  edits or deletions in Linear do not change the Kata copy. See
+  [Linear sync](operations/linear-sync.md).
+- Let a service manager own the local daemon by setting top-level
+  `autostart = false` in `config.toml`. Kata commands, including
+  `kata daemon recover`, wait up to 30 seconds for the supervised daemon and do
+  not start their own. See
+  [daemon config](reference/configuration.md#daemon-config).
+- Add semantic and hybrid search to PostgreSQL-backed Go services with
+  `Config.Embeddings`, and run only the semantic indexer without Kata's
+  federation, sync, and cleanup workers with `Service.RunSemanticIndex`.
+  Automatic search falls back to lexical results when pgvector is missing. See
+  [semantic search](development/embedding.md#semantic-search).
+- Read a soft-deleted issue's history, including who deleted it and when, on
+  standalone daemons from
+  `GET /api/v1/projects/{project_id}/events?issue={ref}&actor=<actor>` (daemon
+  API `0.58.0`) when that actor could restore the issue. Other callers and
+  daemons embedded under a host access controller still get `issue_not_found`.
+- Start search by meaning on the next SQLite daemon start when you already
+  enabled the built-in server in another Kenn app on the same computer.
+  PostgreSQL still requires explicit setup. See
+  [semantic search](guide/semantic-search.md#enabling-it).
+
+**Improvements**
+
+- Repeat or resume an adoption or migrate push into a hub project that already
+  holds some of the issues, or bring it up to date from a newer copy. A
+  snapshot with a newer `updated_at` updates the issue and merges comments by
+  UID; older or identical copies write nothing, and pushing an issue held by
+  another project on the hub now returns `400 validation` (previously 404). See
+  [repeating an adoption](operations/federation.md#repeating-an-adoption).
+- Reconnect a detached project through its credential-provider mapping and keep
+  its local tasks and event history when its UID matches the approved hub
+  project. `read_only` mappings stay pull-only.
+- Serve idle spokes with less database work on the hub. An empty poll moves the
+  spoke's cursor to the newest event the hub checked, and on a busy hub an
+  empty poll of a quiet 1,000-issue project reads 84x fewer pages on SQLite and
+  43x fewer on PostgreSQL.
+- Keep `kata create` in other projects responsive while full-history pulls and
+  full rebuilds prepare outside the writer on large SQLite spokes. In measured
+  trials on a 100,000-issue spoke, no creates hit the five-second CLI timeout.
+- Stop sending pull bursts to a hub that answers `429` or `503`. The spoke
+  pauses pulls and watches for that whole hub for a cooldown based on
+  `Retry-After` and its backoff, then sends one recovery probe.
+- Check whether an issue has a metadata key without an error: `kata meta get`
+  on an unset key exits 0 with an empty human value, `count=0` in `--agent`,
+  and `value: null` in `--json`, while an unresolved ref still fails with
+  `not_found`.
+- Show one author name for work from a laptop, a desktop, and direct server
+  writes. CLI, TUI, web, and MCP views drop member, enrollment, and token
+  suffixes, and the **Delegated** view groups that work together. Stored actors
+  and CLI `--json` exports stay unchanged.
+- Tell an unsigned federation request from a bad signature: a hub that requires
+  signing now answers `428 hub_signing_required` (API `0.50.0`), while invalid
+  signatures keep `401 signature_invalid`. While replay protection warms up
+  (at least 96 seconds after start or restart), signed requests get
+  `503 signing_warming` with `Retry-After: 5` (API `0.51.0`). See
+  [federation signing](operations/federation-signing.md).
+- Find federation signing keys that share a secret: startup fails naming the
+  conflicting keys, `kata doctor` fails its new `config.federation_signing`
+  check, and `config.daemon` explains when `[federation.ingress]` is enabled
+  without `[federation.signing]`.
+- Upgrade storage through schemas 51 through 55: issue history reads from an
+  event-header index (schema 51), PostgreSQL semantic-search vectors convert
+  in place without re-embedding (schema 52), federation polls use a
+  destination-project move index (schema 53), and version fences protect held
+  and local-only federation events (schemas 54 and 55).
+- Open a clicked project, Inbox, or Scheduled immediately in the web UI from
+  the loaded snapshot (median click to painted list dropped from 116.4 ms to
+  16.0 ms, 7.3x faster, against a remote daemon at a 100 ms round trip), and
+  show a clicked task immediately before comments and history arrive (median
+  first open dropped from 505 ms to 10.7 ms, 47x faster, on about 480 tasks).
+- Switch projects faster in the web UI: lists render 75 rows per batch before
+  the first paint and add more as you scroll or navigate.
+- Watch project sync progress refresh every 30 seconds in a visible web tab and
+  when you return, using the new `compact=true` parameter on project federation
+  status (API `0.48.0`).
+- Recover automatically when the web UI's first daemon roster, workspace, or
+  teams read fails transiently (up to three retries over 30 seconds for network
+  errors and 408, 429, and 5xx responses), and show clearer load and edit error
+  messages such as `Couldn't load workspace` and
+  `Can't make changes. Refresh or check access.`
+- Learn from the CLI and API when a project is archived and how to restore it:
+  `project_not_found` now carries a `kata projects restore <name>` hint for
+  callers who may read the project. See
+  [HTTP API errors](reference/http-api.md#errors).
+- Remove `needs-review` from an issue when it closes so finished issues leave
+  that filter. Reopening does not restore the label, and the removal appears in
+  the issue's history.
+- Reject `work.attention` values other than `ok`, `needs-human`, and `stuck` so
+  filters and `kata wait` match what you save. Clearing the field stays
+  allowed, and existing issues keep older values until rewritten.
+- Reuse each GitHub App installation token across refreshes until it nears
+  expiry.
+- Read local Unix-socket daemon errors without the placeholder host: a failed
+  probe now shows `Get "/api/v1/ping"` beside the socket path.
+- Hand off open issues whose timed claim expired: when `work.attention` is
+  `ok`, Kata sets it to `needs-human` with "claim expired without hand-off",
+  and a later session start restores `ok`.
+- Agent guides now tell agents to comment only with findings a later reader
+  needs, keep live status in `work.attention_msg`, and leave issues with
+  unmerged PRs open with the `needs-review` label.
+- Read the job, workflow, and issue of a cron run from the run row itself via
+  `job_name`, `workflow_name`, and `issue_short_id` (API `0.57.0`), including
+  runs of deleted jobs, workflows, and issues.
+- See why a cron expression is rejected: errors include the parser's message
+  and hints for `@reboot`, `L`, `W`, `#`, `H`, and `@every`. See
+  [cron expressions](reference/cron.md#cron-expressions).
+- Restore JSONL backups with less memory: peak RSS during a default import of
+  100,000 issues, 10,000 comments, 20,000 label assignments, and 1,000 events
+  dropped from 847 MB to 684 MB.
+- Restart a local daemon from web **Settings** after turning on search by
+  meaning (API `0.45.0`). Confirm the interruption for every project and
+  client, then reopen `kata ui` if the browser address changes.
+- Use `--priority` for issue priority: adding `p0` through `p4` or any
+  `priority:` label now fails with a hint to use `--priority` (API `0.68.0`).
+  Existing labels and imports stay intact.
+- Keep links between projects merged one at a time with `kata import --merge`
+  and print how many unresolved links were skipped. See
+  [links between merged projects](operations/backup-restore.md#links-between-merged-projects).
+- Check live Docbank connectivity and key acceptance in `kata doctor`'s
+  `daemon.docbank` check via
+  [`GET /api/v1/docbank/probe`](reference/http-api.md#docbank-probe) (API
+  `0.54.0`). Health never contacts Docbank, and `local = true` has no probe.
+- Use `kata daemon status` in scripts to check readiness (exit 0 only when
+  ready, 7 when stopped or unavailable, 3 for unknown named daemons, and 1 for
+  other invalid routing), and see which daemons a Kata command started
+  automatically (`started: automatically by a kata command` and
+  `auto_started: true` in JSON).
+- Diagnose a live but unreachable local daemon with its PID, endpoint,
+  `daemon.log` path, and recovery steps in `kata daemon status`,
+  `kata daemon diagnose`, and failed CLI commands, with quieter stderr output
+  that avoids repeating errors.
+- Read a supervised daemon's diagnostics after it hangs: foreground daemons
+  also write startup errors and fatal goroutine dumps to
+  `<KATA_HOME>/runtime/<storage-hash>/daemon.log`, even when the supervisor
+  discards stderr on Linux or macOS. See
+  [daemon and diagnostics](reference/cli.md#daemon-and-diagnostics).
+- Copy the full continuation command printed with incomplete lexical search
+  results, preserving query and filters with `--lexical --cursor <cursor>`,
+  quoted for POSIX shells or PowerShell.
+- Get an actionable `kata init` hint naming the derived project and suggesting
+  create or restore when a workspace's Git remote is not attached to a project.
+
+**Bug fixes**
+
+- Keep publishing after rejoining a federated project under a new enrollment
+  (schema 55). The hub acknowledges matching events it already has, and refused
+  old-enrollment events stay local so later writes keep publishing.
+- Leave a project with `kata federation leave` after a newer hub move overtakes
+  an unsent move (`--delete` stays refused), and send held edits from native
+  spokes once their issues return to a joined project (schema 54). See
+  [leaving a federation](operations/federation.md#leaving-a-federation).
+- Keep pulling when an issue moves into or out of a project the spoke has not
+  joined. The spoke retains that project's history in an archived placeholder
+  named `federation-<uid>` and adopts it when you join later.
+- See which issue blocks a push when it now belongs to a project the spoke has
+  not joined: the hub answers `403 federation_project_not_enrolled` (API
+  `0.56.0`, previously `auth_invalid`), and the spoke keeps pulling hub
+  changes.
+- Keep syncing after joining a project that the hub moved an issue into: pulls
+  relocate the spoke's existing copy with its comments, labels, links, and
+  claims, fixing `UNIQUE constraint failed: issues.uid` retries.
+- Back off spokes whose hub refuses them (API `0.61.0`): `401` and non-move
+  `403` responses back off up to 15 minutes, `429` and `503` retry sooner, and
+  `kata federation status` prints a `sync retry:` line with the reason and next
+  attempt.
+- Show when cross-project links on the hub block a relay reset: the spoke
+  reports `409 relay_cross_project_links` as a hub-side refusal and backs off
+  that project from one to five minutes (or the sync interval if longer) while
+  other projects keep syncing.
+- Federate again from SQLite hubs with bulk-moved issues: folding no longer
+  rechecks every move for every event, cutting a 221,000-event fold with 3,400
+  moved issues from 163 s (past the 60 s client timeout) to 1.2 s (136x
+  faster).
+- Stop federation polls from returning HTTP 500 when PostgreSQL runs out of
+  shared predicate-lock memory.
+- Refuse links from a synced project to a local-only project and refuse links
+  when either project has an active relay enrollment without a binding for both
+  projects.
+- Remove or replace a synced cross-project parent and see the updated link
+  across synced machines. Direct spokes can also push parent and dependency
+  links when an embedded hub assigns the same person different actors in two
+  projects; standalone hubs keep the same-actor requirement.
+- Enroll a spoke on a hub that requires signing and get a runnable join command
+  using the hub's `external_url`, without `--allow-insecure`, ending with
+  `--signing-key-id` and `--signing-key-file` placeholders (API `0.60.0`). See
+  [federation signing](operations/federation-signing.md).
+- `kata federation status --project <project>` shows only that project in
+  human, agent, and JSON output and exits 4 when the project has no status.
+- Init a nested worktree without rewriting the enclosing folder's binding:
+  `kata init --replace --workspace` stops when a parent `.kata.toml` names
+  another project and refuses a `.kata.toml` symlink outside the workspace.
+- Usage telemetry stays off unless you opted in or set `TELEMETRY_ENABLED=1`; a
+  changed choice takes effect on the next Kata start. See
+  [Usage reporting](reference/configuration.md#usage-reporting).
+- Keep agent activity reports from being dropped on loaded machines: agent
+  hooks now wait up to 100 ms for the report to be written.
+- Report the release tag from `kata version` for builds made with
+  `go install go.kenn.io/kata/cmd/kata@<version>`, and let a release binary's
+  `kata ui` replace a same-version local daemon built without browser assets
+  (if a service manager runs it, restart the daemon through the service
+  manager).
+- Keep semantic indexing with the built-in embeddings server from stalling on a
+  slow CPU: it now sends 8 inputs per request with a 5-minute timeout and
+  splits requests that time out, while configured endpoints keep 64 inputs and
+  30 seconds and explicit settings still win.
+- Close local daemon discovery connections on macOS and Linux so long-running
+  processes do not accumulate open file descriptors.
+- Keep `kata close --dry` from posting its `--comment`.
+- Start the Windows daemon again after a reboot even when another account's
+  process reuses the old daemon's PID by checking the process start time
+  ([#1194](https://github.com/kenn-io/kata/issues/1194)).
+- Open qualified and project-scoped short issue links in the browser (API
+  `0.63.0`), and open `kenn://` links in web issue bodies and comments.
+- Keep **New task** active and preserve search focus, draft text, and the
+  selected task while a clicked task's detail loads in the web UI.
+- Hide unreachable sync-only hubs from the web server menu unless you made one
+  the default or selected it, falling back to `local` so the menu is never
+  empty.
+- Keep the web task list at your chosen width when a wider sidebar or smaller
+  window leaves less room, and keep selected team checkboxes checked while
+  reloading saved project access after a save.
+- Stop intermittent PostgreSQL `invalid input syntax for type bigint` errors
+  during federated project resets and federation reads.
+- Reject cron schedules whose day never occurs in their months (such as
+  `0 0 30 2 *`) and the `@manual`, `@triggered`, and `@none` descriptors.
+- Accept a connector's valid response when its output pipe closes late, fixing
+  false `external connector process failed` errors, and report protocol
+  violations directly.
+- Report `503 docbank_key_unavailable` with the failure reason when the daemon
+  cannot read its Docbank key (API `0.44.0`, previously `docbank_unauthorized`),
+  add a `docbank` diagnostic block to `/api/v1/health` and `kata doctor`, and
+  report unset `*_env` variables as
+  `env:<NAME>: environment variable is unset or empty`. See
+  [key file rules](reference/configuration.md#credentials-and-batching).
+- Keep a canceled SQLite daemon health check from panicking, and stop SQLite
+  relay exports cleanly when a caller stops reading early.
+- Return hub keyword results in a federated spoke's automatic search when the
+  hub reports semantic search unavailable (API `0.66.0`); explicit `--semantic`
+  and `--hybrid` searches still fail.
+- Report `storage_busy` from `kata daemon diagnose` while a starting daemon
+  upgrades or imports SQLite storage, and report `local_stopped` from
+  `kata daemon status` and `kata daemon diagnose` while a new local daemon
+  initializes its SQLite database (previously `unreadable_storage`).
+- Finish PostgreSQL schema upgrades on large databases: migration statements no
+  longer time out after 30 seconds, while ordinary queries keep the 30-second
+  limit. See [PostgreSQL operations](operations/postgres.md).
+- Read Linear issues through the selected team to avoid workspace-wide scope
+  errors, and clamp Linear closure timestamps that land a few milliseconds
+  after `updatedAt`.
+- Preserve the import's actor and source authors on external imports into
+  relayed projects on PostgreSQL, matching SQLite. Rows imported before this
+  fix keep the bound actor.
+- Stop embedded Go services on PostgreSQL without reporting worker failures or
+  connection errors when shutdown cancels an in-flight query.
+
+**Dependency updates**
+
+- Update Huma to 2.41.0 for validation, schema, and registration fixes.
+- Update `golang.org/x/crypto` to v0.59.0 for a security advisory.
+- Compile source builds, release binaries, and container images with Go 1.27.4,
+  which fixes the `net/http` vulnerability GO-2026-6859.
+- Update Kit to v0.60.0.
+
+**Acknowledgements**
+
+- Thanks to [Rod Boev](https://github.com/rodboev) for the web UI redesign
+  (sidebar navigation, side-by-side task list, inline editing, dialogs, task
+  graphs, project sync chip, tabbed Settings, PR links, browser tab titles,
+  short links, and startup resilience), Vertex AI embeddings, direct-spoke
+  semantic search, PostgreSQL embedded semantic search and per-project
+  embedding filters, shared local embeddings setup and Settings restart,
+  cross-project relay links, rejoin recovery and held spoke edits,
+  `kata agent setup`, `--body-file`/`--body-stdin`, `parent_ready` hints,
+  `needs-review` cleanup, priority-label validation, unset `kata meta get`
+  behavior, federated author display, `work.attention` validation,
+  expired-claim hand-offs, faster SQLite rebuilds and JSONL imports, and
+  release-command checks.
+- Thanks to [Marius van Niekerk](https://github.com/mariusvniekerk) for the
+  resizable and collapsible web sidebar, TUI priority ordering for expanded
+  children, throttled hub watches, PostgreSQL predicate-lock fixes, schema 51
+  event-header indexing, repeated adoption pushes, cross-project links in
+  `kata import --merge`, `Service.PurgeArchivedProject`, direct-spoke
+  cross-project actor proofs, keeping **New task** active during loads, Huma
+  2.41.0, faster test suites, and plain-language rewrites across the docs.
+- Thanks to [Rusty Shackleford](https://github.com/salmonumbrella) for
+  shared-project attachments through Docbank origins and `--reuse-existing`
+  uploads, bulk `kata move`, typed `kata cron job create` flags and cron
+  diagnostics, per-project closing transcripts, zoned dates, `autostart = false`
+  supervision, `token_file` catalog credentials, pinned private MCP Events
+  callbacks and daemon `/mcp` events, `kata daemon status` exit codes and
+  unreachable-daemon recovery, `daemon.log` capture, federation signing errors
+  and join commands, faster SQLite federation folds, and move handling for
+  unjoined projects.
+- Thanks to [Phillip Cloud](https://github.com/cpcloud) for held federation
+  polls and multiplexed hub event watches, cheaper empty hub polls, in-place
+  replica intent switching, spoke backoff for refused hubs, instant web project
+  and task opens, first-frame website font loading, late-closing connector pipe
+  handling, agent-hook telemetry flushes, and initial SQLite startup status.
+- Thanks to [Dangerboi](https://github.com/Dangerboi) for the atomic label
+  add/remove endpoint, `expected_content_revision` edit guards and TUI conflict
+  protection, the `api.Events` typed event stream, TUI attachment close
+  evidence and `work.attention` indicators, `[close.transcript]` `"auto"` mode,
+  Docbank key diagnostics and `kata doctor` probe, soft-deleted issue history,
+  named cron runs, archived-project restore hints, and PostgreSQL import actor
+  preservation.
+- Thanks to [Wes McKinney](https://github.com/wesm) for TUI federation spoke
+  naming, Linear comment imports and team-scoped sync, PostgreSQL migration
+  timeout and predicate-pushdown fixes, clean embedded PostgreSQL worker
+  shutdown, Docker-only screenshot builds, and 0.23.0 release documentation.
+- Thanks to [Alexander Jeurissen](https://github.com/alexanderjeurissen) for
+  clamping Linear closure timestamps stamped slightly after `updatedAt`.
+
+## 0.23.0
+<small>2026-11-09</small>
+
+Kata 0.23.0 adds one-command search by meaning, terminal UI controls for moving
+issues, repeating schedules, and workflows, and guided Docbank setup. Assistants
+that use MCP can now set up without a shell, find tools by task, and wake when
+their inbox changes. Large stores and federated projects search, create, and
+sync faster.
+
+[Release downloads](https://github.com/kenn-io/kata/releases/tag/v0.23.0)
+· [Changes since 0.22.0](https://github.com/kenn-io/kata/compare/v0.22.0...v0.23.0)
+
+**Before upgrading**
+
+- Keep a [backup](operations/backup-restore.md) from before the upgrade. Kata
+  0.23.0 upgrades the database from schema 46 to schema 50, and older binaries
+  cannot open the result. Rollback requires that backup and its matching binary.
+- SQLite: the upgrade runs in place at startup and does not export and reimport
+  the store. See
+  [Slow or interrupted upgrade startup](operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+- PostgreSQL: stop daemons and imports, then run
+  `kata storage postgres migrate` with schema-owner credentials. The migration
+  builds indexes on the `issues` and `events` tables, so allow an offline window
+  that fits their size. Schema 50 adds a table, so reapply the runtime role
+  grants afterward. See the [upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Federation: upgrade the hub before retrying a push quarantined for an actor
+  mismatch.
+
+**New features**
+
+- Enable search by meaning with `kata daemon local-embeddings`. A fresh home uses a running Ollama; otherwise, it asks before downloading the shared built-in server. Switching keeps compatible Nomic indexes and warns before changing a federation recipe.
+- Turn on search by meaning from the web's Settings page. Watch the download, then run `kata daemon restart` to finish. Reopen `kata ui` to watch indexing. Other viewers can read the status. Unconfigured `kata search` results point to Settings and the CLI setup command on stderr; `--quiet` and `--agent` suppress the line.
+- Move an issue to another project from `kata tui` with `M` on the selected row
+  of the issue list, after a dry-run preview of the subtree that would move.
+  Daemon API `0.35.0` or newer is required. See the
+  [CLI reference](reference/cli.md#daemon-and-diagnostics).
+- Start, change, or stop an issue's recurrence in `kata tui` with `O` only while the detail is focused.
+  The form takes an RRULE (outer spaces trimmed), a start date, and an IANA zone, and
+  shows the daemon's error with your input kept. Saves are revision-guarded;
+  after a conflict, press `Esc`, then `O` once the detail refreshes.
+  An issue that parents a recurring cron job is refused on save, as in
+  `kata schedule --repeat`. Clear the rule and save to stop an existing recurrence, keeping its occurrences. A blank rule cannot start a recurrence.
+  The detail shows the rule, the next occurrence, and the zone.
+  See the [CLI reference](reference/cli.md#daemon-and-diagnostics).
+- Create and edit workflows in the `kata tui` Workflows tab with `n` and `e`. Edit the JSON definition with `Ctrl+e` and save with `Ctrl+o`. The form keeps your draft after errors and shows the current definition after concurrent changes. See [CLI reference](reference/cli.md#daemon-and-diagnostics).
+- Turn on attachments with `kata docbank setup`: without `--url` it writes
+  `[docbank] local = true` for the Docbank on this machine; with `--url` and
+  `--key-file` it uses one that runs elsewhere. Setup checks the key before
+  writing `config.toml`, restarts running daemons, and changes nothing while a
+  `KATA_DOCBANK_*` variable is set or `config.toml` has a different `[docbank]`
+  section. See [Issue attachments](guide/attachments.md#configure-the-daemon).
+- Attach files through the Docbank on the same machine with
+  `[docbank] local = true`, without copying its URL or API key. Docbank restarts
+  and updates need no Kata change, and the daemon runs `docbank daemon start`
+  when none is running, so `docbank` must be on its `PATH`. Needs Docbank 0.16.0
+  or later. A `url` or `KATA_DOCBANK_URL` still selects that Docbank instead. See
+  [Issue attachments](guide/attachments.md#configure-the-daemon).
+- Find commands by describing a task with `kata cli search "<task>"`, even
+  offline. It needs no daemon, workspace, or credentials and returns five
+  commands unless you set `--limit`. See the
+  [CLI reference](reference/cli.md).
+- Find MCP tools for a task with `kata.search_tools`, including tools in
+  sections that are not loaded yet. See
+  [Find tools for a task](reference/mcp.md#find-tools-for-a-task).
+- Set up assistants that use MCP without a shell. Run
+  `kata init --with-agents --agent-mode=mcp`, or request `setup` through
+  `kata.skills` for instructions to install locally. See
+  [Install MCP-only instructions](reference/mcp.md#install-mcp-only-instructions).
+- Wake an assistant within about a second of a change to its inbox, even when
+  it is not running. Turn on `[mcp_events] enabled = true` in the daemon
+  configuration, and MCP clients can subscribe to `kata.inbox.changed` through
+  `kata mcp serve`. The daemon stores each subscription, verifies its HTTPS
+  callback, and sends a signed webhook ping that names only the recipient; the
+  receiver then reads `kata.inbox`. Subscriptions survive daemon restarts and
+  need daemon API `0.43.0`. PostgreSQL deployments run
+  `kata storage postgres migrate` to reach schema 50 first. See
+  [MCP Events](operations/mcp-events.md).
+- Connect MCP clients directly to an identity-mode daemon's `/mcp` using each
+  caller's identity token. Reads and writes retain that token's actor and
+  authorization, and sessions reject requests made with a different token.
+  Remove `[mcp] token_file` and `token_env` when enabling identity mode; the
+  mount uses caller tokens instead. See
+  [Daemon mount with identity tokens](reference/mcp.md#daemon-mount-with-identity-tokens).
+- Create your first project from the web UI's empty task list. **New task**
+  makes that project Inbox and opens task capture when no projects exist.
+
+**Improvements**
+
+- Open long web UI lists with the first 150 rows and add more as you scroll. The
+  browser's own Find sees only rendered rows. End and deep links to late rows
+  still draw the remaining rows once.
+- Keep large task lists responsive when an unchanged refresh arrives, reuse the loaded list when live updates first connect, and keep Inbox and Scheduled current at midnight.
+- Search faster on large SQLite stores when a query combines rare and common words, preserving results, ranking, and match flags.
+- Create issues faster on large SQLite stores while keeping look-alike warnings for existing titles with rewritten bodies.
+- Create issues faster on large SQLite stores by reading look-alike match flags from the returned page.
+- Fetch cross-project ready lists with a limit quickly as stores grow. SQLite and PostgreSQL use an ordered index for `kata ready --all --limit N`, MCP `kata.ready`, and `GET /api/v1/ready` without changing their filters or order. SQLite adds the index in place on upgrade; PostgreSQL needs the [offline migration](development/postgres-migrations.md#schema-47-cross-project-ready-update-order-index).
+- Poll and stream one project's events faster on large SQLite stores by skipping unrelated history and earlier departures. SQLite adds the index in place on upgrade; PostgreSQL needs the [offline migration from schema 47](development/postgres-migrations.md#schema-48-project-departure-cursor-index).
+- Keep federation polls fast on busy hubs by skipping other projects' event history.
+- Keep local writes responsive during SQLite cron-only federation pulls by looking up only the runs carried by each page and their complete observation history. Schema 49 adds a cron event index on SQLite and PostgreSQL.
+- Push ordinary issue changes to large SQLite hubs without replaying every
+  unrelated issue. Preparation folds touched issue histories; project-wide
+  changes and move history retain complete replay, and link reconciliation
+  keeps its existing scope.
+- Sync shared cron updates faster on large SQLite hubs and spokes. Pushes and
+  pulls replay cron history without reconciling unrelated issues and their
+  short IDs, including when the same batch carries issue updates.
+- See why a multi-word `kata search` came back empty. Lexical search returns
+  only issues that contain every word, so an empty multi-word search now
+  prints a hint on stderr to search again with fewer words, instead of letting
+  an agent conclude that no related issue exists and file a duplicate.
+- Read empty multi-word search reasons in CLI JSON and MCP, including filtered
+  searches. Empty lists report matching issues of the other status and a retry
+  that keeps scope and filters, with PowerShell syntax on Windows.
+- Give coding agents a shorter kata contract. The text that hooks inject,
+  `kata init --with-agents` writes, and the MCP `workflow` guide serves now
+  covers one agent's loop in plain prose: skip kata for questions, search with
+  one or two distinctive words, reuse or create one issue, claim it, and close
+  it with evidence. Attention signals, branch stamps, fan-out and join, inboxes,
+  and planning dates moved to `kata quickstart` and the MCP `teammates` guide.
+  In Codex runs, agents now reuse an existing issue instead of filing a
+  duplicate, and recording a bug no longer sets attention metadata.
+- Agents opening `.kata.toml` learn that the repository tracks work in kata and where to read the agent contract. Rerun `kata init` to add the header to an existing binding.
+- Create unprioritized issues with `kata create --priority none` even when the
+  invoking client has a default priority. Keyed automation can keep its original
+  request stable across changes to that preference.
+- Turn close transcripts on or off for one process with
+  `KATA_CLOSE_TRANSCRIPT_ENABLED`, without editing `<KATA_HOME>/config.toml`.
+  An agent integration can attach its own sessions while other agents on the
+  machine keep the file's setting. `true` attaches even without a config file
+  and still takes `agentsview_url` and `session_id_env` from it; `false`
+  attaches nothing even when the file enables attachment. An invalid value
+  warns and the close proceeds without a transcript. Unset or empty leaves the
+  file in charge. See
+  [Closing-session transcripts](reference/configuration.md#closing-session-transcripts).
+- Upgrade SQLite schemas 41 through 49 to 50 in place by adding indexes and the
+  empty MCP Events subscriptions table, avoiding a full JSONL export/import and
+  its retained database backup. The indexes and
+  version stamp commit together; interrupted upgrades retry on the next start.
+- Find every cron HTTP operation, its CLI command and MCP tool in the
+  [cron route table](reference/cron.md#routes-events-and-records), with run-list
+  page defaults for each surface.
+
+**Bug fixes**
+
+- Keep pulling from a federation hub after its event history passes one million
+  events. Spokes no longer stall with `after_id: invalid integer`, and other large
+  integer query values such as `kata events --after` cursors go out as plain
+  numbers.
+- Retry federation history after an enrollment actor change when the hub
+  already retains the exact events. Upgrade the hub before retrying an
+  actor-mismatch quarantine. See
+  [quarantine recovery](operations/federation.md#quarantine).
+- Let SQLite federation pushes and pulls reach the writer-held fallback after
+  slow snapshot preparation instead of exhausting contention retries first.
+- Read spoke issues with cached lease state when a busy local writer or a federation endpoint change prevents the optional lease refresh from finishing.
+- Let autostarted local-profile daemons use `KATA_HTTP_TIMEOUT` for federation
+  requests, so operators can raise the 60-second budget for a slow hub.
+- Prevent duplicate creates with identical full title text when either issue's
+  body has no searchable words. `--force-new` still creates a separate issue.
+- Find matching issues from human-mode `kata create` look-alike refusals, which
+  now include the existing issues' qualified refs.
+- Open the web UI manually over SSH or in a container: `kata ui` and `kata ui <issue-ref>` print the browser URL in the selected output format before launching the browser and exit 0 with a manual-open hint if no browser opens. Cancelling the command still returns an error.
+- Keep strict MCP clients from rejecting the tool catalog when scheduled-job tools load.
+- Keep coding agents focused outside kata workspaces. User-scope contract hooks
+  installed by `kata agent-hook install` now inject the contract only when the
+  session starts under a `.kata.toml`; elsewhere they return an empty response
+  instead of telling the agent to search, create, and close kata issues in a
+  repository that does not use kata.
+- Keep the web page from shifting during routine refreshes on a healthy connection.
+- Keep the TUI confirmation for reopening an issue with accumulated recurring
+  work readable on short terminals, and prevent delayed confirmations from
+  opening over Help.
+- CLI crashes now exit 1 with an internal error and bug-report hint in the selected human, JSON, or agent format, instead of exit 2 with a raw panic trace. Foreground daemon crashes keep their trace. See [CLI reference](reference/cli.md).
+- Attach oh-my-pi sessions to closes by copying the documented
+  [closing-session transcript](reference/configuration.md#closing-session-transcripts)
+  configuration. The example now maps `PI_SESSION_ID`, which oh-my-pi sets, to
+  `omp`. The old `OMP_SESSION_ID` example never matched, and copying it whole
+  recorded oh-my-pi closes as pi sessions.
+
+**Acknowledgements**
+
+- Thanks to [Rod Boev](https://github.com/rodboev) for search by meaning from the
+  CLI and web Settings, faster long lists and Inbox in the web UI, faster search,
+  issue creation, ready lists, and federation polling, in-place SQLite upgrades,
+  empty-result hints, duplicate-title warnings, large federation cursors, first
+  project setup, the printed web URL, the `.kata.toml` agent pointer and shorter
+  agent help, and faster, more reliable CI.
+- Thanks to [Rusty Shackleford](https://github.com/salmonumbrella) for offline
+  command and MCP tool discovery, MCP-only setup, identity tokens on the daemon
+  MCP mount, work on MCP Events, faster federated issue and cron sync, federation
+  recovery after actor changes, strict MCP schemas for cron tools, the cron route
+  table, `--priority none`, responsive `kata show`, CLI crash reporting, the
+  federation timeout fix, stable web connection status, and the refreshed README.
+- Thanks to [Dangerboi](https://github.com/Dangerboi) for moving issues,
+  recurrence editing, and workflow editing in the TUI, `kata docbank setup` and
+  local Docbank discovery, per-process close transcripts, and the oh-my-pi
+  transcript example.
+- Thanks to [Joi Ito](https://github.com/Joi) for keeping the TUI reopen
+  confirmation usable on Help and short terminals.
+- Thanks to [Marius van Niekerk](https://github.com/mariusvniekerk) for
+  standardizing property tests on Rapid, labeling dependency pull requests, and
+  quieter sibling pin checks.
+- Thanks to [Phillip Cloud](https://github.com/cpcloud) for the faster CI gate
+  and the shared release-age policy for dependency updates.
+- Thanks to [Wes McKinney](https://github.com/wesm) for MCP Events inbox wakeups,
+  the short agent contract, multi-word search hints, agent hooks that stay quiet
+  outside kata workspaces, and duplicate warnings for stop-word titles.
+
+## 0.22.0
+<small>2026-11-05</small>
+
+Kata 0.22.0 adds issue deletion in the terminal UI. Large stores get faster
+ready queues, issue creation, label loading, project statistics, and GitHub
+sync.
+
+[Release downloads](https://github.com/kenn-io/kata/releases/tag/v0.22.0)
+· [Changes since 0.21.0](https://github.com/kenn-io/kata/compare/v0.21.0...v0.22.0)
+
+**Before upgrading**
+
+- Keep a [backup](operations/backup-restore.md) from before the upgrade. Kata
+  0.22.0 upgrades the database from schema 43 to schema 46, and older binaries
+  cannot open the result. Rollback requires that backup and its matching binary.
+- PostgreSQL: stop daemons and imports, then run
+  `kata storage postgres migrate` with schema-owner credentials. The migration
+  builds indexes on the events and issues tables and blocks their writes, so
+  allow an offline window that fits their size. Existing runtime grants remain
+  sufficient. See the [upgrade procedure](operations/postgres.md#upgrade-ceremony).
+
+**New features**
+
+- Delete an issue from `kata tui` with `X` from the list or detail, including
+  Inbox and a detail opened from Attention. Saved views drop the deleted
+  issue. Type `DELETE <project>#<id>` to confirm; the selection moves to the
+  neighbouring row and `u` restores the issue, including from Attention, the
+  way `kata restore` does.
+  Issue-scoped credentials cannot delete, so they are not offered the key. See
+  the [CLI reference](reference/cli.md#daemon-and-diagnostics).
+
+**Improvements**
+
+- Load web UI suggestions faster on large SQLite stores with unrestricted local owner access; scoped and account-bound access keep today's speed.
+- Create issues faster on large SQLite stores by scoring look-alike candidates once per issue.
+- Load project stats in milliseconds on large stores in the TUI Projects screen, `kata --agent projects list`, and `?include=stats`. "Updated" follows the newest recorded event, as the web UI does; a reconnecting spoke's older relayed events can show an older time until the next local event.
+- Speed up label loading for list and ready responses and label filters in semantic or hybrid search on large SQLite stores.
 - Resume local writes sooner after spoke rebuilds of large projects by skipping
   issues and comments whose stored values already match the event log.
+- Open issues in graph mode on large stores with only the selected issue's reachable graph in the response. Previously, a 100,000-issue fixture sent 119 MB in graph mode versus 34 MB for a plain issue open.
+- Resolve issue UID prefixes without scanning unrelated issues, including with
+  project-restricted credentials. SQLite orders mixed-case candidates by their
+  case-insensitive UID value, then original bytes; PostgreSQL uses byte order
+  in every database locale while keeping case-sensitive matching. Existing
+  stores upgrade to schema 45 through SQLite's JSONL cutover or the
+  [offline PostgreSQL index build](development/postgres-migrations.md#schema-45-issue-uid-prefix-index).
+- Fetch the highest-priority ready issue with flat lookup cost as ready queues grow using `kata next` and MCP `kata.next`. SQLite and PostgreSQL walk priority indexes instead of sorting every ready row; PostgreSQL bounds each request and expands it when scheduled issues fill the batch. Daemons with API `0.41.0` or newer return one priority-ordered row per request; older daemons keep the existing selection behavior. Existing stores upgrade to schema 46 through SQLite's JSONL cutover or the [offline PostgreSQL migration](development/postgres-migrations.md#schema-46-ready-priority-indexes).
 - Search references faster in the web UI on large stores; a `q` search now returns only issue references.
 - Spend 2 REST requests and 1 GraphQL request per 100-issue GitHub status sweep, down from 102 REST requests, while continuing to import upstream closes and reopens. Hosts without the required GraphQL fields keep using REST status reads.
-
+- Sync GitHub comment history with fewer requests by reading repository-wide comment pages and fetching only recent comments on later polls.
 - Keep local writes responsive on relay hubs. Creating an issue or receiving an
   unrelated snapshot leaves downstream sync incremental unless it can change the
   reset decision. Handshakes and reset downloads check history without holding
@@ -32,21 +871,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Keep issue creation and missing short ID lookups fast as event history grows.
   Existing stores upgrade to schema 44 through SQLite's JSONL cutover or the
   [offline PostgreSQL migration](development/postgres-migrations.md#schema-44-reset-reference-lookup-index).
-- Keep creates and comments responsive during issue syncs by committing imports
-  in smaller chunks.
+
+**Bug fixes**
+
 - Keep legacy spokes from adding stored sibling-project references after either
   project enrolls for relay. The hub rejects the whole fresh push batch with
   `400 validation` and identifies the offending event; accepted history,
   duplicate retries, missing peers, and cleanup keep their existing behavior.
   See [quarantine recovery](operations/federation.md#quarantine) before skipping
   a refused batch.
-- Delete an issue from `kata tui` with `X` from the list or detail, including
-  Inbox and a detail opened from Attention. Saved views drop the deleted
-  issue. Type `DELETE <project>#<id>` to confirm; the selection moves to the
-  neighbouring row and `u` restores the issue, including from Attention, the
-  way `kata restore` does.
-  Issue-scoped credentials cannot delete, so they are not offered the key. See
-  the [CLI reference](reference/cli.md#daemon-and-diagnostics).
+- Keep creates and comments responsive during issue syncs by committing imports
+  in smaller chunks.
 
 ## 0.21.0
 <small>2026-11-04</small>

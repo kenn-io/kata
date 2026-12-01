@@ -35,9 +35,11 @@ func newUICmd() *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
+			assetsErr := validateWebUIAssetsForCommand()
 			prepared, err := prepareWebUIForCommand(ctx, client.PrepareWebUIOptions{
-				WorkspaceStart: workspaceStartForRemote(),
-				DaemonName:     flags.Daemon,
+				WorkspaceStart:   workspaceStartForRemote(),
+				DaemonName:       flags.Daemon,
+				RequireWebAssets: assetsErr == nil,
 			})
 			if err != nil {
 				if flags.Daemon != "" || errors.Is(err, client.ErrRemoteUnavailable) ||
@@ -47,8 +49,8 @@ func newUICmd() *cobra.Command {
 				return err
 			}
 			if !prepared.ConfiguredRemote {
-				if err := validateWebUIAssetsForCommand(); err != nil {
-					return fmt.Errorf("kata ui is unavailable in this module-source build; install a release binary or build from a clone with `make install`: %w", err)
+				if assetsErr != nil {
+					return fmt.Errorf("kata ui is unavailable in this module-source build; install a release binary or build from a clone with `make install`: %w", assetsErr)
 				}
 			}
 			returnPath := "/kata"
@@ -58,7 +60,27 @@ func newUICmd() *cobra.Command {
 					return err
 				}
 			}
-			return openWebUIForCommand(ctx, prepared, returnPath, openWebBrowserForCommand)
+			return openWebUIForCommand(ctx, prepared, returnPath, func(ctx context.Context, launch client.WebUILaunch) error {
+				var outputErr error
+				switch currentOutputMode() {
+				case outputJSON:
+					outputErr = emitJSON(cmd.OutOrStdout(), map[string]string{"url": launch.PublicURL})
+				case outputAgent:
+					outputErr = writeAgentOKLine(cmd.OutOrStdout(), "ui", agentRowField("url", launch.PublicURL))
+				default:
+					_, outputErr = fmt.Fprintf(cmd.OutOrStdout(), "Opening %s\n", launch.PublicURL)
+				}
+				if outputErr != nil {
+					return outputErr
+				}
+				if err := openWebBrowserForCommand(ctx, launch); err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Could not open a browser: %v. Open the URL above.\n", err)
+				}
+				return nil
+			})
 		},
 	}
 }
@@ -107,7 +129,7 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 		return "", err
 	}
 	wire, callErr := apiClient.ResolveUIIssueReferenceWithResponse(cmd.Context(), &generated.ResolveUIIssueReferenceRequestOptions{
-		Query: &generated.ResolveUIIssueReferenceQuery{ProjectID: projectID, Ref: parsed.RefForAPI},
+		Query: &generated.ResolveUIIssueReferenceQuery{ProjectID: &projectID, Ref: parsed.RefForAPI},
 	}, func(_ context.Context, request *http.Request) error {
 		for key, value := range gatewayHeaders {
 			request.Header.Set(key, value)

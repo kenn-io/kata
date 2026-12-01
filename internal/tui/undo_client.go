@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // undoAttempt travels on a mutation response, even when the write failed.
@@ -130,7 +132,7 @@ func (c *undoClient) edit(ctx context.Context, projectID int64, ref, actor, kind
 	if instance.InstanceUID == "" {
 		return &MutationResp{undo: attempt}, errors.New("daemon instance identity is unavailable")
 	}
-	before, err := c.GetIssueDetail(ctx, projectID, ref)
+	before, err := c.readIssue(ctx, projectID, ref)
 	if err != nil || before == nil || before.Issue == nil {
 		if err == nil {
 			err = errors.New("issue preflight returned no issue")
@@ -255,14 +257,19 @@ func (c *undoClient) RemoveLabel(ctx context.Context, projectID int64, ref, labe
 		return c.KataAPI.RemoveLabel(ctx, projectID, uid, label, actor)
 	})
 	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
-		resp.undo.entry.label = label
+		if db.IsPriorityLabel(label) {
+			resp.undo.entry = nil
+			resp.undo.boundary = "removing a priority label cannot be undone"
+		} else {
+			resp.undo.entry.label = label
+		}
 	}
 	return resp, err
 }
 
-func (c *undoClient) EditBody(ctx context.Context, projectID int64, ref, body, actor string) (*MutationResp, error) {
+func (c *undoClient) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64) (*MutationResp, error) {
 	return c.edit(ctx, projectID, ref, actor, "body.edit", func(uid string) (*MutationResp, error) {
-		return c.KataAPI.EditBody(ctx, projectID, uid, body, actor)
+		return c.KataAPI.EditBody(ctx, projectID, uid, body, actor, expectedContentRevision)
 	})
 }
 
@@ -273,6 +280,32 @@ func (c *undoClient) SetDates(ctx context.Context, projectID int64, ref string, 
 	}
 	return c.edit(ctx, projectID, ref, in.Actor, "dates", func(uid string) (*MutationResp, error) {
 		return writer.SetDates(ctx, projectID, uid, in)
+	})
+}
+
+// MoveIssue previews through to the daemon untouched; a real move is a
+// boundary, because the issue's project-qualified reference changes (and its
+// short id can too) and earlier edits can no longer be written back to it.
+func (c *undoClient) MoveIssue(ctx context.Context, projectID int64, ref string, in MoveInput) (*MutationResp, error) {
+	mover, ok := c.KataAPI.(moveAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot move issues")
+	}
+	if in.DryRun {
+		return mover.MoveIssue(ctx, projectID, ref, in)
+	}
+	return c.boundaryWrite(ctx, "moving an issue cannot be undone", func() (*MutationResp, error) {
+		return mover.MoveIssue(ctx, projectID, ref, in)
+	})
+}
+
+func (c *undoClient) SaveRecurrence(ctx context.Context, projectID int64, ref string, in RecurrenceInput) (*MutationResp, error) {
+	writer, ok := c.KataAPI.(recurrenceAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot edit recurrences")
+	}
+	return c.boundaryWrite(ctx, "changing a recurrence cannot be undone", func() (*MutationResp, error) {
+		return writer.SaveRecurrence(ctx, projectID, ref, in)
 	})
 }
 

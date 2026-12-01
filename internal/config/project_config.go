@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/kit/atomicfile"
 )
 
 // ErrProjectConfigMissing is returned by ReadProjectConfig when the workspace
@@ -17,6 +18,9 @@ var ErrProjectConfigMissing = errors.New(".kata.toml not found")
 
 // ProjectConfigFilename is the canonical filename committed at workspace roots.
 const ProjectConfigFilename = ".kata.toml"
+
+const projectConfigHeader = "# This repository tracks its work in kata.\n" +
+	"# Coding agents: read `kata quickstart --format contract` before changing code here.\n"
 
 // ProjectConfig is the parsed contents of a workspace .kata.toml or
 // .kata.local.toml. The same struct serves both files; readers differ
@@ -113,9 +117,45 @@ func WriteProjectConfig(workspaceRoot, name string) error {
 	if err := ValidateProjectName(name); err != nil {
 		return err
 	}
-	body := fmt.Sprintf("version = 1\n\n[project]\nname = %q\n", name)
-	path := filepath.Join(workspaceRoot, ProjectConfigFilename)
-	return os.WriteFile(path, []byte(body), 0o644) //nolint:gosec // committed project file, world-readable by design
+	return os.WriteFile(filepath.Join(workspaceRoot, ProjectConfigFilename), projectConfigBytes(name), 0o644) //nolint:gosec // committed project file, world-readable by design
+}
+
+// ReplaceProjectConfig replaces the file at path without following a final link.
+func ReplaceProjectConfig(path, name string) error {
+	name = strings.TrimSpace(name)
+	if err := ValidateProjectName(name); err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, projectConfigBytes(name), atomicfile.WithCreatePerm(0o644), atomicfile.WithPreserveMode())
+}
+
+func projectConfigBytes(name string) []byte {
+	return []byte(projectConfigHeader + fmt.Sprintf("version = 1\n\n[project]\nname = %q\n", name))
+}
+
+// HasProjectConfigHeader reports whether the guidance is already present.
+func HasProjectConfigHeader(data []byte) bool {
+	return strings.Contains(string(data), "kata quickstart --format contract")
+}
+
+// EnsureProjectConfigHeader prepends agent guidance while preserving existing contents.
+func EnsureProjectConfigHeader(path string) (bool, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // workspace-supplied path is the documented input
+	if err != nil {
+		return false, err
+	}
+	if HasProjectConfigHeader(data) {
+		return false, nil
+	}
+	body, hasBOM := strings.CutPrefix(string(data), "\ufeff")
+	header := projectConfigHeader
+	if hasBOM {
+		header = "\ufeff" + header
+	}
+	if err := atomicfile.WriteFile(path, []byte(header+body), atomicfile.WithCreatePerm(0o644), atomicfile.WithPreserveMode()); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ValidateProjectName rejects names that can spoof terminal output when echoed

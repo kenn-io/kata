@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net"
@@ -19,17 +20,27 @@ import (
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
+// statementTimeout bounds each ordinary statement on a store connection.
+var statementTimeout = "30s"
+
 // Default connection pool sizing. Conservative for v1 single-daemon
 // deployments. Future phases may expose these through DSN params or
 // [storage] config.
 const (
-	defaultMaxOpenConns        = 25
-	defaultMaxIdleConns        = 5
-	idempotencyMaxOpenConns    = 4
-	idempotencyMaxIdleConns    = 1
+	defaultMaxOpenConns     = 25
+	defaultMaxIdleConns     = 5
+	idempotencyMaxOpenConns = 4
+	idempotencyMaxIdleConns = 1
+	// Only the holder of the event sequence lock reads the clock, so one
+	// connection serves a store; the second absorbs a replacement.
+	eventClockMaxOpenConns     = 2
+	eventClockMaxIdleConns     = 1
 	federationLockMaxOpenConns = 25
 	federationLockMaxIdleConns = 1
-	defaultConnMaxIdleTime     = 5 * time.Minute
+	// One connection listens for poll wakeups while it is serving; the other
+	// publishes them.
+	pollWakeMaxOpenConns   = 2
+	defaultConnMaxIdleTime = 5 * time.Minute
 )
 
 // Open opens a PG connection pool against dsn using pgx's database/sql
@@ -104,7 +115,7 @@ func openInternal(
 	// these GUCs are guaranteed on every pooled connection — not just the
 	// one that handled an out-of-band SET ExecContext.
 	connConfig.RuntimeParams["application_name"] = "kata"
-	connConfig.RuntimeParams["statement_timeout"] = "30s"
+	connConfig.RuntimeParams["statement_timeout"] = statementTimeout
 	connConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "60s"
 	connConfig.RuntimeParams["search_path"] = quoteIdentifier(pgConfig.Schema)
 	if readOnly {
@@ -173,9 +184,18 @@ func openInternal(
 		_ = s.Close()
 		return nil, fmt.Errorf("ping postgres idempotency coordinator: %w", err)
 	}
+	s.eventClockDB = newPostgresPool(*connConfig, eventClockMaxOpenConns, eventClockMaxIdleConns)
+	if err := s.eventClockDB.PingContext(ctx); err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("ping postgres event clock reader: %w", err)
+	}
 	s.federationLockDB = newPostgresPool(
 		*connConfig, federationLockMaxOpenConns, federationLockMaxIdleConns,
 	)
+	// Opened lazily: only a serving hub listens or publishes poll wakeups.
+	s.pollWakeDB = newPostgresPool(*connConfig, pollWakeMaxOpenConns, pollWakeMaxOpenConns)
+	// The store owns this context's lifetime; Close cancels it.
+	s.pollWakeCtx, s.stopPollWake = context.WithCancel(context.Background())
 	if err := s.federationLockDB.PingContext(ctx); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("ping postgres federation lock coordinator: %w", err)
@@ -197,8 +217,11 @@ func openInternal(
 	return s, nil
 }
 
+// wrapPostgresConnector lets a test observe the statements every pool runs.
+var wrapPostgresConnector = func(connector driver.Connector) driver.Connector { return connector }
+
 func newPostgresPool(connConfig pgx.ConnConfig, maxOpen, maxIdle int) *sql.DB {
-	pool := sql.OpenDB(stdlib.GetConnector(connConfig))
+	pool := sql.OpenDB(wrapPostgresConnector(stdlib.GetConnector(connConfig)))
 	pool.SetMaxOpenConns(maxOpen)
 	pool.SetMaxIdleConns(maxIdle)
 	pool.SetConnMaxIdleTime(defaultConnMaxIdleTime)
@@ -307,6 +330,13 @@ func (s *Store) bootstrap(ctx context.Context) (bool, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Migrations commit as one transaction, so canceling one long statement
+	// rolls back every earlier migration and the next start fails the same
+	// way. Lift the per-statement limit for this transaction, including the
+	// wait for another opener's migrations. ctx still ends the upgrade.
+	if _, err := tx.ExecContext(ctx, `SET LOCAL statement_timeout = 0`); err != nil {
+		return false, fmt.Errorf("lift statement limit for schema migrations: %w", err)
+	}
 	if err := acquireSchemaMigrationLock(ctx, tx); err != nil {
 		return false, fmt.Errorf("lock schema migrations: %w", err)
 	}

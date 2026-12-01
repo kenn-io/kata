@@ -91,6 +91,9 @@ func checkRunReferenceRestore(t *testing.T, source db.Storage, backend Backend) 
 	require.NoError(t, target.ImportReplay(t.Context(), compacted, db.ImportOptions{}))
 	retained, err := target.CronRun(t.Context(), project.ID, observed.Run.UID)
 	require.NoError(t, err)
+	// Names resolve at read time, so the restored run shows the job's current name.
+	require.Equal(t, "Edited review", *retained.JobName)
+	retained.JobName = observed.Run.JobName
 	require.Equal(t, observed.Run, retained)
 	return nil
 }
@@ -203,6 +206,11 @@ func checkRunCompactedProvenance(t *testing.T, _ db.Storage, backend Backend) er
 			require.NoError(t, err)
 			_, err = peer.EnableFederationPush(t.Context(), local.ID, current.PushCursorEventID)
 			require.NoError(t, err)
+			freshUID, err := uid.New()
+			require.NoError(t, err)
+			// Name only the workflow so the job reference cannot supply the refusal.
+			_, err = peer.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: local.ID, UID: freshUID, WorkflowUID: &workflow.UID, WorkflowDefinitionEventUID: &oldWorkflowEvent, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}})
+			require.ErrorIs(t, err, cron.ErrInvalid, "a compacted workflow identity alone cannot establish support for a fresh running observation")
 			bufferedUID, err := uid.New()
 			require.NoError(t, err)
 			buffered, err := peer.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: local.ID, UID: bufferedUID, JobUID: &job.UID, DefinitionEventUID: &oldJobEvent, WorkflowUID: &workflow.UID, WorkflowDefinitionEventUID: &oldWorkflowEvent, Actor: "worker", Status: "succeeded", Summary: cron.Summary{Version: 1}})

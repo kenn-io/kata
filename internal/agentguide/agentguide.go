@@ -3,67 +3,70 @@ package agentguide
 
 import "strings"
 
-// Contract is the marker-free agent workflow contract.
-const Contract = "Kata is the system of record for intent.\n\n" +
-	"- Never `kata delete` or `kata purge` without explicit user authorization.\n\n" +
-	`~~~dot
-digraph kata {
-  rankdir=TB; node [shape=box];
+// Contract is the marker-free agent workflow contract: the short core every
+// coding agent sees. Coordination detail lives in the quickstart fragments.
+const Contract = `Use kata for requested changes, not questions, explanations, or reviews that
+change nothing.
 
-  arrive   [shape=diamond label="Work arrives"];
-  search   [label="Search first:\nkata search \"<terms>\" --agent\nSame work: reuse the open issue, else create one.\nRelated work: link each hit with --parent <ref> | --related <ref>.\nIf create refuses a look-alike, reuse it;\n--force-new only if the work truly differs.\nNo bound workspace: refs are <project>#<id>,\nor pass --project <project>."];
-  route    [shape=diamond label="Work it, or delegate it?"];
+Before a change, search for an issue:
 
-  subgraph cluster_work {
-    label="";
-    claim  [label="Claim and mark it tracked:\nkata claim <ref>\nkata meta set <ref> work.attention ok"];
-    branch [label="If the work happens on a dedicated branch, stamp it once:\nkata meta set <ref> work.branch <branch>\nor bind at creation:\nkata create ... --meta work.branch=<branch> --idempotency-key <key>"];
-    live   [label="Keep state current:\nkata meta set <ref> work.attention stuck|needs-human|ok\nkata meta set <ref> work.attention_msg \"<why>\"\nstuck = blocked; needs-human = input/review; ok = unblocked.\nRecord progress:\nkata comment <ref> -m \"<what changed>\"\nRespond to a comment:\nkata comment <ref> --reply|--confirm|--refute|--supersede c:<id> -m \"<evidence>\"\nRequest attention:\nkata notify <ref> --to <actor>[/<teammate>] --message <reason>"];
-    claim -> branch -> live;
-  }
+    kata search "<one or two distinctive words>" --agent
 
-  subgraph cluster_delegate {
-    label="";
-    fanout [label="Tracked children: --parent <ref>, --meta work.branch=<branch>,\n--idempotency-key <key>, --json; capture .issue.short_id.\nSubagents: distinct KATA_TEAMMATE and\nKATA_INBOX_USER=<actor>/<teammate>; keep the actor.\nRead requests: kata inbox --for <actor>[/<teammate>].\nAfter handling: kata notify <ref> --to <actor>[/<teammate>] --clear."];
-    join   [label="Join with kata wait <refs> --until attention --any\nMatches needs-human or stuck; a close also completes the wait,\nand the reported reason distinguishes which. Use --timeout so a\nwrapper can tell timeout from satisfaction."];
-    coord  [label="Read delegated work.*; never write it."];
-    fanout -> join -> coord;
-  }
+Search matches every word. Reuse an open issue, or create one:
 
-  done     [shape=diamond label="Verified complete?"];
-  close    [label="kata close <ref> --done --message \"<scope and verification, 40+ chars>\"\n--evidence commit:<sha> | pr:<url> | test:<cmd> | reviewed-paths:<path>\n(or --commit, --pr, --test, --reviewed)"];
-  retire   [label="kata close <ref> --message \"<why>\"\n--duplicate-of <ref> | --superseded-by <ref> (20+ chars)\n| --wontfix (60+ chars)"];
-  review   [label="kata label add <ref> needs-review --comment \"<what remains>\""];
-  park     [shape=diamond label="Park it?"];
-  schedule [label="kata schedule <ref> <date-or-time>\nsets scheduled_on; clear with -"];
-  someday  [label="kata meta set <ref> someday true --json-value\nclear with kata meta unset <ref> someday"];
+    kata create "<title>" --body "<what and why>" --idempotency-key <key> --agent
 
-  arrive -> search -> route;
-  route -> claim   [label="work it"];
-  route -> fanout  [label="delegate it"];
-  route -> park    [label="record only"];
-  live  -> done;
-  coord -> done;
-  done -> close    [label="yes"];
-  done -> retire   [label="duplicate, superseded or dropped"];
-  done -> park     [label="no"];
-  park -> schedule [label="start date known"];
-  park -> someday  [label="start date unknown"];
-  park -> review   [label="needs review"];
-}
-~~~
+Labels p0 through p4 and labels starting with priority: are rejected; use --priority.
 
-Inbox reads stay in the selected project. For cross-project work, use kata inbox --for <actor>[/<teammate>] --all without --project or --workspace.
+If create reports a look-alike, reuse it unless the work differs (--force-new).
+Link related work with --related <ref>, or its parent with --parent <ref>.
 
-Parent links group work; they do not gate readiness, but a parent cannot close with open children.
-Use --blocks <dependent> / --blocked-by <prerequisite> only for real prerequisites; they gate kata ready.
-Use --related <ref> for context only. kata wait observes state without requiring a dependency edge.
+` + ClaimRules + `When asked only to record something, create the issue and stop.
 
-One writer per key: only write your own work.*. Ignore work.* on closed issues; never write it there.
-Before stopping, close completed work or update both work.attention and work.attention_msg for the handoff.
+` + CommentRules + `
+Close verified work with a message of 40+ characters and evidence.
+For work without a PR:
 
-Schedule/someday defer work; deadlines don’t. kata deadline <ref> <date-or-time> sets deadline_on without changing readiness.
-Reached schedules and deadlines use notify.* for the current owner, or the author when unowned; clear with kata notify <ref> --to <recipient> --clear.
+    kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
+
+Never run kata delete or kata purge unless the user asks for that exact action.
+
+For subagents, inboxes, attention signals, scheduling, and relationship rules,
+run kata quickstart.
+`
+
+// ClaimRules says how to claim and renew. A timed claim lets Kata flag the
+// issue for a human when an agent stops without handing it off.
+const ClaimRules = `Claim before you work:
+
+    kata claim <ref> --if-unowned --ttl 2h --agent
+
+Renew before expiry by claiming again with --ttl, without --if-unowned.
+`
+
+// CommentRules says what a comment is for and how to pass its text. Its
+// heredoc uses <<- so the tab-indented body and terminator stay copyable at
+// the indentation of the surrounding command blocks.
+const CommentRules = `Comment only with findings a later reader needs. Pass the text through a
+quoted heredoc so the shell leaves backticks and $ alone; replies such as
+--reply c:<id> take --body-stdin too:
+
+    kata comment <ref> --body-stdin --agent <<-'EOF'
+	<finding>
+	EOF
+
+Correct your own comment with kata comment edit <ref> <comment-uid>. Keep
+live status in work.attention_msg and an open PR's URL in work.pr_url:
+
+    kata meta set <ref> work.attention_msg "<what remains>"
+    kata meta set <ref> work.pr_url <url>
+
+A PR that is open and not merged is unfinished. If you stop before the work is
+done, leave the issue open, update work.attention and work.attention_msg, and
+run kata label add <ref> needs-review.
+
+Close a done issue that has a PR with --pr <url>; otherwise --commit <sha> or
+--test "<command>" is valid evidence.
 `
 
 // Quickstart is the full CLI agent briefing: every fragment, in order.
@@ -84,6 +87,7 @@ type Fragment struct{ ID, Text string }
 var Fragments = []Fragment{
 	{"intro", fragIntro},
 	{"closing", fragClosing},
+	{"comments", CommentRules + "\n"},
 	{"output-flags", fragOutputFlags},
 	{"real-work", fragRealWork},
 	{"search-create-update", fragSearchCreateUpdate},
@@ -91,6 +95,7 @@ var Fragments = []Fragment{
 	{"scheduling", fragScheduling},
 	{"relationships", fragRelationships},
 	{"teammates", fragTeammates},
+	{"coordination", fragCoordination},
 	{"mutation-comments", fragMutationComments},
 	{"destructive", fragDestructive},
 	{"events", fragEvents},
@@ -102,7 +107,11 @@ const fragIntro = `# kata agent quickstart
 
 Use kata as the shared issue ledger for this workspace.
 
-1. Run from the workspace (--workspace overrides; --project picks
+1. Find the right command by describing the task:
+
+      kata cli search "<task>"
+
+   Run from the workspace (--workspace overrides; --project picks
    another). Author = $KATA_AUTHOR > $USER > git user.name.
    No bound workspace: use <project>#<id> refs or --project <project>.
    Issue refs are short_ids derived from each issue's ULID (e.g. abc4).
@@ -112,9 +121,7 @@ Use kata as the shared issue ledger for this workspace.
 `
 
 const fragClosing = `2. Closing an issue asserts that the work is complete. If the work is
-   not done, DO NOT close. Instead:
-
-      kata label add <ref> needs-review --comment "<what remains>"
+   not done, DO NOT close; hand it off as the comment rules below say.
 
    When done, use a message of 40+ characters and typed --evidence:
 
@@ -143,7 +150,8 @@ const fragClosing = `2. Closing an issue asserts that the work is complete. If t
                       --evidence "no-change-audit:schema unchanged after review" \
                       --reviewed internal/db/schema.sql
 
-   The daemon refuses parent-close while open children remain. Reviewers
+   Closing the last open child hints at its open parent. The
+   daemon refuses parent-close while open children remain. Reviewers
    can replay activity with kata audit closes and undo a specific lazy
    close with kata reopen <ref>.
 
@@ -189,17 +197,19 @@ const fragSearchCreateUpdate = `3. Search before creating:
 
    kata show abc4 --agent
    kata show --project foo abc4 --agent
-   kata comment abc4 --body "Found another reproduction path." --agent
+   kata comment abc4 --body-stdin --agent <<-'EOF'
+	Found another reproduction path.
+	EOF
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
 
    Answer a specific comment with a typed reply, using the handle shown
-   by kata show. --confirm and --refute take evidence in the body:
+   by kata show. --confirm and --refute take evidence in the body. Use
+   --reply, --confirm, --refute, or --supersede the same way:
 
-   kata comment abc4 --reply c:xbzxrq -m "This builds on the finding." --agent
-   kata comment abc4 --confirm c:xbzxrq -m "Reproduced with the documented retry steps." --agent
-   kata comment abc4 --refute c:xbzxrq -m "Still fails when the connection drops twice." --agent
-   kata comment abc4 --supersede c:xbzxrq -m "The updated finding replaces this one." --agent
+   kata comment abc4 --confirm c:xbzxrq --body-stdin --agent <<-'EOF'
+	Reproduced with the documented retry steps.
+	EOF
 
 `
 
@@ -211,8 +221,9 @@ const fragClaiming = `6. Find and claim available work (multi-agent environments
    # Inspect the filtered queue
    kata ready --unowned --label bug --no-label blocked --agent
 
-   # Claim it (fails if already assigned to another actor)
-   kata claim <ref>
+   # Claim it with a time limit (fails if already assigned to another actor).
+   # Renew before it expires by claiming again with --ttl, without --if-unowned.
+   kata claim <ref> --if-unowned --ttl 2h
 
    # Release ownership only if you still own it
    kata unassign <ref> --expect-owner <your-actor>
@@ -239,7 +250,8 @@ const fragScheduling = `7. Use native planning dates deliberately:
    kata meta unset <ref> someday
 
    Date and time values accept YYYY-MM-DD, local YYYY-MM-DDTHH:MM[:SS],
-   or an RFC 3339 UTC instant ending in Z.
+   optionally followed by [IANA/Zone], or an RFC 3339 UTC instant ending in Z.
+   Without a zone, Kata uses the issue timezone, daemon timezone, or UTC when resolving it.
 
    Reached schedules and deadlines use notify.* to surface in the current
    owner's inbox, or the author's inbox when unowned. They wait behind an
@@ -270,10 +282,16 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
 
    export KATA_TEAMMATE=teammate-1
    export KATA_INBOX_USER=coordinator/teammate-1
-   kata comment abc4 --body "Checked the retry path"
+   kata comment abc4 --body-stdin <<-'EOF'
+	The retry path reuses the original export ID.
+	EOF
    kata create "Check retry behavior" --parent abc4 --idempotency-key retry-teammate-1
-   kata --teammate=teammate-2 comment abc4 --body "Independent review"
-   kata --teammate='' comment abc4 --body "Coordinator summary"
+   kata --teammate=teammate-2 comment abc4 --body-stdin <<-'EOF'
+	A retry after a timeout creates a second export.
+	EOF
+   kata --teammate='' comment abc4 --body-stdin <<-'EOF'
+	Both retry findings trace to the missing export ID check.
+	EOF
    kata notify abc4 --to coordinator --message "Please decide"
    kata notify abc4 --to coordinator/teammate-1 --message "Please check the update"
    kata inbox --for coordinator/teammate-1
@@ -310,9 +328,34 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    child issue and claim it:
 
       kata create "fix retry handling" --parent <ref> --idempotency-key retry-child
-      kata claim <child>
+      kata claim <child> --if-unowned --ttl 2h
 
    Comments record findings; child issues track owned work.
+
+`
+
+const fragCoordination = `   Coordinate tracked work through work.* metadata when a coordinator or
+   dashboard watches it. Each agent writes only its own work.* keys, and
+   never on closed issues:
+
+   kata meta set <ref> work.attention ok           # actively working
+   kata meta set <ref> work.attention stuck        # blocked
+   kata meta set <ref> work.attention needs-human  # wants input or review
+   kata meta set <ref> work.attention_msg "<why>"
+   kata meta set <ref> work.branch <branch>        # once, for branch work
+   kata meta set <ref> work.pr_url <url>           # the open PR
+
+   Before stopping on watched work, close it or update both
+   work.attention and work.attention_msg for the hand-off.
+
+   A coordinator creates delegated children with --parent <ref>,
+   --meta work.branch=<branch>, and an idempotency key. It reads their
+   work.* but never writes it, and joins with:
+
+   kata wait <refs> --until attention --any --timeout 30m
+
+   needs-human or stuck completes the wait; so does a close, and the
+   reported reason says which.
 
 `
 
@@ -320,7 +363,11 @@ const fragMutationComments = `10. To leave context alongside a mutation, pass --
    close, reopen, edit, assign, unassign, or label add/rm. The
    mutation lands first; the comment is appended in a follow-up call.
    If the comment call fails, the error names the issue so you can
-   retry with kata comment <ref> --body ...
+   retry with a quoted heredoc:
+
+   kata comment <ref> --body-stdin <<-'EOF'
+	<text>
+	EOF
 
 `
 

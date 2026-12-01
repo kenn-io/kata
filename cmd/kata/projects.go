@@ -481,6 +481,11 @@ func projectsShowCmd() *cobra.Command {
 			} else {
 				var err error
 				project, err = resolveProjectSelector(a, args[0])
+				var cliErr *cliError
+				if errors.As(err, &cliErr) && cliErr.Kind == kindNotFound {
+					// The daemon answers an archived project with the restore hint.
+					project, err = resolveProjectSelectorIncludingArchived(a, args[0])
+				}
 				if err != nil {
 					return err
 				}
@@ -603,10 +608,11 @@ func loadProjectRefsIncludingArchived(a daemonAPI) ([]projectRef, error) {
 }
 
 func loadProjectRefsWithArchived(a daemonAPI, includeArchived bool) ([]projectRef, error) {
-	query := &generated.ListProjectsQuery{}
+	include := "aliases"
 	if includeArchived {
-		query.Include = new("archived")
+		include = "archived,aliases"
 	}
+	query := &generated.ListProjectsQuery{Include: &include}
 	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 	if err != nil {
 		return nil, err
@@ -618,29 +624,33 @@ func loadProjectRefsWithArchived(a daemonAPI, includeArchived bool) ([]projectRe
 	if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return nil, err
 	}
-	bs := response.Body
 	var list struct {
 		Projects []projectRef `json:"projects"`
 	}
-	if err := json.Unmarshal(bs, &list); err != nil {
+	if err := json.Unmarshal(response.Body, &list); err != nil {
 		return nil, err
 	}
+	// Daemons on API 0.77.0+ honor include=aliases and always return a JSON
+	// array (including [] when a project has none), leaving Aliases non-nil.
+	// Older daemons ignore unknown include tokens and omit the field; fetch
+	// those aliases per project so alias selectors and detach keep working.
 	for i := range list.Projects {
-		if list.Projects[i].DeletedAt != nil {
+		if list.Projects[i].DeletedAt != nil || list.Projects[i].Aliases != nil {
 			continue
 		}
-		response, callErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{PathParams: &generated.ShowProjectPath{ProjectID: list.Projects[i].ID}})
-		if response == nil {
-			return nil, externalCLITransportError(response, callErr)
+		showResp, showErr := apiClient.ShowProjectWithResponse(a.ctx, &generated.ShowProjectRequestOptions{
+			PathParams: &generated.ShowProjectPath{ProjectID: list.Projects[i].ID},
+		})
+		if showResp == nil {
+			return nil, externalCLITransportError(showResp, showErr)
 		}
-		if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		if err := externalCLIResponseError(showResp.StatusCode, showResp.Body, showErr); err != nil {
 			return nil, err
 		}
-		detail := response.Body
 		var show struct {
 			Aliases []projectAliasRef `json:"aliases"`
 		}
-		if err := json.Unmarshal(detail, &show); err != nil {
+		if err := json.Unmarshal(showResp.Body, &show); err != nil {
 			return nil, err
 		}
 		list.Projects[i].Aliases = show.Aliases

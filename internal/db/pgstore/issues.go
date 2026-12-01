@@ -17,7 +17,7 @@ import (
 )
 
 const issueColumns = `i.id, i.uid, i.project_id, p.uid, i.short_id, i.title, i.body, i.status,
-       i.closed_reason, i.owner, i.assignment_expires_on, i.priority, i.author, i.metadata, i.revision, i.recurrence_id,
+       i.closed_reason, i.owner, i.assignment_expires_on, i.priority, i.author, i.metadata, i.revision, i.content_revision, i.recurrence_id,
        i.occurrence_key, i.created_at, i.updated_at, i.closed_at, i.deleted_at, ` + issueAttributionColumn
 
 const issueSelect = `SELECT ` + issueColumns + `
@@ -27,54 +27,6 @@ const scheduledIssueSelect = `SELECT ` + issueColumns + `, schedule_recurrence.t
   FROM issues i
   JOIN projects p ON p.id = i.project_id
   LEFT JOIN recurrences schedule_recurrence ON schedule_recurrence.id = i.recurrence_id`
-
-type issueCreatedPayload struct {
-	UID                    string                 `json:"uid"`
-	ShortID                string                 `json:"short_id"`
-	Title                  string                 `json:"title"`
-	Body                   string                 `json:"body"`
-	Author                 string                 `json:"author"`
-	Owner                  *string                `json:"owner,omitempty"`
-	AssignmentExpiresOn    *string                `json:"assignment_expires_on,omitempty"`
-	Priority               *int64                 `json:"priority,omitempty"`
-	Status                 string                 `json:"status"`
-	ClosedReason           *string                `json:"closed_reason,omitempty"`
-	ClosedAt               *string                `json:"closed_at,omitempty"`
-	DeletedAt              *string                `json:"deleted_at,omitempty"`
-	Metadata               jsontext.Value         `json:"metadata"`
-	Labels                 []string               `json:"labels,omitempty"`
-	Links                  []createdLink          `json:"links,omitempty"`
-	Comments               []issueSnapshotComment `json:"comments,omitempty"`
-	CreatedAt              string                 `json:"created_at"`
-	UpdatedAt              string                 `json:"updated_at,omitempty"`
-	Revision               int64                  `json:"revision,omitzero"`
-	IdempotencyKey         string                 `json:"idempotency_key,omitempty"`
-	IdempotencyFingerprint string                 `json:"idempotency_fingerprint,omitempty"`
-	RecurrenceUID          string                 `json:"recurrence_uid,omitempty"`
-	OccurrenceKey          string                 `json:"occurrence_key,omitempty"`
-	Source                 string                 `json:"source,omitempty"`
-	ExternalID             string                 `json:"external_id,omitempty"`
-}
-
-type createdLink struct {
-	Type       string `json:"type"`
-	ToShortID  string `json:"to_short_id,omitempty"`
-	ToIssueUID string `json:"to_issue_uid,omitempty"`
-	Incoming   bool   `json:"incoming,omitzero"`
-	Author     string `json:"author,omitempty"`
-	CreatedAt  string `json:"created_at,omitempty"`
-}
-
-type issueSnapshotComment struct {
-	ReplyToUID string `json:"reply_to_uid,omitempty"`
-	ReplyKind  string `json:"reply_kind,omitempty"`
-	EditedAt   string `json:"edited_at,omitempty"`
-	CommentUID string `json:"comment_uid"`
-	Author     string `json:"author"`
-	Teammate   string `json:"teammate,omitempty"`
-	Body       string `json:"body"`
-	CreatedAt  string `json:"created_at"`
-}
 
 // CreateIssue persists the initial issue projection and its creation event in
 // one serializable transaction.
@@ -162,20 +114,30 @@ func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateI
 				return mapSQLError(err, nil)
 			}
 		}
-		linkPayloads := make([]createdLink, 0, len(links))
+		linkPayloads := make([]db.IssueDocumentLink, 0, len(links))
+		targetIDs := make([]int64, 0, len(links))
+		for _, link := range links {
+			targetIDs = append(targetIDs, link.ToNumber)
+		}
+		// Lock existing target issues in ascending ID order before
+		// inspecting and advancing their revisions to avoid lock-upgrade
+		// and cross-order deadlocks under concurrent issue creations.
+		if err := lockIssuesByIDOrderTx(ctx, tx, targetIDs...); err != nil {
+			return err
+		}
 		for _, link := range links {
 			var targetID int64
 			var targetUID, targetShortID, targetProjectUID, targetProjectName string
 			var targetProjectArchived bool
 			// Sharing the project row lock serializes against RemoveProject's
 			// FOR UPDATE, so an archival cannot commit between this check and
-			// the link insert.
+			// the link insert. The target issue row is already locked FOR UPDATE above.
 			err := tx.QueryRowContext(ctx,
 				`SELECT i.id, i.uid, i.short_id, p.uid, p.name, p.deleted_at IS NOT NULL
 				   FROM issues i
 				   JOIN projects p ON p.id = i.project_id
 				  WHERE i.id = $1 AND i.deleted_at IS NULL
-				  FOR SHARE OF i, p`, link.ToNumber,
+				  FOR SHARE OF p`, link.ToNumber,
 			).Scan(&targetID, &targetUID, &targetShortID, &targetProjectUID, &targetProjectName, &targetProjectArchived)
 			if errors.Is(err, sql.ErrNoRows) {
 				return db.ErrInitialLinkTargetNotFound
@@ -214,12 +176,15 @@ func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateI
 				fromID, toID, fromUID, toUID, link.Type, effectiveActor); err != nil {
 				return mapSQLError(err, linkConstraintErrors)
 			}
-			linkPayloads = append(linkPayloads, createdLink{
+			linkPayloads = append(linkPayloads, db.IssueDocumentLink{
 				Type: link.Type, ToShortID: targetShortID, ToIssueUID: targetUID,
 				Incoming: link.Incoming, Author: effectiveActor,
 			})
 		}
-		payload, err := json.Marshal(issueCreatedPayload{
+		if err := bumpIssueRevisionsTx(ctx, tx, targetIDs); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(db.IssueDocumentPayload{
 			UID: issueUID, ShortID: shortIDValue, Title: params.Title, Body: params.Body,
 			Author: effectiveActor, Owner: owner, Priority: params.Priority, Status: "open",
 			Metadata: metadataBlob, Labels: labels, Links: linkPayloads, CreatedAt: createdAt,
@@ -306,7 +271,7 @@ func (s *Store) IssuesByUIDs(ctx context.Context, uids []string, include db.Incl
 	return issues, mapSQLError(rows.Err(), nil)
 }
 
-// IssueUIDPrefixMatch returns deterministic UID-prefix matches.
+// IssueUIDPrefixMatch returns case-sensitive UID-prefix matches in byte order.
 func (s *Store) IssueUIDPrefixMatch(
 	ctx context.Context,
 	prefix string,
@@ -316,14 +281,24 @@ func (s *Store) IssueUIDPrefixMatch(
 	if limit <= 0 {
 		limit = 20
 	}
-	query := issueSelect + ` WHERE i.uid LIKE $1 || '%'`
-	if include == db.IncludeDeletedNo {
+	query := issueSelect + ` WHERE i.uid LIKE $1`
+	args := []any{prefix + "%"}
+	if _, restricted := db.AuthorizedProjects(ctx); restricted {
+		// Bound each project's candidates before combining the authorized projects.
+		query = `SELECT ` + issueColumns + ` FROM projects p JOIN LATERAL (
+SELECT candidate.id FROM issues candidate WHERE candidate.project_id = p.id AND candidate.uid LIKE $1`
+		if include == db.IncludeDeletedNo {
+			query += ` AND candidate.deleted_at IS NULL`
+		}
+		query += ` ORDER BY candidate.uid USING ~<~ LIMIT $2) matches ON true
+JOIN issues i ON i.id = matches.id WHERE `
+		args = append(args, limit)
+		query += authorizedProjectPredicate(ctx, "p.uid", &args)
+	} else if include == db.IncludeDeletedNo {
 		query += ` AND i.deleted_at IS NULL`
 	}
-	args := []any{prefix}
-	query += " AND " + authorizedIssuePredicate(ctx, "i.project_id", &args)
 	args = append(args, limit)
-	query += fmt.Sprintf(` ORDER BY i.uid ASC LIMIT $%d`, len(args))
+	query += fmt.Sprintf(` ORDER BY i.uid USING ~<~ LIMIT $%d`, len(args))
 	rows, err := s.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
@@ -353,6 +328,9 @@ func buildListIssuesQuery(ctx context.Context, params db.ListIssuesParams, count
 	appendIssueScopePostgres(&scopeFilter, &args, params.IssueScope)
 	if scopeFilter.Len() > 0 {
 		conditions = append(conditions, strings.TrimPrefix(scopeFilter.String(), " AND "))
+	}
+	if params.ExactTitle != "" {
+		add(`i.title COLLATE "C" = $%d`, params.ExactTitle)
 	}
 	if params.Status != "" {
 		add("i.status = $%d", params.Status)
@@ -409,6 +387,9 @@ func buildListIssuesQuery(ctx context.Context, params db.ListIssuesParams, count
 	}
 	if params.OldestFirst {
 		order = `i.created_at ASC, i.id ASC`
+	}
+	if params.ShortestBodyFirst {
+		order = `length(i.body), i.id`
 	}
 	query := issueSelect + ` WHERE ` + strings.Join(conditions, " AND ") + ` ORDER BY ` + order
 	if params.Limit > 0 {
@@ -690,7 +671,7 @@ func issueDestinations(issue *db.Issue, assignmentExpiresOn, closedAt, deletedAt
 	return []any{
 		&issue.ID, &issue.UID, &issue.ProjectID, &issue.ProjectUID, &issue.ShortID,
 		&issue.Title, &issue.Body, &issue.Status, &issue.ClosedReason, &issue.Owner, assignmentExpiresOn,
-		&issue.Priority, &issue.Author, &issue.Metadata, &issue.Revision, &issue.RecurrenceID,
+		&issue.Priority, &issue.Author, &issue.Metadata, &issue.Revision, &issue.ContentRevision, &issue.RecurrenceID,
 		&issue.OccurrenceKey, (*storedTime)(&issue.CreatedAt), (*storedTime)(&issue.UpdatedAt),
 		closedAt, deletedAt, &issue.AttributionView,
 	}

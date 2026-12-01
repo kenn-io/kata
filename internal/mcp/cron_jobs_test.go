@@ -348,3 +348,80 @@ func TestCronReadonlyAndIssueScopedCredentials(t *testing.T) {
 	}
 	require.Empty(t, cronOK(t, f.session, "cron_jobs", map[string]any{})["jobs"])
 }
+
+func TestCronJobInputs(t *testing.T) {
+	f := newCronFixture(t)
+	id := cronNewUID(t, f.session)
+	definition := cronDefinition()
+	definition["options"] = map[string]any{"inputs": map[string]any{"empty_default": map[string]any{"type": "string", "default": ""}, "empty_fixed": map[string]any{"type": "string"}, "number": map[string]any{"type": "int", "default": 4}, "flag": map[string]any{"type": "bool", "default": true}, "unset": map[string]any{"type": "string"}}, "input_values": map[string]any{"empty_fixed": ""}}
+	cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Fixture", "definition": definition}, "job")
+	result := cronOK(t, f.session, "cron_job_inputs", map[string]any{"uid": id})
+	require.Equal(t, id, result["job_uid"])
+	require.Equal(t, "job", result["declared_by"])
+	inputs := result["inputs"].([]any)
+	require.Equal(t, "", inputs[0].(map[string]any)["value"])
+	require.Equal(t, "", inputs[1].(map[string]any)["value"])
+	require.Equal(t, true, inputs[2].(map[string]any)["value"])
+	require.Equal(t, float64(4), inputs[3].(map[string]any)["value"])
+	require.NotContains(t, inputs[4].(map[string]any), "value")
+}
+
+func TestCronJobInputsRequiresDaemonVersion(t *testing.T) {
+	_, wrapped, session, _, _, _, _ := mcpFixedScopeFixture(t)
+	wrapped.requestsMu.Lock()
+	wrapped.healthAPIVersion = "0.75.0"
+	wrapped.requestsMu.Unlock()
+	result := cronCall(t, session, "cron_job_inputs", map[string]any{"uid": "01J00000000000000000000010"})
+	require.True(t, result.IsError)
+	require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.76.0 or newer")
+}
+
+func TestCronFederatedAuthors(t *testing.T) {
+	f := newCronFixture(t)
+	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
+	s := connectTestServerWithOptions(t, Options{Client: f.client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: actor, Version: "test"})
+	assertResult := func(out map[string]any, key, field string) map[string]any {
+		t.Helper()
+		record := out[key].(map[string]any)
+		require.Equal(t, "Ana", record[field])
+		if events, ok := out["events"].([]any); ok {
+			for _, event := range events {
+				require.Equal(t, "Ana", event.(map[string]any)["actor"])
+			}
+		}
+		return record
+	}
+	for _, kind := range []string{"job", "workflow"} {
+		definition := cronDefinition()
+		if kind == "workflow" {
+			definition = cronWorkflowDefinition()
+		}
+		id := cronNewUID(t, s)
+		args := map[string]any{"uid": id, "name": "Fixture", "definition": definition}
+		record := assertResult(cronOK(t, s, "cron_"+kind+"_create", args), kind, "author")
+		assertResult(cronOK(t, s, "cron_"+kind, map[string]any{"uid": id}), kind, "author")
+		list := cronOK(t, s, "cron_"+kind+"s", map[string]any{})[kind+"s"].([]any)
+		require.Len(t, list, 1)
+		require.Equal(t, "Ana", list[0].(map[string]any)["author"])
+		if kind == "job" {
+			stored, err := f.client.ShowCronJob(t.Context(), &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: f.project.ID, CronUID: id}})
+			require.NoError(t, err)
+			require.Equal(t, actor, stored.Job.Author)
+			runID := cronNewUID(t, s)
+			observe := cronObservation(runID, record)
+			observe["definition_event_uid"] = record["definition_event_uid"]
+			assertResult(cronOK(t, s, "cron_run_observe", observe), "run", "actor")
+			assertResult(cronOK(t, s, "cron_run", map[string]any{"uid": runID}), "run", "actor")
+			runs := cronOK(t, s, "cron_runs", map[string]any{})["runs"].([]any)
+			require.Len(t, runs, 1)
+			require.Equal(t, "Ana", runs[0].(map[string]any)["actor"])
+			raw, err := f.store.CronRun(t.Context(), f.project.ID, runID)
+			require.NoError(t, err)
+			require.Equal(t, actor, raw.Actor)
+		} else {
+			stored, err := f.client.ShowCronWorkflow(t.Context(), &generated.ShowCronWorkflowRequestOptions{PathParams: &generated.ShowCronWorkflowPath{ProjectID: f.project.ID, CronUID: id}})
+			require.NoError(t, err)
+			require.Equal(t, actor, stored.Workflow.Author)
+		}
+	}
+}

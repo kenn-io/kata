@@ -24,6 +24,7 @@ var federationEventTypes = []federationEventType{
 	{name: "issue.moved", version: 30, feature: IssueMoveEventFeature},
 	{name: "issue.snapshot", version: 30, snapshot: true},
 	{name: "issue.updated", version: 30},
+	{name: RepeatedImportEventType, version: 30, feature: RepeatedAdoptionEventFeature},
 	{name: "issue.closed", version: 30},
 	{name: "issue.reopened", version: 30},
 	{name: "issue.soft_deleted", version: 30},
@@ -90,14 +91,27 @@ const commentReplyWireVersion = 32
 
 // FederationEventPayloadWireVersion is FederationEventWireVersion raised to
 // commentReplyWireVersion when a comment or issue document carries a reply
-// link, so hubs that predate replies refuse the push as schema skew.
+// link, so hubs that predate replies refuse the push as schema skew. Workflow
+// payloads may also require an additional feature without a wire version bump.
 func FederationEventPayloadWireVersion(kind string, payload jsontext.Value) (int, string, error) {
 	version, feature, err := FederationEventWireVersion(kind)
 	if err != nil {
 		return 0, "", err
 	}
+	// Reference formats can widen an existing event type without changing its
+	// wire schema version. Senders must negotiate those payload features too.
+	required, err := PayloadRequiredFeatures(kind, string(payload))
+	if err != nil {
+		return 0, "", err
+	}
+	feature = MergeEventFeatures(feature, required)
 	if payloadCarriesCommentReply(kind, payload) {
 		version = max(version, commentReplyWireVersion)
+	}
+	if zoned, err := payloadZonedDateFeature(kind, string(payload)); err != nil {
+		return 0, "", err
+	} else if zoned != "" {
+		feature = MergeEventFeatures(feature, zoned)
 	}
 	return version, feature, nil
 }
@@ -135,6 +149,17 @@ func IsFederationSnapshotEvent(kind string) bool {
 func isCronDefinitionEvent(kind string) bool {
 	_, ok := lookupFederationEventType(kind)
 	return ok && (strings.HasPrefix(kind, "cron.job.") || strings.HasPrefix(kind, "cron.workflow."))
+}
+
+// CronDefinitionEventTypesSQL is the quoted SQL list of cron definition types.
+func CronDefinitionEventTypesSQL() string {
+	var names []string
+	for _, declared := range federationEventTypes {
+		if isCronDefinitionEvent(declared.name) {
+			names = append(names, declared.name)
+		}
+	}
+	return sqlStringList(names)
 }
 
 // FederationPushEventTypesSQL is the quoted SQL list of every event type a

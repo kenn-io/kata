@@ -2,7 +2,10 @@ package sqlitestore
 
 import (
 	"context"
+	"database/sql/driver"
 	"time"
+
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 // LinksChangedPayloadForTest exposes linksChangedPayload to external tests so
@@ -40,4 +43,22 @@ func InstallRelayHistoryFullScanObserverForTest(store *Store, observe func()) fu
 // without RetryTransient, so tests can observe a lost writer race directly.
 func MaterializeFederatedProjectOnceForTest(ctx context.Context, store *Store, projectID int64) error {
 	return store.materializeFederatedProject(ctx, projectID)
+}
+
+const EventSelectForTest = eventSelect
+
+var ScanEventForTest = scanEvent
+
+// CountStatementsForTest wraps the SQLite driver used by stores opened after
+// this call, so they count statements run under a sqlcount.Counter context.
+func CountStatementsForTest() func() {
+	previous := registeredSQLiteDriver
+	registeredSQLiteDriver = func() (driver.Driver, error) {
+		inner, err := previous()
+		if err != nil {
+			return nil, err
+		}
+		return sqlcount.WrapDriver(inner), nil
+	}
+	return func() { registeredSQLiteDriver = previous }
 }

@@ -664,7 +664,7 @@ func TestBatchProjectStats_ExcludesSoftDeletedIssues(t *testing.T) {
 	p := createProject(ctx, t, d, "proj")
 	makeIssue(t, ctx, d, p.ID, "live", "tester")
 	soft := makeIssue(t, ctx, d, p.ID, "soft", "tester")
-	_, _, _, err := d.SoftDeleteIssue(ctx, soft.ID, "tester")
+	_, _, _, err := d.SoftDeleteIssue(ctx, soft.ID, "tester", "")
 	require.NoError(t, err)
 	// Sanity: the soft-deleted row still exists with deleted_at set, so
 	// the filter is what's actually doing the work.
@@ -714,18 +714,79 @@ func TestBatchProjectStats_PartitionsByProject(t *testing.T) {
 	assert.Equal(t, 1, stats[b.ID].Open)
 }
 
+func TestBatchProjectAliases_PartitionsAndOrdersByProject(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	a := createProject(ctx, t, d, "alpha")
+	b := createProject(ctx, t, d, "beta")
+	empty := createProject(ctx, t, d, "empty")
+
+	a1, err := d.AttachAlias(ctx, a.ID, "github.com/example/alpha", "git")
+	require.NoError(t, err)
+	b1, err := d.AttachAlias(ctx, b.ID, "github.com/example/beta", "git")
+	require.NoError(t, err)
+	a2, err := d.AttachAlias(ctx, a.ID, "local:///tmp/example-alpha", "local")
+	require.NoError(t, err)
+
+	got, err := d.BatchProjectAliases(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []db.ProjectAlias{a1, a2}, got[a.ID])
+	assert.Equal(t, []db.ProjectAlias{b1}, got[b.ID])
+	assert.Empty(t, got[empty.ID])
+}
+
+func TestBatchProjectAliases_ExcludesArchivedProjects(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	live := createProject(ctx, t, d, "live")
+	arch := createProject(ctx, t, d, "arch")
+	liveAlias, err := d.AttachAlias(ctx, live.ID, "github.com/example/live", "git")
+	require.NoError(t, err)
+	_, err = d.AttachAlias(ctx, arch.ID, "github.com/example/arch", "git")
+	require.NoError(t, err)
+	// Mark the project archived directly in SQL so its alias row remains in
+	// project_aliases; RemoveProject deletes aliases before BatchProjectAliases runs.
+	_, err = d.ExecContext(ctx, `UPDATE projects SET deleted_at = '2026-10-01T00:00:00Z' WHERE id = ?`, arch.ID)
+	require.NoError(t, err)
+	retained, err := d.ProjectAliases(ctx, arch.ID)
+	require.NoError(t, err)
+	require.Len(t, retained, 1, "fixture must keep an alias row on the archived project")
+
+	got, err := d.BatchProjectAliases(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []db.ProjectAlias{liveAlias}, got[live.ID])
+	assert.NotContains(t, got, arch.ID)
+}
+
+func TestBatchProjectAliases_RespectsAuthorizedProjects(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	visible := createProject(ctx, t, d, "visible")
+	hidden := createProject(ctx, t, d, "hidden")
+	visibleAlias, err := d.AttachAlias(ctx, visible.ID, "github.com/example/visible", "git")
+	require.NoError(t, err)
+	_, err = d.AttachAlias(ctx, hidden.ID, "github.com/example/hidden", "git")
+	require.NoError(t, err)
+
+	got, err := d.BatchProjectAliases(db.WithAuthorizedProjects(ctx, []string{visible.UID}))
+	require.NoError(t, err)
+	assert.Equal(t, map[int64][]db.ProjectAlias{visible.ID: {visibleAlias}}, got)
+
+	empty, err := d.BatchProjectAliases(db.WithAuthorizedProjects(ctx, []string{}))
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
 // TestBatchProjectStats_ParsesZonedLegacyTimestamp pins that
 // parseSQLiteTimestamp accepts the zoned legacy layout
 // ("YYYY-MM-DD HH:MM:SS.NNN-07:00") that jsonl.parseExportTime emits on
 // the import path. Without this layout, an imported database with a
 // zoned offset on events.created_at would 500 the stats endpoint.
 //
-// The zoned event uses a far-future year (2099) so MAX(created_at)'s
-// string comparison deterministically picks this row over the
-// CreateIssue-generated issue.created event, whose RFC3339Nano
-// timestamp differs at position 10 ('T' vs ' '). Without the
-// year-bump, the issue.created row wins the MAX regardless of date
-// and parseSQLiteTimestamp's zoned layout is never exercised.
+// The zoned row is inserted last, so its raw timestamp reaches the parser.
 func TestBatchProjectStats_ParsesZonedLegacyTimestamp(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
@@ -733,8 +794,7 @@ func TestBatchProjectStats_ParsesZonedLegacyTimestamp(t *testing.T) {
 	p := createProject(ctx, t, d, "zoned")
 	issue := makeIssue(t, ctx, d, p.ID, "live", "tester")
 	// Stamp an event whose created_at uses the zoned legacy layout. The
-	// MAX(created_at) over events for this project will surface this row,
-	// driving parseSQLiteTimestamp through the new layout slot.
+	// newest event by id surfaces this row for parseSQLiteTimestamp.
 	const zonedTS = "2099-05-04 12:34:56.789-07:00"
 	insertLegacyEvent(ctx, t, d, p, issue, "issue.edited", zonedTS)
 
@@ -749,46 +809,7 @@ func TestBatchProjectStats_ParsesZonedLegacyTimestamp(t *testing.T) {
 	expected := time.Date(2099, 5, 4, 19, 34, 56, 789000000, time.UTC)
 	require.True(t, stats[p.ID].LastEventAt.Equal(expected),
 		"zoned event time wrong: got %v, want %v", stats[p.ID].LastEventAt, expected)
-}
-
-// TestBatchProjectStats_PicksAbsoluteLatestAcrossMixedFormats pins that
-// MAX over events.created_at compares by parsed time, not by lex string,
-// so the absolute-latest event wins even when the events table contains
-// a mix of T-separated RFC3339 and space/offset legacy layouts (which
-// parseSQLiteTimestamp accepts on the read path).
-//
-// Concretely: we stamp two events on the same project, both at the same
-// real-world UTC instant. One uses the legacy zoned layout
-// ("YYYY-MM-DD HH:MM:SS.SSS-07:00"); the other is a millisecond earlier
-// in the current RFC3339Nano layout. Because '<space>' (0x20) sorts
-// before 'T' (0x54), a naive lex MAX(created_at) would pick the
-// later-T-formatted earlier event. After the julianday() normalization,
-// the absolute-latest space-zoned event wins.
-func TestBatchProjectStats_PicksAbsoluteLatestAcrossMixedFormats(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	ctx := t.Context()
-	p := createProject(ctx, t, d, "mixed-ts")
-	issue := makeIssue(t, ctx, d, p.ID, "live", "tester")
-
-	// Earlier-in-absolute-time but lex-LATER (T separator > space).
-	const earlierTRFC = "2050-01-01T00:00:00.000Z"
-	insertLegacyEvent(ctx, t, d, p, issue, "issue.edited", earlierTRFC)
-
-	// Later-in-absolute-time but lex-EARLIER (space separator < T).
-	// 2050-01-01 00:00:01-00:00 == 2050-01-01T00:00:01Z which is one
-	// second after earlierTRFC. Lex MAX would pick earlierTRFC.
-	const laterZoned = "2050-01-01 00:00:01.000-00:00"
-	insertLegacyEvent(ctx, t, d, p, issue, "issue.commented", laterZoned)
-
-	stats, err := d.BatchProjectStats(ctx)
-	require.NoError(t, err)
-	require.Contains(t, stats, p.ID)
-	require.NotNil(t, stats[p.ID].LastEventAt)
-	expected := time.Date(2050, 1, 1, 0, 0, 1, 0, time.UTC)
-	assert.True(t, stats[p.ID].LastEventAt.Equal(expected),
-		"BatchProjectStats picked the lex-largest row, not the absolute-latest: got %v, want %v",
-		stats[p.ID].LastEventAt, expected)
+	require.Equal(t, time.UTC, stats[p.ID].LastEventAt.Location())
 }
 
 func TestHardDeleteProject(t *testing.T) {

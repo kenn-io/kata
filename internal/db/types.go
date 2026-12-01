@@ -110,9 +110,8 @@ type Project struct {
 }
 
 // ProjectStats is the per-project aggregate returned by BatchProjectStats.
-// Used by GET /api/v1/projects?include=stats. LastEventAt is nil for a
-// project with zero events; tests pin this so the TUI's "—" rendering
-// is exercised.
+// Used by GET /api/v1/projects?include=stats. LastEventAt is the created_at
+// of the project's newest recorded event (highest id), or nil for zero events.
 type ProjectStats struct {
 	Open        int
 	Closed      int
@@ -152,6 +151,11 @@ type FederationBinding struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	LastSyncAt    *time.Time
+}
+
+// IsDirectSpoke reports whether the binding is a spoke without a relay.
+func (b FederationBinding) IsDirectSpoke() bool {
+	return b.Role == FederationRoleSpoke && b.RelayConfig == nil
 }
 
 // RebindFederationBindingParams conditionally moves one spoke binding to a
@@ -354,10 +358,12 @@ type ClaimStatus struct {
 // ClaimGateParams checks whether a local mutation can proceed using the
 // cached authoritative claim state available to this database.
 type ClaimGateParams struct {
-	ProjectID int64
-	IssueRef  string
-	Principal ClaimPrincipal
-	Now       time.Time
+	// ApplyTransactionFence admits external effects even without a local mutation.
+	ApplyTransactionFence bool
+	ProjectID             int64
+	IssueRef              string
+	Principal             ClaimPrincipal
+	Now                   time.Time
 }
 
 // ProjectAlias mirrors a row in project_aliases.
@@ -398,6 +404,7 @@ type Issue struct {
 	Author              string     `json:"author"`
 	Metadata            JSONBlob   `json:"metadata"`
 	Revision            int64      `json:"revision"`
+	ContentRevision     int64      `json:"content_revision"`
 	RecurrenceID        *int64     `json:"recurrence_id,omitempty"`
 	OccurrenceKey       *string    `json:"occurrence_key,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
@@ -446,6 +453,7 @@ type Comment struct {
 // merge, federation merge) — UIDs remain canonical, short_ids are display
 // snapshots resolved on every read.
 type Event struct {
+	ReadyParentID       int64     `json:"-"` // Close-time advisory, never persisted or replicated.
 	OriginSpokeName     string    `json:"-"` // Hub-local response label; never persisted or replicated.
 	ID                  int64     `json:"id"`
 	UID                 string    `json:"uid"`

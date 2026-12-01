@@ -19,6 +19,7 @@
   "files": [
     "README.md",
     "src/index.ts",
+    "src/authorName.ts",
     "src/types.ts",
     "src/compatibility.ts",
     "src/projectIssueDetail.ts",
@@ -33,7 +34,7 @@
     "check:usage": "kit-ui-check src && bun run scripts/check-kit-ui-usage.ts src"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#8a7d9e9f455261f45015ee8cd7cc6d305ca9d207"
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#e5a51a63a7242865603dea9931d11a3d1c6af790"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.1.2",
@@ -43,9 +44,9 @@
     "svelte": "5.56.3",
     "svelte-check": "4.6.0",
     "typescript": "5.9.3",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.4.0",
-    "vite-plus": "1.4.0",
-    "vitest": "5.0.5"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
+    "vite-plus": "1.5.1",
+    "vitest": "5.1.0"
   },
   "peerDependencies": {
     "svelte": "^5.56.3"

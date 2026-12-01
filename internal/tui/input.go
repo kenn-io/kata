@@ -37,6 +37,7 @@ const (
 	inputCloseForm           // list/detail `x` — authenticated close message + evidence
 	inputDatesForm           // list/detail `d` — Scheduled and Deadline dates
 	inputDeleteForm          // list or detail `X` — typed <project>#<id> confirmation
+	inputRecurrenceForm      // detail `O` — Rule, Start and Zone of a recurrence
 )
 
 type searchFocus int
@@ -76,7 +77,7 @@ func (k inputKind) isCommandBar() bool {
 // branch that keeps it out of commitFormInput.
 func (k inputKind) isCenteredForm() bool {
 	switch k {
-	case inputBodyEditForm, inputCommentForm, inputNewIssueForm, inputFilterForm, inputCloseForm, inputDatesForm, inputDeleteForm:
+	case inputBodyEditForm, inputCommentForm, inputNewIssueForm, inputFilterForm, inputCloseForm, inputDatesForm, inputDeleteForm, inputRecurrenceForm:
 		return true
 	}
 	return false
@@ -117,9 +118,13 @@ const (
 	fieldCloseMessage
 	fieldEvidenceType
 	fieldEvidenceValue
+	fieldCloseAttachment
 	fieldScheduled
 	fieldDeadline
 	fieldConfirm
+	fieldRule
+	fieldStart
+	fieldZone
 )
 
 // radioField backs a fieldRadio inputField: a finite set of choices
@@ -338,14 +343,17 @@ type inputState struct {
 	saving                 bool
 	initialFieldValues     []string
 	preFilter              ListFilter
+	preRanked              rankedSearch
 	preListSelection       listSelectionSnapshot
 	restoreSplitDetail     bool
 	preSplitDetail         *detailModel
 	preSplitDetailCaptured bool
 	target                 formTarget
 	formGen                int64
+	attachments            []closeAttachment // close form: the issue's attachments, in radio order after "none"
 	dates                  datesFormState
 	del                    deleteFormState
+	recurrence             recurrenceFormState
 	suggestHighlight       int
 	suggestScroll          int
 }
@@ -377,6 +385,9 @@ type formTarget struct {
 	issueShortID   string
 	detailGen      int64
 	origin         string
+	// contentRevision is the issue content_revision the body editor opened
+	// at; the save is refused if a title or body edit landed since.
+	contentRevision int64
 }
 
 // inputAction names what the caller should do after Update. Actions
@@ -630,7 +641,7 @@ func (s inputState) handleRadioKey(msg tea.KeyPressMsg) (inputState, bool) {
 		return s, false
 	}
 	s.fields[s.active] = *f
-	return s, true
+	return s.syncCloseAttachmentField(), true
 }
 
 func (s inputState) handleLockedFieldKey(msg tea.KeyPressMsg) (inputState, bool) {
@@ -680,7 +691,7 @@ func (s inputState) resetFilterFields() inputState {
 // field at all so $EDITOR is never offered.
 func (s inputState) ctrlEAllowed() bool {
 	switch s.kind {
-	case inputFilterForm, inputDatesForm, inputDeleteForm:
+	case inputFilterForm, inputDatesForm, inputDeleteForm, inputRecurrenceForm:
 		return false
 	case inputNewIssueForm:
 		return s.activeFieldIs(fieldBody)
@@ -699,7 +710,7 @@ func (s inputState) shouldCycleFields() bool {
 	if len(s.fields) <= 1 {
 		return false
 	}
-	return s.kind == inputNewIssueForm || s.kind == inputFilterForm || s.kind == inputCloseForm || s.kind == inputDatesForm
+	return s.kind == inputNewIssueForm || s.kind == inputFilterForm || s.kind == inputCloseForm || s.kind == inputDatesForm || s.kind == inputRecurrenceForm
 }
 
 // shouldAdvanceOnEnter reports whether enter on the active single-
@@ -713,7 +724,7 @@ func (s inputState) shouldAdvanceOnEnter() bool {
 		return false
 	}
 	switch s.kind {
-	case inputFilterForm, inputCloseForm, inputDatesForm:
+	case inputFilterForm, inputCloseForm, inputDatesForm, inputRecurrenceForm:
 		return true
 	case inputNewIssueForm:
 		return !s.activeFieldIs(fieldBody)
@@ -874,7 +885,7 @@ var closeEvidenceTypeChoices = []string{
 	"no-change-audit", "duplicate-of", "superseded-by",
 }
 
-func newCloseForm(target formTarget) inputState {
+func newCloseForm(target formTarget, attachments []closeAttachment) inputState {
 	message := newFormTextarea(fieldCloseMessage, "")
 	message.label = "Completion message"
 	message.required = true
@@ -897,8 +908,9 @@ func newCloseForm(target formTarget) inputState {
 			evidenceType,
 			{id: fieldEvidenceValue, label: "Evidence value", kind: fieldSingleLine, input: evidenceValue, required: true},
 		},
-		target: target,
-	}
+		target:      target,
+		attachments: attachments,
+	}.syncCloseAttachmentField()
 }
 
 // newFormTextarea builds the bubbles textarea backing a centered
