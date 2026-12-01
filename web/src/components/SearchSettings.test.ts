@@ -482,6 +482,26 @@ describe('SearchSettings', () => {
     expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
   })
 
+  test('omits the waiting count when preparation fails before it is known', async () => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn(async () =>
+        Response.json(
+          status({
+            provider: 'built_in',
+            can_change: false,
+            indexing: { done: 0, total: 0, failed: true, cause: 'Preparation failed.' },
+          }),
+        ),
+      ),
+    )
+    renderSettings()
+    await settle()
+    await fireEvent.click(screen.getByText('Show details'))
+    expect(screen.getByText('Preparation failed.')).not.toBeNull()
+    expect(screen.queryByText('0 tasks waiting')).toBeNull()
+  })
+
   test.each([undefined, 'daemon.example'])(
     'keeps shared download wording and retry after failure for host=%s',
     async (remoteHost) => {

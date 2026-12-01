@@ -289,7 +289,9 @@
             <Disclosure variant="plain" title="Show details">
               <div class="details">
                 <p class="settings-note">{status.indexing.cause}</p>
-                <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
+                {#if waiting > 0}
+                  <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
+                {/if}
               </div>
             </Disclosure>
           {/if}
