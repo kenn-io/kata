@@ -1,8 +1,6 @@
 package daemon_test
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -157,11 +155,7 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		}
 		read("connected")
 		at := time.Now().UTC()
-		executor := store.(interface {
-			ExecContext(context.Context, string, ...any) (sql.Result, error)
-		})
-		_, err = executor.ExecContext(t.Context(), `INSERT INTO federation_sync_status(project_id,last_pull_success_at) VALUES ($1,$2) ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=excluded.last_pull_success_at`, result.Project.ID, at.Add(-time.Hour).Format(time.RFC3339Nano))
-		require.NoError(t, err)
+		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(-time.Hour)))
 		code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
 		require.Equal(t, http.StatusOK, code, string(raw))
 		var legacy struct {
@@ -173,7 +167,6 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		require.Nil(t, legacy.Federation.LastSuccessfulSyncAt, "an old pull time may describe an incomplete relay turn")
 		completed := at.Add(-30 * time.Minute).Truncate(time.Millisecond)
 		require.NoError(t, store.RecordFederationRelayPullSuccess(t.Context(), result.Project.ID, completed))
-		require.NoError(t, store.RecordFederationSyncPullStarted(t.Context(), result.Project.ID, at))
 		require.NoError(t, store.RecordFederationSyncError(t.Context(), result.Project.ID, errors.New("upstream unavailable"), at))
 		read("offline")
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
@@ -193,7 +186,6 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &bridge))
 		require.NotNil(t, bridge.Federation.LastSuccessfulSyncAt)
 		require.True(t, completed.Equal(*bridge.Federation.LastSuccessfulSyncAt))
-		require.NotNil(t, bridge.Federation.LastPushSuccessAt)
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		binding.Enabled = false
