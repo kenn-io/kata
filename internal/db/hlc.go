@@ -47,14 +47,18 @@ func AdvanceEventHLC(local, incoming EventHLCTimestamp, now time.Time) EventHLCT
 // MaxFederationEventClockAhead limits clock skew on direct spoke pushes.
 const MaxFederationEventClockAhead = 10 * time.Minute
 
-// ValidateFederationEventClocks refuses a batch containing a future clock.
-func ValidateFederationEventClocks(events []FederationIngestEvent, now time.Time) error {
-	for _, item := range events {
-		event := item.Event
-		if event.HLCPhysicalMS > now.Add(MaxFederationEventClockAhead).UnixMilli() {
-			clock := time.UnixMilli(event.HLCPhysicalMS).UTC()
-			return fmt.Errorf("%w: event %s clock %s is %s ahead of the hub's clock; the limit is %s", ErrFederationIngestValidation, event.EventUID, clock.Format(time.RFC3339Nano), clock.Sub(now), MaxFederationEventClockAhead)
-		}
+// ValidateFederationEventClock refuses a new event too far ahead of the hub.
+func ValidateFederationEventClock(event RemoteEvent, now time.Time) error {
+	if event.HLCPhysicalMS <= now.Add(MaxFederationEventClockAhead).UnixMilli() {
+		return nil
 	}
-	return nil
+	clock := time.UnixMilli(event.HLCPhysicalMS).UTC()
+	aheadMS := uint64(event.HLCPhysicalMS) - uint64(now.UnixMilli())
+	const dayMS = uint64(24 * time.Hour / time.Millisecond)
+	ahead := time.Duration(aheadMS%dayMS) * time.Millisecond
+	distance := ahead.String()
+	if days := aheadMS / dayMS; days > 0 {
+		distance = fmt.Sprintf("%dd %s", days, ahead)
+	}
+	return fmt.Errorf("%w: event %s clock %s is %s ahead of the hub's clock; the limit is %s", ErrFederationIngestValidation, event.EventUID, clock.Format(time.RFC3339Nano), distance, MaxFederationEventClockAhead)
 }

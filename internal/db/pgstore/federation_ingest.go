@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.kenn.io/kata/internal/db"
 	katauid "go.kenn.io/kata/internal/uid"
@@ -164,6 +165,9 @@ func (s *Store) IngestFederationEvents(
 				continue
 			}
 			if !errors.Is(err, db.ErrNotFound) {
+				return err
+			}
+			if err := db.ValidateFederationEventClock(event, time.Now()); err != nil {
 				return err
 			}
 			// Exact retained history may predate an actor rebind. It is already

@@ -1098,9 +1098,6 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return authorizeFederationReference(ctx, cfg, principal, tx, grant, project)
 			}
 		}
-		if err := db.ValidateFederationEventClocks(params.Events, time.Now()); err != nil {
-			return nil, federationIngestError(err)
-		}
 		result, err := cfg.DB.IngestFederationEvents(ctx, params)
 		if err != nil {
 			return nil, federationIngestError(err)
