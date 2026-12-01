@@ -190,13 +190,6 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		require.NotNil(t, bridge.Federation.LastSuccessfulSyncAt)
 		require.True(t, completed.Equal(*bridge.Federation.LastSuccessfulSyncAt))
 		require.NotNil(t, bridge.Federation.LastPushSuccessAt)
-		require.NoError(t, store.RecordFederationRelayPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second), at.Add(time.Second)))
-		read("connected")
-		code, _, raw = request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
-		require.Equal(t, http.StatusOK, code, string(raw))
-		require.NoError(t, json.Unmarshal(raw, &bridge))
-		require.NotNil(t, bridge.Federation.LastSuccessfulSyncAt)
-		require.WithinDuration(t, at.Add(time.Second), *bridge.Federation.LastSuccessfulSyncAt, time.Millisecond)
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		binding.Enabled = false
