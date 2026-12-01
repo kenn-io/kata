@@ -44,9 +44,15 @@ func registerUIFoldersHandler(humaAPI huma.API) {
 		out.Body.Folders = make([]api.UIFolder, 0)
 		for _, entry := range entries {
 			child := filepath.Join(path, entry.Name())
-			info, err := os.Stat(child)
-			if err != nil || !info.IsDir() {
-				continue
+			if !entry.IsDir() {
+				// Zero can mean a regular file or an unknown type.
+				if entry.Type() != 0 && entry.Type()&os.ModeSymlink == 0 {
+					continue
+				}
+				info, err := os.Stat(child)
+				if err != nil || !info.IsDir() {
+					continue
+				}
 			}
 			out.Body.Folders = append(out.Body.Folders, api.UIFolder{Name: entry.Name(), Path: child})
 		}
