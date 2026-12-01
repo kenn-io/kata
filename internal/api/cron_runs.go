@@ -88,7 +88,13 @@ type CronRunsRequest struct {
 }
 
 // Resolve preserves repeated filter values.
-func (in *CronRunsRequest) Resolve(ctx huma.Context) []error { return in.resolve(ctx) }
+func (in *CronRunsRequest) Resolve(ctx huma.Context) []error {
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	return in.resolve(q)
+}
 
 // CronRunsResponse returns evidence and an optional ordinary page cursor.
 type CronRunsResponse struct {

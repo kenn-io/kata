@@ -46,11 +46,7 @@ func (in CronRunQuery) Native(projectID int64, projectIDs []int64) (db.CronRunLi
 // resolve reads every repeated filter value from the strictly parsed query,
 // so no adapter can keep only the first value, and rejects a blank value
 // instead of dropping that filter.
-func (in *CronRunQuery) resolve(ctx huma.Context) []error {
-	q, err := cronQueryValues(ctx)
-	if err != nil {
-		return []error{err}
-	}
+func (in *CronRunQuery) resolve(q url.Values) []error {
 	for _, field := range []struct {
 		name   string
 		values *[]string
@@ -69,11 +65,8 @@ type CronProjectSelection struct {
 	ProjectIDs []int64 `query:"project_ids,explode"`
 }
 
-func (in *CronProjectSelection) resolve(ctx huma.Context) []error {
-	q, err := cronQueryValues(ctx)
-	if err != nil {
-		return []error{err}
-	}
+func (in *CronProjectSelection) resolve(q url.Values) []error {
+	var err error
 	if in.ProjectIDs, err = parseProjectIDs(q); err != nil {
 		return []error{err}
 	}
@@ -88,7 +81,11 @@ type AllCronRunsRequest struct {
 
 // Resolve preserves repeated parameters on adapters that bind only one value.
 func (in *AllCronRunsRequest) Resolve(ctx huma.Context) []error {
-	return append(in.CronProjectSelection.resolve(ctx), in.CronRunQuery.resolve(ctx)...)
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	return append(in.CronProjectSelection.resolve(q), in.CronRunQuery.resolve(q)...)
 }
 
 // AllCronJobsRequest selects job definitions across active authorized projects.
@@ -99,7 +96,11 @@ type AllCronJobsRequest struct {
 
 // Resolve preserves all repeated project selectors.
 func (in *AllCronJobsRequest) Resolve(ctx huma.Context) []error {
-	return in.resolve(ctx)
+	q, err := cronQueryValues(ctx)
+	if err != nil {
+		return []error{err}
+	}
+	return in.resolve(q)
 }
 
 // CronFleetProject labels a project referenced by a fleet result.

@@ -67,11 +67,12 @@ func validateCronRun(value CronRun) error {
 	if value.OccurrenceKey != nil && (!utf8.ValidString(*value.OccurrenceKey) || utf8.RuneCountInString(*value.OccurrenceKey) < 1 || utf8.RuneCountInString(*value.OccurrenceKey) > 1024) {
 		return fmt.Errorf("%w: invalid occurrence key", cron.ErrInvalid)
 	}
-	for _, label := range []*string{value.Teammate, value.ExecutorLabel} {
-		if label != nil {
-			if err := validateCronRunLabel(*label); err != nil {
-				return err
-			}
+	// The executor label goes first: a teammate that fails only the handle
+	// rule must not hide an invalid executor label. A teammate that fails the
+	// label rule reports the same error either way.
+	if value.ExecutorLabel != nil {
+		if err := validateCronRunLabel(*value.ExecutorLabel); err != nil {
+			return err
 		}
 	}
 	if value.Teammate != nil {
