@@ -212,7 +212,9 @@ Schedules follow the trigger timezone's daylight-saving transitions:
 - When clocks fall back, a time inside the repeated hour runs on both passes. In `America/New_York`, `30 1 * * *` runs at 05:30 and 06:30 UTC on 2026-11-01. Hourly schedules run once per elapsed hour through the repeat.
 - On transition days in zones that shift by 30 minutes, such as `Australia/Lord_Howe`, or zones that skip local midnight, such as `America/Santiago`, a daily schedule can miss that day's occurrence.
 
-The `kata tui` **Jobs** tab previews these instants with the same schedule code. See the `kata tui` notes in the [CLI reference](cli.md#daemon-and-diagnostics).
+The `kata tui` Jobs tab names common schedules in words and previews these
+instants with the same schedule code:
+see the `kata tui` notes in the [CLI reference](cli.md#daemon-and-diagnostics).
 
 Kata releases up to 0.19.0 used a parser that rejects `7` in day of week and wrapping ranges, accepts steps as large as their span, and reads `5/2` as Friday only. Before writing an expression that uses one of these forms, upgrade every hub, spoke, and adapter with its own parser that reads the job. Older peers reject the definition or schedule it differently.
 

@@ -4985,6 +4985,9 @@ components:
           type: string
         re:
           type: string
+        replace:
+          description: false answers 409 notification_held instead of replacing the recipient's held request; absent means true
+          type: boolean
         teammate:
           type: string
         teammates:
@@ -7707,7 +7710,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.78.0
+  version: 0.79.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

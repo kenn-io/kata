@@ -29,7 +29,11 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
-		if strings.TrimSpace(in.Body.Message) == "" || !utf8.ValidString(in.Body.Message) || len(in.Body.Message) > notification.MessageMaxBytes {
+		noReplace := in.Body.Replace != nil && !*in.Body.Replace
+		switch {
+		case noReplace && in.Body.Broadcast:
+			return nil, api.NewError(400, "validation", "replace=false cannot be combined with broadcast", "", nil)
+		case strings.TrimSpace(in.Body.Message) == "" || !utf8.ValidString(in.Body.Message) || len(in.Body.Message) > notification.MessageMaxBytes:
 			return nil, api.NewError(400, "validation", "message must be nonblank valid UTF-8 and at most 1024 bytes", "", nil)
 		}
 		if in.Body.Broadcast && in.Body.To != "" {
@@ -73,6 +77,21 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
+			if noReplace {
+				if held, raw, ok := heldNotification(current, to); ok {
+					// Reads drop a request whose reference the caller cannot
+					// read; the conflict names it only under the same rule.
+					var details map[string]any
+					visible, err := heldNotificationVisibleTx(ctx, tx, raw, allowed)
+					if err != nil {
+						return nil, err
+					}
+					if visible {
+						details = map[string]any{"from": held.From, "message": held.Message}
+					}
+					return nil, api.NewError(409, "notification_held", "recipient already has an unanswered request on this issue", "send with replace omitted or true to replace it, or wait for it to be cleared", details)
+				}
+			}
 			if re != "" {
 				if err := notificationCommentTx(ctx, tx, current, re, allowed); err != nil {
 					return nil, err
@@ -109,7 +128,7 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			} else {
 				recipients = []string{to}
 			}
-			value, err := json.Marshal(notification.Value{From: mutationActor, Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
+			value, err := json.Marshal(notification.Value{From: notificationSender(mutationActor, actor, in.Body.Broadcast, re != "", noReplace), Teammate: tm, Message: in.Body.Message, Re: re, Broadcast: in.Body.Broadcast})
 			if err != nil {
 				return nil, err
 			}
@@ -156,6 +175,17 @@ func registerNotificationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		return out, nil
 	}))
+}
+
+// notificationSender picks the stored from actor. Broadcasts and replies keep
+// the mutation actor (the push-enabled spoke's bound actor). A guarded
+// targeted send (replace=false without re) stores the requesting actor, so a
+// later clear with if_from can name the sender the caller used.
+func notificationSender(mutationActor, requestedActor string, broadcast, reply, noReplace bool) string {
+	if noReplace && !broadcast && !reply {
+		return requestedActor
+	}
+	return mutationActor
 }
 
 func broadcastCandidatesTx(ctx context.Context, tx *sql.Tx, issue db.Issue, allowed map[int64]bool) ([]notification.Identity, error) {
@@ -235,4 +265,34 @@ func resolveNotificationComment(ctx context.Context, store db.Storage, issue db.
 		return "", err
 	}
 	return target.UID, nil
+}
+
+// heldNotification returns the request stored for recipient, if the slot
+// holds a usable one. A malformed slot is invisible to the inbox, so it does
+// not block a new request.
+func heldNotification(issue db.Issue, recipient string) (notification.Value, jsontext.Value, bool) {
+	var slots map[string]jsontext.Value
+	if issue.Metadata == "" || json.Unmarshal([]byte(issue.Metadata), &slots) != nil {
+		return notification.Value{}, nil, false
+	}
+	raw, ok := slots[notification.MetadataKey(recipient)]
+	if !ok {
+		return notification.Value{}, nil, false
+	}
+	value, _, err := notification.DecodeValue(raw)
+	return value, raw, err == nil
+}
+
+// heldNotificationVisibleTx applies the reference visibility rule that reads
+// use to conflict details.
+func heldNotificationVisibleTx(ctx context.Context, tx *sql.Tx, raw jsontext.Value, allowed map[int64]bool) (bool, error) {
+	if notificationReadRestricted(ctx) {
+		for _, ref := range notification.References(raw) {
+			visible, err := notificationHistoryVisibleTx(ctx, tx, ref, allowed)
+			if err != nil || !visible {
+				return visible, err
+			}
+		}
+	}
+	return true, nil
 }
