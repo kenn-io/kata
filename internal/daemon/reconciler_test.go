@@ -900,6 +900,8 @@ func TestReconcilerFailureCause(t *testing.T) {
 	}{
 		{errors.New("private task text"), "Kata couldn't finish preparing tasks and will try again."},
 		{&embedding.CredentialError{Reason: "path /secret/key"}, "Embedding credentials need attention."},
+		{&embedding.CredentialError{Reason: "env SECRET_KEY", Provider: &embedclient.APIError{StatusCode: 403}}, "The embedding provider denied access (403). Check provider permissions and model access."},
+		{&embedding.CredentialError{Reason: "path /secret/key", Provider: &embedclient.APIError{StatusCode: 401}}, "The embedding provider requires valid credentials (401). Check the configured credentials."},
 		{&embedclient.APIError{StatusCode: 500}, "The embedding provider returned HTTP 500."},
 		{&embedclient.TransportError{Err: syscall.ECONNREFUSED}, "The embedding provider refused the connection."},
 	} {

@@ -455,7 +455,15 @@ func (r *Reconciler) markError(err error) {
 }
 
 func failureCause(err error) string {
-	if _, ok := errors.AsType[*embedding.CredentialError](err); ok {
+	if credential, ok := errors.AsType[*embedding.CredentialError](err); ok {
+		if credential.Provider != nil {
+			switch credential.Provider.StatusCode {
+			case http.StatusForbidden:
+				return "The embedding provider denied access (403). Check provider permissions and model access."
+			case http.StatusUnauthorized:
+				return "The embedding provider requires valid credentials (401). Check the configured credentials."
+			}
+		}
 		return "Embedding credentials need attention."
 	}
 	if e, ok := errors.AsType[*embedclient.APIError](err); ok {
