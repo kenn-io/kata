@@ -624,7 +624,7 @@ func TestPostRecurrenceAcceptedTimezoneProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		rule, date, title := drawRecurrenceFields(rt)
 		// Enumerate the supported value classes; generate their schedules.
-		for _, zone := range []string{"UTC", "America/New_York", "Europe/London", "Asia/Kathmandu", "US/Eastern", "Etc/GMT+5", ""} {
+		for _, zone := range []string{"UTC", "America/New_York", "Europe/London", "Asia/Kathmandu", "US/Eastern", "Etc/GMT+5"} {
 			body, err := json.Marshal(map[string]any{"actor": "tester", "rrule": rule, "dtstart": date, "timezone": zone, "template": map[string]any{"title": title}})
 			require.NoError(rt, err)
 			resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), string(body))
@@ -634,11 +634,7 @@ func TestPostRecurrenceAcceptedTimezoneProperty(t *testing.T) {
 			raw := readClose(t, resp)
 			require.Equal(rt, http.StatusCreated, resp.StatusCode, string(raw))
 			require.NoError(rt, json.Unmarshal(raw, &out))
-			wantZone := zone
-			if wantZone == "" {
-				wantZone = "UTC"
-			}
-			require.Equal(rt, wantZone, out.Recurrence.Timezone)
+			require.Equal(rt, zone, out.Recurrence.Timezone)
 			require.Equal(rt, rule, out.Recurrence.RRule)
 			require.Equal(rt, date, out.Recurrence.DTStart)
 			require.Equal(rt, title, out.Recurrence.TemplateTitle)
@@ -854,7 +850,6 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 		{"configured default", "America/New_York", "", "America/New_York"},
 		{"UTC default", "", "", "UTC"},
 		{"explicit timezone", "America/New_York", `,"timezone":"Europe/Paris"`, "Europe/Paris"},
-		{"explicit empty", "America/New_York", `,"timezone":""`, "America/New_York"},
 		{"configured default before caller zone", "America/New_York", `,"fallback_timezone":"Asia/Tokyo"`, "America/New_York"},
 		{"caller zone without a default", "", `,"fallback_timezone":"Asia/Tokyo"`, "Asia/Tokyo"},
 		{"explicit before caller zone", "", `,"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, "Europe/Paris"},

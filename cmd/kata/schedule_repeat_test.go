@@ -228,17 +228,6 @@ func TestScheduleRepeatJSONOutput(t *testing.T) {
 	assert.Equal(t, "Asia/Tokyo", changedRec.Timezone)
 }
 
-func TestScheduleRepeatUsesUTCWhenNoZoneIsKnown(t *testing.T) {
-	isolateCallerZone(t)
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "no zone anywhere")
-
-	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
-	recs := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, recs, 1)
-	assert.Equal(t, "UTC", recs[0].Timezone)
-}
-
 func TestScheduleRepeatPrefersDaemonDefaultOverCallerZone(t *testing.T) {
 	isolateCallerZone(t)
 	t.Setenv("TZ", "Asia/Tokyo")

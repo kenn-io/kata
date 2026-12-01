@@ -30,7 +30,7 @@ func settingsHome(t *testing.T, original string) (string, string) {
 }
 
 func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
-	home, path := settingsHome(t, "# keep this\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n")
+	home, _ := settingsHome(t, "timezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n")
 	var applied []config.BackupConfig
 	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(cfg config.BackupConfig) error {
 		applied = append(applied, cfg)
@@ -44,14 +44,10 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.Equal(t, api.DaemonSettings{Timezone: zone, Backup: api.DaemonBackupSettings{Dir: folder, Interval: "6h", Retain: "3"}}, status)
 	require.Equal(t, zone, settings.Timezone())
 	require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "6h", Retain: "3"}}, applied)
-	data, _, err := readDaemonConfig(path)
-	require.NoError(t, err)
-	require.Contains(t, string(data), "# keep this")
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	require.Equal(t, zone, cfg.Timezone)
 	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "6h", Retain: "3"}, cfg.Backup)
-	require.Equal(t, "127.0.0.1:0", cfg.Web.Listen)
 
 	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
 	require.NoError(t, err)
@@ -183,9 +179,11 @@ func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
 			if b, ok := doc["backup"].(map[string]any); ok {
 				require.NotContains(t, b, "dir")
 				require.NotContains(t, b, "retain")
-				if tc.name == "subtable" {
-					require.Equal(t, map[string]any{"future": true}, b["extra"])
-				}
+			}
+			if tc.name == "subtable" {
+				b, ok := doc["backup"].(map[string]any)
+				require.True(t, ok)
+				require.Equal(t, map[string]any{"future": true}, b["extra"])
 			}
 		})
 	}

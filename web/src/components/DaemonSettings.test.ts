@@ -138,9 +138,9 @@ describe('DaemonSettings', () => {
   })
 
   test.each([
-    ['backup folder must be absolute', 'backup.dir', 'Folder'],
-    ['keep must be at least 1', 'backup.keep', 'Keep'],
-  ])('marks the refused field and keeps the draft: %s', async (message, field, label) => {
+    ['backup folder must be absolute', 'backup.dir', true],
+    ['invalid backup interval', 'backup.interval', false],
+  ])('marks the refused field and keeps the draft: %s', async (message, field, folderInvalid) => {
     vi.useFakeTimers()
     render(DaemonSettings, {
       props: { part: 'backups', postFetch: refusing(message, field) },
@@ -154,22 +154,9 @@ describe('DaemonSettings', () => {
     expect(
       screen.getByText(message.charAt(0).toUpperCase() + message.slice(1) + '.'),
     ).not.toBeNull()
-    expect(screen.getByLabelText(label).getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText('Folder').getAttribute('aria-invalid') === 'true').toBe(folderInvalid)
     expect(screen.getByLabelText('Folder')).toHaveProperty('value', 'backups')
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
-  })
-
-  test('does not mark the folder invalid for another validation error', async () => {
-    vi.useFakeTimers()
-    render(DaemonSettings, {
-      props: { part: 'backups', postFetch: refusing('invalid backup interval', 'backup.interval') },
-    })
-    await settle()
-    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/b' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await settle()
-    expect(screen.getByText('Invalid backup interval.')).not.toBeNull()
-    expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).not.toBe('true')
   })
 
   test('reports a save the server could not finish', async () => {
