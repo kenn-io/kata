@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,6 +45,21 @@ type HubError struct {
 	Kind       error
 	Operation  string
 	StatusCode int
+	RetryAfter time.Duration
+}
+
+func (e *HubError) retryAfterHint() time.Duration { return e.RetryAfter }
+
+func uncappedRetryAfter(value string, now time.Time) time.Duration {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds <= 0 {
+		return 0
+	}
+	wait, valid := httpurl.RetryAfterWait(value, now)
+	if !valid {
+		return 0
+	}
+	return max(wait, 0)
 }
 
 // Error implements error without retaining request coordinates or response
@@ -361,8 +377,10 @@ func (d hubDoer) Do(ctx context.Context, req *http.Request) (*http.Response, err
 		return nil, hubError(ErrHubUnavailable, d.operation, 0)
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		failure := hubError(hubStatusKind(response.StatusCode), d.operation, response.StatusCode)
+		failure.RetryAfter = uncappedRetryAfter(response.Header.Get("Retry-After"), time.Now())
 		_ = response.Body.Close()
-		return nil, hubError(hubStatusKind(response.StatusCode), d.operation, response.StatusCode)
+		return nil, failure
 	}
 	response.Body = limitedHubBody{Reader: io.LimitReader(response.Body, maxHubResponseBytes), Closer: response.Body}
 	return response, nil

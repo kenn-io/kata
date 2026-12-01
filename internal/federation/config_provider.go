@@ -38,7 +38,7 @@ func reconcileProviderMapping(
 	if daemon.FederationReplicaMappingSuppressed(store, mapping.SpokeProject) {
 		return nil
 	}
-	_, event, err := resolveOrCreateLocalProject(ctx, store, mapping.SpokeProject)
+	project, event, err := resolveOrCreateLocalProject(ctx, store, mapping.SpokeProject)
 	if event != nil && projectEventSink != nil {
 		projectEventSink(*event)
 	}
@@ -53,6 +53,9 @@ func reconcileProviderMapping(
 	decision := credential.Provider
 	if decision.Status != federationprovider.StatusReady {
 		return &providerDecisionError{status: decision.Status}
+	}
+	if decision.PreviousActor == "" && reservation.ProjectUID == decision.HubProjectUID && daemon.FederationProviderReplicaBound(ctx, store, project, reservation) {
+		return nil
 	}
 	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, mapping.SpokeProject, reservation)
 	if err != nil {
@@ -69,7 +72,7 @@ func reconcileProviderMapping(
 	metadata, err := client.ProjectFederation(ctx, credential.HubProjectID)
 	if err != nil {
 		// A hub's error body is not safe to put in reconciliation logs.
-		return reconcileError(ErrHubUnavailable, "read approved federation metadata")
+		return &reconciliationError{kind: ErrHubUnavailable, message: "read approved federation metadata", retryAfter: retryAfterOf(err)}
 	}
 	// The provider resolves the requested key to stable IDs. Its key may differ
 	// from Kata's internal project name, which may also change after approval.

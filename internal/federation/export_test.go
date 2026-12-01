@@ -2,6 +2,10 @@ package federation
 
 import "time"
 
+func (r *Reconciler) SetJitterForTest(jitter func(time.Duration) time.Duration) { r.jitter = jitter }
+
+func RetryAfterOfForTest(err error) time.Duration { return retryAfterOf(err) }
+
 // SetRelaySyncTurnBudgetForTest lowers the batches one relay sync turn moves
 // per stream and the deliveries per batch, so a small project exceeds a turn.
 func SetRelaySyncTurnBudgetForTest(batches, batchLimit int) func() {

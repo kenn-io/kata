@@ -919,9 +919,8 @@ Credential-file updates use a same-directory, failure-atomic replacement so a
 failed write cannot truncate the last readable credential set.
 
 If the named hub project is deleted and recreated, its UID changes. Kata
-reports a conflict instead of silently enrolling the replacement:
-`configuration_conflict` before adoption and `binding_conflict` after the local
-project is bound. To recover, run `kata federation leave <spoke-project>` to
+reports `configuration_conflict` before adoption. After binding, sync reports
+the change in `kata federation status`. To recover, run `kata federation leave <spoke-project>` to
 clear the old managed reservation, verify the mapping, and restart the daemon
 to enroll again.
 
@@ -929,7 +928,10 @@ Kata loads mappings once when the daemon starts. Restart the daemon after adding
 or changing one. Reconciliation runs asynchronously: hub outages,
 authentication failures, and runtime conflicts do not delay daemon readiness or
 make `/health` unhealthy. Each mapping retries independently with exponential
-backoff from one second up to a five-minute cap.
+backoff from one second up to a five-minute cap. It waits at least the full
+`Retry-After` requested by the hub, with up to a quarter more added at random.
+Restarting clears the retry schedule and skips hub checks for mappings already
+bound with matching credentials.
 
 Changing a named catalog entry's URL does not silently rewrite existing spoke
 bindings. For a config-managed spoke, reconciliation reports `binding_conflict`

@@ -1982,10 +1982,33 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 		testCatalog(), testMapping(), func() { wakes++ },
 	)
 	require.NoError(t, err)
+	assert.Zero(t, hub.resolveCalls)
+	assert.Zero(t, hub.ensureCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
 	assert.Empty(t, credentials.storeCalls)
 	assert.Zero(t, wakes)
+}
+
+func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := openReconcileStore(t)
+		project := createMatchingBoundProject(t, store)
+		credentials := newFakeCredentialStore()
+		credentials.credentials[project.UID] = managedCredential()
+		hub := newFakeHub()
+		r := federation.NewReconciler(federation.ReconcilerConfig{
+			Store: store, Credentials: credentials,
+			Targets:    []federation.Target{{Catalog: testCatalog(), Mapping: testMapping()}},
+			HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) { return hub, nil },
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := runReconciler(ctx, t, r)
+		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
+		waitForReconciled(t, r, 1)
+		assert.Zero(t, hub.resolveCalls)
+		assert.Zero(t, hub.ensureCalls)
+	})
 }
 
 func TestReconcileMappingRejectsPathOnlyCatalogChange(t *testing.T) {
@@ -2510,7 +2533,9 @@ func TestReconcileMappingRecreatedSameNameHubProjectUIDConflicts(t *testing.T) {
 	before, err := store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	credentials := newFakeCredentialStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credential := managedCredential()
+	credential.ManagedByConfig = false
+	credentials.credentials[project.UID] = credential
 	hub := newFakeHub()
 	hub.project.UID = recreatedProjectUID
 
@@ -2534,7 +2559,9 @@ func TestReconcileMappingBoundProjectMissingOnHubDoesNotCreate(t *testing.T) {
 	store := openReconcileStore(t)
 	project := createMatchingBoundProject(t, store)
 	credentials := newFakeCredentialStore()
-	credentials.credentials[project.UID] = managedCredential()
+	credential := managedCredential()
+	credential.ManagedByConfig = false
+	credentials.credentials[project.UID] = credential
 	hub := newFakeHub()
 	hub.resolveProjectErr = &federation.HubError{
 		Kind:       federation.ErrHubValidation,
@@ -2821,6 +2848,30 @@ func TestFederationConfigReconcilerMaintainsIndependentBackoffAndQuietsSuccess(t
 		clock.Advance(24 * time.Hour)
 		synctest.Wait()
 		assert.Len(t, factory.snapshotCalls(), 5)
+	})
+}
+
+func TestFederationConfigReconcilerHonorsLongRetryAfter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock(time.Now())
+		factory := newScriptedHubFactory(clock, map[string][]error{
+			"hub-a": {&federation.HubError{Kind: federation.ErrHubUnavailable, RetryAfter: 2 * time.Hour}, nil},
+		})
+		r := newTestReconciler(t, clock, factory, ioDiscardLogger(), schedulerTarget("hub-a"))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := runReconciler(ctx, t, r)
+		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
+		waitForFactoryCalls(t, factory, 1)
+		clock.Advance(time.Hour)
+		synctest.Wait()
+		assert.Len(t, factory.snapshotCalls(), 1)
+		assert.Equal(t, 1, r.Health().Pending)
+		clock.Advance(time.Hour - time.Second)
+		synctest.Wait()
+		assert.Len(t, factory.snapshotCalls(), 1)
+		clock.Advance(time.Second)
+		waitForFactoryCalls(t, factory, 2)
+		waitForReconciled(t, r, 1)
 	})
 }
 
@@ -3288,7 +3339,7 @@ func newTestReconciler(
 ) *federation.Reconciler {
 	t.Helper()
 	store := openReconcileStore(t)
-	return federation.NewReconciler(federation.ReconcilerConfig{
+	r := federation.NewReconciler(federation.ReconcilerConfig{
 		Store:       store,
 		Credentials: newFakeCredentialStore(),
 		Targets:     targets,
@@ -3296,6 +3347,8 @@ func newTestReconciler(
 		Clock:       clock,
 		Logger:      logger,
 	})
+	r.SetJitterForTest(func(time.Duration) time.Duration { return 0 })
+	return r
 }
 
 func runReconciler(

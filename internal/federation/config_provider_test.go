@@ -337,8 +337,15 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 			credentials := config.DefaultFederationCredentialStore()
 			metadataCalls := 0
 			badMetadata := true
+			throttled := false
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				metadataCalls++
+				if throttled {
+					w.Header().Set("Retry-After", "7200")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte("private hub response"))
+					return
+				}
 				if tc.signed {
 					assert.NotEmpty(t, r.Header.Get("Signature"), "saved signing selection applies to provider metadata")
 				}
@@ -397,6 +404,12 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 				require.NoError(t, err)
 			}
 			t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+			throttled = true
+			err = federation.ReconcileMapping(t.Context(), store, credentials, hub, catalog, mapping, nil)
+			require.ErrorIs(t, err, federation.ErrHubUnavailable)
+			assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
+			assert.NotContains(t, err.Error(), "private hub response")
+			throttled = false
 			err = federation.ReconcileMapping(t.Context(), store, credentials, hub, catalog, mapping, nil)
 			require.ErrorIs(t, err, federation.ErrBindingConflict, "metadata cannot change the approved project")
 			badMetadata = false
@@ -428,16 +441,22 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 			assert.Equal(t, pending.Credential.Signing, saved.Credential.Signing, "attachment retains the signing selection")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			beforeCalls := metadataCalls
 			factoryCalls := 0
 			reconciler := federation.NewReconciler(federation.ReconcilerConfig{
 				Store: store, Credentials: credentials,
-				Targets: []federation.Target{{Catalog: catalog, Mapping: mapping}}, Wake: cancel,
+				Targets: []federation.Target{{Catalog: catalog, Mapping: mapping}},
 				HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) {
 					factoryCalls++
 					return hub, nil
 				},
 			})
-			require.ErrorIs(t, reconciler.Run(ctx), context.Canceled)
+			done := make(chan error, 1)
+			go func() { done <- reconciler.Run(ctx) }()
+			require.Eventually(t, func() bool { return reconciler.Health().Reconciled == 1 }, time.Second*5, time.Millisecond*10)
+			cancel()
+			require.ErrorIs(t, <-done, context.Canceled)
+			assert.Equal(t, beforeCalls, metadataCalls)
 			assert.Zero(t, factoryCalls, "provider mappings must not construct an admin client")
 			assert.Zero(t, hub.resolveCalls)
 			assert.Zero(t, hub.ensureCalls)
@@ -563,6 +582,7 @@ func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
 					},
 				}},
 			})
+			r.SetJitterForTest(func(time.Duration) time.Duration { return 0 })
 			ctx, cancel := context.WithCancel(t.Context())
 			done := runReconciler(ctx, t, r)
 			defer func() {

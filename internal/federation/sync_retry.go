@@ -104,12 +104,14 @@ type syncRetry struct {
 
 // NewSyncRetries returns an empty schedule set with random jitter.
 func NewSyncRetries() *SyncRetries {
-	return newSyncRetries(func(limit time.Duration) time.Duration {
-		if limit <= 0 {
-			return 0
-		}
-		return rand.N(limit) //nolint:gosec // G404: retry jitter spreads load; it is not a secret.
-	})
+	return newSyncRetries(randomJitter)
+}
+
+func randomJitter(limit time.Duration) time.Duration {
+	if limit <= 0 {
+		return 0
+	}
+	return rand.N(limit) //nolint:gosec // G404: retry jitter spreads load; it is not a secret.
 }
 
 func newSyncRetries(jitter func(time.Duration) time.Duration) *SyncRetries {

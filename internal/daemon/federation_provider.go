@@ -188,6 +188,13 @@ func requireBoundProviderReplica(ctx context.Context, store db.Storage, project 
 	return binding, nil
 }
 
+// FederationProviderReplicaBound reports whether the approved replica is operational.
+func FederationProviderReplicaBound(ctx context.Context, store db.Storage, project db.Project, saved config.FederationManagedCredentialReservation) bool {
+	binding, err := requireBoundProviderReplica(ctx, store, project, saved)
+	return err == nil && binding.Enabled && strings.TrimSpace(binding.Actor) == strings.TrimSpace(saved.Credential.Actor) &&
+		binding.PushEnabled == slices.Contains(strings.Split(saved.Credential.Capabilities, ","), "push")
+}
+
 // changeFederationProviderIntent releases the saved request, then saves a new
 // request with the mapping's intent for the same local and hub projects. It
 // never detaches the binding or deletes local data. Lowering the intent first

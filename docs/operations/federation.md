@@ -1457,8 +1457,8 @@ credential change uses failure-atomic file replacement.
 
 The reservation is tied to the resolved hub UID. If a named hub project is
 deleted and recreated, the replacement gets a different UID, and reconciliation
-reports a conflict instead of silently enrolling it. Before local adoption, the
-category is `configuration_conflict`; after binding, it is `binding_conflict`.
+reports `configuration_conflict` before local adoption. After binding, sync
+reports the change in `kata federation status`.
 To recover, run `kata federation leave <spoke-project>` to clear the old
 managed reservation, verify the mapping, and restart the daemon to enroll the
 intended project.
@@ -1466,7 +1466,10 @@ intended project.
 Reconciliation starts in the background after storage and the federation runner
 are ready. The daemon listener and normal project work do not wait for the hub.
 Runtime failures fail open, and each mapping retries independently, starting
-after one second and backing off to at most five minutes. You can inspect the
+after one second and backing off to at most five minutes. A mapping waits at
+least the full `Retry-After` requested by the hub, with up to a quarter more
+added at random. Restarting clears the retry schedule and skips hub checks for
+mappings already bound with matching credentials. You can inspect the
 sanitized summary under `federation_config` in `GET /api/v1/health`. The `ok`
 field stays true during hub outages, authentication failures, and conflicts. A
 failed `token_file`, or an unset or empty `token_env`, appears as

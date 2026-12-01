@@ -38,12 +38,26 @@ var (
 )
 
 type reconciliationError struct {
-	kind    error
-	message string
+	kind       error
+	message    string
+	retryAfter time.Duration
 }
 
-func (e *reconciliationError) Error() string { return e.message }
-func (e *reconciliationError) Unwrap() error { return e.kind }
+func (e *reconciliationError) Error() string                 { return e.message }
+func (e *reconciliationError) Unwrap() error                 { return e.kind }
+func (e *reconciliationError) retryAfterHint() time.Duration { return e.retryAfter }
+
+type retryAfterHinter interface {
+	error
+	retryAfterHint() time.Duration
+}
+
+func retryAfterOf(err error) time.Duration {
+	if hint, ok := errors.AsType[retryAfterHinter](err); ok {
+		return max(hint.retryAfterHint(), 0)
+	}
+	return 0
+}
 
 // Timer is the cancellable timer contract used by the reconciler scheduler.
 type Timer interface {
@@ -116,6 +130,7 @@ type Reconciler struct {
 	targets              []Target
 	hubFactory           HubFactory
 	clock                Clock
+	jitter               func(time.Duration) time.Duration
 	wake                 func()
 	projectEventSink     func(db.Event)
 	projectResetSink     func(projectID, cursor int64)
@@ -142,6 +157,7 @@ func NewReconciler(cfg ReconcilerConfig) *Reconciler {
 		targets:              targets,
 		hubFactory:           cfg.HubFactory,
 		clock:                clock,
+		jitter:               randomJitter,
 		wake:                 cfg.Wake,
 		projectEventSink:     cfg.ProjectEventSink,
 		projectResetSink:     cfg.ProjectResetSink,
@@ -370,7 +386,8 @@ func (r *Reconciler) recordAttempt(index int, attemptAt time.Time, err error) {
 		if delay == 0 {
 			delay = initialRetryDelay
 		}
-		state.nextAttempt = completedAt.Add(delay)
+		base := max(delay, retryAfterOf(err))
+		state.nextAttempt = completedAt.Add(base).Add(r.jitter(base / 4))
 		state.nextDelay = doubledDelay(delay)
 	}
 	r.mu.Unlock()
@@ -505,6 +522,9 @@ func reconcileMapping(
 	); handled {
 		return err
 	}
+	if mappingConverged(ctx, store, credentials, managed, catalog, mapping) {
+		return nil
+	}
 	preflight, err := preflightMapping(
 		ctx, store, credentials, managed, hub, catalog, mapping, projectEventSink,
 	)
@@ -578,6 +598,38 @@ func reconcileMapping(
 	// must keep failing: the controller stops retrying a mapping whose
 	// reconciliation reports success.
 	return err
+}
+
+func mappingConverged(ctx context.Context, store db.Storage, credentials config.FederationCredentialStore, managed config.FederationManagedCredentialStore, catalog config.CatalogDaemonConfig, mapping config.FederationProjectConfig) bool {
+	base, err := httpurl.CanonicalHTTPBaseURL(catalog.URL)
+	if err != nil {
+		return false
+	}
+	allow, err := httpurl.EffectiveHTTPAllowInsecure(catalog.URL, catalog.AllowInsecure)
+	if err != nil {
+		return false
+	}
+	caps, err := NormalizeCapabilities(configCapabilities)
+	if err != nil {
+		return false
+	}
+	project, err := store.ProjectByName(ctx, mapping.SpokeProject)
+	if err != nil {
+		return false
+	}
+	binding, found, err := readCompatibleBindingBaseURL(ctx, store, project.ID, base)
+	if err != nil || !found || project.UID != binding.HubProjectUID {
+		return false
+	}
+	reservation, found, err := readManagedReservation(ctx, managed, catalog, mapping)
+	if err != nil || !found || reservation.ProjectUID != binding.HubProjectUID {
+		return false
+	}
+	credential, err := readCredentialState(ctx, credentials, project.UID, binding.HubProjectUID)
+	return err == nil && credential.found && credential.key == reservation.ProjectUID &&
+		credential.credential.ManagedByConfig && credential.credential.Equal(reservation.Credential) &&
+		credentialMatchesTarget(credential.credential, base, binding.HubProjectID, allow, caps.API) &&
+		bindingOperational(binding, credential.credential)
 }
 
 // compensateEnrollment revokes a hub enrollment whose local reservation went
