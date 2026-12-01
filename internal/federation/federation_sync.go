@@ -2027,6 +2027,9 @@ func (r *Runner) runOnce(
 				continue
 			}
 			errs = append(errs, turn.err)
+			// A turn that failed anywhere, including its claim retries, waits
+			// for the interval like a drained project; only a clean turn that
+			// used its budget runs again at once.
 			continue
 		}
 		if turn.remaining || turn.more {
@@ -2411,13 +2414,15 @@ func (r *Runner) runSpoke(
 	)
 	opts := r.clientOpts()
 	var errs []error
-	pullCtx := hubPullRetriesFromContext(ctx)
-	claimErr := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease)
-	if claimErr != nil {
-		if errors.Is(claimErr, context.Canceled) || errors.Is(claimErr, errFederationRunnerLeaseInvalid) || hubCapacityUnavailable(claimErr) || noAnswer(claimErr) {
-			return false, false, identity, claimErr
+	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
+			return false, false, identity, err
 		}
-		errs = append(errs, claimErr)
+		if hubCapacityUnavailable(err) || noAnswer(err) {
+			// Wait before sending more work to the unavailable hub.
+			return false, false, identity, err
+		}
+		errs = append(errs, err)
 	}
 	onPulledEvents := r.OnPulledEvents
 	if r.OnPulledEventsFrom != nil {
@@ -2439,6 +2444,7 @@ func (r *Runner) runSpoke(
 		}
 		errs = append(errs, err)
 	}
+	pullCtx := hubPullRetriesFromContext(ctx)
 	if len(errs) == 0 && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return false, false, identity, err
