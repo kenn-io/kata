@@ -130,7 +130,8 @@ func checkFederationFutureIngest(t *testing.T, store db.Storage) error {
 func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage) error {
 	ctx := t.Context()
 	projects := []db.Project{clockRecoveryProject(t, spoke, "first-project"), clockRecoveryProject(t, spoke, "second-project")}
-	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	now := time.Now().UTC()
+	future := now.Add(11 * time.Minute).UnixMilli()
 	held := clockRecoveryEvent(t, spoke, projects[0], future)
 	q := clockRecoveryQuarantine(t, spoke, projects[0], held)
 	queued := make([]db.Event, 0, len(projects))
@@ -143,7 +144,7 @@ func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage) error {
 		require.NoError(t, err)
 		require.Equal(t, future, claim.Event.HLCPhysicalMS)
 	}
-	_, err := spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: projects[0].ID, Actor: "worker"})
+	_, err := spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: projects[0].ID, Actor: "worker", Now: now.Add(2 * time.Minute)})
 	require.NoError(t, err)
 	retained, err := spoke.EventsByUIDs(ctx, projects[0].ID, []string{held.UID})
 	require.NoError(t, err)

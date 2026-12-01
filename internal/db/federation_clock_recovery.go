@@ -59,7 +59,7 @@ WHERE e.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid')
   AND NOT EXISTS (
     SELECT 1 FROM meta ack
     WHERE ack.key=$2 || p.uid || '.' || e.uid AND ack.value='1'
-  )`, now.Add(MaxFederationEventClockAhead).UnixMilli(), FederationAcknowledgedEventPrefix)
+  )`, now.UnixMilli(), FederationAcknowledgedEventPrefix)
 	if err != nil {
 		return err
 	}
