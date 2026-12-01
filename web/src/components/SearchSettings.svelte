@@ -8,6 +8,7 @@
     SettingsSection,
     type SearchByMeaningState,
   } from '@kenn-io/kit-ui'
+  import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
   import { untrack } from 'svelte'
 
   import { orvalFetch } from '../lib/api/client'
@@ -182,7 +183,7 @@
     if (restartPending && !next?.can_restart && Date.now() >= restartDeadline) {
       requestError = remoteHost
         ? `Couldn't reach ${remoteHost} yet. Kata keeps trying.`
-        : "Couldn't reconnect yet. Kata keeps trying."
+        : "Couldn't reconnect yet. If this page doesn't come back, open Kata again."
     }
     loading = false
     poll()
@@ -294,7 +295,7 @@
                 {#if status.diagnostics.credential_reason}<dt>Credential reason</dt>
                   <dd>{status.diagnostics.credential_reason}</dd>{/if}
                 {#if status.diagnostics.last_success_at}<dt>Last successful pass</dt>
-                  <dd>{status.diagnostics.last_success_at}</dd>{/if}
+                  <dd>{formatTimestamp(status.diagnostics.last_success_at)}</dd>{/if}
                 <dt>Tasks waiting</dt>
                 <dd>{status.diagnostics.backlog}</dd>
               </dl>

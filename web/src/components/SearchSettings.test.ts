@@ -243,8 +243,8 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    [true, undefined, "Couldn't reconnect yet. Kata keeps trying."],
-    [false, undefined, "Couldn't reconnect yet. Kata keeps trying."],
+    [true, undefined, "Couldn't reconnect yet. If this page doesn't come back, open Kata again."],
+    [false, undefined, "Couldn't reconnect yet. If this page doesn't come back, open Kata again."],
     [false, 'daemon.example', "Couldn't reach daemon.example yet. Kata keeps trying."],
   ])(
     'gives observing admin=%s host=%s recovery guidance',
@@ -452,6 +452,7 @@ describe('SearchSettings', () => {
               backlog: 2,
               credential_reason: 'Missing provider key',
               last_error_status: 401,
+              last_success_at: '2026-01-02T15:04:05Z',
             },
           }),
         ),
@@ -462,6 +463,16 @@ describe('SearchSettings', () => {
     await fireEvent.click(screen.getByText('Show details'))
     expect(screen.getByText('Missing provider key')).not.toBeNull()
     expect(screen.getByText('401')).not.toBeNull()
+    expect(
+      screen.getByText(
+        new Intl.DateTimeFormat(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }).format(new Date('2026-01-02T15:04:05Z')),
+      ),
+    ).not.toBeNull()
   })
 
   test.each([undefined, 'daemon.example'])(

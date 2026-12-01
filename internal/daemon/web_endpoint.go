@@ -150,8 +150,8 @@ func resolveWebEndpoint(
 	}
 
 	var listener net.Listener
-	if reuseHost, reusePort, reuseErr := net.SplitHostPort(options.ReuseAddress); reuseErr == nil && reuseHost == requestedHost && reusePort != "0" && requestedPort == "0" && options.Config.PublicOrigin == "" {
-		listener, _ = listen("tcp", options.ReuseAddress)
+	if _, reusePort, reuseErr := net.SplitHostPort(options.ReuseAddress); reuseErr == nil && reusePort != "0" && requestedPort == "0" && options.Config.PublicOrigin == "" {
+		listener, _ = listen("tcp", net.JoinHostPort(requestedHost, reusePort))
 	}
 	if listener == nil {
 		listener, err = listen("tcp", address)

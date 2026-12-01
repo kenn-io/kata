@@ -165,13 +165,13 @@ func TestWebEndpointRequiresCanonicalTrustedProxyListenerAddress(t *testing.T) {
 
 func TestResolveWebEndpointReuseAddress(t *testing.T) {
 	for _, tc := range []struct {
-		name, listen, reuse, origin string
-		wantReuse                   bool
+		name, listen, reuse, origin, wantAttempt string
 	}{
-		{"default", "", "127.0.0.1:12345", "", true},
-		{"other host", "127.0.0.1:0", "127.0.0.2:12345", "", false},
-		{"explicit port", "127.0.0.1:12346", "127.0.0.1:12345", "", false},
-		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "https://example.com", false},
+		{"default", "", "127.0.0.1:12345", "", "127.0.0.1:12345"},
+		{"hostname", "localhost:0", "127.0.0.1:12345", "", "localhost:12345"},
+		{"wildcard", "0.0.0.0:0", "[::]:12345", "", "0.0.0.0:12345"},
+		{"explicit port", "127.0.0.1:12346", "127.0.0.1:12345", "", ""},
+		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "https://example.com", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var attempts []string
@@ -180,14 +180,18 @@ func TestResolveWebEndpointReuseAddress(t *testing.T) {
 			t.Cleanup(func() { _ = listener.Close() })
 			_, err = resolveWebEndpoint(WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, Config: config.WebConfig{Listen: tc.listen, PublicOrigin: tc.origin}, ReuseAddress: tc.reuse}, func(_, address string) (net.Listener, error) {
 				attempts = append(attempts, address)
-				if tc.wantReuse && len(attempts) == 1 {
+				if tc.wantAttempt != "" && len(attempts) == 1 {
 					return nil, errors.New("occupied")
 				}
 				return listener, nil
 			})
 			require.NoError(t, err)
-			if tc.wantReuse {
-				require.Equal(t, []string{tc.reuse, "127.0.0.1:0"}, attempts)
+			if tc.wantAttempt != "" {
+				fallback := tc.listen
+				if fallback == "" {
+					fallback = "127.0.0.1:0"
+				}
+				require.Equal(t, []string{tc.wantAttempt, fallback}, attempts)
 			} else {
 				require.NotContains(t, attempts, tc.reuse)
 			}
