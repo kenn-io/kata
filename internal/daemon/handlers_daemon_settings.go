@@ -9,6 +9,8 @@ import (
 	"go.kenn.io/kata/internal/api"
 )
 
+// DaemonSettings reads and saves daemon configuration.
+//nolint:revive // This service manages daemon-wide settings, not project settings.
 type DaemonSettings interface {
 	Status(context.Context) (api.DaemonSettings, error)
 	Save(context.Context, api.DaemonSettingsInput) error

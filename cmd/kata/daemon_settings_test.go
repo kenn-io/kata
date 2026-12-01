@@ -28,8 +28,9 @@ func TestDaemonSettingsSave(t *testing.T) {
 	settings := daemonSettings{config: config.DaemonConfig{}, restart: func() error { calls++; return nil }, storageID: "0123456789ab"}
 	err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: filepath.Join(home, "backups"), Interval: "24h", Keep: &keep}})
 	require.NoError(t, err)
-	data, err := os.ReadFile(path)
+	data, exists, err := readDaemonConfig(path)
 	require.NoError(t, err)
+	require.True(t, exists)
 	require.Contains(t, string(data), "# keep this")
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
@@ -87,8 +88,9 @@ func TestDaemonSettingsRejectsInvalidAndRestores(t *testing.T) {
 				require.Equal(t, 422, validation.Status)
 				require.Equal(t, tc.field, validation.Data["field"])
 			}
-			data, err := os.ReadFile(path)
+			data, exists, err := readDaemonConfig(path)
 			require.NoError(t, err)
+			require.True(t, exists)
 			require.Equal(t, original, data)
 		})
 	}

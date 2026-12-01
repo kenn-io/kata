@@ -1924,17 +1924,20 @@ type DaemonSettings struct {
 	CanChange    bool                 `json:"can_change"`
 }
 
+// DaemonBackupSettings reports the effective backup schedule.
 type DaemonBackupSettings struct {
 	Dir      string `json:"dir"`
 	Interval string `json:"interval"`
 	Retain   string `json:"retain"`
 }
 
+// DaemonSettingsInput carries the settings to change before restarting.
 type DaemonSettingsInput struct {
 	Timezone *string            `json:"timezone,omitempty"`
 	Backup   *DaemonBackupInput `json:"backup,omitempty"`
 }
 
+// DaemonBackupInput carries the backup schedule to save.
 type DaemonBackupInput struct {
 	Dir      string `json:"dir"`
 	Interval string `json:"interval"`
