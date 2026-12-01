@@ -54,11 +54,16 @@ func ValidateFederationEventClock(event RemoteEvent, now time.Time) error {
 	}
 	clock := time.UnixMilli(event.HLCPhysicalMS).UTC()
 	aheadMS := uint64(event.HLCPhysicalMS) - uint64(now.UnixMilli())
+	return fmt.Errorf("%w: event %s clock %s is %s ahead of the hub's clock; the limit is %s", ErrFederationIngestValidation, event.EventUID, clock.Format(time.RFC3339Nano), federationClockDistance(aheadMS), MaxFederationEventClockAhead)
+}
+
+func federationClockDistance(aheadMS uint64) string {
 	const dayMS = uint64(24 * time.Hour / time.Millisecond)
 	ahead := time.Duration(aheadMS%dayMS) * time.Millisecond
-	distance := ahead.String()
-	if days := aheadMS / dayMS; days > 0 {
-		distance = fmt.Sprintf("%dd %s", days, ahead)
+	if days := aheadMS / dayMS; days >= 730 {
+		return fmt.Sprintf("about %d years", (days*10000+1826212)/3652425)
+	} else if days > 0 {
+		return fmt.Sprintf("%dd %s", days, ahead)
 	}
-	return fmt.Errorf("%w: event %s clock %s is %s ahead of the hub's clock; the limit is %s", ErrFederationIngestValidation, event.EventUID, clock.Format(time.RFC3339Nano), distance, MaxFederationEventClockAhead)
+	return ahead.String()
 }

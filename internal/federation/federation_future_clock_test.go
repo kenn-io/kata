@@ -72,7 +72,7 @@ func checkDirectPushFutureClock(t *testing.T, backend string) {
 	require.NoError(t, err)
 	require.Contains(t, quarantine.Error, event.UID)
 	require.Contains(t, quarantine.Error, "2100-01-01T00:00:00Z")
-	require.Regexp(t, `is [0-9]+d .* ahead of the hub's clock`, quarantine.Error)
+	require.Regexp(t, `is about [0-9]+ years ahead of the hub's clock`, quarantine.Error)
 	_, err = hub.IssueByUID(ctx, valid.UID, db.IncludeDeletedNo)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	_, hubEvent, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after refusal", Author: "worker"})
