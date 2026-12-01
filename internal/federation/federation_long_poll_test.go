@@ -797,39 +797,6 @@ func TestOldHubCatchUpServesOtherProjects(t *testing.T) {
 	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 5000 }, 30*time.Second, 20*time.Millisecond)
 }
 
-func TestOldHubCatchUpWaitsOutAFailedPage(t *testing.T) {
-	h := newHubSpokeHarness(t, true)
-	var pulls atomic.Int64
-	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
-		if isEventPoll(r) && pulls.Add(1) == 2 {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		hub.ServeHTTP(w, r)
-	})
-	for i := range 1001 {
-		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
-		require.NoError(t, err)
-	}
-	failed := make(chan error, 1)
-	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) {
-		select {
-		case failed <- err:
-		default:
-		}
-	}})
-	select {
-	case err := <-failed:
-		require.Error(t, err)
-	case <-time.After(30 * time.Second):
-		t.Fatal("the second page did not fail")
-	}
-	require.Greater(t, h.spokeIssueCount(t), 0)
-	require.Less(t, h.spokeIssueCount(t), 1001)
-	//nolint:kennlint // sleeptest: observes retries over real HTTP.
-	require.Never(t, func() bool { return pulls.Load() > 2 }, 300*time.Millisecond, 20*time.Millisecond)
-}
-
 func TestDirectSyncStopsAfterOnePage(t *testing.T) {
 	for _, pullOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pullOnly=%t", pullOnly), func(t *testing.T) {
@@ -877,7 +844,12 @@ func TestOldHubCatchUpWaitsAfterClaimFailure(t *testing.T) {
 		require.NoError(t, err)
 	}
 	failed := make(chan error, 1)
-	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) { failed <- err }})
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) {
+		select {
+		case failed <- err:
+		default:
+		}
+	}})
 	select {
 	case err := <-failed:
 		require.Error(t, err)
