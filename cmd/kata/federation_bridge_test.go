@@ -76,6 +76,22 @@ func TestFederationBridgeStatusUsesLocalProject(t *testing.T) {
 	require.NotContains(t, out, "spoke-daemon-secret")
 }
 
+func TestFederationBridgeStatusShowsFederationError(t *testing.T) {
+	server := newFederationRebindCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		writeFederationRebindJSON(t, w, map[string]any{"project_name": "shared-replica", "state": "offline", "direction": "bidirectional", "federation": map[string]any{"last_error": "relay artifact exchange failed: 404"}})
+	})
+	for _, tc := range []struct{ mode, want string }{
+		{"human", "last error: relay artifact exchange failed: 404"},
+		{"agent", `last_error="relay artifact exchange failed: 404"`},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			out, err := runFederationRebindAgainstServer(t, server.URL, "--format", tc.mode, "--project", "shared-replica", "federation", "bridge", "status")
+			require.NoError(t, err)
+			require.Contains(t, out, tc.want)
+		})
+	}
+}
+
 // Agent mode emits an OK line naming the bridge command, so consumers can
 // rely on the first token for success without parsing a row.
 func TestFederationBridgeAgentOutput(t *testing.T) {

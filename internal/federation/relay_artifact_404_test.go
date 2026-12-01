@@ -40,7 +40,8 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
 			require.NoError(t, err)
 			public := root.signer.PrivateKey.Public().(ed25519.PublicKey)
-			require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+			pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
+			require.NoError(t, root.store.PinRootAuthority(ctx, pin))
 			var mode atomic.Int32
 			var pushRejected atomic.Bool
 			handler := root.http.Config.Handler
@@ -105,6 +106,9 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 					syncRelayMatrixNode(t, leaf)
 					_, err = leaf.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 					require.NoError(t, err)
+					proof, err := leaf.store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
+					require.NoError(t, err)
+					require.NoError(t, db.VerifyRootReceipt(pin, proof))
 				}
 			}
 			for _, tc := range []struct {
