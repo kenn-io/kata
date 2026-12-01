@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"encoding/json"
 	"encoding/json/jsontext"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -19,6 +21,56 @@ type pushHeldSpoke struct {
 	store      db.Storage
 	project    db.Project
 	credential config.FederationCredential
+}
+
+func TestSyncFederationPushHeldReplyAfterHubUpgrade(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			hub, projects := newMoveDeliveryHub(t, "hub-project")
+			spoke := newPushHeldSpoke(t, hub, projects[0], backend)
+			var upgraded atomic.Bool
+			spoke.bindThrough(t, hub.URL, nil, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				if !upgraded.Load() && strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(api.ErrorEnvelope{Status: http.StatusBadRequest, Error: api.ErrorBody{Code: "unsupported_federation_schema", Message: "schema_version is newer than hub schema_version"}})
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+			source, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "source", Author: "worker"})
+			require.NoError(t, err)
+			target, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "target", Author: "worker"})
+			require.NoError(t, err)
+			finding, _, err := spoke.store.CreateComment(ctx, db.CreateCommentParams{IssueID: target.ID, Author: "worker", Body: "Finding"})
+			require.NoError(t, err)
+			reply, _, err := spoke.store.CreateComment(ctx, db.CreateCommentParams{IssueID: source.ID, Author: "worker", Body: "Confirmed", ReplyToUID: finding.UID, ReplyKind: "confirm"})
+			require.NoError(t, err)
+			hubIssue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
+			require.NoError(t, err)
+			err = spoke.sync(t)
+			require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+			require.ErrorContains(t, err, "schema_version")
+			_, err = spoke.store.IssueByUID(ctx, hubIssue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = spoke.store.ActiveFederationQuarantine(ctx, spoke.project.ID, db.FederationQuarantineDirectionPush)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			binding, err := spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
+			require.NoError(t, err)
+			require.Zero(t, binding.PushCursorEventID)
+			upgraded.Store(true)
+			require.NoError(t, spoke.sync(t))
+			hubSource, err := hub.DB.IssueByUID(ctx, source.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			comments, err := hub.DB.CommentsByIssue(ctx, hubSource.ID)
+			require.NoError(t, err)
+			require.Len(t, comments, 1)
+			require.Equal(t, reply.UID, comments[0].UID)
+			require.Equal(t, finding.UID, comments[0].ReplyToUID)
+			require.Equal(t, "confirm", comments[0].ReplyKind)
+		})
+	}
 }
 
 func newPushHeldSpoke(t *testing.T, hub *testenv.Env, project db.Project, backend string) *pushHeldSpoke {
