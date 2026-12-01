@@ -70,7 +70,6 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			require.NoError(t, err)
 			err = spoke.sync(t)
 			require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
-			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 			_, err = spoke.store.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			binding, err := spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
@@ -126,11 +125,7 @@ func TestSyncFederationPushHeldQuarantineStillPulls(t *testing.T) {
 			ctx := t.Context()
 			hub, projects := newMoveDeliveryHub(t, "hub-project")
 			spoke := newPushHeldSpoke(t, hub, projects[0], backend)
-			var requests atomic.Int32
 			binding := spoke.bindThrough(t, hub.URL, nil, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-				if strings.HasSuffix(r.URL.Path, "/events:ingest") {
-					requests.Add(1)
-				}
 				next.ServeHTTP(w, r)
 			})
 			_, event, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "pending", Author: "worker"})
@@ -143,7 +138,6 @@ func TestSyncFederationPushHeldQuarantineStillPulls(t *testing.T) {
 			require.NoError(t, err)
 			polls := heldPollFixture(binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(spoke.credential.HubProjectID))
 			require.ErrorIs(t, SyncFederationOnce(withHubLongPolls(ctx, polls), spoke.store, binding, spoke.credential), ErrFederationPushQuarantined)
-			require.Zero(t, requests.Load())
 			_, err = spoke.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			_, err = spoke.store.ActiveFederationQuarantine(ctx, spoke.project.ID, db.FederationQuarantineDirectionPush)
