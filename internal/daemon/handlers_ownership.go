@@ -407,6 +407,41 @@ func forwardTimedAssignmentClaim(
 	if err != nil {
 		return nil, true, err
 	}
+	if binding.RelayConfig == nil && cfg.FederationPushPending != nil {
+		kept, err := cfg.DB.FederationKeptIssue(ctx, binding.ProjectID, issue.UID)
+		if err != nil {
+			return nil, true, internalAPIError(err)
+		}
+		if !kept {
+			targetID, err := db.PendingFederationMaterializingEventID(ctx, cfg.DB, binding.ProjectID, binding.PushCursorEventID, issue.UID)
+			if err != nil {
+				return nil, true, internalAPIError(err)
+			}
+			if targetID > 0 {
+				// The push includes earlier events in ID order and stops after the target.
+				pushCtx, cancelPush := context.WithTimeout(ctx, 15*time.Second)
+				pushErr := cfg.FederationPushPending(db.WithFederationPushThrough(pushCtx, targetID), binding, cred)
+				cancelPush()
+				if err := ctx.Err(); err != nil {
+					return nil, true, err
+				}
+				current, routeErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
+				if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
+					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+				}
+				pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, current, issue.UID)
+				if err != nil {
+					return nil, true, internalAPIError(err)
+				}
+				if pending {
+					if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
+						return nil, true, busy
+					}
+					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+				}
+			}
+		}
+	}
 	body := in.Body
 	body.Actor = actor
 	forwarded, err := remote.ClaimIssue(ctx, cred.HubProjectID, issue.UID, body)
