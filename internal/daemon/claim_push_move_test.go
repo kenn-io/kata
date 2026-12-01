@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -361,4 +362,63 @@ func TestClaimMovedSourceRateLimitedPreservesBusy(t *testing.T) {
 	require.Equal(t, "7", resp.Header.Get("Retry-After"))
 	_, err = hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
+// A project-restricted caller's pre-claim push must still resolve linked issues
+// in excluded same-hub projects (so supplemental source tokens are attached)
+// without leaking those issues into the caller's exposure registry.
+func TestDirectSpokePushPendingResolvesLinksUnderRestrictedCaller(t *testing.T) {
+	hub := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.AuthorizeFederationReference = func(context.Context, db.Transaction, daemon.HostFederationAccessRequest, daemon.HostFederationAccessRequest) error {
+			return nil
+		}
+	})
+	visibleHub, err := hub.DB.CreateProject(t.Context(), "visible-project")
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(t.Context(), visibleHub.ID, "tester")
+	require.NoError(t, err)
+	excludedHub, err := hub.DB.CreateProject(t.Context(), "excluded-project")
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(t.Context(), excludedHub.ID, "other-actor")
+	require.NoError(t, err)
+
+	spoke := testenv.New(t)
+	visible, err := spoke.DB.CreateProjectWithUID(t.Context(), visibleHub.Name, visibleHub.UID)
+	require.NoError(t, err)
+	excluded, err := spoke.DB.CreateProjectWithUID(t.Context(), excludedHub.Name, excludedHub.UID)
+	require.NoError(t, err)
+
+	visibleBinding, err := spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: visible.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: visibleHub.ID, HubProjectUID: visibleHub.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+	excludedBinding, err := spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: excluded.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: excludedHub.ID, HubProjectUID: excludedHub.UID, ReplayHorizonEventID: 1, Actor: "other-actor", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+
+	visibleGrant, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &visibleHub.ID, Capabilities: "claim,push", Actor: "tester"})
+	require.NoError(t, err)
+	excludedGrant, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &excludedHub.ID, Capabilities: "claim,push", Actor: "other-actor"})
+	require.NoError(t, err)
+
+	visibleCred := config.FederationCredential{HubURL: hub.URL, HubProjectID: visibleHub.ID, Token: visibleGrant.Token, Capabilities: "claim,push", Actor: "tester"}
+	excludedCred := config.FederationCredential{HubURL: hub.URL, HubProjectID: excludedHub.ID, Token: excludedGrant.Token, Capabilities: "claim,push", Actor: "other-actor"}
+	require.NoError(t, config.WriteFederationCredential(visible.UID, visibleCred))
+	require.NoError(t, config.WriteFederationCredential(excluded.UID, excludedCred))
+
+	excludedIssue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: excluded.ID, Title: "excluded", Author: "other-actor"})
+	require.NoError(t, err)
+	push := federation.DirectSpokePushPending(spoke.DB, nil)
+	require.NoError(t, push(t.Context(), excludedBinding, excludedCred))
+
+	visibleIssue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: visible.ID, Title: "visible", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = spoke.DB.CreateLinkAndEvent(t.Context(),
+		db.CreateLinkParams{FromIssueID: visibleIssue.ID, ToIssueID: excludedIssue.ID, Type: "blocks", Author: "tester"},
+		db.LinkEventParams{EventType: "issue.linked", EventIssueID: visibleIssue.ID, FromShortID: visibleIssue.ShortID, FromUID: visibleIssue.UID, ToShortID: excludedIssue.ShortID, ToUID: excludedIssue.UID, Actor: "tester"},
+	)
+	require.NoError(t, err)
+
+	restricted := db.WithAuthorizedProjects(db.WithExposedIssues(t.Context()), []string{visible.UID})
+	require.NoError(t, push(restricted, visibleBinding, visibleCred))
+	require.Empty(t, db.ExposedIssues(restricted))
+	_, err = hub.DB.IssueByUID(t.Context(), visibleIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 }
