@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -141,6 +143,8 @@ func TestCronBundleExportAllIdentifiesInvalidDefinition(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.Header().Set("Content-Type", "application/json")
 					switch r.URL.Path {
+					case "/api/v1/health":
+						_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.79.0","schema_version":1,"version":"test","uptime":"1s"}`)
 					case "/api/v1/projects":
 						_, _ = fmt.Fprintf(w, `{"projects":[{"id":7,"name":"spoke-project","uid":%q}]}`, project)
 					case "/api/v1/projects/7":
@@ -168,4 +172,69 @@ func TestCronBundleExportAllIdentifiesInvalidDefinition(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCronBundleExportAllUsesHeldCatalogFromDaemon(t *testing.T) {
+	for _, held := range []string{`,"held_workflow_uids":["01ARZ3NDEKTSV4RRFFQ69G5FAV"]`, ``} {
+		t.Run("held"+held, func(t *testing.T) {
+			project := cronCLIUID(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/v1/health":
+					_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.79.0","schema_version":1,"version":"test","uptime":"1s"}`)
+				case "/api/v1/projects":
+					_, _ = fmt.Fprintf(w, `{"projects":[{"id":7,"name":"spoke-project","uid":%q}]}`, project)
+				case "/api/v1/projects/7":
+					_, _ = io.WriteString(w, `{"aliases":[]}`)
+				case "/api/v1/projects/7/cron/jobs":
+					_, _ = io.WriteString(w, `{"jobs":[]}`)
+				case "/api/v1/projects/7/cron/workflows":
+					_, _ = fmt.Fprintf(w, `{"workflows":[]%s}`, held)
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			file := filepath.Join(t.TempDir(), "backup.json")
+			require.NoError(t, os.WriteFile(file, []byte("previous archive\n"), 0o600))
+			_, _, err := executeCronCLI(t, server.URL, nil, "export", "--all", "--output", file)
+			raw, readErr := os.ReadFile(file) //nolint:gosec // G304: export path is test-owned under t.TempDir.
+			require.NoError(t, readErr)
+			if held == "" {
+				require.NoError(t, err)
+				require.Contains(t, string(raw), "kata.cron.bundle")
+				return
+			}
+			require.ErrorContains(t, err, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+			require.Equal(t, "previous archive\n", string(raw))
+		})
+	}
+}
+
+func TestCronBundleExportAllNeedsDaemonThatReportsHeldWorkflows(t *testing.T) {
+	project := cronCLIUID(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/health":
+			_, _ = io.WriteString(w, `{"ok":true,"api_schema_version":"0.78.0","schema_version":1,"version":"test","uptime":"1s"}`)
+		case "/api/v1/projects":
+			_, _ = fmt.Fprintf(w, `{"projects":[{"id":7,"name":"spoke-project","uid":%q}]}`, project)
+		case "/api/v1/projects/7":
+			_, _ = io.WriteString(w, `{"aliases":[]}`)
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	file := filepath.Join(t.TempDir(), "backup.json")
+	require.NoError(t, os.WriteFile(file, []byte("previous archive\n"), 0o600))
+	_, _, err := executeCronCLI(t, server.URL, nil, "export", "--all", "--output", file)
+	require.ErrorContains(t, err, "daemon API 0.79.0 or newer")
+	raw, readErr := os.ReadFile(file) //nolint:gosec // G304: export path is test-owned under t.TempDir.
+	require.NoError(t, readErr)
+	require.Equal(t, "previous archive\n", string(raw))
 }

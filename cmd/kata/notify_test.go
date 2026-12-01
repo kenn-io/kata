@@ -201,6 +201,8 @@ func TestNotifyRejectsClosedButClearIsAllowed(t *testing.T) {
 	env, dir, _, ref := setupWorkspaceWithIssue(t, "closed request")
 	runCLIAs(t, env, dir, "agent-a", "notify", ref,
 		"--to", "reviewer", "--message", "look before close")
+	runCLIAs(t, env, dir, "agent-a", "notify", ref,
+		"--to", "guarded", "--message", "look before close")
 	runCLIAs(t, env, dir, "agent-a", "close", ref, "--done", "--message",
 		"completed the requested work and checked its focused behavior", "--commit", "deadbeef")
 
@@ -212,6 +214,9 @@ func TestNotifyRejectsClosedButClearIsAllowed(t *testing.T) {
 	runCLI(t, env, dir, "notify", ref, "--to", "reviewer", "--clear")
 	metadata := notificationMetadata(t, issueMetadataJSON(t, runCLI(t, env, dir, "--json", "show", ref)))
 	assert.NotContains(t, metadata, "notify.cmV2aWV3ZXI")
+	runCLI(t, env, dir, "notify", ref, "--to", "guarded", "--clear", "--if-from", "agent-a")
+	metadata = notificationMetadata(t, issueMetadataJSON(t, runCLI(t, env, dir, "--json", "show", ref)))
+	assert.NotContains(t, metadata, notificationMetadataKey("guarded"))
 }
 
 func TestNotifyValidatesRecipientAndMessage(t *testing.T) {

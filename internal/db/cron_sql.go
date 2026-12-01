@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -182,46 +183,59 @@ func (a CronSQL) Jobs(ctx context.Context, in CronList) ([]CronJob, error) {
 
 // Workflows lists project-scoped workflow documents under the requested tombstone policy.
 func (a CronSQL) Workflows(ctx context.Context, in CronList) ([]CronWorkflow, error) {
+	catalog, err := a.workflows(ctx, in, false)
+	return catalog.Workflows, err
+}
+
+// WorkflowCatalog lists the same workflows as Workflows plus the UIDs of the
+// rows that list omits, from one pass so both answers see the same rows.
+func (a CronSQL) WorkflowCatalog(ctx context.Context, in CronList) (CronWorkflowCatalog, error) {
 	return a.workflows(ctx, in, false)
 }
 
 // workflows keeps federation snapshots strict while ordinary lists omit only
 // documents accepted by the historical decoder and fenced by the strict one.
-func (a CronSQL) workflows(ctx context.Context, in CronList, strict bool) ([]CronWorkflow, error) {
+// Omitted rows are reported as held UIDs.
+func (a CronSQL) workflows(ctx context.Context, in CronList, strict bool) (CronWorkflowCatalog, error) {
 	rows, err := a.list(ctx, in, false)
 	if err != nil {
-		return nil, err
+		return CronWorkflowCatalog{}, err
 	}
-	result := []CronWorkflow{}
+	catalog := CronWorkflowCatalog{Workflows: []CronWorkflow{}}
 	revisions := map[string]string{}
 	for _, row := range rows {
 		value, err := workflowFromRow(row)
 		if err != nil {
 			if !strict {
 				if _, historicalErr := cron.DecodeHistoricalWorkflow(row.document); historicalErr == nil {
+					catalog.HeldUIDs = append(catalog.HeldUIDs, row.UID)
 					continue
 				}
 			}
-			return nil, err
+			return CronWorkflowCatalog{}, err
 		}
-		result = append(result, value)
+		catalog.Workflows = append(catalog.Workflows, value)
 		revisions[row.DefinitionEventUID] = row.UID
 	}
 	// CronDefinitionSnapshots has already checked retained events for strict callers.
 	if strict {
-		return result, nil
+		return catalog, nil
 	}
 	support, err := workflowRevisionSupport(ctx, a.Query, a.Postgres, in.ProjectID, revisions)
 	if err != nil {
-		return nil, err
+		return CronWorkflowCatalog{}, err
 	}
-	filtered := result[:0]
-	for _, value := range result {
+	filtered := catalog.Workflows[:0]
+	for _, value := range catalog.Workflows {
 		if support[value.DefinitionEventUID] == nil {
 			filtered = append(filtered, value)
+		} else {
+			catalog.HeldUIDs = append(catalog.HeldUIDs, value.UID)
 		}
 	}
-	return filtered, nil
+	catalog.Workflows = filtered
+	slices.Sort(catalog.HeldUIDs)
+	return catalog, nil
 }
 
 // validateLiveDefinition applies the current rules to a definition that will

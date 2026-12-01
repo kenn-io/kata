@@ -104,3 +104,46 @@ func TestCronBundleExportSelectionAndTombstones(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, out, id)
 }
+
+// A workflow stored with a reserved step kind is held: ordinary lists omit it,
+// so a whole-project export would drop it and replace the archive without it.
+func TestCronBundleExportAllRefusesHeldWorkflowsBeforeWriting(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "operator")
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	supported, held, tombstoned := cronCLIUID(t), cronCLIUID(t), cronCLIUID(t)
+	workflow := api.PutCronWorkflowBody{Name: "Inspect", Definition: api.CronWorkflowDefinition{Version: 1, Steps: []api.CronWorkflowStep{{Key: "inspect", Kind: "command", Command: "git status"}}}}
+	for _, id := range []string{supported, held, tombstoned} {
+		_, _, err = executeCronCLI(t, env.URL, nil, "workflow", "create", "--uid", id, "--file", cronCLIFile(t, workflow))
+		require.NoError(t, err)
+	}
+	// Test-local row fixture: an older daemon stored the reserved argv step kind.
+	reserved := `{"version":1,"steps":[{"key":"reserved","kind":"argv"}]}`
+	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, reserved, held)
+	require.NoError(t, err)
+	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_workflows SET definition_json=$1, deleted_at='2026-11-08T12:00:00Z' WHERE uid=$2`, reserved, tombstoned)
+	require.NoError(t, err)
+
+	file := filepath.Join(t.TempDir(), "backup.json")
+	require.NoError(t, os.WriteFile(file, []byte("previous archive\n"), 0o600))
+	out, _, err := executeCronCLI(t, env.URL, nil, "export", "--all", "--output", file)
+	require.ErrorContains(t, err, held)
+	require.ErrorContains(t, err, "--workflow")
+	require.NotContains(t, err.Error(), tombstoned)
+	require.Empty(t, out)
+	raw, err := os.ReadFile(file) //nolint:gosec // G304: export path is test-owned under t.TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "previous archive\n", string(raw))
+
+	out, _, err = executeCronCLI(t, env.URL, nil, "export", "--all")
+	require.ErrorContains(t, err, held)
+	require.Empty(t, out)
+
+	out, _, err = executeCronCLI(t, env.URL, nil, "export", "--workflow", supported)
+	require.NoError(t, err)
+	var b cron.Bundle
+	require.NoError(t, json.Unmarshal([]byte(out), &b))
+	require.Len(t, b.Workflows, 1)
+	require.Equal(t, supported, b.Workflows[0].UID)
+}

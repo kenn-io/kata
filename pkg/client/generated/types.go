@@ -4577,7 +4577,8 @@ func (l ListCronJobsResponseBody) Validate() error {
 }
 
 type ListCronWorkflowsResponseBody struct {
-	Workflows []CronWorkflow `json:"workflows" validate:"required"`
+	HeldWorkflowUids []string       `json:"held_workflow_uids,omitempty"`
+	Workflows        []CronWorkflow `json:"workflows" validate:"required"`
 }
 
 func (l ListCronWorkflowsResponseBody) Validate() error {
@@ -5334,6 +5335,9 @@ type NotifyIssueRequestBody struct {
 	Broadcast *bool   `json:"broadcast,omitempty"`
 	Message   string  `json:"message" validate:"required"`
 	Re        *string `json:"re,omitempty"`
+
+	// Replace false answers 409 notification_held instead of replacing the recipient's held request; absent means true
+	Replace   *bool   `json:"replace,omitempty"`
 	Teammate  *string `json:"teammate,omitempty"`
 	Teammates *bool   `json:"teammates,omitempty"`
 	To        *string `json:"to,omitempty"`

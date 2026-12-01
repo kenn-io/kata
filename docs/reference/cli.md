@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-29
+last_edited: 2026-11-30
 ---
 
 # CLI reference
@@ -1421,8 +1421,11 @@ the job. Put the repeating work under the issue with
 ```sh
 kata notify <ref> [--to <recipient> | --broadcast] \
   [--re <comment>] [--teammates] --message TEXT
-kata notify <ref> --to <recipient> --clear
+kata notify <ref> --to <recipient> [--if-from <actor>] --clear
+kata notify <ref> --to <recipient> --no-replace --message TEXT
 kata notify abc4 --to coordinator --message "Please decide"
+kata notify abc4 --to coordinator --message "Second ask" --no-replace
+kata notify abc4 --to coordinator --clear --if-from worker
 kata notify abc4 --to coordinator/teammate-1 --message "Please check the reproduction"
 kata notify abc4 --to coordinator/teammate-1 --re c:xbzxrq --message "Please check this finding"
 kata notify abc4 --broadcast --message "Please review the latest findings"
@@ -1445,7 +1448,35 @@ request stays hidden while the issue is closed. Messages must be nonblank and at
 most 1024 bytes. Requests do not change ownership or readiness.
 In `--agent` inbox output, pass `from_address` to `kata notify --to`.
 
-To ask the recipient to answer one visible comment, pass `--re <comment>`. A
+`--no-replace` refuses to overwrite a request the recipient still holds: the
+command exits with the conflict code and the error names the held request's
+`from` and `message`, which stay in place, only when the caller could read the
+held request through ordinary reads; otherwise the error carries no details and
+the CLI prints the refusal without them. Without a held request it sends
+normally. It cannot be combined with `--broadcast` or `--clear`.
+`--clear --if-from <actor>` clears the request only when you can see it and
+its stored `from` field exactly matches `<actor>`; otherwise it changes nothing
+and reports `left unchanged`. If another write replaces or clears the request
+after the command reads it, the command does not clear the new value.
+The request's separate teammate attribution is not
+compared, so a request from any teammate of `<actor>` matches, and an
+`actor/teammate` address never matches. This compares the stored field and does
+not verify who wrote it: any actor allowed to write issue metadata can store a
+request with another actor's name in `from`. Use the full stored value from
+the conflict or the issue's metadata, including any federation suffix. The inbox
+shows the display name without that suffix. Broadcasts and replies sent
+through a push-enabled spoke use its bound actor; ordinary targeted sends,
+including `--no-replace` sends without `--re`, store the resolved sender.
+Retries with `--no-replace` also refuse an identical request already in the slot.
+Both checks hold against concurrent writes on the daemon that handles the
+request. They do not coordinate writes made on separate writable federation
+spokes before those spokes sync.
+Over HTTP, `--no-replace` is `replace: false` on the notifications endpoint,
+and a refusal answers 409 `notification_held`, with the same details in
+`error.data` under the same rule. `--no-replace` needs a daemon that reports
+API 0.78.0 or newer; an older daemon gets an upgrade message.
+
+Use `--re <comment>` to ask the recipient to answer one visible comment. A
 typed reply clears the matching request and notifies the original requester on
 the issue where the request was recorded. `--broadcast` replaces `--to` and
 reaches the issue's participants and the participants of its open direct child
@@ -2307,6 +2338,8 @@ open `$VISUAL` or `$EDITOR`, with `vi` as the fallback. Those fields keep their
 complete text, including tabs and line endings, until you edit them. Pressing
 `Esc` on a changed draft asks `y`/`n` before discarding the changes. Definitions
 with unsupported versions or unknown members require a newer kata for editing.
+
+For a cron trigger, the **Preset** field offers Hourly, Daily 09:00, Weekdays 09:00, Mondays 09:00, and Fridays 17:00. Use `←`, `→`, or `Space` to fill **Cron**; **Time zone** stays separate and unchanged. You can still type any expression in **Cron**. A nonblank, non-preset expression appears as **Custom**, and cycling back to Custom restores the latest custom draft, or the opening expression if you have not typed one. Common schedules appear in words in the Jobs list; the detail also keeps the raw expression. The `/` filter matches full displayed cell values, including text truncated on screen: search `weekdays` for a recognized weekday schedule, rather than its raw `1-5`. Unrecognized expressions stay visible and searchable as raw text.
 
 The form mints the job UID when it opens, so retrying a failed create never
 makes a second job. Edits are guarded on the job's `definition_event_uid`. If

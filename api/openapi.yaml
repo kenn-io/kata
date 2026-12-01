@@ -4474,6 +4474,10 @@ components:
     ListCronWorkflowsResponseBody:
       additionalProperties: true
       properties:
+        held_workflow_uids:
+          items:
+            type: string
+          type: array
         workflows:
           items:
             $ref: "#/components/schemas/CronWorkflow"
@@ -5120,6 +5124,9 @@ components:
           type: string
         re:
           type: string
+        replace:
+          description: false answers 409 notification_held instead of replacing the recipient's held request; absent means true
+          type: boolean
         teammate:
           type: string
         teammates:
@@ -7929,7 +7936,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.77.0
+  version: 0.79.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:

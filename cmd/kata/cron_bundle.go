@@ -52,7 +52,8 @@ func newCronExportCmd() *cobra.Command {
 	var output string
 	cmd := &cobra.Command{Use: "export", Short: "export portable job and workflow definitions", Args: cobra.NoArgs,
 		Long: `Export live definitions as a bounded kata.cron.bundle v1 JSON archive.
---all cannot be combined with selectors.
+--all cannot be combined with selectors, and fails before writing when the project
+has held legacy workflows that the export would omit.
 Runs, authors, revisions and deleted definitions are excluded. Stored historical
 definitions remain exportable.
 --output FILE replaces a file atomically.`,
@@ -128,26 +129,17 @@ type cronBundleRecord struct {
 	Definition jsontext.Value `json:"definition"`
 }
 
-func cronBundleRead(ctx context.Context, a daemonAPI, projectID int64, kind, operation, id string) ([]cronBundleRecord, error) {
-	path := fmt.Sprintf("/api/v1/projects/%d/cron/%ss", projectID, kind)
-	if operation == "show" {
-		path += "/" + url.PathEscape(id)
-	}
-	status, raw, err := cronBundleHTTP(ctx, a, http.MethodGet, path, nil)
-	if err != nil {
-		return nil, err
-	}
-	if err := externalCLIResponseError(status, raw, nil); err != nil {
-		return nil, err
-	}
+type cronBundleResponse struct {
+	Jobs             []cronBundleRecord `json:"jobs"`
+	Workflows        []cronBundleRecord `json:"workflows"`
+	Job              cronBundleRecord   `json:"job"`
+	Workflow         cronBundleRecord   `json:"workflow"`
+	HeldWorkflowUIDs []string           `json:"held_workflow_uids"`
+}
 
-	var response struct {
-		Jobs      []cronBundleRecord `json:"jobs"`
-		Workflows []cronBundleRecord `json:"workflows"`
-		Job       cronBundleRecord   `json:"job"`
-		Workflow  cronBundleRecord   `json:"workflow"`
-	}
-	if err := json.Unmarshal(raw, &response); err != nil {
+func cronBundleRead(ctx context.Context, a daemonAPI, projectID int64, kind, operation, id string) ([]cronBundleRecord, error) {
+	response, err := cronBundleFetch(ctx, a, projectID, kind, operation, id)
+	if err != nil {
 		return nil, err
 	}
 	if operation == "show" {
@@ -160,6 +152,26 @@ func cronBundleRead(ctx context.Context, a daemonAPI, projectID int64, kind, ope
 		return response.Jobs, nil
 	}
 	return response.Workflows, nil
+}
+
+func cronBundleFetch(ctx context.Context, a daemonAPI, projectID int64, kind, operation, id string) (cronBundleResponse, error) {
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/%ss", projectID, kind)
+	if operation == "show" {
+		path += "/" + url.PathEscape(id)
+	}
+	status, raw, err := cronBundleHTTP(ctx, a, http.MethodGet, path, nil)
+	if err != nil {
+		return cronBundleResponse{}, err
+	}
+	if err := externalCLIResponseError(status, raw, nil); err != nil {
+		return cronBundleResponse{}, err
+	}
+
+	var response cronBundleResponse
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return cronBundleResponse{}, err
+	}
+	return response, nil
 }
 
 func cronExportBundle(ctx context.Context, a daemonAPI, project projectRef, selection cronBundleSelection) (cron.Bundle, error) {
@@ -182,14 +194,27 @@ func cronExportBundle(ctx context.Context, a daemonAPI, project projectRef, sele
 		}
 		return nil
 	}
+	if selection.all {
+		// Older daemons cannot say which workflows their list omits.
+		if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, apiVersionHeldWorkflowUIDs, "cron export --all"); err != nil {
+			return bundle, err
+		}
+	}
 	for _, group := range []struct {
 		kind string
 		ids  []string
 	}{{"workflow", selection.workflows}, {"job", selection.jobs}} {
 		if selection.all {
-			records, err := cronBundleRead(ctx, a, project.ID, group.kind, "list", "")
+			response, err := cronBundleFetch(ctx, a, project.ID, group.kind, "list", "")
 			if err != nil {
 				return bundle, err
+			}
+			if len(response.HeldWorkflowUIDs) > 0 {
+				return bundle, cronCLIValidation(fmt.Sprintf("cannot export --all: the project has held legacy workflows that the export would omit: %s; replace each with a supported definition as described under \"Held legacy workflows\" in the Cron reference, or export selected definitions with --job or --workflow", strings.Join(response.HeldWorkflowUIDs, ", ")))
+			}
+			records := response.Workflows
+			if group.kind == "job" {
+				records = response.Jobs
 			}
 			if err := add(group.kind, records); err != nil {
 				return bundle, err
