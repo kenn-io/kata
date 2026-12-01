@@ -19,7 +19,7 @@ import (
 
 func TestClaimGatePostgresGatewayFallback(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	for _, status := range []int{429, 502} {
+	for _, status := range []int{429, 500, 502, 504} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
 			t.Cleanup(cleanup)

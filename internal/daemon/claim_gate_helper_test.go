@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -249,15 +247,16 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 			}
 
 			enableClaimGateHelperSpoke(t, relay1Store, relay1Project, rootURL, 99)
-			relay1 := newClaimGateHelperStatusServer(t, relay1Store, relay1Project.ID)
+			relay1 := newClaimGateHelperStatusServer(t, relay1Store, relay1Project.ID, issue.UID)
 			t.Cleanup(relay1.Close)
 			enableClaimGateHelperSpoke(t, relay2Store, relay2Project, relay1.URL, relay1Project.ID)
-			relay2 := newClaimGateHelperStatusServer(t, relay2Store, relay2Project.ID)
+			relay2 := newClaimGateHelperStatusServer(t, relay2Store, relay2Project.ID, issue.UID)
 			t.Cleanup(relay2.Close)
 			enableClaimGateHelperSpoke(t, leafStore, leafProject, relay2.URL, relay2Project.ID)
 			if tt.rootStatus == 429 && tt.rootCode == "" {
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, relay2.URL+"/api/v1/projects/1/issues/"+issue.UID+"/lease", nil)
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease", relay2.URL, relay2Project.ID, issue.UID), nil)
 				require.NoError(t, err)
+				req.Header.Set("Authorization", "Bearer claim-helper-token")
 				resp, err := http.DefaultClient.Do(req) //nolint:gosec // loopback fixture
 				require.NoError(t, err)
 				defer func() { _ = resp.Body.Close() }()
@@ -299,33 +298,13 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 	}
 }
 
-func newClaimGateHelperStatusServer(t *testing.T, store *sqlitestore.Store, projectID int64) *httptest.Server {
+func newClaimGateHelperStatusServer(t *testing.T, store *sqlitestore.Store, projectID int64, issueUID string) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(withHubBusy(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		const issueMarker = "/issues/"
-		start := strings.LastIndex(r.URL.Path, issueMarker)
-		if start < 0 {
-			api.WriteEnvelope(w, http.StatusNotFound, "route_not_found", "claim status route not found")
-			return
-		}
-		ref := strings.TrimSuffix(r.URL.Path[start+len(issueMarker):], "/lease")
-		body, err := handleClaimStatus(r.Context(), ServerConfig{DB: store}, projectID, ref)
-		if err != nil {
-			if headers, ok := errors.AsType[huma.HeadersError](err); ok {
-				for k, values := range headers.GetHeaders() {
-					w.Header()[k] = values
-				}
-			}
-			if apiErr, ok := errors.AsType[*api.APIError](err); ok {
-				api.WriteEnvelope(w, apiErr.Status, apiErr.Code, apiErr.Message)
-				return
-			}
-			api.WriteEnvelope(w, http.StatusInternalServerError, "internal", err.Error())
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(body)
-	})))
+	_, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectID, UID: issueUID, Title: "replicated issue", Author: "tester"})
+	require.NoError(t, err)
+	server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC(), Auth: config.AuthConfig{Token: "claim-helper-token"}})
+	t.Cleanup(func() { _ = server.Close() })
+	return httptest.NewServer(server.Handler())
 }
 
 func TestClaimGateHelperSpokeHubNotFoundFallsBackForPendingPushIssue(t *testing.T) {
@@ -677,7 +656,7 @@ func TestClaimGateRejectsTruncatedHubResponse(t *testing.T) {
 			for i, relayStore := range relayStores {
 				relayProject := relayProjects[i]
 				enableClaimGateHelperSpoke(t, relayStore, relayProject, hubURL, hubProjectID)
-				relay := newClaimGateHelperStatusServer(t, relayStore, relayProject.ID)
+				relay := newClaimGateHelperStatusServer(t, relayStore, relayProject.ID, issue.UID)
 				t.Cleanup(relay.Close)
 				hubURL, hubProjectID = relay.URL, relayProject.ID
 			}
@@ -705,15 +684,36 @@ func TestClaimGateRejectsTruncatedHubResponse(t *testing.T) {
 }
 
 func TestClaimGateAcceptsComplete4KBHubResponse(t *testing.T) {
-	store := openClaimGateHelperDB(t)
-	project, issue := createClaimGateHelperIssue(t, store)
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
-	}))
-	t.Cleanup(hub.Close)
-	enableClaimGateHelperSpoke(t, store, project, hub.URL, 99)
-	require.NoError(t, requireFederatedIssueClaim(t.Context(), ServerConfig{DB: store}, project.ID, issue, "agent"))
+	for _, status := range []int{429, 500, 502, 504} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			store := openClaimGateHelperDB(t)
+			project, issue := createClaimGateHelperIssue(t, store)
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
+			}))
+			t.Cleanup(hub.Close)
+			var relayStores []*sqlitestore.Store
+			var relayProjects []db.Project
+			for range 2 {
+				relayStore := openClaimGateHelperDB(t)
+				relayProject, _ := createClaimGateHelperIssue(t, relayStore)
+				relayStores = append(relayStores, relayStore)
+				relayProjects = append(relayProjects, relayProject)
+			}
+			hubURL, hubProjectID := hub.URL, int64(99)
+			for i, relayStore := range relayStores {
+				relayProject := relayProjects[i]
+				enableClaimGateHelperSpoke(t, relayStore, relayProject, hubURL, hubProjectID)
+				relay := newClaimGateHelperStatusServer(t, relayStore, relayProject.ID, issue.UID)
+				t.Cleanup(relay.Close)
+				hubURL, hubProjectID = relay.URL, relayProject.ID
+			}
+			enableClaimGateHelperSpoke(t, store, project, hubURL, hubProjectID)
+			require.NoError(t, requireFederatedIssueClaim(context.WithValue(t.Context(), hubBusyKey{}, true), ServerConfig{DB: store}, project.ID, issue, "agent"))
+		})
+	}
 }
 
 func TestClaimForwardRejectsIncompleteOfflineResponse(t *testing.T) {
