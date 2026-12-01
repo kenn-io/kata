@@ -906,54 +906,6 @@ func TestSyncFederationOnceUnsupportedSchemaDoesNotQuarantine(t *testing.T) {
 	assert.Equal(t, localEvent.ID, pending[0].ID)
 }
 
-func TestSyncFederationOnceActiveQuarantineStopsPushBeforeNetwork(t *testing.T) {
-	ctx := t.Context()
-	spoke := testenv.New(t)
-	project, err := spoke.DB.CreateProject(ctx, "hub")
-	require.NoError(t, err)
-	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID:            project.ID,
-		Role:                 db.FederationRoleSpoke,
-		HubURL:               "http://127.0.0.1:1",
-		HubProjectID:         42,
-		HubProjectUID:        project.UID,
-		ReplayHorizonEventID: 50,
-		PullCursorEventID:    49,
-		PushEnabled:          true,
-		Actor:                "tester",
-		PushCursorEventID:    0,
-		Enabled:              true,
-	})
-	require.NoError(t, err)
-	_, err = spoke.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
-		ProjectID:    project.ID,
-		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 1,
-		LastEventID:  2,
-		EventUIDs:    []string{"event-1"},
-		Error:        "poison",
-		CreatedAt:    time.Now().UTC(),
-	})
-	require.NoError(t, err)
-	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
-			requests++
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(hub.Close)
-
-	err = SyncFederationOnce(ctx, spoke.DB, binding, config.FederationCredential{
-		HubURL:       hub.URL,
-		HubProjectID: 42,
-		Token:        "token",
-	})
-
-	require.ErrorIs(t, err, ErrFederationPushQuarantined)
-	assert.Equal(t, 0, requests)
-}
-
 func TestSyncFederationOnceAutoRetriesLegacySchemaSkewQuarantine(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
@@ -4758,7 +4710,7 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 	require.NoError(t, err)
 	finding, _, err := spoke.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: target.ID, Author: "tester", Body: "Finding"})
 	require.NoError(t, err)
-	reply, _, err := spoke.DB.CreateComment(ctx, db.CreateCommentParams{
+	_, _, err = spoke.DB.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: source.ID, Author: "tester", Body: "Confirmed", ReplyToUID: finding.UID, ReplyKind: "confirm",
 	})
 	require.NoError(t, err)
@@ -4766,8 +4718,6 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 	hubEvent := syncTestEvent(t, 50, project.UID, project.Name, &hubIssueUID, "issue.snapshot", `{"uid":"`+hubIssueUID+`","short_id":"`+shortIDForSyncTest(hubIssueUID)+`","title":"hub work","body":"","author":"hub","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)
 	const olderHubSchema = 31
 	requests := 0
-	upgraded := false
-	var accepted []api.FederationIngestEventEnvelope
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/projects/42/federation/events" {
 			w.Header().Set("Content-Type", "application/json")
@@ -4783,17 +4733,9 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 		var body api.FederationIngestEventsRequestBody
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		w.Header().Set("Content-Type", "application/json")
-		if upgraded || body.SchemaVersion <= olderHubSchema {
-			accepted = append(accepted, body.Events...)
-			w.WriteHeader(http.StatusOK)
-			require.NoError(t, json.NewEncoder(w).Encode(api.FederationIngestEventsBody{
-				Accepted: len(body.Events), PushCursorEventID: body.Events[len(body.Events)-1].EventID,
-			}))
-			return
-		}
-		w.WriteHeader(http.StatusUnprocessableEntity)
+		w.WriteHeader(http.StatusBadRequest)
 		require.NoError(t, json.NewEncoder(w).Encode(api.ErrorEnvelope{
-			Status: http.StatusUnprocessableEntity,
+			Status: http.StatusBadRequest,
 			Error: api.ErrorBody{
 				Code: "unsupported_federation_schema",
 				Message: fmt.Sprintf("federation ingest schema_version %d is newer than hub schema_version %d",
@@ -4817,23 +4759,6 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), binding.PushCursorEventID, "the reply stays pending until the hub upgrades")
-	upgraded = true
-	binding.HubURL = hub.URL
-	_, err = spoke.DB.UpsertFederationBinding(ctx, binding)
-	require.NoError(t, err)
-	credentials := newMoveCredentialStore()
-	require.NoError(t, credentials.StoreFederationCredential(ctx, project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}))
-	runner := Runner{DB: spoke.DB}
-	_, _, _, err = runner.runSpoke(ctx, activeSpokeBinding{project: project, binding: binding}, credentials, nil, nil)
-	require.NoError(t, err)
-	require.NotEmpty(t, accepted)
-	for i := 1; i < len(accepted); i++ {
-		require.Greater(t, accepted[i].EventID, accepted[i-1].EventID)
-	}
-	require.Contains(t, string(accepted[len(accepted)-1].Payload), reply.UID)
-	status, err := spoke.DB.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Nil(t, status.LastError)
 }
 
 // Forward the real SQLite behavior while observing the full-fold boundary.

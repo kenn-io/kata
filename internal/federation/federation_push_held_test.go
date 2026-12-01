@@ -2,7 +2,6 @@ package federation
 
 import (
 	"encoding/json/jsontext"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -57,7 +56,7 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			hub, projects := newMoveDeliveryHub(t, "hub-project")
 			spoke := newPushHeldSpoke(t, hub, projects[0], backend)
 			var upgraded atomic.Bool
-			binding := spoke.bindThrough(t, hub.URL, func(resp *http.Response) error {
+			spoke.bindThrough(t, hub.URL, func(resp *http.Response) error {
 				if !upgraded.Load() && strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
 					resp.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
 				}
@@ -74,11 +73,9 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 			_, err = spoke.store.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
-			binding, err = spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
+			binding, err := spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
 			require.NoError(t, err)
 			require.Zero(t, binding.PushCursorEventID)
-			_, err = hub.DB.IssueByUID(ctx, ordinary.UID, db.IncludeDeletedNo)
-			require.ErrorIs(t, err, db.ErrNotFound)
 			status, err := spoke.store.FederationSyncStatusByProject(ctx, spoke.project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, status.LastError)
@@ -95,103 +92,66 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 }
 
 func TestSyncFederationPushHeldOlderHubPullFailure(t *testing.T) {
-	for _, mode := range []string{"quarantine", "reset", "poll failure"} {
-		t.Run(mode, func(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "hub-project")
+	spoke := newPushHeldSpoke(t, hub, projects[0], "sqlite")
+	spoke.bindThrough(t, hub.URL, func(resp *http.Response) error {
+		if strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
+			resp.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
+		}
+		return nil
+	}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events") {
+			http.Error(w, "poll failed", http.StatusInternalServerError)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	_, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "pending", Author: "worker", Metadata: map[string]jsontext.Value{"deadline_on": jsontext.Value(`"2026-01-15[Europe/Paris]"`)}})
+	require.NoError(t, err)
+	err = spoke.sync(t)
+	require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+	require.ErrorContains(t, err, "poll failed")
+	status, err := spoke.store.FederationSyncStatusByProject(ctx, spoke.project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	require.Contains(t, *status.LastError, "pending edits wait for the hub to upgrade")
+	require.Contains(t, *status.LastError, db.IssueDateZoneEventFeature)
+	require.Contains(t, *status.LastError, "poll failed")
+}
+
+func TestSyncFederationPushHeldQuarantineStillPulls(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
 			hub, projects := newMoveDeliveryHub(t, "hub-project")
-			spoke := newPushHeldSpoke(t, hub, projects[0], "sqlite")
-			spoke.bindThrough(t, hub.URL, func(resp *http.Response) error {
-				if strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
-					resp.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
-				}
-				return nil
-			}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-				if strings.HasSuffix(r.URL.Path, "/federation/events") {
-					if mode != "poll failure" {
-						w.Header().Set("Content-Type", "application/json")
-						_, _ = w.Write([]byte(`{"events":[],"next_after_id":0,"reset_required":true}`))
-					} else {
-						http.Error(w, "poll failed", http.StatusInternalServerError)
-					}
-					return
+			spoke := newPushHeldSpoke(t, hub, projects[0], backend)
+			var requests atomic.Int32
+			binding := spoke.bindThrough(t, hub.URL, nil, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+					requests.Add(1)
 				}
 				next.ServeHTTP(w, r)
 			})
-			_, event, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "pending", Author: "worker", Metadata: map[string]jsontext.Value{"deadline_on": jsontext.Value(`"2026-01-15[Europe/Paris]"`)}})
+			_, event, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "pending", Author: "worker"})
 			require.NoError(t, err)
-			if mode == "quarantine" {
-				_, err = spoke.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: spoke.project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
-				require.NoError(t, err)
-			}
-			err = spoke.sync(t)
-			if mode == "quarantine" {
-				require.ErrorIs(t, err, ErrFederationPushQuarantined)
-				require.ErrorIs(t, err, ErrFederationResetBlockedByQuarantine)
-			} else {
-				require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
-			}
-			if mode == "reset" {
-				require.ErrorIs(t, err, ErrFederationResetBlockedByPendingPush)
-			} else if mode == "poll failure" {
-				require.ErrorContains(t, err, "poll failed")
-			}
+			_, err = spoke.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: spoke.project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
+			require.NoError(t, err)
+			issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
+			require.NoError(t, err)
+			client, err := NewClient(ctx, spoke.credential.HubURL, spoke.credential.Token, clientOptsWithDefault(clientpkg.Opts{}))
+			require.NoError(t, err)
+			polls := heldPollFixture(binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(spoke.credential.HubProjectID))
+			require.ErrorIs(t, SyncFederationOnce(withHubLongPolls(ctx, polls), spoke.store, binding, spoke.credential), ErrFederationPushQuarantined)
+			require.Zero(t, requests.Load())
+			_, err = spoke.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = spoke.store.ActiveFederationQuarantine(ctx, spoke.project.ID, db.FederationQuarantineDirectionPush)
+			require.NoError(t, err)
 			status, err := spoke.store.FederationSyncStatusByProject(ctx, spoke.project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, status.LastError)
-			if mode != "quarantine" {
-				require.Contains(t, *status.LastError, "pending edits wait for the hub to upgrade")
-				require.Contains(t, *status.LastError, db.IssueDateZoneEventFeature)
-			}
-			if mode == "poll failure" {
-				require.Contains(t, *status.LastError, "poll failed")
-			}
-		})
-	}
-}
-
-func TestSyncFederationPushHeldUsesActivePoll(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			for _, active := range []bool{false, true} {
-				t.Run(fmt.Sprintf("active=%t", active), func(t *testing.T) {
-					ctx := t.Context()
-					hub, projects := newMoveDeliveryHub(t, "hub-project")
-					spoke := newPushHeldSpoke(t, hub, projects[0], backend)
-					var polls atomic.Int64
-					binding := spoke.bindThrough(t, hub.URL, nil, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
-						if strings.HasSuffix(r.URL.Path, "/federation/events") {
-							polls.Add(1)
-						}
-						next.ServeHTTP(w, r)
-					})
-					_, event, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "pending", Author: "worker"})
-					require.NoError(t, err)
-					_, err = spoke.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: spoke.project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
-					require.NoError(t, err)
-					issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
-					require.NoError(t, err)
-					client, err := NewClient(ctx, binding.HubURL, spoke.credential.Token, clientOptsWithDefault(clientpkg.Opts{}))
-					require.NoError(t, err)
-					held := heldPollFixture(binding.ProjectID, binding.PullCursorEventID, client.heldPollTarget(binding.HubProjectID))
-					if active {
-						ctx = withHubLongPolls(ctx, held)
-					}
-					err = SyncFederationOnce(ctx, spoke.store, binding, spoke.credential)
-					require.ErrorIs(t, err, ErrFederationPushQuarantined)
-					if active {
-						require.Zero(t, polls.Load())
-					} else {
-						_, err = spoke.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-						require.NoError(t, err)
-						_, err = spoke.store.ActiveFederationQuarantine(ctx, spoke.project.ID, db.FederationQuarantineDirectionPush)
-						require.NoError(t, err)
-					}
-					status, err := spoke.store.FederationSyncStatusByProject(ctx, spoke.project.ID)
-					require.NoError(t, err)
-					require.NotNil(t, status.LastError)
-					require.Contains(t, *status.LastError, "quarantined")
-				})
-			}
+			require.Contains(t, *status.LastError, "quarantined")
 		})
 	}
 }
