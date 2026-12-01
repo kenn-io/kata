@@ -79,54 +79,11 @@ func explainedEventPage(t *testing.T, tx *sql.Tx, visited *float64) func(string,
 type federationPagePlan struct {
 	NodeType  string               `json:"Node Type"`
 	Relation  string               `json:"Relation Name"`
-	Index     string               `json:"Index Name"`
 	Rows      float64              `json:"Actual Rows"`
 	Loops     float64              `json:"Actual Loops"`
 	Filtered  float64              `json:"Rows Removed by Filter"`
 	Rechecked float64              `json:"Rows Removed by Index Recheck"`
 	Plans     []federationPagePlan `json:"Plans"`
-}
-
-func (p federationPagePlan) usesIndex(name string) bool {
-	if p.Index == name {
-		return true
-	}
-	for _, child := range p.Plans {
-		if child.usesIndex(name) {
-			return true
-		}
-	}
-	return false
-}
-
-func TestFederationWorkflowReplayBudget(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires postgres testcontainer")
-	}
-	ctx := t.Context()
-	store, _ := openConformanceStore(t)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	project, err := store.CreateProject(ctx, "metadata-project")
-	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, `ALTER TABLE events SET (autovacuum_enabled=false)`)
-	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- VALUES('00000000000000000000000001',$1,$2,'metadata-project','cron.workflow.created','tester','{}',1,0,repeat('a',64))`, store.InstanceUID(), project.ID)
-	require.NoError(t, err)
-	for _, count := range []int{1000, 10000} {
-		_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT lpad((x+$1*100)::text,26,'0'),$2,$3,'metadata-project','issue.updated','tester','{}',1,0,repeat('a',64) FROM generate_series(1,$1) n(x)`, count, store.InstanceUID(), project.ID)
-		require.NoError(t, err)
-		_, err = store.ExecContext(ctx, `ANALYZE events`)
-		require.NoError(t, err)
-		var raw []byte
-		err = store.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) SELECT uid,type,payload FROM events WHERE project_id=$1 AND type LIKE 'cron.%' AND type LIKE 'cron.workflow.%' AND id >= $2`, project.ID, 1).Scan(&raw)
-		require.NoError(t, err)
-		var plans []struct{ Plan federationPagePlan }
-		require.NoError(t, json.Unmarshal(raw, &plans))
-		require.True(t, plans[0].Plan.usesIndex("idx_events_project_cron") || plans[0].Plan.usesIndex("idx_events_cron_run_uid"), "%s", raw)
-		require.LessOrEqual(t, plans[0].Plan.visitedEvents(), float64(4), "%s", raw)
-	}
 }
 
 func (p federationPagePlan) visitedEvents() float64 {

@@ -509,8 +509,10 @@ func missingProjectFeature(supported, required string) bool {
 	return false
 }
 
+const retainedWorkflowReplaySQL = retainedWorkflowSnapshotSQL + " AND id >= $2"
+
 func checkFederationWorkflowReplayFeatures(ctx context.Context, tx *sql.Tx, projectID, horizon int64, features string) error {
-	rows, err := tx.QueryContext(ctx, retainedWorkflowSnapshotSQL+" AND id >= $2", projectID, horizon)
+	rows, err := tx.QueryContext(ctx, retainedWorkflowReplaySQL, projectID, horizon)
 	if err != nil {
 		return err
 	}

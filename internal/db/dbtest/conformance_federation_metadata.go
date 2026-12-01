@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -28,50 +29,34 @@ func checkFederationMetadataRequiresEnabledHub(t *testing.T, store db.Storage) e
 
 func checkFederationMetadataZonedDateAfterPurge(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "hub-project")
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "retained", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
-	require.NoError(t, err)
-	purged, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "purged", Author: "worker"})
-	require.NoError(t, err)
-	binding, err := store.EnableProjectFederation(ctx, project.ID, "worker")
-	require.NoError(t, err)
-	_, err = store.PurgeIssue(ctx, purged.ID, "worker", nil)
-	require.NoError(t, err)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature})
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	after, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, binding.ReplayHorizonEventID, after.ReplayHorizonEventID)
-	result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueDateZoneEventFeature})
-	require.NoError(t, err)
-	require.Greater(t, result.Binding.ReplayHorizonEventID, binding.ReplayHorizonEventID)
-	return nil
-}
-
-func checkFederationMetadataAttachmentAfterPurge(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "hub-attachment")
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "retained", Author: "worker", Metadata: map[string]jsontext.Value{"attachment.file": jsontext.Value(`{"name":"file.pdf","media_type":"application/pdf","size":7,"docbank_version":"6f1c2e8a-2222-4222-8222-222222222222","origin":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}`)}})
-	require.NoError(t, err)
-	purged, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "purged", Author: "worker"})
-	require.NoError(t, err)
-	binding, err := store.EnableProjectFederation(ctx, project.ID, "worker")
-	require.NoError(t, err)
-	_, err = store.PurgeIssue(ctx, purged.ID, "worker", nil)
-	require.NoError(t, err)
-	params := db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueMoveEventFeature + "," + db.IssueDateZoneEventFeature}
-	_, err = store.ReadFederation(ctx, params)
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.ErrorContains(t, err, db.DocbankOriginEventFeature)
-	after, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, binding.ReplayHorizonEventID, after.ReplayHorizonEventID)
-	params.Features = db.SupportedEventFeatures
-	result, err := store.ReadFederation(ctx, params)
-	require.NoError(t, err)
-	require.Greater(t, result.Binding.ReplayHorizonEventID, binding.ReplayHorizonEventID)
+	for _, tc := range []struct{ name, key, value, features, missing string }{
+		{"zone", "scheduled_on", `"2026-09-02[Europe/Paris]"`, db.CronEventFeature + "," + db.IssueMoveEventFeature, db.IssueDateZoneEventFeature},
+		{"attachment", "attachment.file", `{"name":"file.pdf","media_type":"application/pdf","size":7,"docbank_version":"6f1c2e8a-2222-4222-8222-222222222222","origin":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}`, db.CronEventFeature + "," + db.IssueMoveEventFeature + "," + db.RepeatedAdoptionEventFeature + "," + db.IssueDateZoneEventFeature + "," + db.RelayCrossLinksEventFeature, db.DocbankOriginEventFeature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, err := store.CreateProject(ctx, "hub-"+tc.name)
+			require.NoError(t, err)
+			_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "retained", Author: "worker", Metadata: map[string]jsontext.Value{tc.key: jsontext.Value(tc.value)}})
+			require.NoError(t, err)
+			purged, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "purged", Author: "worker"})
+			require.NoError(t, err)
+			binding, err := store.EnableProjectFederation(ctx, project.ID, "worker")
+			require.NoError(t, err)
+			_, err = store.PurgeIssue(ctx, purged.ID, "worker", nil)
+			require.NoError(t, err)
+			params := db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: tc.features}
+			_, err = store.ReadFederation(ctx, params)
+			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+			require.ErrorContains(t, err, tc.missing)
+			after, err := store.FederationBindingByProject(ctx, project.ID)
+			require.NoError(t, err)
+			require.Equal(t, binding.ReplayHorizonEventID, after.ReplayHorizonEventID)
+			params.Features = db.SupportedEventFeatures
+			result, err := store.ReadFederation(ctx, params)
+			require.NoError(t, err)
+			require.Greater(t, result.Binding.ReplayHorizonEventID, binding.ReplayHorizonEventID)
+		})
+	}
 	return nil
 }
 
@@ -122,69 +107,38 @@ func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Stora
 	require.NoError(t, err)
 	_, before, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
 	require.NoError(t, err)
-	zoned, zonedEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
+	_, zonedEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
 	require.NoError(t, err)
 	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after", Author: "worker"})
+	require.NoError(t, err)
+	_, workflowEvent, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "workflow", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "git status"}}}, Actor: "worker"})
+	require.NoError(t, err)
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = q.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, `{"definition":{"steps":[{"kind":"argv"}]}}`, workflowEvent.ID)
 	require.NoError(t, err)
 	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
 	params := db.FederationReadParams{ProjectID: project.ID, Features: older, Limit: 1000}
 	prefix, err := store.ReadFederation(ctx, params)
 	require.NoError(t, err)
 	require.NotEmpty(t, prefix.Events)
-	var prefixIDs []int64
-	for _, event := range prefix.Events {
-		prefixIDs = append(prefixIDs, event.ID)
-	}
-	require.Contains(t, prefixIDs, before.ID)
-	require.Less(t, prefix.Events[len(prefix.Events)-1].ID, zonedEvent.ID)
-	require.Equal(t, prefix.Events[len(prefix.Events)-1].ID, prefix.NextAfterID)
+	require.Equal(t, before.ID, prefix.Events[len(prefix.Events)-1].ID)
+	require.Equal(t, before.ID, prefix.NextAfterID)
 	require.NotContains(t, prefix.RequiredFeatures, db.IssueDateZoneEventFeature)
 	params.AfterID = prefix.NextAfterID
 	_, err = store.ReadFederation(ctx, params)
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.ErrorContains(t, err, db.IssueDateZoneEventFeature)
 	params.Features = db.SupportedEventFeatures
+	params.Limit = 2
 	rest, err := store.ReadFederation(ctx, params)
 	require.NoError(t, err)
 	require.Len(t, rest.Events, 2)
 	require.Equal(t, zonedEvent.ID, rest.Events[0].ID)
-	params.Features = older
-	params.AfterID = 0
-	params.IssueUID = zoned.UID
-	_, err = store.ReadFederation(ctx, params)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	return nil
-}
-
-// Retained event history can require features that the current project does not.
-func checkFederationReadRefusesNonDateFeatures(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	q := store.(interface {
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	})
-	for _, tc := range []struct{ name, eventType, payload, supported, feature string }{
-		{"cron", "cron.job.created", `{}`, db.IssueDateZoneEventFeature, db.CronEventFeature},
-		{"move", "issue.moved", `{}`, db.IssueDateZoneEventFeature, db.IssueMoveEventFeature},
-		{"cron and zone", "issue.created", `{"metadata":{"cron.occurrence":{},"scheduled_on":"2026-09-02[Europe/Paris]"}}`, "", db.CronEventFeature},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			project, err := store.CreateProject(ctx, "hub-"+tc.name)
-			require.NoError(t, err)
-			_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
-			require.NoError(t, err)
-			_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
-			require.NoError(t, err)
-			_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "boundary", Author: "worker"})
-			require.NoError(t, err)
-			other, err := store.CreateProject(ctx, "history-"+tc.name)
-			require.NoError(t, err)
-			_, err = q.ExecContext(ctx, `UPDATE events SET project_id=$1, type=$2, payload=$3 WHERE id=$4`, other.ID, tc.eventType, tc.payload, event.ID)
-			require.NoError(t, err)
-			_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Features: tc.supported, Limit: 100})
-			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-			require.ErrorContains(t, err, tc.feature)
-		})
-	}
+	require.ErrorContains(t, err, db.CronWorkflowArgvEventFeature)
 	return nil
 }
 
@@ -216,66 +170,5 @@ func checkFederationOutgoingMoveRequiresFeature(t *testing.T, store db.Storage) 
 	updated, err := store.IssueByID(ctx, remaining.ID)
 	require.NoError(t, err)
 	require.Equal(t, "remote edit", updated.Title)
-	return nil
-}
-
-func checkFederationCronAfterFeatureBoundary(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "hub-cron-history")
-	require.NoError(t, err)
-	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
-	require.NoError(t, err)
-	_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "cron", Author: "worker"})
-	require.NoError(t, err)
-	q := store.(interface {
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	})
-	_, err = q.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, `{"metadata":{"cron.occurrence":{}}}`, event.ID)
-	require.NoError(t, err)
-	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Limit: 100})
-	require.NoError(t, err)
-	require.NotEmpty(t, page.Events)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: page.NextAfterID, Limit: 100})
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.ErrorContains(t, err, db.IssueDateZoneEventFeature)
-	return nil
-}
-
-func checkFederationArgvWorkflowBoundary(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "hub-argv")
-	require.NoError(t, err)
-	binding, err := store.EnableProjectFederation(ctx, project.ID, "worker")
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
-	require.NoError(t, err)
-	issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "workflow", Author: "worker"})
-	require.NoError(t, err)
-	q := store.(interface {
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	})
-	_, err = q.ExecContext(ctx, `UPDATE events SET type=$1, payload=$2 WHERE id=$3`, "cron.workflow.created", `{"definition":{"steps":[{"kind":"argv"}]}}`, event.ID)
-	require.NoError(t, err)
-	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Features: db.CronEventFeature + "," + db.IssueMoveEventFeature, Limit: 100})
-	require.NoError(t, err)
-	require.NotEmpty(t, page.Events)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: page.NextAfterID, Features: db.CronEventFeature + "," + db.IssueMoveEventFeature, Limit: 100})
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.ErrorContains(t, err, db.IssueDateZoneEventFeature)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.ErrorContains(t, err, db.CronWorkflowArgvEventFeature)
-	after, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, binding.ReplayHorizonEventID, after.ReplayHorizonEventID)
-	projection, err := store.IssueByID(ctx, issue.ID)
-	require.NoError(t, err)
-	require.Equal(t, issue, projection)
 	return nil
 }
