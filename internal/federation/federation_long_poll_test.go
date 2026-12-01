@@ -707,7 +707,7 @@ func TestHeldPollWakesKeepEveryProject(t *testing.T) {
 	require.Equal(t, map[int64]bool{1: true, 2: true, 3: true}, polls.takeChanged(map[int64]bool{3: true}))
 }
 
-func TestFederationRunnerDoesNotRetryHeldPushOnHubEvents(t *testing.T) {
+func TestFederationRunnerPullsWhilePushWaitsForUpgrade(t *testing.T) {
 	ctx := t.Context()
 	h := newHubSpokeHarness(t, false)
 	var pushes atomic.Int64
@@ -728,12 +728,16 @@ func TestFederationRunnerDoesNotRetryHeldPushOnHubEvents(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.spokeProject.ID, Title: "pending", Author: "tester"})
 	require.NoError(t, err)
-	h.startRunner(t, time.Hour)
+	h.startRunner(t, 300*time.Millisecond)
 	//nolint:kennlint // sleeptest: the runner sends a push over HTTP.
 	require.Eventually(t, func() bool { return pushes.Load() == 1 }, 10*time.Second, 20*time.Millisecond)
-	//nolint:kennlint // sleeptest: allow the runner to open any held poll before sending hub work.
-	time.Sleep(200 * time.Millisecond)
-	h.createHubIssue(t, "hub work")
-	//nolint:kennlint // sleeptest: a hub event must not trigger another push before the interval.
-	require.Never(t, func() bool { return pushes.Load() > 1 }, time.Second, 20*time.Millisecond)
+	for i, title := range []string{"first hub issue", "second hub issue", "third hub issue"} {
+		h.createHubIssue(t, title)
+		//nolint:kennlint // sleeptest: the runner pulls hub work over HTTP on its interval.
+		require.Eventually(t, func() bool { return h.spokeIssueCount(t) == i+2 }, 5*time.Second, 20*time.Millisecond)
+		status, err := h.spokeDB.FederationSyncStatusByProject(ctx, h.spokeProject.ID)
+		require.NoError(t, err)
+		require.NotNil(t, status.LastError)
+		require.Contains(t, *status.LastError, "pending edits wait for the hub to upgrade")
+	}
 }
