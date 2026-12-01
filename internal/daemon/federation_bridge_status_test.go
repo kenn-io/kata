@@ -172,7 +172,7 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &legacy))
 		require.Nil(t, legacy.Federation.LastSuccessfulSyncAt, "an old pull time may describe an incomplete relay turn")
 		completed := at.Add(-30 * time.Minute).Truncate(time.Millisecond)
-		require.NoError(t, store.RecordFederationRelayPullSuccess(t.Context(), result.Project.ID, completed, completed))
+		require.NoError(t, store.RecordFederationRelayPullSuccess(t.Context(), result.Project.ID, completed))
 		require.NoError(t, store.RecordFederationSyncPullStarted(t.Context(), result.Project.ID, at))
 		require.NoError(t, store.RecordFederationSyncError(t.Context(), result.Project.ID, errors.New("upstream unavailable"), at))
 		read("offline")

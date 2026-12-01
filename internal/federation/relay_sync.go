@@ -225,10 +225,13 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if err := syncRelayArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
 	}
+	if err := store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
+		return err
+	}
 	if turn.inboundPending {
 		return nil
 	}
-	return store.RecordFederationRelayPullSuccess(ctx, binding.ProjectID, cutoff, time.Now().UTC())
+	return store.RecordFederationRelayPullSuccess(ctx, binding.ProjectID, cutoff)
 }
 
 // syncRelayPushBeforeReset retains local event and artifact intent without
@@ -328,7 +331,7 @@ func syncRelayPullReceiptsBeforeReset(ctx context.Context, store db.Storage, bin
 			break
 		}
 	}
-	return nil
+	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
 
 // Validate the complete replacement path before changing a pin. An authenticated

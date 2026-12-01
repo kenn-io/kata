@@ -2882,7 +2882,7 @@ components:
             $ref: "#/components/schemas/FederationViolationSummary"
           type: array
         relay:
-          description: True when this spoke receives issues through another relay spoke.
+          description: True when this spoke uses relay federation.
           type: boolean
         relay_checkpoint_bytes:
           description: Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon.
@@ -7704,7 +7704,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.78.0
+  version: 0.79.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

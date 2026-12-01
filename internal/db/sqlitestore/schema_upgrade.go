@@ -17,27 +17,24 @@ var inPlaceUpgrades = []struct {
 	Tables      []string
 	Indexes     []string
 	DropIndexes []string
+	Statements  []string
 }{
-	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil},
-	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil},
-	{43, 44, nil, []string{"idx_events_reset_from"}, nil},
-	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}, nil},
-	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}, nil},
-	{46, 47, nil, []string{"idx_issues_ready_updated"}, nil},
-	{47, 48, nil, []string{"idx_events_moved_from_id"}, nil},
-	{48, 49, nil, []string{"idx_events_cron_run_uid"}, nil},
-	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}, nil},
-	{50, 51, nil, []string{"idx_events_issue_uid_id"}, []string{"idx_events_resolved_issue_uid"}},
-	{51, 52, nil, nil, nil},
-	{52, 53, nil, []string{"idx_events_project_moves"}, nil},
-	{53, 54, nil, nil, nil},
-	{54, 55, nil, nil, nil},
-	{55, 56, nil, nil, nil},
-	{56, 57, nil, nil, nil},
-}
-
-var inPlaceStatements = map[int][]string{
-	56: {`ALTER TABLE federation_sync_status ADD COLUMN last_relay_pull_success_at DATETIME`},
+	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil, nil},
+	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil, nil},
+	{43, 44, nil, []string{"idx_events_reset_from"}, nil, nil},
+	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}, nil, nil},
+	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}, nil, nil},
+	{46, 47, nil, []string{"idx_issues_ready_updated"}, nil, nil},
+	{47, 48, nil, []string{"idx_events_moved_from_id"}, nil, nil},
+	{48, 49, nil, []string{"idx_events_cron_run_uid"}, nil, nil},
+	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}, nil, nil},
+	{50, 51, nil, []string{"idx_events_issue_uid_id"}, []string{"idx_events_resolved_issue_uid"}, nil},
+	{51, 52, nil, nil, nil, nil},
+	{52, 53, nil, []string{"idx_events_project_moves"}, nil, nil},
+	{53, 54, nil, nil, nil, nil},
+	{54, 55, nil, nil, nil, nil},
+	{55, 56, nil, nil, nil, nil},
+	{56, 57, nil, nil, nil, []string{`ALTER TABLE federation_sync_status ADD COLUMN last_relay_pull_success_at DATETIME`}},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -102,7 +99,7 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 			if step.From < version {
 				continue
 			}
-			for _, statement := range inPlaceStatements[step.From] {
+			for _, statement := range step.Statements {
 				if _, err := tx.ExecContext(ctx, statement); err != nil {
 					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
 				}

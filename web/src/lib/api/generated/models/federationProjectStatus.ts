@@ -45,6 +45,8 @@ export interface FederationProjectStatus {
   push_enabled: boolean
   recent_violation_count: number
   recent_violations: FederationViolationSummary[]
+  /** True when this spoke uses relay federation. */
+  relay: boolean
   /** Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon. */
   relay_checkpoint_bytes?: number
   /** Largest relay reset checkpoint this root builds. New relay enrollments are refused with 409 relay_project_too_large once relay_checkpoint_bytes exceeds it. Present only for hub projects rooted on this daemon. */

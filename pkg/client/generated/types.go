@@ -3095,7 +3095,7 @@ type FederationProjectStatus struct {
 	RecentViolationCount        int64                        `json:"recent_violation_count"`
 	RecentViolations            []FederationViolationSummary `json:"recent_violations" validate:"required"`
 
-	// Relay True when this spoke receives issues through another relay spoke.
+	// Relay True when this spoke uses relay federation.
 	Relay bool `json:"relay"`
 
 	// RelayCheckpointBytes Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon.
