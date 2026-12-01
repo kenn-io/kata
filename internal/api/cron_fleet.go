@@ -24,9 +24,9 @@ type CronRunQuery struct {
 // Native validates and normalizes the request once, for storage and the
 // filter echo.
 func (in CronRunQuery) Native(projectID int64, projectIDs []int64) (db.CronRunList, error) {
-	out := db.CronRunList{ProjectID: projectID, ProjectIDs: projectIDs, Limit: in.Limit, BeforeUID: in.BeforeUID, CronRunFilters: db.CronRunFilters{
+	out := db.CronRunList{ProjectID: projectID, ProjectIDs: projectIDs, Limit: in.Limit, BeforeUID: in.BeforeUID,
 		JobUID: in.JobUID, Statuses: in.Statuses, IssueUIDs: in.IssueUIDs, ExecutorLabels: in.ExecutorLabels, Teammates: in.Teammates,
-	}}
+	}
 	for _, raw := range in.Since {
 		at, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil || at.IsZero() {

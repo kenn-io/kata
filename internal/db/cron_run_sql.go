@@ -137,7 +137,8 @@ func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error
 	} else {
 		scope = cronProjectPredicate(ctx, in.ProjectIDs, &args)
 	}
-	query := "SELECT " + cronRunReadColumns + " FROM cron_runs WHERE " + scope
+	var query strings.Builder
+	query.WriteString("SELECT " + cronRunReadColumns + " FROM cron_runs WHERE " + scope)
 	if in.BeforeUID != "" {
 		// The cursor must be in scope but need not match the filters. A
 		// missing and an out-of-scope cursor fail alike on every route.
@@ -150,10 +151,10 @@ func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error
 			return nil, err
 		}
 		at, id := bind(before.CreatedAt.UTC().Format(CronRunCreatedAtFormat)), bind(before.UID)
-		query += " AND (created_at<" + at + " OR (created_at=" + at + " AND uid<" + id + "))"
+		query.WriteString(" AND (created_at<" + at + " OR (created_at=" + at + " AND uid<" + id + "))")
 	}
 	if in.JobUID != "" {
-		query += " AND job_uid=" + bind(in.JobUID)
+		query.WriteString(" AND job_uid=" + bind(in.JobUID))
 	}
 	labels := in.ExecutorLabels
 	if a.Postgres {
@@ -172,14 +173,14 @@ func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error
 			for n, value := range filter.values {
 				places[n] = bind(value)
 			}
-			query += " AND " + filter.column + " IN (" + strings.Join(places, ",") + ")"
+			query.WriteString(" AND " + filter.column + " IN (" + strings.Join(places, ",") + ")")
 		}
 	}
 	if in.Since != nil {
-		query += " AND created_at>=" + bind(in.Since.Format(CronRunCreatedAtFormat))
+		query.WriteString(" AND created_at>=" + bind(in.Since.Format(CronRunCreatedAtFormat)))
 	}
-	query += " ORDER BY created_at DESC,uid DESC LIMIT " + bind(in.Limit)
-	rows, err := a.Query.QueryContext(ctx, query, args...)
+	query.WriteString(" ORDER BY created_at DESC,uid DESC LIMIT " + bind(in.Limit))
+	rows, err := a.Query.QueryContext(ctx, query.String(), args...)
 	if err != nil {
 		return nil, err
 	}
