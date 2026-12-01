@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -26,6 +27,7 @@ import (
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/projectscope"
 )
 
@@ -870,6 +872,63 @@ type claimHubStatusError struct {
 	Path       string
 	StatusCode int
 	Body       string
+	RetryAfter time.Duration
+}
+
+type showClaimHubWaits struct {
+	mu    sync.Mutex
+	until map[string]time.Time
+}
+
+func showClaimHubKey(hubURL string) string {
+	key, err := httpurl.CanonicalHTTPBaseURL(hubURL)
+	if err == nil && key != "" {
+		return key
+	}
+	return strings.TrimSpace(hubURL)
+}
+
+func (w *showClaimHubWaits) record(hubURL string, until time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.until == nil {
+		w.until = make(map[string]time.Time)
+	}
+	key := showClaimHubKey(hubURL)
+	if until.After(w.until[key]) {
+		w.until[key] = until
+	}
+}
+
+func (w *showClaimHubWaits) waiting(hubURL string, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	key := showClaimHubKey(hubURL)
+	if now.Before(w.until[key]) {
+		return true
+	}
+	delete(w.until, key)
+	return false
+}
+
+func claimHubRetryAfterHeader(value string, now time.Time) time.Duration {
+	wait, valid := httpurl.RetryAfterWait(value, now)
+	if valid && wait > 0 {
+		return wait
+	}
+	return 0
+}
+
+func claimHubRetryAfter(err error, now time.Time) time.Duration {
+	if status, ok := errors.AsType[*claimHubStatusError](err); ok {
+		return status.RetryAfter
+	}
+	if forwardedHubBusy(err) != nil {
+		if headers, ok := errors.AsType[huma.HeadersError](err); ok {
+			return claimHubRetryAfterHeader(headers.GetHeaders().Get("Retry-After"), now)
+		}
+	}
+	return 0
 }
 
 func (e *claimHubStatusError) Error() string {
@@ -1300,7 +1359,7 @@ func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)), RetryAfter: claimHubRetryAfterHeader(resp.Header.Get("Retry-After"), time.Now())}
 	}
 	return resp, nil
 }
@@ -1484,6 +1543,9 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 		return nil, nil
 	}
 	now := time.Now().UTC()
+	if cfg.showClaimHubWaits.waiting(binding.HubURL, now) {
+		return nil, nil
+	}
 	if skip, err := skipRecentShowClaimStatusError(ctx, cfg.DB, issue, now); err != nil {
 		return nil, err
 	} else if skip {
@@ -1506,6 +1568,11 @@ func refreshShowClaimStatusWithinBudget(ctx context.Context, cfg ServerConfig, i
 	resp, err := remote.ClaimStatus(remoteCtx, cred.HubProjectID, issue.UID)
 	cancelRemote()
 	if err != nil {
+		retryNow := time.Now()
+		if wait := claimHubRetryAfter(err, retryNow); wait > 0 {
+			cfg.showClaimHubWaits.record(binding.HubURL, retryNow.Add(wait))
+			return nil, nil
+		}
 		if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
 			return nil, markShowClaimStatusError(ctx, cfg.DB, issue, statusErr, now)
 		}

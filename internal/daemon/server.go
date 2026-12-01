@@ -177,6 +177,7 @@ type ServerConfig struct {
 	// federationPollWaits is owned by the server NewServer builds; it bounds
 	// and wakes held federation event polls.
 	federationPollWaits *federationPollWaits
+	showClaimHubWaits   *showClaimHubWaits
 
 	// Embedder is the semantic-search embedding client. Nil means semantic
 	// search is disabled and the search handler falls back to lexical-only.
@@ -407,6 +408,7 @@ func NewServer(cfg ServerConfig) *Server {
 	withExternalRootAdministration(humaAPI, cfg.Auth.AllowIdentityConnectorAdministration)
 
 	cfg.federationPollWaits = newFederationPollWaits(federationPollCPUs())
+	cfg.showClaimHubWaits = &showClaimHubWaits{}
 	s := &Server{
 		cfg: cfg, api: humaAPI,
 		federationIngestAdmission:   make(chan struct{}, 2),

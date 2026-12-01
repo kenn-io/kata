@@ -14,6 +14,9 @@ func RetryAfterWait(value string, now time.Time) (time.Duration, bool) {
 		return 0, false
 	}
 	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
+		if seconds < 0 {
+			return 0, false
+		}
 		const maxDurationSeconds = int64(1<<63-1) / int64(time.Second)
 		if seconds > maxDurationSeconds {
 			return time.Duration(1<<63 - 1), true

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -966,4 +967,101 @@ func showIssueCachedClaim(issue db.Issue, holder string, at time.Time) *db.Issue
 		Revision:          1,
 		UpdatedAt:         at,
 	}
+}
+
+func TestShowIssueClaimHubRetryAfterSharedAcrossProjects(t *testing.T) {
+	for _, body := range []string{"busy", `{"error":{"code":"server_busy","message":"busy"}}`} {
+		t.Run(body, func(t *testing.T) {
+			spoke := testenv.New(t)
+			var calls atomic.Int64
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Retry-After", "3600")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, body)
+			}))
+			t.Cleanup(hub.Close)
+			for p := range 3 {
+				project, err := spoke.DB.CreateProject(t.Context(), fmt.Sprintf("spoke-%d", p))
+				require.NoError(t, err)
+				var issues []db.Issue
+				for range 10 {
+					issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "issue", Author: "tester"})
+					require.NoError(t, err)
+					issues = append(issues, issue)
+					at := time.Now().UTC()
+					claim := showIssueCachedClaim(issue, "cached-holder", at)
+					claim.ClaimUID = issue.UID
+					require.NoError(t, spoke.DB.ApplyClaimStatus(t.Context(), project.ID, issue.UID, db.ClaimStatus{
+						Held: true, Holder: db.ClaimPrincipal{HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4CD", Holder: "cached-holder", ClientKind: "cli"},
+						Claim: claim, HubNow: at,
+					}))
+				}
+				writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+				for _, issue := range issues {
+					result := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+					require.NotNil(t, result.Claim)
+					assert.Equal(t, "cached-holder", result.Claim.Holder)
+					_, err := spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, issue.UID)
+					assert.ErrorIs(t, err, db.ErrNotFound)
+				}
+			}
+			assert.EqualValues(t, 1, calls.Load())
+		})
+	}
+}
+
+func TestShowIssueClaimHubRetryAfterExpires(t *testing.T) {
+	spoke := testenv.New(t)
+	project, issue := createShowClaimSpokeProject(t, spoke)
+	var calls atomic.Int64
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		}
+		now := time.Now().UTC()
+		_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{
+			Held: true, Holder: api.ClaimPrincipalOut{HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", Holder: "fresh-holder", ClientKind: "cli"},
+			Claim: showIssueClaimOut(issue, "fresh-holder", now), HubNow: now,
+		})
+	}))
+	t.Cleanup(hub.Close)
+	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+	_ = getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	require.Eventually(t, func() bool {
+		result := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+		return result.Claim != nil && result.Claim.Holder == "fresh-holder"
+	}, 3*time.Second, 100*time.Millisecond)
+	assert.EqualValues(t, 2, calls.Load())
+}
+
+func TestShowIssueClaimHubNegativeRetryAfter(t *testing.T) {
+	spoke := testenv.New(t)
+	project, first := createShowClaimSpokeProject(t, spoke)
+	second, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "second", Author: "tester"})
+	require.NoError(t, err)
+	var calls atomic.Int64
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "-9223372037")
+			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		}
+		now := time.Now().UTC()
+		_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{
+			Held: true, Holder: api.ClaimPrincipalOut{HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", Holder: "fresh-holder", ClientKind: "cli"},
+			Claim: showIssueClaimOut(second, "fresh-holder", now), HubNow: now,
+		})
+	}))
+	t.Cleanup(hub.Close)
+	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+	_ = getShowIssueClaimBody(t, spoke, project.ID, first.ShortID)
+	_, err = spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, first.UID)
+	require.NoError(t, err)
+	result := getShowIssueClaimBody(t, spoke, project.ID, second.ShortID)
+	require.NotNil(t, result.Claim)
+	assert.Equal(t, "fresh-holder", result.Claim.Holder)
+	assert.EqualValues(t, 2, calls.Load())
 }
