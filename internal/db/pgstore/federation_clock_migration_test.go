@@ -28,6 +28,12 @@ func TestFederationClockRecoveryMigration(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, admin.Close()) })
 	_, err = admin.ExecContext(ctx, `ALTER TABLE clock_recovery_upgrade.events DROP COLUMN hlc_excluded`)
 	require.NoError(t, err)
+	if db.CurrentSchemaVersion() >= 59 {
+		_, err = admin.ExecContext(ctx, `ALTER TABLE clock_recovery_upgrade.pending_claim_requests DROP COLUMN accepted_upstream`)
+		require.NoError(t, err)
+		_, err = admin.ExecContext(ctx, `ALTER TABLE clock_recovery_upgrade.pending_claim_requests DROP COLUMN retry_delay_ms`)
+		require.NoError(t, err)
+	}
 	_, err = admin.ExecContext(ctx, `UPDATE clock_recovery_upgrade.meta SET value='57' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	store, err = pgstore.OpenWithConfig(ctx, dsn, config)

@@ -22,6 +22,12 @@ func TestFederationClockRecoveryMigration(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `ALTER TABLE events DROP COLUMN hlc_excluded`)
 	require.NoError(t, err)
+	if db.CurrentSchemaVersion() >= 59 {
+		_, err = store.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+		require.NoError(t, err)
+		_, err = store.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN retry_delay_ms`)
+		require.NoError(t, err)
+	}
 	_, err = store.ExecContext(ctx, `UPDATE meta SET value='57' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
