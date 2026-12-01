@@ -1,7 +1,6 @@
 package federation
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
@@ -418,6 +417,20 @@ func (c *Client) AckRelayDeliveries(ctx context.Context, projectID, epoch int64,
 // Keep the replication error body bounded before the generated runtime reads it.
 type replicationDoer struct{ client *http.Client }
 
+type replicationBody struct {
+	io.ReadCloser
+	ctx  context.Context
+	path string
+}
+
+func (b replicationBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && b.ctx.Err() == nil {
+		return n, &HubStatusError{Path: b.path, Err: err}
+	}
+	return n, err
+}
+
 func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	resp, err := d.client.Do(req.WithContext(ctx)) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
@@ -445,15 +458,7 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 		_ = resp.Body.Close()
 		return nil, err
 	}
-	body, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, err
-		}
-		return nil, &HubStatusError{Path: req.URL.Path, Err: err}
-	}
-	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.Body = replicationBody{ReadCloser: resp.Body, ctx: ctx, path: req.URL.Path}
 	return resp, nil
 }
 
