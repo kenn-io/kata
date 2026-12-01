@@ -1,4 +1,8 @@
 @import '@kenn-io/kit-ui/theme.css';
+/* kit-ui's named themes. Kata selects none, so its own look stays the default;
+   an embedding host can select one, such as quiet, with data-kit-theme on
+   <html>. Quiet's font tokens match palette.css's system stacks. */
+@import '@kenn-io/kit-ui/themes.css';
 @import '../palette.css';
 
 *,
