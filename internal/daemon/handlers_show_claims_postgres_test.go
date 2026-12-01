@@ -2,7 +2,6 @@ package daemon_test
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -72,17 +71,16 @@ func TestShowIssueClaimHubRetryAfterPostgres(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
-	for _, issue := range issues {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpServer.URL+issuePathRef(project.ID, issue.ShortID, ""), nil)
-		require.NoError(t, err)
-		resp, err := httpServer.Client().Do(req)
-		require.NoError(t, err)
-		raw, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
-		require.NoError(t, resp.Body.Close())
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	show := func(baseURL string, issue db.Issue) showIssueClaimBody {
+		t.Helper()
+		status, raw := requestExternalRootJSON(t, baseURL, http.MethodGet, issuePathRef(project.ID, issue.ShortID, ""), nil)
+		require.Equal(t, http.StatusOK, status, string(raw))
 		var body showIssueClaimBody
 		require.NoError(t, json.Unmarshal(raw, &body))
+		return body
+	}
+	for _, issue := range issues {
+		body := show(httpServer.URL, issue)
 		require.NotNil(t, body.Claim)
 		assert.Equal(t, "cached-holder", body.Claim.Holder)
 		_, err = store.ClaimStatusRefreshError(ctx, project.ID, issue.UID)
@@ -97,23 +95,11 @@ func TestShowIssueClaimHubRetryAfterPostgres(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, recoveryServer.Close()) })
 	recoveryHTTP := httptest.NewServer(recoveryServer.Handler())
 	t.Cleanup(recoveryHTTP.Close)
-	show := func() showIssueClaimBody {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, recoveryHTTP.URL+issuePathRef(project.ID, issues[0].ShortID, ""), nil)
-		require.NoError(t, err)
-		resp, err := recoveryHTTP.Client().Do(req)
-		require.NoError(t, err)
-		defer func() { _ = resp.Body.Close() }()
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		var body showIssueClaimBody
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
-		return body
-	}
-	first := show()
+	first := show(recoveryHTTP.URL, issues[0])
 	require.NotNil(t, first.Claim)
 	assert.Equal(t, "cached-holder", first.Claim.Holder)
 	require.Eventually(t, func() bool {
-		body := show()
+		body := show(recoveryHTTP.URL, issues[0])
 		return body.Claim != nil && body.Claim.Holder == "fresh-holder"
 	}, 3*time.Second, 100*time.Millisecond)
 	assert.EqualValues(t, 3, calls.Load())
