@@ -306,14 +306,6 @@ func (s *SyncRetries) reset() {
 	clear(s.hubs)
 }
 
-func retryHubKey(hubURL string) string {
-	canonical, err := httpurl.CanonicalHTTPBaseURL(hubURL)
-	if err == nil && canonical != "" {
-		return canonical
-	}
-	return strings.TrimSpace(hubURL)
-}
-
 // recordHubUnavailable backs off pull and watch traffic targeting hubURL after
 // a 429 or 503 capacity refusal. Additive jitter keeps the wait at or above
 // both interval and Retry-After while spreading retries across spokes.
@@ -327,7 +319,7 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryA
 	if s == nil {
 		return 0
 	}
-	key := retryHubKey(hubURL)
+	key := httpurl.HubKey(hubURL)
 	if key == "" {
 		return 0
 	}
@@ -377,7 +369,7 @@ func (s *SyncRetries) clearHubUnavailable(hubURL string, probe hubProbe) {
 	if s == nil {
 		return
 	}
-	key := retryHubKey(hubURL)
+	key := httpurl.HubKey(hubURL)
 	if key == "" {
 		return
 	}
@@ -398,7 +390,7 @@ func (s *SyncRetries) acquireHubProbe(hubURL string, now time.Time, probeTTL tim
 	if s == nil {
 		return func() {}, true, time.Time{}, hubProbe{}
 	}
-	key := retryHubKey(hubURL)
+	key := httpurl.HubKey(hubURL)
 	if key == "" {
 		return func() {}, true, time.Time{}, hubProbe{}
 	}
@@ -442,7 +434,7 @@ func (s *SyncRetries) hubBlockedUntil(hubURL string, now time.Time) (time.Time, 
 	if s == nil {
 		return time.Time{}, false
 	}
-	key := retryHubKey(hubURL)
+	key := httpurl.HubKey(hubURL)
 	if key == "" {
 		return time.Time{}, false
 	}

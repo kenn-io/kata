@@ -880,21 +880,13 @@ type showClaimHubWaits struct {
 	until map[string]time.Time
 }
 
-func showClaimHubKey(hubURL string) string {
-	key, err := httpurl.CanonicalHTTPBaseURL(hubURL)
-	if err == nil && key != "" {
-		return key
-	}
-	return strings.TrimSpace(hubURL)
-}
-
 func (w *showClaimHubWaits) record(hubURL string, until time.Time) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.until == nil {
 		w.until = make(map[string]time.Time)
 	}
-	key := showClaimHubKey(hubURL)
+	key := httpurl.HubKey(hubURL)
 	if until.After(w.until[key]) {
 		w.until[key] = until
 	}
@@ -903,7 +895,7 @@ func (w *showClaimHubWaits) record(hubURL string, until time.Time) {
 func (w *showClaimHubWaits) waiting(hubURL string, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	key := showClaimHubKey(hubURL)
+	key := httpurl.HubKey(hubURL)
 	if now.Before(w.until[key]) {
 		return true
 	}

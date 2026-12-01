@@ -70,6 +70,16 @@ func CanonicalHTTPBaseURL(raw string) (string, error) {
 	return base.String(), nil
 }
 
+// HubKey identifies a hub by its canonical base URL, or its trimmed input
+// when the URL cannot be canonicalized.
+func HubKey(raw string) string {
+	canonical, err := CanonicalHTTPBaseURL(raw)
+	if err == nil && canonical != "" {
+		return canonical
+	}
+	return strings.TrimSpace(raw)
+}
+
 // AppendHTTPBaseURLPath appends a fixed absolute request path to a canonical
 // HTTP(S) base without cleaning the configured reverse-proxy prefix. All
 // federation transports use this operation so validation and authenticated
