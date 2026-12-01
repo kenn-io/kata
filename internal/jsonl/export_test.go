@@ -1453,7 +1453,7 @@ func TestNotionSyncExportPreservesConfigSourceAndMappings(t *testing.T) {
 	require.Equal(t, "page:22222222-2222-4222-8222-222222222222", mapping["external_id"])
 }
 
-func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
+func TestFederationClockRecoveryExport(t *testing.T) {
 	ctx, source, project := newExportEnv(t)
 	_, old, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "old", Author: "tester"})
 	require.NoError(t, err)
@@ -1470,19 +1470,4 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	require.Contains(t, full.String(), db.FederationClockRecoveryKey)
 	require.NoError(t, jsonl.Export(ctx, source, &scoped, jsonl.ExportOptions{ProjectID: project.ID, IncludeDeleted: true}))
 	require.NotContains(t, scoped.String(), db.FederationClockRecoveryKey)
-	target := openExportTestDB(t)
-	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(full.Bytes()), target))
-	var restored string
-	require.NoError(t, target.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&restored))
-	require.JSONEq(t, value, restored)
-	_, err = source.ExecContext(ctx, `UPDATE events SET hlc_excluded=0 WHERE uid=?`, old.UID)
-	require.NoError(t, err)
-	_, err = source.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, db.FederationClockRecoveryKey)
-	require.NoError(t, err)
-	var withoutKey bytes.Buffer
-	require.NoError(t, jsonl.Export(ctx, source, &withoutKey, jsonl.ExportOptions{IncludeDeleted: true}))
-	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(withoutKey.Bytes()), target))
-	var count int
-	require.NoError(t, target.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&count))
-	require.Zero(t, count)
 }

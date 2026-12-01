@@ -1,47 +1,21 @@
 package federation
 
 import (
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestDirectPushFutureClockQuarantinesBatch(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) { checkDirectPushFutureClock(t, backend) })
-	}
-}
-
-func checkDirectPushFutureClock(t *testing.T, backend string) {
 	ctx := t.Context()
-	var hub db.Storage
-	var hubURL string
-	if backend == "postgres" {
-		dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
-		t.Cleanup(cleanup)
-		store, err := pgstore.Open(ctx, dsn)
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = store.Close() })
-		hub = store
-		server := daemon.NewServer(daemon.ServerConfig{DB: hub, StartedAt: time.Now().UTC()})
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		endpoint := httptest.NewServer(server.Handler())
-		t.Cleanup(endpoint.Close)
-		hubURL = endpoint.URL
-	} else {
-		env := testenv.New(t)
-		hub, hubURL = env.DB, env.URL
-	}
+	env := testenv.New(t)
+	hub, hubURL := env.DB, env.URL
 	project, err := hub.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
 	_, err = hub.EnableProjectFederation(ctx, project.ID, "worker")
@@ -56,7 +30,7 @@ func checkDirectPushFutureClock(t *testing.T, backend string) {
 	grant, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.InstanceUID(), ProjectID: &project.ID, Capabilities: "push,pull", Actor: "worker"})
 	require.NoError(t, err)
 	credentials := moveCredentialStore{local.UID: config.FederationCredential{HubURL: hubURL, HubProjectID: project.ID, Token: grant.Token, Actor: "worker"}}
-	valid, _, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, Title: "valid", Author: "worker"})
+	_, _, err = spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, Title: "valid", Author: "worker"})
 	require.NoError(t, err)
 	_, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, Title: "future", Author: "worker"})
 	require.NoError(t, err)
@@ -72,6 +46,4 @@ func checkDirectPushFutureClock(t *testing.T, backend string) {
 	require.NoError(t, err)
 	require.Contains(t, quarantine.Error, event.UID)
 	require.Contains(t, quarantine.Error, "2100-01-01T00:00:00Z")
-	_, err = hub.IssueByUID(ctx, valid.UID, db.IncludeDeletedNo)
-	require.ErrorIs(t, err, db.ErrNotFound)
 }

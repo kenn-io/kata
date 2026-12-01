@@ -47,46 +47,33 @@ func clockRecoveryQuarantine(t *testing.T, store db.Storage, p db.Project, event
 	return q
 }
 
-func checkFederationClockRecoveryRestore(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	p := clockRecoveryProject(t, store, "restore-project")
-	event := clockRecoveryEvent(t, store, p, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli())
-	q := clockRecoveryQuarantine(t, store, p, event)
-	_, err := store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
-	require.NoError(t, err)
-	records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
-	require.NoError(t, err)
-	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
-	_, next, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "after restore", Author: "worker"})
-	require.NoError(t, err)
-	require.InDelta(t, time.Now().UnixMilli(), next.HLCPhysicalMS, 60_000)
-	return nil
-}
-
 func checkFederationFutureIngest(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
 	require.NoError(t, err)
-	_, local, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "existing", Author: "worker"})
+	origin, err := uid.New()
 	require.NoError(t, err)
-	remote := db.RemoteEventFromStored(local)
-	remote.EventUID, err = uid.New()
+	validIssue, err := uid.New()
 	require.NoError(t, err)
-	remote.OriginInstanceUID, err = uid.New()
+	futureIssue, err := uid.New()
 	require.NoError(t, err)
-	remote.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	remote.ContentHash, err = db.RemoteEventContentHash(remote)
-	require.NoError(t, err)
-	params := db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: remote.OriginInstanceUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: remote}}}
+	valid := newRemoteEvent(t, project, &validIssue, "issue.created", "worker", origin, time.Now().UnixMilli(), IssueDocument(t, validIssue, jsontext.Value(`{}`)))
+	remote := newRemoteEvent(t, project, &futureIssue, "issue.created", "worker", origin, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), IssueDocument(t, futureIssue, jsontext.Value(`{}`)))
+	params := db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: valid}, {SourceEventID: 2, Event: remote}}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
+	require.ErrorContains(t, err, remote.EventUID)
+	require.ErrorContains(t, err, "2100-01-01T00:00:00Z")
+	_, err = store.IssueByUID(ctx, validIssue, db.IncludeDeletedNo)
+	require.ErrorIs(t, err, db.ErrNotFound)
 	_, afterRefusal, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after refusal", Author: "worker"})
 	require.NoError(t, err)
 	require.InDelta(t, time.Now().UnixMilli(), afterRefusal.HLCPhysicalMS, 60_000)
 	_, err = store.InsertRemoteEvent(ctx, project.ID, remote)
 	require.NoError(t, err)
+	params.Events = params.Events[1:]
 	got, err := store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, 1, got.Duplicates)
@@ -94,7 +81,7 @@ func checkFederationFutureIngest(t *testing.T, store db.Storage) error {
 }
 
 // Local work created while a push is quarantined inherits the held event's
-// clock. Skipping recovers later writes, while the queued work keeps its clock.
+// clock. Skipping recovers later writes.
 func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage) error {
 	ctx := t.Context()
 	ordinaryProject := clockRecoveryProject(t, spoke, "ordinary-project")
@@ -136,6 +123,22 @@ func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage) error {
 		require.NoError(t, err)
 		require.InDelta(t, time.Now().UnixMilli(), claim.Event.HLCPhysicalMS, 60_000)
 	}
+	records, err := CollectImportRecords(ctx, spoke, db.ExportFilter{IncludeDeleted: true})
+	require.NoError(t, err)
+	require.NoError(t, spoke.ImportReplay(ctx, records, db.ImportOptions{}))
+	_, next, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "after restore", Author: "worker"})
+	require.NoError(t, err)
+	require.InDelta(t, time.Now().UnixMilli(), next.HLCPhysicalMS, 60_000)
+	var withoutKey []db.ImportRecord
+	for _, record := range records {
+		if meta, ok := record.(*db.MetaKV); ok && meta.Key == db.FederationClockRecoveryKey {
+			continue
+		}
+		withoutKey = append(withoutKey, record)
+	}
+	require.NoError(t, spoke.ImportReplay(ctx, withoutKey, db.ImportOptions{}))
+	require.NoError(t, spoke.(clockRecoveryStore).QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=$1`, db.FederationClockRecoveryKey).Scan(&count))
+	require.Zero(t, count)
 	return nil
 }
 
