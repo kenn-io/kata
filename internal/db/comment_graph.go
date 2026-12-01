@@ -3,11 +3,12 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/uid"
 )
 
 // SQLiteCommentReplyTargetUIDExpr must match the expression in idx_events_reply_to.
@@ -110,11 +111,7 @@ func ReadCommentGraphTx(
 	if query.Reference != nil {
 		ref := query.Reference
 		if ref.UID != "" {
-			args = append(args, strings.ToUpper(ref.UID))
-			where += " AND UPPER(c.uid)=" + bind(len(args))
-			// The suffix equality enables the handle index; UPPER remains the exact match.
-			args = append(args, strings.ToUpper(ref.UID))
-			where += " AND lower(substr(c.uid,21))=lower(substr(" + bind(len(args)) + ",21))"
+			where += " AND " + commentUIDHandleLookupPredicate("c.uid", ref.UID, &args, bind, displayDialect)
 		} else {
 			args = append(args, "%"+ref.Suffix)
 			where += " AND LOWER(c.uid) LIKE " + bind(len(args))
@@ -152,7 +149,8 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 ` + commentGraphSelect + ` WHERE c.uid IN (
  SELECT uid FROM selected
  UNION SELECT v.uid FROM selected s CROSS JOIN visible v WHERE v.reply_to_uid=s.uid
- UNION SELECT v.uid FROM visible v JOIN selected s ON v.uid=s.reply_to_uid
+ UNION SELECT v.uid FROM visible v JOIN selected s ON ` + CommentUIDEqualSQL("v.reply_to_uid", "s.uid", displayDialect) + `
+ UNION SELECT v.uid FROM visible v JOIN selected s ON ` + CommentUIDEqualSQL("v.uid", "s.reply_to_uid", displayDialect) + `
 )`
 	}
 	rows, err := tx.QueryContext(ctx, statement, statementArgs...)
@@ -174,7 +172,7 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 		return data, err
 	}
 	if query.SelectedIssueID > 0 && len(data.Comments) > 0 {
-		uids, err := readCommentGraphUIDs(ctx, tx, where, args, query.SelectedIssueID, bind)
+		uids, err := readCommentGraphUIDs(ctx, tx, where, args, query.SelectedIssueID, bind, displayDialect)
 		if err != nil {
 			return data, err
 		}
@@ -183,11 +181,12 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 
 	visible := make(map[string]bool, len(data.Comments))
 	for _, record := range data.Comments {
-		visible[record.Comment.UID] = true
+		visible[CanonicalCommentUID(record.Comment.UID)] = true
 	}
+	resolvedTargets := make(map[string]CommentGraphTarget)
 	for index, record := range data.Comments {
 		targetUID := record.Comment.ReplyToUID
-		if targetUID == "" || visible[targetUID] {
+		if targetUID == "" || visible[CanonicalCommentUID(targetUID)] {
 			continue
 		}
 		if query.AllowedIssueIDs != nil {
@@ -198,43 +197,48 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 		if query.SelectedIssueID > 0 && record.Comment.IssueID != query.SelectedIssueID {
 			continue
 		}
-		if _, alreadyResolved := data.Targets[targetUID]; alreadyResolved {
+		identity := CanonicalCommentUID(targetUID)
+		if state, alreadyResolved := resolvedTargets[identity]; alreadyResolved {
+			data.Targets[targetUID] = state
 			continue
 		}
 
-		targetArgs := []any{targetUID}
-		targetWhere := " WHERE c.uid=" + bind(1) + " AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND " + projectPredicate(&targetArgs)
-		target, err := scanCommentGraphRecord(tx.QueryRowContext(ctx,
-			commentGraphSelect+targetWhere, targetArgs...), parseTime)
-		if err == nil {
+		targetArgs := []any{}
+		targetUIDPredicate := commentUIDHandleLookupPredicate("c.uid", targetUID, &targetArgs, bind, displayDialect)
+		targetWhere := " WHERE " + targetUIDPredicate + " AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND " + projectPredicate(&targetArgs)
+		target, err := findCommentGraphRecord(ctx, tx,
+			commentGraphSelect+targetWhere+" ORDER BY c.uid", targetArgs, targetUID, parseTime)
+		if err != nil {
+			return data, err
+		}
+		if target != nil {
 			targetWhere := " WHERE i.project_id=" + bind(1) + " AND i.deleted_at IS NULL AND p.deleted_at IS NULL"
 			targetArgs := []any{target.ProjectID}
 			if _, loaded := data.CommentUIDsByProject[target.ProjectID]; !loaded {
-				uids, err := readCommentGraphUIDs(ctx, tx, targetWhere, targetArgs, query.SelectedIssueID, bind)
+				uids, err := readCommentGraphUIDs(ctx, tx, targetWhere, targetArgs, query.SelectedIssueID, bind, displayDialect)
 				if err != nil {
 					return data, err
 				}
 				data.CommentUIDsByProject[target.ProjectID] = uids
 			}
 			RecordExposedIssue(ctx, target.Comment.IssueID)
-			data.Targets[targetUID] = CommentGraphTarget{Status: "moved", Record: &target}
+			state := CommentGraphTarget{Status: "moved", Record: target}
+			data.Targets[targetUID] = state
+			resolvedTargets[identity] = state
 			continue
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return data, err
-		}
 
-		var status string
-		var projectID int64
 		statusArgs := []any{}
 		visibleProject := projectPredicate(&statusArgs)
-		statusArgs = append(statusArgs, targetUID)
-		err = tx.QueryRowContext(ctx, `SELECT CASE WHEN p.deleted_at IS NOT NULL OR NOT (`+visibleProject+`) THEN 'hidden' WHEN i.deleted_at IS NOT NULL THEN 'removed' ELSE 'pending' END, i.project_id`+commentGraphFrom+` WHERE c.uid=`+bind(len(statusArgs)), statusArgs...).Scan(&status, &projectID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		targetUIDPredicate = commentUIDHandleLookupPredicate("c.uid", targetUID, &statusArgs, bind, displayDialect)
+		status, projectID, err := findCommentGraphTargetStatus(ctx, tx,
+			`SELECT CASE WHEN p.deleted_at IS NOT NULL OR NOT (`+visibleProject+`) THEN 'hidden' WHEN i.deleted_at IS NOT NULL THEN 'removed' ELSE 'pending' END, i.project_id,c.uid`+commentGraphFrom+` WHERE `+targetUIDPredicate+" ORDER BY c.uid",
+			statusArgs, targetUID)
+		if err != nil {
 			return data, err
 		}
 		if status == "" {
-			removed, err := commentGraphPurgedTargetEvidence(ctx, tx, targetUID, bind, replyTargetUIDExpr)
+			removed, err := commentGraphPurgedTargetEvidence(ctx, tx, targetUID, bind, replyTargetUIDExpr, displayDialect)
 			if err != nil {
 				return data, err
 			}
@@ -249,6 +253,19 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			state.ProjectID = projectID
 		}
 		data.Targets[targetUID] = state
+		resolvedTargets[identity] = state
+	}
+	comments := make([]*Comment, 0, len(data.Comments)+len(data.Targets))
+	for index := range data.Comments {
+		comments = append(comments, &data.Comments[index].Comment)
+	}
+	for _, target := range data.Targets {
+		if target.Record != nil {
+			comments = append(comments, &target.Record.Comment)
+		}
+	}
+	if err := HydrateCommentDisplayTx(ctx, tx, comments, bind, displayDialect); err != nil {
+		return data, err
 	}
 	comments := make([]*Comment, 0, len(data.Comments)+len(data.Targets))
 	for index := range data.Comments {
@@ -265,7 +282,122 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 	return data, nil
 }
 
-func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []any, selectedIssueID int64, bind func(int) string) ([]string, error) {
+// CommentUIDLookupPredicate matches a valid ULID by ASCII case while keeping
+// malformed and opaque identifiers exact. Column must be a static SQL expression.
+func CommentUIDLookupPredicate(column, value string, args *[]any, bind func(int) string, dialect CommentDisplaySQLDialect) string {
+	identity := CanonicalCommentUID(value)
+	if uid.Valid(identity) {
+		*args = append(*args, identity)
+		exact := bind(len(*args))
+		*args = append(*args, identity)
+		caseInsensitive := bind(len(*args))
+		return "(" + column + "=" + exact + " OR (" + commentUIDValidSQL(column, dialect) + " AND UPPER(" + column + ")=" + caseInsensitive + "))"
+	}
+	*args = append(*args, value)
+	return column + "=" + bind(len(*args))
+}
+
+// commentUIDHandleLookupPredicate constrains valid ULID identity checks to
+// candidates with the same six-character handle before applying full equality.
+func commentUIDHandleLookupPredicate(column, value string, args *[]any, bind func(int) string, dialect CommentDisplaySQLDialect) string {
+	predicate := CommentUIDLookupPredicate(column, value, args, bind, dialect)
+	if !uid.Valid(CanonicalCommentUID(value)) {
+		return predicate
+	}
+	*args = append(*args, value)
+	handle := bind(len(*args))
+	return "(" + predicate + " AND lower(substr(" + column + ",21))=lower(substr(" + handle + ",21)))"
+}
+
+// CommentUIDEqualSQL compares two comment identity expressions. Column
+// expressions must be static SQL controlled by the caller.
+func CommentUIDEqualSQL(left, right string, dialect CommentDisplaySQLDialect) string {
+	return "(" + left + "=" + right + " OR (" + commentUIDValidSQL(left, dialect) + " AND " + commentUIDValidSQL(right, dialect) + " AND UPPER(" + left + ")=UPPER(" + right + ")))"
+}
+
+func commentUIDValidSQL(column string, dialect CommentDisplaySQLDialect) string {
+	switch dialect {
+	case CommentDisplaySQLite:
+		return "(length(" + column + ")=26 AND substr(" + column + ",1,1) GLOB '[0-7]' AND " + column + " NOT GLOB '*[^0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz]*')"
+	case CommentDisplayPostgres:
+		return "(char_length(" + column + ")=26 AND " + column + " ~ '^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$')"
+	default:
+		return "0"
+	}
+}
+
+func findCommentGraphRecord(
+	ctx context.Context,
+	tx *sql.Tx,
+	query string,
+	args []any,
+	targetUID string,
+	parseTime func(string) (time.Time, error),
+) (*CommentGraphRecord, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	identity := CanonicalCommentUID(targetUID)
+	var match *CommentGraphRecord
+	for rows.Next() {
+		record, err := scanCommentGraphRecord(rows, parseTime)
+		if err != nil {
+			return nil, err
+		}
+		if CanonicalCommentUID(record.Comment.UID) != identity {
+			continue
+		}
+		if record.Comment.UID == targetUID {
+			return &record, nil
+		}
+		if match != nil && match.Comment.UID != record.Comment.UID {
+			return nil, fmt.Errorf("comment UID %q has multiple case variants", targetUID)
+		}
+		copiedRecord := record
+		match = &copiedRecord
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return match, nil
+}
+
+func findCommentGraphTargetStatus(ctx context.Context, tx *sql.Tx, query string, args []any, targetUID string) (string, int64, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	identity := CanonicalCommentUID(targetUID)
+	var matchUID string
+	var matchStatus string
+	var matchProjectID int64
+	for rows.Next() {
+		var storedUID, status string
+		var projectID int64
+		if err := rows.Scan(&status, &projectID, &storedUID); err != nil {
+			return "", 0, err
+		}
+		if CanonicalCommentUID(storedUID) != identity {
+			continue
+		}
+		if storedUID == targetUID {
+			return status, projectID, nil
+		}
+		if matchUID != "" && matchUID != storedUID {
+			return "", 0, fmt.Errorf("comment UID %q has multiple case variants", targetUID)
+		}
+		matchUID, matchStatus, matchProjectID = storedUID, status, projectID
+	}
+	if err := rows.Err(); err != nil {
+		return "", 0, err
+	}
+	return matchStatus, matchProjectID, nil
+}
+
+func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []any, selectedIssueID int64, bind func(int) string, displayDialect CommentDisplaySQLDialect) ([]string, error) {
 	from := commentGraphFrom
 	if selectedIssueID > 0 {
 		args = append(slices.Clone(args), selectedIssueID, selectedIssueID, selectedIssueID)
@@ -275,7 +407,7 @@ func readCommentGraphUIDs(ctx context.Context, tx *sql.Tx, where string, args []
 		where += ` AND i.id=c.issue_id AND p.id=i.project_id AND lower(substr(c.uid,21)) IN (
  SELECT lower(substr(uid,21)) FROM comments WHERE issue_id=` + bind(n-2) + `
  UNION SELECT lower(substr(reply_to_uid,21)) FROM comments WHERE issue_id=` + bind(n-1) + ` AND reply_to_uid IS NOT NULL
- UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON r.reply_to_uid=s.uid WHERE s.issue_id=` + bind(n) + `)`
+ UNION SELECT lower(substr(r.uid,21)) FROM comments s JOIN comments r ON ` + CommentUIDEqualSQL("r.reply_to_uid", "s.uid", displayDialect) + ` WHERE s.issue_id=` + bind(n) + `)`
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT c.uid`+from+where, args...) // #nosec G202 -- Callers supply static predicates and bind every value.
 	if err != nil {
@@ -304,11 +436,14 @@ func commentGraphPurgedTargetEvidence(
 	targetCommentUID string,
 	bind func(int) string,
 	replyTargetUIDExpr string,
+	dialect CommentDisplaySQLDialect,
 ) (bool, error) {
 	var removed bool
+	args := []any{}
+	uidPredicate := CommentUIDLookupPredicate(replyTargetUIDExpr, targetCommentUID, &args, bind, dialect)
 	err := tx.QueryRowContext(ctx,
-		commentGraphPurgedTargetEvidenceSQL(bind, replyTargetUIDExpr),
-		targetCommentUID,
+		`SELECT EXISTS(SELECT 1 FROM events e JOIN purge_log p ON p.issue_uid=e.related_issue_uid WHERE e.type='issue.commented' AND `+uidPredicate+")",
+		args...,
 	).Scan(&removed)
 	return removed, err
 }
