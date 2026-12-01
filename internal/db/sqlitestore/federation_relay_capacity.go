@@ -17,6 +17,11 @@ const relayCheckpointEventPage = 500
 // the project now, from the same records and serialization as creation,
 // without writing baseline events or a checkpoint.
 func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
+	// Each measurement holds one of four pool connections; one turn leaves room for writes.
+	if err := d.relayMeasureTurn.acquire(ctx); err != nil {
+		return db.RelayCheckpointSize{}, err
+	}
+	defer d.relayMeasureTurn.release()
 	var size db.RelayCheckpointSize
 	// Measurement is a read; keep its snapshot out of the write queue.
 	err := d.RetryTransient(ctx, func() error {

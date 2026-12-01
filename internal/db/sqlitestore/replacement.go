@@ -17,7 +17,7 @@ func OpenReplacementTarget(ctx context.Context, path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Store{DB: sdb, path: path, replaceTargetMetadata: true, idempotencyLocks: newIdempotencyLockSet()}
+	d := &Store{DB: sdb, path: path, replaceTargetMetadata: true, idempotencyLocks: newIdempotencyLockSet(), relayMeasureTurn: newWriteQueue()}
 	d.readQ = sdb
 	version, err := d.currentVersion(ctx)
 	if err == nil && version != db.CurrentSchemaVersion() {
