@@ -162,11 +162,11 @@ func checkFederatedMovePurgeFormerStreams(t *testing.T, store db.Storage) error 
 		origin, err := uid.New()
 		require.NoError(t, err)
 		lateSource := newRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin,
-			time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(`{"title":"late source edit"}`))
+			time.Now().Add(time.Minute).UnixMilli(), jsontext.Value(`{"title":"late source edit"}`))
 		_, err = store.InsertRemoteEvents(ctx, source.ID, []db.RemoteEvent{lateSource})
 		require.NoError(t, err)
 		lateOther := newRemoteEvent(t, lateStream, &issue.UID, "issue.updated", "worker", origin,
-			time.Now().Add(2*time.Hour).UnixMilli(), jsontext.Value(`{"title":"late stream edit"}`))
+			time.Now().Add(2*time.Minute).UnixMilli(), jsontext.Value(`{"title":"late stream edit"}`))
 		_, err = store.InsertRemoteEvents(ctx, lateStream.ID, []db.RemoteEvent{lateOther})
 		require.NoError(t, err)
 		stored, err := store.EventsByUIDs(ctx, source.ID, []string{lateSource.EventUID})
@@ -205,7 +205,7 @@ func checkFederatedMovePurgeFormerStreams(t *testing.T, store db.Storage) error 
 		unrelatedUID, err := uid.New()
 		require.NoError(t, err)
 		unrelated := newRemoteEvent(t, source, &unrelatedUID, "issue.created", "worker", origin,
-			time.Now().Add(2*time.Hour).UnixMilli(), IssueDocument(t, unrelatedUID, jsontext.Value(`{"uid":"`+unrelatedUID+`","title":"unrelated issue","author":"worker","status":"open","metadata":{}}`)))
+			time.Now().Add(2*time.Minute).UnixMilli(), IssueDocument(t, unrelatedUID, jsontext.Value(`{"uid":"`+unrelatedUID+`","title":"unrelated issue","author":"worker","status":"open","metadata":{}}`)))
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker",
 			FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures,

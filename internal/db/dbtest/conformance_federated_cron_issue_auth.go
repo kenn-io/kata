@@ -41,7 +41,7 @@ func checkFederatedCronRunIssueAuthority(t *testing.T, store db.Storage) error {
 				if kind == "unreferenced-run" {
 					runUID = issue.UID
 				}
-				at := time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
+				at := time.Now().UTC().Add(time.Minute).Truncate(time.Millisecond)
 				run := db.CronRun{UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, IssueUID: &issue.UID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}, Revision: 1, CreatedAt: at, UpdatedAt: at}
 				if kind == "unreferenced-run" {
 					run.IssueUID = nil

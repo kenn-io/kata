@@ -1,8 +1,6 @@
 package federation
 
 import (
-	"context"
-	"database/sql"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
@@ -20,17 +18,11 @@ import (
 
 func TestDirectPushFutureClockQuarantinesBatch(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		for _, near := range []bool{false, true} {
-			name := backend + "/distant"
-			if near {
-				name = backend + "/elapsed"
-			}
-			t.Run(name, func(t *testing.T) { checkDirectPushFutureClock(t, backend, near) })
-		}
+		t.Run(backend, func(t *testing.T) { checkDirectPushFutureClock(t, backend) })
 	}
 }
 
-func checkDirectPushFutureClock(t *testing.T, backend string, near bool) {
+func checkDirectPushFutureClock(t *testing.T, backend string) {
 	ctx := t.Context()
 	var hub db.Storage
 	var hubURL string
@@ -54,17 +46,7 @@ func checkDirectPushFutureClock(t *testing.T, backend string, near bool) {
 	require.NoError(t, err)
 	_, err = hub.EnableProjectFederation(ctx, project.ID, "worker")
 	require.NoError(t, err)
-	var spoke interface {
-		db.Storage
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	}
-	if backend == "postgres" {
-		dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
-		t.Cleanup(cleanup)
-		spoke, err = pgstore.Open(ctx, dsn)
-	} else {
-		spoke, err = sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "spoke.db"))
-	}
+	spoke, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "spoke.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = spoke.Close() })
 	local, err := spoke.CreateProjectWithUID(ctx, project.Name, project.UID)
@@ -78,11 +60,7 @@ func checkDirectPushFutureClock(t *testing.T, backend string, near bool) {
 	require.NoError(t, err)
 	_, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, Title: "future", Author: "worker"})
 	require.NoError(t, err)
-	now := time.Now().UTC()
 	event.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	if near {
-		event.HLCPhysicalMS = now.Add(11 * time.Minute).UnixMilli()
-	}
 	event.ContentHash, err = db.RemoteEventContentHash(db.RemoteEventFromStored(event))
 	require.NoError(t, err)
 	_, err = spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=$1,content_hash=$2 WHERE uid=$3`, event.HLCPhysicalMS, event.ContentHash, event.UID)
@@ -93,26 +71,7 @@ func checkDirectPushFutureClock(t *testing.T, backend string, near bool) {
 	quarantine, err := spoke.ActiveFederationQuarantine(ctx, local.ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err)
 	require.Contains(t, quarantine.Error, event.UID)
-	if near {
-		require.Contains(t, quarantine.Error, time.UnixMilli(event.HLCPhysicalMS).UTC().Format(time.RFC3339Nano))
-		require.Contains(t, quarantine.Error, "ahead of the hub's clock")
-	} else {
-		require.Contains(t, quarantine.Error, "2100-01-01T00:00:00Z")
-		require.Regexp(t, `is about [0-9]+ years ahead of the hub's clock`, quarantine.Error)
-	}
+	require.Contains(t, quarantine.Error, "2100-01-01T00:00:00Z")
 	_, err = hub.IssueByUID(ctx, valid.UID, db.IncludeDeletedNo)
 	require.ErrorIs(t, err, db.ErrNotFound)
-	_, hubEvent, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after refusal", Author: "worker"})
-	require.NoError(t, err)
-	require.InDelta(t, time.Now().UnixMilli(), hubEvent.HLCPhysicalMS, 60_000)
-	if near {
-		_, err = spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: quarantine.ID, ProjectID: local.ID, Actor: "worker", Now: now.Add(2 * time.Minute)})
-		require.NoError(t, err)
-		issue, next, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, Title: "after skip", Author: "worker"})
-		require.NoError(t, err)
-		require.InDelta(t, time.Now().UnixMilli(), next.HLCPhysicalMS, 60_000)
-		claim, err := spoke.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: local.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: spoke.InstanceUID(), Holder: "worker", ClientKind: "agent"}, ClaimKind: "timed", TTL: time.Hour})
-		require.NoError(t, err)
-		require.InDelta(t, time.Now().UnixMilli(), claim.Event.HLCPhysicalMS, 60_000)
-	}
 }

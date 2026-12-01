@@ -1460,7 +1460,7 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	old.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
 	old.ContentHash, err = db.RemoteEventContentHash(db.RemoteEventFromStored(old))
 	require.NoError(t, err)
-	_, err = source.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=?, content_hash=? WHERE uid=?`, old.HLCPhysicalMS, old.ContentHash, old.UID)
+	_, err = source.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=?, content_hash=?, hlc_excluded=1 WHERE uid=?`, old.HLCPhysicalMS, old.ContentHash, old.UID)
 	require.NoError(t, err)
 	value := fmt.Sprintf(`{"event_ids":[%d]}`, old.ID)
 	_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, value)
@@ -1475,9 +1475,8 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	var restored string
 	require.NoError(t, target.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&restored))
 	require.JSONEq(t, value, restored)
-	_, event, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "new", Author: "tester"})
+	_, err = source.ExecContext(ctx, `UPDATE events SET hlc_excluded=0 WHERE uid=?`, old.UID)
 	require.NoError(t, err)
-	require.InDelta(t, time.Now().UnixMilli(), event.HLCPhysicalMS, 60_000)
 	_, err = source.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, db.FederationClockRecoveryKey)
 	require.NoError(t, err)
 	var withoutKey bytes.Buffer

@@ -32,7 +32,7 @@ func checkFederatedIssueMove(t *testing.T, hub db.Storage, backend Backend) erro
 		replacementUID := "01HZNQ7VFPK1XGD8R5MABXD4EX"
 		origin, err := uid.New()
 		require.NoError(t, err)
-		replacement := newRemoteEvent(t, source, &replacementUID, "issue.created", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), IssueDocument(t, replacementUID, jsontext.Value(`{"uid":"01HZNQ7VFPK1XGD8R5MABXD4EX","short_id":"d4ex","title":"replacement","author":"worker","status":"open"}`)))
+		replacement := newRemoteEvent(t, source, &replacementUID, "issue.created", "worker", origin, time.Now().Add(time.Minute).UnixMilli(), IssueDocument(t, replacementUID, jsontext.Value(`{"uid":"01HZNQ7VFPK1XGD8R5MABXD4EX","short_id":"d4ex","title":"replacement","author":"worker","status":"open"}`)))
 		_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: replacement}}})
 		require.NoError(t, err)
 		got, err := hub.IssueByUID(ctx, replacementUID, db.IncludeDeletedNo)
@@ -268,7 +268,7 @@ func checkFederatedIssueMove(t *testing.T, hub db.Storage, backend Backend) erro
 	require.Equal(t, replicas[source.ID].ID, final.ProjectID)
 
 	t.Run("historical ingest after move back", func(t *testing.T) {
-		event := newRemoteEvent(t, target, &root.UID, "issue.updated", "worker", spoke.InstanceUID(), time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(`{"body":"offline destination edit"}`))
+		event := newRemoteEvent(t, target, &root.UID, "issue.updated", "worker", spoke.InstanceUID(), time.Now().Add(time.Minute).UnixMilli(), jsontext.Value(`{"body":"offline destination edit"}`))
 		_, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 10000, Event: event}}})
 		require.NoError(t, err)
 	})
@@ -324,7 +324,7 @@ func checkFederatedIssueMove(t *testing.T, hub db.Storage, backend Backend) erro
 		require.NoError(t, err)
 		raw, err := json.Marshal(map[string]any{"issue_uid": missing, "from_project_uid": source.UID, "to_project_uid": target.UID, "to_short_id": missingShort, "snapshot": map[string]string{"uid": missing, "title": "pending creation", "author": "worker", "status": "open"}})
 		require.NoError(t, err)
-		event := newRemoteEvent(t, target, &missing, "issue.moved", "worker", spoke.InstanceUID(), time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(raw))
+		event := newRemoteEvent(t, target, &missing, "issue.moved", "worker", spoke.InstanceUID(), time.Now().Add(time.Minute).UnixMilli(), jsontext.Value(raw))
 		_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 10001, Event: event}}})
 		require.ErrorIs(t, err, db.ErrNotFound)
 		require.NotErrorIs(t, err, db.ErrFederationIngestValidation)

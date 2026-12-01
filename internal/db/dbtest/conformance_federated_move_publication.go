@@ -48,7 +48,7 @@ func checkFederatedMovedIssueCurrentProjectReset(t *testing.T, store db.Storage,
 	require.NoError(t, err)
 	grant, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: origin, Capabilities: "push,pull", Actor: "worker"})
 	require.NoError(t, err)
-	event := newRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(`{"title":"delayed source title"}`))
+	event := newRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin, time.Now().Add(time.Minute).UnixMilli(), jsontext.Value(`{"title":"delayed source title"}`))
 	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
 	params := db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
@@ -127,7 +127,7 @@ func checkFederatedMovedIssueCurrentProjectReset(t *testing.T, store db.Storage,
 		renewed := claimed.Issue.AssignmentExpiresOn.Add(time.Hour)
 		payload, err := json.Marshal(map[string]string{"owner": "worker", "old_assignment_expires_on": oldExpiry, "assignment_expires_on": renewed.UTC().Format(time.RFC3339Nano)})
 		require.NoError(t, err)
-		event := newRemoteEvent(t, source, &issue.UID, "issue.assignment_renewed", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), payload)
+		event := newRemoteEvent(t, source, &issue.UID, "issue.assignment_renewed", "worker", origin, time.Now().Add(time.Minute).UnixMilli(), payload)
 		before, err := store.MaxEventID(ctx)
 		require.NoError(t, err)
 		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: event}}})

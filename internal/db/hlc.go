@@ -60,9 +60,7 @@ func ValidateFederationEventClock(event RemoteEvent, now time.Time) error {
 func federationClockDistance(aheadMS uint64) string {
 	const dayMS = uint64(24 * time.Hour / time.Millisecond)
 	ahead := time.Duration(aheadMS%dayMS) * time.Millisecond
-	if days := aheadMS / dayMS; days >= 730 {
-		return fmt.Sprintf("about %d years", (days*10000+1826212)/3652425)
-	} else if days > 0 {
+	if days := aheadMS / dayMS; days > 0 {
 		return fmt.Sprintf("%dd %s", days, ahead)
 	}
 	return ahead.String()

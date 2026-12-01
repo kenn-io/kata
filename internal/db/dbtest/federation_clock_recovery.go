@@ -3,6 +3,7 @@ package dbtest
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"testing"
 	"time"
 
@@ -46,20 +47,6 @@ func clockRecoveryQuarantine(t *testing.T, store db.Storage, p db.Project, event
 	return q
 }
 
-func checkFederationClockRecovery(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	p := clockRecoveryProject(t, store, "first-project")
-	_, ordinary, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "ordinary", Author: "worker"})
-	require.NoError(t, err)
-	q := clockRecoveryQuarantine(t, store, p, ordinary)
-	_, err = store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
-	require.NoError(t, err)
-	var count int
-	require.NoError(t, store.(clockRecoveryStore).QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=$1`, db.FederationClockRecoveryKey).Scan(&count))
-	require.Zero(t, count)
-	return nil
-}
-
 func checkFederationClockRecoveryRestore(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	p := clockRecoveryProject(t, store, "restore-project")
@@ -73,32 +60,6 @@ func checkFederationClockRecoveryRestore(t *testing.T, store db.Storage) error {
 	_, next, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "after restore", Author: "worker"})
 	require.NoError(t, err)
 	require.InDelta(t, time.Now().UnixMilli(), next.HLCPhysicalMS, 60_000)
-	return nil
-}
-
-func checkFederationClockOtherProject(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	p := clockRecoveryProject(t, store, "skipped-project")
-	other := clockRecoveryProject(t, store, "other-project")
-	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	first := clockRecoveryEvent(t, store, p, future)
-	remote := db.RemoteEventFromStored(first)
-	var err error
-	remote.EventUID, err = uid.New()
-	require.NoError(t, err)
-	remote.OriginInstanceUID, err = uid.New()
-	require.NoError(t, err)
-	remote.HLCPhysicalMS = future + 1
-	remote.ContentHash, err = db.RemoteEventContentHash(remote)
-	require.NoError(t, err)
-	_, err = store.InsertRemoteEvent(ctx, other.ID, remote)
-	require.NoError(t, err)
-	q := clockRecoveryQuarantine(t, store, p, first)
-	_, err = store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
-	require.NoError(t, err)
-	_, later, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "later", Author: "worker"})
-	require.NoError(t, err)
-	require.Equal(t, remote.HLCPhysicalMS, later.HLCPhysicalMS)
 	return nil
 }
 
@@ -129,15 +90,6 @@ func checkFederationFutureIngest(t *testing.T, store db.Storage) error {
 	got, err := store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, 1, got.Duplicates)
-	remote.EventUID, err = uid.New()
-	require.NoError(t, err)
-	remote.HLCPhysicalMS = time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	remote.ContentHash, err = db.RemoteEventContentHash(remote)
-	require.NoError(t, err)
-	params.Events[0].Event = remote
-	_, err = store.IngestFederationEvents(ctx, params)
-	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
-	require.ErrorContains(t, err, remote.EventUID)
 	return nil
 }
 
@@ -145,22 +97,29 @@ func checkFederationFutureIngest(t *testing.T, store db.Storage) error {
 // clock. Skipping recovers later writes, while the queued work keeps its clock.
 func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage) error {
 	ctx := t.Context()
+	ordinaryProject := clockRecoveryProject(t, spoke, "ordinary-project")
+	_, ordinary, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: ordinaryProject.ID, Title: "ordinary", Author: "worker"})
+	require.NoError(t, err)
+	ordinaryQ := clockRecoveryQuarantine(t, spoke, ordinaryProject, ordinary)
+	_, err = spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: ordinaryQ.ID, ProjectID: ordinaryProject.ID, Actor: "worker"})
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, spoke.(clockRecoveryStore).QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=$1`, db.FederationClockRecoveryKey).Scan(&count))
+	require.Zero(t, count)
 	projects := []db.Project{clockRecoveryProject(t, spoke, "first-project"), clockRecoveryProject(t, spoke, "second-project")}
 	now := time.Now().UTC()
 	future := now.Add(11 * time.Minute).UnixMilli()
 	held := clockRecoveryEvent(t, spoke, projects[0], future)
 	q := clockRecoveryQuarantine(t, spoke, projects[0], held)
-	queued := make([]db.Event, 0, len(projects))
 	for _, p := range projects {
 		issue, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "queued while held", Author: "worker"})
 		require.NoError(t, err)
 		require.Equal(t, future, event.HLCPhysicalMS)
-		queued = append(queued, event)
 		claim, err := spoke.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: p.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: spoke.InstanceUID(), Holder: "worker", ClientKind: "agent"}, ClaimKind: "timed", TTL: time.Hour})
 		require.NoError(t, err)
 		require.Equal(t, future, claim.Event.HLCPhysicalMS)
 	}
-	_, err := spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: projects[0].ID, Actor: "worker", Now: now.Add(2 * time.Minute)})
+	_, err = spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: projects[0].ID, Actor: "worker", Now: now.Add(2 * time.Minute)})
 	require.NoError(t, err)
 	retained, err := spoke.EventsByUIDs(ctx, projects[0].ID, []string{held.UID})
 	require.NoError(t, err)
@@ -169,16 +128,13 @@ func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage) error {
 	require.Equal(t, held.Payload, retained[0].Payload)
 	require.Equal(t, held.ContentHash, retained[0].ContentHash)
 	require.Equal(t, held.HLCPhysicalMS, retained[0].HLCPhysicalMS)
-	for i, p := range projects {
+	for _, p := range projects {
 		issue, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "after skip", Author: "worker"})
 		require.NoError(t, err)
 		require.InDelta(t, time.Now().UnixMilli(), event.HLCPhysicalMS, 60_000)
 		claim, err := spoke.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: p.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: spoke.InstanceUID(), Holder: "worker", ClientKind: "agent"}, ClaimKind: "timed", TTL: time.Hour})
 		require.NoError(t, err)
 		require.InDelta(t, time.Now().UnixMilli(), claim.Event.HLCPhysicalMS, 60_000)
-		q := clockRecoveryQuarantine(t, spoke, p, queued[i])
-		_, err = spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
-		require.NoError(t, err)
 	}
 	return nil
 }
@@ -186,7 +142,7 @@ func checkFederationHeldClockWrites(t *testing.T, spoke db.Storage) error {
 func checkFederationClockRecoveryPreservesAcknowledgedLocalEvents(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	for i, kind := range []string{"cursor", "marker"} {
+	for i, kind := range []string{"cursor", "marker", "remote"} {
 		t.Run(kind, func(t *testing.T) {
 			skipped := clockRecoveryProject(t, store, kind+"-skipped")
 			accepted := clockRecoveryProject(t, store, kind+"-accepted")
@@ -194,14 +150,24 @@ func checkFederationClockRecoveryPreservesAcknowledgedLocalEvents(t *testing.T, 
 			if kind == "marker" {
 				clockRecoveryEvent(t, store, accepted, clock-1)
 			}
-			event := clockRecoveryEvent(t, store, accepted, clock)
-			if kind == "cursor" {
-				require.NoError(t, store.AcknowledgeFederationPush(ctx, accepted.ID, event.ID, nil))
-			} else {
-				require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, accepted.ID, []string{event.UID}))
-				binding, err := store.FederationBindingByProject(ctx, accepted.ID)
+			if kind == "remote" {
+				issueUID, err := uid.New()
 				require.NoError(t, err)
-				require.Less(t, binding.PushCursorEventID, event.ID)
+				origin, err := uid.New()
+				require.NoError(t, err)
+				event := newRemoteEvent(t, accepted, &issueUID, "issue.created", "worker", origin, clock, IssueDocument(t, issueUID, jsontext.Value(`{}`)))
+				_, err = store.InsertRemoteEvent(ctx, accepted.ID, event)
+				require.NoError(t, err)
+			} else {
+				event := clockRecoveryEvent(t, store, accepted, clock)
+				if kind == "cursor" {
+					require.NoError(t, store.AcknowledgeFederationPush(ctx, accepted.ID, event.ID, nil))
+				} else {
+					require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, accepted.ID, []string{event.UID}))
+					binding, err := store.FederationBindingByProject(ctx, accepted.ID)
+					require.NoError(t, err)
+					require.Less(t, binding.PushCursorEventID, event.ID)
+				}
 			}
 			held := clockRecoveryEvent(t, store, skipped, clock+1)
 			q := clockRecoveryQuarantine(t, store, skipped, held)

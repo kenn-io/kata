@@ -69,5 +69,5 @@ func TestValidateFederationEventClocks(t *testing.T) {
 	future := time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
 	err := ValidateFederationEventClock(RemoteEvent{EventUID: "future", HLCPhysicalMS: future.UnixMilli()}, now)
 	assert.ErrorContains(t, err, "2500-01-01")
-	assert.ErrorContains(t, err, "about 474 years ahead")
+	assert.ErrorContains(t, err, "173125d")
 }

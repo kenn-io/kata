@@ -90,13 +90,13 @@ func checkFederatedFreshCurrentProjectAuthority(t *testing.T, store db.Storage) 
 			}
 			payload, err := json.Marshal(map[string]any{"uid": issue.UID, "title": "Fresh former-project update"})
 			require.NoError(t, err)
-			event := newRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
+			event := newRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin, time.Now().Add(time.Minute).UnixMilli(), jsontext.Value(payload))
 			if kind == "link-peer" {
 				primary, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Source primary", Author: "worker"})
 				require.NoError(t, err)
 				payload, err = json.Marshal(map[string]any{"from_uid": primary.UID, "to_uid": issue.UID, "type": "related"})
 				require.NoError(t, err)
-				event = newRemoteEvent(t, source, &primary.UID, "issue.linked", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
+				event = newRemoteEvent(t, source, &primary.UID, "issue.linked", "worker", origin, time.Now().Add(time.Minute).UnixMilli(), jsontext.Value(payload))
 				event.RelatedIssueUID = &issue.UID
 				event.ContentHash, err = db.RemoteEventContentHash(event)
 				require.NoError(t, err)
@@ -376,7 +376,7 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		SpokeInstanceUID: origin, ProjectID: &source.ID, Capabilities: "push,pull", Actor: "worker",
 	})
 	require.NoError(t, err)
-	at := time.Now().Add(time.Hour).UnixMilli()
+	at := time.Now().Add(time.Minute).UnixMilli()
 
 	// Mixed batch: [before, stuck, after] accepts before and after while refusing stuck.
 	beforeEv := newRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+1, jsontext.Value(`{"title":"Staying A updated"}`))
