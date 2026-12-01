@@ -18,10 +18,12 @@ func TestRecoveredClockReadHistoryCost(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `ALTER TABLE events SET (autovacuum_enabled=false)`)
 	require.NoError(t, err)
-	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+	for start := 1; start <= 200000; start += 10000 {
+		_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
 SELECT lpad(x::text,26,'0'),$1,$2,'history-project','project.metadata_updated','tester','{}',4102444800000+x,0,repeat('a',64)
-FROM generate_series(1,200000) n(x)`, store.InstanceUID(), project.ID)
-	require.NoError(t, err)
+FROM generate_series($3::int,$4::int) n(x)`, store.InstanceUID(), project.ID, start, start+9999)
+		require.NoError(t, err)
+	}
 	var excluded string
 	require.NoError(t, store.QueryRowContext(ctx, `SELECT json_agg(id ORDER BY id)::text FROM (SELECT id FROM events ORDER BY hlc_physical_ms DESC LIMIT 5000) skipped`).Scan(&excluded))
 	_, err = store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1, $2)`, db.FederationClockRecoveryKey, `{"event_ids":`+excluded+`}`)
