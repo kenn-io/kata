@@ -126,6 +126,53 @@ kata cron job update <job-uid> --file replacement.json --expected-event-uid <ret
 
 If an intervening write occurred, that guarded retry conflicts. Review the current definition before choosing a newer expected event. A fresh `edit` reads a new base and does not resume the retained draft. If output fails after an accepted save, Kata reports that the definition was saved and keeps the draft for inspection.
 
+### Export definitions
+
+Use `kata cron export` to inspect or archive a project's live job and workflow
+definitions. A selected job includes its referenced workflow. Repeat selectors
+to include several definitions; `--all` exports every live definition in the
+selected project. `--all` cannot be combined with selectors. It needs a daemon
+that reports held workflows (API 0.79.0 or newer) and fails without writing
+when the project has [held legacy workflows](#held-legacy-workflows), because
+the archive would otherwise leave them out. Replace each held workflow, or
+export the definitions you can with `--job` and `--workflow`.
+
+```sh
+kata cron export --job <job-uid> --workflow <workflow-uid>
+kata cron export --all --output cron-bundle.json
+kata --daemon source-hub --project source-project cron export --all
+```
+
+Output defaults to JSON on stdout (`--output -`). File output replaces the file
+atomically after collecting and validating the whole bundle. Repeated selectors
+and shared workflow dependencies appear once. Explicitly selecting a deleted
+definition, or a job with a missing or deleted workflow, fails the export.
+
+The `kata.cron.bundle` version 1 format contains:
+
+| Field | Content |
+| --- | --- |
+| `format`, `version` | `"kata.cron.bundle"`, `1` |
+| `source` | `project_uid`, `project_name`, RFC 3339 `exported_at` |
+| `workflows`, `jobs` | Arrays of `uid`, `name`, `definition` |
+
+UIDs identify the source definitions. The bundle contains no runs,
+authors, revisions, deleted definitions or delivery checkpoints. Definition
+options retain exact numeric tokens. Secret references remain names; inspect
+prompts and opaque options before sharing a file, since these are operator
+provided content.
+
+Bundles are limited to 16 MiB of encoded JSON and 1000 jobs and workflows
+combined. Both catalog arrays are present, including when empty.
+Names must trim to 1–256 bytes. A job and workflow may share a UID.
+
+Definitions are sorted by source UID within their kind. Output is deterministic
+apart from `exported_at`. Export accepts structurally readable historical
+definitions even when today's create rules would reject them. It archives the
+API representation; original stored JSON member presence is not preserved.
+The daemon's current serialization rules and the bundle limits apply. Export performs
+ordinary reads; concurrent edits can change which versions are collected.
+
 ### Request files
 
 For `create` and `update`, the `--file` body requires both `name` and `definition`. Updates replace the complete definition rather than patching it. Kata trims `name`, which must then be 1 to 256 bytes. When both are given, optional `actor` must match `--as`. Optional `expected_event_uid` applies to `update` only. The `create` and `update` help commands include copyable request bodies:
@@ -470,7 +517,12 @@ historically decodable documents and their event evidence; JSON formatting may
 change. These workflows remain unavailable to adapters and cannot be shown or
 used in new jobs or fresh running observations. Terminal run evidence can still
 reference an exact held revision. Ordinary workflow lists omit held workflows and
-show supported siblings. Federation snapshots and adoption fail when a held
+show supported siblings; the list response names the omitted UIDs in
+`held_workflow_uids`, which is absent when none are held. That list also names
+a workflow whose latest retained revision storage cannot represent, such as a
+`null` definition kept by an owner restore without a workflow row, until a
+newer supported revision or a tombstone replaces it; creating a supported
+workflow with that UID replaces it. Federation snapshots and adoption fail when a held
 workflow row or retained unsupported workflow event exists. Project merge also
 refuses retained unsupported workflow events. `kata cron workflow show` reports
 a validation failure for a held definition.
