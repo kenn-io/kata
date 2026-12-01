@@ -382,7 +382,9 @@
                 size={20}
               />
               <span class="author"
-                >{comment.author === selfActor ? 'You' : author}{contributor ? ` / ${contributor}` : ''}</span
+                >{comment.author === selfActor ? 'You' : author}{contributor
+                  ? ` / ${contributor}`
+                  : ''}</span
               >
               <time datetime={comment.created_at} title={localDateTimeLabel(comment.created_at)}>
                 {timeAgo(comment.created_at)}

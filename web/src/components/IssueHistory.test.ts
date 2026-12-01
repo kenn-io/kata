@@ -27,8 +27,8 @@ async function renderHistory(options: Parameters<typeof render<typeof IssueHisto
 afterEach(cleanup)
 
 describe('IssueHistory', () => {
-  it('prefixes retained contribution on the existing description line', () => {
-    const { container } = render(IssueHistory, {
+  it('prefixes retained contribution on the existing description line', async () => {
+    const { container } = await renderHistory({
       props: {
         events: [{ ...event('display', '2026-08-01T12:00:00Z'), attributed_teammate: 'writer' }],
       },
