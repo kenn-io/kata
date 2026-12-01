@@ -106,8 +106,15 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			<-r.Context().Done()
 			return
 		case 4:
-			w.Header().Set("Content-Length", "100")
-			_, _ = w.Write([]byte("{"))
+			conn, rw, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"events\":")
+				_ = rw.Flush()
+				_ = conn.Close()
+			}
+			return
+		case 5:
+			_, _ = w.Write([]byte(`{"events":]}`))
 			return
 		}
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
@@ -162,6 +169,17 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 	}
 	fleet.runner = &Runner{DB: store, Credentials: fleet.credentials, Interval: 30 * time.Second, refusalClock: func() time.Time { return fleet.now }}
 	return fleet
+}
+
+func TestMalformedCompleteHubResponseDoesNotBackOff(t *testing.T) {
+	fleet := newSpokeFleet(t, 2)
+	project := fleet.projects[1]
+	fleet.refuse.Delete(project.UID)
+	fleet.failureMode.Store(5)
+	retries := newSyncRetries(noJitter)
+	_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries)
+	_, ok := retries.FederationSyncRetry(project.ID)
+	require.False(t, ok)
 }
 
 func TestInterruptedHubResponseBacksOffPushAndPull(t *testing.T) {

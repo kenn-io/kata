@@ -6,8 +6,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -496,16 +499,28 @@ func classifySyncRetry(err error) (reason string, status int, retryAfter time.Du
 			retryAfter = max(retryAfter, hubErr.RetryAfter)
 		}
 	}
+	if reason == "" && noAnswer(err) {
+		return syncRetryUnavailable, 0, 0
+	}
 	return reason, status, retryAfter
 }
 
 func hubUnavailable(code int) bool {
-	return code == 0 || code == http.StatusTooManyRequests || code == http.StatusInternalServerError || code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+	return code == http.StatusTooManyRequests || code == http.StatusInternalServerError || code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+}
+
+func noAnswer(err error) bool {
+	if errors.Is(err, errIncompleteHubResponse) {
+		return true
+	}
+	var urlErr *url.Error
+	var netErr net.Error
+	return errors.As(err, &urlErr) && !errors.Is(urlErr, context.Canceled) && (errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) || errors.Is(urlErr.Err, io.ErrUnexpectedEOF))
 }
 
 // hubAskedToWait reports whether a failed request needs unavailable backoff.
 func hubAskedToWait(err error) bool {
-	return slices.ContainsFunc(hubStatusErrors(err), func(hubErr *HubStatusError) bool { return hubUnavailable(hubErr.StatusCode) })
+	return noAnswer(err) || slices.ContainsFunc(hubStatusErrors(err), func(hubErr *HubStatusError) bool { return hubUnavailable(hubErr.StatusCode) })
 }
 
 // hubCapacityUnavailable reports whether err indicates hub-wide throttling or
