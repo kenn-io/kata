@@ -23,14 +23,6 @@ func parseFederationClockRecovery(value string) (federationClockRecovery, error)
 	if err := json.Unmarshal([]byte(value), &recovery, json.RejectUnknownMembers(true)); err != nil {
 		return recovery, fmt.Errorf("invalid federation clock recovery: %w", err)
 	}
-	if len(recovery.EventIDs) == 0 {
-		return recovery, errors.New("invalid federation clock recovery event IDs")
-	}
-	for _, id := range recovery.EventIDs {
-		if id <= 0 {
-			return recovery, errors.New("invalid federation clock recovery event ID")
-		}
-	}
 	return recovery, nil
 }
 
