@@ -46,6 +46,8 @@ describe('AddRepositoryDialog', () => {
     await screen.findByRole('button', { name: 'example-repo' })
     const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement
     expect(link.disabled).toBe(true)
+    await fireEvent.keyDown(screen.getByRole('combobox', { name: 'Project' }), { key: 'Enter' })
+    expect(onLink).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
     await waitFor(() => expect(link.disabled).toBe(false))
     await fireEvent.click(link)
@@ -75,11 +77,12 @@ describe('AddRepositoryDialog', () => {
   it('links with the optional project name', async () => {
     const { onLink } = setup()
     await screen.findByRole('button', { name: 'example-repo' })
+    await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
     const name = screen.getByRole('combobox', { name: 'Project' })
     expect(name.getAttribute('placeholder')).toBe('Project name (optional)')
     await fireEvent.input(name, { target: { value: 'Inbox' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    expect(onLink).toHaveBeenCalledWith('/example/workspace', 'Inbox')
+    expect(onLink).toHaveBeenCalledWith('/example/workspace/repo', 'Inbox')
   })
   it('keeps an error in the dialog', async () => {
     setup(
@@ -88,6 +91,7 @@ describe('AddRepositoryDialog', () => {
       }),
     )
     await screen.findByRole('button', { name: 'example-repo' })
+    await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Could not link this repository.')
   })

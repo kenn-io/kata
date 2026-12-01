@@ -21,6 +21,7 @@
   let listing = $state<UIFoldersResponseBody>()
   let path = $state('')
   let name = $state('')
+  let chosen = $state(false)
   let loading = $state(false)
   let linking = $state(false)
   let readError = $state<string>()
@@ -37,12 +38,16 @@
     untrack(() => {
       path = ''
       name = ''
+      chosen = false
       listing = undefined
       void load()
     })
   })
   async function load(nextPath?: string): Promise<void> {
-    if (nextPath !== undefined) path = nextPath
+    if (nextPath !== undefined) {
+      path = nextPath
+      chosen = true
+    }
     const requestedPath = path
     const generation = ++loadGeneration
     loading = true
@@ -62,7 +67,7 @@
     }
   }
   async function link(): Promise<void> {
-    if (!path.trim() || linking) return
+    if (!chosen || !path.trim() || linking) return
     linking = true
     linkError = undefined
     try {
@@ -96,6 +101,7 @@
         block
         ariaLabel="Folder path"
         disabled={linking}
+        oninput={() => (chosen = true)}
         onkeydown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault()
@@ -152,7 +158,7 @@
       tone="info"
       surface="solid"
       label="Link"
-      disabled={!path.trim() && !linking}
+      disabled={(!chosen || !path.trim()) && !linking}
       busy={linking}
       onclick={() => void link()}
     />
