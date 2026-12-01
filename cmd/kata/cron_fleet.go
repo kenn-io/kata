@@ -47,10 +47,10 @@ func (o *cronCLIOptions) checkFleetFlags(cmd *cobra.Command) error {
 	return nil
 }
 
-// runList normalizes the run page request for projectID, or for the fleet
-// when projectID is 0.
-func (o *cronCLIOptions) runList(cmd *cobra.Command, projectID int64) (db.CronRunList, error) {
-	in := db.CronRunList{ProjectID: projectID, Limit: int(o.limit), BeforeUID: o.beforeUID, CronRunFilters: db.CronRunFilters{
+// runList normalizes the run page filters before the daemon is dialed; the
+// project travels in the request path, not in the list.
+func (o *cronCLIOptions) runList(cmd *cobra.Command) (db.CronRunList, error) {
+	in := db.CronRunList{Limit: int(o.limit), BeforeUID: o.beforeUID, CronRunFilters: db.CronRunFilters{
 		JobUID: o.jobUID, Statuses: o.statuses, IssueUIDs: o.issueUIDs, ExecutorLabels: o.executorLabels,
 	}}
 	// The persistent --teammate flag is also write attribution. Only an

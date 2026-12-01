@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -117,6 +118,29 @@ func TestCronFleetCLIRejectsExplicitEmptyFilters(t *testing.T) {
 	}
 	_, _, err = executeCronCLI(t, env.URL, nil, "run", "list", "--since", "24h")
 	require.ErrorContains(t, err, "RFC 3339")
+}
+
+// Contract: invalid run filter values are rejected before any daemon request,
+// like the existing --limit, --job-uid and --before-uid checks.
+func TestCronFleetCLIRejectsInvalidFiltersBeforeDialing(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	for _, args := range [][]string{
+		{"--project", "spoke-project", "--status", "bogus"},
+		{"--project", "spoke-project", "--since", "24h"},
+		{"--project", "spoke-project", "--issue-uid", "not-a-uid"},
+		{"--all", "--status", "bogus"},
+	} {
+		_, err := executeCronFleetCLI(t, server.URL, append([]string{"run", "list"}, args...)...)
+		var cliErr *cliError
+		require.ErrorAs(t, err, &cliErr, "%v", args)
+		require.Equal(t, ExitValidation, cliErr.ExitCode, "%v: %v", args, err)
+	}
+	require.Zero(t, requests.Load(), "filter validation must not contact the daemon")
 }
 
 // Contract: a daemon without the fleet routes gets the upgrade error, not a

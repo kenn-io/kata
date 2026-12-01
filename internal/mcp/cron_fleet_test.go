@@ -72,36 +72,50 @@ func TestCronFleetMCPScopesAndFilters(t *testing.T) {
 	}
 }
 
-// Contract: a bound scope keeps treating a blank project as its bound project
-// and a blank optional filter as omitted.
-func TestCronFleetMCPBoundScopeAcceptsBlankOptionalValues(t *testing.T) {
+// Contract: a bound scope keeps treating a blank project as its bound project,
+// and blank legacy job and cursor selectors as omitted.
+func TestCronFleetMCPBoundScopeAcceptsBlankProject(t *testing.T) {
 	f := newCronFixture(t)
 	seedCronFleetRuns(t, f, f.project)
 	require.Len(t, cronOK(t, f.session, "cron_jobs", map[string]any{"project": ""})["jobs"].([]any), 1)
-	runs := cronOK(t, f.session, "cron_runs", map[string]any{"project": " ", "since": "", "teammate": []string{""}, "issue_uid": []string{" "}, "executor_label": []string{""}, "status": []string{""}})
+	runs := cronOK(t, f.session, "cron_runs", map[string]any{"project": " ", "job_uid": "", "before_uid": ""})
 	require.Len(t, runs["runs"].([]any), 3)
 }
 
-// Contract: outside a bound scope an explicit blank project or filter is
-// rejected rather than widening or dropping the read.
+// Contract (#831 design ruling): an explicit empty filter is rejected in every
+// scope rather than becoming an omitted predicate, and outside a bound scope an
+// explicit blank project is rejected rather than widening the read.
 func TestCronFleetMCPRejectsExplicitBlankValues(t *testing.T) {
 	f := newCronFixture(t)
-	session := connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "operator", Version: "test"})
+	seedCronFleetRuns(t, f, f.project)
+	allow, err := NewAllowlistScope([]ProjectIdentity{{ID: f.project.ID, UID: f.project.UID, Name: f.project.Name}})
+	require.NoError(t, err)
+	all := connectTestServerWithOptions(t, Options{Client: f.client, Scope: NewAllScope(), Actor: "operator", Version: "test"})
 	for _, name := range []string{"cron_jobs", "cron_runs"} {
 		for _, value := range []string{"", " "} {
-			result := cronCall(t, session, name, map[string]any{"project": value})
+			result := cronCall(t, all, name, map[string]any{"project": value})
 			require.True(t, result.IsError, "%s: explicit blank project must not select the fleet", name)
 		}
 	}
-	for field, value := range map[string]any{"since": " ", "issue_uid": []string{""}, "executor_label": []string{" "}, "teammate": []string{""}, "status": []string{""}} {
-		for _, project := range []any{nil, f.project.Name} {
-			args := map[string]any{field: value}
-			if project != nil {
-				args["project"] = project
+	empties := map[string][]any{"since": {"", " ", nil}}
+	for _, field := range []string{"status", "issue_uid", "executor_label", "teammate"} {
+		empties[field] = []any{[]string{""}, []string{" "}, []string{}, nil}
+	}
+	sessions := map[string]*sdkmcp.ClientSession{"bound": f.session, "allowlist": connectTestServerWithOptions(t, Options{Client: f.client, Scope: allow, Actor: "operator", Version: "test"}), "all": all}
+	for scope, session := range sessions {
+		for field, values := range empties {
+			for _, value := range values {
+				for _, project := range []any{nil, f.project.Name} {
+					args := map[string]any{field: value}
+					if project != nil {
+						args["project"] = project
+					}
+					result := cronCall(t, session, "cron_runs", args)
+					require.True(t, result.IsError, "%s scope: explicit %s=%#v must not remove the predicate (project %v)", scope, field, value, project)
+				}
 			}
-			result := cronCall(t, session, "cron_runs", args)
-			require.True(t, result.IsError, "explicit blank %s must not remove the predicate (project %v)", field, project)
 		}
+		require.Len(t, cronOK(t, session, "cron_runs", map[string]any{})["runs"].([]any), 3, "%s scope: omitted filters keep their defaults", scope)
 	}
 }
 

@@ -90,24 +90,10 @@ func (h toolHandlers) cronListScope(ctx context.Context, selector *string) (proj
 	return project, true, ids, nil
 }
 
-// cronFilterValues rejects a blank value outside a bound scope, where it
-// would otherwise drop its filter, and omits it inside one.
-func (h toolHandlers) cronFilterValues(name string, values []string) ([]string, error) {
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		if strings.TrimSpace(value) == "" {
-			if h.options.Scope.Mode() == ScopeBound {
-				continue
-			}
-			return nil, fmt.Errorf("%s values must not be blank", name)
-		}
-		out = append(out, value)
-	}
-	return out, nil
-}
-
-// cronRunFilters validates the run page request before any daemon call.
-func (h toolHandlers) cronRunFilters(in CronRunsInput) (db.CronRunList, error) {
+// cronRunFilters validates the run page request before any daemon call. The
+// kata.cron_runs input schema has already rejected null, empty and blank
+// filters, so every filter present here is a predicate.
+func cronRunFilters(in CronRunsInput) (db.CronRunList, error) {
 	limit := defaultResultLimit
 	if in.Limit != nil {
 		if *in.Limit < 1 || *in.Limit > maximumResultLimit {
@@ -115,32 +101,16 @@ func (h toolHandlers) cronRunFilters(in CronRunsInput) (db.CronRunList, error) {
 		}
 		limit = int(*in.Limit)
 	}
-	out := db.CronRunList{Limit: limit, BeforeUID: strings.TrimSpace(in.BeforeUID), CronRunFilters: db.CronRunFilters{JobUID: strings.TrimSpace(in.JobUID)}}
-	var err error
-	for _, field := range []struct {
-		name   string
-		values []string
-		into   *[]string
-	}{{"status", in.Status, &out.Statuses}, {"issue_uid", in.IssueUID, &out.IssueUIDs}, {"executor_label", in.ExecutorLabel, &out.ExecutorLabels}, {"teammate", in.Teammate, &out.Teammates}} {
-		if *field.into, err = h.cronFilterValues(field.name, field.values); err != nil {
-			return out, err
-		}
-	}
-	for n := range out.IssueUIDs {
-		out.IssueUIDs[n] = strings.TrimSpace(out.IssueUIDs[n])
+	out := db.CronRunList{Limit: limit, BeforeUID: strings.TrimSpace(in.BeforeUID), CronRunFilters: db.CronRunFilters{JobUID: strings.TrimSpace(in.JobUID), Statuses: in.Status, ExecutorLabels: in.ExecutorLabel, Teammates: in.Teammate}}
+	for _, id := range in.IssueUID {
+		out.IssueUIDs = append(out.IssueUIDs, strings.TrimSpace(id))
 	}
 	if in.Since != nil {
-		since, err := h.cronFilterValues("since", []string{*in.Since})
-		if err != nil {
-			return out, err
+		at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*in.Since))
+		if err != nil || at.IsZero() {
+			return out, errors.New("since must be a nonzero RFC 3339 instant")
 		}
-		if len(since) > 0 {
-			at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(since[0]))
-			if err != nil || at.IsZero() {
-				return out, errors.New("since must be a nonzero RFC 3339 instant")
-			}
-			out.Since = &at
-		}
+		out.Since = &at
 	}
 	return out, nil
 }
@@ -173,7 +143,7 @@ func (h toolHandlers) cronJobs(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 
 func (h toolHandlers) cronRuns(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronRunsInput) (*sdkmcp.CallToolResult, CronRunsOutput, error) {
 	out := CronRunsOutput{Runs: []generated.CronRun{}}
-	query, err := h.cronRunFilters(in)
+	query, err := cronRunFilters(in)
 	if err != nil {
 		return nil, out, err
 	}

@@ -551,8 +551,8 @@ and returns `next_before_uid` to pass back as `before_uid` for the next page.
 Filter with `job_uid` and with `status`, `issue_uid`, `executor_label`, and
 `teammate` arrays, whose values are alternatives, and a `since` RFC 3339
 instant; different filters all apply before paging. `teammate` never inherits
-the startup default. Outside a bound scope a blank filter value is an error;
-a bound scope ignores it. Responses include the applied `filters`, and a
+the startup default. In every scope, a supplied filter that is null, an empty
+array, or blank is an error rather than an omitted filter. Responses include the applied `filters`, and a
 daemon that does not echo them is refused. See
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
 defaults. `kata.cron_run_observe` requires a caller-retained run UID,

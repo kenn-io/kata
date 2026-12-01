@@ -80,10 +80,6 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
 		displayCronEvents(response.Events)
-	case *generated.ListCronJobsResponseBody:
-		for i := range response.Jobs {
-			response.Jobs[i].Author = authorname.Display(response.Jobs[i].Author)
-		}
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
 		displayCronEvents(response.Events)
@@ -93,10 +89,6 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		}
 	case *generated.CronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
-	case *generated.CronRunsResponseBody:
-		for i := range response.Runs {
-			response.Runs[i].Actor = authorname.Display(response.Runs[i].Actor)
-		}
 	case *generated.ObserveCronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
 		displayCronEvents(response.Events)

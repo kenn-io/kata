@@ -263,6 +263,12 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if err := o.checkFleetFlags(cmd); err != nil {
 		return err
 	}
+	if o.resource == "run" && o.action == "list" {
+		var err error
+		if o.runQuery, err = o.runList(cmd); err != nil {
+			return err
+		}
+	}
 	var body []byte
 	if o.mutation() {
 		var err error
@@ -308,11 +314,6 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	}
 	if err != nil {
 		return err
-	}
-	if o.resource == "run" && o.action == "list" {
-		if o.runQuery, err = o.runList(cmd, project.ID); err != nil {
-			return err
-		}
 	}
 	if o.author.used(cmd) {
 		var candidate api.PutCronJobBody
