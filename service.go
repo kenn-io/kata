@@ -72,13 +72,27 @@ const (
 	EmbeddingProfileRestricted EmbeddingProfile = "restricted"
 )
 
-// PostgresConfig selects an isolated PostgreSQL schema and startup policy.
-// Empty fields use Kata's standalone defaults.
+// PostgresConfig selects an isolated PostgreSQL schema, startup policy, and
+// optional connection pool caps. Zero fields use Kata's standalone defaults.
 type PostgresConfig struct {
 	Schema                 string
 	SchemaMode             PostgresSchemaMode
 	SchemaOwner            string
 	AllowInsecureTransport bool
+	// MaxOpenConns caps the primary PostgreSQL pool. Zero uses the default
+	// (25). Serving services reserve one connection for the serving lease, so
+	// non-zero values must be at least 2.
+	MaxOpenConns int
+	// MaxIdleConns caps idle connections in the primary pool. Zero uses
+	// min(5, effective MaxOpenConns). Values greater than the effective
+	// MaxOpenConns are rejected.
+	MaxIdleConns int
+	// FederationLockMaxOpenConns caps the federation advisory-lock coordinator
+	// pool and its matching slot capacity. Zero uses the default (25).
+	FederationLockMaxOpenConns int
+	// IdempotencyMaxOpenConns caps the idempotency coordinator pool. Zero uses
+	// the default (4).
+	IdempotencyMaxOpenConns int
 }
 
 // AuthConfig defines Kata-owned authentication for a mounted Service. Select
@@ -413,6 +427,10 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		pgCfg.SchemaOwner,
 		pgCfg.AllowInsecureTransport,
 	)
+	openCfg.Postgres.MaxOpenConns = pgCfg.MaxOpenConns
+	openCfg.Postgres.MaxIdleConns = pgCfg.MaxIdleConns
+	openCfg.Postgres.FederationLockMaxOpenConns = pgCfg.FederationLockMaxOpenConns
+	openCfg.Postgres.IdempotencyMaxOpenConns = pgCfg.IdempotencyMaxOpenConns
 	store, err := storeopen.OpenWithConfig(ctx, cfg.DSN, openCfg, db.Serving())
 	if err != nil {
 		return nil, fmt.Errorf("kata: open storage: %w", err)
