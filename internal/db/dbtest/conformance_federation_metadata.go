@@ -1,9 +1,8 @@
 package dbtest
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -99,7 +98,7 @@ func checkFederationMetadataMovedZonedDateHistory(t *testing.T, store db.Storage
 	return nil
 }
 
-func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Storage) error {
+func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "hub-prefix")
 	require.NoError(t, err)
@@ -113,11 +112,25 @@ func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Stora
 	require.NoError(t, err)
 	_, workflowEvent, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "workflow", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "git status"}}}, Actor: "worker"})
 	require.NoError(t, err)
-	q := store.(interface {
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	})
-	_, err = q.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, `{"definition":{"steps":[{"kind":"argv"}]}}`, workflowEvent.ID)
+	records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
 	require.NoError(t, err)
+	for i, record := range records {
+		if event, ok := record.(*db.EventExport); ok && event.UID == workflowEvent.UID {
+			copyEvent := *event
+			var body db.CronDefinitionEvent
+			require.NoError(t, json.Unmarshal(event.Payload, &body))
+			body.Definition = jsontext.Value(`{"version":1,"steps":[{"key":"reserved","kind":"argv"}]}`)
+			copyEvent.Payload, err = json.Marshal(body)
+			require.NoError(t, err)
+			records[i] = &copyEvent
+		}
+	}
+	restored := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, restored.Close()) })
+	require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{RecomputeEventContentHash: true}))
+	project, err = restored.ProjectByUID(ctx, project.UID)
+	require.NoError(t, err)
+	store = restored
 	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
 	params := db.FederationReadParams{ProjectID: project.ID, Features: older, Limit: 1000}
 	prefix, err := store.ReadFederation(ctx, params)

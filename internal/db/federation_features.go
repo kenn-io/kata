@@ -518,15 +518,11 @@ func checkFederationWorkflowReplayFeatures(ctx context.Context, tx *sql.Tx, proj
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var uid, kind, payload string
-		if err := rows.Scan(&uid, &kind, &payload); err != nil {
+		var event Event
+		if err := rows.Scan(&event.UID, &event.Type, &event.Payload); err != nil {
 			return err
 		}
-		required, err := PayloadRequiredFeatures(kind, payload)
-		if err != nil {
-			return err
-		}
-		if err := RequireEventFeatures(features, required); err != nil {
+		if _, err := requireFederationEventFeatures(features, event); err != nil {
 			return err
 		}
 	}
