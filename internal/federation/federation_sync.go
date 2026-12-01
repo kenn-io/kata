@@ -597,11 +597,19 @@ func syncDirectSpoke(
 	}
 	pushed = pushThisTurn && pushErr == nil && !awaited
 	err = pullDirectSpoke(ctx, store, binding, runStartBinding, pushErr, awaited, hubProjectID, client, onPulledEvents, validateLease, opts)
+	if err == nil && pushErr != nil && !isFederationProjectNotEnrolledError(pushErr) {
+		return pushed, heldPushPullComplete{pushErr}
+	}
 	if pushErr != nil && !errors.Is(err, pushErr) {
 		err = errors.Join(pushErr, err)
 	}
 	return pushed, err
 }
+
+// heldPushPullComplete preserves the push error while marking a completed pull.
+type heldPushPullComplete struct{ error }
+
+func (e heldPushPullComplete) Unwrap() error { return e.error }
 
 func isFederationHeldPush(err error) bool {
 	return isFederationProjectNotEnrolledError(err) || errors.Is(err, ErrFederationPushQuarantined) || errors.Is(err, errFederationPushAwaitsHubUpgrade)
@@ -626,7 +634,7 @@ func pullDirectSpoke(
 	// pull to a held poll.
 	var pollReason string
 	switch {
-	case pushErr != nil:
+	case isFederationProjectNotEnrolledError(pushErr):
 		pollReason = "push refused"
 	case awaited:
 		pollReason = "push awaits pull"
@@ -2348,7 +2356,13 @@ func (r *Runner) runSpokeTurn(
 			r.longPolls.start(spoke)
 		}
 	default:
-		r.longPolls.stop(spoke.binding.ProjectID)
+		var complete heldPushPullComplete
+		joined, ok := turn.err.(interface{ Unwrap() []error })
+		if ok && len(joined.Unwrap()) == 1 && errors.As(joined.Unwrap()[0], &complete) && !pullSkipped {
+			r.longPolls.start(spoke)
+		} else {
+			r.longPolls.stop(spoke.binding.ProjectID)
+		}
 	}
 	return turn
 }

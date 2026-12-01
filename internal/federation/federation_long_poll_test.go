@@ -705,3 +705,29 @@ func TestHeldPollWakesKeepEveryProject(t *testing.T) {
 	<-polls.changed
 	require.Equal(t, map[int64]bool{1: true, 2: true, 3: true}, polls.takeChanged(map[int64]bool{3: true}))
 }
+
+func TestFederationRunnerKeepsHeldPollDuringPushQuarantine(t *testing.T) {
+	ctx := t.Context()
+	h := newHubSpokeHarness(t, false)
+	binding, err := h.spokeDB.FederationBindingByProject(ctx, h.spokeProject.ID)
+	require.NoError(t, err)
+	binding.PushEnabled, binding.Actor = true, "tester"
+	_, err = h.spokeDB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	_, event, err := h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.spokeProject.ID, Title: "pending", Author: "tester"})
+	require.NoError(t, err)
+	_, err = h.spokeDB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: h.spokeProject.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
+	require.NoError(t, err)
+	h.startRunner(t, time.Hour)
+	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
+	require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 }, 10*time.Second, 20*time.Millisecond, "the spoke never held a poll during quarantine")
+	h.createHubIssue(t, "hub work")
+	//nolint:kennlint // sleeptest: the held poll must wake the runner after hub work arrives.
+	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 2 }, 10*time.Second, 20*time.Millisecond, "hub work did not arrive")
+	//nolint:kennlint // sleeptest: the runner must reopen the held poll after applying the page.
+	require.Eventually(t, func() bool { return h.pollsWithWait.Load() >= 2 }, 10*time.Second, 20*time.Millisecond, "the spoke did not resume its held poll")
+	status, err := h.spokeDB.FederationSyncStatusByProject(ctx, h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	require.Contains(t, *status.LastError, "quarantined")
+}
