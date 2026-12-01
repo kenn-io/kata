@@ -59,39 +59,8 @@ func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
 	assert.LessOrEqual(t, remaining, 2*time.Minute)
 }
 
-// Timed claims can wait for a direct-spoke push after the first hub miss.
-func TestClaim_TTLAllowsSlowRecovery(t *testing.T) {
-	t.Setenv("KATA_HTTP_TIMEOUT", "")
-	env, dir := setupCLIEnv(t)
-	issue := createIssueViaHTTPFull(t, env, dir, "timed recovery")
-	target, err := url.Parse(env.URL)
-	require.NoError(t, err)
-	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-		r.SetURL(target)
-		r.Out.Host = target.Host
-	}}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/actions/claim") {
-			select {
-			case <-time.After(5500 * time.Millisecond):
-			case <-r.Context().Done():
-				return
-			}
-		}
-		r.Host = target.Host
-		proxy.ServeHTTP(w, r)
-	}))
-	defer server.Close()
-	original := env.URL
-	env.URL = server.URL
-	defer func() { env.URL = original }()
-	out, err := runCLICapture(t, env, dir, "--as", "agent1", "claim", issue.ShortID, "--ttl", "2m")
-	require.NoError(t, err)
-	require.Contains(t, out, "assigned to agent1")
-}
-
 func TestClaim_TTLRespectsRequestBudgets(t *testing.T) {
-	for _, mode := range []string{"configured-timeout", "caller-cancellation"} {
+	for _, mode := range []string{"default-timeout", "configured-timeout", "caller-cancellation"} {
 		t.Run(mode, func(t *testing.T) {
 			env, dir := setupCLIEnv(t)
 			issue := createIssueViaHTTPFull(t, env, dir, "timed claim budget")
@@ -116,6 +85,8 @@ func TestClaim_TTLRespectsRequestBudgets(t *testing.T) {
 			defer close(release)
 			if mode == "configured-timeout" {
 				t.Setenv("KATA_HTTP_TIMEOUT", "200ms")
+			} else {
+				t.Setenv("KATA_HTTP_TIMEOUT", "")
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -136,7 +107,12 @@ func TestClaim_TTLRespectsRequestBudgets(t *testing.T) {
 			cmd.SetContext(contextWithBaseURL(ctx, server.URL))
 			start := time.Now()
 			require.Error(t, cmd.Execute())
-			require.Less(t, time.Since(start), 3*time.Second)
+			if mode == "default-timeout" {
+				require.GreaterOrEqual(t, time.Since(start), 4*time.Second)
+				require.Less(t, time.Since(start), 8*time.Second)
+			} else {
+				require.Less(t, time.Since(start), 3*time.Second)
+			}
 			select {
 			case <-started:
 			default:

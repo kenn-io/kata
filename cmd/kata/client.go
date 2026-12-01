@@ -213,16 +213,12 @@ func cliDaemonTargetError(err error) error {
 // client directly; this wrapper exists only because every existing
 // CLI command site is already named for it.
 func httpClientFor(ctx context.Context, baseURL string) (*http.Client, error) {
-	return httpClientForTimeout(ctx, baseURL, defaultHTTPTimeout)
-}
-
-func httpClientForTimeout(ctx context.Context, baseURL string, timeout time.Duration) (*http.Client, error) {
 	if resolved, ok := ctx.Value(resolvedDaemonContextKey{}).(client.ResolvedDaemon); ok && resolved.BaseURL == baseURL {
-		return httpClientForResolvedTimeout(ctx, resolved, timeout)
+		return httpClientForResolved(ctx, resolved)
 	}
 	workspaceStart := workspaceStartForRemote()
 	hc, err := client.NewHTTPClient(ctx, baseURL, client.Opts{
-		Timeout:        envHTTPTimeout(timeout),
+		Timeout:        envHTTPTimeout(defaultHTTPTimeout),
 		AllowInsecure:  client.RemoteAllowInsecureForBaseURL(ctx, baseURL, workspaceStart), //nolint:staticcheck // URL-only compatibility caller awaits resolved-target migration.
 		WorkspaceStart: workspaceStart,
 		DaemonName:     flags.Daemon,
@@ -234,12 +230,8 @@ func httpClientForTimeout(ctx context.Context, baseURL string, timeout time.Dura
 }
 
 func httpClientForResolved(ctx context.Context, resolved client.ResolvedDaemon) (*http.Client, error) {
-	return httpClientForResolvedTimeout(ctx, resolved, defaultHTTPTimeout)
-}
-
-func httpClientForResolvedTimeout(ctx context.Context, resolved client.ResolvedDaemon, timeout time.Duration) (*http.Client, error) {
 	hc, err := client.NewHTTPClientForResolved(ctx, resolved, client.Opts{
-		Timeout: envHTTPTimeout(timeout),
+		Timeout: envHTTPTimeout(defaultHTTPTimeout),
 	})
 	if err != nil {
 		return nil, err

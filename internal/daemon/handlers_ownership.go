@@ -407,41 +407,40 @@ func forwardTimedAssignmentClaim(
 	if err != nil {
 		return nil, true, err
 	}
+	var pushErr error
+	if binding.RelayConfig == nil && cfg.FederationPushPending != nil {
+		// Retained issues cannot be delivered, so leave unrelated work queued.
+		kept, err := cfg.DB.FederationKeptIssue(ctx, binding.ProjectID, issue.UID)
+		if err != nil {
+			return nil, true, internalAPIError(err)
+		}
+		if !kept {
+			pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
+			if err != nil {
+				return nil, true, internalAPIError(err)
+			}
+			if pending {
+				pushCtx, cancelPush := context.WithTimeout(ctx, 15*time.Second)
+				pushErr = cfg.FederationPushPending(pushCtx, binding, cred)
+				cancelPush()
+				if err := ctx.Err(); err != nil {
+					return nil, true, err
+				}
+				current, routeErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
+				if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
+					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+				}
+			}
+		}
+	}
 	body := in.Body
 	body.Actor = actor
 	forwarded, err := remote.ClaimIssue(ctx, cred.HubProjectID, issue.UID, body)
-	if isHubIssueNotFound(err) && binding.RelayConfig == nil && cfg.FederationPushPending != nil {
-		kept, keptErr := cfg.DB.FederationKeptIssue(ctx, binding.ProjectID, issue.UID)
-		if keptErr != nil {
-			return nil, true, internalAPIError(keptErr)
+	if pushErr != nil && isHubIssueNotFound(err) {
+		if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
+			return nil, true, busy
 		}
-		if kept {
-			return nil, true, assignmentClaimForwardError(err)
-		}
-		pending, pendingErr := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
-		if pendingErr != nil {
-			return nil, true, internalAPIError(pendingErr)
-		}
-		if !pending {
-			return nil, true, assignmentClaimForwardError(err)
-		}
-		pushCtx, cancelPush := context.WithTimeout(ctx, 15*time.Second)
-		pushErr := cfg.FederationPushPending(pushCtx, binding, cred)
-		cancelPush()
-		current, routeErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
-		if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
-			return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
-		}
-		forwarded, err = remote.ClaimIssue(ctx, cred.HubProjectID, issue.UID, body)
-		if pushErr != nil && isHubIssueNotFound(err) {
-			if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
-				return nil, true, busy
-			}
-			if recordErr := cfg.DB.RecordFederationSyncError(ctx, binding.ProjectID, pushErr, time.Now().UTC()); recordErr != nil {
-				return nil, true, internalAPIError(recordErr)
-			}
-			return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
-		}
+		return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
 	}
 	if err != nil {
 		return nil, true, assignmentClaimForwardError(err)

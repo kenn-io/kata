@@ -70,12 +70,7 @@ func runClaim(cmd *cobra.Command, raw string, force, ifUnowned bool, ttlSeconds 
 		return err
 	}
 	actor, _ := resolveActor(ctx, flags.As, nil)
-	timeout := defaultHTTPTimeout
-	if ttlSeconds != nil {
-		// Allow two 10-second hub requests and a 15-second recovery push.
-		timeout = 40 * time.Second
-	}
-	client, err := httpClientForTimeout(ctx, baseURL, timeout)
+	client, err := httpClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
