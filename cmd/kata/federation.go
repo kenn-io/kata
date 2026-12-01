@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -2404,7 +2405,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			lines = append(lines, "access expires: "+formatFederationStatusTime(status.CredentialExpiresAt))
 		}
 		if status.SyncRetry != nil {
-			lines = append(lines, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
+			lines = slices.Insert(lines, 8, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
 		}
 		for _, line := range lines {
 			if _, err := fmt.Fprintf(out, "  %s\n", line); err != nil {
@@ -2467,7 +2468,7 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	if retry.HTTPStatus != 0 {
 		reason = fmt.Sprintf("%s (%d)", reason, retry.HTTPStatus)
 	}
-	line := fmt.Sprintf("%s on %d %s; next attempt %s",
+	line := fmt.Sprintf("%s after %d %s; next attempt %s",
 		reason, retry.Failures, attempts, retry.NextAttemptAt.UTC().Format(time.RFC3339))
 	if retry.Reason == "refused" && !providerManaged {
 		// A new credential resets the schedule; a hub-side grant waits for

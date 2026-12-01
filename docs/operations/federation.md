@@ -789,7 +789,7 @@ other hubs keep syncing independently.
 
 `kata federation status` shows a waiting project's reason, last status code,
 failure count, and next attempt, for example `sync retry: hub refused the
-credential (403) on 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
+credential (403) after 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
 now, enroll again on the hub and run the join command it prints`. A
 provider-managed spoke gets no join hint; its provider line says what to
 do. When the hub gives no answer, status shows `no answer from hub` without a
