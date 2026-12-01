@@ -123,6 +123,17 @@ func TestClaimTwoMovedIssuesFromOneSource(t *testing.T) {
 	f.claim(t, 1, f.move(t, second, 0, 1))
 }
 
+func (f *moveClaimFixture) fillPushPage(t *testing.T, project int) {
+	t.Helper()
+	filler := f.issue(t, project, "between pages")
+	for i := range 1000 {
+		priority := int64(i%2 + 1)
+		_, _, changed, err := f.spoke.DB.UpdatePriority(t.Context(), filler.ID, &priority, "tester")
+		require.NoError(t, err)
+		require.True(t, changed)
+	}
+}
+
 // Moves from one source can lie more than one destination page apart, and each
 // page needs its own source creation before the claim's target is delivered.
 func TestClaimMovedAcrossPushPages(t *testing.T) {
@@ -130,9 +141,7 @@ func TestClaimMovedAcrossPushPages(t *testing.T) {
 	first := f.issue(t, 0, "first")
 	second := f.issue(t, 0, "second")
 	f.move(t, first, 0, 1)
-	for range 1001 {
-		f.issue(t, 1, "between pages")
-	}
+	f.fillPushPage(t, 1)
 	target := f.move(t, second, 0, 1)
 	f.issue(t, 0, "later source")
 	f.issue(t, 1, "later destination")
@@ -146,9 +155,7 @@ func TestClaimMovedAcrossPushPages(t *testing.T) {
 func TestClaimMovedAcrossPushPagesRefusedAfterProgress(t *testing.T) {
 	f := newMoveClaimFixture(t, "source-a", "source-b", "destination")
 	f.move(t, f.issue(t, 0, "first"), 0, 2)
-	for range 1001 {
-		f.issue(t, 2, "between pages")
-	}
+	f.fillPushPage(t, 2)
 	target := f.move(t, f.issue(t, 1, "second"), 1, 2)
 	require.NoError(t, config.DeleteFederationCredential(f.projects[1].UID))
 	resp, raw := envDoRaw(t, f.spoke, http.MethodPost, issuePathRef(f.projects[2].ID, target.ShortID, "actions/claim"), map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}, nil)
