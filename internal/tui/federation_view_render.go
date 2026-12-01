@@ -634,7 +634,7 @@ func federationAuthBase(target daemonTarget, auth AuthInfo) string {
 }
 
 func renderFederationHeader(width int) string {
-	return federationRowLayout("Project", "Hub", "Actor", "Push", "Pending", "Synced", "Badges", width, false)
+	return federationRowLayout("Project", "Hub", "Actor", "Push", "Pending", "Sync", "Badges", width, false)
 }
 
 func renderFederationRow(row FederationProjectStatus, highlight bool, width int) string {
@@ -716,8 +716,7 @@ func federationBadges(row FederationProjectStatus) string {
 }
 
 func federationFooter(row FederationProjectStatus, width int) string {
-	text := fmt.Sprintf("%s %s/project %d · actor %s · credential %s",
-		federationUpstreamNoun(row),
+	text := fmt.Sprintf("hub %s/project %d · actor %s · credential %s",
 		sanitizeForLine(row.HubURL),
 		row.HubProjectID,
 		sanitizeForLine(emptyDash(row.BoundActor)),
@@ -747,9 +746,9 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 	}
 	body = append(body,
 		titleStyle.Render(sanitizeForLine(row.ProjectName)),
-		federationUpstreamLabel(row)+": "+sanitizeForLine(row.HubURL),
-		fmt.Sprintf("%s project ID: %d", federationUpstreamNoun(row), row.HubProjectID),
-		federationUpstreamNoun(row)+" project UID: "+sanitizeForLine(emptyDash(row.HubProjectUID)),
+		"hub URL: "+sanitizeForLine(row.HubURL),
+		fmt.Sprintf("hub project ID: %d", row.HubProjectID),
+		"hub project UID: "+sanitizeForLine(emptyDash(row.HubProjectUID)),
 		"actor: "+sanitizeForLine(emptyDash(row.BoundActor)),
 		"capabilities: "+sanitizeForLine(hubfederation.DisplayCapabilities(row.Capabilities)),
 		fmt.Sprintf("push enabled: %t", row.PushEnabled),
@@ -817,20 +816,6 @@ func federationSyncLabel(row FederationProjectStatus) string {
 		return "inbound through"
 	}
 	return "last successful sync"
-}
-
-func federationUpstreamLabel(row FederationProjectStatus) string {
-	if row.Relay {
-		return "upstream URL (root hub or relay)"
-	}
-	return "hub URL"
-}
-
-func federationUpstreamNoun(row FederationProjectStatus) string {
-	if row.Relay {
-		return "upstream"
-	}
-	return "hub"
 }
 
 func federationHubDisplay(raw string) string {
