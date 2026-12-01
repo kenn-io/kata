@@ -313,14 +313,8 @@ func TestFederationRunnerStopsHoldingPollsWhileItsPassesFail(t *testing.T) {
 // after the binding moves to a hub that has them.
 func TestFederationRunnerHoldsPollsAtAMovedHubThatSupportsThem(t *testing.T) {
 	h := newHubSpokeHarness(t, true)
-	var held atomic.Int64
 	// Started before the runner, so the runner stops before this server closes.
-	movedTo := h.newFront(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
-		if isHeldPoll(r) {
-			held.Add(1)
-		}
-		hub.ServeHTTP(w, r)
-	}).url
+	movedTo := h.newFront(t, nil)
 	h.startRunner(t, 100*time.Millisecond)
 	//nolint:kennlint // sleeptest: the runner and hub exchange polls over real HTTP.
 	require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 },
@@ -328,9 +322,13 @@ func TestFederationRunnerHoldsPollsAtAMovedHubThatSupportsThem(t *testing.T) {
 	//nolint:kennlint // sleeptest: lets the probe's answer reach the watcher over real HTTP.
 	time.Sleep(200 * time.Millisecond)
 
-	h.rebindTo(t, movedTo)
+	h.rebindTo(t, movedTo.url)
 	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
-	require.Eventually(t, func() bool { return held.Load() > 0 },
+	require.Eventually(t, func() bool {
+		movedTo.heldMu.Lock()
+		defer movedTo.heldMu.Unlock()
+		return movedTo.held > 0
+	},
 		5*time.Second, 20*time.Millisecond, "the spoke kept waiting to reprobe the old address")
 }
 

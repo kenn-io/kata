@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,8 +265,12 @@ func runTimedAssignmentPullsUnseenMove(t *testing.T, pendingDestinationWork bool
 	upstream, err := url.Parse(hub.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	var eventPulls atomic.Int64
 	hubEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == fmt.Sprintf("/api/v1/projects/%d/federation/events", target.ID) {
+			if r.URL.Query().Get("issue_uid") == "" {
+				eventPulls.Add(1)
+			}
 			query := r.URL.Query()
 			query.Set("limit", "2")
 			r.URL.RawQuery = query.Encode()
@@ -294,12 +299,14 @@ func runTimedAssignmentPullsUnseenMove(t *testing.T, pendingDestinationWork bool
 	var pullErr error
 	spoke := testenv.New(t, testenv.WithFederationPullOnce(func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 		pullCalls++
+		beforePulls := eventPulls.Load()
 		if pendingDestinationWork {
 			require.True(t, binding.PushEnabled, "claim recovery must preserve the durable destination push capability")
 		}
 		if pullErr = federation.SyncFederationPullOnlyOnce(ctx, spokeStore, binding, credential, config.DefaultFederationCredentialStore()); pullErr != nil {
 			return pullErr
 		}
+		require.Equal(t, beforePulls+1, eventPulls.Load(), "each recovery sync must pull one page")
 		pulled, err := spokeStore.FederationBindingByProject(ctx, localTarget.ID)
 		if err != nil {
 			return err

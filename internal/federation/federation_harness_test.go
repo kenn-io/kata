@@ -36,7 +36,6 @@ type hubSpokeHarness struct {
 	hubProject   db.Project
 	spokeProject db.Project
 	pullToken    string
-	oldHub       bool
 	// watches lets the spoke see the hub's watch advertisement. Without it
 	// every proxy drops the header, so the spoke holds one poll per project.
 	watches atomic.Bool
@@ -47,7 +46,8 @@ type hubSpokeHarness struct {
 // hubFront is one proxy address for the hub, so a test can move the spoke to
 // another address for the same hub.
 type hubFront struct {
-	url string
+	url    string
+	oldHub atomic.Bool
 	// requests counts every request that reached the hub through the proxy.
 	requests atomic.Int64
 	// pollsWithWait and pollsWithoutWait count project event polls that
@@ -82,7 +82,7 @@ func newHubSpokeHarness(tb testing.TB, oldHub bool) *hubSpokeHarness {
 	ctx := tb.Context()
 	home := tb.TempDir()
 	tb.Setenv("KATA_HOME", home)
-	h := &hubSpokeHarness{oldHub: oldHub}
+	h := &hubSpokeHarness{}
 	var err error
 	h.hubDB, err = sqlitestore.Open(ctx, filepath.Join(home, "hub.db"))
 	require.NoError(tb, err)
@@ -108,6 +108,7 @@ func newHubSpokeHarness(tb testing.TB, oldHub bool) *hubSpokeHarness {
 	require.NoError(tb, err)
 	h.pullToken = created.Token
 	h.hubFront = h.newFront(tb, nil)
+	h.hubFront.oldHub.Store(oldHub)
 
 	h.spokeProject, err = h.spokeDB.CreateProjectWithUID(ctx, "hub-project", h.hubProject.UID)
 	require.NoError(tb, err)
@@ -134,7 +135,7 @@ func (h *hubSpokeHarness) newFront(tb testing.TB, intercept func(http.ResponseWr
 	f := &hubFront{}
 	proxy.ModifyResponse = func(response *http.Response) error {
 		h.hideWatch(response)
-		if h.oldHub {
+		if f.oldHub.Load() {
 			response.Header.Del("X-Kata-Federation-Poll-Wait-Max")
 		} else if seconds := f.holdSeconds.Load(); seconds > 0 && response.Header.Get("X-Kata-Federation-Poll-Wait-Max") != "" {
 			response.Header.Set("X-Kata-Federation-Poll-Wait-Max", strconv.FormatInt(seconds, 10))
@@ -143,7 +144,7 @@ func (h *hubSpokeHarness) newFront(tb testing.TB, intercept func(http.ResponseWr
 	}
 	forward := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)
-		isHeldRequest := !h.oldHub && !f.refuseHolds.Load() && (isHeldPoll(r) || (isWatch(r) && watchHasPositiveWait(r)))
+		isHeldRequest := !f.oldHub.Load() && !f.refuseHolds.Load() && (isHeldPoll(r) || (isWatch(r) && watchHasPositiveWait(r)))
 		if isHeldRequest {
 			f.heldMu.Lock()
 			f.held++
@@ -164,7 +165,7 @@ func (h *hubSpokeHarness) newFront(tb testing.TB, intercept func(http.ResponseWr
 				case f.holdForever.Load():
 					<-r.Context().Done()
 					return
-				case h.oldHub || f.refuseHolds.Load():
+				case f.oldHub.Load() || f.refuseHolds.Load():
 					query.Del("wait")
 				case f.holdSeconds.Load() > 0:
 					query.Set("wait", strconv.FormatInt(f.holdSeconds.Load(), 10))
@@ -184,7 +185,7 @@ func (h *hubSpokeHarness) newFront(tb testing.TB, intercept func(http.ResponseWr
 				case f.holdForever.Load():
 					<-r.Context().Done()
 					return
-				case h.oldHub || f.refuseHolds.Load():
+				case f.oldHub.Load() || f.refuseHolds.Load():
 					query.Del("wait")
 				case f.holdSeconds.Load() > 0:
 					query.Set("wait", strconv.FormatInt(f.holdSeconds.Load(), 10))

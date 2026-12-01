@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 )
@@ -489,20 +492,38 @@ func TestFederatedAttachmentUploadSyncsPendingIssue(t *testing.T) {
 		cfg.Docbank = docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
 		cfg.DocbankFolder = "/kata"
 	})
+	upstream, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	var pulls atomic.Int64
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events") && r.Method == http.MethodGet {
+			pulls.Add(1)
+			query := r.URL.Query()
+			query.Set("limit", "2")
+			r.URL.RawQuery = query.Encode()
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(endpoint.Close)
 	binding, err := spoke.DB.FederationBindingByProject(t.Context(), spokeProject.ID)
 	require.NoError(t, err)
-	credential := config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim,push,pull"}
+	binding.HubURL = endpoint.URL
+	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
+	require.NoError(t, err)
+	credential := config.FederationCredential{HubURL: endpoint.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim,push,pull"}
 	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, credential))
+	for i := range 3 {
+		_, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	backlog, err := hub.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: hubProject.ID, Limit: 100})
+	require.NoError(t, err)
+	require.Greater(t, len(backlog), 2)
 	pending, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: spokeProject.ID, Title: "new issue", Author: "tester"})
 	require.NoError(t, err)
-	var syncCalls atomic.Int64
-	var syncedBinding db.FederationBinding
-	var syncedCredential config.FederationCredential
 	server := daemon.NewServer(daemon.ServerConfig{DB: spoke.DB, FederationSyncOnce: func(ctx context.Context, gotBinding db.FederationBinding, gotCredential config.FederationCredential) error {
-		syncCalls.Add(1)
-		syncedBinding, syncedCredential = gotBinding, gotCredential
-		_, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, UID: pending.UID, Title: pending.Title, Author: "tester"})
-		return err
+		return federation.SyncFederationOnce(ctx, spoke.DB, gotBinding, gotCredential)
 	}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	front := httptest.NewServer(server.Handler())
@@ -516,7 +537,8 @@ func TestFederatedAttachmentUploadSyncsPendingIssue(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusOK, response.StatusCode, string(body))
-	require.EqualValues(t, 1, syncCalls.Load())
-	require.Equal(t, binding, syncedBinding)
-	require.Equal(t, credential, syncedCredential)
+	require.EqualValues(t, 1, pulls.Load())
+	after, err := spoke.DB.FederationBindingByProject(t.Context(), spokeProject.ID)
+	require.NoError(t, err)
+	require.Less(t, after.PullCursorEventID, backlog[len(backlog)-1].ID)
 }
