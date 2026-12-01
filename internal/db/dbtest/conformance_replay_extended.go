@@ -163,7 +163,7 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	require.NotNil(t, federationStatus.LastPullSuccessAt)
 	assert.Nil(t, federationStatus.LastRelayPullSuccessAt, "legacy imports do not certify a relay pull")
 	completed := federationStatus.LastPullSuccessAt.Add(time.Hour)
-	require.NoError(t, store.RecordFederationRelayPullSuccess(ctx, project.ID, completed))
+	require.NoError(t, store.RecordFederationRelayPullSuccess(ctx, project.ID, completed, completed))
 	exported, err := collectExport(store.ExportFederationSyncStatus(ctx, db.ExportFilter{ProjectID: &project.ID}))
 	require.NoError(t, err)
 	require.Len(t, exported, 1)

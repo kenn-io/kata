@@ -58,7 +58,7 @@ func TestRelayPullCompletionCutover(t *testing.T) {
 	require.Equal(t, &old, status.LastPullSuccessAt)
 	require.Nil(t, status.LastRelayPullSuccessAt)
 	completed := old.Add(time.Hour)
-	require.NoError(t, upgraded.RecordFederationRelayPullSuccess(ctx, project.ID, completed))
+	require.NoError(t, upgraded.RecordFederationRelayPullSuccess(ctx, project.ID, completed, completed))
 	status, err = upgraded.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, &completed, status.LastRelayPullSuccessAt)

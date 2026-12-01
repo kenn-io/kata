@@ -185,6 +185,9 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if err := store.RecordFederationSyncPullStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
 	}
+	// Each stream is scanned separately, so the event scan bounds what this
+	// completed turn can say was available upstream.
+	cutoff := time.Now().UTC()
 	for _, stream := range []string{db.RelayStreamEvent, db.RelayStreamReceipt} {
 		for batches := 1; ; batches++ {
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -225,7 +228,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if turn.inboundPending {
 		return nil
 	}
-	return store.RecordFederationRelayPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
+	return store.RecordFederationRelayPullSuccess(ctx, binding.ProjectID, cutoff, time.Now().UTC())
 }
 
 // syncRelayPushBeforeReset retains local event and artifact intent without

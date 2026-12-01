@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -27,6 +28,76 @@ import (
 	"go.kenn.io/kata/internal/federation"
 )
 
+func TestRelayPullBoundaryPrecedesConcurrentEvent(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			var armed atomic.Bool
+			created := make(chan struct {
+				issue db.Issue
+				at    time.Time
+				err   error
+			}, 1)
+			handler := root.http.Config.Handler
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamReceipt && armed.Swap(false) {
+					issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Arrived during pull", Author: root.account})
+					at := time.Now().UTC().Truncate(time.Millisecond)
+					if err == nil {
+						err = relay.store.RecordFederationSyncError(ctx, relay.project.ID, errors.New("temporary failure"), at)
+					}
+					created <- struct {
+						issue db.Issue
+						at    time.Time
+						err   error
+					}{issue, at, err}
+					// The timestamps are stored to milliseconds; separate the event
+					// and completed request so the test can compare their order.
+					timer := time.NewTimer(25 * time.Millisecond) //nolint:kennlint // deadlinetest: persisted timestamps need distinct wall-clock milliseconds across real HTTP.
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+					case <-ctx.Done():
+						return
+					}
+				}
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			root.http = proxy
+			enrollRelayMatrixReplica(t, root, relay, "concurrent-alias", false)
+			syncRelayMatrixNode(t, relay)
+			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
+			armed.Store(true)
+			require.NoError(t, runner.RunOnce(ctx))
+			require.False(t, armed.Load())
+			result := <-created
+			require.NoError(t, result.err)
+			_, err := relay.store.IssueByUID(ctx, result.issue.UID, db.IncludeDeletedNo)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, status.LastRelayPullSuccessAt)
+			require.False(t, status.LastRelayPullSuccessAt.After(result.at), "the reported boundary cannot pass an event left upstream")
+			require.NotNil(t, status.LastPullSuccessAt)
+			require.True(t, status.LastPullSuccessAt.After(result.at), "bridge freshness counts the completed operation")
+			// The runner clears errors after success; restore the earlier one to
+			// exercise the bridge's comparison against the completed operation.
+			require.NoError(t, relay.store.RecordFederationSyncError(ctx, relay.project.ID, errors.New("temporary failure"), result.at))
+			code, raw := relayMatrixRequest(t, relay, http.MethodGet, "/api/v1/federation/bridges/"+relay.project.Name, "bootstrap-test-token", nil)
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var bridge api.FederationBridgeStatusBody
+			require.NoError(t, json.Unmarshal(raw, &bridge))
+			require.Equal(t, "connected", bridge.State)
+			require.NoError(t, runner.RunOnce(ctx))
+			_, err = relay.store.IssueByUID(ctx, result.issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestRelayPartialArtifactKeepsPullTime(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
@@ -46,8 +117,7 @@ func TestRelayPartialArtifactKeepsPullTime(t *testing.T) {
 					var later db.Issue
 					later, _, createErr = root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Later artifact", Author: root.account})
 					if createErr == nil {
-						identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: later.UID, ProducerInstanceUID: root.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
-						laterArtifact, createErr = embedding.NewArtifact(identity, embedding.EmbedText(later.Title, later.Body), [][]float32{{0, 1}})
+						laterArtifact, createErr = relayBackupArtifact(root, later, "example-model")
 						if createErr == nil {
 							_, createErr = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, laterArtifact)
 						}
@@ -65,8 +135,7 @@ func TestRelayPartialArtifactKeepsPullTime(t *testing.T) {
 			issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact", Author: root.account})
 			require.NoError(t, err)
 			syncRelayMatrixNode(t, relay)
-			identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: issue.UID, ProducerInstanceUID: root.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
-			artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
+			artifact, err := relayBackupArtifact(root, issue, "example-model")
 			require.NoError(t, err)
 			_, err = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
 			require.NoError(t, err)
@@ -238,8 +307,7 @@ func TestRelayOutboundArtifactsDoNotHoldPullTime(t *testing.T) {
 			require.NoError(t, err)
 			syncRelayMatrixNode(t, relay)
 			for i := range 33 {
-				identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: issue.UID, ProducerInstanceUID: relay.store.InstanceUID(), Provider: "openai-compatible", Model: fmt.Sprintf("example-model-%d", i), Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
-				artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
+				artifact, err := relayBackupArtifact(relay, issue, fmt.Sprintf("example-model-%d", i))
 				require.NoError(t, err)
 				_, err = relay.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
 				require.NoError(t, err)

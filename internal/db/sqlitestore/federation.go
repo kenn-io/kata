@@ -153,12 +153,12 @@ func (d *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 	return d.upsertFederationSyncTime(ctx, projectID, "last_pull_success_at", at)
 }
 
-// RecordFederationRelayPullSuccess records a completed relay pull.
-func (d *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
+// RecordFederationRelayPullSuccess records the scan boundary and completion time.
+func (d *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, cutoff, completed time.Time) error {
 	return d.RetryTransient(ctx, func() error {
 		_, err := d.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at,last_relay_pull_success_at)
 SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=?)
-ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=excluded.last_pull_success_at, last_relay_pull_success_at=excluded.last_relay_pull_success_at`, projectID, at.UTC().Format(sqliteTimeFormat), at.UTC().Format(sqliteTimeFormat), projectID)
+ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=excluded.last_pull_success_at, last_relay_pull_success_at=excluded.last_relay_pull_success_at`, projectID, completed.UTC().Format(sqliteTimeFormat), cutoff.UTC().Format(sqliteTimeFormat), projectID)
 		return err
 	})
 }
