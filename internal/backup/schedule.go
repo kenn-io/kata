@@ -93,7 +93,7 @@ func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return fmt.Errorf("backup retention: %w", err)
 	}
-	var owned []string
+	owned := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return ctx.Err()

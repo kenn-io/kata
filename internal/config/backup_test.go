@@ -41,6 +41,9 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 			cfg, err := config.ReadDaemonConfig()
 			if tc.wantError {
 				require.Error(t, err)
+				if tc.name == "zero count" {
+					require.ErrorContains(t, err, "positive duration or count")
+				}
 				return
 			}
 			require.NoError(t, err)

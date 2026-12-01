@@ -34,6 +34,9 @@ func (c BackupConfig) Durations() (interval, retain time.Duration, keep int, err
 		}
 		duration, parseErr := time.ParseDuration(strings.TrimSpace(raw))
 		if parseErr != nil || duration <= 0 {
+			if name == "retain" {
+				return 0, 0, 0, fmt.Errorf("backup.retain must be a positive duration or count")
+			}
 			return 0, 0, 0, fmt.Errorf("backup.%s must be a positive duration", name)
 		}
 		if name == "interval" {
