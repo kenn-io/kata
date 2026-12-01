@@ -827,15 +827,11 @@ func pullDirectSpoke(
 			// Unadvanced remote duplicates remain candidates: their
 			// insertion may have committed before an interrupted materialization.
 			// Ordinary reconciled local issue echoes already have their projection.
-			var err error
-			if incremental, ok := store.(interface {
-				MaterializeFederatedEvents(context.Context, int64, []string) error
-			}); ok && !fullMaterialization {
-				err = incremental.MaterializeFederatedEvents(applyCtx, binding.ProjectID, materializeUIDs)
-			} else {
-				err = store.MaterializeFederatedProject(applyCtx, binding.ProjectID)
+			var scoped any = store
+			if fullMaterialization {
+				scoped = nil
 			}
-			if err != nil {
+			if err := db.MaterializeFederatedEvents(applyCtx, scoped, store, binding.ProjectID, materializeUIDs); err != nil {
 				return err
 			}
 			if onPulledEvents != nil {
