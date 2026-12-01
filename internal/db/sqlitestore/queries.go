@@ -1323,10 +1323,24 @@ func commentByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, comm
 	if err != nil {
 		return db.Comment{}, fmt.Errorf("lookup comment: %w", err)
 	}
+	if err := db.HydrateCommentDisplayTx(ctx, tx, []*db.Comment{&c}, func(int) string { return "?" }, db.CommentDisplaySQLite); err != nil {
+		return db.Comment{}, err
+	}
 	return c, nil
 }
 
 func commentByIDTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
+	c, err := commentByIDRowTx(ctx, tx, commentID)
+	if err != nil {
+		return db.Comment{}, err
+	}
+	if err := db.HydrateCommentDisplayTx(ctx, tx, []*db.Comment{&c}, func(int) string { return "?" }, db.CommentDisplaySQLite); err != nil {
+		return db.Comment{}, err
+	}
+	return c, nil
+}
+
+func commentByIDRowTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
 	c, err := scanComment(tx.QueryRowContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE id = ?`,
 		commentID))
@@ -1460,10 +1474,12 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 		return db.Comment{}, db.Event{}, err
 	}
 
-	comment, err := commentByIDTx(ctx, tx, commentID)
+	comment, err := commentByIDRowTx(ctx, tx, commentID)
 	if err != nil {
 		return db.Comment{}, db.Event{}, err
 	}
+	displayContribution := db.DisplayContribution(evt.Type, []byte(evt.Payload))
+	comment.AttributedTeammate = &displayContribution
 	committedEvents := []db.Event{evt}
 	if hook := db.CommentMetadataPolicy(ctx); hook != nil {
 		updates, err := hook(ctx, tx, issue, comment)
@@ -1593,7 +1609,12 @@ func (d *Store) editComment(ctx context.Context, p db.EditCommentParams) (db.Com
 // CommentsByIssue returns every comment on issueID in chronological order
 // (created_at, then id as a stable tiebreaker).
 func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Comment, error) {
-	rows, err := d.QueryContext(ctx,
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ?`, issueID)
 	if err != nil {
 		return nil, err
@@ -1608,6 +1629,19 @@ func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Commen
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	comments := make([]*db.Comment, len(out))
+	for i := range out {
+		comments[i] = &out[i]
+	}
+	if err := db.HydrateCommentDisplayTx(ctx, tx, comments, func(int) string { return "?" }, db.CommentDisplaySQLite); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(out, func(a, b db.Comment) int {

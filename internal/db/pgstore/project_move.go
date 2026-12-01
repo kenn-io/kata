@@ -120,6 +120,12 @@ func (s *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, input db.Mov
 			output.NewRevision = current.Revision
 			return nil
 		}
+		commentDisplay, err := db.CommentDisplayContributionsForMoveTx(
+			ctx, tx, current.ID, dollarPlaceholder, db.CommentDisplayPostgres,
+		)
+		if err != nil {
+			return fmt.Errorf("read comment display contributions for move: %w", mapSQLError(err, nil))
+		}
 		newShortID, err := s.resolveShortIDTx(ctx, tx, target.ID, current.UID, "")
 		if err != nil {
 			return fmt.Errorf("allocate short_id in target: %w", err)
@@ -166,6 +172,9 @@ SET project_id = $1 WHERE issue_id = $2`,
 			"issue_uid": current.UID, "from_project_uid": source.UID,
 			"from_short_id": current.ShortID, "to_project_uid": target.UID,
 			"to_short_id": newShortID, "updated_at": updatedAt,
+		}
+		if len(commentDisplay) > 0 {
+			payloadFields[db.CommentDisplayContributionsMoveField] = commentDisplay
 		}
 		var federated bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)`, source.ID).Scan(&federated); err != nil {

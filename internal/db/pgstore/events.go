@@ -501,6 +501,9 @@ const eventClockSetting = "kata.event_hlc"
 // on the clock index and made a concurrent writer repeat its whole transaction.
 // That connection cannot see this transaction's own events, so the setting
 // supplies them.
+const latestEventHLCQuery = `SELECT hlc_physical_ms, hlc_counter FROM events
+      ORDER BY hlc_physical_ms DESC, hlc_counter DESC LIMIT 1`
+
 func (s *Store) nextEventHLCTx(ctx context.Context, tx *sql.Tx, now time.Time) (db.EventHLCTimestamp, error) {
 	if s.eventClockDB == nil {
 		return db.EventHLCTimestamp{}, errors.New("postgres event clock reader is unavailable")
@@ -514,8 +517,7 @@ func (s *Store) nextEventHLCTx(ctx context.Context, tx *sql.Tx, now time.Time) (
 		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
 	}
 	var last db.EventHLCTimestamp
-	err = reader.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events
-      ORDER BY hlc_physical_ms DESC, hlc_counter DESC LIMIT 1`).Scan(&last.PhysicalMS, &last.Counter)
+	err = reader.QueryRowContext(ctx, latestEventHLCQuery).Scan(&last.PhysicalMS, &last.Counter)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
 	}

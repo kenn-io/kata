@@ -161,6 +161,12 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 	if err != nil {
 		return out, fmt.Errorf("allocate short_id in target: %w", err)
 	}
+	commentDisplay, err := db.CommentDisplayContributionsForMoveTx(
+		ctx, tx, in.IssueID, func(int) string { return "?" }, db.CommentDisplaySQLite,
+	)
+	if err != nil {
+		return out, fmt.Errorf("read comment display contributions for move: %w", err)
+	}
 
 	newRev := curRev + 1
 	ts := nowTimestamp()
@@ -218,6 +224,9 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 		"to_project_uid":   toProjectUID,
 		"to_short_id":      newShortID,
 		"updated_at":       ts,
+	}
+	if len(commentDisplay) > 0 {
+		payloadFields[db.CommentDisplayContributionsMoveField] = commentDisplay
 	}
 	var federated bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)`, in.FromProjectID).Scan(&federated); err != nil {

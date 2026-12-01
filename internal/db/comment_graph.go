@@ -74,6 +74,7 @@ func ReadCommentGraphTx(
 	parseTime func(string) (time.Time, error),
 	replyTargetUIDExpr string,
 	attributionExpr string,
+	displayDialect CommentDisplaySQLDialect,
 ) (CommentGraphData, error) {
 	data := CommentGraphData{
 		Comments:             []CommentGraphRecord{},
@@ -248,6 +249,18 @@ selected AS (SELECT uid,reply_to_uid FROM visible WHERE issue_id=` + bind(len(st
 			state.ProjectID = projectID
 		}
 		data.Targets[targetUID] = state
+	}
+	comments := make([]*Comment, 0, len(data.Comments)+len(data.Targets))
+	for index := range data.Comments {
+		comments = append(comments, &data.Comments[index].Comment)
+	}
+	for _, target := range data.Targets {
+		if target.Record != nil {
+			comments = append(comments, &target.Record.Comment)
+		}
+	}
+	if err := HydrateCommentDisplayTx(ctx, tx, comments, bind, displayDialect); err != nil {
+		return data, err
 	}
 	return data, nil
 }
