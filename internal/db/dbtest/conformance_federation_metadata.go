@@ -85,3 +85,53 @@ func checkFederationMetadataMovedZonedDateHistory(t *testing.T, store db.Storage
 	})
 	return nil
 }
+
+func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "hub-prefix")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	var beforeIDs []int64
+	for range 20 {
+		_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
+		require.NoError(t, err)
+		beforeIDs = append(beforeIDs, event.ID)
+	}
+	zoned, zonedEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
+	require.NoError(t, err)
+	for range 2 {
+		_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after", Author: "worker"})
+		require.NoError(t, err)
+	}
+	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
+	params := db.FederationReadParams{ProjectID: project.ID, Features: older, Limit: 1000}
+	prefix, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.NotEmpty(t, prefix.Events)
+	var prefixIDs []int64
+	for _, event := range prefix.Events {
+		prefixIDs = append(prefixIDs, event.ID)
+	}
+	for _, id := range beforeIDs {
+		require.Contains(t, prefixIDs, id)
+	}
+	require.Less(t, prefix.Events[len(prefix.Events)-1].ID, zonedEvent.ID)
+	require.Equal(t, prefix.Events[len(prefix.Events)-1].ID, prefix.NextAfterID)
+	require.NotContains(t, prefix.RequiredFeatures, db.IssueDateZoneEventFeature)
+	params.AfterID = prefix.NextAfterID
+	_, err = store.ReadFederation(ctx, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.IssueDateZoneEventFeature)
+	params.Features = db.SupportedEventFeatures
+	rest, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Len(t, rest.Events, 3)
+	require.Equal(t, zonedEvent.ID, rest.Events[0].ID)
+	params.Features = older
+	params.AfterID = 0
+	params.IssueUID = zoned.UID
+	_, err = store.ReadFederation(ctx, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	return nil
+}

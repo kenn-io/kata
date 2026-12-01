@@ -2689,8 +2689,11 @@ its own database.
 
 Before writing dates with saved zones, upgrade the hub and every participating
 spoke, including relays. Older hubs refuse uploads with zoned dates, and a
-newer hub refuses to send an event page containing a zoned date to a spoke that
-lacks support.
+newer hub sends an older spoke the events before the first zoned date. The
+spoke then reports `issue_date_zone_v1` in `kata federation status` until it
+upgrades. A hub still refuses a spoke that lacks support for cron or moved
+issues when the project uses them, and refuses a rebuild that needs unsupported
+events.
 
 1. Back up the hub and update it through your existing deployment procedure.
    Stop other processes using the same SQLite database during migration; remote

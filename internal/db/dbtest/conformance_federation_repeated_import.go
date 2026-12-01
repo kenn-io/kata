@@ -450,11 +450,12 @@ func checkFederationRepeatedImportPlacement(t *testing.T, source db.Storage, bac
 	require.NoError(t, err)
 	require.Equal(t, "Newer copy", won.Title)
 
-	// A reader that does not know the hub's event for a winning copy would
-	// skip it and keep stale state, so the hub refuses to serve the project to
-	// it, as it does for a move.
+	// An older reader receives the supported prefix, then stops at the copy.
 	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
-	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: older, Limit: 100})
+	prefix, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: older, Limit: 100})
+	require.NoError(t, err)
+	require.NotEmpty(t, prefix.Events)
+	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: older, AfterID: prefix.NextAfterID, Limit: 100})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: db.SupportedEventFeatures, Limit: 100})
 	require.NoError(t, err)

@@ -2720,6 +2720,13 @@ func TestFederationPullRequiresZonedDateFeature(t *testing.T) {
 	require.Equal(t, http.StatusOK, first.StatusCode, string(firstRaw))
 	assert.Empty(t, first.Header.Get(db.RequiredEventFeaturesHeader))
 	resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, bearer(created.Token))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	assert.NotContains(t, resp.Header.Get(db.RequiredEventFeaturesHeader), db.IssueDateZoneEventFeature)
+	assert.NotContains(t, string(raw), "2026-09-02[Europe/Paris]")
+	var prefix api.PollEventsBody
+	require.NoError(t, json.Unmarshal(raw, &prefix))
+	require.NotEmpty(t, prefix.Events)
+	resp, raw = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("%s/federation/events?after_id=%d&limit=100", projectPath(project.ID), prefix.NextAfterID), nil, bearer(created.Token))
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), "unsupported_event_features")
 	assert.Contains(t, string(raw), db.IssueDateZoneEventFeature)
