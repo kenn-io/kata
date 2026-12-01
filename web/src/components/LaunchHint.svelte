@@ -10,14 +10,16 @@
   let { help, onSignIn }: Props = $props()
   const descriptions = {
     retry: undefined,
-    host: 'Open this page on the computer running Kata.',
+    host: 'This Kata server only signs in browsers on its own computer.',
     unavailable: "This Kata server isn't set up for browser sign-in.",
   }
 </script>
 
 <StatusPage title="Sign in to Kata" description={descriptions[help]}>
-  {#if help === 'retry'}
+  {#if help !== 'unavailable'}
     <Button tone="info" surface="solid" label="Sign in" onclick={onSignIn} />
+  {/if}
+  {#if help === 'retry'}
     <p role="alert">Couldn't sign in. Try again.</p>
   {/if}
 </StatusPage>

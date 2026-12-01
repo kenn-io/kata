@@ -1521,10 +1521,14 @@ describe('App', () => {
       await screen.findByText("This Kata server isn't set up for browser sign-in."),
     ).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
-    expect(screen.queryByText('Open this page on the computer running Kata.')).toBeNull()
+    expect(
+      screen.queryByText('This Kata server only signs in browsers on its own computer.'),
+    ).toBeNull()
   })
 
-  it('directs a refused local tab to the host computer', async () => {
+  it('retries local sign-in from the same tab after a refusal', async () => {
+    history.replaceState(null, '', '/kata?view=all-open')
+    let attempts = 0
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -1534,20 +1538,36 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/session/local') {
-          return new Response('', { status: 404 })
+          attempts += 1
+          if (attempts === 1) return new Response('', { status: 404 })
+          return Response.json({
+            session: 'local-session',
+            csrf: 'local-csrf',
+            return_path: '/kata?view=all-open',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
         }
-        return new Response('', {
-          status: 401,
-          headers: { 'X-Kata-Web-Authentication': 'loopback' },
-        })
+        if (attempts < 2) {
+          return new Response('', {
+            status: 401,
+            headers: { 'X-Kata-Web-Authentication': 'loopback' },
+          })
+        }
+        return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
       }),
     )
 
     render(App)
 
-    expect(await screen.findByText('Open this page on the computer running Kata.')).not.toBeNull()
-    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
-    expect(screen.queryByText(/kata ui/)).toBeNull()
+    expect(
+      await screen.findByText('This Kata server only signs in browsers on its own computer.'),
+    ).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+    expect(window.location.search).toBe('?view=all-open')
+    expect(attempts).toBe(2)
   })
 
   it('leaves loading and clears stale tab credentials when snapshot authority expires', async () => {
