@@ -99,6 +99,23 @@ func TestEmbedRecordsProviderFailures(t *testing.T) {
 	}
 }
 
+func TestEmbedRecordsInvalidProviderResponse(t *testing.T) {
+	srv := newFakeServer(t, 200, `{"data":[{"embedding":[3,4]}]}`, "")
+	t.Cleanup(srv.Close)
+	c, err := New(Config{BaseURL: srv.URL, Model: "m", Dims: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Embed(t.Context(), []string{"private task one", "private task two", "private task three"})
+	if err == nil {
+		t.Fatal("expected invalid response")
+	}
+	h := c.CredentialHealth()
+	if h.LastError != "embedding request failed" || h.LastErrorStatus != 0 {
+		t.Fatalf("unexpected health: %+v", h)
+	}
+}
+
 func TestEmbedRejectsNullComponent(t *testing.T) {
 	// encoding/json leaves a float32 untouched when the JSON element is null,
 	// so without decode-level rejection a null component silently becomes 0

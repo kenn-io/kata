@@ -213,6 +213,8 @@ func (c *Client) embed(ctx context.Context, role embedconfig.Role, texts []strin
 				c.recordFailure(revision, message, 0)
 			} else if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok {
 				c.recordFailure(revision, "embedding provider returned an error", apiErr.StatusCode)
+			} else {
+				c.recordFailure(revision, "embedding request failed", 0)
 			}
 		}
 		return nil, err
