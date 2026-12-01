@@ -218,26 +218,11 @@ func TestFederationPassLogsWhyItPollsTheHub(t *testing.T) {
 // to the hub, and returns its URL.
 func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
 	t.Helper()
-	target, err := url.Parse(h.hubURL)
+	upstream := h.newFront(t)
+	target, err := url.Parse(upstream.url)
 	require.NoError(t, err)
-	proxy := &httputil.ReverseProxy{
-		ErrorLog: log.New(io.Discard, "", 0),
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(target)
-			if h.oldHub {
-				query := r.Out.URL.Query()
-				query.Del("wait")
-				r.Out.URL.RawQuery = query.Encode()
-			}
-		},
-	}
-	proxy.ModifyResponse = func(response *http.Response) error {
-		h.hideWatch(response)
-		if h.oldHub {
-			response.Header.Del("X-Kata-Federation-Poll-Wait-Max")
-		}
-		return nil
-	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.ErrorLog = log.New(io.Discard, "", 0)
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r, proxy) }))
 	t.Cleanup(front.Close)
 	return front.URL
@@ -901,4 +886,67 @@ func TestOldHubFrontDoesNotAdvertiseHeldPolls(t *testing.T) {
 	defer cancel()
 	_, _, err = client.pollProjectEvents(ctx, h.hubProject.ID, "", 1<<60, 1, 10*time.Second)
 	require.NoError(t, err, "an old hub should answer a held-poll probe immediately")
+}
+
+func TestOldHubCatchUpContinuesAfterClaimFailureWithoutRetryingClaim(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	var claims atomic.Int64
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			claims.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	h.createHubIssue(t, "pending claim")
+	h.catchUp(t)
+	issues, err := h.spokeDB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: h.spokeProject.ID})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	_, err = h.spokeDB.EnqueuePendingClaim(t.Context(), pendingClaimParams(h.spokeDB, h.spokeProject.ID, issues[0].ShortID, "tester"))
+	require.NoError(t, err)
+	for i := range 2001 {
+		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(error) {}})
+	//nolint:kennlint // sleeptest: waits for catch-up over real HTTP.
+	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 2002 }, 30*time.Second, 20*time.Millisecond)
+	require.EqualValues(t, 1, claims.Load(), "catch-up retried the claim on later pages")
+	status, err := h.spokeDB.FederationSyncStatusByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError, "catch-up cleared the failed claim's status")
+	h.wake.WakeProject(h.spokeProject.ID)
+	//nolint:kennlint // sleeptest: waits for an explicit wake over real HTTP.
+	require.Eventually(t, func() bool { return claims.Load() == 2 }, 5*time.Second, 20*time.Millisecond, "a later wake did not retry the claim")
+}
+
+func TestOldHubCatchUpDoesNotRetryPendingClaimPerPage(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	var claims atomic.Int64
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			claims.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"pending":true,"request_uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ"}`)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	h.createHubIssue(t, "pending claim")
+	h.catchUp(t)
+	issues, err := h.spokeDB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: h.spokeProject.ID})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	_, err = h.spokeDB.EnqueuePendingClaim(t.Context(), pendingClaimParams(h.spokeDB, h.spokeProject.ID, issues[0].ShortID, "tester"))
+	require.NoError(t, err)
+	for i := range 1001 {
+		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	h.startRunner(t, time.Hour)
+	//nolint:kennlint // sleeptest: waits for catch-up over real HTTP.
+	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 1002 }, 30*time.Second, 20*time.Millisecond)
+	require.EqualValues(t, 1, claims.Load(), "catch-up retried the pending claim on later pages")
 }
