@@ -377,7 +377,7 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	_, err = env.DB.SetRelayBindingConfig(t.Context(), project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000005", UpstreamInstanceUID: rootUID, AuthorityUID: rootUID, HubPath: []string{rootUID, env.DB.InstanceUID()}, LocalActor: "tester", ServeDownstream: true, ResetEpoch: 1})
 	require.NoError(t, err)
 	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, env.DB.RecordFederationRelayPullSuccess(t.Context(), project.ID, at, at))
+	require.NoError(t, env.DB.RecordFederationRelayPullSuccess(t.Context(), project.ID, at))
 	out = requireCmdOutput(t, env, "federation", "status")
 	assert.Contains(t, out, "inbound through: 2026-05-23T12:00:00Z")
 }
