@@ -955,8 +955,8 @@ from the same origin as the API. The daemon publishes browser endpoints in OpenA
   issue and project UIDs. A bare reference needs `project_id` or `project`, an
   exact name or UID; `project` also returns `scope_project_uid`. When both are
   supplied, `project_id` takes precedence and `project` is ignored.
-- `GET /api/v1/ui/folders?path=<absolute-path>` lists immediate visible
-  directories and marks Git checkouts. Omit `path` to start at the daemon user's
+- `GET /api/v1/ui/folders?path=<absolute-path>` lists immediate child
+  directories. Omit `path` to start at the daemon user's
   home. Only direct owner-local sessions can use it; the daemon-switcher proxy
   does not forward it.
 - `GET /api/v1/ui/launch-target?issue_uid=<uid>` validates one active issue and

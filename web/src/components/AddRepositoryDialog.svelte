@@ -28,14 +28,6 @@
   let listFrame: HTMLDivElement | undefined = $state()
   let loadGeneration = 0
   const projectName = $derived(name.trim())
-  const projectExists = $derived(projects.some((project) => project.name === projectName))
-  const outcome = $derived(
-    !projectName
-      ? 'Named after the repository'
-      : projectExists
-        ? `Joins existing project ${projectName}`
-        : `Creates project ${projectName}`,
-  )
 
   $effect(() => {
     if (nameInput) nameInput.setAttribute('list', projectListID)
@@ -137,7 +129,7 @@
         bind:inputEl={nameInput}
         block
         ariaLabel="Project"
-        placeholder="Project name"
+        placeholder="Project name (optional)"
         disabled={linking}
         onkeydown={(event) => {
           if (event.key === 'Enter') {
@@ -150,7 +142,6 @@
         >{#each projects as project (project.uid)}<option value={project.name}
           ></option>{/each}</datalist
       >
-      <p class="repo-hint">{outcome}</p>
     </div>
     {#if linkError}<p class="repo-error" role="alert">{linkError}</p>{/if}
   </div>
@@ -235,13 +226,9 @@
     display: grid;
     gap: var(--space-2);
   }
-  .repo-hint,
   .repo-error {
     margin: 0;
     font-size: var(--font-size-sm);
-  }
-  .repo-hint {
-    color: var(--text-secondary);
   }
   .repo-error {
     color: var(--accent-red);

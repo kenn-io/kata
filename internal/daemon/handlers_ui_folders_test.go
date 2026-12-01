@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -18,6 +19,13 @@ func TestWebLocalFolders(t *testing.T) {
 	for _, name := range []string{"z", "a", ".hidden"} {
 		require.NoError(t, os.Mkdir(filepath.Join(root, name), 0o700))
 	}
+	if err := os.Symlink(filepath.Join(root, "a"), filepath.Join(root, "linked")); err != nil && runtime.GOOS == "windows" {
+		t.Skipf("creating symlinks requires Windows permissions: %v", err)
+	} else {
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "broken")))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "file"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a", ".git"), nil, 0o600))
 	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := NewServer(ServerConfig{DB: openAuthTestDB(t), StartedAt: time.Now().UTC(), WebSessions: manager})
@@ -46,9 +54,12 @@ func TestWebLocalFolders(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, root, body.Path)
-	require.Len(t, body.Folders, 2)
-	require.Equal(t, "a", body.Folders[0].Name)
-	require.Equal(t, "z", body.Folders[1].Name)
+	require.Len(t, body.Folders, 4)
+	require.Equal(t, ".hidden", body.Folders[0].Name)
+	require.Equal(t, "a", body.Folders[1].Name)
+	require.Equal(t, "linked", body.Folders[2].Name)
+	require.Equal(t, "z", body.Folders[3].Name)
+	require.Equal(t, http.StatusOK, request(filepath.Join(root, "linked")).Code)
 	rec = request(filepath.Join(root, "a"))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var checkout struct {

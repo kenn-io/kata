@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -212,12 +211,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal && in.Body.StartPath != "" {
 			if _, err := config.EnsureGitignoreEntry(out.WorkspaceRoot, ".kata.local.toml"); err != nil {
-				logger := cfg.Logger
-				if logger == nil {
-					logger = slog.Default()
-				}
-				logger.Warn("could not update .gitignore", "error", err)
-				return nil, api.NewError(http.StatusConflict, "gitignore_update_failed", "The repository is linked, but .kata.local.toml could not be added to .gitignore.", "Fix .gitignore, then retry.", nil)
+				return nil, api.NewError(http.StatusConflict, "gitignore_update_failed", fmt.Sprintf("The repository is linked, but .kata.local.toml could not be added to .gitignore: %v", err), "Fix .gitignore, then retry.", nil)
 			}
 		}
 		resp := &api.InitProjectResponse{}

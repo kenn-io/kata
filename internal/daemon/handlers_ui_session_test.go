@@ -268,7 +268,7 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	require.NoError(t, os.Mkdir(filepath.Join(failedCheckout, ".gitignore"), 0o700))
 	_, err = store.CreateProject(t.Context(), "existing-project")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte(".kata.local.toml\n!.kata.local.toml\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte("*.log\n"), 0o600))
 	for _, tc := range []struct {
 		name      string
 		startPath string
@@ -320,6 +320,13 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 			if tc.name == "ignore write failure" {
 				assert.Contains(t, response.Body.String(), `"code":"gitignore_update_failed"`)
 				assert.Contains(t, response.Body.String(), "Fix .gitignore, then retry.")
+				var failure struct {
+					Error struct {
+						Message string `json:"message"`
+					} `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &failure))
+				assert.Contains(t, failure.Error.Message, filepath.Join(failedCheckout, ".gitignore"))
 				_, err := os.Stat(filepath.Join(failedCheckout, ".kata.toml"))
 				require.NoError(t, err)
 				require.NoError(t, os.Remove(filepath.Join(failedCheckout, ".gitignore")))
@@ -347,7 +354,7 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	}
 	data, err := os.ReadFile(filepath.Join(checkout, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
 	require.NoError(t, err)
-	assert.Equal(t, ".kata.local.toml\n!.kata.local.toml\n.kata.local.toml\n", string(data))
+	assert.Equal(t, "*.log\n.kata.local.toml\n", string(data))
 	cmd := exec.CommandContext(t.Context(), "git", "-C", checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml") //nolint:gosec // The directory is a temporary test fixture.
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))

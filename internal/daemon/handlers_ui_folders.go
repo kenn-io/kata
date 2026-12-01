@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -44,11 +43,9 @@ func registerUIFoldersHandler(humaAPI huma.API) {
 		}
 		out.Body.Folders = make([]api.UIFolder, 0)
 		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
 			child := filepath.Join(path, entry.Name())
-			if !entry.IsDir() {
+			info, err := os.Stat(child)
+			if err != nil || !info.IsDir() {
 				continue
 			}
 			out.Body.Folders = append(out.Body.Folders, api.UIFolder{Name: entry.Name(), Path: child})
