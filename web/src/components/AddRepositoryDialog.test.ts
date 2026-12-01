@@ -7,17 +7,12 @@ const folders: Record<string, UIFoldersResponseBody> = {
   '/example/workspace': {
     path: '/example/workspace',
     parent: '/example',
-    folders: [{ name: 'example-repo', path: '/example/workspace/repo' }],
+    folders: [{ name: 'example-repo', path: '/example/workspace/example-repo' }],
   },
-  '/example/workspace/repo': {
-    path: '/example/workspace/repo',
+  '/example/workspace/example-repo': {
+    path: '/example/workspace/example-repo',
     parent: '/example/workspace',
     folders: [],
-  },
-  '/example': {
-    path: '/example',
-    parent: '/',
-    folders: [{ name: 'user', path: '/example/workspace' }],
   },
 }
 const projects = [
@@ -51,7 +46,18 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
     await waitFor(() => expect(link.disabled).toBe(false))
     await fireEvent.click(link)
-    expect(onLink).toHaveBeenCalledWith('/example/workspace/repo', undefined)
+    expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined)
+    const name = screen.getByRole('combobox', { name: 'Project' })
+    expect(name.getAttribute('placeholder')).toBe('Project name (optional)')
+    await fireEvent.input(name, { target: { value: 'Inbox' } })
+    await fireEvent.click(link)
+    expect(onLink).toHaveBeenLastCalledWith('/example/workspace/example-repo', 'Inbox')
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '/other/repo' },
+    })
+    await fireEvent.input(name, { target: { value: '' } })
+    await fireEvent.click(link)
+    expect(onLink).toHaveBeenLastCalledWith('/other/repo', undefined)
   })
   it('browses folders and goes up', async () => {
     const { onListFolders } = setup()
@@ -61,28 +67,9 @@ describe('AddRepositoryDialog', () => {
         name: 'example-repo',
       }),
     )
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/repo'))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo'))
     await fireEvent.click(screen.getByRole('button', { name: 'Up' }))
     await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
-  })
-  it('links the typed path without needing Enter', async () => {
-    const { onLink } = setup()
-    await screen.findByRole('button', { name: 'example-repo' })
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), {
-      target: { value: '/other/repo' },
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    expect(onLink).toHaveBeenCalledWith('/other/repo', undefined)
-  })
-  it('links with the optional project name', async () => {
-    const { onLink } = setup()
-    await screen.findByRole('button', { name: 'example-repo' })
-    await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
-    const name = screen.getByRole('combobox', { name: 'Project' })
-    expect(name.getAttribute('placeholder')).toBe('Project name (optional)')
-    await fireEvent.input(name, { target: { value: 'Inbox' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    expect(onLink).toHaveBeenCalledWith('/example/workspace/repo', 'Inbox')
   })
   it('keeps an error in the dialog', async () => {
     setup(

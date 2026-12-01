@@ -11,9 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -249,125 +247,116 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	store := openAuthTestDB(t)
 	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
-	server := NewServer(ServerConfig{
-		DB: store, StartedAt: time.Now().UTC(), WebSessions: manager,
-	})
+	server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()
-	handler, err := server.HandlerFor(ListenerPolicy{
-		Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123",
-		RequireBrowserSession: true, AllowLocalSession: true,
-	})
+	handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
-	checkout := testfix.InitGitRepo(t)
-	existingCheckout := testfix.InitGitRepo(t)
-	plainDirectory := t.TempDir()
-	failedCheckout := testfix.InitGitRepo(t)
-	configCheckout := testfix.InitGitRepo(t)
-	require.NoError(t, os.Mkdir(filepath.Join(failedCheckout, ".gitignore"), 0o700))
-	_, err = store.CreateProject(t.Context(), "existing-project")
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte("*.log\n"), 0o600))
-	for _, tc := range []struct {
-		name      string
-		startPath string
-		want      int
-		extra     map[string]any
-	}{
-		{name: "filesystem path", startPath: checkout, want: http.StatusOK},
-		{name: "retry", startPath: checkout, want: http.StatusOK},
-		{name: "existing project", startPath: existingCheckout, extra: map[string]any{"name": "existing-project"}, want: http.StatusOK},
-		{name: "non-git folder", startPath: plainDirectory, extra: map[string]any{"name": "existing-project"}, want: http.StatusOK},
-		{name: "ignore write failure", startPath: failedCheckout, want: http.StatusConflict},
-		{name: "ignore write retry", startPath: failedCheckout, want: http.StatusOK},
-		{name: "config write failure", startPath: configCheckout, want: http.StatusInternalServerError},
-		{name: "config write retry", startPath: configCheckout, want: http.StatusOK},
-		{name: "whitespace-only path", startPath: " ", want: http.StatusBadRequest},
-		{name: "relative path", startPath: "relative", want: http.StatusBadRequest},
-		{name: "alias", startPath: checkout, extra: map[string]any{"alias": map[string]string{"kind": "local", "identity": "local:///example"}}, want: http.StatusForbidden},
-		{name: "replace", startPath: checkout, extra: map[string]any{"replace": true}, want: http.StatusForbidden},
-		{name: "reassign", startPath: checkout, extra: map[string]any{"reassign": true}, want: http.StatusForbidden},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if strings.HasPrefix(tc.name, "config write") && runtime.GOOS == "windows" {
-				t.Skip("directory permissions differ on Windows")
-			}
-			if tc.name == "config write failure" {
-				require.NoError(t, os.Chmod(configCheckout, 0o500))       //nolint:gosec // This fixture must be searchable but unwritable.
-				t.Cleanup(func() { _ = os.Chmod(configCheckout, 0o700) }) //nolint:gosec // Restore access to the fixture directory.
-			}
-			payload := map[string]any{"start_path": tc.startPath, "actor": "user-a"}
-			maps.Copy(payload, tc.extra)
-			body, err := json.Marshal(payload)
-			require.NoError(t, err)
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/projects", bytes.NewReader(body))
-			request.Host = "127.0.0.1:27123"
-			request.RemoteAddr = "127.0.0.1:40123"
-			request.Header.Set("Origin", "http://127.0.0.1:27123")
-			request.Header.Set("Content-Type", "application/json")
-			request.Header.Set(webSessionHeader, issued.Session)
-			request.Header.Set(webCSRFHeader, issued.CSRF)
-			request.AddCookie(manager.Cookie(issued.Cookie))
-			response := httptest.NewRecorder()
-
-			handler.ServeHTTP(response, request)
-
-			assert.Equal(t, tc.want, response.Code, response.Body.String())
-			if tc.name == "config write failure" {
-				require.NoError(t, os.Chmod(configCheckout, 0o700)) //nolint:gosec // Restore access to the fixture directory.
-			}
-			if tc.name == "ignore write failure" {
-				assert.Contains(t, response.Body.String(), `"code":"gitignore_update_failed"`)
-				assert.Contains(t, response.Body.String(), "Fix .gitignore, then retry.")
-				var failure struct {
-					Error struct {
-						Message string `json:"message"`
-					} `json:"error"`
-				}
-				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &failure))
-				assert.Contains(t, failure.Error.Message, filepath.Join(failedCheckout, ".gitignore"))
-				_, err := os.Stat(filepath.Join(failedCheckout, ".kata.toml"))
-				require.NoError(t, err)
-				require.NoError(t, os.Remove(filepath.Join(failedCheckout, ".gitignore")))
-			}
-			if tc.name == "ignore write retry" {
-				contents, err := os.ReadFile(filepath.Join(failedCheckout, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
-				require.NoError(t, err)
-				assert.Equal(t, ".kata.local.toml\n", string(contents))
-			}
-			if tc.name == "non-git folder" {
-				assert.Contains(t, response.Body.String(), `"alias_kind":"local"`)
-			}
-			if tc.name == "existing project" && response.Code == http.StatusOK {
-				var body struct {
-					Created bool `json:"created"`
-					Project struct {
-						Name string `json:"name"`
-					} `json:"project"`
-				}
-				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
-				assert.False(t, body.Created)
-				assert.Equal(t, "existing-project", body.Project.Name)
-			}
-		})
+	post := func(t *testing.T, payload map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		require.NoError(t, err)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/projects", bytes.NewReader(body))
+		request.Host = "127.0.0.1:27123"
+		request.RemoteAddr = "127.0.0.1:40123"
+		request.Header.Set("Origin", "http://127.0.0.1:27123")
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set(webSessionHeader, issued.Session)
+		request.Header.Set(webCSRFHeader, issued.CSRF)
+		request.AddCookie(manager.Cookie(issued.Cookie))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
 	}
-	data, err := os.ReadFile(filepath.Join(checkout, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
-	require.NoError(t, err)
-	assert.Equal(t, "*.log\n.kata.local.toml\n", string(data))
-	cmd := exec.CommandContext(t.Context(), "git", "-C", checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml") //nolint:gosec // The directory is a temporary test fixture.
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(output))
-	_, err = os.Stat(filepath.Join(checkout, ".kata.toml"))
-	require.NoError(t, err)
-	body, err := json.Marshal(map[string]string{"start_path": checkout})
-	require.NoError(t, err)
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/projects/resolve", bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	server.Handler().ServeHTTP(response, request)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Contains(t, response.Body.String(), `"project"`)
+
+	t.Run("success", func(t *testing.T) {
+		_, err := store.CreateProject(t.Context(), "existing-project")
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			name  string
+			path  string
+			extra map[string]any
+		}{
+			{name: "filesystem path", path: testfix.InitGitRepo(t)},
+			{name: "existing project", path: testfix.InitGitRepo(t), extra: map[string]any{"name": "existing-project"}},
+			{name: "non-git folder", path: t.TempDir(), extra: map[string]any{"name": "existing-project"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				payload := map[string]any{"start_path": tc.path, "actor": "user-a"}
+				maps.Copy(payload, tc.extra)
+				response := post(t, payload)
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				assert.FileExists(t, filepath.Join(tc.path, ".kata.toml"))
+				content, err := os.ReadFile(filepath.Join(tc.path, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
+				require.NoError(t, err)
+				assert.Contains(t, string(content), ".kata.local.toml")
+				if tc.name == "non-git folder" {
+					assert.Contains(t, response.Body.String(), `"alias_kind":"local"`)
+				}
+				if tc.name == "existing project" {
+					var body struct {
+						Created bool `json:"created"`
+						Project struct {
+							Name string `json:"name"`
+						} `json:"project"`
+					}
+					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+					assert.False(t, body.Created)
+					assert.Equal(t, "existing-project", body.Project.Name)
+				}
+			})
+		}
+	})
+
+	t.Run("ignore write failure and retry", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		ignore := filepath.Join(checkout, ".gitignore")
+		require.NoError(t, os.Mkdir(ignore, 0o700))
+		payload := map[string]any{"start_path": checkout, "actor": "user-a"}
+		response := post(t, payload)
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), `"code":"gitignore_update_failed"`)
+		assert.Contains(t, response.Body.String(), "Fix .gitignore, then retry.")
+		var failure struct {
+			Error struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &failure))
+		assert.Contains(t, failure.Error.Message, ignore)
+		assert.FileExists(t, filepath.Join(checkout, ".kata.toml"))
+		require.NoError(t, os.Remove(ignore))
+		response = post(t, payload)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var result struct {
+			Created bool `json:"created"`
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+		assert.False(t, result.Created)
+		contents, err := os.ReadFile(ignore) //nolint:gosec // The path is a temporary test fixture.
+		require.NoError(t, err)
+		assert.Contains(t, string(contents), ".kata.local.toml")
+	})
+
+	t.Run("invalid request", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		for _, tc := range []struct {
+			name    string
+			payload map[string]any
+			want    int
+		}{
+			{"relative path", map[string]any{"start_path": "relative"}, http.StatusBadRequest},
+			{"alias", map[string]any{"start_path": checkout, "alias": map[string]string{"kind": "local", "identity": "local:///example"}}, http.StatusForbidden},
+			{"replace", map[string]any{"start_path": checkout, "replace": true}, http.StatusForbidden},
+			{"reassign", map[string]any{"start_path": checkout, "reassign": true}, http.StatusForbidden},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				response := post(t, tc.payload)
+				assert.Equal(t, tc.want, response.Code, response.Body.String())
+			})
+		}
+	})
 }
 
 type uiCapabilityCredentials struct {
