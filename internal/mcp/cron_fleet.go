@@ -101,7 +101,7 @@ func cronRunFilters(in CronRunsInput) (db.CronRunList, error) {
 		}
 		limit = int(*in.Limit)
 	}
-	out := db.CronRunList{Limit: limit, BeforeUID: strings.TrimSpace(in.BeforeUID), CronRunFilters: db.CronRunFilters{JobUID: strings.TrimSpace(in.JobUID), Statuses: in.Status, ExecutorLabels: in.ExecutorLabel, Teammates: in.Teammate}}
+	out := db.CronRunList{Limit: limit, BeforeUID: strings.TrimSpace(in.BeforeUID), JobUID: strings.TrimSpace(in.JobUID), Statuses: in.Status, ExecutorLabels: in.ExecutorLabel, Teammates: in.Teammate}
 	for _, id := range in.IssueUID {
 		out.IssueUIDs = append(out.IssueUIDs, strings.TrimSpace(id))
 	}

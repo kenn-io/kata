@@ -50,9 +50,9 @@ func (o *cronCLIOptions) checkFleetFlags(cmd *cobra.Command) error {
 // runList normalizes the run page filters before the daemon is dialed; the
 // project travels in the request path, not in the list.
 func (o *cronCLIOptions) runList(cmd *cobra.Command) (db.CronRunList, error) {
-	in := db.CronRunList{Limit: int(o.limit), BeforeUID: o.beforeUID, CronRunFilters: db.CronRunFilters{
+	in := db.CronRunList{Limit: int(o.limit), BeforeUID: o.beforeUID,
 		JobUID: o.jobUID, Statuses: o.statuses, IssueUIDs: o.issueUIDs, ExecutorLabels: o.executorLabels,
-	}}
+	}
 	// The persistent --teammate flag is also write attribution. Only an
 	// explicit flag filters a read; KATA_TEAMMATE never does.
 	if cmd.Flags().Changed("teammate") {

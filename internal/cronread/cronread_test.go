@@ -62,8 +62,7 @@ func TestFleetQueryCopiesEveryProjectQueryField(t *testing.T) {
 	}
 	var source generated.ListCronRunsQuery
 	value := reflect.ValueOf(&source).Elem()
-	for i := range value.NumField() {
-		field := value.Field(i)
+	for _, field := range value.Fields() {
 		switch field.Kind() {
 		case reflect.Pointer:
 			field.Set(reflect.New(field.Type().Elem()))
@@ -76,9 +75,8 @@ func TestFleetQueryCopiesEveryProjectQueryField(t *testing.T) {
 		}
 	}
 	out := reflect.ValueOf(FleetQuery(&source, []int64{7})).Elem()
-	for i := range project.NumField() {
-		name := project.Field(i).Name
-		require.Equal(t, value.Field(i).Interface(), out.FieldByName(name).Interface(), name)
+	for field, value := range value.Fields() {
+		require.Equal(t, value.Interface(), out.FieldByName(field.Name).Interface(), field.Name)
 	}
 	require.Equal(t, []int64{7}, out.FieldByName("ProjectIds").Interface())
 }
@@ -87,7 +85,7 @@ func TestFleetQueryCopiesEveryProjectQueryField(t *testing.T) {
 // absent predicates.
 func TestProjectQueryFromNormalizedList(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
-	in, err := db.NormalizeCronRunList(db.CronRunList{ProjectID: 1, Limit: 5, CronRunFilters: db.CronRunFilters{Statuses: []string{"failed", "failed"}, Teammates: []string{"runner"}, Since: &at}})
+	in, err := db.NormalizeCronRunList(db.CronRunList{ProjectID: 1, Limit: 5, Statuses: []string{"failed", "failed"}, Teammates: []string{"runner"}, Since: &at})
 	require.NoError(t, err)
 	q := ProjectQuery(in)
 	require.Equal(t, int64(5), *q.Limit)

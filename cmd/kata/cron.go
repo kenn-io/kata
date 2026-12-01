@@ -303,14 +303,15 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		}
 	}
 	var project projectRef
-	if o.allProjects {
-		// A fleet read selects no project, not even the workspace's.
-	} else if o.parent != "" {
-		project, body, err = o.applyParent(cmd, daemon, body)
-	} else if strings.TrimSpace(flags.Project) != "" {
-		project, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
-	} else {
-		project, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
+	// Fleet reads skip project resolution, even in a bound workspace.
+	if !o.allProjects {
+		if o.parent != "" {
+			project, body, err = o.applyParent(cmd, daemon, body)
+		} else if strings.TrimSpace(flags.Project) != "" {
+			project, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
+		} else {
+			project, err = resolveProjectArgFlagOrWorkspace(daemon, nil)
+		}
 	}
 	if err != nil {
 		return err
