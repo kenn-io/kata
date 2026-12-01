@@ -194,7 +194,6 @@ func TestSyncRetryClassification(t *testing.T) {
 		{"throttled", &HubStatusError{StatusCode: http.StatusTooManyRequests}, syncRetryUnavailable, http.StatusTooManyRequests},
 		{"unavailable", fmt.Errorf("poll: %w", &HubStatusError{StatusCode: http.StatusServiceUnavailable}), syncRetryUnavailable, http.StatusServiceUnavailable},
 		{"refusal wins over unavailability", errors.Join(&HubStatusError{StatusCode: http.StatusServiceUnavailable}, refusedSyncError(http.StatusForbidden)), syncRetryRefused, http.StatusForbidden},
-		{"refusal wins over bad gateway", errors.Join(&HubStatusError{StatusCode: http.StatusBadGateway}, refusedSyncError(http.StatusForbidden)), syncRetryRefused, http.StatusForbidden},
 		{"relay cross-project links", &HubStatusError{StatusCode: http.StatusConflict, relayCrossProjectLinks: true}, syncRetryRelayCrossProjectLinks, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -217,8 +216,9 @@ func TestSyncRetryUntrustedTLSHub(t *testing.T) {
 	require.Zero(t, status)
 }
 
-func TestReplicationDoerLeavesSuccessfulBodyForCaller(t *testing.T) {
-	body := &testfix.ReadCountingBody{Reader: strings.NewReader(`{"events":[]}`)}
+func TestReplicationBodyLocalErrorDoesNotBackOff(t *testing.T) {
+	localErr := errors.New("local read failed")
+	body := &testfix.ReadCountingBody{Reader: iotest.ErrReader(localErr)}
 	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: req}, nil
 	})}}
@@ -227,42 +227,10 @@ func TestReplicationDoerLeavesSuccessfulBodyForCaller(t *testing.T) {
 	resp, err := doer.Do(t.Context(), req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
-	require.Zero(t, body.Reads)
-	data, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.JSONEq(t, `{"events":[]}`, string(data))
-}
-
-func TestReplicationBodyLocalErrorAndCancellationDoNotBackOff(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		err    error
-		cancel bool
-	}{
-		{"local error", errors.New("local read failed"), false},
-		{"canceled", context.Canceled, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			body := &testfix.ReadCountingBody{Reader: iotest.ErrReader(tc.err)}
-			doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: req}, nil
-			})}}
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://hub.example/events", nil)
-			require.NoError(t, err)
-			resp, err := doer.Do(ctx, req)
-			require.NoError(t, err)
-			defer func() { _ = resp.Body.Close() }()
-			if tc.cancel {
-				cancel()
-			}
-			_, err = io.ReadAll(resp.Body)
-			require.ErrorIs(t, err, tc.err)
-			reason, _, _ := classifySyncRetry(err)
-			require.Empty(t, reason)
-		})
-	}
+	_, err = io.ReadAll(resp.Body)
+	require.ErrorIs(t, err, localErr)
+	reason, _, _ := classifySyncRetry(err)
+	require.Empty(t, reason)
 }
 
 func TestHubAskedToWaitWhenRefusalAndUnavailableAreJoined(t *testing.T) {

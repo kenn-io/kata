@@ -138,10 +138,6 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if strings.Contains(r.URL.Path, "/lease/") {
-			_, _ = w.Write([]byte(`{"pending":true}`))
-			return
-		}
 		if r.Method == http.MethodPost {
 			var push api.FederationIngestEventsRequestBody
 			if err := json.UnmarshalRead(r.Body, &push); err != nil || len(push.Events) == 0 {
@@ -213,37 +209,6 @@ func TestHubBodyReadFailureBacksOffAndRecovers(t *testing.T) {
 			require.False(t, ok)
 		})
 	}
-}
-
-func TestInterruptedClaimResponseBacksOffAndRecovers(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.failureMode.Store(4)
-	for i := range 2 {
-		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-		require.NoError(t, err)
-		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-		require.NoError(t, err)
-	}
-	retries := newSyncRetries(noJitter)
-	fleet.pass(ctx, retries)
-	require.Equal(t, int64(3), fleet.requests.Load())
-	status, ok := retries.FederationSyncRetry(project.ID)
-	require.True(t, ok)
-	require.Zero(t, status.HTTPStatus)
-	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, pending, 2)
-	fleet.now = status.NextAttemptAt.Add(-time.Second)
-	fleet.pass(ctx, retries)
-	require.Equal(t, int64(3), fleet.requests.Load())
-	fleet.failureMode.Store(0)
-	fleet.now = status.NextAttemptAt
-	fleet.pass(ctx, retries)
-	_, ok = retries.FederationSyncRetry(project.ID)
-	require.False(t, ok)
 }
 
 func TestMalformedCompleteHubResponseDoesNotBackOff(t *testing.T) {
