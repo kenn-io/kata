@@ -102,6 +102,12 @@ func (ix *Index) ArtifactRejected(digest string) bool {
 	return ix.rejected[digest]
 }
 
+type reusableArtifactCandidate struct {
+	artifact embedding.EmbeddingArtifact
+	expected embedding.ArtifactIdentity
+	revision any
+}
+
 // ReconcileArtifacts reuses one bounded pending page before local fill. The
 // fill worker rechecks subsequent pages immediately before dispatch. Already
 // indexed documents cause no portable-byte reads or vector-index rewrites. A
@@ -121,14 +127,17 @@ func (ix *Index) ReconcileArtifacts(ctx context.Context, key string, source db.S
 		pending[doc.Doc] = doc
 		issueUIDs[i] = doc.Doc
 	}
-	reused := 0
+	// Finish the artifact export iterator before calling reuseArtifact so the
+	// underlying rows release their database connection before retention opens
+	// a transaction on the same pool.
+	var candidates []reusableArtifactCandidate
 	for record, err := range exporter.ExportEmbeddingArtifacts(ctx, db.ExportFilter{}, issueUIDs...) {
 		if err != nil {
-			return reused, err
+			return 0, err
 		}
 		portable, ok := record.(*db.EmbeddingArtifactExport)
 		if !ok {
-			return reused, db.ErrFederationIngestValidation
+			return 0, db.ErrFederationIngestValidation
 		}
 		artifact := portable.EmbeddingArtifact
 		doc, ok := pending[artifact.IssueUID]
@@ -144,14 +153,25 @@ func (ix *Index) ReconcileArtifacts(ctx context.Context, key string, source db.S
 		if received != comparison {
 			continue
 		}
-		imported, err := ix.reuseArtifact(ctx, key, source, artifact, expected, doc.Revision, allowed, true)
+		candidates = append(candidates, reusableArtifactCandidate{
+			artifact: artifact,
+			expected: expected,
+			revision: doc.Revision,
+		})
+	}
+	reused := 0
+	for _, candidate := range candidates {
+		if _, ok := pending[candidate.artifact.IssueUID]; !ok {
+			continue
+		}
+		imported, err := ix.reuseArtifact(ctx, key, source, candidate.artifact, candidate.expected, candidate.revision, allowed, true)
 		if err == nil && !imported {
 			continue
 		}
 		if err != nil {
 			return reused, err
 		}
-		delete(pending, artifact.IssueUID)
+		delete(pending, candidate.artifact.IssueUID)
 		reused++
 	}
 	return reused, nil

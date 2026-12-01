@@ -216,6 +216,10 @@ func (s *artifactCaptureStore) reuseArtifacts(ctx context.Context, key string, i
 	if s.exporter == nil {
 		return nil
 	}
+	// Finish the artifact export iterator before calling reuseArtifact so the
+	// underlying rows release their database connection before retention opens
+	// a transaction on the same pool.
+	var candidates []reusableArtifactCandidate
 	for record, err := range s.exporter.ExportEmbeddingArtifacts(ctx, db.ExportFilter{}, issueUIDs...) {
 		if err != nil {
 			return err
@@ -238,22 +242,32 @@ func (s *artifactCaptureStore) reuseArtifacts(ctx context.Context, key string, i
 		if received != comparison {
 			continue
 		}
+		candidates = append(candidates, reusableArtifactCandidate{
+			artifact: artifact,
+			expected: expected,
+			revision: scanned.Revision,
+		})
+	}
+	for _, candidate := range candidates {
+		if _, ok := s.pending[candidate.artifact.IssueUID]; !ok {
+			continue
+		}
 		allowed := s.allowed
 		if allowed != nil {
 			allowed = func(ctx context.Context, projectUID string) (bool, error) {
 				permitted, err := s.allowed(ctx, projectUID)
 				if err == nil && !permitted {
-					s.deferred[artifact.IssueUID] = true
+					s.deferred[candidate.artifact.IssueUID] = true
 				}
 				return permitted, err
 			}
 		}
-		imported, err := s.index.reuseArtifact(ctx, key, s.source, artifact, expected, scanned.Revision, allowed, false)
+		imported, err := s.index.reuseArtifact(ctx, key, s.source, candidate.artifact, candidate.expected, candidate.revision, allowed, false)
 		if err != nil {
 			return err
 		}
 		if imported {
-			delete(s.pending, artifact.IssueUID)
+			delete(s.pending, candidate.artifact.IssueUID)
 		}
 	}
 	return nil

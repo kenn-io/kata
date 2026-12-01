@@ -23,12 +23,16 @@ import (
 // statementTimeout bounds each ordinary statement on a store connection.
 var statementTimeout = "30s"
 
-// Default connection pool sizing. Conservative for v1 single-daemon
-// deployments. Future phases may expose these through DSN params or
-// [storage] config.
+// Default connection pool sizing. Callers may override primary, idempotency,
+// and federation-lock ceilings via Config; event-clock and poll-wake pools
+// remain fixed at their minimal two-connection sizes.
 const (
 	defaultMaxOpenConns     = 25
 	defaultMaxIdleConns     = 5
+	// Serving stores hold one primary connection for the serving lease and a
+	// second when the federation runner holds leadership, leaving at least one
+	// connection for ordinary queries.
+	minServingMaxOpenConns  = 3
 	idempotencyMaxOpenConns = 4
 	idempotencyMaxIdleConns = 1
 	// Only the holder of the event sequence lock reads the clock, so one
@@ -88,6 +92,13 @@ func openInternal(
 	if !bypassLifecycle && pgConfig.SchemaMode == SchemaModeValidate && pgConfig.SchemaOwner == "" {
 		return nil, fmt.Errorf("postgres schema owner is required in validation mode")
 	}
+	pools := pgConfig.resolvePoolSizes()
+	if !bypassLifecycle && serving && pools.maxOpen < minServingMaxOpenConns {
+		return nil, fmt.Errorf(
+			"invalid postgres max_open_conns %d: serving mode requires at least %d connections",
+			pools.maxOpen, minServingMaxOpenConns,
+		)
+	}
 	connConfig, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		// pgx.ParseConfig errors can echo DSN fragments — a quoted bad
@@ -126,7 +137,7 @@ func openInternal(
 		connConfig.RuntimeParams["default_transaction_read_only"] = "on"
 	}
 
-	sdb := newPostgresPool(*connConfig, defaultMaxOpenConns, defaultMaxIdleConns)
+	sdb := newPostgresPool(*connConfig, pools.maxOpen, pools.maxIdle)
 	if err := sdb.PingContext(ctx); err != nil {
 		_ = sdb.Close()
 		return nil, fmt.Errorf("ping pgx: %w", err)
@@ -150,7 +161,7 @@ func openInternal(
 	s := &Store{
 		DB: sdb, dsn: dsn, schema: pgConfig.Schema, schemaOwner: schemaOwner, readOnly: readOnly,
 		federationLease:     &federationRunnerLeaseState{},
-		federationLockSlots: make(chan struct{}, federationLockMaxOpenConns),
+		federationLockSlots: make(chan struct{}, pools.federationLockMaxOpen),
 		relayHistoryCache:   newRelayHistoryValidationCache(),
 	}
 	if bypassLifecycle {
@@ -179,7 +190,7 @@ func openInternal(
 		return nil, err
 	}
 	s.installedFreshSchema = installedFresh
-	s.idempotencyDB = newPostgresPool(*connConfig, idempotencyMaxOpenConns, idempotencyMaxIdleConns)
+	s.idempotencyDB = newPostgresPool(*connConfig, pools.idempotencyMaxOpen, pools.idempotencyMaxIdle)
 	if err := s.idempotencyDB.PingContext(ctx); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("ping postgres idempotency coordinator: %w", err)
@@ -190,7 +201,7 @@ func openInternal(
 		return nil, fmt.Errorf("ping postgres event clock reader: %w", err)
 	}
 	s.federationLockDB = newPostgresPool(
-		*connConfig, federationLockMaxOpenConns, federationLockMaxIdleConns,
+		*connConfig, pools.federationLockMaxOpen, pools.federationLockMaxIdle,
 	)
 	// Opened lazily: only a serving hub listens or publishes poll wakeups.
 	s.pollWakeDB = newPostgresPool(*connConfig, pollWakeMaxOpenConns, pollWakeMaxOpenConns)
