@@ -335,6 +335,7 @@ CREATE TABLE events (
   hlc_counter         BIGINT NOT NULL,
   content_hash        TEXT NOT NULL,
   created_at          TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+  hlc_excluded        INTEGER NOT NULL DEFAULT 0,
   CHECK (length(trim(actor)) > 0),
   CHECK ((payload)::jsonb IS NOT NULL),
   CHECK (length(uid) = 26),
@@ -358,6 +359,7 @@ CREATE INDEX idx_events_origin_instance ON events(origin_instance_uid);
 CREATE INDEX idx_events_origin_project_id
   ON events(origin_instance_uid, project_id, id);
 CREATE INDEX idx_events_hlc ON events(hlc_physical_ms, hlc_counter, origin_instance_uid, uid);
+CREATE INDEX idx_events_eligible_hlc ON events(hlc_physical_ms, hlc_counter) WHERE hlc_excluded=0;
 CREATE INDEX idx_events_content_hash ON events(content_hash);
 CREATE INDEX idx_events_idempotency
   ON events(project_id, (payload::jsonb ->> 'idempotency_key'), created_at)

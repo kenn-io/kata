@@ -60,6 +60,22 @@ func checkFederationClockRecovery(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+func checkFederationClockRecoveryRestore(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	p := clockRecoveryProject(t, store, "restore-project")
+	event := clockRecoveryEvent(t, store, p, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli())
+	q := clockRecoveryQuarantine(t, store, p, event)
+	_, err := store.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker"})
+	require.NoError(t, err)
+	records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
+	require.NoError(t, err)
+	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
+	_, next, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "after restore", Author: "worker"})
+	require.NoError(t, err)
+	require.InDelta(t, time.Now().UnixMilli(), next.HLCPhysicalMS, 60_000)
+	return nil
+}
+
 func checkFederationClockOtherProject(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	p := clockRecoveryProject(t, store, "skipped-project")

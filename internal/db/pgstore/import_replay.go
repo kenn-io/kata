@@ -109,6 +109,11 @@ func (s *Store) importReplayTx(
 			skippedMappings++
 		}
 	}
+	if !opts.MergeProject {
+		if err := db.RestoreFederationClockRecovery(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if skippedUndeliverable > 0 {
 		fmt.Fprintf(os.Stderr,
 			"note: skipped %d link record(s) between projects that a relay between hubs cannot deliver\n",

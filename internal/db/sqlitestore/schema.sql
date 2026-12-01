@@ -224,6 +224,7 @@ CREATE TABLE events (
   hlc_counter         INTEGER NOT NULL,
   content_hash        TEXT NOT NULL,
   created_at          DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  hlc_excluded        INTEGER NOT NULL DEFAULT 0,
   CHECK (length(trim(actor)) > 0),
   CHECK (json_valid(payload)),
   CHECK (length(uid) = 26),
@@ -247,6 +248,7 @@ CREATE INDEX idx_events_origin_instance ON events(origin_instance_uid);
 CREATE INDEX idx_events_origin_project_id
   ON events(origin_instance_uid, project_id, id);
 CREATE INDEX idx_events_hlc ON events(hlc_physical_ms, hlc_counter, origin_instance_uid, uid);
+CREATE INDEX idx_events_eligible_hlc ON events(hlc_physical_ms, hlc_counter) WHERE hlc_excluded=0;
 CREATE INDEX idx_events_content_hash ON events(content_hash);
 CREATE INDEX idx_events_idempotency
   ON events(project_id, json_extract(payload, '$.idempotency_key'), created_at)

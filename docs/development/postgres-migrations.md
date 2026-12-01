@@ -66,8 +66,8 @@ upgrade ceremony and role grants.
 ## Schema 58: federation clock recovery
 
 Schema 58 advances the recorded version so older binaries cannot ignore a
-skipped future event when stamping later writes. It changes no tables, indexes,
-or grants. Stop serving daemons and imports, back up the database, and run
+skipped future event when stamping later writes. It adds a column and index to
+the events table; building the index reads the event history. Stop serving daemons and imports, back up the database, and run
 `kata storage postgres migrate` with schema-owner credentials. SQLite upgrades
 in place. Older binaries cannot open schema 58 databases or backups; rollback
 requires a pre-upgrade backup and its matching binary.

@@ -1,7 +1,6 @@
 package pgstore_test
 
 import (
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,17 +22,18 @@ func TestRecoveredClockReadHistoryCost(t *testing.T) {
 SELECT lpad(x::text,26,'0'),$1,$2,'history-project','project.metadata_updated','tester','{}',4102444800000+x,0,repeat('a',64)
 FROM generate_series(1,200000) n(x)`, store.InstanceUID(), project.ID)
 	require.NoError(t, err)
-	var excluded int64
-	require.NoError(t, store.QueryRowContext(ctx, `SELECT id FROM events ORDER BY hlc_physical_ms DESC LIMIT 1`).Scan(&excluded))
-	_, err = store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1, $2)`, db.FederationClockRecoveryKey, `{"event_ids":[`+fmt.Sprint(excluded)+`]}`)
+	var excluded string
+	require.NoError(t, store.QueryRowContext(ctx, `SELECT json_agg(id ORDER BY id)::text FROM (SELECT id FROM events ORDER BY hlc_physical_ms DESC LIMIT 5000) skipped`).Scan(&excluded))
+	_, err = store.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1, $2)`, db.FederationClockRecoveryKey, `{"event_ids":`+excluded+`}`)
 	require.NoError(t, err)
+	require.NoError(t, db.RestoreFederationClockRecovery(ctx, store))
 	_, err = store.ExecContext(ctx, `VACUUM (ANALYZE) events`)
 	require.NoError(t, err)
 	measure := postgresBlockFetches(t, func() []*pgstore.Store { return []*pgstore.Store{store} })
 	blocks := measure(func() {
 		clock, err := db.LatestEventHLC(ctx, store)
 		require.NoError(t, err)
-		require.EqualValues(t, 4102444999999, clock.PhysicalMS)
+		require.EqualValues(t, 4102444995000, clock.PhysicalMS)
 	}, nil)
 	require.Less(t, blocks, float64(1000), "clock reads must not scan unrelated history")
 }

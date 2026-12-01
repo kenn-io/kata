@@ -35,7 +35,7 @@ var inPlaceUpgrades = []struct {
 	{54, 55, nil, nil, nil, nil},
 	{55, 56, nil, nil, nil, nil},
 	{56, 57, nil, nil, nil, []string{`ALTER TABLE federation_sync_status ADD COLUMN last_relay_pull_success_at DATETIME`}},
-	{57, 58, nil, nil, nil, nil},
+	{57, 58, nil, []string{"idx_events_eligible_hlc"}, nil, []string{`ALTER TABLE events ADD COLUMN hlc_excluded INTEGER NOT NULL DEFAULT 0`}},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -94,6 +95,9 @@ WHERE e.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid')
 	}
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
+	if err := excludeFederationClockEvents(ctx, tx, ids); err != nil {
+		return err
+	}
 	value, err := json.Marshal(federationClockRecovery{EventIDs: ids})
 	if err != nil {
 		return err
@@ -102,43 +106,45 @@ WHERE e.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid')
 	return err
 }
 
-// LatestEventHLC reads the latest clock outside the skipped event set.
-func LatestEventHLC(ctx context.Context, q federationClockQueryer) (EventHLCTimestamp, error) {
+// RestoreFederationClockRecovery rebuilds the local clock index after a full restore.
+func RestoreFederationClockRecovery(ctx context.Context, tx federationClockWriter) error {
 	var value string
-	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationClockRecoveryKey).Scan(&value)
+	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationClockRecoveryKey).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
-		var clock EventHLCTimestamp
-		err = q.QueryRowContext(ctx, `SELECT hlc_physical_ms,hlc_counter FROM events ORDER BY hlc_physical_ms DESC,hlc_counter DESC LIMIT 1`).Scan(&clock.PhysicalMS, &clock.Counter)
-		if errors.Is(err, sql.ErrNoRows) {
-			return EventHLCTimestamp{}, nil
-		}
-		return clock, err
+		return nil
 	}
 	if err != nil {
-		return EventHLCTimestamp{}, err
+		return err
 	}
 	recovery, err := parseFederationClockRecovery(value)
 	if err != nil {
-		return EventHLCTimestamp{}, err
+		return err
 	}
-	excluded := make(map[int64]struct{}, len(recovery.EventIDs))
-	for _, id := range recovery.EventIDs {
-		excluded[id] = struct{}{}
-	}
-	rows, err := q.QueryContext(ctx, `SELECT id,hlc_physical_ms,hlc_counter FROM events ORDER BY hlc_physical_ms DESC,hlc_counter DESC LIMIT $1`, len(recovery.EventIDs)+1)
-	if err != nil {
-		return EventHLCTimestamp{}, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id int64
-		var clock EventHLCTimestamp
-		if err := rows.Scan(&id, &clock.PhysicalMS, &clock.Counter); err != nil {
-			return EventHLCTimestamp{}, err
+	return excludeFederationClockEvents(ctx, tx, recovery.EventIDs)
+}
+
+func excludeFederationClockEvents(ctx context.Context, tx federationClockWriter, ids []int64) error {
+	for start := 0; start < len(ids); start += 500 {
+		chunk := ids[start:min(start+500, len(ids))]
+		args := make([]any, len(chunk))
+		placeholders := make([]string, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+			placeholders[i] = fmt.Sprintf("$%d", i+1)
 		}
-		if _, ok := excluded[id]; !ok {
-			return clock, nil
+		if _, err := tx.ExecContext(ctx, `UPDATE events SET hlc_excluded=1 WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...); err != nil {
+			return err
 		}
 	}
-	return EventHLCTimestamp{}, rows.Err()
+	return nil
+}
+
+// LatestEventHLC reads the latest clock outside the skipped event set.
+func LatestEventHLC(ctx context.Context, q federationClockQueryer) (EventHLCTimestamp, error) {
+	var clock EventHLCTimestamp
+	err := q.QueryRowContext(ctx, `SELECT hlc_physical_ms,hlc_counter FROM events WHERE hlc_excluded=0 ORDER BY hlc_physical_ms DESC,hlc_counter DESC LIMIT 1`).Scan(&clock.PhysicalMS, &clock.Counter)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EventHLCTimestamp{}, nil
+	}
+	return clock, err
 }

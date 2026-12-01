@@ -195,6 +195,9 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 		return err
 	}
 	if !opts.MergeProject {
+		if err := db.RestoreFederationClockRecovery(ctx, tx); err != nil {
+			return err
+		}
 		if !d.replaceTargetMetadata {
 			if err := restoreReplayInstanceCreatedAt(ctx, tx, targetIdentity); err != nil {
 				return err

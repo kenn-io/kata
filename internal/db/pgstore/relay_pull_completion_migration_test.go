@@ -28,6 +28,8 @@ func TestRelayPullCompletionMigration(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
+	_, err = admin.ExecContext(ctx, `ALTER TABLE relay_completion_upgrade.events DROP COLUMN hlc_excluded`)
+	require.NoError(t, err)
 	_, err = admin.ExecContext(ctx, `ALTER TABLE relay_completion_upgrade.federation_sync_status DROP COLUMN last_relay_pull_success_at`)
 	require.NoError(t, err)
 	_, err = admin.ExecContext(ctx, `UPDATE relay_completion_upgrade.meta SET value='56' WHERE key='schema_version'`)
