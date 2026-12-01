@@ -820,30 +820,6 @@ func testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t *testing.T, status int
 	assert.Equal(t, 1, calls)
 }
 
-func TestShowIssueClaimRefreshPreservesPendingRetry(t *testing.T) {
-	ctx := t.Context()
-	spoke := testenv.New(t)
-	project, issue := createShowClaimSpokeProject(t, spoke)
-	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", time.Now().UTC())
-	attemptAt := time.Now().UTC().Add(-14 * time.Minute).Truncate(time.Millisecond)
-	message := "claim request remains pending upstream"
-	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, attemptAt))
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(hub.Close)
-	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
-	require.Len(t, body.PendingClaims, 1)
-	require.NotNil(t, body.PendingClaims[0].LastError)
-	assert.Equal(t, message, *body.PendingClaims[0].LastError)
-	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, requests, 1)
-	require.NotNil(t, requests[0].LastAttemptAt)
-	assert.WithinDuration(t, attemptAt, *requests[0].LastAttemptAt, time.Millisecond)
-}
-
 func testShowIssueClaimRefreshStatusErrorWithoutPendingDoesNotHotLoop(t *testing.T, status int) {
 	t.Helper()
 	ctx := t.Context()

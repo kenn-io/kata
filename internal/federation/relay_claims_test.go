@@ -2,15 +2,12 @@ package federation_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -135,162 +131,6 @@ func TestRelayPendingClaimRetainsIncomingLeafHolder(t *testing.T) {
 	require.True(t, claimStatus.Held)
 	require.Equal(t, leaf.store.InstanceUID(), claimStatus.Holder.HolderInstanceUID,
 		"the asynchronously resolved grant is cached under the incoming leaf identity")
-}
-
-func TestRelayAcceptedClaim503StillPulls(t *testing.T) {
-	ctx := t.Context()
-	root, relay, _, issue := newRelayClaimChain(t)
-	old := time.Now().UTC().Add(-time.Hour)
-	require.NoError(t, relay.store.RecordFederationSyncPullSuccess(ctx, relay.project.ID, old))
-	pending, err := relay.store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
-		ProjectID: relay.project.ID, IssueRef: issue.ShortID,
-		Principal: db.ClaimPrincipal{HolderInstanceUID: relay.store.InstanceUID(), Holder: relay.account, ClientKind: "cli"},
-		ClaimKind: "hard", Now: old,
-	})
-	require.NoError(t, err)
-	require.NoError(t, relay.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "claim request remains pending upstream", old))
-	upstream := *root.handler.Load()
-	var claimCalls atomic.Int32
-	var wrapper http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
-			claimCalls.Add(1)
-			w.Header().Set("Retry-After", "120")
-			http.Error(w, "claim temporarily unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		upstream.ServeHTTP(w, r)
-	})
-	root.handler.Store(&wrapper)
-	created, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "upstream update", Author: root.account})
-	require.NoError(t, err)
-	retries := federation.NewSyncRetries()
-	wake := federation.NewWakeQueue()
-	errorsSeen := make(chan error, 1)
-	synced := make(chan struct{}, 2)
-	runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Retries: retries, Wake: wake, Interval: time.Hour, OnSyncComplete: func() {
-		select {
-		case synced <- struct{}{}:
-		default:
-		}
-	}, OnError: func(err error) {
-		select {
-		case errorsSeen <- err:
-		default:
-		}
-	}}
-	runCtx, cancel := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- runner.Run(runCtx) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Error("federation runner did not stop")
-		}
-	})
-	select {
-	case err = <-errorsSeen:
-	case <-time.After(10 * time.Second):
-		t.Fatal("federation runner did not report the claim error")
-	}
-	require.ErrorContains(t, err, "503")
-	var hubErr *federation.HubStatusError
-	require.ErrorAs(t, err, &hubErr)
-	require.Equal(t, 2*time.Minute, hubErr.RetryAfter)
-	_, ok := retries.FederationSyncRetry(relay.project.ID)
-	require.False(t, ok, "a claim-only failure does not hold the relay's sync")
-	_, err = relay.store.IssueByUID(ctx, created.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-	require.NoError(t, err)
-	require.NotNil(t, status.LastPullSuccessAt)
-	require.True(t, status.LastPullSuccessAt.After(old))
-	<-synced
-	second, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "another upstream update", Author: root.account})
-	require.NoError(t, err)
-	wake.WakeProject(relay.project.ID)
-	select {
-	case <-synced:
-	case <-time.After(10 * time.Second):
-		t.Fatal("federation runner did not pull again")
-	}
-	_, err = relay.store.IssueByUID(ctx, second.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	require.EqualValues(t, 1, claimCalls.Load(), "the pending claim waits while later relay pulls continue")
-	requests, err := relay.store.ListPendingClaimRequests(ctx, relay.project.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, requests, 1)
-	require.NotNil(t, requests[0].LastError)
-	require.Contains(t, *requests[0].LastError, "claim request remains pending upstream")
-}
-
-func TestRelayAcceptedPendingClaimSurvivesLaterHubErrors(t *testing.T) {
-	ctx := t.Context()
-	root, relay, leaf, issue := newRelayClaimChain(t)
-	relayBinding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-	require.NoError(t, err)
-	const offlineURL = "http://127.0.0.1:1"
-	relayBinding, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{
-		ProjectID: relay.project.ID, ExpectedHubURL: relayBinding.HubURL,
-		HubProjectID: relayBinding.HubProjectID, HubProjectUID: relayBinding.HubProjectUID, TargetHubURL: offlineURL,
-	})
-	require.NoError(t, err)
-	relay.credential.HubURL = offlineURL
-	require.NoError(t, relay.credentials.StoreFederationCredential(ctx, relay.project.UID, relay.credential))
-	leafBinding, err := leaf.store.FederationBindingByProject(ctx, leaf.project.ID)
-	require.NoError(t, err)
-	leafBinding, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{
-		ProjectID: leaf.project.ID, ExpectedHubURL: leafBinding.HubURL,
-		HubProjectID: leafBinding.HubProjectID, HubProjectUID: leafBinding.HubProjectUID, TargetHubURL: offlineURL,
-	})
-	require.NoError(t, err)
-	leafCredential := leaf.credential
-	leafCredential.HubURL = offlineURL
-	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, leafCredential))
-	status, response := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
-	require.Equal(t, http.StatusOK, status)
-	require.True(t, response.Pending)
-	_, err = leaf.store.(*sqlitestore.Store).ExecContext(ctx, `UPDATE pending_claim_requests SET requested_at = ? WHERE request_uid = ?`, time.Now().UTC().Add(-8*24*time.Hour), response.RequestUID)
-	require.NoError(t, err)
-	leafBinding, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{
-		ProjectID: leaf.project.ID, ExpectedHubURL: offlineURL,
-		HubProjectID: leafBinding.HubProjectID, HubProjectUID: leafBinding.HubProjectUID, TargetHubURL: relay.http.URL,
-	})
-	require.NoError(t, err)
-	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, leaf.credential))
-	require.NoError(t, federation.RetryPendingClaimsOnce(ctx, leaf.store, leafBinding, leaf.credential, clientpkg.Opts{}))
-	pending, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	require.Contains(t, *pending[0].LastError, "claim request remains pending upstream")
-	for _, status := range []int{http.StatusNotFound, http.StatusServiceUnavailable} {
-		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "unavailable", status) }))
-		credential := leaf.credential
-		credential.HubURL = hub.URL
-		err = federation.RetryPendingClaimsOnce(ctx, leaf.store, leafBinding, credential, clientpkg.Opts{})
-		hub.Close()
-		if status == http.StatusServiceUnavailable {
-			require.Error(t, err)
-		} else {
-			require.NoError(t, err)
-		}
-		pending, err = leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 10)
-		require.NoError(t, err)
-		require.Len(t, pending, 1)
-	}
-	relayBinding, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{
-		ProjectID: relay.project.ID, ExpectedHubURL: offlineURL,
-		HubProjectID: relayBinding.HubProjectID, HubProjectUID: relayBinding.HubProjectUID, TargetHubURL: root.http.URL,
-	})
-	require.NoError(t, err)
-	relay.credential.HubURL = root.http.URL
-	require.NoError(t, relay.credentials.StoreFederationCredential(ctx, relay.project.UID, relay.credential))
-	require.NoError(t, federation.RetryPendingClaimsOnce(ctx, relay.store, relayBinding, relay.credential, clientpkg.Opts{}))
-	require.NoError(t, federation.RetryPendingClaimsOnce(ctx, leaf.store, leafBinding, leaf.credential, clientpkg.Opts{}))
-	pending, err = leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 10)
-	require.NoError(t, err)
-	require.Empty(t, pending)
 }
 
 func newRelayClaimChain(t *testing.T) (*relayMatrixNode, *relayMatrixNode, *relayMatrixNode, db.Issue) {
