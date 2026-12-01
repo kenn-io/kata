@@ -259,6 +259,7 @@ var storageScenarios = []scenario{
 	{name: "federation read refuses non-date features", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "ReadFederation"}, run: checkFederationReadRefusesNonDateFeatures},
 	{name: "federation read stops before unsupported event", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "ReadFederation"}, run: checkFederationReadStopsBeforeUnsupportedEvent},
 	{name: "federation metadata zoned date after purge", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "PurgeIssue", "ReadFederation", "FederationBindingByProject"}, run: checkFederationMetadataZonedDateAfterPurge},
+	{name: "federation metadata attachment after purge", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "PurgeIssue", "ReadFederation", "FederationBindingByProject"}, run: checkFederationMetadataAttachmentAfterPurge},
 	{name: "federation metadata moved zoned date history", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "PatchIssueMetadata", "MoveIssueProject", "ReadFederation"}, run: checkFederationMetadataMovedZonedDateHistory},
 	{name: "peer ingest committed events", methods: []string{"IngestFederationEvents"}, run: checkPeerIngestCommittedEvents},
 	{name: "issue events require header identity", methods: []string{"CreateProject", "EnableProjectFederation", "EventsByUIDs", "IngestFederationEvents", "InsertRemoteEvents"}, run: checkIssueEventsRequireHeaderIdentity},

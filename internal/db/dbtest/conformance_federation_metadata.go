@@ -49,6 +49,32 @@ func checkFederationMetadataZonedDateAfterPurge(t *testing.T, store db.Storage) 
 	return nil
 }
 
+func checkFederationMetadataAttachmentAfterPurge(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "hub-attachment")
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "retained", Author: "worker", Metadata: map[string]jsontext.Value{"attachment.file": jsontext.Value(`{"name":"file.pdf","media_type":"application/pdf","size":7,"docbank_version":"6f1c2e8a-2222-4222-8222-222222222222","origin":"01ARZ3NDEKTSV4RRFFQ69G5FAV"}`)}})
+	require.NoError(t, err)
+	purged, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "purged", Author: "worker"})
+	require.NoError(t, err)
+	binding, err := store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	_, err = store.PurgeIssue(ctx, purged.ID, "worker", nil)
+	require.NoError(t, err)
+	params := db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueMoveEventFeature + "," + db.IssueDateZoneEventFeature}
+	_, err = store.ReadFederation(ctx, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.DocbankOriginEventFeature)
+	after, err := store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, binding.ReplayHorizonEventID, after.ReplayHorizonEventID)
+	params.Features = db.SupportedEventFeatures
+	result, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.Greater(t, result.Binding.ReplayHorizonEventID, binding.ReplayHorizonEventID)
+	return nil
+}
+
 func checkFederationMetadataMovedZonedDateHistory(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	t.Run("rewrite", func(t *testing.T) {
