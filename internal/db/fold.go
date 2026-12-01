@@ -724,15 +724,26 @@ func (p *FoldProjection) setLink(from, to, typ string, present bool, clock FoldC
 	if typ == "related" && from > to {
 		from, to = to, from
 	}
-	if typ == "parent" && present {
-		p.clearOlderParents(from, to, clock)
+	if typ == "parent" {
+		if present {
+			p.clearOlderParents(from, to, clock)
+		}
+		if p.parentsByChild == nil {
+			p.parentsByChild = make(map[string]map[string]struct{})
+		}
+		if p.parentsByChild[from] == nil {
+			p.parentsByChild[from] = make(map[string]struct{})
+		}
+		p.parentsByChild[from][to] = struct{}{}
 	}
 	p.Links[FoldLinkKey{FromUID: from, ToUID: to, Type: typ}] = FoldElementState{Present: present, Clock: clock, Author: author, CreatedAt: createdAt}
 }
 
 func (p *FoldProjection) clearOlderParents(childUID, keepParentUID string, clock FoldClock) {
-	for key, state := range p.Links {
-		if key.Type != "parent" || key.FromUID != childUID || key.ToUID == keepParentUID || !state.Present {
+	for parentUID := range p.parentsByChild[childUID] {
+		key := FoldLinkKey{FromUID: childUID, ToUID: parentUID, Type: "parent"}
+		state := p.Links[key]
+		if parentUID == keepParentUID || !state.Present {
 			continue
 		}
 		if compareClock(state.Clock, clock) > 0 {

@@ -40,6 +40,7 @@ type FoldProjection struct {
 	Warnings            []string
 	cronBlockedProjects map[string]error
 	cronAuthors         map[string]foldCronAuthorCandidate
+	parentsByChild      map[string]map[string]struct{}
 }
 
 // FoldCronJob retains project identity alongside the winning job document.
