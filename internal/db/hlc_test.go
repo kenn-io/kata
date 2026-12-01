@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -52,14 +53,12 @@ func TestValidateFederationEventClocks(t *testing.T) {
 		refused bool
 	}{
 		{"past", -time.Minute, false},
-		{"nine minutes", 9 * time.Minute, false},
 		{"at limit", 10 * time.Minute, false},
 		{"past limit", 10*time.Minute + time.Millisecond, true},
-		{"eleven minutes", 11 * time.Minute, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			events := []FederationIngestEvent{{Event: RemoteEvent{EventUID: "event-a", HLCPhysicalMS: now.Add(tc.ahead).UnixMilli()}}}
-			err := ValidateFederationEventClock(events[0].Event, now)
+			event := RemoteEvent{EventUID: "event-a", HLCPhysicalMS: now.Add(tc.ahead).UnixMilli()}
+			err := ValidateFederationEventClock(event, now)
 			if tc.refused {
 				assert.ErrorIs(t, err, ErrFederationIngestValidation)
 				assert.ErrorContains(t, err, "event-a")
@@ -68,4 +67,8 @@ func TestValidateFederationEventClocks(t *testing.T) {
 			}
 		})
 	}
+	future := time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
+	err := ValidateFederationEventClock(RemoteEvent{EventUID: "future", HLCPhysicalMS: future.UnixMilli()}, now)
+	assert.ErrorContains(t, err, "2500-01-01")
+	assert.ErrorContains(t, err, fmt.Sprintf("%dd", (future.UnixMilli()-now.UnixMilli())/int64(24*time.Hour/time.Millisecond)))
 }

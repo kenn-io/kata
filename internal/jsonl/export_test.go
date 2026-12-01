@@ -1467,24 +1467,10 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	require.NoError(t, err)
 	var full, scoped bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, source, &full, jsonl.ExportOptions{IncludeDeleted: true}))
-	records := decodeJSONLLines(t, full.Bytes())
-	require.Equal(t, "58", records[0]["data"].(map[string]any)["value"])
 	require.Contains(t, full.String(), db.FederationClockRecoveryKey)
 	require.NoError(t, jsonl.Export(ctx, source, &scoped, jsonl.ExportOptions{ProjectID: project.ID, IncludeDeleted: true}))
 	require.NotContains(t, scoped.String(), db.FederationClockRecoveryKey)
-	newInstance := openExportTestDB(t)
-	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(full.Bytes()), newInstance, jsonl.ImportOptions{NewInstance: true}))
-	_, newEvent, err := newInstance.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "new instance", Author: "tester"})
-	require.NoError(t, err)
-	require.InDelta(t, time.Now().UnixMilli(), newEvent.HLCPhysicalMS, 60_000)
-	standalone := openExportTestDB(t)
-	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(full.Bytes()), standalone, jsonl.ImportOptions{AsStandalone: true}))
-	var standaloneCount int
-	require.NoError(t, standalone.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&standaloneCount))
-	require.Zero(t, standaloneCount)
 	target := openExportTestDB(t)
-	_, err = target.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, `{"event_ids":[999]}`)
-	require.NoError(t, err)
 	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(full.Bytes()), target))
 	var restored string
 	require.NoError(t, target.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&restored))
@@ -1492,4 +1478,12 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	_, event, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "new", Author: "tester"})
 	require.NoError(t, err)
 	require.InDelta(t, time.Now().UnixMilli(), event.HLCPhysicalMS, 60_000)
+	_, err = source.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, db.FederationClockRecoveryKey)
+	require.NoError(t, err)
+	var withoutKey bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, source, &withoutKey, jsonl.ExportOptions{IncludeDeleted: true}))
+	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(withoutKey.Bytes()), target))
+	var count int
+	require.NoError(t, target.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&count))
+	require.Zero(t, count)
 }

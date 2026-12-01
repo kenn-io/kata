@@ -38,7 +38,7 @@ func BenchmarkFederationIngestWriterInterval(b *testing.B) {
 					b.StopTimer()
 					events := make([]db.FederationIngestEvent, batch)
 					for j := range events {
-						clock := baseClock + int64(history+i*batch+j+1)
+						clock := baseClock + int64(history+(i*batch+j+1)%1000)
 						payload := fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d-%d"}`, issue.UID, i, j)
 						events[j] = db.FederationIngestEvent{SourceEventID: int64(i*batch + j + 1), Event: incrementalRemoteEvent(b, p, issue.UID, "issue.updated", payload, clock)}
 					}
@@ -120,7 +120,7 @@ func BenchmarkFederationIngestHistory(b *testing.B) {
 					b.StopTimer()
 					events := make([]db.FederationIngestEvent, batch)
 					for j := range events {
-						events[j] = db.FederationIngestEvent{SourceEventID: int64(i*batch + j + 1), Event: incrementalRemoteEvent(b, p, issue.UID, "issue.updated", fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d-%d"}`, issue.UID, i, j), baseClock+int64(history+i*batch+j+1))}
+						events[j] = db.FederationIngestEvent{SourceEventID: int64(i*batch + j + 1), Event: incrementalRemoteEvent(b, p, issue.UID, "issue.updated", fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d-%d"}`, issue.UID, i, j), baseClock+int64(history+(i*batch+j+1)%1000))}
 					}
 					b.StartTimer()
 					pprof.Do(b.Context(), pprof.Labels("phase", "ingest"), func(ctx context.Context) {
