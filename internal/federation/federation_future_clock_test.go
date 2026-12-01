@@ -3,7 +3,6 @@ package federation
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
@@ -78,7 +77,7 @@ func TestDirectPushFutureClockQuarantinesBatch(t *testing.T) {
 			future, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, Title: "future", Author: "worker"})
 			require.NoError(t, err)
 			event.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-			hash, err := db.EventContentHash(db.EventHashInput{UID: event.UID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, ProjectName: event.ProjectName, IssueUID: event.IssueUID, RelatedIssueUID: event.RelatedIssueUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat), Payload: jsontext.Value(event.Payload)})
+			hash, err := db.RemoteEventContentHash(db.RemoteEventFromStored(event))
 			require.NoError(t, err)
 			_, err = spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms = ?, content_hash = ? WHERE uid = ?`, event.HLCPhysicalMS, hash, event.UID)
 			require.NoError(t, err)

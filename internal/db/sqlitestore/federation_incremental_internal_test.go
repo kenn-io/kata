@@ -32,6 +32,9 @@ func incrementalTestStore(t testing.TB) (*Store, db.Project, db.Issue) {
 	return d, p, issue
 }
 
+// incrementalEventClock sorts after local fixture writes while staying within the hub limit.
+func incrementalEventClock() int64 { return time.Now().Add(time.Minute).UnixMilli() }
+
 func incrementalRemoteEvent(t testing.TB, p db.Project, issueUID, typ, payload string, clock int64) db.RemoteEvent {
 	t.Helper()
 	eventUID, err := katauid.New()
@@ -68,7 +71,7 @@ func TestFederationIngestRetriesPreparedSnapshot(t *testing.T) {
 		_, err := d.PatchProjectMetadata(writeCtx, db.PatchProjectMetadataIn{ProjectID: p.ID, Actor: "tester", Patch: map[string]jsontext.Value{"retained": []byte(`true`)}})
 		require.NoError(t, err, "fold preparation must not hold the SQLite writer")
 	}
-	ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", `{"issue_uid":"`+issue.UID+`","title":"updated"}`, 9_000_000_000_000)
+	ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", `{"issue_uid":"`+issue.UID+`","title":"updated"}`, incrementalEventClock())
 	result, err := d.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: ev.OriginInstanceUID,
 		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: ev}}})
 	require.NoError(t, err)
@@ -95,7 +98,7 @@ func TestFederationIngestSucceedsWhenEveryPreparedSnapshotIsStale(t *testing.T) 
 			Patch: map[string]jsontext.Value{"write": []byte(strconv.Itoa(competingWrites))}})
 		require.NoError(t, err, "the competing write must commit while ingestion prepares")
 	}
-	ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", `{"issue_uid":"`+issue.UID+`","title":"updated"}`, 9_000_000_000_000)
+	ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", `{"issue_uid":"`+issue.UID+`","title":"updated"}`, incrementalEventClock())
 	result, err := d.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: ev.OriginInstanceUID,
 		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: ev}}})
 	require.NoError(t, err)
@@ -150,7 +153,7 @@ VALUES('example:remote','remote-issue','issue',?,?)`, p.ID, issue.ID)
 	require.NoError(t, err)
 
 	ev := incrementalRemoteEvent(t, p, issue.UID, "issue.closed",
-		`{"reason":"done","closed_at":"2026-05-23T12:00:00.000Z"}`, 9_000_000_000_000)
+		`{"reason":"done","closed_at":"2026-05-23T12:00:00.000Z"}`, incrementalEventClock())
 	result, err := d.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: p.ID, SpokeInstanceUID: ev.OriginInstanceUID,
 		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: ev}},
@@ -359,10 +362,11 @@ func checkFederationSequence(t *testing.T, data []byte) {
 	require.NoError(t, err)
 	reference := cloneIncrementalStore(t, d)
 	uids := []string{initial.UID, "01HZNQ7VFPK1XGD8R5MABC0001", "01HZNQ7VFPK1XGD8R5MABC0002", "01HZNQ7VFPK1XGD8R5MABC0003"}
+	baseClock := incrementalEventClock()
 	var baseline []db.FederationIngestEvent
 	for i, uid := range uids[1:] {
 		payload := fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"snapshot","body":"","author":"tester","status":"open","created_at":"2026-05-23T12:00:00.000Z","metadata":{},"comments":[{"comment_uid":%q,"author":"tester","body":"baseline","created_at":"2026-05-23T12:00:00.000Z"}],"labels":["baseline"]}`, uid, strings.ToLower(uid[len(uid)-4:]), "01HZNQ7VFPK1XGD8R5MABD000"+strconv.Itoa(i+1))
-		baseline = append(baseline, db.FederationIngestEvent{SourceEventID: int64(i + 1), Event: incrementalRemoteEvent(t, p, uid, "issue.snapshot", payload, 9_000_000_000_000)})
+		baseline = append(baseline, db.FederationIngestEvent{SourceEventID: int64(i + 1), Event: incrementalRemoteEvent(t, p, uid, "issue.snapshot", payload, baseClock)})
 	}
 	params := db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: baseline[0].Event.OriginInstanceUID, Events: baseline}
 	assertIncrementalBatch(t, d, reference, params)
@@ -376,7 +380,7 @@ func checkFederationSequence(t *testing.T, data []byte) {
 		if typ == "project.metadata_updated" {
 			envelope = ""
 		}
-		ev := incrementalRemoteEvent(t, p, envelope, typ, payload, 9_000_000_000_100+int64(data[pos+2]%40))
+		ev := incrementalRemoteEvent(t, p, envelope, typ, payload, baseClock+100+int64(data[pos+2]%40))
 		if data[pos+3]&16 != 0 {
 			ev = history[int(data[pos+2])%len(history)].Event
 		}
@@ -459,13 +463,14 @@ func TestFederationIncrementalNewEndpointsAndShortIDCollisions(t *testing.T) {
 	first := "01HZNQ7VFPK1XGD8R5MABC0001"
 	second := "01HZNQ7VFPK1XGD8R5MABD0001"
 	third := "01HZNQ7VFPK1XGD8R5MABE0001"
+	baseClock := incrementalEventClock()
 	makeSnapshot := func(project db.Project, uid, target string) db.RemoteEvent {
 		links := "[]"
 		if target != "" {
 			links = fmt.Sprintf(`[{"type":"related","to_issue_uid":%q,"author":"tester","created_at":"2020-01-01T00:00:00.000Z"}]`, target)
 		}
 		payload := fmt.Sprintf(`{"uid":%q,"short_id":"0001","title":"snapshot","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z","links":%s}`, uid, links)
-		return incrementalRemoteEvent(t, project, uid, "issue.snapshot", payload, 9_000_000_000_000)
+		return incrementalRemoteEvent(t, project, uid, "issue.snapshot", payload, baseClock)
 	}
 	events := []db.FederationIngestEvent{{SourceEventID: 1, Event: makeSnapshot(p, first, second)}, {SourceEventID: 2, Event: makeSnapshot(p, second, third)}}
 	params := db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: events[0].Event.OriginInstanceUID, Events: events}
@@ -506,7 +511,7 @@ func TestFederationIngestOnlyMaterializesTouchedIssues(t *testing.T) {
 			_, err = d.ExecContext(ctx, `UPDATE projects SET metadata='{"retained":true}' WHERE id=?`, p.ID)
 			require.NoError(t, err)
 			reference := cloneIncrementalStore(t, d)
-			clock := int64(9_000_000_000_000)
+			clock := incrementalEventClock()
 			if older {
 				clock = 1
 			}
@@ -544,7 +549,7 @@ func TestFederationIngestOnlyMaterializesTouchedIssues(t *testing.T) {
 // object before validating and applying it.
 func TestFederationIngestAcceptsEmptyPayload(t *testing.T) {
 	d, p, issue := incrementalTestStore(t)
-	ev := incrementalRemoteEvent(t, p, issue.UID, "issue.reopened", `{}`, 9_000_001_000_000)
+	ev := incrementalRemoteEvent(t, p, issue.UID, "issue.reopened", `{}`, incrementalEventClock())
 	ev.Payload = nil
 	result, err := d.IngestFederationEvents(t.Context(), db.FederationIngestParams{
 		ProjectID: p.ID, SpokeInstanceUID: ev.OriginInstanceUID,

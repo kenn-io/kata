@@ -14,7 +14,7 @@ func TestFederationIngestRechecksCurrentProjectAfterConcurrentMove(t *testing.T)
 	require.NoError(t, err)
 	_, err = d.EnableProjectFederation(ctx, target.ID, "tester")
 	require.NoError(t, err)
-	event := incrementalRemoteEvent(t, source, issue.UID, "issue.updated", `{"issue_uid":"`+issue.UID+`","title":"Unapproved moved update"}`, 9_000_000_000_000)
+	event := incrementalRemoteEvent(t, source, issue.UID, "issue.updated", `{"issue_uid":"`+issue.UID+`","title":"Unapproved moved update"}`, incrementalEventClock())
 	grant, err := d.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: event.OriginInstanceUID, ProjectID: &source.ID, Capabilities: "push,pull", Actor: "tester"})
 	require.NoError(t, err)
 	attempts := 0

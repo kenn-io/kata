@@ -36,8 +36,9 @@ func TestFederationIngestUnrelatedHistoryPageBudget(t *testing.T) {
 	}
 	var small int
 	for _, history := range []int{100, 10_000} {
-		seedFederationBenchmarkHistory(t, d, p, history)
-		ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d"}`, issue.UID, history), int64(9_000_001_000_000+history))
+		baseClock := incrementalEventClock()
+		seedFederationBenchmarkHistory(t, d, p, history, baseClock)
+		ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d"}`, issue.UID, history), baseClock+int64(history+1))
 		pages(true)
 		result, err := d.IngestFederationEvents(t.Context(), db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: ev.OriginInstanceUID, Events: []db.FederationIngestEvent{{SourceEventID: int64(history), Event: ev}}})
 		require.NoError(t, err)

@@ -27,7 +27,7 @@ func TestFederationSlowPreparationReachesLockedFallback(t *testing.T) {
 				other, err := d.CreateProject(ctx, "other-project")
 				require.NoError(t, err)
 				ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated",
-					fmt.Sprintf(`{"issue_uid":%q,"title":"updated"}`, issue.UID), 9_000_000_000_000)
+					fmt.Sprintf(`{"issue_uid":%q,"title":"updated"}`, issue.UID), incrementalEventClock())
 				if direction == "pull" {
 					_, err := d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{ev})
 					require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestFederationPreparationStopsOnCancellation(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					d, p, issue := incrementalTestStore(t)
 					ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated",
-						fmt.Sprintf(`{"issue_uid":%q,"title":"updated"}`, issue.UID), 9_000_000_000_000)
+						fmt.Sprintf(`{"issue_uid":%q,"title":"updated"}`, issue.UID), incrementalEventClock())
 					if direction == "pull" {
 						_, err := d.InsertRemoteEvents(t.Context(), p.ID, []db.RemoteEvent{ev})
 						require.NoError(t, err)
@@ -121,7 +121,7 @@ func TestFederationPreparationRechecksFenceOnRetry(t *testing.T) {
 			other, err := d.CreateProject(t.Context(), "other-project")
 			require.NoError(t, err)
 			ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated",
-				fmt.Sprintf(`{"issue_uid":%q,"title":"updated"}`, issue.UID), 9_000_000_000_000)
+				fmt.Sprintf(`{"issue_uid":%q,"title":"updated"}`, issue.UID), incrementalEventClock())
 			if direction == "pull" {
 				_, err := d.InsertRemoteEvents(t.Context(), p.ID, []db.RemoteEvent{ev})
 				require.NoError(t, err)

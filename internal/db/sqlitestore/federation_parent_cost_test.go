@@ -50,7 +50,7 @@ func TestFederationIngestOrdinaryParentAssignmentAvoidsTrackerQuery(t *testing.T
 	original := d.DB
 	d.DB = sql.OpenDB(capture)
 	t.Cleanup(func() { require.NoError(t, original.Close()) })
-	event := incrementalRemoteEvent(t, project, child.UID, "issue.linked", `{"type":"parent","from_uid":"`+child.UID+`","to_uid":"`+parent.UID+`"}`, 9_000_000_000_000)
+	event := incrementalRemoteEvent(t, project, child.UID, "issue.linked", `{"type":"parent","from_uid":"`+child.UID+`","to_uid":"`+parent.UID+`"}`, incrementalEventClock())
 	result, err := d.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: event.OriginInstanceUID, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Accepted)

@@ -60,15 +60,16 @@ func TestCronMixedMaterializationMatchesFullFold(t *testing.T) {
 			t.Run(fmt.Sprintf("pull=%t/%s", pull, scenario), func(t *testing.T) {
 				ctx := t.Context()
 				d, p, issue := incrementalTestStore(t)
+				baseClock := incrementalEventClock()
 				other, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "untouched", Author: "tester", Labels: []string{"retained"}})
 				require.NoError(t, err)
 				_, _, err = d.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "tester", Body: "retained comment"})
 				require.NoError(t, err)
-				first := cronPullWorkflow(t, p, "retained winner", 9_000_001_000_100)
+				first := cronPullWorkflow(t, p, "retained winner", baseClock+100)
 				baseline := []db.RemoteEvent{first}
 				if scenario == "snapshot" {
-					first = cronPullWorkflow(t, p, "created", 9_000_001_000_100)
-					edit := incrementalRemoteEvent(t, p, "", "cron.workflow.updated", string(cronPullWorkflow(t, p, "retained winner", 9_000_001_000_101).Payload), 9_000_001_000_101)
+					first = cronPullWorkflow(t, p, "created", baseClock+100)
+					edit := incrementalRemoteEvent(t, p, "", "cron.workflow.updated", string(cronPullWorkflow(t, p, "retained winner", baseClock+101).Payload), baseClock+101)
 					baseline = []db.RemoteEvent{first, edit}
 				}
 				_, err = d.InsertRemoteEvents(ctx, p.ID, baseline)
@@ -101,10 +102,10 @@ func TestCronMixedMaterializationMatchesFullFold(t *testing.T) {
 				if scenario == "reset" {
 					require.NoError(t, d.ResetFederatedProject(ctx, p.ID, 1, 1))
 				}
-				clock := int64(9_000_001_000_200)
+				clock := baseClock + 200
 				wantName := "incoming winner"
 				if scenario == "older" {
-					clock = 9_000_001_000_050
+					clock = baseClock + 50
 					wantName = "retained winner"
 				}
 				cronEvent := incrementalRemoteEvent(t, p, "", "cron.workflow.updated", strings.ReplaceAll(string(cronPullWorkflow(t, p, "incoming winner", clock).Payload), `"author":"tester"`, `"author":"editor"`), clock)
@@ -112,11 +113,11 @@ func TestCronMixedMaterializationMatchesFullFold(t *testing.T) {
 					cronEvent = cronPullWorkflow(t, p, "incoming winner", clock)
 				}
 				if scenario == "observation" {
-					retained := cronMixedObservation(t, p, issue.UID, first.EventUID, "failed", 2, 9_000_001_000_130)
+					retained := cronMixedObservation(t, p, issue.UID, first.EventUID, "failed", 2, baseClock+130)
 					_, err := d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{retained})
 					require.NoError(t, err)
 					require.NoError(t, d.MaterializeFederatedProject(ctx, p.ID))
-					cronEvent = cronMixedObservation(t, p, issue.UID, first.EventUID, "succeeded", 1, 9_000_001_000_120)
+					cronEvent = cronMixedObservation(t, p, issue.UID, first.EventUID, "succeeded", 1, baseClock+120)
 					wantName = "retained winner"
 				}
 				if scenario == "snapshot" {
@@ -128,22 +129,22 @@ func TestCronMixedMaterializationMatchesFullFold(t *testing.T) {
 					require.NoError(t, err)
 					// The snapshot envelope is newer, but its original clock cannot beat
 					// the later retained edit.
-					cronEvent = incrementalRemoteEvent(t, p, "", "cron.workflow.snapshot", string(payload), 9_000_001_000_300)
+					cronEvent = incrementalRemoteEvent(t, p, "", "cron.workflow.snapshot", string(payload), baseClock+300)
 					wantName = "retained winner"
 				}
-				issueEvent := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", `{"title":"mixed changed"}`, 9_000_001_000_400)
+				issueEvent := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", `{"title":"mixed changed"}`, baseClock+400)
 				if scenario == "reset" {
-					issueEvent = incrementalRemoteEvent(t, p, issue.UID, "issue.snapshot", fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"mixed changed","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`, issue.UID, issue.ShortID), 9_000_001_000_400)
+					issueEvent = incrementalRemoteEvent(t, p, issue.UID, "issue.snapshot", fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"mixed changed","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`, issue.UID, issue.ShortID), baseClock+400)
 				}
 				page := []db.RemoteEvent{issueEvent, cronEvent}
 				if scenario == "reset" {
 					page = []db.RemoteEvent{cronEvent, issueEvent}
 				}
 				if scenario == "links" {
-					page = append(page, incrementalRemoteEvent(t, p, issue.UID, "issue.linked", fmt.Sprintf(`{"from_uid":%q,"to_uid":%q,"type":"related"}`, issue.UID, other.UID), 9_000_001_000_450))
+					page = append(page, incrementalRemoteEvent(t, p, issue.UID, "issue.linked", fmt.Sprintf(`{"from_uid":%q,"to_uid":%q,"type":"related"}`, issue.UID, other.UID), baseClock+450))
 				}
 				if scenario == "project-wide" {
-					page = append(page, incrementalRemoteEvent(t, p, "", "project.metadata_updated", `{"diff":{"wide":{"from":null,"to":true}}}`, 9_000_001_000_500))
+					page = append(page, incrementalRemoteEvent(t, p, "", "project.metadata_updated", `{"diff":{"wide":{"from":null,"to":true}}}`, baseClock+500))
 				}
 				reference := cloneIncrementalStore(t, d)
 				if pull {

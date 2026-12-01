@@ -2,6 +2,7 @@ package sqlitestore_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -27,7 +28,7 @@ func TestFederationIngestDoesNotRewriteUnchangedComments(t *testing.T) {
  BEGIN SELECT RAISE(ABORT, 'unchanged comment rewritten'); END`)
 	require.NoError(t, err)
 	spokeUID := newTestUID(t)
-	ev := ingestEventWithPayload(t, p.UID, p.Name, spokeUID, &issue.UID, nil, "issue.updated", 9_000_000_000_000,
+	ev := ingestEventWithPayload(t, p.UID, p.Name, spokeUID, &issue.UID, nil, "issue.updated", time.Now().Add(time.Minute).UnixMilli(),
 		`{"issue_uid":"`+issue.UID+`","title":"updated"}`)
 	_, err = d.IngestFederationEvents(ctx, ingestParams(p.ID, spokeUID, ev))
 	require.NoError(t, err)

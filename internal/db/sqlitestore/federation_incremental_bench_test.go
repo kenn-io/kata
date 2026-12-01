@@ -26,7 +26,8 @@ func BenchmarkFederationIngestWriterInterval(b *testing.B) {
 		for _, batch := range []int{1, 10, 100} {
 			b.Run(fmt.Sprintf("history=%d/batch=%d", history, batch), func(b *testing.B) {
 				d, p, issue := incrementalTestStore(b)
-				seedFederationBenchmarkHistory(b, d, p, history)
+				baseClock := incrementalEventClock()
+				seedFederationBenchmarkHistory(b, d, p, history, baseClock)
 				reference := cloneIncrementalStore(b, d)
 				ctx := b.Context()
 				var writerStart time.Time
@@ -37,7 +38,7 @@ func BenchmarkFederationIngestWriterInterval(b *testing.B) {
 					b.StopTimer()
 					events := make([]db.FederationIngestEvent, batch)
 					for j := range events {
-						clock := int64(9_000_000_100_000 + i*batch + j)
+						clock := baseClock + int64(history+i*batch+j+1)
 						payload := fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d-%d"}`, issue.UID, i, j)
 						events[j] = db.FederationIngestEvent{SourceEventID: int64(i*batch + j + 1), Event: incrementalRemoteEvent(b, p, issue.UID, "issue.updated", payload, clock)}
 					}
@@ -64,7 +65,7 @@ func BenchmarkFederationIngestWriterInterval(b *testing.B) {
 	}
 }
 
-func seedFederationBenchmarkHistory(b testing.TB, d *Store, p db.Project, count int) {
+func seedFederationBenchmarkHistory(b testing.TB, d *Store, p db.Project, count int, baseClock int64) {
 	b.Helper()
 	ctx := b.Context()
 	tx, err := d.BeginTx(ctx, nil)
@@ -97,7 +98,7 @@ func seedFederationBenchmarkHistory(b testing.TB, d *Store, p db.Project, count 
 		} else {
 			payload = fmt.Sprintf(`{"issue_uid":%q,"title":"history work"}`, issueUID)
 		}
-		ev := incrementalRemoteEvent(b, p, issueUID, typ, payload, 9_000_000_000_000+int64(i))
+		ev := incrementalRemoteEvent(b, p, issueUID, typ, payload, baseClock+int64(i))
 		inserted, err := insertFederationEventTx(ctx, tx, p.ID, p.Name, ev, validator)
 		require.NoError(b, err)
 		require.True(b, inserted)
@@ -112,13 +113,14 @@ func BenchmarkFederationIngestHistory(b *testing.B) {
 		for _, batch := range []int{1, 13} {
 			b.Run(fmt.Sprintf("history=%d/batch=%d", history, batch), func(b *testing.B) {
 				d, p, issue := incrementalTestStore(b)
-				seedFederationBenchmarkHistory(b, d, p, history)
+				baseClock := incrementalEventClock()
+				seedFederationBenchmarkHistory(b, d, p, history, baseClock)
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					b.StopTimer()
 					events := make([]db.FederationIngestEvent, batch)
 					for j := range events {
-						events[j] = db.FederationIngestEvent{SourceEventID: int64(i*batch + j + 1), Event: incrementalRemoteEvent(b, p, issue.UID, "issue.updated", fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d-%d"}`, issue.UID, i, j), int64(9_000_001_000_000+i*batch+j))}
+						events[j] = db.FederationIngestEvent{SourceEventID: int64(i*batch + j + 1), Event: incrementalRemoteEvent(b, p, issue.UID, "issue.updated", fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d-%d"}`, issue.UID, i, j), baseClock+int64(history+i*batch+j+1))}
 					}
 					b.StartTimer()
 					pprof.Do(b.Context(), pprof.Labels("phase", "ingest"), func(ctx context.Context) {
