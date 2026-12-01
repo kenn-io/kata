@@ -64,6 +64,7 @@ var storageScenarios = []scenario{
 	{name: "argv job workflow admission", runWithBackend: checkArgvJobWorkflowAdmission},
 	{name: "argv snapshot held revision", methods: []string{"CreateProject", "PutCronWorkflow", "PutCronJob", "ObserveCronRun", "EventsByUIDs", "CronWorkflow", "ListCronWorkflows", "ListCronWorkflowCatalog"}, runWithBackend: checkArgvSnapshotHeldRevision},
 	{name: "argv projection repair", methods: []string{"CreateProject"}, runWithBackend: checkArgvProjectionRepair},
+	{name: "restored unsupported workflow catalog", methods: []string{"CreateProject", "PutCronWorkflow", "ImportReplay", "ProjectByUID", "CronWorkflow", "EventsByUIDs", "ListCronWorkflows", "ListCronWorkflowCatalog"}, runWithBackend: checkRestoredUnsupportedWorkflowCatalog},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},
 	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchTokenizerWords},
 	{name: "setup finished delivery", methods: []string{"PrepareSetupFinished", "CompleteSetupFinished", "SystemProject", "CloseIssue", "SoftDeleteIssue", "RemoveProject"}, runWithBackend: checkSetupFinishedDelivery},

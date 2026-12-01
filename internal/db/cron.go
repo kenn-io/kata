@@ -75,8 +75,9 @@ type CronList struct {
 
 // CronWorkflowCatalog is one pass over a project's workflow rows. Workflows
 // matches what ListCronWorkflows returns. HeldUIDs names the rows that list
-// omits because current rules cannot represent them, under the same tombstone
-// policy as the list.
+// omits because current rules cannot represent them, and workflows whose
+// latest retained revision has no row for the same reason, under the same
+// tombstone policy as the list.
 type CronWorkflowCatalog struct {
 	Workflows []CronWorkflow
 	HeldUIDs  []string
