@@ -574,7 +574,7 @@ func TestClaimFailureDoesNotFailSuccessfulPullOrObserver(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
 			if code == http.StatusServiceUnavailable {
-				require.EqualValues(t, 3, fleet.requests.Load())
+				require.EqualValues(t, 4, fleet.requests.Load())
 				_, ok := retries.FederationSyncRetry(project.ID)
 				require.False(t, ok)
 			}
@@ -586,35 +586,6 @@ func TestClaimFailureDoesNotFailSuccessfulPullOrObserver(t *testing.T) {
 			require.Nil(t, status.LastErrorAt)
 		})
 	}
-}
-
-func TestClaim503DoesNotHidePullFailure(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.throttleClaims.Store(true)
-	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
-	require.NoError(t, err)
-	_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-	require.NoError(t, err)
-	retries := newSyncRetries(noJitter)
-	var observed error
-	fleet.runner.OnSpokeResult = func(_ int64, err error) { observed = err }
-	_, _, _, err = fleet.runner.runOnce(ctx, nil, nil, retries)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "503")
-	require.ErrorContains(t, err, "403")
-	require.ErrorContains(t, observed, "403")
-	require.NotContains(t, observed.Error(), "503")
-	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Nil(t, status.LastPullSuccessAt)
-	require.NotNil(t, status.LastError)
-	require.Contains(t, *status.LastError, "403")
-	retry, ok := retries.FederationSyncRetry(project.ID)
-	require.True(t, ok)
-	require.Equal(t, syncRetryRefused, retry.Reason)
-	require.Equal(t, fleet.now.Add(time.Minute), retry.NextAttemptAt)
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.
@@ -647,75 +618,6 @@ func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	require.ErrorContains(t, err, "disk full")
 	_, _, retryAfter := classifySyncRetry(err)
 	require.Equal(t, 2*time.Minute, retryAfter)
-}
-
-func (failingClaimAttemptStore) MarkPendingClaimThrottled(context.Context, string, string, time.Time, time.Duration) error {
-	return errors.New("disk full")
-}
-
-type failingClaimRejectionStore struct{ *sqlitestore.Store }
-
-func (failingClaimRejectionStore) RejectPendingClaim(context.Context, string, string, time.Time) error {
-	return errors.New("claim rejection write failed")
-}
-
-func TestClaim503DoesNotHideAnotherClaimWriteFailure(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	first, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "old claim", Author: "worker"})
-	require.NoError(t, err)
-	fleet.pass(ctx, newSyncRetries(noJitter))
-	second, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "other claim", Author: "worker"})
-	require.NoError(t, err)
-	params := pendingClaimParams(fleet.store, project.ID, first.ShortID, "worker")
-	params.Now = time.Now().Add(-8 * 24 * time.Hour)
-	_, err = fleet.store.EnqueuePendingClaim(ctx, params)
-	require.NoError(t, err)
-	_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, second.ShortID, "worker"))
-	require.NoError(t, err)
-	fleet.missingClaimUID = first.UID
-	fleet.throttleClaims.Store(true)
-	fleet.runner.DB = failingClaimRejectionStore{fleet.store}
-	var observed error
-	fleet.runner.OnSpokeResult = func(_ int64, err error) { observed = err }
-	fleet.pass(ctx, newSyncRetries(noJitter))
-	require.ErrorContains(t, observed, "claim rejection write failed")
-	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.NotNil(t, status.LastError)
-	require.Contains(t, *status.LastError, "claim rejection write failed")
-}
-
-func TestClaim503AttemptWriteFailureKeepsBindingRetry(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.throttleClaims.Store(true)
-	for i := range 2 {
-		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-		require.NoError(t, err)
-		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-		require.NoError(t, err)
-	}
-	fleet.runner.DB = failingClaimAttemptStore{fleet.store}
-	retries := newSyncRetries(noJitter)
-	var observed error
-	fleet.runner.OnSpokeResult = func(_ int64, err error) { observed = err }
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
-	require.True(t, hubAskedToWait(observed), "the hub's 503 survives: %v", observed)
-	require.ErrorContains(t, observed, "disk full")
-	_, _, retryAfter := classifySyncRetry(observed)
-	require.Equal(t, 2*time.Minute, retryAfter)
-	retry, ok := retries.FederationSyncRetry(project.ID)
-	require.True(t, ok)
-	require.Equal(t, fleet.now.Add(2*time.Minute), retry.NextAttemptAt)
-	fleet.now = fleet.now.Add(30 * time.Second)
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
 }
 
 // failingCredentialStore cannot read any credential.

@@ -332,9 +332,7 @@ var alreadyImplemented = map[string]bool{
 	"MaxFederationBaselineEventID":         true, // events.go
 	"MaxLocalOriginEventID":                true, // events.go
 	"MarkClaimStatusRefreshError":          true, // claims_pending.go
-	"MarkPendingClaimAccepted":             true, // claims_pending.go
 	"MarkPendingClaimAttempt":              true, // claims_pending.go
-	"MarkPendingClaimThrottled":            true, // claims_pending.go
 	"MaterializeNext":                      true, // recurrences.go
 	"MergeProjects":                        true, // project_merge.go
 	"MoveIssueProject":                     true, // project_move.go

@@ -34,7 +34,7 @@ var inPlaceUpgrades = []struct {
 	{53, 54, nil, nil, nil, nil},
 	{54, 55, nil, nil, nil, nil},
 	{55, 56, nil, nil, nil, nil},
-	{56, 57, nil, nil, nil, []string{`ALTER TABLE pending_claim_requests ADD COLUMN accepted_upstream INTEGER NOT NULL DEFAULT 0`, `ALTER TABLE pending_claim_requests ADD COLUMN retry_delay_ms INTEGER NOT NULL DEFAULT 0`}},
+	{56, 57, nil, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

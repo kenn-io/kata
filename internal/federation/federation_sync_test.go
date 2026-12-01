@@ -3813,11 +3813,7 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 			for _, code := range codes {
 				status = code
 				err = retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil)
-				if code == 503 {
-					require.Error(t, err)
-				} else {
-					require.NoError(t, err)
-				}
+				require.NoError(t, err)
 				requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 				require.NoError(t, err)
 				if !tc.remaining {
@@ -3884,67 +3880,18 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 	}
 }
 
-func TestPendingClaimRetry429PreservesRetryAfter(t *testing.T) {
-	ctx := t.Context()
-	spoke := testenv.New(t)
-	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-throttled")
-	pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client"))
-	require.NoError(t, err)
-	calls := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		w.Header().Set("Retry-After", "1800")
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	t.Cleanup(hub.Close)
-	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
-	require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
-	queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, queued, 1)
-	require.NotNil(t, queued[0].LastError)
-	message := *queued[0].LastError
-	require.NoError(t, spoke.DB.MarkPendingClaimThrottled(ctx, pending.RequestUID, message, time.Now().Add(-16*time.Minute), 30*time.Minute))
-	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
-	require.Equal(t, 1, calls)
-	require.NoError(t, spoke.DB.MarkPendingClaimThrottled(ctx, pending.RequestUID, message, time.Now().Add(-31*time.Minute), 30*time.Minute))
-	require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
-	require.Equal(t, 2, calls)
-}
-
-func TestPendingClaimRetryAfterAppliesToOtherClaims(t *testing.T) {
-	ctx := t.Context()
-	spoke := testenv.New(t)
-	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-cooldown")
-	for _, holder := range []string{"first", "second"} {
-		_, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, holder))
-		require.NoError(t, err)
-	}
-	calls := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		w.Header().Set("Retry-After", "60")
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(hub.Close)
-	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
-	require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
-	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
-	assert.Equal(t, 1, calls)
-}
-
 func TestPendingClaimRetryDueRequestBeyondFirstPage(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
 	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-page")
 	now := time.Now().UTC()
-	for i := 0; i < federationPollLimit+1; i++ {
+	for i := range federationPollLimit + 1 {
 		params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, fmt.Sprintf("client-%d", i))
 		params.Now = now.Add(time.Duration(i) * time.Millisecond)
 		pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 		require.NoError(t, err)
 		if i < federationPollLimit {
-			require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, now))
+			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, now))
 		}
 	}
 	calls := 0
@@ -4077,7 +4024,7 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		require.NoError(t, err)
 		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "accepted-cli"))
 		require.NoError(t, err)
-		require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, accepted.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
+		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, accepted.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
 
 		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 

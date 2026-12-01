@@ -63,12 +63,13 @@ and cannot migrate. Preserve those properties in every future migration.
 See [PostgreSQL operations](../operations/postgres.md) for the production
 upgrade ceremony and role grants.
 
-## Schema 57: accepted federation claims
+## Schema 57: federation clock recovery
 
-Schema 57 records upstream acceptance and retry delays for queued claims. Stop
-daemons and imports, back up the database, and run the PostgreSQL migration as
-the schema owner. SQLite upgrades in place. Older binaries cannot open the new
-schema; rollback requires the backup and its matching binary.
+Schema 57 advances the recorded version so older binaries cannot ignore a
+skipped future event when stamping later writes. Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. SQLite upgrades
+in place. Older binaries cannot open schema 57 databases or backups; rollback
+requires a pre-upgrade backup and its matching binary.
 
 ## Schema 30: issue status fields
 

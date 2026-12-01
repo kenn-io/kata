@@ -255,8 +255,6 @@ type PendingClaimRequest struct {
 	RequestedAt       time.Time
 	LastAttemptAt     *time.Time
 	LastError         *string
-	AcceptedUpstream  bool
-	RetryDelayMillis  int64
 	RejectedAt        *time.Time
 	ResolvedAt        *time.Time
 }
