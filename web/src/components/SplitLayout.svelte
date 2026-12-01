@@ -33,7 +33,7 @@
     secondary,
   }: Props = $props()
 
-  let container: HTMLDivElement | null = $state(null)
+  let container = $state<HTMLDivElement | null>(null)
   let containerWidth = $state(0)
   let containerHeight = $state(0)
   let resizeStartSize = 0

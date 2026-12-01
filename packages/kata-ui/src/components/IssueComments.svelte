@@ -119,11 +119,11 @@
           <CommentRelations
             links={comment.backlinks ?? []}
             partial={comment.backlinksPartial ?? false}
-            onOpen={onOpenComment ? (link) => open(link, comment.uid) : undefined}
+            onOpen={onOpenComment ? (link: KataCommentLink) => open(link, comment.uid) : undefined}
           />
           {#if onReplyComment && comment.uid && comment.handle}
             <div class="reply-actions">
-              {#each kinds as kind}<Button
+              {#each kinds as kind (kind)}<Button
                   size="sm"
                   label={kind[0]!.toUpperCase() + kind.slice(1)}
                   disabled={actionsDisabled}

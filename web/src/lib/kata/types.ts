@@ -356,7 +356,7 @@ export interface KataTaskAPI {
     actor: string,
     draft: KataTaskCreateDraft,
     options: KataPinnedDaemonOptions,
-    idempotencyKey?: string | undefined,
+    idempotencyKey?: string,
   ): Promise<KataTaskMutationResponse>
   addComment(
     target: KataTaskMutationTarget,

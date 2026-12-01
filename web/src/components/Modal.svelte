@@ -39,8 +39,8 @@
     footer = undefined,
   }: Props = $props()
 
-  let bodyEl: HTMLElement | null = $state(null)
-  let footEl: HTMLElement | null = $state(null)
+  let bodyEl = $state<HTMLElement | null>(null)
+  let footEl = $state<HTMLElement | null>(null)
 
   $effect(() => {
     if (!open) return

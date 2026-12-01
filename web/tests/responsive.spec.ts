@@ -1,3 +1,4 @@
+import { isRecord } from '../src/test/fetch'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -9,8 +10,11 @@ test('a long server name leaves New task reachable', async ({ page, kata }) => {
     if (headers['x-kata-web-daemon'] === name) headers['x-kata-web-daemon'] = 'example-local'
     if (new URL(route.request().url()).pathname === '/api/v1/ui/daemons') {
       const response = await route.fetch({ headers })
-      const roster = await response.json()
-      for (const daemon of roster.daemons) if (daemon.id === 'example-local') daemon.id = name
+      const roster: unknown = await response.json()
+      const daemons: unknown[] =
+        isRecord(roster) && Array.isArray(roster.daemons) ? roster.daemons : []
+      for (const daemon of daemons)
+        if (isRecord(daemon) && daemon.id === 'example-local') daemon.id = name
       await route.fulfill({ response, json: roster })
     } else await route.continue({ headers })
   })
@@ -185,6 +189,7 @@ test('Settings selection updates keep keyboard focus in view', async ({ page, ka
   await expect(last).toHaveAttribute('aria-selected', 'true')
 
   await first.evaluate((tab) => {
+    if (!(tab instanceof HTMLElement)) throw new Error('Appearance tab is not an HTML element')
     // Move focus before Svelte runs the effect for the new selection.
     tab.click()
     tab.focus()

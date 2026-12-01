@@ -5,19 +5,30 @@ import { setGeneratedFetch } from '../lib/api/client'
 import type { UIProject } from '../lib/api/generated'
 import type { MutationContext } from '../lib/mutations/controller'
 import AccessManagement from './AccessManagement.svelte'
+import { isRecord, requestJSON, requestURL } from '../test/fetch'
 
 const projects = [
   { project: { id: 7, uid: 'project-uid', name: 'example-project' } },
 ] as unknown as UIProject[]
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
 function serve(policy: { visibility: string; team_uids: string[] }) {
   const writes: unknown[] = []
   let revision = 4
   setGeneratedFetch(async (input, init) => {
-    const path = new URL(String(input)).pathname
+    const path = new URL(requestURL(input)).pathname
     if (init?.method === 'PUT' && path === '/api/v1/projects/7/access') {
-      const draft = JSON.parse(String(init.body))
+      const draft = requestJSON(init.body)
       writes.push(draft)
+      if (
+        !isRecord(draft) ||
+        typeof draft.visibility !== 'string' ||
+        !isStringArray(draft.team_uids)
+      )
+        throw new Error('Unexpected access policy draft')
       policy = { visibility: draft.visibility, team_uids: draft.team_uids }
       return Response.json({
         policy: { project_uid: 'project-uid', revision: ++revision, ...policy },
@@ -69,11 +80,11 @@ describe('AccessManagement', () => {
     let finishReload!: (response: Response) => void
     const writes: unknown[] = []
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/teams')
         return Response.json({ teams: [{ uid: 'team-one', name: 'example-team', revision: 1 }] })
       if (init?.method === 'PUT' && path === '/api/v1/projects/7/access') {
-        writes.push(JSON.parse(String(init.body)))
+        writes.push(requestJSON(init.body))
         return Response.json({
           policy: { revision: 5, visibility: 'teams', team_uids: ['team-one'] },
         })
@@ -89,7 +100,7 @@ describe('AccessManagement', () => {
     await waitFor(() => expect((visibility as HTMLButtonElement).disabled).toBe(false))
     await fireEvent.click(visibility)
     await fireEvent.click(screen.getByRole('option', { name: 'Selected teams' }))
-    const team = screen.getByRole('checkbox', { name: 'example-team' }) as HTMLInputElement
+    const team = screen.getByRole<HTMLInputElement>('checkbox', { name: 'example-team' })
     await fireEvent.click(team)
     await waitFor(() => expect(reads).toBe(2))
     expect(writes).toEqual([{ visibility: 'teams', team_uids: ['team-one'], revision: 4 }])
@@ -104,7 +115,7 @@ describe('AccessManagement', () => {
 
   it('keeps read errors independent when other reads succeed', async () => {
     setGeneratedFetch(async (input) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/teams')
         return Response.json({ teams: [{ uid: 'team-one', name: 'example-team', revision: 1 }] })
       if (path === '/api/v1/teams/team-one') return new Response(null, { status: 500 })
@@ -127,7 +138,7 @@ describe('AccessManagement', () => {
 
   it('rejects whitespace-only team and member names with browser validation', async () => {
     setGeneratedFetch(async (input) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/teams/team-one') return Response.json({ members: [] })
       if (path === '/api/v1/teams')
         return Response.json({ teams: [{ uid: 'team-one', name: 'example-team', revision: 1 }] })
@@ -136,11 +147,11 @@ describe('AccessManagement', () => {
     renderAccess()
     await fireEvent.click(await screen.findByText('example-team'))
     await fireEvent.click(await screen.findByRole('button', { name: 'Add member' }))
-    const member = screen.getByLabelText('Member account') as HTMLInputElement
+    const member = screen.getByLabelText<HTMLInputElement>('Member account')
     await fireEvent.input(member, { target: { value: '   ' } })
     expect(member.checkValidity()).toBe(false)
     await fireEvent.click(screen.getByRole('button', { name: 'New team' }))
-    const team = screen.getByLabelText('New team name') as HTMLInputElement
+    const team = screen.getByLabelText<HTMLInputElement>('New team name')
     await fireEvent.input(team, { target: { value: '   ' } })
     expect(team.checkValidity()).toBe(false)
   })
@@ -152,7 +163,7 @@ describe('AccessManagement', () => {
       const writes: unknown[] = []
       let finishReload!: (response: Response) => void
       setGeneratedFetch(async (input, init) => {
-        const path = new URL(String(input)).pathname
+        const path = new URL(requestURL(input)).pathname
         if (path === '/api/v1/teams')
           return Response.json({
             teams: [
@@ -161,7 +172,7 @@ describe('AccessManagement', () => {
             ],
           })
         if (init?.method === 'PUT') {
-          writes.push(JSON.parse(String(init.body)))
+          writes.push(requestJSON(init.body))
           return writes.length === 1
             ? Response.json({ code: 'revision_conflict' }, { status: 409 })
             : Response.json({
@@ -200,41 +211,37 @@ describe('AccessManagement', () => {
       await fireEvent.click(screen.getByRole('option', { name: 'Selected teams' }))
       expect(screen.getByText('Pick a team to save.')).not.toBeNull()
       expect(writes).toHaveLength(0)
-      const team = screen.getByRole('checkbox', { name: 'example-team' }) as HTMLInputElement
+      const team = screen.getByRole<HTMLInputElement>('checkbox', { name: 'example-team' })
       await fireEvent.click(team)
       await waitFor(() => expect(reads).toBe(2))
       expect(writes[0]).toEqual({ visibility: 'teams', team_uids: ['team-one'], revision: 4 })
       if (scenario === 'reload failure') {
         expect(
-          (
-            screen.getByRole('combobox', {
-              name: 'Visibility: Selected teams',
-            }) as HTMLButtonElement
-          ).disabled,
+          screen.getByRole<HTMLButtonElement>('combobox', {
+            name: 'Visibility: Selected teams',
+          }).disabled,
         ).toBe(true)
         finishReload(new Response(null, { status: 500 }))
         await screen.findByText("Couldn't load project visibility.")
         expect(
-          (
-            screen.getByRole('combobox', {
-              name: 'Visibility: Selected teams',
-            }) as HTMLButtonElement
-          ).disabled,
+          screen.getByRole<HTMLButtonElement>('combobox', {
+            name: 'Visibility: Selected teams',
+          }).disabled,
         ).toBe(true)
         await fireEvent.click(screen.getByRole('button', { name: 'Refresh teams' }))
         const retry = await screen.findByRole('button', { name: 'Retry saving visibility' })
         await waitFor(() => expect((retry as HTMLButtonElement).disabled).toBe(false))
         expect(
-          (screen.getByRole('checkbox', { name: 'example-team' }) as HTMLInputElement).checked,
+          screen.getByRole<HTMLInputElement>('checkbox', { name: 'example-team' }).checked,
         ).toBe(true)
         await fireEvent.click(retry)
         await waitFor(() => expect(writes).toHaveLength(2))
         expect(writes[1]).toEqual({ visibility: 'teams', team_uids: ['team-one'], revision: 5 })
         return
       }
-      const retry = (await screen.findByRole('button', {
+      const retry = await screen.findByRole<HTMLButtonElement>('button', {
         name: 'Retry saving visibility',
-      })) as HTMLButtonElement
+      })
       await waitFor(() => expect(retry.disabled).toBe(false))
       expect(team.checked).toBe(true)
       if (scenario === 'empty draft') {
@@ -254,11 +261,11 @@ describe('AccessManagement', () => {
     let reads = 0
     const writes: unknown[] = []
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/teams')
         return Response.json({ teams: [{ uid: 'team-one', name: 'example-team', revision: 1 }] })
       if (init?.method === 'PUT') {
-        writes.push(JSON.parse(String(init.body)))
+        writes.push(requestJSON(init.body))
         return writes.length === 1
           ? Response.json({ code: 'revision_conflict' }, { status: 409 })
           : Response.json({
@@ -285,14 +292,14 @@ describe('AccessManagement', () => {
     })
     renderAccess()
 
-    const team = (await screen.findByRole('checkbox', { name: 'example-team' })) as HTMLInputElement
+    const team = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'example-team' })
     await fireEvent.click(team)
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({ visibility: 'teams', team_uids: [], revision: 4 })
 
-    const retry = (await screen.findByRole('button', {
+    const retry = await screen.findByRole<HTMLButtonElement>('button', {
       name: 'Retry saving visibility',
-    })) as HTMLButtonElement
+    })
     await waitFor(() => expect(retry.disabled).toBe(false))
     await fireEvent.click(retry)
     await waitFor(() => expect(writes).toHaveLength(2))
@@ -304,7 +311,7 @@ describe('AccessManagement', () => {
     let policyReads = 0
     const writes: unknown[] = []
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/teams') {
         teamReads++
         return Response.json({
@@ -318,7 +325,7 @@ describe('AccessManagement', () => {
         })
       }
       if (init?.method === 'PUT') {
-        writes.push(JSON.parse(String(init.body)))
+        writes.push(requestJSON(init.body))
         return writes.length === 1
           ? Response.json({ code: 'revision_conflict' }, { status: 409 })
           : Response.json({
@@ -345,7 +352,7 @@ describe('AccessManagement', () => {
     })
     renderAccess()
 
-    const team = (await screen.findByRole('checkbox', { name: 'second-team' })) as HTMLInputElement
+    const team = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'second-team' })
     await fireEvent.click(team)
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({
@@ -357,9 +364,9 @@ describe('AccessManagement', () => {
     await screen.findByRole('button', { name: 'Retry saving visibility' })
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh teams' }))
     await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'example-team' })).toBeNull())
-    expect(
-      (screen.getByRole('checkbox', { name: 'second-team' }) as HTMLInputElement).checked,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'second-team' }).checked).toBe(
+      true,
+    )
 
     await fireEvent.click(screen.getByRole('button', { name: 'Retry saving visibility' }))
     await waitFor(() => expect(writes).toHaveLength(2))
@@ -369,7 +376,7 @@ describe('AccessManagement', () => {
   it('creates teams and adds members using visible submit buttons', async () => {
     const requests: string[] = []
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (init?.method === 'POST' || init?.method === 'PUT') requests.push(path)
       if (path === '/api/v1/teams/team-one') return Response.json({ members: [] })
       if (path === '/api/v1/teams')

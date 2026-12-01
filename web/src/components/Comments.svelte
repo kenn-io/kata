@@ -416,7 +416,9 @@
             <CommentRelations
               links={comment.backlinks ?? []}
               partial={comment.backlinks_truncated ?? false}
-              onOpen={onOpenComment ? (link) => openComment(link, comment.uid) : undefined}
+              onOpen={onOpenComment
+                ? (link: KataCommentLink) => openComment(link, comment.uid)
+                : undefined}
             />
             {#if comment.uid && comment.handle && replyDraft?.replyTo === comment.uid}
               <div class="reply-composer">{@render composer()}</div>

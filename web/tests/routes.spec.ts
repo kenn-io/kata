@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures'
+import { expect, storedCredentials, test } from './fixtures'
 
 test.use({ trace: 'off' })
 
@@ -67,12 +67,3 @@ test('short issue references remain invalid routes with an explicit search recov
     new RegExp(`/kata\\?view=all-open&status=all&text=${encodeURIComponent(issue.short_id)}`),
   )
 })
-
-async function storedCredentials(page: import('@playwright/test').Page) {
-  return page.evaluate(() =>
-    JSON.parse(sessionStorage.getItem('kata.web.session.v1')!),
-  ) as Promise<{
-    session: string
-    csrf: string
-  }>
-}

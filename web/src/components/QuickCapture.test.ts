@@ -22,7 +22,7 @@ describe('QuickCapture', () => {
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
       target: { value: 'Draft task' },
     })
-    expect((screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
     await view.rerender({ inboxUID: 'a' })
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Alpha' }))
     await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
@@ -49,7 +49,7 @@ describe('QuickCapture', () => {
     const onClose = vi.fn()
     const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
     render(QuickCapture, { props: { open: true, onClose, onSubmit } })
-    const input = screen.getByRole('textbox', { name: 'Quick capture' }) as HTMLInputElement
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Draft task' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
 
@@ -98,8 +98,6 @@ describe('QuickCapture', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect((screen.getByRole('textbox', { name: 'Quick capture' }) as HTMLInputElement).value).toBe(
-      '',
-    )
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
   })
 })
