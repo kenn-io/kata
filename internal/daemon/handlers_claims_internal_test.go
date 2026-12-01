@@ -246,6 +246,65 @@ func TestApplyForwardedAssignmentClaimNoOpNormalizesEmptyEvents(t *testing.T) {
 	assert.Contains(t, string(raw), `"events":[]`)
 }
 
+// Embedding the storage interface hides optional materialization methods,
+// exercising the fallback used by stores without scoped materialization.
+type fullMaterializationOnly struct{ db.Storage }
+
+func TestApplyForwardedAssignmentClaimScopesMaterializationAndRetry(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "spoke.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	peerProject, err := store.CreateProject(ctx, "example-peer")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim target", Author: "tester"})
+	require.NoError(t, err)
+	sibling, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "untouched", Author: "tester"})
+	require.NoError(t, err)
+	peer, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: peerProject.ID, Title: "peer", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: peer.ID, Type: "related", Author: "tester"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: issue.ID, FromUID: issue.UID, ToUID: peer.UID, Actor: "tester"})
+	require.NoError(t, err)
+	for _, p := range []db.Project{project, peerProject} {
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: p.ID, HubProjectUID: p.UID, Enabled: true})
+		require.NoError(t, err)
+	}
+	links, err := store.LinksByIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	hub := "01HZNQ7VFPK1XGD8R5MABCD4EH"
+	update := forwardedHubWireEvent(t, project, sibling.UID, "issue.updated", "tester", hub, 9_000_000_000_000, `{"title":"unprojected"}`)
+	inserted, err := store.InsertRemoteEvent(ctx, project.ID, remoteEventFromStoredEvent(update))
+	require.NoError(t, err)
+	require.True(t, inserted)
+	assigned := forwardedHubWireEvent(t, project, issue.UID, "issue.assigned", "tester", hub, 9_000_000_000_001, `{"owner":"worker","assignment_expires_on":"2026-11-03T04:00:00.000Z","updated_at":"2026-11-03T03:00:00.000Z"}`)
+	// Simulate interruption after insertion but before materialization.
+	inserted, err = store.InsertRemoteEvent(ctx, project.ID, remoteEventFromStoredEvent(assigned))
+	require.NoError(t, err)
+	require.True(t, inserted)
+	forwarded := api.ClaimResponseBody{Changed: true, Events: []db.Event{assigned}}
+	for range 2 {
+		response, err := applyForwardedAssignmentClaim(ctx, ServerConfig{DB: store}, project.ID, issue.UID, forwarded)
+		require.NoError(t, err)
+		require.NotNil(t, response.Body.Issue.Owner)
+		require.Equal(t, "worker", *response.Body.Issue.Owner)
+		require.NotNil(t, response.Body.Issue.AssignmentExpiresOn)
+		got, err := store.IssueByUID(ctx, sibling.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		assert.Equal(t, "untouched", got.Title)
+		gotLinks, err := store.LinksByIssue(ctx, issue.ID)
+		require.NoError(t, err)
+		assert.Equal(t, links, gotLinks)
+	}
+	_, err = applyForwardedAssignmentClaim(ctx, ServerConfig{DB: fullMaterializationOnly{store}}, project.ID, issue.UID, forwarded)
+	require.NoError(t, err)
+	got, err := store.IssueByUID(ctx, sibling.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, "unprojected", got.Title, "stores without scoped materialization must keep the full rebuild")
+}
+
 func TestApplyForwardedAssignmentClaimFollowsMovedIssueProject(t *testing.T) {
 	ctx := t.Context()
 	hub, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
@@ -329,6 +388,93 @@ func TestApplyForwardedAssignmentClaimFollowsMovedIssueProject(t *testing.T) {
 	got := receiveInternalMsg(t, targetEvents.Ch, "current project assignment broadcast")
 	require.NotNil(t, got.Event)
 	assert.Equal(t, assigned.UID, got.Event.UID)
+}
+
+func TestApplyForwardedAssignmentClaimReplaysMove(t *testing.T) {
+	ctx := t.Context()
+	hub, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, hub.Close()) })
+	spoke, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "spoke.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
+
+	hubSource, err := hub.CreateProject(ctx, "example-source")
+	require.NoError(t, err)
+	hubTarget, err := hub.CreateProject(ctx, "example-target")
+	require.NoError(t, err)
+	issueUID, err := katauid.New()
+	require.NoError(t, err)
+	hubIssue, created, err := hub.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: hubSource.ID, UID: issueUID, Title: "claim after move", Author: "worker",
+	})
+	require.NoError(t, err)
+	for _, project := range []db.Project{hubSource, hubTarget} {
+		_, err := hub.EnableProjectFederation(ctx, project.ID, "worker")
+		require.NoError(t, err)
+	}
+
+	// The local source's numeric ID matches the hub destination's ID. Routing
+	// the response by the original project ID would therefore read the wrong
+	// project even though the envelopes identify the destination by UID.
+	_, err = spoke.CreateProject(ctx, "example-leading-project")
+	require.NoError(t, err)
+	localSource, err := spoke.CreateProjectWithUID(ctx, "spoke-source", hubSource.UID)
+	require.NoError(t, err)
+	localTarget, err := spoke.CreateProjectWithUID(ctx, "spoke-target", hubTarget.UID)
+	require.NoError(t, err)
+	for _, pair := range []struct {
+		local db.Project
+		hub   db.Project
+	}{{localSource, hubSource}, {localTarget, hubTarget}} {
+		_, err := spoke.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: pair.local.ID, Role: db.FederationRoleSpoke,
+			HubURL: "https://hub.example", HubProjectID: pair.hub.ID,
+			HubProjectUID: pair.hub.UID, Actor: "worker", Enabled: true, PushEnabled: true,
+		})
+		require.NoError(t, err)
+	}
+	_, err = spoke.InsertRemoteEvent(ctx, localSource.ID, remoteEventFromStoredEvent(created))
+	require.NoError(t, err)
+	require.NoError(t, spoke.MaterializeFederatedProject(ctx, localSource.ID))
+	localIssue, err := spoke.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, localSource.ID, localIssue.ProjectID, "the spoke has not pulled the hub move yet")
+
+	moved, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: hubIssue.ID, FromProjectID: hubSource.ID, ToProjectID: hubTarget.ID,
+		IfMatchRev: hubIssue.Revision, Actor: "worker",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, moved.Event)
+	assigned := forwardedHubWireEvent(t, hubTarget, issueUID, "issue.assigned", "worker", hub.InstanceUID(),
+		moved.Event.HLCPhysicalMS+1,
+		`{"owner":"worker","assignment_expires_on":"2026-11-03T04:00:00.000Z","updated_at":"2026-11-03T03:00:00.000Z"}`)
+	broadcaster := NewEventBroadcaster()
+	targetEvents := broadcaster.Subscribe(SubFilter{ProjectID: localTarget.ID})
+	defer targetEvents.Unsub()
+
+	response, err := applyForwardedAssignmentClaim(ctx, ServerConfig{DB: spoke, Broadcaster: broadcaster},
+		localSource.ID, issueUID, api.ClaimResponseBody{
+			Changed: true, ReplayEvents: []db.Event{*moved.Event}, Events: []db.Event{assigned},
+		})
+	require.NoError(t, err)
+	require.Equal(t, localTarget.ID, response.Body.Issue.ProjectID,
+		"forwarded assignment routing must use the moved issue's current project")
+	require.Len(t, response.Body.Events, 1)
+	assert.Equal(t, assigned.UID, response.Body.Events[0].UID)
+	got := receiveInternalMsg(t, targetEvents.Ch, "replayed move broadcast")
+	require.NotNil(t, got.Event)
+	assert.Equal(t, moved.Event.UID, got.Event.UID)
+	got = receiveInternalMsg(t, targetEvents.Ch, "current project assignment broadcast")
+	require.NotNil(t, got.Event)
+	assert.Equal(t, assigned.UID, got.Event.UID)
+	before, err := spoke.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NoError(t, spoke.MaterializeFederatedProject(ctx, localTarget.ID))
+	after, err := spoke.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }
 
 // forwardedHubWireEvent builds a hub-side event as the claim response would
