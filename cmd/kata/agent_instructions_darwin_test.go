@@ -34,7 +34,7 @@ func TestAgentInstructionsInstallsOverUndeletableAgentsFile(t *testing.T) {
 	before, err := os.Stat(instructions)
 	require.NoError(t, err)
 
-	artifacts, err := planInstructionArtifacts(home, "example-agent", "install")
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	require.NoError(t, applyInstructionArtifacts(artifacts))
 	for _, a := range artifacts {
