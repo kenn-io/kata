@@ -25,11 +25,7 @@ func StampEventTeammate(ctx context.Context, kind, actor, payload string) (strin
 		ctx.Value(eventTeammateSuppressionKey{}) == true || !contributorEvent(kind) {
 		return payload, nil
 	}
-	// These two legacy event shapes have a display fallback to their routing
-	// teammate. New native writes must retain an explicit empty contributor so
-	// routing is not shown as authorship when the request selected no teammate.
-	emptyDisplay := handle == "" && (kind == "issue.created" || kind == "issue.commented")
-	if handle == "" && !emptyDisplay {
+	if handle == "" && kind != "issue.created" && kind != "issue.commented" {
 		return payload, nil
 	}
 	if handle != "" {
@@ -42,6 +38,14 @@ func StampEventTeammate(ctx context.Context, kind, actor, payload string) (strin
 		return payload, err
 	}
 	if fields == nil {
+		return payload, nil
+	}
+	// These two legacy event shapes have a display fallback to their routing
+	// teammate. When the request selected no teammate, an explicit empty
+	// contributor keeps routing from being shown as authorship. Without a
+	// routing teammate there is nothing to suppress, so the payload keeps its
+	// narrower legacy shape.
+	if handle == "" && !hasRoutingTeammate(kind, fields) {
 		return payload, nil
 	}
 	if _, ok := fields["attributed_teammate"]; ok {
@@ -57,6 +61,23 @@ func StampEventTeammate(ctx context.Context, kind, actor, payload string) (strin
 	}
 	end := strings.LastIndexByte(payload, '}')
 	return payload[:end] + separator + `"attributed_teammate":` + string(encoded) + payload[end:], nil
+}
+
+// hasRoutingTeammate reports whether a legacy display fallback could show a
+// teammate: metadata.teammate on issue.created, or the comment's teammate.
+func hasRoutingTeammate(kind string, fields map[string]jsontext.Value) bool {
+	routing := fields["teammate"]
+	if kind == "issue.created" {
+		var metadata struct {
+			Teammate jsontext.Value `json:"teammate"`
+		}
+		if json.Unmarshal(fields["metadata"], &metadata) != nil {
+			return false
+		}
+		routing = metadata.Teammate
+	}
+	var handle string
+	return json.Unmarshal(routing, &handle) == nil && handle != ""
 }
 
 func contributorEvent(kind string) bool {

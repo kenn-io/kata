@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -58,6 +59,24 @@ func TestStampEventTeammateWritesExplicitEmptyDisplay(t *testing.T) {
 				require.Contains(t, got, `"attributed_teammate":""`)
 				require.Contains(t, got, `"teammate":"route"`)
 			})
+		}
+	}
+}
+
+// Without a routing teammate no legacy reader would display one, so the
+// explicit empty marker would only widen retained native history.
+func TestStampEventTeammateOmitsEmptyDisplayWithoutRoutingTeammate(t *testing.T) {
+	for _, tc := range []struct{ kind, payload string }{
+		{"issue.created", `{"title":"work","metadata":{}}`},
+		{"issue.created", `{"title":"work","metadata":{"teammate":""}}`},
+		{"issue.created", `{"title":"work"}`},
+		{"issue.commented", `{"body":"note"}`},
+		{"issue.commented", `{"body":"note","teammate":""}`},
+	} {
+		for _, ctx := range []context.Context{t.Context(), teammate.WithRequest(t.Context(), "")} {
+			got, err := StampEventTeammate(ctx, tc.kind, "coordinator", tc.payload)
+			require.NoError(t, err)
+			require.Equal(t, tc.payload, got, tc.kind)
 		}
 	}
 }
