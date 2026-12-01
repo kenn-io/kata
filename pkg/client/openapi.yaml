@@ -2906,6 +2906,9 @@ components:
           items:
             $ref: "#/components/schemas/FederationViolationSummary"
           type: array
+        relay:
+          description: True when this spoke receives issues through another relay spoke.
+          type: boolean
         relay_checkpoint_bytes:
           description: Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon.
           format: int64
@@ -2937,6 +2940,7 @@ components:
         - project_uid
         - project_name
         - role
+        - relay
         - enabled
         - push_enabled
         - pull_cursor_event_id

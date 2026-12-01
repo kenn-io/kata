@@ -355,6 +355,7 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 		"push cursor: 0",
 		"pending push: 1",
 		"last successful sync: 2026-05-23T12:05:00Z",
+		"last push success: 2026-05-23T12:05:00Z",
 		"last error: 2026-05-23T12:07:00Z hub offline",
 		"live leases: 0",
 		"pending leases: 1",
@@ -381,6 +382,7 @@ func TestFederationStatusSyncLabel(t *testing.T) {
 		{
 			name: "relay watermark behind latest operation",
 			status: api.FederationProjectStatus{
+				Relay:                true,
 				LastSuccessfulSyncAt: &watermark,
 				LastPullSuccessAt:    &lastPull,
 				LastPushSuccessAt:    &lastPush,
@@ -390,6 +392,7 @@ func TestFederationStatusSyncLabel(t *testing.T) {
 		{
 			name: "legacy relay time without verified watermark",
 			status: api.FederationProjectStatus{
+				Relay:             true,
 				LastPullSuccessAt: &lastPull,
 			},
 			want: "inbound through",
@@ -400,6 +403,22 @@ func TestFederationStatusSyncLabel(t *testing.T) {
 				LastSuccessfulSyncAt: &lastPush,
 				LastPullSuccessAt:    &lastPull,
 				LastPushSuccessAt:    &lastPush,
+			},
+			want: "last successful sync",
+		},
+		{
+			name: "relay watermark equals pull completion",
+			status: api.FederationProjectStatus{
+				Relay:                true,
+				LastSuccessfulSyncAt: &lastPull,
+				LastPullSuccessAt:    &lastPull,
+			},
+			want: "inbound through",
+		},
+		{
+			name: "direct spoke without successful sync",
+			status: api.FederationProjectStatus{
+				LastPullSuccessAt: &lastPull,
 			},
 			want: "last successful sync",
 		},

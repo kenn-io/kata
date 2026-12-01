@@ -255,6 +255,8 @@ func TestFederationStatusCountsRelayDescendants(t *testing.T) {
 		var federationStatus api.FederationStatusBody
 		require.NoError(t, json.Unmarshal(raw, &federationStatus))
 		require.Len(t, federationStatus.Statuses, 1)
+		assert.True(t, federationStatus.Statuses[0].Relay,
+			"relay rows identify themselves so clients can label their watermark")
 		assert.Equal(t, int64(1), federationStatus.Statuses[0].EnrollmentCount,
 			"a relay that serves descendants reports its active child enrollment")
 

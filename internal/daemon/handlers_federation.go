@@ -1702,6 +1702,7 @@ func federationProjectStatus(
 		ProjectUID:    project.UID,
 		ProjectName:   project.Name,
 		Role:          string(binding.Role),
+		Relay:         binding.RelayConfig != nil,
 		Enabled:       binding.Enabled,
 		PushEnabled:   binding.PushEnabled,
 		BoundActor:    binding.Actor,
