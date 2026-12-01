@@ -701,6 +701,7 @@ func pullDirectSpoke(
 			return err
 		}
 	}
+	fullPage := len(body.Events) >= federationPollLimit
 	body.Events, err = backfillFederationMoveHistory(ctx, client, hubProjectID, body)
 	if err != nil {
 		return recordPullError(err)
@@ -887,7 +888,13 @@ func pullDirectSpoke(
 	if completedAt.Before(pullStartedAt) {
 		completedAt = pullStartedAt
 	}
-	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, completedAt)
+	if err := store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, completedAt); err != nil {
+		return err
+	}
+	if fullPage {
+		hubPull.markMore()
+	}
+	return nil
 }
 
 func startFederationPull(ctx context.Context, store db.Storage, projectID int64) (bool, time.Time, error) {
@@ -2025,7 +2032,7 @@ func (r *Runner) runOnce(
 			// used its budget runs again at once.
 			continue
 		}
-		if turn.remaining {
+		if turn.remaining || turn.more {
 			remaining = withProject(remaining, spoke.binding.ProjectID)
 		}
 	}
@@ -2061,7 +2068,7 @@ func (r *Runner) runOnce(
 				refused.sources = sources
 				continue
 			}
-			if turn.remaining {
+			if turn.remaining || turn.more {
 				remaining = withProject(remaining, refused.spoke.binding.ProjectID)
 			}
 		}
@@ -2113,6 +2120,7 @@ type hubPullRetryContext struct {
 	interval    time.Duration
 	now         func() time.Time
 	pullSkipped atomic.Bool
+	more        atomic.Bool
 }
 
 func withHubPullRetries(ctx context.Context, pull *hubPullRetryContext) context.Context {
@@ -2153,6 +2161,12 @@ func (c *hubPullRetryContext) recordUnavailable(hubURL string, started uint64, r
 		return
 	}
 	c.retries.recordHubUnavailable(hubURL, started, retryAfter, c.interval, c.currentNow())
+}
+
+func (c *hubPullRetryContext) markMore() {
+	if c != nil {
+		c.more.Store(true)
+	}
 }
 
 func (c *hubPullRetryContext) markSkipped() {
@@ -2250,6 +2264,7 @@ type awaitingMoveSource struct {
 // drain admission refused the turn, and retry fires when it may admit one.
 type spokeTurn struct {
 	remaining bool
+	more      bool
 	// pushed reports that the turn delivered its pending events to the hub,
 	// even when err holds a failed pull or claim retry.
 	pushed bool
@@ -2287,6 +2302,7 @@ func (r *Runner) runSpokeTurn(
 		}
 		turn.remaining, turn.pushed, identity, turn.err = r.runSpoke(withHubPullRetries(ctx, pullCtx), spoke, credentialStore, validateLease, drain)
 	}()
+	turn.more = pullCtx.more.Load()
 	now := r.refusalNow()
 	pullSkipped := pullCtx.pullSkipped.Load()
 	if turn.err != nil || !pullSkipped {

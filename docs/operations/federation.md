@@ -664,7 +664,9 @@ the project a new UID.
 
 The runner polls every 30 seconds by default. To change that interval, set
 `KATA_FEDERATION_PULL_INTERVAL_MS` on the daemon process. Shorter intervals
-increase wakeups and database traffic.
+increase wakeups and database traffic. A direct spoke pulling from a hub
+without held polls immediately pulls the next page when a page is full, while
+other projects continue to get their turns.
 
 A direct spoke also keeps one held poll open per binding when its hub supports
 held polls. The hub answers a held poll as soon as an event commits in that

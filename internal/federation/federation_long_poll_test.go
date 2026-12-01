@@ -224,6 +224,9 @@ func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *h
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
 	proxy.ModifyResponse = func(response *http.Response) error {
 		h.hideWatch(response)
+		if h.oldHub {
+			response.Header.Del("X-Kata-Federation-Poll-Wait-Max")
+		}
 		return nil
 	}
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r, proxy) }))
@@ -770,4 +773,119 @@ func TestHeldPollWakesKeepEveryProject(t *testing.T) {
 	polls.signal(2)
 	<-polls.changed
 	require.Equal(t, map[int64]bool{1: true, 2: true, 3: true}, polls.takeChanged(map[int64]bool{3: true}))
+}
+
+func TestOldHubCatchUpServesOtherProjects(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	other, otherHub := h.addBinding(t, "other-project", h.url)
+	for i := range 5000 {
+		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	firstPage := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	var pages, otherAtPage atomic.Int64
+	otherDelivered := make(chan struct{}, 1)
+	runner := &Runner{DB: h.spokeDB, Interval: time.Hour, OnPulledEvents: func(projectID int64, _ []db.Event) {
+		if projectID == h.spokeProject.ID && pages.Add(1) == 1 {
+			close(firstPage)
+			<-release
+		}
+		if projectID == other.ID {
+			otherAtPage.Store(pages.Load())
+			select {
+			case otherDelivered <- struct{}{}:
+			default:
+			}
+		}
+	}}
+	h.startConfiguredRunner(t, runner)
+	select {
+	case <-firstPage:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first page did not arrive")
+	}
+	h.createIssueIn(t, otherHub.ID, "other project")
+	h.wake.WakeProject(other.ID)
+	release <- struct{}{}
+	select {
+	case <-otherDelivered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the other project did not receive its event")
+	}
+	require.Less(t, otherAtPage.Load(), int64(5), "the other project waited for the backlog")
+	//nolint:kennlint // sleeptest: waits for catch-up over real HTTP.
+	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 5000 }, 30*time.Second, 20*time.Millisecond)
+	require.Zero(t, h.peakHeldRequests())
+}
+
+func TestOldHubCatchUpWaitsOutAFailedPage(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	var pulls atomic.Int64
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if isEventPoll(r) && pulls.Add(1) == 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	for i := range 1001 {
+		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	failed := make(chan error, 1)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) {
+		select {
+		case failed <- err:
+		default:
+		}
+	}})
+	select {
+	case err := <-failed:
+		require.Error(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the second page did not fail")
+	}
+	require.Greater(t, h.spokeIssueCount(t), 0)
+	require.Less(t, h.spokeIssueCount(t), 1001)
+	//nolint:kennlint // sleeptest: observes retries over real HTTP.
+	require.Never(t, func() bool { return pulls.Load() > 2 }, 300*time.Millisecond, 20*time.Millisecond)
+}
+
+func TestDirectSyncStopsAfterOnePage(t *testing.T) {
+	for _, pullOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pullOnly=%t", pullOnly), func(t *testing.T) {
+			h := newHubSpokeHarness(t, true)
+			for i := range 1001 {
+				_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+				require.NoError(t, err)
+			}
+			binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+			require.NoError(t, err)
+			credential, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), h.spokeProject.UID)
+			require.NoError(t, err)
+			require.True(t, found)
+			if pullOnly {
+				err = SyncFederationPullOnlyOnce(t.Context(), h.spokeDB, binding, credential)
+			} else {
+				err = SyncFederationOnce(t.Context(), h.spokeDB, binding, credential)
+			}
+			require.NoError(t, err)
+			require.Greater(t, h.spokeIssueCount(t), 0)
+			require.Less(t, h.spokeIssueCount(t), 1001)
+			require.EqualValues(t, 1, h.pollsWithoutWait.Load())
+		})
+	}
+}
+
+func TestOldHubFrontDoesNotAdvertiseHeldPolls(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	front := h.front(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) { hub.ServeHTTP(w, r) })
+	client, err := NewClient(t.Context(), front, h.pullToken, clientOptsWithDefault(clientpkg.Opts{}))
+	require.NoError(t, err)
+	_, advertised, err := client.pollProjectEvents(t.Context(), h.hubProject.ID, "", 0, 1, 0)
+	require.NoError(t, err)
+	require.Zero(t, advertised.wait)
+	require.Zero(t, advertised.watchMax)
 }
