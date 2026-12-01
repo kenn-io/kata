@@ -2100,11 +2100,15 @@ describe('App', () => {
           }
           if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
           if (target.pathname === '/api/v1/ui/folders') {
-            return Response.json({
-              path: '/example/workspace/repo',
-              parent: '/example/workspace',
-              folders: [],
-            })
+            return Response.json(
+              target.searchParams.get('path') === '/example/workspace/repo'
+                ? { path: '/example/workspace/repo', parent: '/example/workspace', folders: [] }
+                : {
+                    path: '/example/workspace',
+                    parent: '/example',
+                    folders: [{ name: 'repo', path: '/example/workspace/repo' }],
+                  },
+            )
           }
           if (target.pathname === '/api/v1/projects' && request.method === 'POST') {
             return link(request)
@@ -2128,6 +2132,7 @@ describe('App', () => {
         await within(collection).findByRole('button', { name: 'Add repository' }),
       )
       const dialog = await screen.findByRole('dialog', { name: 'Add repository' })
+      await fireEvent.click(await within(dialog).findByRole('button', { name: 'repo' }))
       const link = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' })
       await waitFor(() => expect(link.disabled).toBe(false))
       await fireEvent.click(link)
