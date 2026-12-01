@@ -362,7 +362,6 @@
   .details {
     display: grid;
     gap: var(--space-2);
-    overflow-wrap: anywhere;
   }
 
   /* An error sits apart from the details above it, but no farther below a

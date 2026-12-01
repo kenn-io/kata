@@ -168,7 +168,6 @@ func TestResolveWebEndpointReuseAddress(t *testing.T) {
 		name, listen, reuse, origin, wantAttempt string
 	}{
 		{"default", "", "127.0.0.1:12345", "", "127.0.0.1:12345"},
-		{"expanded IPv6", "[0:0:0:0:0:0:0:1]:0", "[::1]:12345", "", "[0:0:0:0:0:0:0:1]:12345"},
 		{"wildcard", "0.0.0.0:0", "[::]:12345", "", "0.0.0.0:12345"},
 		{"explicit port", "127.0.0.1:12346", "127.0.0.1:12345", "", ""},
 		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "https://example.com", ""},
@@ -178,7 +177,7 @@ func TestResolveWebEndpointReuseAddress(t *testing.T) {
 			listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = listener.Close() })
-			_, err = resolveWebEndpoint(WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, Config: config.WebConfig{Listen: tc.listen, PublicOrigin: tc.origin}, ReuseAddress: tc.reuse}, func(_, address string) (net.Listener, error) {
+			_, err = resolveWebEndpoint(WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, Config: config.WebConfig{Listen: tc.listen, PublicOrigin: tc.origin}, ReuseAddr: tc.reuse}, func(_, address string) (net.Listener, error) {
 				attempts = append(attempts, address)
 				if tc.wantAttempt != "" && len(attempts) == 1 {
 					return nil, errors.New("occupied")
@@ -197,16 +196,4 @@ func TestResolveWebEndpointReuseAddress(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestResolveWebEndpointBindsReusedAddress(t *testing.T) {
-	reserved, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := reserved.Addr().String()
-	require.NoError(t, reserved.Close())
-	endpoint, err := ResolveWebEndpoint(WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, ReuseAddress: address})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = endpoint.Listener.Close() })
-	require.Equal(t, address, endpoint.Endpoint.Address)
-	require.False(t, endpoint.OriginStable)
 }

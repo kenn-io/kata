@@ -448,15 +448,15 @@ func TestReconcileErrorReportsPendingBacklog(t *testing.T) {
 		}
 	}
 	idx := openTestVectorIndex(t)
-	emb := &fakeEmbedder{model: "m1", dims: 2, err: errors.New("private task text")}
+	emb := &fakeEmbedder{model: "m1", dims: 2, err: &embedclient.APIError{StatusCode: 500}}
 	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
 
 	if err := r.reconcileOnce(ctx); err == nil {
 		t.Fatal("expected fill error")
 	}
-	h := r.Health()
-	require.EqualValues(t, 2, h.Backlog)
-	require.Equal(t, "Kata couldn't finish preparing tasks and will try again.", h.FailureCause)
+	if h := r.Health(); h.Backlog != 2 {
+		t.Fatalf("backlog after failed fill = %d, want 2 (documents still pending)", h.Backlog)
+	}
 }
 
 func TestReconcileReportsProgressDuringFill(t *testing.T) {

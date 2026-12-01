@@ -362,9 +362,9 @@ func TestDaemonRestartPreservesWebAddress(t *testing.T) {
 		t.Skip("replacement starts detached on Windows")
 	}
 	if os.Getenv("KATA_TEST_RESTART_CHILD") == "1" {
-		if startedForRestartWebAddress != "" {
-			require.Equal(t, "127.0.0.1:12345", startedForRestartWebAddress)
-			require.Empty(t, os.Getenv(daemonRestartWebAddressEnv))
+		if startedForRestartAddr != "" {
+			require.Equal(t, "127.0.0.1:12345", startedForRestartAddr)
+			require.Empty(t, os.Getenv(daemonRestartAddrEnv))
 			return
 		}
 		executable, err := os.Executable()

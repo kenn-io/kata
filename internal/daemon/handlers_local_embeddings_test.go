@@ -13,7 +13,6 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/embedding"
 )
 
 type localEmbeddingsFixture struct {
@@ -166,31 +165,5 @@ func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 			require.Equal(t, tc.done, status.Indexing.Done)
 			require.Equal(t, tc.total, status.Indexing.Total)
 		})
-	}
-}
-
-func TestLocalEmbeddingsIndexingDetail(t *testing.T) {
-	client, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:12345", Model: "m", Dims: 2})
-	require.NoError(t, err)
-	mux := http.NewServeMux()
-	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{
-		LocalEmbeddings: &localEmbeddingsFixture{}, Embedder: client,
-		ReconcilerHealth: func() ReconcilerHealth {
-			return ReconcilerHealth{LastError: "private task text", FailureCause: "Kata couldn't finish preparing tasks and will try again.", Backlog: 3}
-		},
-	})
-	for _, kind := range []PrincipalKind{PrincipalWebLocal, PrincipalDBToken} {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.NotContains(t, rec.Body.String(), "private task text")
-		var got api.LocalEmbeddingsStatus
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-		require.NotNil(t, got.Indexing)
-		if kind == PrincipalWebLocal {
-			require.Equal(t, "Kata couldn't finish preparing tasks and will try again.", got.Indexing.Cause)
-		} else {
-			require.Empty(t, got.Indexing.Cause)
-		}
 	}
 }

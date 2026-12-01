@@ -60,11 +60,8 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if h.LastSuccessAt == nil || h.Backlog > 0 || h.LastError != "" {
 				snapshot.Indexing = &api.LocalEmbeddingsIndexing{
 					Done: h.Embedded + h.Skipped, Total: h.Embedded + h.Skipped + h.Backlog,
-					ETASeconds: h.ETASeconds, Failed: h.LastError != "",
+					ETASeconds: h.ETASeconds, Failed: h.LastError != "", Cause: h.FailureCause,
 				}
-			}
-			if snapshot.Indexing != nil && snapshot.Indexing.Failed {
-				snapshot.Indexing.Cause = h.FailureCause
 			}
 		}
 		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {

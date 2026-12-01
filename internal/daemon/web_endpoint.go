@@ -15,11 +15,11 @@ import (
 // WebEndpointOptions describes the daemon transport and browser-specific
 // settings needed to select the browser listener.
 type WebEndpointOptions struct {
-	NamespaceID  string
-	ReuseAddress string
-	GOOS         string
-	Daemon       kitdaemon.Endpoint
-	Config       config.WebConfig
+	NamespaceID string
+	ReuseAddr   string
+	GOOS        string
+	Daemon      kitdaemon.Endpoint
+	Config      config.WebConfig
 }
 
 // WebEndpoint is either a browser-owned listener or the daemon's shared TCP
@@ -150,7 +150,7 @@ func resolveWebEndpoint(
 	}
 
 	var listener net.Listener
-	if _, reusePort, reuseErr := net.SplitHostPort(options.ReuseAddress); reuseErr == nil && reusePort != "0" && requestedPort == "0" && options.Config.PublicOrigin == "" {
+	if _, reusePort, reuseErr := net.SplitHostPort(options.ReuseAddr); reuseErr == nil && reusePort != "0" && requestedPort == "0" && options.Config.PublicOrigin == "" {
 		listener, _ = listen("tcp", net.JoinHostPort(requestedHost, reusePort))
 	}
 	if listener == nil {

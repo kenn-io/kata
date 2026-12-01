@@ -1495,11 +1495,11 @@ func runDaemonProcess(
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
 	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
-		NamespaceID:  ns.DBHash,
-		ReuseAddress: startedForRestartWebAddress,
-		GOOS:         runtime.GOOS,
-		Daemon:       runtimeEndpoint,
-		Config:       startup.Web,
+		NamespaceID: ns.DBHash,
+		ReuseAddr:   startedForRestartAddr,
+		GOOS:        runtime.GOOS,
+		Daemon:      runtimeEndpoint,
+		Config:      startup.Web,
 	})
 	if err != nil {
 		return err
