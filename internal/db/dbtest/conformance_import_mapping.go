@@ -69,5 +69,34 @@ func checkImportUnchangedMapping(t *testing.T, store db.Storage, backend Backend
 		require.NoError(t, err)
 		require.Equal(t, int64(1), updates, "changed %s mapping", objectType)
 	}
+	comment, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "comment", "c")
+	require.NoError(t, err)
+	link, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "link", db.ImportLinkExternalID("a", batch.Items[0].Links[0]))
+	require.NoError(t, err)
+	label, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "label", db.ImportLabelExternalID("a", "example"))
+	require.NoError(t, err)
+	require.NotNil(t, comment.CommentID)
+	require.NotNil(t, link.LinkID)
+	for _, original := range []db.ImportMapping{mapping, label} {
+		_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
+			Source: original.Source, ExternalID: original.ExternalID, ObjectType: original.ObjectType,
+			ProjectID: original.ProjectID, IssueID: original.IssueID, CommentID: comment.CommentID,
+			LinkID: link.LinkID, Label: new("example"), SourceUpdatedAt: original.SourceUpdatedAt,
+		})
+		require.NoError(t, err)
+	}
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	for _, original := range []db.ImportMapping{mapping, label} {
+		repaired, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, original.ObjectType, original.ExternalID)
+		require.NoError(t, err)
+		require.Nil(t, repaired.CommentID)
+		require.Nil(t, repaired.LinkID)
+		if original.ObjectType == "issue" {
+			require.Nil(t, repaired.Label)
+		} else {
+			require.Equal(t, new("example"), repaired.Label)
+		}
+	}
 	return nil
 }

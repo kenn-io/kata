@@ -333,7 +333,8 @@ func (s *Store) importIssue(
 			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
 			ProjectID: params.ProjectID, IssueID: &issueID, SourceUpdatedAt: &sourceUpdatedAt,
 		}
-		if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
+		if mapping.IssueID != nil && *mapping.IssueID == issueID && mapping.CommentID == nil && mapping.LinkID == nil && mapping.Label == nil &&
+			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
 			return validateImportMappingAccessTx(ctx, tx, mappingParams, false)
 		}
 		_, err := upsertImportMappingTx(ctx, tx, mappingParams)

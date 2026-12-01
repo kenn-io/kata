@@ -354,7 +354,8 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	}
 	updateMapping := func(issueID int64) error {
 		params := db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &issueID, SourceUpdatedAt: &sourceUpdatedAt}
-		if mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
+		if mapping.IssueID != nil && *mapping.IssueID == issueID && mapping.CommentID == nil && mapping.LinkID == nil && mapping.Label == nil &&
+			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
 			return validateImportMappingAccess(ctx, tx, params, false)
 		}
 		_, err := upsertImportMapping(ctx, tx, params)
@@ -637,14 +638,15 @@ func (d *Store) reconcileImportLabels(ctx context.Context, tx *sql.Tx, p db.Impo
 		desired[label] = db.ImportLabelExternalID(item.ExternalID, label)
 	}
 
-	rows, err := tx.QueryContext(ctx, `SELECT id, external_id, label, source_updated_at FROM import_mappings WHERE project_id = ? AND source = ? AND object_type = 'label' AND issue_id = ?`, p.ProjectID, p.Source, issue.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT id, external_id, label, source_updated_at, comment_id, link_id FROM import_mappings WHERE project_id = ? AND source = ? AND object_type = 'label' AND issue_id = ?`, p.ProjectID, p.Source, issue.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list source labels: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	type labelMapping struct {
-		externalID      string
-		sourceUpdatedAt sql.NullTime
+		externalID        string
+		sourceUpdatedAt   sql.NullTime
+		commentID, linkID sql.NullInt64
 	}
 	existingMappings := map[string]labelMapping{}
 	for rows.Next() {
@@ -652,14 +654,15 @@ func (d *Store) reconcileImportLabels(ctx context.Context, tx *sql.Tx, p db.Impo
 		var externalID string
 		var label sql.NullString
 		var sourceUpdatedAt sql.NullTime
-		if err := rows.Scan(&id, &externalID, &label, &sourceUpdatedAt); err != nil {
+		var commentID, linkID sql.NullInt64
+		if err := rows.Scan(&id, &externalID, &label, &sourceUpdatedAt, &commentID, &linkID); err != nil {
 			return nil, fmt.Errorf("scan source label mapping: %w", err)
 		}
 		if labelFilter != nil && (!label.Valid || !db.ImportLabelAllowed(labelFilter, label.String)) {
 			continue
 		}
 		if label.Valid {
-			existingMappings[label.String] = labelMapping{externalID: externalID, sourceUpdatedAt: sourceUpdatedAt}
+			existingMappings[label.String] = labelMapping{externalID: externalID, sourceUpdatedAt: sourceUpdatedAt, commentID: commentID, linkID: linkID}
 		}
 		if !label.Valid || desired[label.String] != externalID {
 			if label.Valid {
@@ -691,7 +694,7 @@ func (d *Store) reconcileImportLabels(ctx context.Context, tx *sql.Tx, p db.Impo
 			return nil, fmt.Errorf("label rows affected: %w", err)
 		}
 		mapping, ok := existingMappings[label]
-		unchanged := ok && mapping.externalID == externalID && mapping.sourceUpdatedAt.Valid && mapping.sourceUpdatedAt.Time.Equal(item.UpdatedAt)
+		unchanged := ok && mapping.externalID == externalID && !mapping.commentID.Valid && !mapping.linkID.Valid && mapping.sourceUpdatedAt.Valid && mapping.sourceUpdatedAt.Time.Equal(item.UpdatedAt)
 		if (ok || affected > 0) && !unchanged {
 			_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: externalID, ObjectType: "label", ProjectID: p.ProjectID, IssueID: &issue.ID, Label: &label, SourceUpdatedAt: &item.UpdatedAt})
 			if err != nil {
