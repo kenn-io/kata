@@ -227,6 +227,7 @@ func frontFederationHub(t *testing.T, hubURL string, modify func(*http.Response)
 }
 
 func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
+	t.Helper()
 	return frontFederationHub(t, h.hubURL, func(response *http.Response) error { h.hideWatch(response); return nil }, serve)
 }
 

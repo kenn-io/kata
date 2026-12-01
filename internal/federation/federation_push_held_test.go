@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"net/http"
@@ -70,6 +71,66 @@ func TestSyncFederationPushHeldReplyAfterHubUpgrade(t *testing.T) {
 			require.Equal(t, finding.UID, comments[0].ReplyToUID)
 			require.Equal(t, "confirm", comments[0].ReplyKind)
 		})
+	}
+}
+
+func TestFederationRunnerPullsWhilePushHeld(t *testing.T) {
+	for _, reason := range []string{"upgrade", "quarantine"} {
+		for _, backend := range []string{"sqlite", "postgres"} {
+			t.Run(reason+"/"+backend, func(t *testing.T) {
+				ctx := t.Context()
+				hub, projects := newMoveDeliveryHub(t, "hub-project")
+				spoke := newPushHeldSpoke(t, hub, projects[0], backend)
+				if reason == "upgrade" {
+					spoke.bindThrough(t, hub.URL, nil, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+						if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+							w.Header().Set("Content-Type", "application/json")
+							w.WriteHeader(http.StatusBadRequest)
+							_, _ = w.Write([]byte(`{"status":400,"error":{"code":"unsupported_federation_schema","message":"hub needs upgrade"}}`))
+							return
+						}
+						next.ServeHTTP(w, r)
+					})
+				}
+				_, event, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "pending", Author: "worker"})
+				require.NoError(t, err)
+				if reason == "quarantine" {
+					_, err = spoke.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: spoke.project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
+					require.NoError(t, err)
+				}
+				results := make(chan error, 1)
+				runner := &Runner{DB: spoke.store, Credentials: moveCredentialStore{spoke.project.UID: spoke.credential}, Interval: 300 * time.Millisecond, OnSpokeResult: func(_ int64, err error) {
+					select {
+					case results <- err:
+					default:
+					}
+				}}
+				runnerCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+				done := make(chan error, 1)
+				go func() { done <- runner.Run(runnerCtx) }()
+				t.Cleanup(func() { cancel(); <-done })
+				select {
+				case err := <-results:
+					if reason == "upgrade" {
+						require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+					} else {
+						require.ErrorIs(t, err, ErrFederationPushQuarantined)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("the runner did not report the held push")
+				}
+				issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
+				require.NoError(t, err)
+				//nolint:kennlint // sleeptest: the runner pulls hub work over HTTP on its interval.
+				require.Eventually(t, func() bool {
+					_, err := spoke.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+					return err == nil
+				}, 5*time.Second, 20*time.Millisecond)
+				binding, err := spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
+				require.NoError(t, err)
+				require.Zero(t, binding.PushCursorEventID)
+			})
+		}
 	}
 }
 
