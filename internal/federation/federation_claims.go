@@ -74,7 +74,7 @@ func (c *Client) ClaimStatus(
 	if response == nil {
 		return body, callErr
 	}
-	err = decodeReplicationResponse(response.HTTPResponse, response.Body, &body)
+	err = json.Unmarshal(response.Body, &body)
 	return body, err
 }
 
@@ -104,19 +104,19 @@ func (c *Client) claimAction(
 		if response == nil {
 			return body, callErr
 		}
-		err = decodeReplicationResponse(response.HTTPResponse, response.Body, &body)
+		err = json.Unmarshal(response.Body, &body)
 	case "renew":
 		response, callErr := apiClient.RenewIssueLeaseWithResponse(ctx, &generated.RenewIssueLeaseRequestOptions{PathParams: &generated.RenewIssueLeasePath{ProjectID: hubProjectID, Ref: ref}, Body: &payload})
 		if response == nil {
 			return body, callErr
 		}
-		err = decodeReplicationResponse(response.HTTPResponse, response.Body, &body)
+		err = json.Unmarshal(response.Body, &body)
 	case "release":
 		response, callErr := apiClient.ReleaseIssueLeaseWithResponse(ctx, &generated.ReleaseIssueLeaseRequestOptions{PathParams: &generated.ReleaseIssueLeasePath{ProjectID: hubProjectID, Ref: ref}, Body: &payload})
 		if response == nil {
 			return body, callErr
 		}
-		err = decodeReplicationResponse(response.HTTPResponse, response.Body, &body)
+		err = json.Unmarshal(response.Body, &body)
 	default:
 		return body, fmt.Errorf("unknown claim action %q", action)
 	}

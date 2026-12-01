@@ -82,6 +82,7 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	projectsByHubID := map[int64]string{}
+	stopHub := make(chan struct{})
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fleet.requests.Add(1)
 		if r.Method == http.MethodPost {
@@ -103,7 +104,10 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			}
 			return
 		case 3:
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-stopHub:
+			}
 			return
 		case 6:
 			w.Header().Set("Content-Length", "100")
@@ -112,7 +116,10 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		case 7:
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-stopHub:
+			}
 			return
 		}
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
@@ -141,6 +148,7 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		_, _ = w.Write([]byte(`{"events":[],"next_after_id":0}`))
 	}))
 	tb.Cleanup(hub.Close)
+	tb.Cleanup(func() { close(stopHub) })
 	for i := range count {
 		project, err := store.CreateProject(ctx, fmt.Sprintf("spoke-project-%02d", i))
 		require.NoError(tb, err)
@@ -183,18 +191,22 @@ func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			project := fleet.projects[1]
 			pass := func() { _, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries) }
-			pass()
-			status, ok := retries.FederationSyncRetry(project.ID)
-			require.True(t, ok)
-			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
-			before := fleet.requests.Load()
-			fleet.now = status.NextAttemptAt.Add(-time.Second)
-			pass()
-			require.Equal(t, before, fleet.requests.Load())
+			var status api.FederationSyncRetry
+			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+				pass()
+				var ok bool
+				status, ok = retries.FederationSyncRetry(project.ID)
+				require.True(t, ok)
+				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
+				before := fleet.requests.Load()
+				fleet.now = status.NextAttemptAt.Add(-time.Second)
+				pass()
+				require.Equal(t, before, fleet.requests.Load())
+				fleet.now = status.NextAttemptAt
+			}
 			fleet.failureMode.Store(0)
-			fleet.now = status.NextAttemptAt
 			pass()
-			_, ok = retries.FederationSyncRetry(project.ID)
+			_, ok := retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
 		})
 	}
@@ -405,13 +417,16 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 func TestThrottledClaimEndsTheTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
+		kind     int32
 		throttle bool
 		requests int64
 		status   int
 		delay    time.Duration
 	}{
-		{"throttled", true, 1, http.StatusServiceUnavailable, 2 * time.Minute},
-		{"server error", false, 3, http.StatusInternalServerError, 30 * time.Second},
+		{"throttled", 0, true, 1, http.StatusServiceUnavailable, 2 * time.Minute},
+		{"server error", 1, false, 1, http.StatusInternalServerError, 30 * time.Second},
+		{"drop", 2, false, 1, 0, 30 * time.Second},
+		{"timeout", 3, false, 1, 0, 30 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -421,8 +436,9 @@ func TestThrottledClaimEndsTheTurn(t *testing.T) {
 			if tc.throttle {
 				fleet.throttleClaims.Store(true)
 			} else {
-				fleet.failureMode.Store(1)
+				fleet.failureMode.Store(tc.kind)
 			}
+			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond}
 			for i := range 2 {
 				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
 				require.NoError(t, err)

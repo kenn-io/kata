@@ -523,13 +523,6 @@ func hubAskedToWait(err error) bool {
 	return noAnswer(err) || slices.ContainsFunc(hubStatusErrors(err), func(hubErr *HubStatusError) bool { return hubUnavailable(hubErr.StatusCode) })
 }
 
-// hubThrottled reports the responses that end a claim turn immediately.
-func hubThrottled(err error) bool {
-	return slices.ContainsFunc(hubStatusErrors(err), func(hubErr *HubStatusError) bool {
-		return hubErr.StatusCode == http.StatusTooManyRequests || hubErr.StatusCode == http.StatusServiceUnavailable
-	})
-}
-
 // hubCapacityUnavailable reports whether err indicates hub-wide throttling or
 // unavailability suitable for a shared hub pull/watch cooldown. The hub uses
 // 503 signature_invalid for both a single enrollment's signing-key fault

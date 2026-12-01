@@ -180,7 +180,7 @@ func TestSyncRetryClassification(t *testing.T) {
 	}{
 		{"success", nil, "", 0},
 		{"local failure", errors.New("disk full"), "", 0},
-		{"truncated response", truncated, syncRetryUnavailable, 0},
+		{"truncated response", truncated, "", 0},
 		{"malformed response", malformed, "", 0},
 		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},

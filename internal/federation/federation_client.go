@@ -458,9 +458,6 @@ var errIncompleteHubResponse = errors.New("incomplete hub response")
 
 func decodeReplicationResponse(resp *http.Response, body []byte, out any) error {
 	if err := json.Unmarshal(body, out); err != nil {
-		if errors.Is(err, io.ErrUnexpectedEOF) {
-			return fmt.Errorf("decode hub %s response: %w: %w", resp.Request.URL.Path, errIncompleteHubResponse, err)
-		}
 		return fmt.Errorf("decode hub %s response: %w", resp.Request.URL.Path, err)
 	}
 	return nil
