@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -44,8 +45,22 @@ func TestShowIssueClaimHubRetryAfterPostgres(t *testing.T) {
 		}))
 	}
 	var calls atomic.Int64
+	var recovering atomic.Bool
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
+		call := calls.Add(1)
+		if recovering.Load() {
+			if call == 2 {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "busy", http.StatusTooManyRequests)
+				return
+			}
+			now := time.Now().UTC()
+			_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{
+				Held: true, Holder: api.ClaimPrincipalOut{HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", Holder: "fresh-holder", ClientKind: "cli"},
+				Claim: showIssueClaimOut(issues[0], "fresh-holder", now), HubNow: now,
+			})
+			return
+		}
 		w.Header().Set("Retry-After", "3600")
 		http.Error(w, "busy", http.StatusTooManyRequests)
 	}))
@@ -74,4 +89,32 @@ func TestShowIssueClaimHubRetryAfterPostgres(t *testing.T) {
 		assert.ErrorIs(t, err, db.ErrNotFound)
 	}
 	assert.EqualValues(t, 1, calls.Load())
+
+	// A new daemon has no outstanding hub wait; its first request starts a
+	// short wait that must expire for the same issue that received the 429.
+	recovering.Store(true)
+	recoveryServer := daemon.NewServer(daemon.ServerConfig{DB: store})
+	t.Cleanup(func() { require.NoError(t, recoveryServer.Close()) })
+	recoveryHTTP := httptest.NewServer(recoveryServer.Handler())
+	t.Cleanup(recoveryHTTP.Close)
+	show := func() showIssueClaimBody {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, recoveryHTTP.URL+issuePathRef(project.ID, issues[0].ShortID, ""), nil)
+		require.NoError(t, err)
+		resp, err := recoveryHTTP.Client().Do(req)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var body showIssueClaimBody
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		return body
+	}
+	first := show()
+	require.NotNil(t, first.Claim)
+	assert.Equal(t, "cached-holder", first.Claim.Holder)
+	require.Eventually(t, func() bool {
+		body := show()
+		return body.Claim != nil && body.Claim.Holder == "fresh-holder"
+	}, 3*time.Second, 100*time.Millisecond)
+	assert.EqualValues(t, 3, calls.Load())
 }
