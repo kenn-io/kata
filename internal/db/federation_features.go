@@ -12,11 +12,15 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/metadata"
 )
 
 // CronEventFeature identifies support for all cron definitions, runs and native delivery state.
 const CronEventFeature = "cron_v1"
+
+// CronRunSummaryV2Feature protects structured run evidence from older readers.
+const CronRunSummaryV2Feature = "cron_run_summary_v2"
 
 // IssueMoveEventFeature identifies support for moving issues between projects.
 const IssueMoveEventFeature = "issue_move_v1"
@@ -35,7 +39,7 @@ const RepeatedAdoptionEventFeature = "repeated_adoption_v1"
 const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -68,17 +72,43 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	native, nativeErr := payloadHasNativeRecurringState(kind, payload)
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
-	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr); err != nil {
+	summary, summaryErr := payloadCronRunSummaryFeature(kind, payload)
+	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, summaryErr); err != nil {
 		return "", err
 	}
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin)
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, summary)
 	if argv {
 		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
 	}
 	return required, nil
+}
+
+// payloadCronRunSummaryFeature requires the structured summary capability for
+// run payloads whose summary uses any v2 evidence.
+func payloadCronRunSummaryFeature(kind, payload string) (string, error) {
+	if kind != "cron.run.observed" && kind != "cron.run.snapshot" {
+		return "", nil
+	}
+	var body struct {
+		Summary jsontext.Value `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		return "", err
+	}
+	if len(body.Summary) == 0 {
+		return "", nil
+	}
+	summary, err := cron.ParseSummary(body.Summary)
+	if err != nil {
+		return "", err
+	}
+	if summary.UsesV2() {
+		return CronRunSummaryV2Feature, nil
+	}
+	return "", nil
 }
 
 func payloadZonedDateFeature(kind, payload string) (string, error) {
@@ -240,6 +270,13 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	}
 	if cronPresent {
 		required = MergeEventFeatures(required, CronEventFeature)
+		structured, err := projectSummaryRequired(ctx, q, projectUID)
+		if err != nil {
+			return "", err
+		}
+		if structured {
+			required = MergeEventFeatures(required, CronRunSummaryV2Feature)
+		}
 		if _, cached := nativeProjectFeatureCache.Load(projectUID); cached {
 			return MergeEventFeatures(required, CronEventFeature), nil
 		}

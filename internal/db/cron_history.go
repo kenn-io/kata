@@ -73,6 +73,7 @@ type CronRunObservationResult struct {
 
 // CronRunList bounds and scopes ordinary run-history pagination.
 type CronRunList struct {
+	Reason    string
 	ProjectID int64
 	JobUID    string
 	Limit     int

@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Record structured cron run reasons, triggers, steps, usage and log references,
+  inspect them in the TUI, and filter history by reason through the CLI, API
+  and MCP. Reason filtering requires daemon API `0.79.0` or newer; the CLI
+  and MCP refuse older daemons. Existing v1 summaries remain supported. Upgrade
+  every project peer before enabling adapter v2 writes; older Kata versions
+  cannot read stored v2 summaries after a downgrade. See
+  [run summaries](reference/cron.md#structured-run-summaries).
+
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw
   expression. Custom drafts survive cycling through presets; the time zone
