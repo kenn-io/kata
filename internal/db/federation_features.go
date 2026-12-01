@@ -223,15 +223,17 @@ func EventRequiredFeatures(kind string) string {
 func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, projectUID string) (string, error) {
+}, projectUID string, postgres bool) (string, error) {
 	var cronPresent, issueMoved bool
+	movedFrom, _ := federationCandidates(postgres)
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND (
  EXISTS(SELECT 1 FROM cron_jobs WHERE project_id=p.id) OR
  EXISTS(SELECT 1 FROM cron_workflows WHERE project_id=p.id) OR
  EXISTS(SELECT 1 FROM cron_runs WHERE project_id=p.id) OR
 	 EXISTS(SELECT 1 FROM events WHERE project_id=p.id AND type LIKE 'cron.%'))),
- EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND p.name<>$2 AND EXISTS(
-  SELECT 1 FROM events e WHERE e.project_id=p.id AND e.type='issue.moved'))`, projectUID, SystemProjectName).Scan(&cronPresent, &issueMoved)
+ EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND p.name<>$2 AND (
+  EXISTS(SELECT 1 FROM events e WHERE e.project_id=p.id AND e.type='issue.moved') OR
+  EXISTS(SELECT 1 FROM events e WHERE e.type='issue.moved' AND `+movedFrom+`=$1)))`, projectUID, SystemProjectName).Scan(&cronPresent, &issueMoved)
 	if err != nil {
 		return "", err
 	}
@@ -381,7 +383,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, false, err
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid, postgres)
 	if err == nil {
 		err = RequireEventFeatures(in.Features, out.RequiredFeatures)
 	}
@@ -391,10 +393,10 @@ func QuietFederationPoll(ctx context.Context, q interface {
 // ReadFederationTransaction supplies common decisions while each backend owns
 // its isolation/retry/fences, baseline event writer and event row decoder.
 // Project pages stop before an unsupported event if a supported prefix exists.
-func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error)) (FederationReadResult, error) {
+func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationReadParams, project Project, binding FederationBinding, postgres bool, refresh func() (FederationBinding, error), readEvents func(int64, int) ([]Event, error)) (FederationReadResult, error) {
 	out := FederationReadResult{Project: project, Binding: binding, Events: []Event{}, NextAfterID: in.AfterID}
 	var err error
-	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID)
+	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID, postgres)
 	if err != nil {
 		return out, err
 	}
@@ -466,20 +468,32 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 	}
 	// Inspect the returned page itself, including when a store was imported from
 	// an earlier snapshot with a missing protocol latch. Never trust a pre-read.
+	cut := -1
+	var cutErr error
 	for i, event := range out.Events {
 		required, err := requireFederationEventFeatures(in.Features, event)
 		if err != nil {
-			if i > 0 && in.IssueUID == "" && errors.Is(err, ErrUnsupportedEventFeatures) &&
-				!missingProjectFeature(in.Features, required) {
-				out.Events = out.Events[:i]
-				break
+			if in.IssueUID == "" && errors.Is(err, ErrUnsupportedEventFeatures) && !missingProjectFeature(in.Features, required) {
+				if cut < 0 {
+					cut, cutErr = i, err
+				}
+				continue
 			}
 			return out, err
+		}
+		if cut >= 0 {
+			continue
 		}
 		if required != "" {
 			out.RequiredFeatures = MergeEventFeatures(out.RequiredFeatures, required)
 		}
 		out.NextAfterID = event.ID
+	}
+	if cut == 0 {
+		return out, cutErr
+	}
+	if cut > 0 {
+		out.Events = out.Events[:cut]
 	}
 	return out, nil
 }

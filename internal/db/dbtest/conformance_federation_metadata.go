@@ -203,3 +203,74 @@ func checkFederationReadStopsBeforeOtherFeatures(t *testing.T, store db.Storage)
 	}
 	return nil
 }
+
+func checkFederationOutgoingMoveRequiresFeature(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	source, err := store.CreateProject(ctx, "source-project")
+	require.NoError(t, err)
+	destination, err := store.CreateProject(ctx, "destination-project")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, source.ID, "worker")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, destination.ID, "worker")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "before", Author: "worker"})
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
+	require.NoError(t, err)
+	move, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
+	require.NoError(t, err)
+	for _, limit := range []int{2, 100} {
+		params := db.FederationReadParams{ProjectID: source.ID, Features: db.CronEventFeature, Limit: limit}
+		_, err = store.ReadFederation(ctx, params)
+		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+		require.ErrorContains(t, err, db.IssueMoveEventFeature)
+		params.Features = db.SupportedEventFeatures
+		page, err := store.ReadFederation(ctx, params)
+		require.NoError(t, err)
+		if limit == 2 {
+			require.Less(t, page.NextAfterID, move.Event.ID)
+		} else {
+			require.Equal(t, move.Event.ID, page.Events[len(page.Events)-1].ID)
+		}
+	}
+	params := db.FederationReadParams{ProjectID: source.ID, Features: db.CronEventFeature + "," + db.IssueDateZoneEventFeature, Metadata: true}
+	_, err = store.ReadFederation(ctx, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.IssueMoveEventFeature)
+	params.Metadata = false
+	params.AfterID = move.Event.ID
+	_, err = store.ReadFederation(ctx, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.IssueMoveEventFeature)
+	params.Features = db.SupportedEventFeatures
+	_, err = store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	params.Metadata = true
+	_, err = store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	return nil
+}
+
+func checkFederationCronAfterFeatureBoundary(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "hub-cron-history")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
+	require.NoError(t, err)
+	_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "cron", Author: "worker"})
+	require.NoError(t, err)
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = q.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE id=$2`, `{"metadata":{"cron.occurrence":{}}}`, event.ID)
+	require.NoError(t, err)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Limit: 100})
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.CronEventFeature)
+	return nil
+}
