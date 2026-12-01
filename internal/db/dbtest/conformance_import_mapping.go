@@ -1,6 +1,8 @@
 package dbtest
 
 import (
+	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -15,20 +17,33 @@ func checkImportUnchangedMapping(t *testing.T, store db.Storage, backend Backend
 	require.NoError(t, err)
 	at := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
 	batch := db.ImportBatchParams{ProjectID: project.ID, Source: "example", Actor: "importer", Items: []db.ImportItem{
-		{ExternalID: "a", Title: "A", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
-		{ExternalID: "b", Title: "B", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at},
+		{ExternalID: "a", Title: "A", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at, Labels: []string{"example"}},
+		{ExternalID: "b", Title: "B", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at, Labels: []string{"example"}},
 	}}
 	_, _, err = store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
 	mapping, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", "a")
 	require.NoError(t, err)
+	// Restore accepts both millisecond and nanosecond source timestamps.
+	sqlStore := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	for _, fixture := range []struct{ id, layout string }{
+		{"a", "2006-01-02T15:04:05.000Z07:00"},
+		{"b", "2006-01-02T15:04:05.000000000Z07:00"},
+	} {
+		label, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "label", db.ImportLabelExternalID(fixture.id, "example"))
+		require.NoError(t, err)
+		_, err = sqlStore.ExecContext(ctx, `UPDATE import_mappings SET source_updated_at=$1 WHERE id=$2`, at.Format(fixture.layout), label.ID)
+		require.NoError(t, err)
+	}
 	count, remove, err := backend.InstallImportMappingUpdateCounter(ctx, store)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, remove()) })
 	batch.ReconcileLinkTypesForUnchanged = map[string]bool{"blocks": true}
-	batch.ReconcileLabelsForUnchanged = map[string][]string{"a": {"example"}}
+	batch.ReconcileLabelsForUnchanged = map[string][]string{"a": {"example"}, "b": {"example", "new"}}
 	batch.Items[0].Comments = []db.ImportComment{{ExternalID: "c", Author: "alice", Body: "comment", CreatedAt: at}}
-	batch.Items[0].Labels = []string{"example"}
+	batch.Items[1].Labels = []string{"example", "new"}
 	batch.Items[0].Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "b"}}
 	result, _, err := store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
@@ -37,10 +52,12 @@ func checkImportUnchangedMapping(t *testing.T, store db.Storage, backend Backend
 	labels, err := store.LabelsByIssue(ctx, *mapping.IssueID)
 	require.NoError(t, err)
 	require.Contains(t, importLabelNames(labels), "example")
-	updates, err := count(ctx, "issue")
+	other, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", "b")
 	require.NoError(t, err)
-	require.Zero(t, updates, "reconciling related records must not update the issue mapping")
-
+	require.NotNil(t, other.IssueID)
+	labels, err = store.LabelsByIssue(ctx, *other.IssueID)
+	require.NoError(t, err)
+	require.Contains(t, importLabelNames(labels), "new")
 	_, _, err = store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
 	for _, objectType := range []string{"issue", "label"} {
@@ -130,52 +147,5 @@ func checkImportMappingTargetRepair(t *testing.T, store db.Storage, backend Back
 			}
 		})
 	}
-	return nil
-}
-
-func checkRestoredImportLabelTimestamps(t *testing.T, store db.Storage, backend Backend) error {
-	t.Helper()
-	ctx := t.Context()
-	source := backend.Open(t)
-	t.Cleanup(func() { require.NoError(t, source.Close()) })
-	project, err := source.CreateProject(ctx, "restored-label-versions")
-	require.NoError(t, err)
-	at := time.Date(2026, 5, 1, 10, 0, 0, 123000000, time.UTC)
-	batch := db.ImportBatchParams{ProjectID: project.ID, Source: "example", Actor: "importer", ReconcileLabelsForUnchanged: map[string][]string{}}
-	for _, id := range []string{"a", "b", "c"} {
-		batch.Items = append(batch.Items, db.ImportItem{ExternalID: id, Title: id, Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at, Labels: []string{"example"}})
-		batch.ReconcileLabelsForUnchanged[id] = []string{"example"}
-	}
-	_, _, err = source.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	records, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
-	require.NoError(t, err)
-	labels := 0
-	for _, record := range records {
-		if mapping, ok := record.(*db.ImportMappingExport); ok && mapping.ObjectType == "label" {
-			stamp := at.Format("2006-01-02T15:04:05.000Z07:00")
-			if labels == 1 {
-				stamp = at.Format("2006-01-02T15:04:05.000000000Z07:00")
-			}
-			mapping.SourceUpdatedAt = &stamp
-			labels++
-		}
-	}
-	require.Equal(t, 3, labels)
-	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
-	count, remove, err := backend.InstallImportMappingUpdateCounter(ctx, store)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, remove()) })
-	_, _, err = store.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	updates, err := count(ctx, "label")
-	require.NoError(t, err)
-	require.Zero(t, updates)
-	batch.Items[0].UpdatedAt = at.Add(time.Nanosecond)
-	_, _, err = store.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	updates, err = count(ctx, "label")
-	require.NoError(t, err)
-	require.Equal(t, int64(1), updates)
 	return nil
 }

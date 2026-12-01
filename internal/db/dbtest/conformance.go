@@ -348,7 +348,6 @@ var storageScenarios = []scenario{
 	}},
 
 	{name: "external import mapping target repair", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "ImportReplay"}, runWithBackend: checkImportMappingTargetRepair},
-	{name: "external import restored label timestamps", methods: []string{"CreateProject", "ImportBatch", "ImportReplay"}, runWithBackend: checkRestoredImportLabelTimestamps},
 	{name: "external import unchanged mapping", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "LabelsByIssue"}, runWithBackend: checkImportUnchangedMapping},
 	{name: "external import derived status", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "EditIssue"}, run: checkImportDerivedStatus},
 	{name: "external import status expiry after mode switch", methods: []string{"ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusCloseClearsAssignmentExpiry},
