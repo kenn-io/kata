@@ -83,11 +83,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		for _, run := range runs {
 			out.Body.Runs = append(out.Body.Runs, api.CronRunFrom(run))
 		}
-		limit := in.Limit
-		if limit == 0 || limit > 100 {
-			limit = 100
-		}
-		if len(runs) == limit {
+		if len(runs) == query.Limit {
 			out.Body.NextBeforeUID = runs[len(runs)-1].UID
 		}
 		return out, nil

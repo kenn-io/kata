@@ -579,7 +579,7 @@ From the CLI, `kata cron job list --all` and `kata cron run list --all` use thes
 
 Fleet reads use local data as replicated. A personal hub shows its replicas as of their last sync, and selecting a company hub reads that hub's view. These reads do not forward requests or launch execution.
 
-A fleet page sorts every run that matches its filters in the selected projects, using the existing per-project indexes; a global time index would need a schema change. Narrow large histories with `project_ids`, `since`, or `status`.
+To build each page, a fleet read sorts every run in the selected projects that matches its filters, so a page takes longer as history grows. To keep reads fast on a large history, narrow them with `project_ids`, `since`, `status`, `issue_uid`, `executor_label`, or `teammate`.
 
 ## Native issue planning dates
 
