@@ -66,24 +66,14 @@ func TestFederationBridgeStatusUsesLocalProject(t *testing.T) {
 		calls++
 		require.Equal(t, http.MethodGet, r.Method)
 		require.Equal(t, "/api/v1/federation/bridges/shared-replica", r.URL.Path)
-		writeFederationRebindJSON(t, w, map[string]any{"project_name": "shared-replica", "project_uid": "00000000000000000000000003", "hub_catalog": "example-hub", "hub_url": "https://hub.example", "upstream_account": "member", "local_account": "local-member", "direction": "bidirectional", "state": "offline", "credential_status": "present", "federation": map[string]any{"last_error": "relay artifact exchange failed: 404"}})
+		writeFederationRebindJSON(t, w, map[string]any{"project_name": "shared-replica", "project_uid": "00000000000000000000000003", "hub_catalog": "example-hub", "hub_url": "https://hub.example", "upstream_account": "member", "local_account": "local-member", "direction": "bidirectional", "state": "enrollment_pending", "credential_status": "enrollment_pending"})
 	})
 	out, err := runFederationRebindAgainstServer(t, server.URL, "--json", "--project", "shared-replica", "federation", "bridge", "status")
 	require.NoError(t, err)
 	require.Equal(t, 1, calls)
-	require.Contains(t, out, "offline")
+	require.Contains(t, out, "enrollment_pending")
 	require.Contains(t, out, "local-member")
 	require.NotContains(t, out, "spoke-daemon-secret")
-	for _, tc := range []struct{ mode, want string }{
-		{"human", "last error: relay artifact exchange failed: 404"},
-		{"agent", `last_error="relay artifact exchange failed: 404"`},
-	} {
-		t.Run(tc.mode, func(t *testing.T) {
-			out, err := runFederationRebindAgainstServer(t, server.URL, "--format", tc.mode, "--project", "shared-replica", "federation", "bridge", "status")
-			require.NoError(t, err)
-			require.Contains(t, out, tc.want)
-		})
-	}
 }
 
 // Agent mode emits an OK line naming the bridge command, so consumers can

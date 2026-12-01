@@ -138,17 +138,10 @@ func federationBridgeStatusCmd() *cobra.Command {
 		if err := json.Unmarshal(raw, &body); err != nil {
 			return err
 		}
-		var lastError *string
-		if body.Federation != nil {
-			lastError = body.Federation.LastError
-		}
 		if currentOutputMode() == outputAgent {
-			return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-status", agentRowField("project", body.ProjectName), agentRowField("state", body.State), agentRowField("direction", body.Direction), agentRowField("credential_status", body.CredentialStatus), agentRowField("hub", body.HubCatalog), agentRowField("upstream_account", body.UpstreamAccount), agentRowField("local_account", body.LocalAccount), agentOptionalRowField("last_error", lastError))
+			return writeAgentOKLine(cmd.OutOrStdout(), "federation-bridge-status", agentRowField("project", body.ProjectName), agentRowField("state", body.State), agentRowField("direction", body.Direction), agentRowField("credential_status", body.CredentialStatus), agentRowField("hub", body.HubCatalog), agentRowField("upstream_account", body.UpstreamAccount), agentRowField("local_account", body.LocalAccount))
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s (%s)\nhub: %s — account: %s; local account: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.State), textsafe.Line(body.Direction), textsafe.Line(body.HubCatalog), textsafe.Line(body.UpstreamAccount), textsafe.Line(body.LocalAccount))
-		if err == nil && lastError != nil && *lastError != "" {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "last error: %s\n", formatFederationStatusError(body.Federation.LastErrorAt, lastError))
-		}
 		return err
 	}}
 }
