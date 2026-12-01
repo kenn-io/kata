@@ -6,28 +6,15 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
-
-	"go.kenn.io/kata/internal/uid"
 )
 
-// FederationClockRecoveryKey holds the installation's skipped-clock boundaries.
+// FederationClockRecoveryKey holds IDs of skipped events with future clocks.
 const FederationClockRecoveryKey = "federation_clock_recovery"
 
-type federationClockBoundary struct {
-	OriginUID string `json:"origin_uid"`
-	EventID   int64  `json:"event_id"`
-	CeilingMS int64  `json:"ceiling_ms"`
-}
-
 type federationClockRecovery struct {
-	Boundaries []federationClockBoundary `json:"boundaries"`
-}
-
-// ParseFederationClockRecovery validates recorded skip boundaries.
-func ParseFederationClockRecovery(value string) error {
-	_, err := parseFederationClockRecovery(value)
-	return err
+	EventIDs []int64 `json:"event_ids"`
 }
 
 func parseFederationClockRecovery(value string) (federationClockRecovery, error) {
@@ -35,12 +22,12 @@ func parseFederationClockRecovery(value string) (federationClockRecovery, error)
 	if err := json.Unmarshal([]byte(value), &recovery, json.RejectUnknownMembers(true)); err != nil {
 		return recovery, fmt.Errorf("invalid federation clock recovery: %w", err)
 	}
-	if len(recovery.Boundaries) == 0 {
-		return recovery, errors.New("invalid federation clock recovery boundaries")
+	if len(recovery.EventIDs) == 0 {
+		return recovery, errors.New("invalid federation clock recovery event IDs")
 	}
-	for _, boundary := range recovery.Boundaries {
-		if !uid.Valid(boundary.OriginUID) || boundary.EventID <= 0 || boundary.CeilingMS <= 0 {
-			return recovery, errors.New("invalid federation clock recovery boundary")
+	for _, id := range recovery.EventIDs {
+		if id <= 0 {
+			return recovery, errors.New("invalid federation clock recovery event ID")
 		}
 	}
 	return recovery, nil
@@ -56,29 +43,37 @@ type federationClockWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-// RecordFederationClockRecovery records an operator's skip when local clocks are ahead.
-func RecordFederationClockRecovery(ctx context.Context, tx federationClockWriter, now time.Time) error {
-	ceiling := now.Add(MaxFederationEventClockAhead).UnixMilli()
-	var eventID int64
-	var origin string
-	var found bool
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0), (SELECT value FROM meta WHERE key='instance_uid'), EXISTS(SELECT 1 FROM events WHERE origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid') AND hlc_physical_ms>$1) FROM events`, ceiling).Scan(&eventID, &origin, &found); err != nil {
-		return err
+// RecordFederationClockRecovery records future events in the skipped batch.
+func RecordFederationClockRecovery(ctx context.Context, tx federationClockWriter, projectID int64, eventUIDs []string, now time.Time) error {
+	var ids []int64
+	for _, eventUID := range eventUIDs {
+		var id int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM events WHERE project_id=$1 AND uid=$2 AND hlc_physical_ms>$3`, projectID, eventUID, now.Add(MaxFederationEventClockAhead).UnixMilli()).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		ids = append(ids, id)
 	}
-	if !found {
+	if len(ids) == 0 {
 		return nil
 	}
-	var recovery federationClockRecovery
 	var previous string
 	err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationClockRecoveryKey).Scan(&previous)
 	if err == nil {
-		recovery, err = parseFederationClockRecovery(previous)
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		recovery, err := parseFederationClockRecovery(previous)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, recovery.EventIDs...)
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	recovery.Boundaries = append(recovery.Boundaries, federationClockBoundary{OriginUID: origin, EventID: eventID, CeilingMS: ceiling})
-	value, err := json.Marshal(recovery)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	value, err := json.Marshal(federationClockRecovery{EventIDs: ids})
 	if err != nil {
 		return err
 	}
@@ -86,7 +81,7 @@ func RecordFederationClockRecovery(ctx context.Context, tx federationClockWriter
 	return err
 }
 
-// LatestEventHLC reads the latest clock, excluding local events covered by a skip.
+// LatestEventHLC reads the latest clock outside the skipped event set.
 func LatestEventHLC(ctx context.Context, q federationClockQueryer) (EventHLCTimestamp, error) {
 	var value string
 	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationClockRecoveryKey).Scan(&value)
@@ -105,26 +100,22 @@ func LatestEventHLC(ctx context.Context, q federationClockQueryer) (EventHLCTime
 	if err != nil {
 		return EventHLCTimestamp{}, err
 	}
-	rows, err := q.QueryContext(ctx, `SELECT id,origin_instance_uid,hlc_physical_ms,hlc_counter FROM events ORDER BY hlc_physical_ms DESC,hlc_counter DESC`)
+	excluded := make(map[int64]struct{}, len(recovery.EventIDs))
+	for _, id := range recovery.EventIDs {
+		excluded[id] = struct{}{}
+	}
+	rows, err := q.QueryContext(ctx, `SELECT id,hlc_physical_ms,hlc_counter FROM events ORDER BY hlc_physical_ms DESC,hlc_counter DESC`)
 	if err != nil {
 		return EventHLCTimestamp{}, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id int64
-		var origin string
 		var clock EventHLCTimestamp
-		if err := rows.Scan(&id, &origin, &clock.PhysicalMS, &clock.Counter); err != nil {
+		if err := rows.Scan(&id, &clock.PhysicalMS, &clock.Counter); err != nil {
 			return EventHLCTimestamp{}, err
 		}
-		excluded := false
-		for _, boundary := range recovery.Boundaries {
-			if origin == boundary.OriginUID && id <= boundary.EventID && clock.PhysicalMS > boundary.CeilingMS {
-				excluded = true
-				break
-			}
-		}
-		if !excluded {
+		if _, ok := excluded[id]; !ok {
 			return clock, nil
 		}
 	}

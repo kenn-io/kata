@@ -55,6 +55,9 @@ type scenario struct {
 }
 
 var storageScenarios = []scenario{
+	{name: "federation clock recovery", run: checkFederationClockRecovery},
+	{name: "federation clock other project", run: checkFederationClockOtherProject},
+	{name: "federation future ingest", run: checkFederationFutureIngest},
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
 	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "ListCronWorkflows", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
 	{name: "argv retained materialization", methods: []string{"CreateProject"}, runWithBackend: checkArgvCompatRetainedMaterialization},

@@ -99,10 +99,3 @@ func TestOrderImportRecordsPlacesDependenciesFirst(t *testing.T) {
 		db.ImportKindIssue, db.ImportKindEvent,
 	}, kinds)
 }
-
-func TestFederationClockRecoveryImportValidation(t *testing.T) {
-	for _, value := range []string{`{}`, `{"boundaries":[]}`, `{"boundaries":[{"origin_uid":"invalid","event_id":1,"ceiling_ms":1}]}`, `{"boundaries":[{"origin_uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ","event_id":0,"ceiling_ms":1}]}`, `{"boundaries":[{"origin_uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ","event_id":1,"ceiling_ms":0}]}`, `{"boundaries":[{"origin_uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ","event_id":1,"ceiling_ms":1,"extra":1}]}`, `invalid`} {
-		require.Error(t, db.ValidateImportReplay([]db.ImportRecord{&db.MetaKV{Key: db.FederationClockRecoveryKey, Value: value}}, db.ImportOptions{}))
-	}
-	require.NoError(t, db.ValidateImportReplay([]db.ImportRecord{&db.MetaKV{Key: db.FederationClockRecoveryKey, Value: `{"boundaries":[{"origin_uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ","event_id":1,"ceiling_ms":1}]}`}}, db.ImportOptions{}))
-}

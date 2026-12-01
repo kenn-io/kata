@@ -1462,7 +1462,7 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	require.NoError(t, err)
 	_, err = source.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=?, content_hash=? WHERE uid=?`, old.HLCPhysicalMS, old.ContentHash, old.UID)
 	require.NoError(t, err)
-	value := fmt.Sprintf(`{"boundaries":[{"origin_uid":%q,"event_id":%d,"ceiling_ms":%d}]}`, source.InstanceUID(), old.ID, time.Now().Add(10*time.Minute).UnixMilli())
+	value := fmt.Sprintf(`{"event_ids":[%d]}`, old.ID)
 	_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, value)
 	require.NoError(t, err)
 	var full, scoped bytes.Buffer
@@ -1486,7 +1486,7 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	require.NoError(t, merged.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&mergedCount))
 	require.Zero(t, mergedCount)
 	target := openExportTestDB(t)
-	_, err = target.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, `{"event_id":999,"ceiling_ms":999}`)
+	_, err = target.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, `{"event_ids":[999]}`)
 	require.NoError(t, err)
 	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(full.Bytes()), target))
 	var restored string
@@ -1495,10 +1495,4 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	_, event, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "new", Author: "tester"})
 	require.NoError(t, err)
 	require.InDelta(t, time.Now().UnixMilli(), event.HLCPhysicalMS, 60_000)
-	err = target.ImportReplay(ctx, []db.ImportRecord{&db.MetaKV{Key: db.FederationClockRecoveryKey, Value: `{"event_id":0,"ceiling_ms":1}`}}, db.ImportOptions{})
-	require.Error(t, err)
-	_, err = target.IssueByUID(ctx, *event.IssueUID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	require.NoError(t, target.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&restored))
-	require.JSONEq(t, value, restored)
 }

@@ -129,7 +129,7 @@ func (s *Store) SkipFederationQuarantine(
 		if err := lockEventSequenceTx(ctx, tx); err != nil {
 			return err
 		}
-		if err := db.RecordFederationClockRecovery(ctx, tx, now); err != nil {
+		if err := db.RecordFederationClockRecovery(ctx, tx, quarantine.ProjectID, quarantine.EventUIDs, now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE federation_bindings SET
