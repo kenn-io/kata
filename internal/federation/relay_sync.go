@@ -216,7 +216,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 		}
 	}
 	if err := syncRelayArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
-		return err
+		return relayArtifactFailure(err)
 	}
 	return store.RecordFederationSyncPullSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
@@ -239,7 +239,7 @@ func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, binding db.
 		return err
 	}
 	if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
-		return wrapRelayArtifactError(err)
+		return relayArtifactFailure(err)
 	}
 	if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
@@ -332,7 +332,7 @@ func relayRootTransitionPath(pin, advertised db.RootKeyPin, history []db.RootKey
 // stop serving. Timeouts, server errors and protocol conflicts do not revoke.
 // A rejected or unverifiable request signature is a signing configuration
 // problem: the grant is intact, so it is reported instead of recorded as
-// revocation. An artifact-only 404 also leaves the grant intact.
+// revocation.
 func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, original db.FederationBinding, syncErr error) error {
 	status, ok := errors.AsType[*HubStatusError](syncErr)
 	if !ok {
@@ -340,9 +340,6 @@ func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, origina
 	}
 	if hubSignatureRejection(status) {
 		return fmt.Errorf("%w: %w", federationsigning.ErrHubRejected, syncErr)
-	}
-	if errors.Is(syncErr, errRelayArtifactExchange) {
-		return syncErr
 	}
 	if status.StatusCode != http.StatusUnauthorized && status.StatusCode != http.StatusForbidden && status.StatusCode != http.StatusNotFound {
 		return syncErr
@@ -359,6 +356,16 @@ func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, origina
 	revoked.UpstreamRevoked = true
 	_, err = store.SetRelayBindingConfig(ctx, current.ProjectID, revoked)
 	return errors.Join(syncErr, err)
+}
+
+// Ordinary requests have succeeded in this pass; the next handshake detects a
+// refused grant. An artifact route 404 alone does not establish revocation.
+func relayArtifactFailure(err error) error {
+	status, ok := errors.AsType[*HubStatusError](err)
+	if ok && status.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("relay artifact exchange failed: %s", err)
+	}
+	return err
 }
 
 // hubSignatureRejection reports whether the hub refused this daemon's request
