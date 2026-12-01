@@ -1914,15 +1914,7 @@ func expiredTimedClaimsForProjectTx(
 }
 
 func nextClaimEventHLC(ctx context.Context, tx claimStore, now time.Time) (db.EventHLCTimestamp, error) {
-	var last db.EventHLCTimestamp
-	err := tx.QueryRowContext(ctx, `
-		SELECT hlc_physical_ms, hlc_counter
-		  FROM events
-		 ORDER BY hlc_physical_ms DESC, hlc_counter DESC
-		 LIMIT 1`).Scan(&last.PhysicalMS, &last.Counter)
-	if errors.Is(err, sql.ErrNoRows) {
-		return db.NextEventHLCValue(db.EventHLCTimestamp{}, now), nil
-	}
+	last, err := db.LatestEventHLC(ctx, tx)
 	if err != nil {
 		return db.EventHLCTimestamp{}, err
 	}

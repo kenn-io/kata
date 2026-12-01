@@ -505,10 +505,8 @@ func (s *Store) nextEventHLCTx(ctx context.Context, tx *sql.Tx, now time.Time) (
 	if _, err := reader.ExecContext(ctx, `LOCK TABLE events IN ACCESS SHARE MODE NOWAIT`); err != nil {
 		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
 	}
-	var last db.EventHLCTimestamp
-	err = reader.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events
-      ORDER BY hlc_physical_ms DESC, hlc_counter DESC LIMIT 1`).Scan(&last.PhysicalMS, &last.Counter)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	last, err := db.LatestEventHLC(ctx, reader)
+	if err != nil {
 		return db.EventHLCTimestamp{}, mapSQLError(err, nil)
 	}
 	if err := reader.Commit(); err != nil {

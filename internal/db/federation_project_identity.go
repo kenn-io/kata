@@ -19,7 +19,7 @@ const FederationLeaveFencePrefix = "federation_leave_fence."
 
 // IsFederationLocalMetaKey identifies federation state tied to this instance.
 func IsFederationLocalMetaKey(key string) bool {
-	return strings.HasPrefix(key, FederationSpokeNamePrefix) ||
+	return key == FederationClockRecoveryKey || strings.HasPrefix(key, FederationSpokeNamePrefix) ||
 		strings.HasPrefix(key, FederationHeldCursorPrefix) ||
 		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
 		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||

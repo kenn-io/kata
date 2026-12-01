@@ -126,6 +126,12 @@ func (s *Store) SkipFederationQuarantine(
 		if quarantine.Direction != db.FederationQuarantineDirectionPush {
 			return fmt.Errorf("skip federation quarantine: unsupported direction %q", quarantine.Direction)
 		}
+		if err := lockEventSequenceTx(ctx, tx); err != nil {
+			return err
+		}
+		if err := db.RecordFederationClockRecovery(ctx, tx, now); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE federation_bindings SET
 push_cursor_event_id=GREATEST(push_cursor_event_id,$1),
 last_sync_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),

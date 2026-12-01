@@ -99,3 +99,10 @@ func TestOrderImportRecordsPlacesDependenciesFirst(t *testing.T) {
 		db.ImportKindIssue, db.ImportKindEvent,
 	}, kinds)
 }
+
+func TestFederationClockRecoveryImportValidation(t *testing.T) {
+	for _, value := range []string{`{}`, `{"event_id":1,"ceiling_ms":0}`, `{"event_id":1,"ceiling_ms":1,"extra":1}`, `invalid`} {
+		require.Error(t, db.ValidateImportReplay([]db.ImportRecord{&db.MetaKV{Key: db.FederationClockRecoveryKey, Value: value}}, db.ImportOptions{}))
+	}
+	require.NoError(t, db.ValidateImportReplay([]db.ImportRecord{&db.MetaKV{Key: db.FederationClockRecoveryKey, Value: `{"event_id":1,"ceiling_ms":1}`}}, db.ImportOptions{}))
+}

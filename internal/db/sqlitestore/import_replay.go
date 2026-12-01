@@ -111,6 +111,9 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,?)=?`, len(db.FormerInstanceUIDMetaPrefix), db.FormerInstanceUIDMetaPrefix); err != nil {
 			return fmt.Errorf("clear target former instance UIDs: %w", err)
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, db.FederationClockRecoveryKey); err != nil {
+			return fmt.Errorf("clear target clock recovery boundary: %w", err)
+		}
 		// The key check travels with the subscription rows. A full restore
 		// replaces both, so the target's value must not outlive its rows. The
 		// scan position never travels: without it the restored daemon pings

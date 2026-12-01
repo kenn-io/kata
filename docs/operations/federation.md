@@ -2774,11 +2774,13 @@ the same hub federation group.
 A direct spoke push with an event more than 10 minutes ahead of the hub's
 clock is quarantined as a whole. `kata federation status` and `kata federation
 quarantine show <id>` show the event, its clock, and how far ahead it is.
-Correcting the spoke's clock does not change the stored event clock. Later
-local writes inherit that future clock, so [skipping the batch](#other-validation-quarantines)
-leaves those writes subject to the same refusal. [Retry the batch](#other-validation-quarantines)
-once the hub's clock is within 10 minutes of the latest event's clock.
-Relay deliveries do not use this limit.
+Correct the spoke's clock and inspect the batch with `kata federation quarantine show <id>`.
+[Skip the batch](#other-validation-quarantines) to leave its events on the spoke
+and let later local writes use the corrected clock. The skipped batch is never
+delivered, and its events can still win locally for fields they changed.
+[Retry the batch](#other-validation-quarantines) to resend the same events; the hub
+refuses them until its clock is within 10 minutes of the latest event's clock.
+Relay deliveries, imports, and remote events retain their existing clock rules.
 
 ### Issue held by another project
 

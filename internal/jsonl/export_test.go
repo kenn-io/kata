@@ -1452,3 +1452,48 @@ func TestNotionSyncExportPreservesConfigSourceAndMappings(t *testing.T) {
 	require.Equal(t, "notion:"+notionFixtureSource, mapping["source"])
 	require.Equal(t, "page:22222222-2222-4222-8222-222222222222", mapping["external_id"])
 }
+
+func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
+	ctx, source, project := newExportEnv(t)
+	_, old, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "old", Author: "tester"})
+	require.NoError(t, err)
+	old.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	old.ContentHash, err = db.RemoteEventContentHash(db.RemoteEventFromStored(old))
+	require.NoError(t, err)
+	_, err = source.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=?, content_hash=? WHERE uid=?`, old.HLCPhysicalMS, old.ContentHash, old.UID)
+	require.NoError(t, err)
+	value := fmt.Sprintf(`{"event_id":%d,"ceiling_ms":%d}`, old.ID, time.Now().Add(10*time.Minute).UnixMilli())
+	_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, value)
+	require.NoError(t, err)
+	var full, scoped bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, source, &full, jsonl.ExportOptions{IncludeDeleted: true}))
+	require.Contains(t, full.String(), db.FederationClockRecoveryKey)
+	require.NoError(t, jsonl.Export(ctx, source, &scoped, jsonl.ExportOptions{ProjectID: project.ID, IncludeDeleted: true}))
+	require.NotContains(t, scoped.String(), db.FederationClockRecoveryKey)
+	standalone := openExportTestDB(t)
+	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(full.Bytes()), standalone, jsonl.ImportOptions{AsStandalone: true}))
+	var standaloneCount int
+	require.NoError(t, standalone.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&standaloneCount))
+	require.Zero(t, standaloneCount)
+	merged := openExportTestDB(t)
+	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(scoped.Bytes()), merged, jsonl.ImportOptions{MergeProject: true}))
+	var mergedCount int
+	require.NoError(t, merged.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&mergedCount))
+	require.Zero(t, mergedCount)
+	target := openExportTestDB(t)
+	_, err = target.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, `{"event_id":999,"ceiling_ms":999}`)
+	require.NoError(t, err)
+	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(full.Bytes()), target))
+	var restored string
+	require.NoError(t, target.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&restored))
+	require.JSONEq(t, value, restored)
+	_, event, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "new", Author: "tester"})
+	require.NoError(t, err)
+	require.InDelta(t, time.Now().UnixMilli(), event.HLCPhysicalMS, 60_000)
+	err = target.ImportReplay(ctx, []db.ImportRecord{&db.MetaKV{Key: db.FederationClockRecoveryKey, Value: `{"event_id":0,"ceiling_ms":1}`}}, db.ImportOptions{})
+	require.Error(t, err)
+	_, err = target.IssueByUID(ctx, *event.IssueUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NoError(t, target.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&restored))
+	require.JSONEq(t, value, restored)
+}

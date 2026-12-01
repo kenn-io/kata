@@ -299,6 +299,11 @@ func validateImportRecord(record ImportRecord) error {
 		if err := requireImportPayload(rec, ImportKindMeta); err != nil {
 			return err
 		}
+		if rec.Key == FederationClockRecoveryKey {
+			if _, _, err := ParseFederationClockRecovery(rec.Value); err != nil {
+				return err
+			}
+		}
 		if value, ok := strings.CutPrefix(rec.Key, FormerInstanceUIDMetaPrefix); ok && !uid.Valid(value) {
 			return errors.New("invalid former instance UID")
 		}

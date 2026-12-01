@@ -19,18 +19,24 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/uid"
 )
+
+type clockTestStore interface {
+	db.Storage
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
 
 type futureClockFixture struct {
 	hub            db.Storage
-	spoke          *sqlitestore.Store
+	spoke          clockTestStore
 	project, local db.Project
 	binding        db.FederationBinding
 	credential     config.FederationCredential
 	credentials    moveCredentialStore
 }
 
-func newFutureClockFixture(t *testing.T, backend string) futureClockFixture {
+func newFutureClockFixture(t *testing.T, backend string, spokeBackend ...string) futureClockFixture {
 	t.Helper()
 	ctx := t.Context()
 	var hub db.Storage
@@ -50,7 +56,14 @@ func newFutureClockFixture(t *testing.T, backend string) futureClockFixture {
 	require.NoError(t, err)
 	_, err = hub.EnableProjectFederation(ctx, project.ID, "worker")
 	require.NoError(t, err)
-	spoke, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "spoke.db"))
+	var spoke clockTestStore
+	if len(spokeBackend) > 0 && spokeBackend[0] == "postgres" {
+		dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+		t.Cleanup(cleanup)
+		spoke, err = pgstore.Open(ctx, dsn)
+	} else {
+		spoke, err = sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "spoke.db"))
+	}
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = spoke.Close() })
 	local, err := spoke.CreateProjectWithUID(ctx, project.Name, project.UID)
@@ -155,4 +168,225 @@ func TestDirectPushFutureClockResendsAcceptedEvent(t *testing.T) {
 			require.Equal(t, http.StatusConflict, status.StatusCode)
 		})
 	}
+}
+
+func TestFutureClockSkipRestoresLocalWrites(t *testing.T) {
+	for _, hubBackend := range []string{"sqlite", "postgres"} {
+		for _, spokeBackend := range []string{"sqlite", "postgres"} {
+			t.Run(hubBackend+"/"+spokeBackend, func(t *testing.T) {
+				f := newFutureClockFixture(t, hubBackend, spokeBackend)
+				ctx := t.Context()
+				_, old, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "future", Author: "worker"})
+				require.NoError(t, err)
+				old.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+				old.ContentHash, err = db.RemoteEventContentHash(db.RemoteEventFromStored(old))
+				require.NoError(t, err)
+				_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=$1, content_hash=$2 WHERE uid=$3`, old.HLCPhysicalMS, old.ContentHash, old.UID)
+				require.NoError(t, err)
+				require.ErrorContains(t, SyncFederationOnce(ctx, f.spoke, f.binding, f.credential, f.credentials), old.UID)
+				quarantine, err := f.spoke.ActiveFederationQuarantine(ctx, f.local.ID, db.FederationQuarantineDirectionPush)
+				require.NoError(t, err)
+				_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: quarantine.ID, ProjectID: f.local.ID, Actor: "worker", Reason: "clock corrected"})
+				require.NoError(t, err)
+				_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "later", Author: "worker"})
+				require.NoError(t, err)
+				require.InDelta(t, time.Now().UnixMilli(), event.HLCPhysicalMS, 60_000)
+				binding, err := f.spoke.FederationBindingByProject(ctx, f.local.ID)
+				require.NoError(t, err)
+				require.NoError(t, SyncFederationOnce(ctx, f.spoke, binding, f.credential, f.credentials))
+				_, err = f.hub.IssueByUID(ctx, *event.IssueUID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				claim, err := f.spoke.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: f.local.ID, IssueRef: *event.IssueUID, Principal: db.ClaimPrincipal{HolderInstanceUID: f.spoke.InstanceUID(), Holder: "worker", ClientKind: "agent"}, ClaimKind: "timed", TTL: time.Hour})
+				require.NoError(t, err)
+				require.InDelta(t, time.Now().UnixMilli(), claim.Event.HLCPhysicalMS, 60_000)
+				binding, err = f.spoke.FederationBindingByProject(ctx, f.local.ID)
+				require.NoError(t, err)
+				require.NoError(t, SyncFederationOnce(ctx, f.spoke, binding, f.credential, f.credentials))
+				stored, err := f.spoke.EventsByUIDs(ctx, f.local.ID, []string{old.UID})
+				require.NoError(t, err)
+				require.Len(t, stored, 1)
+				require.Equal(t, old.ID, stored[0].ID)
+				require.Equal(t, old.UID, stored[0].UID)
+				require.Equal(t, old.HLCPhysicalMS, stored[0].HLCPhysicalMS)
+				require.Equal(t, old.ContentHash, stored[0].ContentHash)
+				require.Equal(t, old.Payload, stored[0].Payload)
+				hubOther, err := f.hub.CreateProject(ctx, "other-project")
+				require.NoError(t, err)
+				_, err = f.hub.EnableProjectFederation(ctx, hubOther.ID, "worker")
+				require.NoError(t, err)
+				other, err := f.spoke.CreateProjectWithUID(ctx, hubOther.Name, hubOther.UID)
+				require.NoError(t, err)
+				_, otherEvent, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, Title: "other", Author: "worker"})
+				require.NoError(t, err)
+				require.InDelta(t, time.Now().UnixMilli(), otherEvent.HLCPhysicalMS, 60_000)
+				otherClaim, err := f.spoke.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: other.ID, IssueRef: *otherEvent.IssueUID, Principal: db.ClaimPrincipal{HolderInstanceUID: f.spoke.InstanceUID(), Holder: "worker", ClientKind: "agent"}, ClaimKind: "timed", TTL: time.Hour})
+				require.NoError(t, err)
+				require.InDelta(t, time.Now().UnixMilli(), otherClaim.Event.HLCPhysicalMS, 60_000)
+				otherBinding, err := f.spoke.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: other.ID, Role: db.FederationRoleSpoke, HubURL: f.credential.HubURL, HubProjectID: hubOther.ID, HubProjectUID: hubOther.UID, Enabled: true, PushEnabled: true, Actor: "worker"})
+				require.NoError(t, err)
+				grant, err := f.hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: f.spoke.InstanceUID(), ProjectID: &hubOther.ID, Capabilities: "push,pull", Actor: "worker"})
+				require.NoError(t, err)
+				otherCredential := config.FederationCredential{HubURL: f.credential.HubURL, HubProjectID: hubOther.ID, Token: grant.Token, Actor: "worker"}
+				f.credentials[hubOther.UID] = otherCredential
+				require.NoError(t, SyncFederationOnce(ctx, f.spoke, otherBinding, otherCredential, f.credentials))
+				_, err = f.hub.IssueByUID(ctx, *otherEvent.IssueUID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			})
+		}
+	}
+}
+
+func TestFutureClockRetryKeepsClock(t *testing.T) {
+	f := newFutureClockFixture(t, "sqlite")
+	ctx := t.Context()
+	_, old, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "future", Author: "worker"})
+	require.NoError(t, err)
+	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=? WHERE uid=?`, future, old.UID)
+	require.NoError(t, err)
+	q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: old.ID, LastEventID: old.ID, EventUIDs: []string{old.UID}, Error: "future clock"})
+	require.NoError(t, err)
+	_, err = f.spoke.RetryFederationQuarantine(ctx, db.RetryFederationQuarantineParams{ID: q.ID, ProjectID: f.local.ID, Actor: "worker"})
+	require.NoError(t, err)
+	_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "later", Author: "worker"})
+	require.NoError(t, err)
+	require.Equal(t, future, event.HLCPhysicalMS)
+	var count int
+	require.NoError(t, f.spoke.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}).QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&count))
+	require.Zero(t, count)
+}
+
+func TestFutureClockSkipRollback(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			f := newFutureClockFixture(t, "sqlite", backend)
+			ctx := t.Context()
+			_, old, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "future", Author: "worker"})
+			require.NoError(t, err)
+			_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=$1 WHERE uid=$2`, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), old.UID)
+			require.NoError(t, err)
+			q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: old.ID, LastEventID: old.ID, EventUIDs: []string{old.UID}, Error: "future clock"})
+			require.NoError(t, err)
+			if backend == "postgres" {
+				_, err = f.spoke.ExecContext(ctx, `CREATE FUNCTION fail_clock_skip() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'skip failed'; END $$`)
+				require.NoError(t, err)
+				_, err = f.spoke.ExecContext(ctx, `CREATE TRIGGER fail_skip BEFORE UPDATE ON federation_quarantine FOR EACH ROW EXECUTE FUNCTION fail_clock_skip()`)
+			} else {
+				_, err = f.spoke.ExecContext(ctx, `CREATE TRIGGER fail_skip BEFORE UPDATE ON federation_quarantine BEGIN SELECT RAISE(ABORT, 'skip failed'); END`)
+			}
+			require.NoError(t, err)
+			_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: f.local.ID, Actor: "worker"})
+			require.Error(t, err)
+			binding, err := f.spoke.FederationBindingByProject(ctx, f.local.ID)
+			require.NoError(t, err)
+			require.Equal(t, f.binding.PushCursorEventID, binding.PushCursorEventID)
+			_, err = f.spoke.ActiveFederationQuarantine(ctx, f.local.ID, db.FederationQuarantineDirectionPush)
+			require.NoError(t, err)
+			var count int
+			require.NoError(t, f.spoke.(interface {
+				QueryRowContext(context.Context, string, ...any) *sql.Row
+			}).QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=$1`, db.FederationClockRecoveryKey).Scan(&count))
+			require.Zero(t, count)
+		})
+	}
+}
+
+func TestFutureClockRecoveryPreservesRemoteClock(t *testing.T) {
+	f := newFutureClockFixture(t, "sqlite")
+	ctx := t.Context()
+	_, old, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "future", Author: "worker"})
+	require.NoError(t, err)
+	old.HLCPhysicalMS = time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=? WHERE uid=?`, old.HLCPhysicalMS, old.UID)
+	require.NoError(t, err)
+	q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: old.ID, LastEventID: old.ID, EventUIDs: []string{old.UID}, Error: "future clock"})
+	require.NoError(t, err)
+	_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: f.local.ID, Actor: "worker"})
+	require.NoError(t, err)
+	remote := db.RemoteEventFromStored(old)
+	remote.EventUID, err = uid.New()
+	require.NoError(t, err)
+	remote.OriginInstanceUID, err = uid.New()
+	require.NoError(t, err)
+	remote.ContentHash, err = db.RemoteEventContentHash(remote)
+	require.NoError(t, err)
+	_, err = f.spoke.InsertRemoteEvents(ctx, f.local.ID, []db.RemoteEvent{remote})
+	require.NoError(t, err)
+	_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "after remote", Author: "worker"})
+	require.NoError(t, err)
+	require.Equal(t, remote.HLCPhysicalMS, event.HLCPhysicalMS)
+}
+
+func TestFutureClockSkipWithoutSkewLeavesNoBoundary(t *testing.T) {
+	f := newFutureClockFixture(t, "sqlite")
+	ctx := t.Context()
+	_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "ordinary", Author: "worker"})
+	require.NoError(t, err)
+	q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "refused"})
+	require.NoError(t, err)
+	_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: f.local.ID, Actor: "worker"})
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, f.spoke.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}).QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&count))
+	require.Zero(t, count)
+}
+
+func TestFutureClockRecoverySurvivesReopen(t *testing.T) {
+	f := newFutureClockFixture(t, "sqlite")
+	ctx := t.Context()
+	_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "future", Author: "worker"})
+	require.NoError(t, err)
+	_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=? WHERE uid=?`, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), event.UID)
+	require.NoError(t, err)
+	q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "future clock"})
+	require.NoError(t, err)
+	_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: f.local.ID, Actor: "worker"})
+	require.NoError(t, err)
+	var seq int
+	var name, path string
+	require.NoError(t, f.spoke.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}).QueryRowContext(ctx, `PRAGMA database_list`).Scan(&seq, &name, &path))
+	require.NoError(t, f.spoke.Close())
+	reopened, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reopened.Close() })
+	_, later, err := reopened.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "after reopen", Author: "worker"})
+	require.NoError(t, err)
+	require.InDelta(t, time.Now().UnixMilli(), later.HLCPhysicalMS, 60_000)
+}
+
+func TestFutureClockRecoveryWithManySkippedEvents(t *testing.T) {
+	f := newFutureClockFixture(t, "sqlite")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, event, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "future", Author: "worker"})
+	require.NoError(t, err)
+	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	_, err = f.spoke.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=? WHERE uid=?`, future, event.UID)
+	require.NoError(t, err)
+	_, err = f.spoke.ExecContext(ctx, `WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<5000)
+INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
+SELECT printf('%026d',seq.n),e.origin_instance_uid,e.project_id,e.project_name,e.issue_id,e.issue_uid,e.type,e.actor,e.payload,e.hlc_physical_ms,e.hlc_counter,e.content_hash,e.created_at FROM events e CROSS JOIN seq WHERE e.uid=?`, event.UID)
+	require.NoError(t, err)
+	q, err := f.spoke.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: f.local.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "future clock"})
+	require.NoError(t, err)
+	_, err = f.spoke.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: f.local.ID, Actor: "worker"})
+	require.NoError(t, err)
+	_, later, err := f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "after skip", Author: "worker"})
+	require.NoError(t, err)
+	require.InDelta(t, time.Now().UnixMilli(), later.HLCPhysicalMS, 60_000)
+}
+
+func TestFutureClockRecoveryRejectsInvalidStoredBoundary(t *testing.T) {
+	f := newFutureClockFixture(t, "sqlite")
+	ctx := t.Context()
+	_, err := f.spoke.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, `{"event_id":0,"ceiling_ms":1}`)
+	require.NoError(t, err)
+	_, _, err = f.spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.local.ID, Title: "new", Author: "worker"})
+	require.ErrorContains(t, err, "invalid federation clock recovery")
 }
