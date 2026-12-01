@@ -138,7 +138,7 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 
 func TestSyncFederationPushHeldQuarantineBlocksReset(t *testing.T) {
 	ctx := t.Context()
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"events":[],"next_after_id":0,"reset_required":true}`))
 	}))
