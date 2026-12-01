@@ -51,6 +51,8 @@ type Store struct {
 	uiReadStage                  func(context.Context) error
 	relayMeasureStage            func(context.Context) error
 	relayMeasureTurn             *writeQueue
+	relayMeasureFlights          *relayMeasureFlights
+	writerQueue                  *writeQueue
 	uiProjectStatsRead           func()
 	uiLinkDetailRead             func()
 	externalRootNow              func() time.Time
@@ -112,7 +114,8 @@ func Open(ctx context.Context, path string, opts ...db.OpenOption) (*Store, erro
 	dsn := fmt.Sprintf("file:%s?%s", sqliteURIPath(path), strings.Join(pragmas, "&"))
 	// Writers on this handle take turns through one write queue; reads stay
 	// concurrent.
-	sdb, err := openQueuedSQLite(dsn)
+	writerQueue := newWriteQueue()
+	sdb, err := openQueuedSQLite(dsn, writerQueue)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -120,7 +123,7 @@ func Open(ctx context.Context, path string, opts ...db.OpenOption) (*Store, erro
 		_ = sdb.Close()
 		return nil, fmt.Errorf("configure %s: %w", path, err)
 	}
-	d := &Store{DB: sdb, path: path, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache(), relayCheckpointCapacityBytes: cfg.RelayCheckpointCapacity, relayMeasureTurn: newWriteQueue()}
+	d := &Store{DB: sdb, path: path, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache(), relayCheckpointCapacityBytes: cfg.RelayCheckpointCapacity, relayMeasureTurn: newWriteQueue(), writerQueue: writerQueue, relayMeasureFlights: &relayMeasureFlights{}}
 	d.readQ = sdb
 	if err := d.bootstrap(ctx); err != nil {
 		_ = sdb.Close()
@@ -326,7 +329,7 @@ func openReadOnly(ctx context.Context, path string, busyTimeout time.Duration) (
 		_ = sdb.Close()
 		return nil, fmt.Errorf("ping read-only %s: %w", path, err)
 	}
-	s := &Store{DB: sdb, path: path, readOnly: true, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache(), relayMeasureTurn: newWriteQueue()}
+	s := &Store{DB: sdb, path: path, readOnly: true, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache(), relayMeasureTurn: newWriteQueue(), writerQueue: newWriteQueue(), relayMeasureFlights: &relayMeasureFlights{}}
 	s.readQ = sdb
 	return s, nil
 }

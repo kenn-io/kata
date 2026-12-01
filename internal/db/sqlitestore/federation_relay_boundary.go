@@ -224,6 +224,10 @@ func relayPeerRetainedTx(ctx context.Context, tx *sql.Tx, projectID, peerID int6
 // sync uses a signed current-state checkpoint rather than rewriting or sharing
 // those historical private endpoints.
 func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent) (bool, error) {
+	return relayEventCrossesProjectCachedTx(ctx, tx, projectID, event, nil)
+}
+
+func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, ownIssues map[string]bool) (bool, error) {
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
 		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)
@@ -285,9 +289,14 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 				}
 			}
 		}
-		var own bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=? AND project_id=?)`, ref, projectID).Scan(&own); err != nil {
-			return false, err
+		own, cached := ownIssues[ref]
+		if !cached {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=? AND project_id=?)`, ref, projectID).Scan(&own); err != nil {
+				return false, err
+			}
+			if ownIssues != nil {
+				ownIssues[ref] = own
+			}
 		}
 		if !own {
 			return true, nil

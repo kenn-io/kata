@@ -37,6 +37,7 @@ type writeQueue struct {
 	mu      sync.Mutex
 	held    bool
 	waiters []chan struct{}
+	gen     uint64
 }
 
 func newWriteQueue() *writeQueue { return &writeQueue{} }
@@ -81,6 +82,7 @@ func (q *writeQueue) acquire(ctx context.Context) error {
 func (q *writeQueue) release() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.gen++
 	if len(q.waiters) == 0 {
 		q.held = false
 		return
@@ -102,12 +104,12 @@ func withOptimisticWrite(ctx context.Context) context.Context {
 
 // openQueuedSQLite opens dsn with the registered modernc driver behind a
 // connector whose connections share one write queue.
-func openQueuedSQLite(dsn string) (*sql.DB, error) {
+func openQueuedSQLite(dsn string, queue *writeQueue) (*sql.DB, error) {
 	drv, err := registeredSQLiteDriver()
 	if err != nil {
 		return nil, err
 	}
-	sdb := sql.OpenDB(queuedConnector{dsn: dsn, driver: drv, queue: newWriteQueue()})
+	sdb := sql.OpenDB(queuedConnector{dsn: dsn, driver: drv, queue: queue})
 	sdb.SetMaxOpenConns(sqliteMaxOpenConns)
 	sdb.SetMaxIdleConns(sqliteMaxIdleConns)
 	return sdb, nil
