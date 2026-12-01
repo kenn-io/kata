@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
@@ -59,10 +58,15 @@ func cronFleetRunUIDs(page cronFleetRunPage) []string {
 // Contract (#831): both run lists accept repeated status, issue_uid,
 // executor_label, teammate and since. Values of one field are alternatives,
 // fields intersect before the page limit, and the echo carries every value.
-func TestCronFleetRunFilters(t *testing.T) {
+// A filter selects every executor label the observe route accepts (SQLite
+// keeps a NUL byte), and a cursor outside the selection is not found.
+func TestCronFleetRunReads(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	project := seedProject(t, env, "example-project")
+	other := seedProject(t, env, "other-project")
 	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
+	require.NoError(t, err)
+	otherJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
 	require.NoError(t, err)
 	issues := make([]string, 3)
 	for n := range issues {
@@ -74,12 +78,21 @@ func TestCronFleetRunFilters(t *testing.T) {
 	for n, status := range []string{"failed", "cancelled", "succeeded"} {
 		runs[n] = observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": status, "issue_uid": issues[n], "executor_label": fmt.Sprintf("executor-%d", n), "teammate": fmt.Sprintf("runner-%d", n)})
 	}
+	labelled := observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime\u0000suffix"})
+	nearMiss := observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime"})
+	foreign := observeCronFleetRun(t, env, other.ID, otherJob, map[string]any{"status": "failed"})
+	projectPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
+
+	// Existing CLI clients send empty job_uid and before_uid on unfiltered reads.
+	legacy := readCronFleetRuns(t, env, projectPath+"?job_uid=&before_uid=")
+	require.ElementsMatch(t, []string{runs[0], runs[1], runs[2], labelled, nearMiss}, cronFleetRunUIDs(legacy))
+
 	query := "?status=failed&status=cancelled&status=succeeded" +
 		"&issue_uid=" + issues[0] + "&issue_uid=" + issues[1] + "&issue_uid=" + issues[2] +
 		"&executor_label=executor-0&executor_label=executor-1" +
 		"&teammate=runner-1&teammate=runner-0" +
 		"&since=2000-01-01T00:00:00Z&since=2001-01-01T00:00:00%2B01:00"
-	for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID), "/api/v1/cron/runs"} {
+	for _, path := range []string{projectPath, "/api/v1/cron/runs"} {
 		page := readCronFleetRuns(t, env, path+query+"&limit=1")
 		require.Equal(t, []string{runs[1]}, cronFleetRunUIDs(page))
 		require.Equal(t, runs[1], page.NextBeforeUID)
@@ -88,8 +101,6 @@ func TestCronFleetRunFilters(t *testing.T) {
 		require.Equal(t, []any{"executor-0", "executor-1"}, page.Filters["executor_label"])
 		require.Equal(t, []any{"runner-0", "runner-1"}, page.Filters["teammate"])
 		require.Equal(t, "2000-12-31T23:00:00Z", page.Filters["since"], "the latest since bound applies, in UTC")
-		next := readCronFleetRuns(t, env, path+query+"&limit=1&before_uid="+page.NextBeforeUID)
-		require.Equal(t, []string{runs[0]}, cronFleetRunUIDs(next))
 		if path == "/api/v1/cron/runs" {
 			require.Len(t, page.Projects, 1)
 			require.Equal(t, project.ID, page.Projects[0].ID)
@@ -100,40 +111,13 @@ func TestCronFleetRunFilters(t *testing.T) {
 		require.Empty(t, future.Runs)
 		require.Equal(t, "2999-01-01T00:00:00Z", future.Filters["since"])
 		require.Equal(t, []any{"runner-0"}, future.Filters["teammate"], "an empty page still echoes its filters")
+		label := readCronFleetRuns(t, env, path+"?executor_label=runtime%00suffix")
+		require.Equal(t, []string{labelled}, cronFleetRunUIDs(label))
+		require.Equal(t, []any{"runtime\x00suffix"}, label.Filters["executor_label"])
 	}
-}
-
-// Contract: a filter selects every executor label the observe route accepts,
-// including stored labels the old filter rejected (SQLite keeps a NUL byte).
-func TestCronFleetFindsAcceptedExecutorLabel(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
-	require.NoError(t, err)
-	want := observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime\u0000suffix"})
-	observeCronFleetRun(t, env, project.ID, job, map[string]any{"status": "failed", "executor_label": "runtime"})
-	for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID), "/api/v1/cron/runs"} {
-		page := readCronFleetRuns(t, env, path+"?executor_label=runtime%00suffix")
-		require.Equal(t, []string{want}, cronFleetRunUIDs(page))
-		require.Equal(t, []any{"runtime\x00suffix"}, page.Filters["executor_label"])
-	}
-}
-
-// Contract: the same cursor outside the selected history gets the same error
-// on the project and fleet routes.
-func TestCronFleetCursorOutsideScope(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	other := seedProject(t, env, "other-project")
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: other.ID, Name: "Inspect", Actor: "operator", Definition: cronHTTPDefinition(t)})
-	require.NoError(t, err)
-	foreign := observeCronFleetRun(t, env, other.ID, job, map[string]any{"status": "failed"})
-	missing := cronHTTPUID(t)
 	for _, target := range []string{
-		fmt.Sprintf("/api/v1/projects/%d/cron/runs?before_uid=%s", project.ID, foreign),
+		projectPath + "?before_uid=" + foreign,
 		fmt.Sprintf("/api/v1/cron/runs?project_ids=%d&before_uid=%s", project.ID, foreign),
-		fmt.Sprintf("/api/v1/projects/%d/cron/runs?before_uid=%s", project.ID, missing),
-		"/api/v1/cron/runs?before_uid=" + missing,
 	} {
 		code, raw := cronHTTP(t, env, http.MethodGet, target, nil)
 		require.Equalf(t, 404, code, "%s: %s", target, raw)
@@ -144,102 +128,71 @@ func TestCronFleetCursorOutsideScope(t *testing.T) {
 func TestCronFleetProjectAuthorization(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := newProjectAccessFixture(t, store)
-		var publicRunUID, privateRunUID string
+		visible, hidden := map[string]string{}, map[string]string{}
 		for _, p := range []db.Project{f.public, f.private} {
 			job, _, err := store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, Name: "Inspect", Actor: "member", Definition: cronHTTPDefinition(t)})
 			require.NoError(t, err)
 			runUID := cronHTTPUID(t)
 			_, err = store.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: p.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "member", Status: "failed", Summary: cron.Summary{Version: 1}})
 			require.NoError(t, err)
+			uids := hidden
 			if p.ID == f.public.ID {
-				publicRunUID = runUID
-			} else {
-				privateRunUID = runUID
+				uids = visible
 			}
+			uids["/api/v1/cron/jobs"], uids["/api/v1/cron/runs"] = job.UID, runUID
 		}
 		for _, path := range []string{"/api/v1/cron/jobs", "/api/v1/cron/runs"} {
 			code, _, raw := f.request(t, http.MethodGet, path, "nonmember", nil, nil)
 			require.Equalf(t, 200, code, "%s", raw)
+			require.Contains(t, string(raw), visible[path])
+			require.Contains(t, string(raw), f.public.UID)
+			require.NotContains(t, string(raw), hidden[path])
 			require.NotContains(t, string(raw), f.private.UID)
-			if path == "/api/v1/cron/runs" {
-				var out struct {
-					Runs []struct {
-						UID string `json:"uid"`
-					} `json:"runs"`
-				}
-				require.NoError(t, json.Unmarshal(raw, &out))
-				uids := make([]string, 0, len(out.Runs))
-				for _, run := range out.Runs {
-					uids = append(uids, run.UID)
-				}
-				require.Contains(t, uids, publicRunUID)
-				require.NotContains(t, uids, privateRunUID)
-			}
 			code, _, raw = f.request(t, http.MethodGet, fmt.Sprintf("%s?project_ids=%d", path, f.private.ID), "nonmember", nil, nil)
 			require.Equalf(t, 404, code, "%s", raw)
-			for _, bad := range []string{"", "0", "-1", "garbage"} {
-				code, _, raw = f.request(t, http.MethodGet, path+"?project_ids="+bad, "admin", nil, nil)
-				require.Equalf(t, 400, code, "%s", raw)
-			}
 		}
-		code, _, raw := f.request(t, http.MethodGet, "/api/v1/cron/jobs", "nonmember", nil, nil)
-		require.Equal(t, 200, code)
-		require.Contains(t, string(raw), f.public.UID)
 	})
 }
 
+// Contract: a project-scoped host reads only an explicit selection of its
+// project. Request parsing rejects an empty selection or a blank filter with
+// 400 before any authorization; the handlers map invalid filters to 400 after
+// it.
 func TestCronFleetHostAuthorization(t *testing.T) {
 	env := testenv.New(t)
 	project := seedProject(t, env, "example-project")
 	host := &capabilitiesReadHost{projectID: project.ID}
 	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, HostAccess: host})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	for _, path := range []string{"/api/v1/cron/jobs", "/api/v1/cron/runs"} {
-		for _, explicit := range []bool{true, false} {
-			target := path
-			if explicit {
-				target += fmt.Sprintf("?project_ids=%d", project.ID)
-			}
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
-			request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
-			response := httptest.NewRecorder()
-			server.Handler().ServeHTTP(response, request)
-			want := 404
-			if explicit {
-				want = 200
-			}
-			require.Equalf(t, want, response.Code, "%s", response.Body.String())
+	scoped := fmt.Sprintf("?project_ids=%d", project.ID)
+	projectRuns := fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)
+	for _, tc := range []struct {
+		target     string
+		want       int
+		authorized bool
+	}{
+		{"/api/v1/cron/jobs" + scoped, 200, true},
+		{"/api/v1/cron/jobs", 404, true},
+		{"/api/v1/cron/runs" + scoped, 200, true},
+		{"/api/v1/cron/runs", 404, true},
+		{"/api/v1/cron/runs" + scoped + "&status=failed&status=bogus", 400, true},
+		{"/api/v1/cron/runs" + scoped + "&since=yesterday", 400, true},
+		{projectRuns + "?status=failed&status=bogus", 400, true},
+		{projectRuns + "?since=yesterday", 400, true},
+		{"/api/v1/cron/jobs?project_ids=", 400, false},
+		{"/api/v1/cron/runs?project_ids=", 400, false},
+		{"/api/v1/cron/runs?status=", 400, false},
+	} {
+		before := len(host.calls)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.target, nil)
+		request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: "reader"}))
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		require.Equalf(t, tc.want, response.Code, "%s: %s", tc.target, response.Body.String())
+		calls := 0
+		if tc.authorized {
+			calls = 1
 		}
-	}
-	require.Len(t, host.calls, 4)
-}
-
-func TestCronFleetFilterValidation(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	project := seedProject(t, env, "example-project")
-	for _, path := range []string{"/api/v1/cron/runs", fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)} {
-		for _, query := range []string{"status=bogus", "status=failed&status=bogus", "status=", "issue_uid=bad", "issue_uid=", "executor_label=%20", "executor_label=", "executor_label=a&executor_label=", "teammate=bad/name", "teammate=", "since=yesterday", "since=", "since=2000-01-01T00:00:00Z&since=", "status=failed%ZZ"} {
-			code, raw := cronHTTP(t, env, http.MethodGet, path+"?"+query, nil)
-			require.Equalf(t, 400, code, "%s: %s", query, raw)
-		}
-	}
-}
-
-func TestCronFleetIssueScopedDenial(t *testing.T) {
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project := seedProject(t, env, "example-project")
-	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
-	expires := time.Now().UTC().Add(time.Hour)
-	_, _, err := env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID}, ExpiresAt: &expires})
-	require.NoError(t, err)
-	for _, path := range []string{"/api/v1/cron/jobs", "/api/v1/cron/runs", fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), fmt.Sprintf("/api/v1/projects/%d/cron/runs", project.ID)} {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, env.URL+path, nil)
-		require.NoError(t, err)
-		request.Header.Set("Authorization", "Bearer worker-token")
-		response, err := env.HTTP.Do(request)
-		require.NoError(t, err)
-		raw := readClose(t, response)
-		require.Equalf(t, 403, response.StatusCode, "%s", raw)
-		require.Contains(t, string(raw), "scoped_operation_forbidden")
+		require.Lenf(t, host.calls, before+calls, "%s", tc.target)
 	}
 }

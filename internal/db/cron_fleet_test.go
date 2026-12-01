@@ -35,10 +35,15 @@ func drawCronFleetInput(ht *hegel.T) CronRunList {
 	}}
 }
 
-func TestCronFleetNormalizationIdempotenceProperty(t *testing.T) {
+// Contract: normalization leaves its input untouched and returns a canonical
+// fixed point.
+func TestCronFleetNormalizationProperty(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
-		one, err := NormalizeCronRunList(drawCronFleetInput(ht))
+		in := drawCronFleetInput(ht)
+		original := []any{slices.Clone(in.Statuses), slices.Clone(in.IssueUIDs), slices.Clone(in.ExecutorLabels), slices.Clone(in.Teammates), slices.Clone(in.ProjectIDs), *in.Since}
+		one, err := NormalizeCronRunList(in)
 		require.NoError(ht, err)
+		require.Equal(ht, original, []any{in.Statuses, in.IssueUIDs, in.ExecutorLabels, in.Teammates, in.ProjectIDs, *in.Since})
 		two, err := NormalizeCronRunList(one)
 		require.NoError(ht, err)
 		require.Equal(ht, one, two)
@@ -53,26 +58,21 @@ func TestCronFleetNormalizationIdempotenceProperty(t *testing.T) {
 	}, hegel.WithTestCases(1000), hegel.WithDatabase(t.TempDir()))
 }
 
-func TestCronFleetNormalizationPreservesInputsProperty(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		in := drawCronFleetInput(ht)
-		original := []any{slices.Clone(in.Statuses), slices.Clone(in.IssueUIDs), slices.Clone(in.ExecutorLabels), slices.Clone(in.Teammates), slices.Clone(in.ProjectIDs), *in.Since}
-		_, err := NormalizeCronRunList(in)
-		require.NoError(ht, err)
-		require.Equal(ht, original, []any{in.Statuses, in.IssueUIDs, in.ExecutorLabels, in.Teammates, in.ProjectIDs, *in.Since})
-	}, hegel.WithTestCases(1000), hegel.WithDatabase(t.TempDir()))
-}
-
-// Contract: a run filter accepts exactly the executor labels the observe
-// path accepts, so every stored label stays selectable.
-func TestCronFleetFilterLabelMatchesObservePath(t *testing.T) {
-	for _, label := range []string{"x", strings.Repeat("x", 256), strings.Repeat("界", 85), "runtime\x00suffix", strings.Repeat("x", 257), strings.Repeat("界", 86), " \t", string([]byte{0xff})} {
-		observed := validateCronRunLabel(label)
-		_, err := NormalizeCronRunList(CronRunList{CronRunFilters: CronRunFilters{ExecutorLabels: []string{label}}})
-		if observed == nil {
-			require.NoError(t, err, "%q", label)
+// Contract: a run filter accepts the executor labels the observe path stores:
+// nonblank valid UTF-8 of at most 256 bytes.
+func TestCronFleetFilterLabelBounds(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		valid bool
+	}{
+		{"x", true}, {strings.Repeat("x", 256), true}, {strings.Repeat("界", 85), true},
+		{strings.Repeat("x", 257), false}, {strings.Repeat("界", 86), false}, {" \t", false}, {string([]byte{0xff}), false},
+	} {
+		_, err := NormalizeCronRunList(CronRunList{CronRunFilters: CronRunFilters{ExecutorLabels: []string{tc.label}}})
+		if tc.valid {
+			require.NoError(t, err, "%q", tc.label)
 		} else {
-			require.ErrorIs(t, err, cron.ErrInvalid, "%q", label)
+			require.ErrorIs(t, err, cron.ErrInvalid, "%q", tc.label)
 		}
 	}
 }
