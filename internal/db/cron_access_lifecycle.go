@@ -91,11 +91,31 @@ func CheckCronMergeAccessTx(ctx context.Context, tx Transaction, sourceUID, targ
 		}
 		return true
 	}
-	if !noWider(source.Define, target.Define) || !noWider(source.Observe, target.Observe) {
-		return ErrProjectMergeAccessPolicy
+	var widened []string
+	if !noWider(source.Define, target.Define) {
+		widened = append(widened, "define")
+	}
+	if !noWider(source.Observe, target.Observe) {
+		widened = append(widened, "observe")
+	}
+	if len(widened) > 0 {
+		return &CronMergeAccessPolicyError{Grants: widened}
 	}
 	return nil
 }
+
+// CronMergeAccessPolicyError names the cron grants a merge would broaden. It
+// matches ErrProjectMergeAccessPolicy so callers that only need the refusal,
+// and both backends, keep one decision.
+type CronMergeAccessPolicyError struct {
+	Grants []string
+}
+
+func (e *CronMergeAccessPolicyError) Error() string {
+	return ErrProjectMergeAccessPolicy.Error() + ": cron " + strings.Join(e.Grants, " and ") + " grant"
+}
+
+func (e *CronMergeAccessPolicyError) Unwrap() error { return ErrProjectMergeAccessPolicy }
 
 // CheckCronMergeCallerTx requires the caller to hold the target project's
 // grants for the cron content a merge moves into it, the same grants the write

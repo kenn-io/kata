@@ -383,6 +383,15 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, api.NewError(409, "project_merge_issue_sync_binding",
 				"cannot merge projects with issue sync bindings", "", nil)
 		}
+		if cronErr, ok := errors.AsType[*db.CronMergeAccessPolicyError](err); ok {
+			grants := "cron " + strings.Join(cronErr.Grants, " and ") + " grant"
+			if len(cronErr.Grants) > 1 {
+				grants += "s"
+			}
+			return nil, api.NewError(409, "project_merge_access_policy",
+				"merge would widen the source project's "+grants,
+				"narrow the target's "+grants+" to teams the source's grant names, then merge", nil)
+		}
 		if errors.Is(err, db.ErrProjectMergeAccessPolicy) {
 			return nil, api.NewError(409, "project_merge_access_policy",
 				"merge would widen the source project's team-restricted visibility",

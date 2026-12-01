@@ -654,7 +654,9 @@ unrestricted access; malformed or unreadable policy fails closed. Returning to
 `any` retains the policy revision. Archival, upstream resets and adoption retain
 local policy. Deleting a team removes its UID and advances affected revisions
 without changing `teams` to `any`. Hard project removal retires its policy;
-a merge is refused if the target would broaden either source grant, and an
+a merge is refused if the target would broaden either source grant
+(`project_merge_access_policy`, 409, naming the `define` or `observe` grant to
+narrow to teams the source's grant already names), and an
 ordinary caller needs the target's `define` grant to merge a source holding live
 `execute` jobs or any live workflow, and its `observe` grant to merge a source
 holding run observations (`cron_permission_denied`, 403).
