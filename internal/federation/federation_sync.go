@@ -2533,7 +2533,7 @@ func RetryPendingClaimsOnce(
 		return fmt.Errorf("coordinate pending federation claims: %w", err)
 	}
 	defer finish()
-	return retryPendingClaimsOnceWithFence(ctx, store, binding, creds, opts, nil, false)
+	return retryPendingClaimsOnceWithFence(ctx, store, binding, creds, opts, nil, true)
 }
 
 func retryPendingClaimsOnceWithFence(
@@ -2554,9 +2554,6 @@ func retryPendingClaimsOnceWithFence(
 	if !binding.Enabled || binding.Role != db.FederationRoleSpoke || strings.TrimSpace(creds.Token) == "" {
 		return nil
 	}
-	if strings.TrimSpace(creds.Capabilities) != "" && !federationCredentialHasCapability(creds.Capabilities, "claim") {
-		return nil
-	}
 	pending, err := store.ListPendingClaimRequests(ctx, binding.ProjectID, 0)
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return leaseErr
@@ -2567,15 +2564,31 @@ func retryPendingClaimsOnceWithFence(
 	if len(pending) == 0 {
 		return nil
 	}
+	if strings.TrimSpace(creds.Capabilities) != "" && !federationCredentialHasCapability(creds.Capabilities, "claim") {
+		for _, req := range pending {
+			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+				return err
+			}
+			if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", time.Now().UTC()); err != nil {
+				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+			}
+		}
+		return nil
+	}
 	if pace {
 		due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
 		for _, req := range pending {
-			if req.LastAttemptAt != nil && req.LastError != nil && (strings.HasPrefix(*req.LastError, pendingClaimWaitingPrefix) || strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)) && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
-				continue
+			if req.LastAttemptAt != nil && req.LastError != nil {
+				delay := pendingClaimRetryDelay(*req.LastError)
+				if delay > 0 && time.Since(*req.LastAttemptAt) < delay {
+					return nil
+				}
+				if (strings.HasPrefix(*req.LastError, pendingClaimWaitingPrefix) || strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)) && time.Since(*req.LastAttemptAt) < max(delay, refusedRetryMaxDelay) {
+					continue
+				}
 			}
-			due = append(due, req)
-			if len(due) == federationPollLimit {
-				break
+			if len(due) < federationPollLimit {
+				due = append(due, req)
 			}
 		}
 		pending = due
@@ -2666,12 +2679,12 @@ func pendingClaimRetryDelay(message string) time.Duration {
 		if rest, ok := strings.CutPrefix(message, prefix+"retry after "); ok {
 			if value, _, found := strings.Cut(rest, ": "); found {
 				if delay, err := time.ParseDuration(value); err == nil {
-					return max(refusedRetryMaxDelay, min(delay, maxHonoredRetryAfter))
+					return min(delay, maxHonoredRetryAfter)
 				}
 			}
 		}
 	}
-	return refusedRetryMaxDelay
+	return 0
 }
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
@@ -2771,7 +2784,7 @@ func retryPendingClaim(
 		if accepted {
 			prefix = pendingClaimAcceptedPrefix + ": "
 		}
-		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && (statusErr.StatusCode == http.StatusServiceUnavailable || statusErr.StatusCode == http.StatusTooManyRequests) && statusErr.RetryAfter > refusedRetryMaxDelay {
+		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && (statusErr.StatusCode == http.StatusServiceUnavailable || statusErr.StatusCode == http.StatusTooManyRequests) && statusErr.RetryAfter > 0 {
 			prefix += "retry after " + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": "
 		}
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {

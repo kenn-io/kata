@@ -3941,6 +3941,31 @@ func TestPendingClaimRetry429PreservesRetryAfter(t *testing.T) {
 	}
 }
 
+func TestPendingClaimRetryAfterAppliesToOtherClaims(t *testing.T) {
+	for _, seconds := range []string{"60", "1800"} {
+		t.Run(seconds, func(t *testing.T) {
+			ctx := t.Context()
+			spoke := testenv.New(t)
+			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-cooldown")
+			for _, holder := range []string{"first", "second"} {
+				_, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, holder))
+				require.NoError(t, err)
+			}
+			calls := 0
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.Header().Set("Retry-After", seconds)
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(hub.Close)
+			creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+			require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+			require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+			assert.Equal(t, 1, calls)
+		})
+	}
+}
+
 func TestPendingClaimRetryDueRequestBeyondFirstPage(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
@@ -4056,7 +4081,7 @@ func TestPendingClaimRetryUnknownCapabilitiesTransportFailureRetriesAfterReconne
 
 func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 	ctx := t.Context()
-	t.Run("known credential without claim keeps request queued", func(t *testing.T) {
+	t.Run("known credential without claim rejects request", func(t *testing.T) {
 		spoke := testenv.New(t)
 		t.Setenv("KATA_HOME", spoke.Home)
 		project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "known-no-claim")
@@ -4087,8 +4112,10 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		assert.Equal(t, 0, claimRequests)
 		queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 		require.NoError(t, err)
-		require.Len(t, queued, 1)
-		assert.Equal(t, pending.RequestUID, queued[0].RequestUID)
+		require.Empty(t, queued)
+		var reason string
+		require.NoError(t, spoke.DB.QueryRowContext(ctx, `SELECT last_error FROM pending_claim_requests WHERE request_uid = ?`, pending.RequestUID).Scan(&reason))
+		assert.Equal(t, "lease capability unavailable", reason)
 		status := requireFederationSyncStatus(t, spoke.DB, project.ID)
 		assert.Nil(t, status.LastErrorAt)
 		assert.Nil(t, status.LastError)
@@ -4165,7 +4192,7 @@ func TestPendingClaimRetryDoesNotPersistAfterLeaseLoss(t *testing.T) {
 	go func() {
 		done <- retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, config.FederationCredential{
 			HubURL: hub.URL, HubProjectID: 42, Token: "token", Capabilities: "pull,claim",
-		}, clientOptsWithDefault(clientpkg.Opts{}), validateLease, false)
+		}, clientOptsWithDefault(clientpkg.Opts{}), validateLease, true)
 	}()
 	select {
 	case <-requestStarted:
