@@ -170,6 +170,14 @@
     'loopback' | 'login' | 'proxy' | 'unavailable' | undefined
   >()
   let localSignInRefused = $state(false)
+  const launchHelp = $derived(
+    advertisedAuthentication === 'proxy' ||
+      (advertisedAuthentication === 'loopback' && !localSignInRefused)
+      ? 'retry'
+      : advertisedAuthentication === 'loopback'
+        ? 'host'
+        : 'unavailable',
+  )
   let preferences = $state(loadPreferences())
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
@@ -179,7 +187,7 @@
   let daemonRosterLoaded = false
   let daemonRosterAbort: AbortController | undefined
   let daemonRefreshAbort: AbortController | undefined
-  let authenticationRecoveryPending = $state(false)
+  let authenticationRecoveryPending = false
   let authenticationRecoveryCompletion: Promise<boolean> | undefined
   let daemonSwitching = $state(false)
   let daemonError = $state<string | undefined>()
@@ -1109,13 +1117,9 @@
     return startAuthority()
   }
 
-  function signIn(): Promise<boolean> {
-    if (authenticationRecoveryPending) return Promise.resolve(false)
-    authenticationRecoveryPending = true
-    return startAutomaticSession(
-      returnPath,
-      advertisedAuthentication === 'proxy' ? 'proxy' : 'loopback',
-    )
+  function signIn(): void {
+    automaticSessionAttempted = undefined
+    requireAuthentication()
   }
 
   async function startAuthority(): Promise<boolean> {
@@ -1449,13 +1453,13 @@
             activeId={activeDaemonID}
             activeStatusLabel={daemonError}
             activeStatusTone="error"
-            disabled={daemonSwitching || authenticationRecoveryPending}
+            disabled={daemonSwitching}
             onSelect={(id) => void switchDaemon(id)}
             onOpen={() => void refreshDaemonRoster()}
           />
         {/if}
       </StatusPage>
-    {:else if authority?.error && !authority.loading}
+    {:else if authority?.error && !authority.loading && !authority.authenticationRequired}
       <StatusPage
         alert
         tone="danger"
@@ -1469,7 +1473,7 @@
             activeId={activeDaemonID}
             activeStatusLabel={daemonError}
             activeStatusTone={daemonError ? 'error' : undefined}
-            disabled={daemonSwitching || authenticationRecoveryPending}
+            disabled={daemonSwitching}
             onSelect={(id) => void switchDaemon(id)}
             onOpen={() => void refreshDaemonRoster()}
           />
@@ -1492,11 +1496,7 @@
     />
   {:else}
     {#if mode === 'launch'}
-      <LaunchHint
-        canSignIn={advertisedAuthentication === 'proxy' ||
-          (advertisedAuthentication === 'loopback' && !localSignInRefused)}
-        onSignIn={signIn}
-      />
+      <LaunchHint help={launchHelp} onSignIn={signIn} />
     {:else if mode === 'login'}
       <LoginView {returnPath} onLogin={login} />
     {/if}
@@ -1506,7 +1506,7 @@
         activeId={activeDaemonID}
         activeStatusLabel={daemonError}
         activeStatusTone={daemonError ? 'error' : undefined}
-        disabled={daemonSwitching || authenticationRecoveryPending}
+        disabled={daemonSwitching}
         onSelect={(id) => void switchDaemon(id)}
         onOpen={() => void refreshDaemonRoster()}
       />

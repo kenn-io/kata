@@ -3,40 +3,29 @@
   import StatusPage from './shared/StatusPage.svelte'
 
   interface Props {
-    canSignIn: boolean
-    onSignIn: () => Promise<boolean>
+    help: 'retry' | 'host' | 'unavailable'
+    onSignIn: () => void
   }
 
-  let { canSignIn, onSignIn }: Props = $props()
-  let busy = $state(false)
-  let failed = $state(false)
-
-  async function signIn(): Promise<void> {
-    busy = true
-    failed = false
-    try {
-      failed = !(await onSignIn())
-    } finally {
-      busy = false
-    }
+  let { help, onSignIn }: Props = $props()
+  const descriptions = {
+    retry: undefined,
+    host: 'Open this page on the computer running Kata.',
+    unavailable: "This Kata server isn't set up for browser sign-in.",
   }
 </script>
 
-<StatusPage
-  title="Sign in to Kata"
-  description={canSignIn ? undefined : 'Open this page on the computer running Kata.'}
->
-  {#if canSignIn}
-    <Button tone="info" surface="solid" label="Sign in" {busy} onclick={signIn} />
-    <p role="alert">{failed ? "Couldn't sign in. Try again." : ''}</p>
+<StatusPage title="Sign in to Kata" description={descriptions[help]}>
+  {#if help === 'retry'}
+    <Button tone="info" surface="solid" label="Sign in" onclick={onSignIn} />
+    <p role="alert">Couldn't sign in. Try again.</p>
   {/if}
 </StatusPage>
 
 <style>
   [role='alert'] {
+    margin: 0;
     color: var(--accent-red);
     font-size: var(--font-size-sm);
-    margin: 0;
-    min-block-size: 1lh;
   }
 </style>

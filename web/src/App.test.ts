@@ -1457,19 +1457,21 @@ describe('App', () => {
     expect(screen.queryByRole('heading', { name: 'Connect to Kata' })).toBeNull()
   })
 
-  it('retries proxy sign-in and returns to the requested page', async () => {
-    history.replaceState(null, '', '/kata?view=all-open#direct=1')
+  it('retries proxy sign-in from the signed-out page', async () => {
+    history.replaceState(null, '', '/kata?view=all-open')
+    const roster = daemonRoster()
+    roster.daemons.push({ ...daemonRoster().daemons[0]!, id: 'example-remote', default: false })
     let attempts = 0
-    let authorized = false
+    let release: (response: Response) => void = () => {}
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const target = new URL(String(input), window.location.origin)
-        if (target.pathname === '/api/v1/ui/session/local') return new Response('', { status: 404 })
+        if (target.pathname === '/api/v1/ui/daemons') return Response.json(roster)
         if (target.pathname === '/api/v1/ui/session/proxy') {
           attempts += 1
+          if (attempts === 2) return new Promise<Response>((resolve) => (release = resolve))
           if (attempts < 3) return new Response('', { status: 401 })
-          authorized = true
           return Response.json({
             session: 'proxy-session',
             csrf: 'proxy-csrf',
@@ -1479,17 +1481,21 @@ describe('App', () => {
             actor_policy: 'identity',
           })
         }
-        if (!authorized)
+        if (attempts < 3) {
           return new Response('', {
             status: 401,
             headers: { 'X-Kata-Web-Authentication': 'proxy' },
           })
+        }
         return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
       }),
     )
 
     render(App)
     await fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    expect(screen.queryByRole('button', { name: /Switch Kata daemon/ })).toBeNull()
+    expect(screen.queryByRole('heading', { name: "Kata couldn't load this workspace" })).toBeNull()
+    release(new Response('', { status: 401 }))
     expect(await screen.findByText("Couldn't sign in. Try again.")).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
@@ -1497,56 +1503,25 @@ describe('App', () => {
     expect(attempts).toBe(3)
   })
 
-  it('keeps the selected daemon and return path while sign-in is pending', async () => {
-    history.replaceState(null, '', '/kata?view=all-open')
-    const roster = daemonRoster()
-    roster.daemons.push({
-      id: 'example-remote',
-      url: 'https://daemon.example',
-      default: false,
-      auth: 'token',
-      health: 'connected',
-    })
-    let attempts = 0
-    let release: (response: Response) => void = () => {}
+  it('says when a server has no browser sign-in', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
-        if (target.pathname === '/api/v1/ui/daemons') return Response.json(roster)
-        if (target.pathname === '/api/v1/ui/session/local') return new Response('', { status: 404 })
-        if (target.pathname === '/api/v1/ui/session/proxy') {
-          attempts += 1
-          if (attempts === 1) return new Response('', { status: 401 })
-          return new Promise<Response>((resolve) => {
-            release = resolve
-          })
-        }
-        return new Response('', { status: 401, headers: { 'X-Kata-Web-Authentication': 'proxy' } })
-      }),
+      vi.fn(
+        async () =>
+          new Response('', {
+            status: 401,
+            headers: { 'X-Kata-Web-Authentication': 'unavailable' },
+          }),
+      ),
     )
 
     render(App)
-    const signIn = await screen.findByRole('button', { name: 'Sign in' })
-    await fireEvent.click(signIn)
-    await fireEvent.click(signIn)
-    const switcher = screen.getByRole('button', { name: 'Switch Kata daemon: example-local' })
-    await fireEvent.click(switcher)
-    const pendingRemote = screen.getByRole('menuitemradio', { name: /example-remote/ })
-    expect(pendingRemote.getAttribute('aria-disabled')).toBe('true')
-    await fireEvent.click(pendingRemote)
-    expect(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' })).not.toBeNull()
-    expect(location.search).toBe('?view=all-open')
-    expect(attempts).toBe(2)
-    await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    release(new Response('', { status: 401 }))
-    expect(await screen.findByText("Couldn't sign in. Try again.")).not.toBeNull()
-    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
-    await waitFor(() =>
-      expect(
-        screen.getByRole('menuitemradio', { name: /example-remote/ }).getAttribute('aria-disabled'),
-      ).not.toBe('true'),
-    )
+
+    expect(
+      await screen.findByText("This Kata server isn't set up for browser sign-in."),
+    ).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+    expect(screen.queryByText('Open this page on the computer running Kata.')).toBeNull()
   })
 
   it('directs a refused local tab to the host computer', async () => {
@@ -3013,9 +2988,7 @@ describe('App', () => {
               new ReadableStream({
                 start(controller) {
                   stream = controller
-                  request.signal.addEventListener('abort', () => controller.close(), {
-                    once: true,
-                  })
+                  request.signal.addEventListener('abort', () => controller.close(), { once: true })
                 },
               }),
               { headers: { 'Content-Type': 'text/event-stream' } },
@@ -4044,9 +4017,7 @@ describe('App', () => {
         new ReadableStream({
           start(controller) {
             // The response stays open until App unmount aborts its request.
-            initialStreamSignal?.addEventListener('abort', () => controller.close(), {
-              once: true,
-            })
+            initialStreamSignal?.addEventListener('abort', () => controller.close(), { once: true })
             controller.enqueue(new TextEncoder().encode(': connected\n\n'))
           },
         }),
