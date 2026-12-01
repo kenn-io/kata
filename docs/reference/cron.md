@@ -131,7 +131,11 @@ If an intervening write occurred, that guarded retry conflicts. Review the curre
 Use `kata cron export` to inspect or archive a project's live job and workflow
 definitions. A selected job includes its referenced workflow. Repeat selectors
 to include several definitions; `--all` exports every live definition in the
-selected project. `--all` cannot be combined with selectors.
+selected project. `--all` cannot be combined with selectors. It needs a daemon
+that reports held workflows (API 0.79.0 or newer) and fails without writing
+when the project has [held legacy workflows](#held-legacy-workflows), because
+the archive would otherwise leave them out. Replace each held workflow, or
+export the definitions you can with `--job` and `--workflow`.
 
 ```sh
 kata cron export --job <job-uid> --workflow <workflow-uid>
@@ -513,7 +517,8 @@ historically decodable documents and their event evidence; JSON formatting may
 change. These workflows remain unavailable to adapters and cannot be shown or
 used in new jobs or fresh running observations. Terminal run evidence can still
 reference an exact held revision. Ordinary workflow lists omit held workflows and
-show supported siblings. Federation snapshots and adoption fail when a held
+show supported siblings; the list response names the omitted UIDs in
+`held_workflow_uids`, which is absent when none are held. Federation snapshots and adoption fail when a held
 workflow row or retained unsupported workflow event exists. Project merge also
 refuses retained unsupported workflow events. `kata cron workflow show` reports
 a validation failure for a held definition.
