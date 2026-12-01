@@ -1,8 +1,11 @@
 package federation_test
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +14,16 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
+)
+
+const (
+	proxyNormal int32 = iota
+	proxyArtifactPull404
+	proxyArtifactCoded404
+	proxyAll404
+	proxyArtifactPush404
 )
 
 func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
@@ -29,14 +41,27 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 			public := root.signer.PrivateKey.Public().(ed25519.PublicKey)
 			require.NoError(t, root.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 			var mode atomic.Int32
+			var pushRejected atomic.Bool
 			handler := root.http.Config.Handler
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if mode.Load() == 3 {
+				if mode.Load() == proxyAll404 {
 					http.NotFound(w, r)
 					return
 				}
-				if mode.Load() != 0 && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.URL.Query().Get("stream") == db.RelayStreamArtifact {
-					if mode.Load() == 2 {
+				if mode.Load() == proxyArtifactPush404 && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/federation/relay:accept") {
+					raw, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					r.Body = io.NopCloser(bytes.NewReader(raw))
+					var batch db.RelayBatch
+					_ = json.Unmarshal(decodeArtifactWire(t, raw, r.Header.Get("Content-Encoding")), &batch)
+					if batch.Stream == db.RelayStreamArtifact {
+						pushRejected.Store(true)
+						http.NotFound(w, r)
+						return
+					}
+				}
+				if (mode.Load() == proxyArtifactPull404 || mode.Load() == proxyArtifactCoded404) && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.URL.Query().Get("stream") == db.RelayStreamArtifact {
+					if mode.Load() == proxyArtifactCoded404 {
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(http.StatusNotFound)
 						_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"not found"}}`))
@@ -53,10 +78,12 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 			enrollRelayMatrixReplica(t, relay, leaf, "leaf-alias", false)
 			syncRelayMatrixNode(t, relay)
 			syncRelayMatrixNode(t, leaf)
-			mode.Store(1)
+			mode.Store(proxyArtifactPull404)
+			var issueUID string
 			for i := range 3 {
 				issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Issue %d", i), Author: root.account})
 				require.NoError(t, err)
+				issueUID = issue.UID
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
@@ -74,20 +101,43 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 				_, err = leaf.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
 			}
-			mode.Store(0)
+			mode.Store(proxyNormal)
 			syncRelayMatrixNode(t, relay)
-			mode.Store(2)
+			mode.Store(proxyArtifactCoded404)
 			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			require.Error(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
 			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
-			require.True(t, binding.RelayConfig.UpstreamRevoked)
+			require.False(t, binding.RelayConfig.UpstreamRevoked)
 			_, err = relay.store.AuthorizeFederationToken(ctx, leaf.credential.Token, relay.project.ID, "pull")
-			require.Error(t, err)
-			mode.Store(0)
+			require.NoError(t, err)
+			mode.Store(proxyNormal)
 			syncRelayMatrixNode(t, relay)
-			mode.Store(3)
+			issue, err := relay.store.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			identity := embedding.ArtifactIdentity{ProjectUID: project.UID, IssueUID: issue.UID, ProducerInstanceUID: relay.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
+			artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
+			require.NoError(t, err)
+			durable, err := relay.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+			require.NoError(t, err)
+			require.True(t, durable)
+			mode.Store(proxyArtifactPush404)
+			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			pending, err := relay.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			require.NoError(t, err)
+			require.NotEmpty(t, pending)
+			require.Error(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
+			require.True(t, pushRejected.Load())
+			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.False(t, binding.RelayConfig.UpstreamRevoked)
+			_, err = relay.store.AuthorizeFederationToken(ctx, leaf.credential.Token, relay.project.ID, "pull")
+			require.NoError(t, err)
+			mode.Store(proxyNormal)
+			syncRelayMatrixNode(t, relay)
+			mode.Store(proxyAll404)
 			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			require.Error(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))

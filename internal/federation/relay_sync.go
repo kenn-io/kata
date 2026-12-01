@@ -332,8 +332,7 @@ func relayRootTransitionPath(pin, advertised db.RootKeyPin, history []db.RootKey
 // stop serving. Timeouts, server errors and protocol conflicts do not revoke.
 // A rejected or unverifiable request signature is a signing configuration
 // problem: the grant is intact, so it is reported instead of recorded as
-// revocation. An artifact-only 404 without an access-denial code also leaves
-// the grant intact.
+// revocation. An artifact-only 404 also leaves the grant intact.
 func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, original db.FederationBinding, syncErr error) error {
 	status, ok := errors.AsType[*HubStatusError](syncErr)
 	if !ok {
@@ -343,10 +342,7 @@ func recordRelayUpstreamRejection(ctx context.Context, store db.Storage, origina
 		return fmt.Errorf("%w: %w", federationsigning.ErrHubRejected, syncErr)
 	}
 	if status.StatusCode == http.StatusNotFound && errors.Is(syncErr, errRelayArtifactExchange) {
-		code := federationHubErrorCode(status.Body)
-		if code != "not_found" && code != "project_not_found" {
-			return syncErr
-		}
+		return syncErr
 	}
 	if status.StatusCode != http.StatusUnauthorized && status.StatusCode != http.StatusForbidden && status.StatusCode != http.StatusNotFound {
 		return syncErr

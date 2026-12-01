@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -14,8 +15,9 @@ const relayArtifactBatchLimit = 32
 var errRelayArtifactExchange = errors.New("relay artifact exchange failed")
 
 func wrapRelayArtifactError(err error) error {
-	if err == nil {
-		return nil
+	status, ok := errors.AsType[*HubStatusError](err)
+	if !ok || status.StatusCode != http.StatusNotFound {
+		return err
 	}
 	return fmt.Errorf("%w: %w", errRelayArtifactExchange, err)
 }
