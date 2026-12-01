@@ -2,12 +2,14 @@ package federation_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,6 +134,75 @@ func TestRelayPendingClaimRetainsIncomingLeafHolder(t *testing.T) {
 	require.True(t, claimStatus.Held)
 	require.Equal(t, leaf.store.InstanceUID(), claimStatus.Holder.HolderInstanceUID,
 		"the asynchronously resolved grant is cached under the incoming leaf identity")
+}
+
+func TestRelayAcceptedClaim503StillPulls(t *testing.T) {
+	ctx := t.Context()
+	root, relay, _, issue := newRelayClaimChain(t)
+	old := time.Now().UTC().Add(-time.Hour)
+	require.NoError(t, relay.store.RecordFederationSyncPullSuccess(ctx, relay.project.ID, old))
+	pending, err := relay.store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+		ProjectID: relay.project.ID, IssueRef: issue.ShortID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: relay.store.InstanceUID(), Holder: relay.account, ClientKind: "cli"},
+		ClaimKind: "hard", Now: old,
+	})
+	require.NoError(t, err)
+	require.NoError(t, relay.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "claim request remains pending upstream", old))
+	upstream := *root.handler.Load()
+	var wrapper http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			w.Header().Set("Retry-After", "120")
+			http.Error(w, "claim temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		upstream.ServeHTTP(w, r)
+	})
+	root.handler.Store(&wrapper)
+	created, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "upstream update", Author: root.account})
+	require.NoError(t, err)
+	retries := federation.NewSyncRetries()
+	errorsSeen := make(chan error, 1)
+	runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Retries: retries, Interval: time.Hour, OnError: func(err error) {
+		select {
+		case errorsSeen <- err:
+		default:
+		}
+	}}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(runCtx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("federation runner did not stop")
+		}
+	})
+	select {
+	case err = <-errorsSeen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("federation runner did not report the claim error")
+	}
+	require.ErrorContains(t, err, "503")
+	var hubErr *federation.HubStatusError
+	require.ErrorAs(t, err, &hubErr)
+	require.Equal(t, 2*time.Minute, hubErr.RetryAfter)
+	schedule, ok := retries.FederationSyncRetry(relay.project.ID)
+	require.True(t, ok)
+	require.Equal(t, http.StatusServiceUnavailable, schedule.HTTPStatus)
+	require.True(t, schedule.NextAttemptAt.After(time.Now().Add(100*time.Second)))
+	_, err = relay.store.IssueByUID(ctx, created.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastPullSuccessAt)
+	require.True(t, status.LastPullSuccessAt.After(old))
+	requests, err := relay.store.ListPendingClaimRequests(ctx, relay.project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+	require.NotNil(t, requests[0].LastError)
+	require.Contains(t, *requests[0].LastError, "claim request remains pending upstream")
 }
 
 func TestRelayAcceptedPendingClaimSurvivesLaterHubErrors(t *testing.T) {
