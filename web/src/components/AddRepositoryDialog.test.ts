@@ -62,15 +62,14 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     expect(onLink).toHaveBeenCalledWith('/other/repo', undefined)
   })
-  it('states whether the name creates or joins a project', async () => {
-    setup()
+  it('links with the optional project name', async () => {
+    const { onLink } = setup()
     await screen.findByRole('button', { name: 'example-repo' })
-    expect(screen.getByText('Named after the repository')).not.toBeNull()
     const name = screen.getByRole('combobox', { name: 'Project' })
+    expect(name.getAttribute('placeholder')).toBe('Project name (optional)')
     await fireEvent.input(name, { target: { value: 'Inbox' } })
-    expect(screen.getByText('Joins existing project Inbox')).not.toBeNull()
-    await fireEvent.input(name, { target: { value: 'inbox' } })
-    expect(screen.getByText('Creates project inbox')).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    expect(onLink).toHaveBeenCalledWith('/example/workspace', 'Inbox')
   })
   it('keeps an error in the dialog', async () => {
     setup(

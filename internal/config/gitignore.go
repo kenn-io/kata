@@ -3,30 +3,18 @@ package config
 import (
 	"errors"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 )
 
-// HasGitignoreEntry reports whether the last matching rule retains entry.
+// HasGitignoreEntry reports whether the file contains the exact entry.
 func HasGitignoreEntry(data []byte, entry string) bool {
-	found := false
 	for line := range strings.SplitSeq(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == entry {
-			found = true
-		} else if pattern, ok := strings.CutPrefix(line, "!"); ok && found {
-			pattern = strings.TrimPrefix(pattern, "/")
-			for strings.HasPrefix(pattern, "**/") {
-				pattern = strings.TrimPrefix(pattern, "**/")
-			}
-			matches, err := path.Match(pattern, entry)
-			if err == nil && matches {
-				found = false
-			}
+		if strings.TrimSpace(line) == entry {
+			return true
 		}
 	}
-	return found
+	return false
 }
 
 // EnsureGitignoreEntry appends a single line to <dir>/.gitignore if the entry
