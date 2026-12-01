@@ -7,14 +7,18 @@ import (
 	"strings"
 )
 
-// HasGitignoreEntry reports whether the file contains the exact entry.
+// HasGitignoreEntry reports whether an exact entry follows any exact negation.
 func HasGitignoreEntry(data []byte, entry string) bool {
+	found := false
 	for line := range strings.SplitSeq(string(data), "\n") {
-		if strings.TrimSpace(line) == entry {
-			return true
+		switch strings.TrimSpace(line) {
+		case entry:
+			found = true
+		case "!" + entry:
+			found = false
 		}
 	}
-	return false
+	return found
 }
 
 // EnsureGitignoreEntry appends a single line to <dir>/.gitignore if the entry
