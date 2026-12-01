@@ -28,20 +28,12 @@ func (c BackupConfig) Durations() (interval, retain time.Duration, keep int, err
 		if raw == "" {
 			continue
 		}
-		if name == "retain" {
-			if count, parseErr := strconv.Atoi(strings.TrimSpace(raw)); parseErr == nil {
-				if count <= 0 {
-					return 0, 0, 0, fmt.Errorf("backup.retain must be a positive duration or count")
-				}
-				retain, keep = 0, count
-				continue
-			}
+		if count, parseErr := strconv.Atoi(strings.TrimSpace(raw)); name == "retain" && parseErr == nil && count > 0 {
+			retain, keep = 0, count
+			continue
 		}
 		duration, parseErr := time.ParseDuration(strings.TrimSpace(raw))
 		if parseErr != nil || duration <= 0 {
-			if name == "retain" {
-				return 0, 0, 0, fmt.Errorf("backup.retain must be a positive duration or count")
-			}
 			return 0, 0, 0, fmt.Errorf("backup.%s must be a positive duration", name)
 		}
 		if name == "interval" {

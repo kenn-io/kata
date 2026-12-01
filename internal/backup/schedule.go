@@ -106,14 +106,11 @@ func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
 			continue
 		}
 		created, err := time.Parse(timestampLayout, match[1])
-		if err != nil {
-			continue
-		}
-		if s.settings.Keep > 0 {
+		if err == nil && s.settings.Keep > 0 {
 			owned = append(owned, entry.Name())
 			continue
 		}
-		if !created.Before(now.Add(-s.settings.Retain)) {
+		if err != nil || !created.Before(now.Add(-s.settings.Retain)) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.dir, entry.Name())); err != nil {
@@ -122,9 +119,6 @@ func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
 	}
 	if s.settings.Keep > 0 {
 		for _, name := range owned[:max(0, len(owned)-s.settings.Keep+1)] {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
 			if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
 				return fmt.Errorf("backup retention: %w", err)
 			}
