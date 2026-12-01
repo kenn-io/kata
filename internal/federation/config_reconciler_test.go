@@ -1996,19 +1996,52 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 		project := createMatchingBoundProject(t, store)
 		credentials := newFakeCredentialStore()
 		credentials.credentials[project.UID] = managedCredential()
-		hub := newFakeHub()
+		catalog := testCatalog()
+		catalog.Token = ""
+		catalog.TokenEnv = "KATA_TEST_MISSING_CATALOG_TOKEN"
+		t.Setenv(catalog.TokenEnv, "")
+		factoryCalls := 0
 		r := federation.NewReconciler(federation.ReconcilerConfig{
 			Store: store, Credentials: credentials,
-			Targets:    []federation.Target{{Catalog: testCatalog(), Mapping: testMapping()}},
-			HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) { return hub, nil },
+			Targets: []federation.Target{{Catalog: catalog, Mapping: testMapping()}},
+			HubFactory: func(ctx context.Context, catalog config.CatalogDaemonConfig) (federation.Hub, error) {
+				factoryCalls++
+				return federation.NewHubClient(ctx, catalog)
+			},
 		})
 		ctx, cancel := context.WithCancel(t.Context())
 		done := runReconciler(ctx, t, r)
 		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
 		waitForReconciled(t, r, 1)
-		assert.Zero(t, hub.resolveCalls)
-		assert.Zero(t, hub.ensureCalls)
+		assert.Zero(t, factoryCalls)
 	})
+}
+
+func TestReconcileMappingChangedConfigChecksHub(t *testing.T) {
+	for _, field := range []string{"actor", "hub project"} {
+		t.Run(field, func(t *testing.T) {
+			store := openReconcileStore(t)
+			project := createMatchingBoundProject(t, store)
+			before, err := store.FederationBindingByProject(t.Context(), project.ID)
+			require.NoError(t, err)
+			credentials := newFakeCredentialStore()
+			credentials.credentials[project.UID] = managedCredential()
+			mapping := testMapping()
+			if field == "actor" {
+				mapping.Actor = "another-actor"
+			} else {
+				mapping.HubProject = "another-project"
+			}
+			hub := newFakeHub()
+			err = federation.ReconcileMapping(t.Context(), store, credentials, hub, testCatalog(), mapping, nil)
+			require.ErrorIs(t, err, federation.ErrConfigurationConflict)
+			assert.Equal(t, 1, hub.resolveCalls)
+			assert.Zero(t, hub.ensureCalls)
+			after, err := store.FederationBindingByProject(t.Context(), project.ID)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+	}
 }
 
 func TestReconcileMappingRejectsPathOnlyCatalogChange(t *testing.T) {

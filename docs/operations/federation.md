@@ -1466,9 +1466,9 @@ intended project.
 Reconciliation starts in the background after storage and the federation runner
 are ready. The daemon listener and normal project work do not wait for the hub.
 Runtime failures fail open, and each mapping retries independently, starting
-after one second and backing off to at most five minutes. A mapping waits at
-least the full `Retry-After` requested by the hub, with up to a quarter more
-added at random. Restarting clears the retry schedule and skips hub checks for
+after one second and backing off to at most five minutes. A longer `Retry-After`
+overrides that cap. Kata adds a random delay of up to five seconds or a quarter
+of the wait, whichever is greater. Restarting clears the retry schedule and skips hub checks for
 mappings already bound with matching credentials. You can inspect the
 sanitized summary under `federation_config` in `GET /api/v1/health`. The `ok`
 field stays true during hub outages, authentication failures, and conflicts. A

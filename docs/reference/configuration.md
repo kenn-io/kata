@@ -928,8 +928,9 @@ Kata loads mappings once when the daemon starts. Restart the daemon after adding
 or changing one. Reconciliation runs asynchronously: hub outages,
 authentication failures, and runtime conflicts do not delay daemon readiness or
 make `/health` unhealthy. Each mapping retries independently with exponential
-backoff from one second up to a five-minute cap. It waits at least the full
-`Retry-After` requested by the hub, with up to a quarter more added at random.
+backoff from one second up to a five-minute cap. A longer `Retry-After`
+overrides that cap. Kata adds a random delay of up to five seconds or a quarter
+of the wait, whichever is greater.
 Restarting clears the retry schedule and skips hub checks for mappings already
 bound with matching credentials.
 

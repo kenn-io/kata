@@ -290,6 +290,14 @@ func (r *Reconciler) reconcile(ctx context.Context, target Target, drain *activi
 	}
 	var hub Hub
 	if target.Mapping.CredentialProvider == nil {
+		managed, ok := r.credentials.(config.FederationManagedCredentialStore)
+		if ok && r.store != nil && target.Mapping.Hub == target.Catalog.Name &&
+			strings.TrimSpace(target.Mapping.SpokeProject) != "" &&
+			strings.TrimSpace(target.Mapping.HubProject) != "" &&
+			strings.TrimSpace(target.Mapping.Actor) != "" &&
+			mappingConverged(ctx, r.store, r.credentials, managed, target.Catalog, target.Mapping) {
+			return nil
+		}
 		if r.hubFactory == nil {
 			return reconcileError(ErrConfigurationConflict, "missing federation hub factory")
 		}
@@ -387,7 +395,7 @@ func (r *Reconciler) recordAttempt(index int, attemptAt time.Time, err error) {
 			delay = initialRetryDelay
 		}
 		base := max(delay, retryAfterOf(err))
-		state.nextAttempt = completedAt.Add(base).Add(r.jitter(base / 4))
+		state.nextAttempt = completedAt.Add(base).Add(r.jitter(max(base/4, 5*time.Second)))
 		state.nextDelay = doubledDelay(delay)
 	}
 	r.mu.Unlock()
@@ -622,7 +630,7 @@ func mappingConverged(ctx context.Context, store db.Storage, credentials config.
 		return false
 	}
 	reservation, found, err := readManagedReservation(ctx, managed, catalog, mapping)
-	if err != nil || !found || reservation.ProjectUID != binding.HubProjectUID {
+	if err != nil || !found || reservation.ProjectUID != binding.HubProjectUID || reservation.Credential.LeavePending {
 		return false
 	}
 	credential, err := readCredentialState(ctx, credentials, project.UID, binding.HubProjectUID)
@@ -963,15 +971,6 @@ func preflightMapping(
 	if err != nil {
 		return preflight, reconcileError(ErrCredentialIO, "read federation credential")
 	}
-	managedReservation, hasManagedReservation, err := readManagedReservation(
-		ctx, managed, catalog, mapping,
-	)
-	if err != nil {
-		return preflight, err
-	}
-	preflight.managedReservation = managedReservation
-	preflight.hasReservation = hasManagedReservation
-
 	if !hubResolved {
 		resolvedHubProject, resolveErr = hub.ResolveProject(ctx, mapping.HubProject)
 	}
@@ -979,6 +978,12 @@ func preflightMapping(
 	if resolveErr != nil && !hubProjectNotFound(resolveErr) {
 		return preflight, safeHubError(resolveErr)
 	}
+	managedReservation, hasManagedReservation, err := readManagedReservation(ctx, managed, catalog, mapping)
+	if err != nil {
+		return preflight, err
+	}
+	preflight.managedReservation = managedReservation
+	preflight.hasReservation = hasManagedReservation
 	var credentialState credentialLookup
 	credentialStateRead := false
 	if !hubProjectExists {
