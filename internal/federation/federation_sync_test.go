@@ -3635,7 +3635,7 @@ func TestFederationRunnerRunOnceKeepsClaimRetryErrorWhenPullSucceeds(t *testing.
 		case "/api/v1/projects/42/federation/events":
 			require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{NextAfterID: binding.PullCursorEventID}))
 		case "/api/v1/projects/42/issues/" + issue.UID + "/lease/actions/acquire":
-			http.Error(w, "temporary claim failure", http.StatusInternalServerError)
+			http.Error(w, "claim failure", http.StatusBadRequest)
 		default:
 			http.NotFound(w, r)
 		}
@@ -3657,7 +3657,7 @@ func TestFederationRunnerRunOnceKeepsClaimRetryErrorWhenPullSucceeds(t *testing.
 	assertStatusTimeSet(t, status.LastPullSuccessAt)
 	assertStatusTimeSet(t, status.LastErrorAt)
 	require.NotNil(t, status.LastError)
-	assert.Contains(t, *status.LastError, "returned 500")
+	assert.Contains(t, *status.LastError, "returned 400")
 }
 
 func TestPendingClaimRetryResolvesAfterHubReconnectWithFreshTimedTTL(t *testing.T) {
