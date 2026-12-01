@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-11-28
+last_edited: 2026-11-30
 ---
 
 # Model Context Protocol server
@@ -257,14 +257,16 @@ projects, scoped servers replace close-guard refusal messages
 (`parent_has_open_children`, `sibling_throttle`, `duplicate_message`) with
 scope-safe guidance.
 
-You can pass `--teammate` or set `KATA_TEAMMATE` to configure a default
-participant attribution for the process. `kata.comment` and `kata.create` also
-accept a per-call `teammate` override, and passing an explicit empty value
-suppresses the startup default. Use the per-call value when sibling agents
-share one MCP process so one participant's handle cannot leak into another
-call. Comment output keeps `author` and `teammate` separate. New issues record
-the teammate in initial `metadata.teammate`, while comments store it in their
-dedicated field.
+The process may take `--teammate` or `KATA_TEAMMATE` as its default
+participant attribution. Native issue mutation tools accept an optional
+per-call `teammate`, including `kata.assign`, `kata.unassign`, `kata.lease`,
+`kata.lease_force_release`, and `kata.lease_steal`. An explicit empty value
+suppresses the startup default. Use the per-call value when siblings share
+one MCP process so one participant's handle cannot leak into another call. Comment output keeps
+`author` and `teammate` separate. New issues store the teammate in initial
+`metadata.teammate`; comments store it in their dedicated field. Request
+contribution appears as `attributed_teammate` in existing native issue and
+live claim event payloads. Lease renewal does not create a history event.
 
 The MCP server still starts against its documented baseline daemon. When a
 `kata.comment` call includes a nonempty teammate, the server checks for API
