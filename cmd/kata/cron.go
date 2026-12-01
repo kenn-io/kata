@@ -75,6 +75,11 @@ type cronCLIOptions struct {
 	limit                            int64
 	beforeUID, jobUID                string
 	author                           *cronAuthorOptions
+	allProjects                      bool
+	statuses, issueUIDs              []string
+	executorLabels                   []string
+	since                            string
+	runQuery                         db.CronRunList
 }
 
 func (o cronCLIOptions) mutation() bool {
@@ -125,6 +130,9 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 	if resource == "job" && action == "create" {
 		options.author = &cronAuthorOptions{}
 		options.author.register(command)
+	}
+	if action == "list" && (resource == "job" || resource == "run") {
+		options.addFleetFlags(command)
 	}
 	if resource == "run" && action == "list" {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
@@ -252,6 +260,9 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if o.limit < 1 || o.limit > 100 {
 		return cronCLIValidation("limit must be between 1 and 100")
 	}
+	if err := o.checkFleetFlags(cmd); err != nil {
+		return err
+	}
 	var body []byte
 	if o.mutation() {
 		var err error
@@ -280,8 +291,15 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 			return err
 		}
 	}
+	if o.allProjects {
+		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionFleetReads, "cross-project cron reads"); err != nil {
+			return err
+		}
+	}
 	var project projectRef
-	if o.parent != "" {
+	if o.allProjects {
+		// A fleet read selects no project, not even the workspace's.
+	} else if o.parent != "" {
 		project, body, err = o.applyParent(cmd, daemon, body)
 	} else if strings.TrimSpace(flags.Project) != "" {
 		project, err = resolveProjectSelectorIncludingArchived(daemon, flags.Project)
@@ -290,6 +308,11 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	}
 	if err != nil {
 		return err
+	}
+	if o.resource == "run" && o.action == "list" {
+		if o.runQuery, err = o.runList(cmd, project.ID); err != nil {
+			return err
+		}
 	}
 	if o.author.used(cmd) {
 		var candidate api.PutCronJobBody
@@ -669,11 +692,7 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
 	switch {
 	case o.resource == "job" && o.action == "list":
-		response, err := c.ListCronJobsWithResponse(a.ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted}})
-		if response == nil {
-			return nil, externalCLITransportError(response, err)
-		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return o.callJobList(a.ctx, c, projectID)
 	case o.resource == "job" && o.action == "inputs":
 		response, err := c.GetCronJobInputsWithResponse(a.ctx, &generated.GetCronJobInputsRequestOptions{PathParams: &generated.GetCronJobInputsPath{ProjectID: projectID, CronUID: o.identity}})
 		if response == nil {
@@ -699,11 +718,7 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		}
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "run" && o.action == "list":
-		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID}})
-		if response == nil {
-			return nil, externalCLITransportError(response, err)
-		}
-		return cronCLIResponse(response.StatusCode, response.Body, err)
+		return o.callRunList(a.ctx, c, projectID)
 	case o.resource == "run" && o.action == "show":
 		response, err := c.ShowCronRunWithResponse(a.ctx, &generated.ShowCronRunRequestOptions{PathParams: &generated.ShowCronRunPath{ProjectID: projectID, RunUID: o.identity}})
 		if response == nil {

@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-11-28
+last_edited: 2026-11-30
 ---
 
 # Model Context Protocol server
@@ -525,7 +525,10 @@ instead.
 
 Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
-explicitly. Run observations accept the usual per-call `teammate` override,
+explicitly, except that `kata.cron_jobs` and `kata.cron_runs` read across the
+whole startup scope when `project` is omitted (daemon API 0.79.0 or later) and
+then add `projects` labels. A blank `project` is an error outside a bound
+scope; a bound scope reads its project. Run observations accept the usual per-call `teammate` override,
 and an empty value suppresses the startup default without changing the actor.
 Issue-scoped tokens do not gain project-level cron authority.
 
@@ -545,7 +548,12 @@ keep exact JSON numbers.
 
 `kata.cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
-Use `job_uid` to filter history, and see
+Filter with `job_uid` and with `status`, `issue_uid`, `executor_label`, and
+`teammate` arrays, whose values are alternatives, and a `since` RFC 3339
+instant; different filters all apply before paging. `teammate` never inherits
+the startup default. Outside a bound scope a blank filter value is an error;
+a bound scope ignores it. Responses include the applied `filters`, and a
+daemon that does not echo them is refused. See
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
 defaults. `kata.cron_run_observe` requires a caller-retained run UID,
 `expected_revision` (`0` for new evidence), a job or workflow reference with

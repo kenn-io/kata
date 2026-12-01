@@ -17,6 +17,10 @@ import (
 // APIVersionJobInputs is the first daemon API with input resolution.
 const APIVersionJobInputs = "0.76.0"
 
+// APIVersionFleetReads is the first daemon API with cross-project job and run
+// reads and repeated run filters.
+const APIVersionFleetReads = "0.79.0"
+
 var inputName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 type inputDeclaration struct {

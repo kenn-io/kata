@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -11,14 +10,6 @@ import (
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/pkg/client/generated"
 )
-
-// CronRunsInput requests a bounded project history page.
-type CronRunsInput struct {
-	CronProjectInput
-	Limit     *int64 `json:"limit,omitempty" jsonschema:"Results from 1 through 100; omit for 20"`
-	BeforeUID string `json:"before_uid,omitempty" jsonschema:"next_before_uid from the preceding page"`
-	JobUID    string `json:"job_uid,omitempty"`
-}
 
 // CronRunObserveInput reports evidence, without process execution authority.
 type CronRunObserveInput struct {
@@ -40,36 +31,9 @@ type CronRunObserveInput struct {
 
 func registerCronRunTools(server *sdkmcp.Server, h toolHandlers) {
 	read := toolHints(true, false, false)
-	addCronTool(server, "kata.cron_runs", "List cron run evidence", "Read bounded run observations with job filtering and next_before_uid pagination. Evidence does not prove or launch execution.", read, h.cronRuns)
+	addCronTool(server, "kata.cron_runs", "List cron run evidence", "Read bounded run observations, filtered by job, status, issue, executor label, teammate or recording time, with next_before_uid pagination. Omit project to read across the startup scope. Evidence does not prove or launch execution.", read, h.cronRuns)
 	addCronTool(server, "kata.cron_run", "Read cron run evidence", "Read one independently attributed run observation; never launches work or claims issue ownership.", read, h.cronRun)
 	addCronTool(server, "kata.cron_run_observe", "Record cron run evidence", "Record evidence using a retained run UID and expected_revision (0 for new). Identical retries are replayed. Does not launch work, claim ownership, or change linked issue status.", toolHints(false, true, false), h.cronRunObserve)
-}
-func (h toolHandlers) cronRuns(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronRunsInput) (*sdkmcp.CallToolResult, generated.ListCronRunsResponse, error) {
-	limit := int64(defaultResultLimit)
-	if in.Limit != nil {
-		limit = *in.Limit
-	}
-	if limit < 1 || limit > maximumResultLimit {
-		return nil, generated.ListCronRunsResponse{}, errors.New("limit must be from 1 through 100")
-	}
-	var err error
-	if in.BeforeUID != "" {
-		in.BeforeUID, err = cronUID(in.BeforeUID)
-		if err != nil {
-			return nil, generated.ListCronRunsResponse{}, err
-		}
-	}
-	if in.JobUID != "" {
-		in.JobUID, err = cronUID(in.JobUID)
-		if err != nil {
-			return nil, generated.ListCronRunsResponse{}, err
-		}
-	}
-	p, err := h.createTarget(ctx, in.Project)
-	if err != nil {
-		return nil, generated.ListCronRunsResponse{}, err
-	}
-	return cronResult(h.options.Client.ListCronRuns(ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: p.ID}, Query: &generated.ListCronRunsQuery{Limit: &limit, JobUID: optionalString(in.JobUID), BeforeUID: optionalString(in.BeforeUID)}}))
 }
 func (h toolHandlers) cronRun(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.ShowCronRunResponse, error) {
 	id, err := cronUID(in.UID)
