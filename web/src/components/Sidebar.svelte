@@ -2,6 +2,7 @@
   import AlarmClockIcon from '@lucide/svelte/icons/alarm-clock'
   import BellRingIcon from '@lucide/svelte/icons/bell-ring'
   import BookCheckIcon from '@lucide/svelte/icons/book-check'
+  import FolderGit2Icon from '@lucide/svelte/icons/folder-git-2'
   import InboxIcon from '@lucide/svelte/icons/inbox'
   import ListTodoIcon from '@lucide/svelte/icons/list-todo'
   import PlusIcon from '@lucide/svelte/icons/plus'
@@ -35,6 +36,8 @@
     onOpenProject: (projectUID: string) => void | Promise<void>
     onCreateProject: (name: string) => Promise<KataTaskMutationResponse>
     onOpenSettings?: (() => void | Promise<void>) | undefined
+    /** Opens Add repository; the row is hidden when undefined. */
+    onAddRepository?: (() => void) | undefined
   }
 
   let {
@@ -50,6 +53,7 @@
     onOpenProject,
     onCreateProject,
     onOpenSettings = () => {},
+    onAddRepository = undefined,
   }: Props = $props()
 
   const controlID = $props.id()
@@ -159,6 +163,21 @@
   </button>
 {/snippet}
 
+{#snippet addRepositoryButton(open: () => void)}
+  <button
+    type="button"
+    class="project-create-button"
+    aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
+    aria-describedby={projectCreationBlockedReason ? createReasonID : undefined}
+    onclick={() => {
+      if (!projectCreationBlockedReason) open()
+    }}
+  >
+    <span class="nav-icon"><FolderGit2Icon size={16} /></span>
+    <span>Add repository</span>
+  </button>
+{/snippet}
+
 <div class="kata-sidebar" aria-label="Kata navigation">
   {#if header}<div class="sidebar-header">{@render header()}</div>{/if}
   <ScrollBox label="Kata navigation">
@@ -238,9 +257,18 @@
         <Tooltip text={projectCreationBlockedReason}>
           {@render createProjectButton()}
         </Tooltip>
-        <span id={createReasonID} class="kit-sr-only">{projectCreationBlockedReason}</span>
       {:else}
         {@render createProjectButton()}
+      {/if}
+      {#if onAddRepository && projectCreationBlockedReason}
+        <Tooltip text={projectCreationBlockedReason}>
+          {@render addRepositoryButton(onAddRepository)}
+        </Tooltip>
+      {:else if onAddRepository}
+        {@render addRepositoryButton(onAddRepository)}
+      {/if}
+      {#if projectCreationBlockedReason}
+        <span id={createReasonID} class="kit-sr-only">{projectCreationBlockedReason}</span>
       {/if}
     </div>
   </ScrollBox>
@@ -357,6 +385,8 @@
   }
 
   .project-create {
+    display: grid;
+    gap: var(--space-1);
     padding: 0 8px 12px;
   }
 

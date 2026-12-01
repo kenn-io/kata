@@ -102,6 +102,7 @@ func registerServiceOperationPolicies(policies map[string]HostOperationPolicy) {
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationServiceRead, Capability: hostCapabilityRead,
 	}, "ping", "health", "probeDocbank", "instance", "openAPI", "getLocalEmbeddings", "getDaemonSettings")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationServiceRead, Capability: hostCapabilityRead, restricted: true}, "listUIFolders")
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationServiceMutation, Capability: hostCapabilityWrite,
 		Mutation: true, restricted: true,

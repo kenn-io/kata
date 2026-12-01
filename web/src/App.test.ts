@@ -2066,6 +2066,115 @@ describe('App', () => {
     ).toBe(true)
   })
 
+  describe('Add repository', () => {
+    const linkedProject = {
+      id: 9,
+      uid: '01J00000000000000000000009',
+      name: 'example-repo',
+      metadata: {},
+      revision: 1,
+      created_at: '2026-08-01T09:00:00.000Z',
+    }
+
+    function stubLocalDaemon(link: (request: Request) => Response | Promise<Response>) {
+      history.replaceState(null, '', '/kata?view=all-open')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      Object.assign(empty.capabilities, { auth_kind: 'web_local', actor_policy: 'request' })
+      const requests: Request[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const target = new URL(request.url)
+          requests.push(request.clone())
+          if (target.pathname === '/api/v1/ui/daemons') {
+            return Response.json({
+              daemons: [{ ...daemonRoster().daemons[0], local: true }],
+            })
+          }
+          if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+          if (target.pathname === '/api/v1/ui/folders') {
+            return Response.json({
+              path: '/example/workspace/repo',
+              parent: '/example/workspace',
+              folders: [],
+            })
+          }
+          if (target.pathname === '/api/v1/projects' && request.method === 'POST') {
+            return link(request)
+          }
+          if (target.pathname.endsWith('/api/v1/ui/references')) {
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          }
+          if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+            return Response.json(empty, { headers: { ETag: '"snapshot-1"' } })
+          }
+          return Response.json({ error: { code: 'not_found' } }, { status: 404 })
+        }),
+      )
+      return requests
+    }
+
+    async function linkFromEmptyState(): Promise<HTMLElement> {
+      render(App)
+      const collection = await screen.findByRole('region', { name: 'Issues' })
+      await fireEvent.click(
+        await within(collection).findByRole('button', { name: 'Add repository' }),
+      )
+      const dialog = await screen.findByRole('dialog', { name: 'Add repository' })
+      const link = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' })
+      await waitFor(() => expect(link.disabled).toBe(false))
+      await fireEvent.click(link)
+      return dialog
+    }
+
+    it('links the browsed checkout on the page daemon and opens its project', async () => {
+      const requests = stubLocalDaemon(() =>
+        Response.json({ project: linkedProject, alias: {}, created: true }),
+      )
+
+      await linkFromEmptyState()
+
+      await waitFor(() =>
+        expect(new URL(window.location.href).searchParams.get('scope')).toBe(linkedProject.uid),
+      )
+      const folders = requests.find((request) => request.url.includes('/ui/folders'))!
+      expect(new URL(folders.url).pathname).toBe('/api/v1/ui/folders')
+      const init = requests.find(
+        (request) => request.method === 'POST' && request.url.includes('/projects'),
+      )!
+      expect(new URL(init.url).pathname).toBe('/api/v1/projects')
+      expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
+      const body = (await init.json()) as Record<string, unknown>
+      expect(body.start_path).toBe('/example/workspace/repo')
+      expect(body).not.toHaveProperty('name')
+      expect(body).not.toHaveProperty('alias')
+    })
+
+    it.each([
+      ['project_binding_conflict', 'This repository is set up for a different project.'],
+      ['project_alias_conflict', 'This repository is already linked to a different project.'],
+      ['project_archived', 'A removed project has this name. Choose another name.'],
+    ])('explains %s without terminal commands', async (code, sentence) => {
+      stubLocalDaemon(() =>
+        Response.json(
+          { error: { code, message: 'pass --reassign to move it' }, status: 409 },
+          { status: 409 },
+        ),
+      )
+
+      const dialog = await linkFromEmptyState()
+
+      expect((await within(dialog).findByRole('alert')).textContent).toBe(sentence)
+    })
+  })
+
   it('ignores a delayed mutation 401 from superseded credentials', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(

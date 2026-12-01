@@ -8583,6 +8583,42 @@ func (u UICapabilities) Validate() error {
 	return errors
 }
 
+type UIFolder struct {
+	Name string `json:"name" validate:"required"`
+	Path string `json:"path" validate:"required"`
+}
+
+func (u UIFolder) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
+}
+
+type UIFoldersResponseBody struct {
+	Folders []UIFolder `json:"folders" validate:"required"`
+	Parent  *string    `json:"parent,omitempty"`
+	Path    string     `json:"path" validate:"required"`
+}
+
+func (u UIFoldersResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(u.Folders, "required"); err != nil {
+		errors = errors.Append("Folders", err)
+	}
+	for i, item := range u.Folders {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Folders[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(u.Path, "required"); err != nil {
+		errors = errors.Append("Path", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type UIGraph struct {
 	Edges          []UIGraphEdge          `json:"edges" validate:"required"`
 	Issues         []UIIssue              `json:"issues" validate:"required"`

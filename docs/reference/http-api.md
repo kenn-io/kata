@@ -971,9 +971,7 @@ project. The daemon serving the page resolves credentials, and the daemon
 gateway cannot forward this operation.
 
 The daemon serves the production browser application and its canonical routes
-from the same origin as the API. Browser reads use two native projection
-endpoints published in OpenAPI, and the daemon also publishes a launch-target
-endpoint there:
+from the same origin as the API. The daemon publishes browser endpoints in OpenAPI:
 
 - `GET /api/v1/ui/snapshot` returns one coherent catalog, collection, optional
   selected detail/history/graph projection, capability envelope, durable event
@@ -992,6 +990,10 @@ endpoint there:
   issue and project UIDs. A bare reference needs `project_id` or `project`, an
   exact name or UID; `project` also returns `scope_project_uid`. When both are
   supplied, `project_id` takes precedence and `project` is ignored.
+- `GET /api/v1/ui/folders?path=<absolute-path>` lists immediate visible
+  directories and marks Git checkouts. Omit `path` to start at the daemon user's
+  home. Only direct owner-local sessions can use it; the daemon-switcher proxy
+  does not forward it.
 - `GET /api/v1/ui/launch-target?issue_uid=<uid>` validates one active issue and
   returns a safe absolute route into the standalone browser application:
 

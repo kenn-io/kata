@@ -14,7 +14,7 @@
   import RouteError from './components/RouteError.svelte'
   import StatusPage from './components/shared/StatusPage.svelte'
   import VersionMismatch from './components/VersionMismatch.svelte'
-  import { createCredentialedFetch, setGeneratedFetch } from './lib/api/client'
+  import { createCredentialedFetch, orvalFetch, setGeneratedFetch } from './lib/api/client'
   import {
     addAttachment,
     addLabel as addLabelRequest,
@@ -28,6 +28,8 @@
     createRecurrence as createRecurrenceRequest,
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
+    getInitProjectUrl,
+    getListUIFoldersUrl,
     initProject,
     importIssues,
     importGitHubProject,
@@ -45,10 +47,13 @@
     setIssuePriority,
     unassignIssue,
     type CreateRecurrenceRequestBody,
+    type initProjectResponse,
+    type listUIFoldersResponse,
     type PatchRecurrenceRequestBody,
     type ProjectOut,
     type RecurrenceTemplateInput,
     type RecurrenceTemplateUpdateInput,
+    type UIFoldersResponseBody,
     type UIIssueReference,
     type UIReferencesResponseBody,
     type TokenOut,
@@ -230,7 +235,9 @@
     daemonFetch,
     rejectCredentialsAndRequireAuthentication,
   )
-  const searchSettingsPostFetch = createCredentialedFetch(
+  // Reaches the daemon serving this page even while a roster daemon is
+  // selected, for routes the daemon switcher never forwards.
+  const pageDaemonFetch = createCredentialedFetch(
     undefined,
     fetch,
     rejectCredentialsAndRequireAuthentication,
@@ -679,6 +686,50 @@
       throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
   }
 
+  async function listFolders(path?: string): Promise<UIFoldersResponseBody> {
+    const result = await orvalFetch<listUIFoldersResponse>(
+      getListUIFoldersUrl(path === undefined ? undefined : { path }),
+      { method: 'GET' },
+      pageDaemonFetch,
+    )
+    if (result.status !== 200)
+      throw new Error(result.data?.error?.message || "Can't open this folder.")
+    return result.data
+  }
+
+  const repositoryLinkErrors: Record<string, string> = {
+    project_binding_conflict: 'This repository is set up for a different project.',
+    project_alias_conflict: 'This repository is already linked to a different project.',
+    project_archived: 'A removed project has this name. Choose another name.',
+  }
+
+  // The daemon switcher refuses folder paths, so linking goes to the page's
+  // own daemon; the button is offered only when that daemon is the active one.
+  async function linkRepository(path: string, name?: string): Promise<string> {
+    let linked: ProjectOut | undefined
+    const accepted = await runMutation({}, async (context) => {
+      const body = context.body({ start_path: path, ...(name ? { name } : {}) }, requestActor)
+      const result = await orvalFetch<initProjectResponse>(
+        getInitProjectUrl(),
+        {
+          method: 'POST',
+          headers: { ...Object.fromEntries(context.headers), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        pageDaemonFetch,
+      )
+      if (result.status === 200) linked = result.data.project
+      return result
+    })
+    if (!accepted || !linked) {
+      const message =
+        mutationState.kind === 'domain-error' ? repositoryLinkErrors[mutationState.code] : undefined
+      throw new Error(
+        message ?? mutationMessage(mutationState) ?? 'Could not link this repository.',
+      )
+    }
+    return linked.uid
+  }
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
     context.headers.set('If-Match', `"rev-${project.revision}"`)
     return patchProjectMetadata(
@@ -1789,7 +1840,7 @@
     {#if authority?.snapshot && mode === 'ready'}
       <AppShell
         {syncRefreshGeneration}
-        {searchSettingsPostFetch}
+        searchSettingsPostFetch={pageDaemonFetch}
         route={acceptedRoute ?? route}
         requestedRoute={route !== acceptedRoute ? route : undefined}
         onSearchEmpty={() => reportOutcome('search_empty')}
@@ -1830,6 +1881,8 @@
         onShowAround={createGettingStarted}
         onImportGitHub={importGitHubIssues}
         onCreateProject={createProject}
+        onListFolders={listFolders}
+        onLinkRepository={linkRepository}
         onCreateIssue={createIssue}
         {searchReferences}
         onMoveIssue={moveIssue}
