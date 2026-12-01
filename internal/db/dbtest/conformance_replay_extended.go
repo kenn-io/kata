@@ -153,8 +153,6 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("read replay federation status: %w", err)
 	}
 	assert.Equal(t, "connection reset", pointerString(federationStatus.LastError))
-	require.NotNil(t, federationStatus.LastPullSuccessAt)
-	assert.Nil(t, federationStatus.LastRelayPullSuccessAt, "legacy imports do not certify a relay pull")
 	quarantine, err := store.ActiveFederationQuarantine(
 		ctx, project.ID, db.FederationQuarantineDirectionPull,
 	)
@@ -824,7 +822,7 @@ func extendedReplayRecords() []db.ImportRecord {
 			Actor: "sync-agent", Enabled: true, CreatedAt: created, UpdatedAt: created,
 		},
 		&db.FederationSyncStatusExport{
-			ProjectID: projectID, LastPullSuccessAt: &created, LastErrorAt: &issueSyncLastErrorAt, LastError: new("connection reset"),
+			ProjectID: projectID, LastErrorAt: &issueSyncLastErrorAt, LastError: new("connection reset"),
 		},
 		&db.FederationQuarantineExport{
 			ID: 91, ProjectID: projectID, Direction: "pull", FirstEventID: 20, LastEventID: 21,

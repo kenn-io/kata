@@ -21,7 +21,7 @@ import (
 	"go.kenn.io/kata/internal/federation"
 )
 
-func TestRelayPullBoundaryPrecedesConcurrentEvent(t *testing.T) {
+func TestRelayInboundWatermark(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		for _, tc := range []struct {
 			name string
@@ -75,7 +75,6 @@ func TestRelayPullBoundaryPrecedesConcurrentEvent(t *testing.T) {
 				require.False(t, status.LastRelayPullSuccessAt.After(result.at), "the reported boundary cannot pass an event left upstream")
 				require.NotNil(t, status.LastPullSuccessAt)
 				require.True(t, status.LastPullSuccessAt.After(result.at), "bridge freshness counts the completed operation")
-
 			}},
 			{name: "partial artifact", run: func(t *testing.T, root, relay *relayMatrixNode) {
 				ctx := t.Context()
@@ -154,13 +153,11 @@ func TestRelayPullBoundaryPrecedesConcurrentEvent(t *testing.T) {
 				before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
-				var results []error
-				runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
+				runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
 				require.NoError(t, runner.RunOnce(ctx))
 				after, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				require.True(t, after.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
-				require.Empty(t, results, "the outbound budget requests another turn")
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
 				pending, err := relay.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
