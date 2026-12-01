@@ -188,7 +188,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			project := fleet.projects[0]
 			fleet.refuse.Delete(project.UID)
 			fleet.failureMode.Store(tc.mode)
-			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond}
+			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the stalled hub must exceed the client timeout.
 			retries := newSyncRetries(noJitter)
 			fleet.pass(t.Context(), retries)
 			status, ok := retries.FederationSyncRetry(project.ID)

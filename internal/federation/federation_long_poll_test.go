@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -595,7 +596,12 @@ func TestHeldPollSuccessClearsOnlyMatchingRetry(t *testing.T) {
 					case <-r.Context().Done():
 						return
 					}
-					_, _ = fmt.Fprintf(w, `{"events":[],"next_after_id":%s}`, r.URL.Query().Get("after_id"))
+					cursor, err := strconv.ParseInt(r.URL.Query().Get("after_id"), 10, 64)
+					if err != nil {
+						http.Error(w, "invalid cursor", http.StatusBadRequest)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"events":[],"next_after_id":%d}`, cursor)
 					return
 				}
 				hub.ServeHTTP(w, r)
