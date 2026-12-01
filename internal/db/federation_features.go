@@ -8,7 +8,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -472,13 +471,11 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 	}
 	// Inspect the returned page itself, including when a store was imported from
 	// an earlier snapshot with a missing protocol latch. Never trust a pre-read.
-	cut := -1
-	var cutErr error
 	for i, event := range out.Events {
 		required, err := requireFederationEventFeatures(in.Features, event)
 		if err != nil {
-			if in.IssueUID == "" && errors.Is(err, ErrUnsupportedEventFeatures) && !missingProjectFeature(in.Features, required) {
-				cut, cutErr = i, err
+			if i > 0 && in.IssueUID == "" && errors.Is(err, ErrUnsupportedEventFeatures) && !missingProjectFeature(in.Features, required) {
+				out.Events = out.Events[:i]
 				break
 			}
 			return out, err
@@ -488,21 +485,14 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 		}
 		out.NextAfterID = event.ID
 	}
-	if cut == 0 {
-		return out, cutErr
-	}
-	if cut > 0 {
-		out.Events = out.Events[:cut]
-	}
 	return out, nil
 }
 
 // Cron and move requirements refuse the whole project page, including when
 // retained history exposes them outside the project-wide feature check.
 func missingProjectFeature(supported, required string) bool {
-	features := strings.Split(required, ",")
-	for _, feature := range []string{CronEventFeature, IssueMoveEventFeature, CronWorkflowArgvEventFeature} {
-		if slices.Contains(features, feature) && RequireEventFeatures(supported, feature) != nil {
+	for feature := range strings.SplitSeq(required, ",") {
+		if (feature == CronEventFeature || feature == IssueMoveEventFeature || feature == CronWorkflowArgvEventFeature) && RequireEventFeatures(supported, feature) != nil {
 			return true
 		}
 	}
