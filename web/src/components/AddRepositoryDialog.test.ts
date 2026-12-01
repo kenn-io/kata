@@ -41,6 +41,16 @@ function setup(onLink = vi.fn(async () => {})) {
   return { onListFolders, onLink }
 }
 describe('AddRepositoryDialog', () => {
+  it('requires an explicit folder choice before linking', async () => {
+    const { onLink } = setup()
+    await screen.findByRole('button', { name: 'example-repo' })
+    const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement
+    expect(link.disabled).toBe(true)
+    await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
+    await waitFor(() => expect(link.disabled).toBe(false))
+    await fireEvent.click(link)
+    expect(onLink).toHaveBeenCalledWith('/example/workspace/repo', undefined)
+  })
   it('browses folders and goes up', async () => {
     const { onListFolders } = setup()
     await screen.findByRole('button', { name: 'example-repo' })
