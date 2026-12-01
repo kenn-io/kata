@@ -116,5 +116,37 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 		return err
 	}
 	require.Zero(t, srcID, "an acknowledged comment edit settles move-source lookup")
+
+	// Internal pending-event lookups must not record linked or source issues in
+	// the caller's exposed-issue registry.
+	hiddenProject, err := store.CreateProject(ctx, "hidden-linked-project")
+	if err != nil {
+		return err
+	}
+	if _, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hiddenProject.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 3, HubProjectUID: hiddenProject.UID, Actor: "tester", Enabled: true, PushEnabled: true}); err != nil {
+		return err
+	}
+	hiddenIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hiddenProject.ID, Title: "hidden", Author: "tester"})
+	if err != nil {
+		return err
+	}
+	_, linkEvent, err := store.CreateLinkAndEvent(ctx,
+		db.CreateLinkParams{FromIssueID: editedIssue.ID, ToIssueID: hiddenIssue.ID, Type: "blocks", Author: "tester"},
+		db.LinkEventParams{EventType: "issue.linked", EventIssueID: editedIssue.ID, FromShortID: editedIssue.ShortID, FromUID: editedIssue.UID, ToShortID: hiddenIssue.ShortID, ToUID: hiddenIssue.UID, Actor: "tester"},
+	)
+	if err != nil {
+		return err
+	}
+	tracked := db.WithAuthorizedProjects(db.WithExposedIssues(ctx), []string{projects[1].UID})
+	gotLink, err := db.PendingFederationMoveSourceEventID(tracked, store, projects[0].ID, 0, editedIssue.UID)
+	if err != nil {
+		return err
+	}
+	require.Equal(t, linkEvent.ID, gotLink)
+	_, err = db.PendingFederationMaterializingEventID(tracked, store, projects[0].ID, 0, editedIssue.UID)
+	if err != nil {
+		return err
+	}
+	require.Empty(t, db.ExposedIssues(tracked), "internal push lookup must not pollute caller exposed-issue tracking")
 	return nil
 }

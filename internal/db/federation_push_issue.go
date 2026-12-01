@@ -27,8 +27,9 @@ func pendingFederationIssueEventID(ctx context.Context, store Storage, projectID
 	// This is internal federation transport over a binding the caller already
 	// validated, and a delivery must see every event of the issue, including a
 	// source project outside the request's scope. The read is keyed by one issue
-	// and returns only an event ID, so it exposes no row to the caller.
-	ctx = WithAuthorizedProjects(ctx, nil)
+	// and returns only an event ID, so it exposes no row to the caller and must
+	// not record source or linked issues in the request's exposure registry.
+	ctx = WithoutIssueRegistries(WithAuthorizedProjects(ctx, nil))
 	var latest int64
 	for afterID := cursor; ; {
 		events, err := store.EventsAfter(ctx, EventsAfterParams{AfterID: afterID, ProjectID: projectID, IssueUID: issueUID, Types: types, Limit: federationMaterializingPageSize})
