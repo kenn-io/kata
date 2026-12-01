@@ -525,14 +525,8 @@ func TestHeldPollDoesNotFollowRedirect(t *testing.T) {
 }
 
 func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		status int
-	}{
-		{http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests},
-		{http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
 			h := newHubSpokeHarness(t, false)
 			answered := make(chan struct{}, 1)
 			var held, interval atomic.Int64
@@ -540,7 +534,7 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 				if isHeldPoll(r) {
 					held.Add(1)
 					w.Header().Set("Retry-After", "120")
-					w.WriteHeader(tc.status)
+					w.WriteHeader(status)
 					select {
 					case answered <- struct{}{}:
 					default:
@@ -552,7 +546,7 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 				}
 				hub.ServeHTTP(w, r)
 			})
-			retries := newSyncRetries(noJitter)
+			retries := NewSyncRetries()
 			h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 200 * time.Millisecond, Retries: retries})
 			select {
 			case <-answered:
@@ -568,7 +562,7 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 			h.wake.WakeAll()
 			//nolint:kennlint // sleeptest: allow several runner intervals and a wake.
 			time.Sleep(time.Second)
-			assert.Equal(t, before, interval.Load(), "the spoke polled before the retry")
+			assert.Equal(t, before, interval.Load(), "the spoke polled before Retry-After")
 			assert.Equal(t, int64(1), held.Load(), "the spoke retried the held poll before Retry-After")
 			h.rebindTo(t, h.hubURL)
 			h.wake.WakeAll()
@@ -588,13 +582,14 @@ func TestHeldPollSuccessClearsOnlyMatchingRetry(t *testing.T) {
 			h.catchUp(t)
 			started, release := make(chan struct{}), make(chan struct{})
 			var count atomic.Int32
+			var startOnce sync.Once
 			h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
 				if isHeldPoll(r) {
 					if count.Add(1) == 1 {
 						w.WriteHeader(http.StatusInternalServerError)
 						return
 					}
-					close(started)
+					startOnce.Do(func() { close(started) })
 					select {
 					case <-release:
 					case <-r.Context().Done():

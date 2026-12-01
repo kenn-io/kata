@@ -769,8 +769,9 @@ Each per-project wait doubles after a failure of the same kind, and Kata
 subtracts up to a quarter at random so spokes spread out their retries. A
 `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
 capped at one hour. When a turn gets several hints, the longest one counts, even
-when a refusal in the same turn sets the reason. A `429` or `503` ends the turn,
-so queued lease requests and the pull and push wait for the next attempt. A
+when a refusal in the same turn sets the reason. A throttling `429` or an
+unavailable-hub `503` ends the turn, so queued lease requests and the pull and
+push wait for the next attempt. A
 success clears the schedule. A wait never shortens the sync interval, and a wake
 from a local write does not bring a waiting project forward. A refused move of
 one pushed issue, `403 federation_project_not_enrolled`, does not count as a
@@ -787,7 +788,7 @@ other hubs keep syncing independently.
 
 `kata federation status` shows a waiting project's reason, last status code,
 failure count, and next attempt, for example `sync retry: hub refused the
-credential (403) after 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
+credential (403) on 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
 now, enroll again on the hub and run the join command it prints`. A
 provider-managed spoke gets no join hint; its provider line says what to
 do. When the hub gives no answer, status shows `no answer from hub` without a
