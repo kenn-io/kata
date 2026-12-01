@@ -65,6 +65,8 @@ type spokeFleet struct {
 	// throttleClaims makes the hub answer 503 to every claim request.
 	throttleClaims  atomic.Bool
 	claimRetryAfter string
+	claimStatus     int
+	missingClaimUID string
 	pullUnavailable bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
@@ -116,8 +118,13 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		}
 		if strings.Contains(r.URL.Path, "/lease/") {
 			fleet.claimRequests.Add(1)
-			if fleet.missingClaims.Load() {
+			if fleet.missingClaims.Load() || (fleet.missingClaimUID != "" && strings.Contains(r.URL.Path, fleet.missingClaimUID)) {
 				http.Error(w, "missing", http.StatusNotFound)
+				return
+			}
+			if fleet.claimStatus != 0 {
+				w.Header().Set("Retry-After", "120")
+				w.WriteHeader(fleet.claimStatus)
 				return
 			}
 		}
@@ -575,6 +582,32 @@ func TestClaim503DoesNotHoldIndependentPulls(t *testing.T) {
 	}
 }
 
+func TestClaimFailureDoesNotFailSuccessfulPullOrObserver(t *testing.T) {
+	for _, code := range []int{http.StatusTooManyRequests, http.StatusInternalServerError} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			ctx := t.Context()
+			fleet := newSpokeFleet(t, 1)
+			project := fleet.projects[0]
+			fleet.refuse.Delete(project.UID)
+			fleet.claimStatus = code
+			issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+			require.NoError(t, err)
+			_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+			require.NoError(t, err)
+			var observed bool
+			var observedErr error
+			fleet.runner.OnSpokeResult = func(_ int64, err error) { observed, observedErr = true, err }
+			fleet.pass(ctx, newSyncRetries(noJitter))
+			require.True(t, observed)
+			require.NoError(t, observedErr)
+			status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, status.LastPullSuccessAt)
+			require.Nil(t, status.LastErrorAt)
+		})
+	}
+}
+
 func TestClaim503RetryAfterDoesNotHoldPulls(t *testing.T) {
 	for _, accepted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("accepted=%t", accepted), func(t *testing.T) {
@@ -652,10 +685,14 @@ func TestAcceptedClaim503KeepsPullFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
 	retries := newSyncRetries(noJitter)
+	var observed error
+	fleet.runner.OnSpokeResult = func(_ int64, err error) { observed = err }
 	_, _, _, err = fleet.runner.runOnce(ctx, nil, nil, retries)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "503")
 	require.ErrorContains(t, err, "403")
+	require.ErrorContains(t, observed, "403")
+	require.NotContains(t, observed.Error(), "503")
 	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.Nil(t, status.LastPullSuccessAt)
@@ -697,6 +734,41 @@ func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	require.ErrorContains(t, err, "disk full")
 	_, _, retryAfter := classifySyncRetry(err)
 	require.Equal(t, 2*time.Minute, retryAfter)
+}
+
+type failingClaimRejectionStore struct{ *sqlitestore.Store }
+
+func (failingClaimRejectionStore) RejectPendingClaim(context.Context, string, string, time.Time) error {
+	return errors.New("claim rejection write failed")
+}
+
+func TestClaim503DoesNotHideAnotherClaimWriteFailure(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	first, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "old claim", Author: "worker"})
+	require.NoError(t, err)
+	fleet.pass(ctx, newSyncRetries(noJitter))
+	second, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "other claim", Author: "worker"})
+	require.NoError(t, err)
+	params := pendingClaimParams(fleet.store, project.ID, first.ShortID, "worker")
+	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	_, err = fleet.store.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, second.ShortID, "worker"))
+	require.NoError(t, err)
+	fleet.missingClaimUID = first.UID
+	fleet.throttleClaims.Store(true)
+	fleet.runner.DB = failingClaimRejectionStore{fleet.store}
+	var observed error
+	fleet.runner.OnSpokeResult = func(_ int64, err error) { observed = err }
+	fleet.pass(ctx, newSyncRetries(noJitter))
+	require.ErrorContains(t, observed, "claim rejection write failed")
+	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	require.Contains(t, *status.LastError, "claim rejection write failed")
 }
 
 func TestClaim503AttemptWriteFailureKeepsBindingRetry(t *testing.T) {

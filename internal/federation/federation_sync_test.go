@@ -3967,7 +3967,7 @@ func TestPendingClaimRetryRelayCredentialFailureWaits(t *testing.T) {
 	spoke := testenv.New(t)
 	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "relay-credential")
 	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
-	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	params.Now = time.Now().Add(-time.Hour)
 	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 	require.NoError(t, err)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -3983,6 +3983,40 @@ func TestPendingClaimRetryRelayCredentialFailureWaits(t *testing.T) {
 	require.Len(t, requests, 1)
 	require.NotNil(t, requests[0].LastError)
 	assert.Contains(t, *requests[0].LastError, pendingClaimWaitingPrefix)
+}
+
+func TestPendingClaimRetryRelayCredentialFailureExpiresOnlyUnaccepted(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("accepted=%t", accepted), func(t *testing.T) {
+			ctx := t.Context()
+			spoke := testenv.New(t)
+			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "relay-auth-gap")
+			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+			params.Now = time.Now().Add(-8 * 24 * time.Hour)
+			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+			require.NoError(t, err)
+			if accepted {
+				require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+				marker := pendingClaimAcceptedPrefix
+				pending.LastError = &marker
+			}
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`))
+			}))
+			t.Cleanup(hub.Close)
+			client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+			require.NoError(t, err)
+			require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil))
+			requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+			require.NoError(t, err)
+			if accepted {
+				require.Len(t, requests, 1)
+			} else {
+				require.Empty(t, requests)
+			}
+		})
+	}
 }
 
 func TestPendingClaimRetryServerErrorIsPaced(t *testing.T) {

@@ -2449,8 +2449,9 @@ func (r *Runner) runSpoke(
 		}
 		pullCtx := hubPullRetriesFromContext(ctx)
 		pullSkipped := pullCtx != nil && pullCtx.pullSkipped.Load()
-		if r.OnSpokeResult != nil && (resultErr != nil || !pullSkipped) && (!remaining || resultErr != nil) && !errors.Is(resultErr, errFederationRunnerLeaseInvalid) {
-			r.OnSpokeResult(spoke.binding.ProjectID, resultErr)
+		observedErr := withoutClaimUnavailable(resultErr)
+		if r.OnSpokeResult != nil && (observedErr != nil || !pullSkipped) && (!remaining || observedErr != nil) && !errors.Is(observedErr, errFederationRunnerLeaseInvalid) {
+			r.OnSpokeResult(spoke.binding.ProjectID, observedErr)
 		}
 	}()
 
@@ -2623,10 +2624,12 @@ func retryPendingClaimsOnceWithFence(
 		if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 			return leaseErr
 		}
-		if _, writeFailed := errors.AsType[*claimAttemptWriteError](err); !writeFailed && claimUnavailable(err) {
-			return &claimUnavailableError{err: err}
+		if syncErr := withoutClaimUnavailable(err); syncErr != nil {
+			if writeErr := store.RecordFederationSyncError(ctx, binding.ProjectID, syncErr, time.Now().UTC()); writeErr != nil {
+				return errors.Join(err, writeErr)
+			}
 		}
-		return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+		return err
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
@@ -2642,20 +2645,6 @@ type claimUnavailableError struct{ err error }
 
 func (e *claimUnavailableError) Error() string { return e.err.Error() }
 func (e *claimUnavailableError) Unwrap() error { return e.err }
-
-type claimAttemptWriteError struct{ err error }
-
-func (e *claimAttemptWriteError) Error() string { return e.err.Error() }
-func (e *claimAttemptWriteError) Unwrap() error { return e.err }
-
-func claimUnavailable(err error) bool {
-	for _, status := range hubStatusErrors(err) {
-		if status.StatusCode == http.StatusServiceUnavailable {
-			return true
-		}
-	}
-	return false
-}
 
 func withoutClaimUnavailable(err error) error {
 	switch current := err.(type) { //nolint:errorlint // Remove only the claim branch, not errors joined with it.
@@ -2754,14 +2743,7 @@ func retryPendingClaim(
 	accepted := pending.LastError != nil && strings.HasPrefix(*pending.LastError, pendingClaimAcceptedPrefix)
 	if err != nil {
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
-			if statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected" {
-				prefix := pendingClaimWaitingPrefix
-				if accepted {
-					prefix = pendingClaimAcceptedPrefix + ": "
-				}
-				return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+statusErr.Error(), now)
-			}
-			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid")
+			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
 			if waiting {
 				if !accepted && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
 					deliveryPending := false
@@ -2795,9 +2777,9 @@ func retryPendingClaim(
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {
 			// Keep the hub's answer so a throttled claim still ends the
 			// turn and its Retry-After still counts.
-			return errors.Join(err, &claimAttemptWriteError{err: markErr})
+			return errors.Join(err, markErr)
 		}
-		return err
+		return &claimUnavailableError{err: err}
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {
