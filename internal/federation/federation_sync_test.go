@@ -4081,7 +4081,7 @@ func TestPendingClaimRetryUnknownCapabilitiesTransportFailureRetriesAfterReconne
 
 func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 	ctx := t.Context()
-	t.Run("known credential without claim rejects request", func(t *testing.T) {
+	t.Run("known credential without claim preserves accepted request", func(t *testing.T) {
 		spoke := testenv.New(t)
 		t.Setenv("KATA_HOME", spoke.Home)
 		project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "known-no-claim")
@@ -4091,8 +4091,10 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 				require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{NextAfterID: binding.PullCursorEventID}))
 				return
 			}
-			if r.URL.Path == "/api/v1/projects/42/issues/"+issue.ShortID+"/lease/actions/acquire" {
+			if r.URL.Path == "/api/v1/projects/42/issues/"+issue.UID+"/lease/actions/acquire" {
 				claimRequests++
+				http.Error(w, "claim denied", http.StatusForbidden)
+				return
 			}
 			http.NotFound(w, r)
 		}))
@@ -4106,19 +4108,33 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		}))
 		pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "known-cli"))
 		require.NoError(t, err)
+		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "accepted-cli"))
+		require.NoError(t, err)
+		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, accepted.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
 
 		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 
 		assert.Equal(t, 0, claimRequests)
 		queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 		require.NoError(t, err)
-		require.Empty(t, queued)
+		require.Len(t, queued, 1)
+		assert.Equal(t, accepted.RequestUID, queued[0].RequestUID)
+		require.NotNil(t, queued[0].LastError)
+		assert.Equal(t, pendingClaimAcceptedPrefix, *queued[0].LastError)
 		var reason string
 		require.NoError(t, spoke.DB.QueryRowContext(ctx, `SELECT last_error FROM pending_claim_requests WHERE request_uid = ?`, pending.RequestUID).Scan(&reason))
 		assert.Equal(t, "lease capability unavailable", reason)
 		status := requireFederationSyncStatus(t, spoke.DB, project.ID)
 		assert.Nil(t, status.LastErrorAt)
 		assert.Nil(t, status.LastError)
+		require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{
+			HubURL: hub.URL, HubProjectID: 42, Token: "token", Capabilities: "pull,push,claim",
+		}))
+		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
+		assert.Equal(t, 1, claimRequests)
+		queued, err = spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+		require.NoError(t, err)
+		assert.Empty(t, queued)
 	})
 
 	t.Run("older credential without capabilities attempts once and records 403", func(t *testing.T) {

@@ -2569,8 +2569,10 @@ func retryPendingClaimsOnceWithFence(
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
-			if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", time.Now().UTC()); err != nil {
-				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+			if req.LastError == nil || !strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix) {
+				if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", time.Now().UTC()); err != nil {
+					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+				}
 			}
 		}
 		return nil
