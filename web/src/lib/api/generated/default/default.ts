@@ -729,9 +729,9 @@ export const getDaemonSettings = async (
   })
 }
 
-export type saveDaemonSettingsResponse202 = {
-  data: void
-  status: 202
+export type saveDaemonSettingsResponse200 = {
+  data: DaemonSettings
+  status: 200
 }
 
 export type saveDaemonSettingsResponse403 = {
@@ -754,7 +754,7 @@ export type saveDaemonSettingsResponse500 = {
   status: 500
 }
 
-export type saveDaemonSettingsResponseSuccess = saveDaemonSettingsResponse202 & {
+export type saveDaemonSettingsResponseSuccess = saveDaemonSettingsResponse200 & {
   headers: Headers
 }
 export type saveDaemonSettingsResponseError = (

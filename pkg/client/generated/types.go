@@ -1200,11 +1200,14 @@ func (c CreateLinkResponseBody) Validate() error {
 }
 
 type CreateRecurrenceRequestBody struct {
-	Actor           *string                 `json:"actor,omitempty"`
-	Dtstart         string                  `json:"dtstart" validate:"required"`
-	InitialIssueRef *string                 `json:"initial_issue_ref,omitempty"`
-	Rrule           string                  `json:"rrule" validate:"required"`
-	Template        RecurrenceTemplateInput `json:"template"`
+	Actor   *string `json:"actor,omitempty"`
+	Dtstart string  `json:"dtstart" validate:"required"`
+
+	// FallbackTimezone The caller's own IANA time zone, used when timezone is omitted and the daemon has no default.
+	FallbackTimezone *string                 `json:"fallback_timezone,omitempty"`
+	InitialIssueRef  *string                 `json:"initial_issue_ref,omitempty"`
+	Rrule            string                  `json:"rrule" validate:"required"`
+	Template         RecurrenceTemplateInput `json:"template"`
 
 	// Timezone IANA time zone such as America/New_York or UTC. Omit to use the daemon default. Local is rejected because it depends on the daemon host.
 	Timezone *string `json:"timezone,omitempty"`
@@ -1951,8 +1954,6 @@ func (d DaemonBackupSettings) Validate() error {
 type DaemonSettings struct {
 	Backup       DaemonBackupSettings `json:"backup"`
 	BackupLocked bool                 `json:"backup_locked"`
-	CanChange    bool                 `json:"can_change"`
-	RestartError *string              `json:"restart_error,omitempty"`
 	Timezone     string               `json:"timezone" validate:"required"`
 }
 
@@ -5587,10 +5588,13 @@ func (p PatchProjectMetadataResponseBody) Validate() error {
 }
 
 type PatchRecurrenceRequestBody struct {
-	Actor    *string                        `json:"actor,omitempty"`
-	Dtstart  *string                        `json:"dtstart,omitempty"`
-	Rrule    *string                        `json:"rrule,omitempty"`
-	Template *RecurrenceTemplateUpdateInput `json:"template,omitempty"`
+	Actor   *string `json:"actor,omitempty"`
+	Dtstart *string `json:"dtstart,omitempty"`
+
+	// FallbackTimezone Sent without timezone to move the recurrence to the daemon's default time zone. This caller's own IANA zone applies when the daemon has no default.
+	FallbackTimezone *string                        `json:"fallback_timezone,omitempty"`
+	Rrule            *string                        `json:"rrule,omitempty"`
+	Template         *RecurrenceTemplateUpdateInput `json:"template,omitempty"`
 
 	// Timezone IANA time zone such as America/New_York or UTC. Changes to Local are rejected; an existing Local value may be retained by omitting timezone or echoing Local.
 	Timezone *string `json:"timezone,omitempty"`

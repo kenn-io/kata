@@ -126,7 +126,7 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		if err != nil {
 			return err
 		}
-		terms = recurrenceclient.Terms{Rule: opts.Rule, Start: args[1], Zone: zone, Actor: actor}
+		terms = recurrenceclient.Terms{Rule: opts.Rule, Start: args[1], Zone: zone, FallbackZone: localTimeZoneName(), Actor: actor}
 	}
 	action := repeatStarted
 	switch {
@@ -210,8 +210,9 @@ func checkIssueIfMatch(raw string, revision int64) error {
 	return nil
 }
 
-// repeatZone picks the zone for the recurrence: --timezone, then the zone the
-// recurrence already has, then the issue's timezone metadata.
+// repeatZone picks the zone the recurrence names: --timezone, then the zone
+// the recurrence already has, then the issue's timezone metadata. Blank lets
+// the daemon apply its default, then the caller's own zone.
 func repeatZone(flagZone, recurrenceZone string, metadata map[string]jsontext.Value) (string, error) {
 	zone, err := recurrenceclient.ResolveZone(flagZone, recurrenceZone, metadataString(metadata, "timezone"))
 	switch {

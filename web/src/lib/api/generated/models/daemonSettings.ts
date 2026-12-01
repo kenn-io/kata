@@ -6,8 +6,6 @@ import type { DaemonBackupSettings } from './daemonBackupSettings.ts'
 export interface DaemonSettings {
   backup: DaemonBackupSettings
   backup_locked: boolean
-  can_change: boolean
-  restart_error?: string
   timezone: string
   [key: string]: unknown
 }

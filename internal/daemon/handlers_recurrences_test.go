@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -854,6 +855,9 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 		{"UTC default", "", "", "UTC"},
 		{"explicit timezone", "America/New_York", `,"timezone":"Europe/Paris"`, "Europe/Paris"},
 		{"explicit empty", "America/New_York", `,"timezone":""`, "America/New_York"},
+		{"configured default before caller zone", "America/New_York", `,"fallback_timezone":"Asia/Tokyo"`, "America/New_York"},
+		{"caller zone without a default", "", `,"fallback_timezone":"Asia/Tokyo"`, "Asia/Tokyo"},
+		{"explicit before caller zone", "", `,"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, "Europe/Paris"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = tc.configured })
@@ -864,6 +868,51 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 			raw, err := io.ReadAll(resp.Body)
 			require.NoError(t, err)
 			require.Equalf(t, http.StatusCreated, resp.StatusCode, "%s", raw)
+			var out struct {
+				Recurrence db.Recurrence `json:"recurrence"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &out))
+			assert.Equal(t, tc.want, out.Recurrence.Timezone)
+		})
+	}
+}
+
+func TestCreateRecurrenceReadsLiveDefaultTimezone(t *testing.T) {
+	var zone atomic.Pointer[string]
+	set := func(value string) { zone.Store(&value) }
+	set("America/New_York")
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+		cfg.LiveDefaultTimezone = func() string { return *zone.Load() }
+	})
+	p := seedProject(t, env, "example-project")
+	for _, want := range []string{"America/New_York", "Europe/Paris"} {
+		set(want)
+		resp := doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID),
+			`{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","fallback_timezone":"Asia/Tokyo","template":{"title":"review"}}`)
+		raw := readClose(t, resp)
+		require.Equalf(t, http.StatusCreated, resp.StatusCode, "%s", raw)
+		var out struct {
+			Recurrence db.Recurrence `json:"recurrence"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &out))
+		assert.Equal(t, want, out.Recurrence.Timezone)
+	}
+}
+
+func TestPatchRecurrenceFallbackTimezoneMovesToTheDefault(t *testing.T) {
+	for _, tc := range []struct{ name, configured, body, want string }{
+		{"configured default", "America/New_York", `"fallback_timezone":"Asia/Tokyo"`, "America/New_York"},
+		{"caller zone without a default", "", `"fallback_timezone":"Asia/Tokyo"`, "Asia/Tokyo"},
+		{"explicit zone wins", "America/New_York", `"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, "Europe/Paris"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = tc.configured })
+			p := seedProject(t, env, "example-project")
+			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-05-15", "Europe/London", "review")
+			resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
+				`{"actor":"tester",`+tc.body+`}`, `"rev-1"`)
+			raw := readClose(t, resp)
+			require.Equalf(t, http.StatusOK, resp.StatusCode, "%s", raw)
 			var out struct {
 				Recurrence db.Recurrence `json:"recurrence"`
 			}

@@ -1257,7 +1257,7 @@ func joinInts(values []int, sep string) string {
 func daemonReloadCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reload",
-		Short: "ask a running daemon to reload hooks and embedding credentials",
+		Short: "ask a running daemon to reload hooks, embedding credentials, the default time zone, and backups",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
 				return err
@@ -1494,22 +1494,14 @@ func runDaemonProcess(
 	}
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
-	webConfig := startup.Web
-	if startedForRestartFrom != "" && startedForRestartWebListen != "" && webConfig.Listen == startedForRestartWebConfig {
-		webConfig.Listen = startedForRestartWebListen
-	}
 	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
-		Config:      webConfig,
+		Config:      startup.Web,
 	})
 	if err != nil {
 		return err
-	}
-	if restart != nil && webEndpoint.Listener != nil && (!webEndpoint.OriginStable || webConfig.Listen != startup.Web.Listen) {
-		restart.webListen = webEndpoint.Endpoint.Address
-		restart.webConfig = startup.Web.Listen
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()
@@ -1671,11 +1663,17 @@ func runDaemonProcess(
 	// installReloadSource is platform-specific: SIGHUP delivery on Unix,
 	// a named reload event pumped onto the channel on Windows. See
 	// daemon_signaling_{unix,windows}.go.
+	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
+	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
 	sigs, reloadCleanup := installReloadSource(ctx, ns.DBHash)
 	workers.Go(func() {
 		runReloadLoop(ctx, sigs, hookCfgPath, disp, daemonLog, func() {
 			if err := reloadEmbeddingCredentials(ctx, dcfg.Search.Embeddings, startup.DBPath, embedder, embeddingWake); err != nil {
 				daemonLog.Printf("embedding credential reload failed: %v", err)
+			}
+		}, func() {
+			if err := settings.Reload(); err != nil {
+				daemonLog.Printf("settings reload failed: %v (keeping previous settings)", err)
 			}
 		})
 	})
@@ -1698,7 +1696,7 @@ func runDaemonProcess(
 	)
 	federationWake := federationWakes.WakeAll
 	startDueNotificationSweeper(
-		ctx, workers, waitableDrainAdmission, store, publisher, dcfg.Timezone, daemonLog,
+		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog,
 	)
 	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
 	federationConfigHealth := startFederationConfigReconciler(
@@ -1752,7 +1750,7 @@ func runDaemonProcess(
 
 	externalRootReconciler := rootbridge.NewReconciler(store, externalRootRegistry, rootbridge.ReconcilerConfig{
 		RetryAt:         rootbridge.ExternalRootRetryAt(nil),
-		DefaultTimezone: dcfg.Timezone,
+		DefaultTimezone: settings.Timezone,
 	})
 	externalRootEventSinkFrom := func(event db.Event, fork activity.Admission) {
 		broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
@@ -1770,7 +1768,7 @@ func runDaemonProcess(
 			return result.Events, err
 		},
 		externalRootEventSink,
-		dcfg.Timezone,
+		settings.Timezone,
 	)
 	externalRootRunner := &rootbridge.Runner{
 		Store: store, Reconciler: externalRootReconciler,
@@ -1798,13 +1796,12 @@ func runDaemonProcess(
 			rec.Metadata["mcp"] = "unavailable"
 		}
 	}
-	settings := &daemonSettings{config: *dcfg, storageID: ns.DBHash}
 	localSetup := &localEmbeddingsSetup{
 		embeddings: dcfg.Search.Embeddings, idle: idleAdmission,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
-		restartSelf := func(exited func(error)) error {
+		localSetup.restart = func() error {
 			var output bytes.Buffer
 			// The helper acquires the start lock before replacing this daemon.
 			return kitdaemon.StartDetached(context.WithoutCancel(ctx), kitdaemon.StartDetachedOptions{
@@ -1817,15 +1814,8 @@ func runDaemonProcess(
 					if err == nil {
 						return
 					}
-					restartErr := fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String()))
-					exited(restartErr)
+					localSetup.restartExited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
 				},
-			})
-		}
-		localSetup.restart = func() error { return restartSelf(localSetup.restartExited) }
-		settings.restart = func() error {
-			return restartSelf(func(err error) {
-				daemonLog.Printf("settings restart: %v", errors.Join(err, settings.restartExited()))
 			})
 		}
 	}
@@ -1850,7 +1840,7 @@ func runDaemonProcess(
 		FederationSigningRequired: dcfg.Federation.Signing.Required,
 		DB:                        store,
 		RootSigning:               rootSigning,
-		DefaultTimezone:           dcfg.Timezone,
+		LiveDefaultTimezone:       settings.Timezone,
 		StartedAt:                 time.Now().UTC(),
 		Endpoint:                  &endpoint,
 		Hooks:                     disp,
@@ -1954,7 +1944,7 @@ func runDaemonProcess(
 	}()
 
 	mainPolicy := daemon.ListenerPolicy{Kind: daemon.ListenerSocket}
-	if err := startDaemonBackups(ctx, workers, store, dcfg.Backup, ns.DBHash, daemonLog); err != nil {
+	if err := backups.Apply(dcfg.Backup); err != nil {
 		return err
 	}
 	bindings := []daemon.ListenerBinding{{Listener: listener, Policy: mainPolicy}}
@@ -2041,10 +2031,11 @@ func startDueNotificationSweeper(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	publisher daemon.EventPublisher,
-	defaultTimezone string,
+	defaultTimezone func() string,
 	daemonLog *log.Logger,
 ) {
-	sweeper := daemon.NewDueNotificationSweeper(store, publisher, defaultTimezone)
+	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
+	sweeper.LiveDefaultTimezone = defaultTimezone
 	sweeper.IdleAdmission = drainAdmission
 	sweeper.OnError = func(err error) {
 		daemonLog.Printf("due notification sweeper: %v", err)

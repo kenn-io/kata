@@ -548,7 +548,21 @@ func (c *Client) SaveDaemonSettingsWithResponse(ctx context.Context, options *Sa
 	}
 
 	switch resp.StatusCode {
-	case 202:
+	case 200:
+		out.JSON200 = new(SaveDaemonSettingsResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "SaveDaemonSettingsResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
 		return out, nil
 	case 403:
 		out.JSON403 = new(SaveDaemonSettingsErrorResponse)

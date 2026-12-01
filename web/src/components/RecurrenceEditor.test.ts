@@ -353,6 +353,7 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
     expect(payload.rrule).toMatch(/^FREQ=WEEKLY;INTERVAL=1;BYDAY=/)
     expect(payload.template.title).toBe('Weekly review')
     expect(payload.timezone).toBeUndefined()
+    expect(payload.fallbackTimezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
@@ -545,6 +546,27 @@ describe('RecurrenceEditor — edit diff', () => {
     const [, payload, etag] = onPatch.mock.calls[0]!
     expect(payload).toEqual({ actor: 'user-a', template: { title: 'New title' } })
     expect(etag).toBe('"rev-1"')
+  })
+
+  test('choosing System default asks the daemon for its default zone', async () => {
+    const onPatch = vi.fn().mockResolvedValue(undefined)
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: editMode,
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate: vi.fn(),
+        onPatch,
+      },
+    })
+    await chooseDropdown('Timezone', 'System default')
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const [, payload] = onPatch.mock.calls[0]!
+    expect(payload).toEqual({
+      actor: 'user-a',
+      fallbackTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    })
   })
 
   test('schedule-only edit preserves template body whitespace', async () => {

@@ -29,14 +29,14 @@ func registerReadyHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Owner:           in.Owner,
 			Labels:          in.Labels,
 			ExcludeLabels:   in.ExcludeLabels,
-			DefaultTimezone: cfg.DefaultTimezone,
+			DefaultTimezone: cfg.defaultTimezone(),
 			IssueScope:      issueScopeFromContext(ctx),
 		}
 		issues, err := cfg.DB.ReadyIssues(ctx, in.ProjectID, in.Limit, filter)
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
-		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.DefaultTimezone, in.ProjectID, issues)
+		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), in.ProjectID, issues)
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
@@ -62,7 +62,7 @@ func registerReadyHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Owner:           in.Owner,
 			Labels:          in.Labels,
 			ExcludeLabels:   in.ExcludeLabels,
-			DefaultTimezone: cfg.DefaultTimezone,
+			DefaultTimezone: cfg.defaultTimezone(),
 			IssueScope:      issueScopeFromContext(ctx),
 		}
 		issues, err := cfg.DB.ReadyIssuesGlobal(ctx, in.Limit, filter)
@@ -73,7 +73,7 @@ func registerReadyHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for i, iss := range issues {
 			bare[i] = iss.Issue
 		}
-		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.DefaultTimezone, bare)
+		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), bare)
 		if err != nil {
 			return nil, internalAPIError(err)
 		}

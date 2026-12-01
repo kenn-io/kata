@@ -14,7 +14,7 @@ import (
 //nolint:revive // This service manages daemon-wide settings, not project settings.
 type DaemonSettings interface {
 	Status(context.Context) (api.DaemonSettings, error)
-	Save(context.Context, api.DaemonSettingsInput) error
+	Save(context.Context, api.DaemonSettingsInput) (api.DaemonSettings, error)
 }
 
 func registerDaemonSettingsHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -37,17 +37,18 @@ func registerDaemonSettingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		return &struct{ Body api.DaemonSettings }{Body: settings}, nil
 	})
-	huma.Register(humaAPI, huma.Operation{OperationID: "saveDaemonSettings", Method: http.MethodPut, Path: "/api/v1/daemon/settings", DefaultStatus: http.StatusAccepted, Errors: []int{403, 404, 422}}, func(ctx context.Context, in *struct{ Body api.DaemonSettingsInput }) (*struct{}, error) {
+	huma.Register(humaAPI, huma.Operation{OperationID: "saveDaemonSettings", Method: http.MethodPut, Path: "/api/v1/daemon/settings", Errors: []int{403, 404, 422}}, func(ctx context.Context, in *struct{ Body api.DaemonSettingsInput }) (*struct{ Body api.DaemonSettings }, error) {
 		if err := authorize(ctx); err != nil {
 			return nil, err
 		}
-		if err := cfg.DaemonSettings.Save(ctx, in.Body); err != nil {
+		settings, err := cfg.DaemonSettings.Save(ctx, in.Body)
+		if err != nil {
 			var validation *api.APIError
 			if errors.As(err, &validation) && validation.Status == http.StatusUnprocessableEntity && validation.Code == "validation" {
 				return nil, validation
 			}
 			return nil, internalAPIError(err)
 		}
-		return &struct{}{}, nil
+		return &struct{ Body api.DaemonSettings }{Body: settings}, nil
 	})
 }

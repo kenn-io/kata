@@ -13,7 +13,8 @@ import (
 // form read (nil when the issue had none) and IssueRevision the issue revision
 // it read: a start is guarded on the issue's revision, a change on
 // the recurrence's. Zone is the zone as typed; blank takes the recurrence's
-// zone, then the issue's, then the daemon default, as kata schedule does.
+// zone, then the issue's, then the daemon default, then the caller's own, as
+// kata schedule does.
 type RecurrenceInput struct {
 	recurrenceclient.Terms
 	IssueRevision int64
@@ -52,14 +53,11 @@ func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string
 	} else {
 		issueZone, _ := issue.Metadata["timezone"].(string)
 		zone, zoneErr := recurrenceclient.ResolveZone(in.Zone, in.Recurrence.Zone(), issueZone)
-		switch {
-		case errors.Is(zoneErr, recurrenceclient.ErrLocalZone):
+		if errors.Is(zoneErr, recurrenceclient.ErrLocalZone) {
 			return nil, &mutationPreflightError{errors.New(`"Local" is not an IANA zone; enter a name like Europe/Paris`)}
-		case zoneErr != nil:
-			return nil, &mutationPreflightError{errors.New("no timezone known for this recurrence; enter an IANA zone like Europe/Paris")}
 		}
 		terms := in.Terms
-		terms.Zone = zone
+		terms.Zone, terms.FallbackZone = zone, localZone()
 		if in.Recurrence != nil {
 			changed, err = recurrenceclient.Change(ctx, apiClient, issue.ProjectID, *in.Recurrence, terms)
 		} else {
@@ -94,3 +92,6 @@ func startRecurrence(ctx context.Context, apiClient *generated.Client, projectID
 	tag := recurrenceclient.ETag(in.IssueRevision)
 	return recurrenceclient.Start(ctx, apiClient, projectID, ref, tpl, terms, &tag)
 }
+
+// localZone names this host's zone for a recurrence that has none yet.
+func localZone() string { return recurrenceclient.LocalZone(recurrenceclient.DefaultLocaltimePath) }

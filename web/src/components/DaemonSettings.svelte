@@ -36,8 +36,7 @@
 
   let { part, postFetch }: Props = $props()
 
-  const pollMs = 2000
-  const restartWaitMs = 120_000
+  const requestTimeoutMs = 10_000
   const intervals: SelectDropdownOption[] = [
     { value: '1h', label: 'Every hour' },
     { value: '6h', label: 'Every 6 hours' },
@@ -53,20 +52,15 @@
   let dir = $state('')
   let interval = $state('24h')
   let keep = $state<number | null>(null)
-  // The values a restarted daemon must report before the save counts as done.
-  let expected = $state<DaemonSettings>()
-  let restartDeadline = 0
   let saving = $state(false)
   let saved = $state(false)
   let error = $state<string>()
-  let folderInvalid = $state(false)
+  // The field the daemon refused, as it names it, such as backup.dir.
+  let refused = $state<string>()
   let page: AbortController | undefined
-  let timer: ReturnType<typeof setTimeout> | undefined
 
-  let restarting = $derived(saving || expected !== undefined)
   let locked = $derived(part === 'backups' && settings?.backup_locked === true)
-  let blocked = $derived(settings?.can_change === false)
-  let disabled = $derived(restarting || locked || blocked)
+  let disabled = $derived(saving || locked)
   let retainCount = $derived(count(settings?.backup.retain ?? ''))
   let enabled = $derived(dir.trim() !== '')
   let keepValid = $derived(
@@ -81,7 +75,7 @@
       : [...intervals, { value: interval, label: `Every ${interval}` }],
   )
   let keepNote = $derived(
-    enabled && !locked && !blocked && keep === null && retainCount === undefined
+    enabled && !locked && keep === null && retainCount === undefined
       ? `Blank keeps backups for ${age(settings?.backup.retain || '720h')}.`
       : undefined,
   )
@@ -91,10 +85,7 @@
     const abort = new AbortController()
     page = abort
     untrack(() => void load())
-    return () => {
-      abort.abort()
-      clearTimeout(timer)
-    }
+    return () => abort.abort()
   })
 
   function count(retain: string): number | undefined {
@@ -127,10 +118,10 @@
     dir = current.backup.dir
     interval = current.backup.interval || '24h'
     keep = count(current.backup.retain) ?? null
-    folderInvalid = false
+    refused = undefined
   }
 
-  // The settings a daemon reports once this part's save applies.
+  // The settings the daemon reports once this part's save applies.
   function proposed(current: DaemonSettings): DaemonSettings {
     if (part === 'general') return { ...current, timezone }
     const folder = dir.trim()
@@ -155,21 +146,19 @@
     )
   }
 
-  async function read(signal: AbortSignal): Promise<DaemonSettings | undefined> {
-    const response = await orvalFetch<getDaemonSettingsResponse>(
-      getGetDaemonSettingsUrl(),
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(pollMs * 5)]) },
-      postFetch,
-    )
-    return response.status === 200 ? response.data : undefined
-  }
-
   async function load(): Promise<void> {
     if (!page) return
     const signal = page.signal
+    loading = true
+    loadFailed = false
     let current: DaemonSettings | undefined
     try {
-      current = await read(signal)
+      const response = await orvalFetch<getDaemonSettingsResponse>(
+        getGetDaemonSettingsUrl(),
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]) },
+        postFetch,
+      )
+      if (response.status === 200) current = response.data
     } catch {
       // Shown as a load failure below.
     }
@@ -179,40 +168,8 @@
     else loadFailed = true
   }
 
-  async function poll(): Promise<void> {
-    clearTimeout(timer)
-    if (!page || page.signal.aborted || !expected) return
-    const signal = page.signal
-    let current: DaemonSettings | undefined
-    try {
-      current = await read(signal)
-    } catch {
-      // The daemon is restarting.
-    }
-    if (signal.aborted || !expected) return
-    if (current?.restart_error) {
-      expected = undefined
-      error = current.restart_error
-      adopt(current)
-      return
-    }
-    if (current && matches(current, expected)) {
-      expected = undefined
-      saved = true
-      adopt(current)
-      return
-    }
-    if (Date.now() >= restartDeadline) {
-      expected = undefined
-      error = "Couldn't reconnect. Refresh this page and try again."
-      return
-    }
-    timer = setTimeout(() => void poll(), pollMs)
-  }
-
   async function save(): Promise<void> {
     if (!page || !settings || !next || !canSave) return
-    if (!confirm('Save and restart this server? Everyone using it disconnects briefly.')) return
     const signal = page.signal
     const want = next
     const body: DaemonSettingsInput =
@@ -228,7 +185,7 @@
     saving = true
     saved = false
     error = undefined
-    folderInvalid = false
+    refused = undefined
     let response: saveDaemonSettingsResponse | undefined
     try {
       response = await orvalFetch<saveDaemonSettingsResponse>(
@@ -237,35 +194,35 @@
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
-          signal: AbortSignal.any([signal, AbortSignal.timeout(pollMs * 5)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
         },
         postFetch,
       )
     } catch {
-      // A lost response can mean the daemon is already restarting.
+      // Shown as a failed save below.
     }
     saving = false
     if (signal.aborted) return
-    if (response && response.status !== 202) {
-      const message = response.data?.error?.message
-      error = message
-        ? message.charAt(0).toUpperCase() + message.slice(1) + (/[.!?]$/.test(message) ? '' : '.')
-        : "Couldn't save. Try again."
-      folderInvalid =
-        part === 'backups' &&
-        response.status === 422 &&
-        response.data?.error?.data?.field === 'backup.dir'
+    if (response?.status === 200) {
+      adopt(response.data)
+      saved = true
       return
     }
-    expected = want
-    restartDeadline = Date.now() + restartWaitMs
-    timer = setTimeout(() => void poll(), pollMs)
+    const failure = response?.data as
+      | { error?: { message?: string; data?: { field?: unknown } } }
+      | undefined
+    const message = failure?.error?.message
+    error = message
+      ? message.charAt(0).toUpperCase() + message.slice(1) + (/[.!?]$/.test(message) ? '' : '.')
+      : "Couldn't save. Try again."
+    const field = failure?.error?.data?.field
+    refused = response?.status === 422 && typeof field === 'string' ? field : undefined
   }
 
   function edited(): void {
     saved = false
     error = undefined
-    folderInvalid = false
+    refused = undefined
   }
 </script>
 
@@ -282,26 +239,25 @@
       icon={errorIcon}
       message={part === 'general' ? "Couldn't load the time zone." : "Couldn't load backups."}
     />
+    <Button label="Try again" onclick={() => void load()} />
   {/if}
 {/snippet}
 
 {#snippet footer()}
   {#if locked}
     <p class="settings-note settings-indent">Set by this server's environment.</p>
-  {:else if blocked}
-    <p class="settings-note settings-indent">This server can't restart itself from here.</p>
   {/if}
   {#if error}
     <div class="settings-indent">
       <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
     </div>
   {/if}
-  {#if !locked && !blocked && (part === 'backups' || dirty || restarting)}
+  {#if !locked && (part === 'backups' || dirty || saving)}
     <div class="settings-actions settings-indent">
       <Button
         tone="info"
         surface="solid"
-        label={restarting ? 'Restarting…' : 'Save and restart'}
+        label={saving ? 'Saving…' : 'Save'}
         disabled={!canSave}
         onclick={() => void save()}
       />
@@ -347,7 +303,7 @@
             block
             value={dir}
             placeholder="Blank turns backups off"
-            invalid={folderInvalid}
+            invalid={refused === 'backup.dir'}
             {disabled}
             oninput={(value) => {
               dir = value
@@ -376,7 +332,7 @@
               class="backup-keep"
               value={keep}
               min={1}
-              invalid={enabled && !keepValid}
+              invalid={(enabled && !keepValid) || refused === 'backup.keep'}
               disabled={disabled || !enabled}
               oninput={(value) => {
                 keep = value

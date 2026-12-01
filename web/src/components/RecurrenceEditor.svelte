@@ -319,7 +319,10 @@
           initialIssueRef: mode.initialIssueRef,
           rrule: activeRrule,
           dtstart,
-          timezone: timezone === 'System default' ? undefined : timezone,
+          // System default lets the daemon's default zone apply, then this browser's.
+          ...(timezone === 'System default'
+            ? { fallbackTimezone: resolvedTimezone() }
+            : { timezone }),
           template,
         })
         onSaved()
@@ -336,8 +339,9 @@
     const templateDiff = templateChanges(rec, template)
     if (templateDiff) patch.template = templateDiff
 
-    const newTz = resolvedTimezone()
-    if (newTz !== rec.timezone) patch.timezone = newTz
+    // System default moves the recurrence to the daemon's default zone.
+    if (timezone === 'System default') patch.fallbackTimezone = resolvedTimezone()
+    else if (timezone !== rec.timezone) patch.timezone = timezone
     if (dtstart !== rec.dtstart) patch.dtstart = dtstart
 
     if (mode_ === 'advanced') {
@@ -440,7 +444,7 @@
       return false
     }
     if (templateChanges(rec, template)) return true
-    if (resolvedTimezone() !== rec.timezone) return true
+    if (timezone !== rec.timezone) return true
     if (dtstart !== rec.dtstart) return true
     if (mode_ === 'advanced') return advancedText !== rec.rrule
     const originalParse = parseRRule(rec.rrule)

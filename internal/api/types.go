@@ -1669,12 +1669,13 @@ type CreateRecurrenceRequest struct {
 	ProjectID int64  `path:"project_id" required:"true"`
 	IfMatch   string `header:"If-Match"`
 	Body      struct {
-		Actor           string                  `json:"actor,omitempty"`
-		InitialIssueRef string                  `json:"initial_issue_ref,omitempty"`
-		RRule           string                  `json:"rrule" required:"true"`
-		DTStart         string                  `json:"dtstart" required:"true"`
-		Timezone        string                  `json:"timezone,omitempty" doc:"IANA time zone such as America/New_York or UTC. Omit to use the daemon default. Local is rejected because it depends on the daemon host."`
-		Template        RecurrenceTemplateInput `json:"template"`
+		Actor            string                  `json:"actor,omitempty"`
+		InitialIssueRef  string                  `json:"initial_issue_ref,omitempty"`
+		RRule            string                  `json:"rrule" required:"true"`
+		DTStart          string                  `json:"dtstart" required:"true"`
+		Timezone         string                  `json:"timezone,omitempty" doc:"IANA time zone such as America/New_York or UTC. Omit to use the daemon default. Local is rejected because it depends on the daemon host."`
+		FallbackTimezone string                  `json:"fallback_timezone,omitempty" doc:"The caller's own IANA time zone, used when timezone is omitted and the daemon has no default."`
+		Template         RecurrenceTemplateInput `json:"template"`
 	}
 }
 
@@ -1731,11 +1732,12 @@ type PatchRecurrenceRequest struct {
 	RecurrenceUID string `path:"recurrence_uid" required:"true"`
 	IfMatch       string `header:"If-Match"`
 	Body          struct {
-		Actor    string                         `json:"actor,omitempty"`
-		RRule    *string                        `json:"rrule,omitempty"`
-		DTStart  *string                        `json:"dtstart,omitempty"`
-		Timezone *string                        `json:"timezone,omitempty" doc:"IANA time zone such as America/New_York or UTC. Changes to Local are rejected; an existing Local value may be retained by omitting timezone or echoing Local."`
-		Template *RecurrenceTemplateUpdateInput `json:"template,omitempty"`
+		Actor            string                         `json:"actor,omitempty"`
+		RRule            *string                        `json:"rrule,omitempty"`
+		DTStart          *string                        `json:"dtstart,omitempty"`
+		Timezone         *string                        `json:"timezone,omitempty" doc:"IANA time zone such as America/New_York or UTC. Changes to Local are rejected; an existing Local value may be retained by omitting timezone or echoing Local."`
+		FallbackTimezone *string                        `json:"fallback_timezone,omitempty" doc:"Sent without timezone to move the recurrence to the daemon's default time zone. This caller's own IANA zone applies when the daemon has no default."`
+		Template         *RecurrenceTemplateUpdateInput `json:"template,omitempty"`
 	}
 }
 
@@ -1921,8 +1923,6 @@ type DaemonSettings struct {
 	Timezone     string               `json:"timezone"`
 	Backup       DaemonBackupSettings `json:"backup"`
 	BackupLocked bool                 `json:"backup_locked"`
-	CanChange    bool                 `json:"can_change"`
-	RestartError string               `json:"restart_error,omitempty"`
 }
 
 // DaemonBackupSettings reports the effective backup schedule.
@@ -1932,7 +1932,7 @@ type DaemonBackupSettings struct {
 	Retain   string `json:"retain"`
 }
 
-// DaemonSettingsInput carries the settings to change before restarting.
+// DaemonSettingsInput carries the settings to save and apply.
 type DaemonSettingsInput struct {
 	Timezone *string            `json:"timezone,omitempty"`
 	Backup   *DaemonBackupInput `json:"backup,omitempty"`

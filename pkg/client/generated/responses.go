@@ -40,6 +40,8 @@ type GetDaemonSettingsErrorResponseJSON = ErrorEnvelope
 
 type GetDaemonSettingsErrorResponseJSON500 = ErrorEnvelope
 
+type SaveDaemonSettingsResponse = DaemonSettings
+
 type SaveDaemonSettingsErrorResponse = ErrorEnvelope
 
 type SaveDaemonSettingsErrorResponseJSON = ErrorEnvelope
@@ -761,6 +763,7 @@ type SaveDaemonSettingsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
 	StatusCode   int
+	JSON200      *SaveDaemonSettingsResponse
 	JSON403      *SaveDaemonSettingsErrorResponse
 	JSON404      *SaveDaemonSettingsErrorResponseJSON
 	JSON422      *SaveDaemonSettingsErrorResponseJSON422

@@ -181,7 +181,7 @@ func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
 				intent.ProjectAccessUIDs = slices.Clone(decision.ProjectUIDs)
 			}
 			intent.ReadyAt = effectiveUIReadyAt(intent.Statuses, cfg.UIClock)
-			intent.DefaultTimezone = cfg.DefaultTimezone
+			intent.DefaultTimezone = cfg.defaultTimezone()
 			if err := normalizeIssueScopeForUISnapshot(ctx, &intent); err != nil {
 				return nil, err
 			}

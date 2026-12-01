@@ -980,6 +980,9 @@ components:
           type: string
         dtstart:
           type: string
+        fallback_timezone:
+          description: The caller's own IANA time zone, used when timezone is omitted and the daemon has no default.
+          type: string
         initial_issue_ref:
           type: string
         rrule:
@@ -1534,17 +1537,12 @@ components:
           $ref: "#/components/schemas/DaemonBackupSettings"
         backup_locked:
           type: boolean
-        can_change:
-          type: boolean
-        restart_error:
-          type: string
         timezone:
           type: string
       required:
         - timezone
         - backup
         - backup_locked
-        - can_change
       type: object
     DaemonSettingsInput:
       additionalProperties: false
@@ -5174,6 +5172,9 @@ components:
           type: string
         dtstart:
           type: string
+        fallback_timezone:
+          description: Sent without timezone to move the recurrence to the daemon's default time zone. This caller's own IANA zone applies when the daemon has no default.
+          type: string
         rrule:
           type: string
         template:
@@ -8001,8 +8002,12 @@ paths:
               $ref: "#/components/schemas/DaemonSettingsInput"
         required: true
       responses:
-        "202":
-          description: Accepted
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DaemonSettings"
+          description: OK
         "403":
           content:
             application/json:

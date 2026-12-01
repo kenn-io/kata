@@ -20,11 +20,14 @@ type daemonSettingsFixture struct {
 }
 
 func (f *daemonSettingsFixture) Status(context.Context) (api.DaemonSettings, error) {
-	return api.DaemonSettings{CanChange: true}, nil
+	return api.DaemonSettings{Timezone: "UTC"}, nil
 }
-func (f *daemonSettingsFixture) Save(context.Context, api.DaemonSettingsInput) error {
+func (f *daemonSettingsFixture) Save(_ context.Context, in api.DaemonSettingsInput) (api.DaemonSettings, error) {
 	f.saves++
-	return f.saveErr
+	if f.saveErr != nil {
+		return api.DaemonSettings{}, f.saveErr
+	}
+	return api.DaemonSettings{Timezone: *in.Timezone}, nil
 }
 
 func TestDaemonSettingsSaveErrors(t *testing.T) {
@@ -35,7 +38,7 @@ func TestDaemonSettingsSaveErrors(t *testing.T) {
 		body   string
 	}{
 		{"folder", api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"}), 422, `"field":"backup.dir"`},
-		{"restart failure", errors.New("restart failed"), 500, `"code":"internal"`},
+		{"apply failure", errors.New("apply failed"), 500, `"code":"internal"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
@@ -59,7 +62,7 @@ func TestDaemonSettingsAdministration(t *testing.T) {
 		want     int
 	}{
 		{"unavailable", nil, PrincipalWebLocal, false, 404},
-		{"owner", &daemonSettingsFixture{}, PrincipalWebLocal, false, 202},
+		{"owner", &daemonSettingsFixture{}, PrincipalWebLocal, false, 200},
 		{"member", &daemonSettingsFixture{}, PrincipalDBToken, false, 403},
 		{"read only", &daemonSettingsFixture{}, PrincipalWebLocal, true, 403},
 	} {
@@ -75,17 +78,16 @@ func TestDaemonSettingsAdministration(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			require.Equal(t, tc.want, rec.Code, rec.Body.String())
+			if tc.want == http.StatusOK {
+				require.Contains(t, rec.Body.String(), `"timezone":"UTC"`, "the response carries the applied settings")
+			}
 			get := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/daemon/settings", nil)
 			status := httptest.NewRecorder()
 			mux.ServeHTTP(status, get)
-			wantStatus := tc.want
-			if wantStatus == http.StatusAccepted {
-				wantStatus = http.StatusOK
-			}
-			require.Equal(t, wantStatus, status.Code, status.Body.String())
-			require.Equal(t, tc.want == http.StatusAccepted, effectiveUIPolicy(get.Context(), cfg, false).Capabilities.DaemonSettings)
+			require.Equal(t, tc.want, status.Code, status.Body.String())
+			require.Equal(t, tc.want == http.StatusOK, effectiveUIPolicy(get.Context(), cfg, false).Capabilities.DaemonSettings)
 			if tc.fixture != nil {
-				if tc.want == 202 {
+				if tc.want == http.StatusOK {
 					require.Equal(t, 1, tc.fixture.saves)
 				} else {
 					require.Zero(t, tc.fixture.saves)

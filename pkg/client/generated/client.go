@@ -173,7 +173,7 @@ type ClientInterface interface {
 	GetDaemonSettings(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetDaemonSettingsResponse, error)
 	GetDaemonSettingsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetDaemonSettingsResp, error)
 
-	SaveDaemonSettings(ctx context.Context, options *SaveDaemonSettingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error)
+	SaveDaemonSettings(ctx context.Context, options *SaveDaemonSettingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SaveDaemonSettingsResponse, error)
 	SaveDaemonSettingsWithResponse(ctx context.Context, options *SaveDaemonSettingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SaveDaemonSettingsResp, error)
 
 	DigestGlobal(ctx context.Context, options *DigestGlobalRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DigestGlobalResponse, error)
@@ -1169,7 +1169,7 @@ func (c *Client) GetDaemonSettings(ctx context.Context, reqEditors ...runtime.Re
 	return responseParser(ctx, resp)
 }
 
-func (c *Client) SaveDaemonSettings(ctx context.Context, options *SaveDaemonSettingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*struct{}, error) {
+func (c *Client) SaveDaemonSettings(ctx context.Context, options *SaveDaemonSettingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SaveDaemonSettingsResponse, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/daemon/settings",
@@ -1183,9 +1183,9 @@ func (c *Client) SaveDaemonSettings(ctx context.Context, options *SaveDaemonSett
 		return nil, fmt.Errorf("error creating request: %w", err)
 	}
 
-	responseParser := func(ctx context.Context, resp *runtime.Response) (*struct{}, error) {
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*SaveDaemonSettingsResponse, error) {
 		bodyBytes := resp.Content
-		if resp.StatusCode != 202 {
+		if resp.StatusCode != 200 {
 			target := new(SaveDaemonSettingsErrorResponse)
 			// Handle empty error response body gracefully - skip unmarshal if no content
 			if len(bodyBytes) > 0 {
@@ -1207,7 +1207,7 @@ func (c *Client) SaveDaemonSettings(ctx context.Context, options *SaveDaemonSett
 			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
 				runtime.WithStatusCode(resp.StatusCode))
 		}
-		target := new(struct{})
+		target := new(SaveDaemonSettingsResponse)
 		// Handle empty response body gracefully
 		if len(bodyBytes) == 0 {
 			return target, nil
@@ -1217,7 +1217,7 @@ func (c *Client) SaveDaemonSettings(ctx context.Context, options *SaveDaemonSett
 				StatusCode:    resp.StatusCode,
 				ContentType:   resp.Headers.Get("Content-Type"),
 				ContentLength: len(bodyBytes),
-				TargetType:    "struct{}",
+				TargetType:    "SaveDaemonSettingsResponse",
 				Body:          bodyBytes,
 				Err:           err,
 			}

@@ -34,7 +34,7 @@ func newRecurrenceForm(target formTarget, issue Issue, rec *recurrenceclient.Vie
 	}{
 		{fieldRule, "Rule", "FREQ=WEEKLY;BYDAY=MO"},
 		{fieldStart, "Start", "YYYY-MM-DD"},
-		{fieldZone, "Zone", "IANA zone, like Europe/Paris"},
+		{fieldZone, "Zone", "IANA zone; blank uses the default"},
 	} {
 		input := textinput.New()
 		input.Prompt = ""

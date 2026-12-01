@@ -184,7 +184,12 @@ signing secrets.
 
 ## Scheduled backups
 
-In Settings, open Backups to choose a folder, interval, and number of backups to keep. Save and restart to apply the schedule. Leave the folder blank to turn scheduled backups off. Environment settings override these controls.
+In Settings, open Backups to choose a folder, how often backups run, and how
+many to keep. Save applies the schedule at once and takes the first backup;
+the window stays open. Leave the folder blank to turn scheduled backups off.
+When the service environment sets the backup variables below, these controls
+are read-only. After editing `config.toml` by hand, run `kata daemon reload`
+to apply it without a restart.
 
 To run scheduled backups, start an explicit foreground daemon service with
 `KATA_BACKUP_DIR=/data/backups`. It takes an immediate full JSONL snapshot and

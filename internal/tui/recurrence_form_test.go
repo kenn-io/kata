@@ -143,7 +143,7 @@ func TestRecurrenceFormOpensPrefilledFromDetail(t *testing.T) {
 		assert.Equal(t, "2026-11-02", start)
 		assert.Equal(t, "Europe/Paris", zone)
 	})
-	t.Run("zone defaults to the daemon setting", func(t *testing.T) {
+	t.Run("blank zone saves the caller's own IANA zone without a daemon default", func(t *testing.T) {
 		h := newRecurrenceHarness(t, viewDetail)
 
 		h.open()
@@ -154,7 +154,7 @@ func TestRecurrenceFormOpensPrefilledFromDetail(t *testing.T) {
 		h.save()
 		recs := h.rows()
 		require.Len(t, recs, 1)
-		assert.Equal(t, "UTC", recs[0].Timezone)
+		assert.Equal(t, "Asia/Tokyo", recs[0].Timezone, "never Local")
 	})
 	t.Run("existing recurrence shows its rule, start and zone", func(t *testing.T) {
 		h := newRecurrenceHarness(t, viewDetail)

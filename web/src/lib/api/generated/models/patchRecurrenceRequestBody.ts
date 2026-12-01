@@ -6,6 +6,8 @@ import type { RecurrenceTemplateUpdateInput } from './recurrenceTemplateUpdateIn
 export interface PatchRecurrenceRequestBody {
   actor?: string
   dtstart?: string
+  /** Sent without timezone to move the recurrence to the daemon's default time zone. This caller's own IANA zone applies when the daemon has no default. */
+  fallback_timezone?: string
   rrule?: string
   template?: RecurrenceTemplateUpdateInput
   /** IANA time zone such as America/New_York or UTC. Changes to Local are rejected; an existing Local value may be retained by omitting timezone or echoing Local. */

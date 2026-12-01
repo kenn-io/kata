@@ -6,6 +6,8 @@ import type { RecurrenceTemplateInput } from './recurrenceTemplateInput.ts'
 export interface CreateRecurrenceRequestBody {
   actor?: string
   dtstart: string
+  /** The caller's own IANA time zone, used when timezone is omitted and the daemon has no default. */
+  fallback_timezone?: string
   initial_issue_ref?: string
   rrule: string
   template: RecurrenceTemplateInput

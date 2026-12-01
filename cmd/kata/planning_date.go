@@ -66,7 +66,9 @@ When it is reached, the owner (or author if unowned) gets an inbox request.
 starts on <date>, or changes the rule, start and zone of the one it already
 belongs to. The rule is sent as written and the daemon validates it. The
 zone is --timezone, else the recurrence's own zone when changing, else the
-issue's timezone metadata, else the daemon default or UTC.
+issue's timezone metadata, else the daemon's default timezone, else your
+own IANA zone (TZ, then the /etc/localtime link; an empty TZ means UTC),
+else UTC.
 Starting rewrites scheduled_on to the first occurrence, so a future date
 takes the issue out of kata ready until then. --repeat - stops the
 recurrence; occurrences already created stay, and the issue cannot start a

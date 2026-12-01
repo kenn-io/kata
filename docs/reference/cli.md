@@ -1403,8 +1403,10 @@ recurrence's current rule.
 Kata sends the rule as written; the daemon is the only validator, and the CLI
 prints its error. Kata picks the timezone from `--timezone` first. If you omit
 it, Kata falls back to the recurrence's own zone when changing an existing
-recurrence, then the issue's `timezone` metadata, and then the daemon's default
-timezone or UTC. `Local` is rejected. `--if-match` checks the issue revision before anything is written.
+recurrence, then the issue's `timezone` metadata, then the daemon's default
+timezone, then your own IANA zone (`TZ`, then the zone named by the
+`/etc/localtime` link; a `TZ` that is set but empty means UTC), and then UTC.
+`Local` is never sent. `--if-match` checks the issue revision before anything is written.
 When starting a recurrence on daemon API 0.36.0 or newer, the daemon checks
 `--if-match` again inside the transaction that attaches the issue, so a
 competing write in between fails with a revision conflict instead of being
@@ -2560,7 +2562,8 @@ an existing recurrence while keeping its occurrences, clear **Rule** and save. A
 blank rule cannot start a recurrence. **Start** requires a date when starting or
 changing: `YYYY-MM-DD`, `today`, `tomorrow`, `+Nd`, or `+Nw`. **Zone** starts as
 the recurrence's zone, then falls back to the issue's `timezone` metadata. Leave
-it blank to use the daemon's default timezone or UTC. `Local` is rejected.
+it blank to use the daemon's default timezone, or else your own IANA zone from
+`TZ` and then the `/etc/localtime` link. It is never `Local`.
 Starting a recurrence rewrites the issue's `scheduled_on` to
 the first occurrence.
 

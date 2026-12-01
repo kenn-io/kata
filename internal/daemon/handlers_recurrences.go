@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -116,16 +117,12 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 		if err := rejectPriorityLabels(in.Body.Template.Labels, "remove the priority label from the issue or template and set the template priority"); err != nil {
 			return nil, err
 		}
-		if in.Body.Timezone == "Local" {
+		// A repeat that names no zone takes the daemon default, then the
+		// caller's own zone, then UTC.
+		timezone := cmp.Or(in.Body.Timezone, cfg.defaultTimezone(), in.Body.FallbackTimezone, "UTC")
+		if timezone == "Local" {
 			return nil, api.NewError(400, "validation",
 				"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
-		}
-		timezone := in.Body.Timezone
-		if timezone == "" {
-			timezone = cfg.DefaultTimezone
-			if timezone == "" {
-				timezone = "UTC"
-			}
 		}
 		createInput := db.CreateRecurrenceIn{
 			ProjectID: in.ProjectID,
@@ -263,6 +260,15 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			Rule:     in.Body.RRule,
 			DTStart:  in.Body.DTStart,
 			Timezone: in.Body.Timezone,
+		}
+		if in.Body.Timezone == nil && in.Body.FallbackTimezone != nil {
+			// Moving to the default: the daemon's, then the caller's own zone.
+			timezone := cmp.Or(cfg.defaultTimezone(), *in.Body.FallbackTimezone, "UTC")
+			if timezone == "Local" {
+				return nil, api.NewError(400, "validation",
+					"fallback_timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
+			}
+			update.Timezone = &timezone
 		}
 		if in.Body.Template != nil {
 			if rev != rec.Revision {

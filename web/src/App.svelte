@@ -783,6 +783,9 @@
       rrule: input.rrule,
       dtstart: input.dtstart,
       ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
+      ...(input.fallbackTimezone === undefined
+        ? {}
+        : { fallback_timezone: input.fallbackTimezone }),
       template: recurrenceTemplate(input.template),
     }
     const accepted = await runMutation({ draft: input }, (context) =>
@@ -804,6 +807,7 @@
     if (input.rrule !== undefined) body.rrule = input.rrule
     if (input.dtstart !== undefined) body.dtstart = input.dtstart
     if (input.timezone !== undefined) body.timezone = input.timezone
+    if (input.fallbackTimezone !== undefined) body.fallback_timezone = input.fallbackTimezone
     if (input.template !== undefined) body.template = recurrenceTemplateUpdate(input.template)
     const accepted = await runMutation({ draft: input, revision: etag }, (context) =>
       patchRecurrenceRequest(

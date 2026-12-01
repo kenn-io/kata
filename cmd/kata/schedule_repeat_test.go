@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -27,16 +28,6 @@ type recurrenceRow struct {
 	TemplateOwner    *string  `json:"template_owner"`
 	TemplatePriority *int64   `json:"template_priority"`
 	TemplateLabels   []string `json:"template_labels"`
-}
-
-func TestScheduleRepeatUsesDaemonDefaultTimezone(t *testing.T) {
-	t.Setenv("TZ", "Asia/Tokyo")
-	env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = "Europe/Paris" })
-	ref := createIssue(t, env, pid, "default zone")
-	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
-	recs := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, recs, 1)
-	assert.Equal(t, "Europe/Paris", recs[0].Timezone)
 }
 
 func TestScheduleRepeatPriorityLabelRecovery(t *testing.T) {
@@ -63,11 +54,15 @@ func listRecurrencesViaHTTP(t *testing.T, env *testenv.Env, pid int64) []recurre
 	return body.Recurrences
 }
 
-// isolateCallerZone clears the caller's zone for tests that set it explicitly.
+// isolateCallerZone points both caller-zone sources at nothing so a test sees
+// only the zone it sets itself, whatever the machine running it is set to.
 func isolateCallerZone(t *testing.T) {
 	t.Helper()
 	t.Setenv("TZ", "")
 	require.NoError(t, os.Unsetenv("TZ"))
+	prev := localtimePath
+	localtimePath = filepath.Join(t.TempDir(), "no-localtime")
+	t.Cleanup(func() { localtimePath = prev })
 }
 
 func TestScheduleRepeatStartsRecurrenceFromTheIssue(t *testing.T) {
@@ -169,9 +164,18 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 			want: "America/Chicago",
 		},
 		{
-			name:  "daemon default ignores caller TZ",
+			name:  "TZ environment",
 			setup: func(t *testing.T, _ *testenv.Env, _, _ string) { t.Setenv("TZ", ":Asia/Tokyo") },
-			want:  "UTC",
+			want:  "Asia/Tokyo",
+		},
+		{
+			name: "localtime link",
+			setup: func(t *testing.T, _ *testenv.Env, _, _ string) {
+				link := filepath.Join(t.TempDir(), "localtime")
+				require.NoError(t, os.Symlink("/usr/share/zoneinfo/Australia/Sydney", link))
+				localtimePath = link
+			},
+			want: "Australia/Sydney",
 		},
 	}
 	for _, tc := range cases {
@@ -233,6 +237,18 @@ func TestScheduleRepeatUsesUTCWhenNoZoneIsKnown(t *testing.T) {
 	recs := listRecurrencesViaHTTP(t, env, pid)
 	require.Len(t, recs, 1)
 	assert.Equal(t, "UTC", recs[0].Timezone)
+}
+
+func TestScheduleRepeatPrefersDaemonDefaultOverCallerZone(t *testing.T) {
+	isolateCallerZone(t)
+	t.Setenv("TZ", "Asia/Tokyo")
+	env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = "Europe/Paris" })
+	ref := createIssue(t, env, pid, "default zone")
+
+	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
+	recs := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, recs, 1)
+	assert.Equal(t, "Europe/Paris", recs[0].Timezone)
 }
 
 func TestScheduleRepeatNeverSendsLocal(t *testing.T) {

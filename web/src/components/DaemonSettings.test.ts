@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import type { DaemonSettings as Settings } from '../lib/api/generated'
+import type { DaemonSettings as Settings, DaemonSettingsInput } from '../lib/api/generated'
 import DaemonSettings from './DaemonSettings.svelte'
 
 function settings(patch: Partial<Settings> = {}): Settings {
@@ -9,7 +9,6 @@ function settings(patch: Partial<Settings> = {}): Settings {
     timezone: '',
     backup: { dir: '', interval: '', retain: '' },
     backup_locked: false,
-    can_change: true,
     ...patch,
   }
 }
@@ -18,47 +17,55 @@ async function settle(): Promise<void> {
   await vi.advanceTimersByTimeAsync(0)
 }
 
+// A daemon that applies each save and answers with the applied settings.
 function daemon(initial: Settings) {
   let current = initial
-  let next: Settings | undefined
-  const puts: unknown[] = []
+  const puts: DaemonSettingsInput[] = []
   const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
     if (init?.method === 'PUT') {
-      puts.push(JSON.parse(String(init.body)))
-      return new Response(null, { status: 202 })
+      const body = JSON.parse(String(init.body)) as DaemonSettingsInput
+      puts.push(body)
+      if (body.timezone !== undefined) current = { ...current, timezone: body.timezone }
+      if (body.backup) {
+        const { dir, interval, keep } = body.backup
+        current = {
+          ...current,
+          backup: dir
+            ? { dir, interval, retain: keep === undefined ? current.backup.retain : String(keep) }
+            : { dir: '', interval: '', retain: '' },
+        }
+      }
     }
     return Response.json(current)
   })
-  return {
-    fetcher,
-    puts,
-    // The restarted daemon reports these on its next read.
-    restartInto(settings: Settings) {
-      next = settings
-    },
-    restart() {
-      if (next) current = next
-    },
-  }
+  return { fetcher, puts }
+}
+
+function refusing(message: string, field: string) {
+  return vi.fn<typeof fetch>(async (_input, init) =>
+    init?.method === 'PUT'
+      ? Response.json(
+          { status: 422, error: { code: 'validation', message, data: { field } } },
+          { status: 422 },
+        )
+      : Response.json(settings()),
+  )
 }
 
 describe('DaemonSettings', () => {
   afterEach(() => {
     cleanup()
-    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
-  test('saves a time zone, waits for the restart, and shows the saved zone', async () => {
+  test('saves a time zone and shows it at once', async () => {
     vi.useFakeTimers()
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
     const server = daemon(settings())
     render(DaemonSettings, {
       props: { part: 'general', postFetch: server.fetcher },
     })
     await settle()
-    expect(screen.queryByRole('button', { name: 'Save and restart' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 
     await fireEvent.click(screen.getByRole('button', { name: 'Time zone: UTC (default)' }))
     await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
@@ -66,30 +73,16 @@ describe('DaemonSettings', () => {
     })
     await fireEvent.mouseDown(screen.getByRole('option', { name: /Europe\/Paris/ }))
     await settle()
-    server.restartInto(settings({ timezone: 'Europe/Paris' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
 
-    expect(confirm).toHaveBeenCalledWith(
-      'Save and restart this server? Everyone using it disconnects briefly.',
-    )
     expect(server.puts).toEqual([{ timezone: 'Europe/Paris' }])
-    expect(screen.getByRole('button', { name: 'Restarting…' })).toHaveProperty('disabled', true)
-
-    // The old daemon still answers with the old zone until it restarts.
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(screen.getByRole('button', { name: 'Restarting…' })).not.toBeNull()
-
-    server.restart()
-    await vi.advanceTimersByTimeAsync(2000)
     expect(screen.getByRole('button', { name: 'Time zone: Europe/Paris' })).not.toBeNull()
     expect(screen.getByRole('status').textContent).toBe('Saved')
-    expect(screen.queryByRole('button', { name: /Restarting/ })).toBeNull()
   })
 
   test('saves a backup folder with a count and keeps an age rule until a number is set', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
     const server = daemon(
       settings({ backup: { dir: '/srv/kata-backups', interval: '24h', retain: '720h' } }),
     )
@@ -97,7 +90,7 @@ describe('DaemonSettings', () => {
     await settle()
 
     expect(screen.getByText('Blank keeps backups for 30 days.')).not.toBeNull()
-    const save = screen.getByRole('button', { name: 'Save and restart' })
+    const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toHaveProperty('disabled', true)
 
     await fireEvent.click(screen.getByRole('combobox', { name: 'How often: Every day' }))
@@ -105,23 +98,18 @@ describe('DaemonSettings', () => {
     await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
     expect(screen.queryByText(/Blank keeps/)).toBeNull()
 
-    server.restartInto(
-      settings({ backup: { dir: '/srv/kata-backups', interval: '168h', retain: '7' } }),
-    )
-    server.restart()
     await fireEvent.click(save)
     await settle()
     expect(server.puts).toEqual([
       { backup: { dir: '/srv/kata-backups', interval: '168h', keep: 7 } },
     ])
-    await vi.advanceTimersByTimeAsync(2000)
     expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
     expect(screen.getByRole('status').textContent).toBe('Saved')
+    expect(save).toHaveProperty('disabled', true)
   })
 
   test('a blank folder turns backups off', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
     const server = daemon(
       settings({ backup: { dir: '/srv/kata-backups', interval: '6h', retain: '3' } }),
     )
@@ -130,122 +118,87 @@ describe('DaemonSettings', () => {
 
     await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '' } })
     expect(screen.getByLabelText('Keep')).toHaveProperty('disabled', true)
-    await fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
     expect(server.puts).toEqual([{ backup: { dir: '', interval: '' } }])
   })
 
-  test.each([
-    [{ backup_locked: true }, "Set by this server's environment."],
-    [{ can_change: false }, "This server can't restart itself from here."],
-  ])('disables the rows when %o', async (patch, note) => {
+  test('disables the rows when the environment sets backups', async () => {
     vi.useFakeTimers()
     const server = daemon(
-      settings({ ...patch, backup: { dir: '/srv/b', interval: '24h', retain: '' } }),
+      settings({ backup_locked: true, backup: { dir: '/srv/b', interval: '24h', retain: '' } }),
     )
     render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
     await settle()
 
-    expect(screen.getByText(note)).not.toBeNull()
+    expect(screen.getByText("Set by this server's environment.")).not.toBeNull()
     expect(screen.getByLabelText('Folder')).toHaveProperty('disabled', true)
     expect(screen.getByLabelText('Keep')).toHaveProperty('disabled', true)
-    expect(screen.queryByRole('button', { name: 'Save and restart' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
-  test('shows a refused folder without restarting', async () => {
+  test.each([
+    ['backup folder must be absolute', 'backup.dir', 'Folder'],
+    ['keep must be at least 1', 'backup.keep', 'Keep'],
+  ])('marks the refused field and keeps the draft: %s', async (message, field, label) => {
     vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
-    const fetcher = vi.fn<typeof fetch>(async (_input, init) =>
-      init?.method === 'PUT'
-        ? Response.json(
-            {
-              status: 422,
-              error: {
-                code: 'validation',
-                message: 'backup folder must be absolute',
-                data: { field: 'backup.dir' },
-              },
-            },
-            { status: 422 },
-          )
-        : Response.json(settings()),
-    )
-    render(DaemonSettings, { props: { part: 'backups', postFetch: fetcher } })
+    render(DaemonSettings, {
+      props: { part: 'backups', postFetch: refusing(message, field) },
+    })
     await settle()
 
     await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: 'backups' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
 
-    expect(screen.getByText('Backup folder must be absolute.')).not.toBeNull()
-    expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).toBe('true')
-    expect(screen.getByRole('button', { name: 'Save and restart' })).not.toBeNull()
+    expect(
+      screen.getByText(message.charAt(0).toUpperCase() + message.slice(1) + '.'),
+    ).not.toBeNull()
+    expect(screen.getByLabelText(label).getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', 'backups')
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
   })
 
   test('does not mark the folder invalid for another validation error', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
-    const fetcher = vi.fn<typeof fetch>(async (_input, init) =>
-      init?.method === 'PUT'
-        ? Response.json(
-            {
-              status: 422,
-              error: {
-                code: 'validation',
-                message: 'invalid backup interval',
-                data: { field: 'backup.interval' },
-              },
-            },
-            { status: 422 },
-          )
-        : Response.json(settings()),
-    )
-    render(DaemonSettings, { props: { part: 'backups', postFetch: fetcher } })
+    render(DaemonSettings, {
+      props: { part: 'backups', postFetch: refusing('invalid backup interval', 'backup.interval') },
+    })
     await settle()
     await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/b' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
     expect(screen.getByText('Invalid backup interval.')).not.toBeNull()
     expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).not.toBe('true')
   })
 
-  test('reports a daemon that does not come back', async () => {
+  test('reports a save the server could not finish', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
-    const server = daemon(settings())
-    render(DaemonSettings, {
-      props: { part: 'backups', postFetch: server.fetcher },
-    })
-    await settle()
-
-    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/b' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
-    await vi.advanceTimersByTimeAsync(122_000)
-
-    expect(screen.getByText("Couldn't reconnect. Refresh this page and try again.")).not.toBeNull()
-  })
-
-  test('reports a rejected restart without waiting for the timeout', async () => {
-    vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
-    const server = daemon(settings())
-    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
+    const fetcher = vi.fn<typeof fetch>(async (_input, init) =>
+      init?.method === 'PUT' ? new Response(null, { status: 500 }) : Response.json(settings()),
+    )
+    render(DaemonSettings, { props: { part: 'backups', postFetch: fetcher } })
     await settle()
     await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/b' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save and restart' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
-    server.restartInto(settings({ restart_error: 'Restart failed.' }))
-    server.restart()
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(screen.getByText('Restart failed.')).not.toBeNull()
-    expect(screen.queryByRole('button', { name: 'Restarting…' })).toBeNull()
+    expect(screen.getByText("Couldn't save. Try again.")).not.toBeNull()
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/b')
   })
 
-  test('shows a load failure', async () => {
+  test('shows a load failure and tries again', async () => {
     vi.useFakeTimers()
-    const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 500 }))
+    let fail = true
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      fail ? new Response(null, { status: 500 }) : Response.json(settings()),
+    )
     render(DaemonSettings, { props: { part: 'general', postFetch: fetcher } })
     await settle()
     expect(screen.getByText("Couldn't load the time zone.")).not.toBeNull()
+
+    fail = false
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await settle()
+    expect(screen.getByRole('button', { name: 'Time zone: UTC (default)' })).not.toBeNull()
   })
 })

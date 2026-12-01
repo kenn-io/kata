@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	_ "time/tzdata"
 
@@ -13,65 +14,79 @@ import (
 	"go.kenn.io/kata/internal/config"
 )
 
-func TestDaemonSettingsSave(t *testing.T) {
-	home := clearLocalEmbeddingsEnv(t)
-	t.Setenv("KATA_HOME", filepath.Join(home, ".kata"))
-	for _, key := range []string{"KATA_BACKUP_DIR", "KATA_BACKUP_INTERVAL", "KATA_BACKUP_RETAIN"} {
-		t.Setenv(key, "")
-	}
-	path := filepath.Join(home, ".kata", "config.toml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-	require.NoError(t, os.WriteFile(path, []byte("# keep this\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n"), 0600))
-	zone := "America/New_York"
-	keep := 3
-	calls := 0
-	settings := daemonSettings{config: config.DaemonConfig{}, restart: func() error { calls++; return nil }, storageID: "0123456789ab"}
-	err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: filepath.Join(home, "backups"), Interval: "24h", Keep: &keep}})
-	require.NoError(t, err)
-	data, exists, err := readDaemonConfig(path)
-	require.NoError(t, err)
-	require.True(t, exists)
-	require.Contains(t, string(data), "# keep this")
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	require.Equal(t, zone, cfg.Timezone)
-	require.Equal(t, "3", cfg.Backup.Retain)
-	require.Equal(t, 1, calls)
-}
-
-func TestDaemonSettingsRejectsInvalidAndRestores(t *testing.T) {
+// settingsHome points KATA_HOME at a temporary folder with config.toml
+// holding original, and clears the backup environment.
+func settingsHome(t *testing.T, original string) (string, string) {
+	t.Helper()
 	home := clearLocalEmbeddingsEnv(t)
 	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
 	for _, key := range []string{"KATA_BACKUP_DIR", "KATA_BACKUP_INTERVAL", "KATA_BACKUP_RETAIN"} {
 		t.Setenv(key, "")
 	}
-	path, err := config.DaemonConfigPath()
+	path := filepath.Join(home, "kata", "config.toml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+	return home, path
+}
+
+func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
+	home, path := settingsHome(t, "# keep this\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n")
+	var applied []config.BackupConfig
+	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(cfg config.BackupConfig) error {
+		applied = append(applied, cfg)
+		return nil
+	})
+	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
+
+	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "6h", Keep: &keep}})
+
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-	original := []byte("# config\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n")
-	require.NoError(t, os.WriteFile(path, original, 0600))
+	require.Equal(t, api.DaemonSettings{Timezone: zone, Backup: api.DaemonBackupSettings{Dir: folder, Interval: "6h", Retain: "3"}}, status)
+	require.Equal(t, zone, settings.Timezone())
+	require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "6h", Retain: "3"}}, applied)
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "# keep this")
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.Equal(t, zone, cfg.Timezone)
+	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "6h", Retain: "3"}, cfg.Backup)
+	require.Equal(t, "127.0.0.1:0", cfg.Web.Listen)
+
+	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
+	require.NoError(t, err)
+	require.Equal(t, api.DaemonBackupSettings{}, status.Backup, "a blank folder turns backups off")
+	require.Equal(t, config.BackupConfig{}, applied[len(applied)-1])
+}
+
+func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
+	const original = "# config\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n"
+	zero := 0
 	for _, tc := range []struct {
-		name       string
-		zone       string
-		backup     *api.DaemonBackupInput
-		locked     bool
-		restartErr bool
-		field      string
+		name     string
+		zone     string
+		backup   *api.DaemonBackupInput
+		locked   bool
+		applyErr bool
+		field    string
 	}{
 		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
+		{name: "local zone", zone: "Local", field: "timezone"},
 		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}, field: "backup.dir"},
 		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "5m"}, field: "backup.interval"},
 		{name: "empty interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: ""}, field: "backup.interval"},
-		{name: "locked", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
-		{name: "restart failure", zone: "Europe/Paris", restartErr: true},
+		{name: "keep below one", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "24h", Keep: &zero}, field: "backup.keep"},
+		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
+		{name: "apply failure", backup: &api.DaemonBackupInput{}, applyErr: true, field: "backup.dir"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			settings := daemonSettings{config: config.DaemonConfig{Sources: map[string]string{}}, storageID: "0123456789ab", restart: func() error {
-				if tc.restartErr {
-					return errors.New("restart failed")
+			_, path := settingsHome(t, original)
+			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Sources: map[string]string{}}, "0123456789ab", func(config.BackupConfig) error {
+				if tc.applyErr {
+					return errors.New("backup directory: permission denied")
 				}
 				return nil
-			}}
+			})
 			if tc.locked {
 				settings.config.Sources["backup_dir"] = "KATA_BACKUP_DIR"
 			}
@@ -79,72 +94,72 @@ func TestDaemonSettingsRejectsInvalidAndRestores(t *testing.T) {
 			if tc.zone != "" {
 				zone = &tc.zone
 			}
-			saveErr := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: zone, Backup: tc.backup})
-			require.Error(t, saveErr)
+			_, saveErr := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: zone, Backup: tc.backup})
 			var validation *api.APIError
-			if tc.field == "" {
-				require.False(t, errors.As(saveErr, &validation))
-			} else {
-				require.ErrorAs(t, saveErr, &validation)
-				require.Equal(t, 422, validation.Status)
-				require.Equal(t, tc.field, validation.Data["field"])
-			}
-			data, exists, err := readDaemonConfig(path)
+			require.ErrorAs(t, saveErr, &validation)
+			require.Equal(t, 422, validation.Status)
+			require.Equal(t, tc.field, validation.Data["field"])
+			data, _, err := readDaemonConfig(path)
 			require.NoError(t, err)
-			require.True(t, exists)
-			require.Equal(t, original, data)
+			require.Equal(t, original, string(data))
+			require.Equal(t, "UTC", settings.Timezone())
 		})
 	}
 }
 
-func TestDaemonSettingsRestartFailureRemovesNewBackupFolder(t *testing.T) {
-	home := clearLocalEmbeddingsEnv(t)
-	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
-	folder := filepath.Join(home, "new", "backups")
-	settings := daemonSettings{storageID: "0123456789ab", restart: func() error { return errors.New("restart failed") }}
-	err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}})
-	require.ErrorContains(t, err, "restart failed")
-	_, err = os.Stat(filepath.Join(home, "new"))
-	require.ErrorIs(t, err, os.ErrNotExist)
+func TestDaemonSettingsRefusesUnwritableFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder the test user can't write to")
+	}
+	home, path := settingsHome(t, "")
+	folder := filepath.Join(home, "read-only")
+	require.NoError(t, os.MkdirAll(folder, 0o700))
+	require.NoError(t, os.Chmod(folder, 0o500))       // #nosec G302 -- a folder the test user can't write to
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) }) // #nosec G302 -- let the temporary folder be removed
+	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error { return nil })
+
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}})
+
+	var validation *api.APIError
+	require.ErrorAs(t, err, &validation)
+	require.Equal(t, "backup.dir", validation.Data["field"])
+	data, _, err := readDaemonConfig(path)
+	require.NoError(t, err)
+	require.Empty(t, data)
 }
 
-func TestDaemonSettingsReportsAsyncRestartFailure(t *testing.T) {
-	home := clearLocalEmbeddingsEnv(t)
-	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
-	path := filepath.Join(home, "kata", "config.toml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-	original := []byte("timezone = 'UTC'\n")
-	require.NoError(t, os.WriteFile(path, original, 0600))
-	zone := "Europe/Paris"
-	settings := daemonSettings{storageID: "0123456789ab", restart: func() error { return nil }}
-	require.NoError(t, settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone}))
-	require.NoError(t, settings.restartExited())
-	status, err := settings.Status(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "Couldn't restart. Try again.", status.RestartError)
-	data, exists, err := readDaemonConfig(path)
-	require.NoError(t, err)
-	require.True(t, exists)
-	require.Equal(t, original, data)
-}
-
-func TestDaemonSettingsRestartFailureKeepsConcurrentEdit(t *testing.T) {
-	home := clearLocalEmbeddingsEnv(t)
-	t.Setenv("KATA_HOME", filepath.Join(home, "kata"))
-	path := filepath.Join(home, "kata", "config.toml")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-	require.NoError(t, os.WriteFile(path, []byte("timezone = 'UTC'\n"), 0600))
+func TestDaemonSettingsApplyFailureKeepsConcurrentEdit(t *testing.T) {
+	_, path := settingsHome(t, "timezone = 'UTC'\n")
 	edited := []byte("timezone = 'Asia/Tokyo'\n")
-	settings := daemonSettings{restart: func() error {
-		require.NoError(t, os.WriteFile(path, edited, 0600))
-		return errors.New("restart failed")
-	}}
+	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error {
+		require.NoError(t, os.WriteFile(path, edited, 0o600))
+		return errors.New("apply failed")
+	})
 	zone := "Europe/Paris"
-	require.ErrorContains(t, settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone}), "restart failed")
-	data, exists, err := readDaemonConfig(path)
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
+	require.ErrorContains(t, err, "apply failed")
+	data, _, err := readDaemonConfig(path)
 	require.NoError(t, err)
-	require.True(t, exists)
 	require.Equal(t, edited, data)
+}
+
+func TestDaemonSettingsReloadAppliesConfigFile(t *testing.T) {
+	home, path := settingsHome(t, "timezone = 'UTC'\n")
+	var applied config.BackupConfig
+	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(cfg config.BackupConfig) error {
+		applied = cfg
+		return nil
+	})
+	folder := filepath.Join(home, "backups")
+	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ndir = '"+filepath.ToSlash(folder)+"'\n"), 0o600))
+
+	require.NoError(t, settings.Reload())
+
+	require.Equal(t, "Asia/Tokyo", settings.Timezone())
+	require.Equal(t, filepath.ToSlash(folder), applied.Dir)
+	require.NoError(t, os.WriteFile(path, []byte("timezone = 'No/Such_Zone'\n"), 0o600))
+	require.Error(t, settings.Reload())
+	require.Equal(t, "Asia/Tokyo", settings.Timezone(), "a bad file keeps the applied values")
 }
 
 func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
@@ -153,6 +168,7 @@ func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
 		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n"},
 		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n"},
 		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n"},
+		{"crlf", "# header\r\ntimezone = 'UTC'\r\n[backup]\r\ndir = '/old'\r\nretain = '720h'\r\n[web]\r\nlisten = '127.0.0.1:0'\r\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			empty := ""
@@ -171,6 +187,29 @@ func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
 					require.Equal(t, map[string]any{"future": true}, b["extra"])
 				}
 			}
+		})
+	}
+}
+
+func TestDaemonSettingsRewriteSetsValues(t *testing.T) {
+	zone, keep := "Europe/Paris", 4
+	for _, tc := range []struct {
+		name, original string
+		keep           *int
+		want           config.BackupConfig
+	}{
+		{"empty file", "", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
+		{"keeps age retention", "[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}},
+		{"no trailing newline", "[web]\nlisten = '127.0.0.1:0'", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := rewriteSettingsTOML([]byte(tc.original), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: "/new", Interval: "6h", Keep: tc.keep}})
+			require.NoError(t, err)
+			var doc config.DaemonConfig
+			_, err = toml.Decode(string(result), &doc)
+			require.NoError(t, err, string(result))
+			require.Equal(t, zone, doc.Timezone)
+			require.Equal(t, tc.want, doc.Backup)
 		})
 	}
 }
