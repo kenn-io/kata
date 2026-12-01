@@ -828,12 +828,10 @@ func pullDirectSpoke(
 			// insertion may have committed before an interrupted materialization.
 			// Ordinary reconciled local issue echoes already have their projection.
 			var err error
-			if incremental, ok := store.(interface {
-				MaterializeFederatedEvents(context.Context, int64, []string) error
-			}); ok && !fullMaterialization {
-				err = incremental.MaterializeFederatedEvents(applyCtx, binding.ProjectID, materializeUIDs)
-			} else {
+			if fullMaterialization {
 				err = store.MaterializeFederatedProject(applyCtx, binding.ProjectID)
+			} else {
+				err = db.MaterializeFederatedEvents(applyCtx, store, binding.ProjectID, materializeUIDs)
 			}
 			if err != nil {
 				return err
