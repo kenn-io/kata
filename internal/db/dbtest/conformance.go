@@ -1065,7 +1065,7 @@ var storageScenarios = []scenario{
 			"FederationBindingByProject", "FederationEnrollmentTransactionFence",
 			"FederationSyncStatusByProject", "FindActiveFederationEnrollment", "ListFederationBindings",
 			"ListFederationEnrollments", "LinkByEndpoints", "PurgeIssue", "RecordFederationQuarantine", "RecordFederationSyncError",
-			"RecordFederationSyncPullStarted", "RecordFederationSyncPullSuccess", "RecordFederationHeldPullSuccess",
+			"RecordFederationSyncPullStarted", "RecordFederationSyncPullSuccess", "RecordFederationRelayPullSuccess", "RecordFederationHeldPullSuccess",
 			"RecordFederationSyncPushStarted", "RecordFederationSyncPushSuccess",
 			"RecordFederationSyncReset", "RetryFederationQuarantine", "RevokeFederationEnrollment",
 			"SkipFederationQuarantine", "UpsertFederationBinding",

@@ -30,6 +30,7 @@ export interface FederationProjectStatus {
   last_push_started_at?: string
   last_push_success_at?: string
   last_reset_at?: string
+  /** For relay bindings, the conservative time through which all inbound streams have drained. For other bindings, the latest successful sync operation. */
   last_successful_sync_at?: string
   last_sync_at?: string
   live_claim_count: number

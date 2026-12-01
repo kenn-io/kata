@@ -55,6 +55,7 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
+	dropSchema56IssueMetadataIndex(ctx, t, admin, "vector_upgrade")
 	_, err = admin.ExecContext(ctx, `
 		SET search_path TO vector_upgrade, public;
 		DROP TABLE issue_vector_chunks, issue_vector_stamps, issue_vector_generations, issue_vector_mirror;
@@ -64,7 +65,6 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 		CREATE TABLE issue_vector_chunks (gen_key TEXT NOT NULL REFERENCES issue_vector_generations(gen_key) ON DELETE CASCADE, issue_uid TEXT NOT NULL REFERENCES issue_vector_mirror(issue_uid) ON DELETE CASCADE, chunk_index INTEGER NOT NULL, embedding public.halfvec NOT NULL, PRIMARY KEY(gen_key, issue_uid, chunk_index));
 		CREATE INDEX idx_issue_vector_chunks_generation ON issue_vector_chunks(gen_key);
 		DROP INDEX idx_events_project_moves;
-		DROP INDEX idx_issues_metadata;
 		UPDATE meta SET value='51' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	for i, issue := range issues {
