@@ -23,7 +23,7 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 			return err
 		}
 	}
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "round trip", Author: "tester"})
+	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "round trip", Author: "tester"})
 	if err != nil {
 		return err
 	}
@@ -36,6 +36,21 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 			return err
 		}
 		issue = moved.Issue
+		if leg == [2]int{1, 0} {
+			// The raw destination stream must retain the creation before the
+			// return move, independently of what the issue-keyed lookup sees.
+			pending, err := store.PendingFederationPushEvents(ctx, projects[0].ID, store.InstanceUID(), 0, 1000)
+			if err != nil {
+				return err
+			}
+			var ids []int64
+			for _, event := range pending {
+				if event.IssueUID != nil && *event.IssueUID == issue.UID && (event.Type == "issue.created" || event.Type == "issue.moved") {
+					ids = append(ids, event.ID)
+				}
+			}
+			require.Equal(t, []int64{created.ID, moved.EventID}, ids)
+		}
 	}
 	for _, project := range projects {
 		pending, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), 0, 1000)
