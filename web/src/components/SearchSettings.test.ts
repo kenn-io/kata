@@ -455,7 +455,7 @@ describe('SearchSettings', () => {
     expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
   })
 
-  test('shows indexing details when supplied', async () => {
+  test('shows the indexing cause and tasks waiting in details', async () => {
     vi.useFakeTimers()
     setGeneratedFetch(
       vi.fn(async () =>
@@ -464,15 +464,11 @@ describe('SearchSettings', () => {
             can_change: false,
             provider: 'built_in',
             download_bytes: 0,
-            indexing: { done: 1, total: 2, failed: true },
-            diagnostics: {
-              configured: true,
-              embedded: 1,
-              skipped: 0,
-              backlog: 2,
-              credential_reason: 'Missing provider key',
-              last_error_status: 401,
-              last_success_at: '2026-01-02T15:04:05Z',
+            indexing: {
+              done: 1,
+              total: 3,
+              failed: true,
+              cause: 'The embedding provider timed out.',
             },
           }),
         ),
@@ -481,18 +477,9 @@ describe('SearchSettings', () => {
     renderSettings()
     await settle()
     await fireEvent.click(screen.getByText('Show details'))
-    expect(screen.getByText('Missing provider key')).not.toBeNull()
-    expect(screen.getByText('401')).not.toBeNull()
-    expect(
-      screen.getByText(
-        new Intl.DateTimeFormat(undefined, {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-        }).format(new Date('2026-01-02T15:04:05Z')),
-      ),
-    ).not.toBeNull()
+    expect(screen.getByText('The embedding provider timed out.')).not.toBeNull()
+    expect(screen.getByText('2 tasks waiting')).not.toBeNull()
+    expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
   })
 
   test.each([undefined, 'daemon.example'])(

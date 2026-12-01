@@ -110,21 +110,18 @@ test('Settings keeps status colors, spacing, and title alignment consistent', as
   for (const gap of gaps) expect.soft(gap).toBeCloseTo(8, 0)
 })
 
-test('shows search preparation details', async ({ page, kata }) => {
+test('shows why search preparation failed', async ({ page, kata }) => {
   await page.route('**/api/v1/embeddings/local', (route) =>
     route.fulfill({
       json: {
         ...off,
         provider: 'built_in',
         can_change: false,
-        indexing: { done: 1, total: 3, failed: true },
-        diagnostics: {
-          configured: true,
-          embedded: 1,
-          skipped: 0,
-          backlog: 2,
-          last_error: 'embedding provider: connection refused',
-          last_error_status: 401,
+        indexing: {
+          done: 1,
+          total: 3,
+          failed: true,
+          cause: 'The embedding provider refused the connection.',
         },
       },
     }),
@@ -132,6 +129,6 @@ test('shows search preparation details', async ({ page, kata }) => {
   await kata.launch(page)
   await page.goto(`${kata.origin}/kata?view=settings`)
   await page.getByText('Show details').click()
-  await expect(page.getByText('embedding provider: connection refused')).toBeVisible()
-  await expect(page.getByText('401', { exact: true })).toBeVisible()
+  await expect(page.getByText('The embedding provider refused the connection.')).toBeVisible()
+  await expect(page.getByText('2 tasks waiting')).toBeVisible()
 })

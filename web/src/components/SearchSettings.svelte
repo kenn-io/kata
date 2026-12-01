@@ -8,7 +8,6 @@
     SettingsSection,
     type SearchByMeaningState,
   } from '@kenn-io/kit-ui'
-  import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
   import { untrack } from 'svelte'
 
   import { orvalFetch } from '../lib/api/client'
@@ -285,22 +284,13 @@
           <Notice variant="inline" live tone="warning" icon={warningIcon}>
             Couldn't prepare some tasks. Kata keeps trying.
           </Notice>
-          {#if status?.diagnostics}
+          {#if status?.indexing?.cause}
+            {@const waiting = status.indexing.total - status.indexing.done}
             <Disclosure variant="plain" title="Show details">
-              <dl class="settings-note">
-                {#if status.diagnostics.last_error || status.diagnostics.credential_reason}<dt>
-                    Last error
-                  </dt>
-                  <dd>
-                    {status.diagnostics.last_error || status.diagnostics.credential_reason}
-                  </dd>{/if}
-                {#if status.diagnostics.last_error_status}<dt>Error status</dt>
-                  <dd>{status.diagnostics.last_error_status}</dd>{/if}
-                {#if status.diagnostics.last_success_at}<dt>Last successful pass</dt>
-                  <dd>{formatTimestamp(status.diagnostics.last_success_at)}</dd>{/if}
-                <dt>Tasks waiting</dt>
-                <dd>{status.diagnostics.backlog}</dd>
-              </dl>
+              <div class="details">
+                <p class="settings-note">{status.indexing.cause}</p>
+                <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
+              </div>
             </Disclosure>
           {/if}
         {/if}
@@ -367,12 +357,10 @@
     line-height: 1.45;
   }
 
-  dl.settings-note {
+  .details {
+    display: grid;
+    gap: var(--space-2);
     overflow-wrap: anywhere;
-  }
-
-  dl.settings-note dd {
-    margin: 0 0 var(--space-2);
   }
 
   /* An error sits apart from the details above it, but no farther below a
