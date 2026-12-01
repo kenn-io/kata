@@ -23,6 +23,8 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	require.NoError(t, err)
 	other, err := d.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
+	baseline, err := d.RelayCheckpointSize(ctx, project.ID)
+	require.NoError(t, err)
 
 	arrived := make(chan struct{}, sqliteMaxOpenConns)
 	release := make(chan struct{})
@@ -35,11 +37,21 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	results := make(chan error, sqliteMaxOpenConns)
-	for range sqliteMaxOpenConns {
+	type result struct {
+		size db.RelayCheckpointSize
+		err  error
+	}
+	held := make(chan result, 1)
+	go func() {
+		size, err := d.RelayCheckpointSize(ctx, project.ID)
+		held <- result{size, err}
+	}()
+	require.Eventually(t, func() bool { return len(arrived) == 1 }, 5*time.Second, 5*time.Millisecond)
+	results := make(chan result, sqliteMaxOpenConns-1)
+	for range sqliteMaxOpenConns - 1 {
 		go func() {
-			_, err := d.RelayCheckpointSize(ctx, project.ID)
-			results <- err
+			size, err := d.RelayCheckpointSize(ctx, project.ID)
+			results <- result{size, err}
 		}()
 	}
 	require.Eventually(t, func() bool {
@@ -51,10 +63,26 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 
 	writeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
+	_, _, err = d.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Selected project issue", Author: "tester"})
+	require.NoError(t, err)
 	_, _, err = d.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: other.ID, Title: "Concurrent issue", Author: "tester"})
 	require.NoError(t, err)
 	close(release)
-	for range sqliteMaxOpenConns {
-		require.NoError(t, <-results)
+	first := <-held
+	require.NoError(t, first.err)
+	require.Equal(t, baseline, first.size)
+	later := make([]db.RelayCheckpointSize, 0, sqliteMaxOpenConns-1)
+	for range sqliteMaxOpenConns - 1 {
+		got := <-results
+		require.NoError(t, got.err)
+		later = append(later, got.size)
+	}
+	d.relayMeasureStage = nil
+	fresh, err := d.RelayCheckpointSize(ctx, project.ID)
+	require.NoError(t, err)
+	require.Greater(t, fresh.Bytes, baseline.Bytes)
+	require.Equal(t, baseline.Capacity, fresh.Capacity)
+	for _, size := range later {
+		require.Equal(t, fresh, size)
 	}
 }
