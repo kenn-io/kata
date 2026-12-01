@@ -2377,7 +2377,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
 		}
-		if status.LastPushSuccessAt != nil {
+		if status.Relay && status.LastPushSuccessAt != nil {
 			lines = append(lines, "last push success: "+formatFederationStatusTime(status.LastPushSuccessAt))
 		}
 		if status.ProviderStatus != "" {
@@ -2441,15 +2441,6 @@ func federationStatusSyncLabel(status api.FederationProjectStatus) string {
 		return "inbound through"
 	}
 	return "last successful sync"
-}
-
-// federationStatusSyncKey is the agent-row key for LastSuccessfulSyncAt: a
-// relay's value is its inbound watermark, not a sync time.
-func federationStatusSyncKey(status api.FederationProjectStatus) string {
-	if status.Relay {
-		return "inbound_through"
-	}
-	return "last_sync"
 }
 
 // formatFederationSyncRetry describes a binding's retry schedule. A refused
@@ -2573,7 +2564,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("pull_cursor", strconv.FormatInt(status.PullCursorEventID, 10)),
 			agentRowField("push_cursor", strconv.FormatInt(status.PushCursorEventID, 10)),
 			agentRowField("pending_push", strconv.FormatInt(status.PendingPushCount, 10)),
-			agentRowField(federationStatusSyncKey(status), formatFederationStatusTime(status.LastSuccessfulSyncAt)),
+			agentRowField("last_sync", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
 			agentOptionalRowField("last_push_success", &lastPush),
 			agentRowField("last_error", formatFederationStatusError(status.LastErrorAt, status.LastError)),
 			agentRowField("live_leases", strconv.FormatInt(status.LiveClaimCount, 10)),

@@ -1693,7 +1693,7 @@ func federationProjectStatus(
 	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
 		credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
-	lastSuccessfulSync := latestTime(binding.LastSyncAt, syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt)
+	lastSuccessfulSync := federationLastSuccess(binding.LastSyncAt, syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt)
 	if binding.RelayConfig != nil {
 		lastSuccessfulSync = syncStatus.LastRelayPullSuccessAt
 	}
@@ -1817,7 +1817,7 @@ func federationPendingClaimCount(ctx context.Context, store db.Storage, projectI
 	return store.CountPendingClaims(ctx, projectID)
 }
 
-func latestTime(times ...*time.Time) *time.Time {
+func federationLastSuccess(times ...*time.Time) *time.Time {
 	var latest *time.Time
 	for _, candidate := range times {
 		if candidate == nil {

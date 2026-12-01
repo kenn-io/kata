@@ -356,7 +356,6 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 		"push cursor: 0",
 		"pending push: 1",
 		"last successful sync: 2026-05-23T12:05:00Z",
-		"last push success: 2026-05-23T12:05:00Z",
 		"last error: 2026-05-23T12:07:00Z hub offline",
 		"live leases: 0",
 		"pending leases: 1",
@@ -368,6 +367,7 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	} {
 		assert.Contains(t, out, want)
 	}
+	assert.NotContains(t, out, "last push success:")
 	agent := requireCmdOutput(t, env, "--agent", "federation", "status")
 	assert.Contains(t, agent, "last_sync=2026-05-23T12:05:00Z")
 	assert.Contains(t, agent, "last_push_success=2026-05-23T12:05:00Z")
@@ -384,9 +384,9 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	require.NoError(t, env.DB.RecordFederationRelayPullSuccess(t.Context(), project.ID, at))
 	out = requireCmdOutput(t, env, "federation", "status")
 	assert.Contains(t, out, "inbound through:")
+	assert.Contains(t, out, "last push success: 2026-05-23T12:05:00Z")
 	agent = requireCmdOutput(t, env, "--agent", "federation", "status")
-	assert.Contains(t, agent, "inbound_through=")
-	assert.NotContains(t, agent, "last_sync=")
+	assert.Contains(t, agent, "last_sync=2026-05-23T12:00:00Z")
 }
 
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {

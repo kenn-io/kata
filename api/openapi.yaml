@@ -2940,6 +2940,7 @@ components:
           format: date-time
           type: string
         last_successful_sync_at:
+          description: For relay bindings, the conservative time through which all inbound streams have drained. For other bindings, the latest successful sync operation.
           format: date-time
           type: string
         last_sync_at:
