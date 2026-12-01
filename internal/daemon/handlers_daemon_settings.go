@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -38,7 +39,11 @@ func registerDaemonSettingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if err := cfg.DaemonSettings.Save(ctx, in.Body); err != nil {
-			return nil, api.NewError(422, "validation", err.Error(), "", nil)
+			var validation *api.APIError
+			if errors.As(err, &validation) && validation.Status == http.StatusUnprocessableEntity && validation.Code == "validation" {
+				return nil, validation
+			}
+			return nil, internalAPIError(err)
 		}
 		return &struct{}{}, nil
 	})

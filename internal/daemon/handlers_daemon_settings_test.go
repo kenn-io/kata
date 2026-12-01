@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,14 +14,40 @@ import (
 	"go.kenn.io/kata/internal/api"
 )
 
-type daemonSettingsFixture struct{ saves int }
+type daemonSettingsFixture struct {
+	saves   int
+	saveErr error
+}
 
 func (f *daemonSettingsFixture) Status(context.Context) (api.DaemonSettings, error) {
 	return api.DaemonSettings{CanChange: true}, nil
 }
 func (f *daemonSettingsFixture) Save(context.Context, api.DaemonSettingsInput) error {
 	f.saves++
-	return nil
+	return f.saveErr
+}
+
+func TestDaemonSettingsSaveErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		body   string
+	}{
+		{"folder", api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"}), 422, `"field":"backup.dir"`},
+		{"restart failure", errors.New("restart failed"), 500, `"code":"internal"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			registerDaemonSettingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{DaemonSettings: &daemonSettingsFixture{saveErr: tc.err}})
+			req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal}), http.MethodPut, "/api/v1/daemon/settings", strings.NewReader(`{"backup":{"dir":"/example","interval":"24h"}}`))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), tc.body)
+		})
+	}
 }
 
 func TestDaemonSettingsAdministration(t *testing.T) {

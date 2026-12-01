@@ -55,10 +55,12 @@ func TestDaemonSettingsRejectsInvalidAndRestores(t *testing.T) {
 		backup     *api.DaemonBackupInput
 		locked     bool
 		restartErr bool
+		field      string
 	}{
-		{name: "bad zone", zone: "No/Such_Zone"},
-		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}},
-		{name: "locked", backup: &api.DaemonBackupInput{}, locked: true},
+		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
+		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}, field: "backup.dir"},
+		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "5m"}, field: "backup.interval"},
+		{name: "locked", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
 		{name: "restart failure", zone: "Europe/Paris", restartErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,7 +77,16 @@ func TestDaemonSettingsRejectsInvalidAndRestores(t *testing.T) {
 			if tc.zone != "" {
 				zone = &tc.zone
 			}
-			require.Error(t, settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: zone, Backup: tc.backup}))
+			saveErr := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: zone, Backup: tc.backup})
+			require.Error(t, saveErr)
+			var validation *api.APIError
+			if tc.field == "" {
+				require.False(t, errors.As(saveErr, &validation))
+			} else {
+				require.ErrorAs(t, saveErr, &validation)
+				require.Equal(t, 422, validation.Status)
+				require.Equal(t, tc.field, validation.Data["field"])
+			}
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, original, data)

@@ -44,6 +44,11 @@ func (s *daemonSettings) backupLocked() bool {
 	}
 	return false
 }
+
+func settingsValidationError(field, message string) error {
+	return api.NewError(422, "validation", message, "", map[string]any{"field": field})
+}
+
 func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -55,26 +60,26 @@ func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput
 	}
 	if input.Timezone != nil && *input.Timezone != "" {
 		if *input.Timezone == "Local" {
-			return errors.New("choose an IANA time zone")
+			return settingsValidationError("timezone", "choose an IANA time zone")
 		}
 		if _, err := time.LoadLocation(*input.Timezone); err != nil {
-			return fmt.Errorf("invalid time zone: %w", err)
+			return settingsValidationError("timezone", fmt.Sprintf("invalid time zone: %v", err))
 		}
 	}
 	if input.Backup != nil {
 		if s.backupLocked() {
-			return errors.New("backup settings are set by the server environment")
+			return settingsValidationError("backup", "backup settings are set by the server environment")
 		}
 		b := input.Backup
 		if b.Dir != "" {
 			if !filepath.IsAbs(b.Dir) {
-				return errors.New("backup folder must be absolute")
+				return settingsValidationError("backup.dir", "backup folder must be absolute")
 			}
 			if !slices.Contains([]string{"1h", "6h", "12h", "24h", "168h", s.config.Backup.Interval}, b.Interval) {
-				return errors.New("invalid backup interval")
+				return settingsValidationError("backup.interval", "invalid backup interval")
 			}
 			if b.Keep != nil && *b.Keep < 1 {
-				return errors.New("keep must be at least 1")
+				return settingsValidationError("backup.keep", "keep must be at least 1")
 			}
 			next := config.BackupConfig{Dir: b.Dir, Interval: b.Interval, Retain: s.config.Backup.Retain}
 			if b.Keep != nil {
@@ -86,7 +91,7 @@ func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput
 			}
 			_, err = backup.New(backup.Settings{Dir: b.Dir, StorageID: s.storageID, Interval: interval, Retain: retain, Keep: keep, Export: func(context.Context, string) error { return nil }})
 			if err != nil {
-				return err
+				return settingsValidationError("backup.dir", err.Error())
 			}
 		}
 	}
