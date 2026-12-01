@@ -56,6 +56,14 @@ type scenario struct {
 
 var storageScenarios = []scenario{
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
+	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "ListCronWorkflows", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
+	{name: "argv retained materialization", methods: []string{"CreateProject"}, runWithBackend: checkArgvCompatRetainedMaterialization},
+	{name: "argv pull null workflow shape", methods: []string{"CreateProject", "EnableProjectFederation", "PutCronWorkflow", "ReadFederation"}, run: checkArgvCompatPullNullShape},
+	{name: "argv compatibility remote rollback", methods: []string{"CreateProject", "EnableProjectFederation", "UpsertFederationBinding", "FederationBindingByProject", "EventsByUIDs", "MaxEventID", "InsertRemoteEvents", "IngestFederationEvents"}, run: checkArgvCompatRemoteRollback},
+	{name: "argv owner restore supported winner", runWithBackend: checkArgvOwnerRestoreSupportedWinner},
+	{name: "argv job workflow admission", runWithBackend: checkArgvJobWorkflowAdmission},
+	{name: "argv snapshot held revision", methods: []string{"CreateProject", "PutCronWorkflow", "PutCronJob", "ObserveCronRun", "EventsByUIDs", "CronWorkflow", "ListCronWorkflows"}, runWithBackend: checkArgvSnapshotHeldRevision},
+	{name: "argv projection repair", methods: []string{"CreateProject"}, runWithBackend: checkArgvProjectionRepair},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},
 	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchTokenizerWords},
 	{name: "setup finished delivery", methods: []string{"PrepareSetupFinished", "CompleteSetupFinished", "SystemProject", "CloseIssue", "SoftDeleteIssue", "RemoveProject"}, runWithBackend: checkSetupFinishedDelivery},
@@ -517,7 +525,7 @@ var storageScenarios = []scenario{
 	{
 		name: "project aliases",
 		methods: []string{
-			"AliasByID", "AliasByIdentity", "AttachAlias", "CreateProject", "HardDeleteProject",
+			"AliasByID", "AliasByIdentity", "AttachAlias", "BatchProjectAliases", "CreateProject", "HardDeleteProject",
 			"LatestAliasForProject", "ProjectAliases", "ProjectByID", "ReassignAlias",
 		},
 		run: checkProjectAliases,

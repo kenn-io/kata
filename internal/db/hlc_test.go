@@ -26,3 +26,20 @@ func TestHLCAdvanceMovesPastIncomingForeignTimestamp(t *testing.T) {
 	assert.Equal(t, incoming.PhysicalMS, got.PhysicalMS)
 	assert.Equal(t, incoming.Counter+1, got.Counter)
 }
+
+func TestCompareEventHLC(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b EventHLCTimestamp
+		want int
+	}{
+		{"equal", EventHLCTimestamp{10, 3}, EventHLCTimestamp{10, 3}, 0},
+		{"physical before counter", EventHLCTimestamp{9, 99}, EventHLCTimestamp{10, 0}, -1},
+		{"physical after counter", EventHLCTimestamp{10, 0}, EventHLCTimestamp{9, 99}, 1},
+		{"counter before", EventHLCTimestamp{10, 2}, EventHLCTimestamp{10, 3}, -1},
+		{"counter after", EventHLCTimestamp{10, 3}, EventHLCTimestamp{10, 2}, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, CompareEventHLC(tc.a, tc.b)) })
+	}
+}

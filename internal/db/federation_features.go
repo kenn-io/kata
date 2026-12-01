@@ -60,18 +60,25 @@ func MergeEventFeatures(values ...string) string {
 	return strings.Join(parts, ",")
 }
 
-// PayloadRequiredFeatures supplements type classification with payload features.
+// PayloadRequiredFeatures supplements type classification with payload
+// features, including reserved workflow formats. Required formats need not be
+// supported.
 func PayloadRequiredFeatures(kind, payload string) (string, error) {
+	argv, argvErr := payloadHasArgvWorkflow(kind, payload)
 	native, nativeErr := payloadHasNativeRecurringState(kind, payload)
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
-	if err := cmp.Or(nativeErr, zoneErr, originErr); err != nil {
+	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr); err != nil {
 		return "", err
 	}
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	return MergeEventFeatures(EventRequiredFeatures(kind), zone, origin), nil
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin)
+	if argv {
+		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
+	}
+	return required, nil
 }
 
 func payloadZonedDateFeature(kind, payload string) (string, error) {

@@ -191,6 +191,7 @@ var alreadyImplemented = map[string]bool{
 	"ApplyClaimStatus":                     true, // claims_pending.go
 	"ApplyExternalRootProjection":          true, // external_roots.go
 	"AttachAlias":                          true, // aliases.go
+	"BatchProjectAliases":                  true, // aliases.go
 	"BatchProjectStats":                    true, // project_lifecycle.go
 	"ChangeLabelsAndEvents":                true, // labels.go
 	"ChildrenOfIssue":                      true, // relationship_queries.go

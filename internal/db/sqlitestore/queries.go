@@ -356,6 +356,35 @@ func (d *Store) BatchProjectStats(ctx context.Context) (map[int64]db.ProjectStat
 	return out, nil
 }
 
+// BatchProjectAliases returns aliases for every active, authorized project,
+// grouped by project ID in creation order.
+func (d *Store) BatchProjectAliases(ctx context.Context) (map[int64][]db.ProjectAlias, error) {
+	q := `SELECT a.id, a.project_id, a.alias_identity, a.alias_kind, a.created_at ` +
+		`FROM project_aliases a ` +
+		`JOIN projects p ON p.id = a.project_id ` +
+		`WHERE p.deleted_at IS NULL AND p.name <> ?`
+	args := []any{db.SystemProjectName}
+	q += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
+	q += ` ORDER BY a.project_id ASC, a.id ASC`
+	rows, err := d.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("batch project aliases: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64][]db.ProjectAlias{}
+	for rows.Next() {
+		a, err := scanAlias(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[a.ProjectID] = append(out[a.ProjectID], a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows: %w", err)
+	}
+	return out, nil
+}
+
 // parseSQLiteTimestamp parses a TIMESTAMP-typed column value returned as a
 // driver string. The current schema's strftime('%Y-%m-%dT%H:%M:%fZ','now')
 // produces RFC3339 with millisecond precision and a 'Z' zone, but databases

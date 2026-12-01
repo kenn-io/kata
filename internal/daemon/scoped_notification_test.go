@@ -45,3 +45,48 @@ func TestScopedNotificationProjectionIsDeterministic(t *testing.T) {
 		require.Equal(t, string(first), string(body))
 	}
 }
+
+// A refused replace:false names the held request only to a caller who may read
+// what that request points at; reads drop such a request, so the conflict does
+// too. The refusal and the stored request stay the same either way.
+func TestScopedNoReplaceConflictHidesRestrictedHeldRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		outside     bool
+		slot        string
+		wantDetails bool
+	}{
+		{name: "reference outside scope", outside: true},
+		{name: "reference inside scope", wantDetails: true},
+		{name: "number", slot: `{"from":"lead","message":"private","re":42}`},
+		{name: "empty string", slot: `{"from":"lead","message":"private","re":""}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, p, source, target, _ := scopedReplyFixture(t, tc.outside)
+			key := "notify.cmVhZGVy"
+			slot := tc.slot
+			if slot == "" {
+				slot = fmt.Sprintf(`{"from":"lead","message":"private","re":%q}`, target.UID)
+			}
+			base := fmt.Sprintf("/api/v1/projects/%d/issues/%s", p.ID, source.ShortID)
+			resp, raw := envDoRaw(t, env, http.MethodPost, base+"/metadata", map[string]any{"patch": map[string]jsontext.Value{key: jsontext.Value(slot)}}, map[string]string{"Authorization": "Bearer worker-token"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+			before, err := env.DB.IssueByID(t.Context(), source.ID)
+			require.NoError(t, err)
+			resp, body := envDoRaw(t, env, http.MethodPost, base+"/notifications", map[string]any{"to": "reader", "message": "mine", "replace": false}, map[string]string{"Authorization": "Bearer worker-token"})
+			require.Equal(t, http.StatusConflict, resp.StatusCode, string(body))
+			require.Contains(t, string(body), "notification_held")
+			if tc.wantDetails {
+				require.Contains(t, string(body), "private")
+				require.Contains(t, string(body), "lead")
+			} else {
+				require.NotContains(t, string(body), "private")
+				require.NotContains(t, string(body), "lead")
+				require.NotContains(t, string(body), target.UID)
+			}
+			after, err := env.DB.IssueByID(t.Context(), source.ID)
+			require.NoError(t, err)
+			require.Equal(t, before.Metadata, after.Metadata)
+		})
+	}
+}

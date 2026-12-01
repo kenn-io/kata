@@ -20,7 +20,7 @@ func TestCronReapSingleRunPreviewApplyAndErrors(t *testing.T) {
 	var stale, missing atomic.Bool
 	var runStatus, version atomic.Value
 	runStatus.Store("running")
-	version.Store("0.77.0")
+	version.Store("0.80.0")
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -85,11 +85,11 @@ func TestCronReapSingleRunPreviewApplyAndErrors(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, `"action":"unevaluated"`)
 	require.Zero(t, writes.Load())
-	version.Store("0.76.0")
+	version.Store("0.79.0")
 	_, _, err = executeCronCLI(t, s.URL, nil, "run", "reap", id, "--apply")
-	require.ErrorContains(t, err, "0.77.0")
+	require.ErrorContains(t, err, "0.80.0")
 	require.Zero(t, writes.Load())
-	version.Store("0.77.0")
+	version.Store("0.80.0")
 	_, _, err = executeCronCLI(t, s.URL, nil, "run", "reap", id, "--apply")
 	require.NoError(t, err)
 	require.Equal(t, int64(1), writes.Load())

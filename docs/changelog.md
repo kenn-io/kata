@@ -1,13 +1,24 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-27
+last_edited: 2026-11-30
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- Choose common cron schedules from the `kata tui` job form's Preset field.
+  The Jobs list shows readable schedule labels, and the detail keeps the raw
+  expression. Custom drafts survive cycling through presets; the time zone
+  stays unchanged. See the [CLI reference](reference/cli.md#daemon-and-diagnostics).
+
+- Read every active project's aliases in one request with `GET /api/v1/projects?include=aliases` (combinable with `stats` and `archived`) on daemon API 0.77.0 or newer. CLI project selection now uses this batch read, removing its per-project `GET /api/v1/projects/{project_id}` loop.
+
+- Send a [request without replacing one](reference/cli.md#teammate-requests) the recipient still holds with `kata notify --no-replace`, and clear a request only while its stored `from` field is a given actor with `kata notify --clear --if-from <actor>`. `--no-replace` does not combine with `--broadcast` or `--clear`; `--if-from` needs `--clear`, compares the stored `from` and does not verify who wrote the request, and a plain `--clear` still clears unconditionally. If no visible request has a matching stored `from`, or the request changes before the clear, the request is left unchanged. `--no-replace` needs a daemon on API 0.78.0 or newer.
+
+- Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's

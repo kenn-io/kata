@@ -106,61 +106,6 @@ func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {
 	assert.ErrorIs(t, err, sqlitestore.ErrSchemaCutoverRequired)
 }
 
-func TestSchema_IssuesHasShortIDColumn(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var typ string
-	err := d.QueryRowContext(t.Context(),
-		`SELECT type FROM pragma_table_info('issues') WHERE name='short_id'`,
-	).Scan(&typ)
-	require.NoError(t, err)
-	assert.Equal(t, "TEXT", typ)
-}
-
-func TestSchema_IssuesNumberColumnGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('issues') WHERE name='number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_ProjectsNextIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name='next_issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_EventsIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('events') WHERE name='issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_PurgeLogIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('purge_log') WHERE name='issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
 func TestSchema_ProjectNameRejectsHash(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)

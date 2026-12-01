@@ -4,7 +4,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -1577,11 +1576,6 @@ func TestHandleResetRequired_ClearsProjectsState(t *testing.T) {
 	// distinguish refetch types). The flag-clearing + non-nil cmd is
 	// the load-bearing assertion.
 }
-
-// keepImport keeps "fmt" referenced even when no test uses it. Removed
-// when the next round of tests inevitably reintroduces a Sprintf call;
-// the linter complains otherwise.
-var _ = fmt.Sprintf
 
 // Existing matching tests exercise the debounce tick before the fetch batch.
 func detailEventBatch(t *testing.T, m *Model, cmd tea.Cmd) tea.BatchMsg {

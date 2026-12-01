@@ -1831,14 +1831,14 @@ func federationIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]st
 
 func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentLink, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT l.type, peer.short_id, peer.uid, 0 AS incoming, l.author, l.created_at
+		SELECT l.type, peer.short_id, peer.uid, 0 AS incoming, l.author, CAST(l.created_at AS TEXT)
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.to_issue_id
 		 WHERE l.from_issue_id = ?
 		UNION ALL
 		SELECT l.type, peer.short_id, peer.uid,
 		       CASE WHEN l.type = 'related' THEN 0 ELSE 1 END AS incoming,
-		       l.author, l.created_at
+		       l.author, CAST(l.created_at AS TEXT)
 		  FROM links l
 		  JOIN issues peer ON peer.id = l.from_issue_id
 		 WHERE l.to_issue_id = ?
@@ -1851,14 +1851,36 @@ func federationIssueLinks(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.
 	var out []db.IssueDocumentLink
 	for rows.Next() {
 		var link db.IssueDocumentLink
-		var createdAt time.Time
+		var createdAt string
 		if err := rows.Scan(&link.Type, &link.ToShortID, &link.ToIssueUID, &link.Incoming, &link.Author, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan federation snapshot link: %w", err)
 		}
-		link.CreatedAt = createdAt.UTC().Format(time.RFC3339Nano)
+		link.CreatedAt, err = snapshotLinkCreatedAt(createdAt)
+		if err != nil {
+			return nil, fmt.Errorf("federation snapshot link %s %s: %w", link.Type, link.ToIssueUID, err)
+		}
 		out = append(out, link)
 	}
 	return out, rows.Err()
+}
+
+// snapshotLinkCreatedAt keeps valid RFC3339 link timestamps verbatim (preserving
+// both SQLite's fixed 3-digit millisecond default and nanosecond snapshot dates)
+// and normalizes non-RFC3339 SQLite datetime text to RFC3339 UTC. It rejects
+// text that parses as neither, so a corrupt row never reaches peers.
+func snapshotLinkCreatedAt(raw string) (string, error) {
+	if _, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return raw, nil
+	}
+	parsed, err := db.ParseFederatedTimestamp(raw)
+	if err != nil {
+		return "", err
+	}
+	utc := parsed.UTC()
+	if utc.Nanosecond()%int(time.Millisecond) == 0 {
+		return utc.Format(sqliteTimeFormat), nil
+	}
+	return utc.Format(time.RFC3339Nano), nil
 }
 
 func federationIssueComments(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.IssueDocumentComment, error) {
@@ -2393,12 +2415,7 @@ type federatedCommentRow struct {
 // text, so the save paths must not treat equal text as an unchanged row.
 // Local writes and federation store the time in different text formats.
 func (r federatedCommentRow) sameEditTime(folded string) bool {
-	if r.editedAt == folded {
-		return true
-	}
-	stored, storedErr := time.Parse(time.RFC3339Nano, r.editedAt)
-	want, wantErr := time.Parse(time.RFC3339Nano, folded)
-	return storedErr == nil && wantErr == nil && stored.Equal(want)
+	return db.SameFederatedTimestamp(r.editedAt, folded)
 }
 
 func federatedExternalCommentOwnedTx(ctx context.Context, tx *sql.Tx, commentID int64) (bool, error) {
@@ -2662,7 +2679,7 @@ func reconcileFederatedLinkRows(ctx context.Context, tx *sql.Tx, projection db.F
 	}
 	for key, row := range desired {
 		if existingRow, ok := existing[key]; ok {
-			if existingRow.fromID == row.fromID && existingRow.toID == row.toID && existingRow.author == nonEmptyAuthor(row.author) && (row.createdAt == "" || existingRow.createdAt == row.createdAt) {
+			if existingRow.fromID == row.fromID && existingRow.toID == row.toID && existingRow.author == nonEmptyAuthor(row.author) && (row.createdAt == "" || db.SameFederatedTimestamp(existingRow.createdAt, row.createdAt)) {
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `
