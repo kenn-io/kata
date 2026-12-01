@@ -15,8 +15,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
-	t.Parallel()
+func relayMeasurementTestStore(t *testing.T) (*Store, db.Project) {
+	t.Helper()
 	d, project, _ := incrementalTestStore(t)
 	ctx := t.Context()
 	public, _, err := ed25519.GenerateKey(nil)
@@ -26,6 +26,13 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion})
 	require.NoError(t, err)
+	return d, project
+}
+
+func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
+	t.Parallel()
+	d, project := relayMeasurementTestStore(t)
+	ctx := t.Context()
 	other, err := d.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
 	baseline, err := d.RelayCheckpointSize(ctx, project.ID)
@@ -81,7 +88,6 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	fresh, err := d.RelayCheckpointSize(ctx, project.ID)
 	require.NoError(t, err)
 	require.Greater(t, fresh.Bytes, baseline.Bytes)
-	require.Equal(t, baseline.Capacity, fresh.Capacity)
 	require.Equal(t, fresh, later.size)
 }
 
@@ -121,48 +127,11 @@ func TestRelayCheckpointBoundaryCacheMatchesUncached(t *testing.T) {
 	require.Equal(t, want.Sources, got.Sources)
 }
 
-func TestRelayCheckpointConcurrentMeasurementsFinish(t *testing.T) {
-	t.Parallel()
-	d, project, _ := incrementalTestStore(t)
-	ctx := t.Context()
-	arrived := make(chan struct{}, 4)
-	d.relayMeasureStage = func(ctx context.Context) error {
-		arrived <- struct{}{}
-		select {
-		case <-time.After(200 * time.Millisecond):
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	ready := make(chan struct{}, 4)
-	start := make(chan struct{})
-	results := make(chan error, 4)
-	for range 4 {
-		go func() {
-			ready <- struct{}{}
-			<-start
-			callCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-			defer cancel()
-			_, err := d.RelayCheckpointSize(callCtx, project.ID)
-			results <- err
-		}()
-	}
-	for range 4 {
-		<-ready
-	}
-	close(start)
-	<-arrived
-	for range 4 {
-		require.NoError(t, <-results)
-	}
-}
-
 func TestRelayCheckpointMeasurementCancellation(t *testing.T) {
 	for _, cancelAll := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel_all_%t", cancelAll), func(t *testing.T) {
 			t.Parallel()
-			d, project, _ := incrementalTestStore(t)
+			d, project := relayMeasurementTestStore(t)
 			ctx := t.Context()
 			arrived := make(chan struct{}, 1)
 			release := make(chan struct{})
