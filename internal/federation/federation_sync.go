@@ -2634,6 +2634,11 @@ const pendingClaimWaitingPrefix = "waiting for hub: "
 const pendingClaimAcceptedPrefix = "claim request remains pending upstream"
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
 
+type acceptedClaimUnavailableError struct{ err error }
+
+func (e *acceptedClaimUnavailableError) Error() string { return e.err.Error() }
+func (e *acceptedClaimUnavailableError) Unwrap() error { return e.err }
+
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
 	return recordFederationSyncErrorAt(ctx, store, projectID, syncErr, time.Now().UTC())
 }
@@ -2734,7 +2739,7 @@ func retryPendingClaim(
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
 		}
-		prefix := ""
+		prefix := pendingClaimWaitingPrefix
 		if accepted {
 			prefix = pendingClaimAcceptedPrefix + ": "
 		}
@@ -2742,6 +2747,9 @@ func retryPendingClaim(
 			// Keep the hub's answer so a throttled claim still ends the
 			// turn and its Retry-After still counts.
 			return errors.Join(err, markErr)
+		}
+		if statusErr, ok := errors.AsType[*HubStatusError](err); accepted && ok && statusErr.StatusCode == http.StatusServiceUnavailable {
+			return &acceptedClaimUnavailableError{err: err}
 		}
 		return err
 	}

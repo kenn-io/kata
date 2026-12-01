@@ -480,6 +480,60 @@ func TestThrottledClaimEndsTheTurn(t *testing.T) {
 	}
 }
 
+func TestAcceptedClaim503StillPullsAndSchedulesRetry(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.throttleClaims.Store(true)
+	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+	require.NoError(t, err)
+	pending, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	require.NoError(t, err)
+	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+	retries := newSyncRetries(noJitter)
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 1, fleet.claimRequests.Load())
+	require.EqualValues(t, 2, fleet.requests.Load(), "claim and independent pull reach the hub")
+	require.EqualValues(t, 1, fleet.pushes.Load(), "no event push follows the claim's 503")
+	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastPullSuccessAt)
+	require.NotNil(t, status.LastErrorAt)
+	retry, ok := retries.FederationSyncRetry(project.ID)
+	require.True(t, ok)
+	require.Equal(t, syncRetryUnavailable, retry.Reason)
+	require.Equal(t, fleet.now.Add(2*time.Minute), retry.NextAttemptAt)
+	fleet.now = fleet.now.Add(time.Minute)
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 2, fleet.requests.Load(), "the pull does not clear the retry schedule")
+}
+
+func TestAcceptedClaim503KeepsPullFailure(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.throttleClaims.Store(true)
+	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+	require.NoError(t, err)
+	pending, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	require.NoError(t, err)
+	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+	retries := newSyncRetries(noJitter)
+	_, _, _, err = fleet.runner.runOnce(ctx, nil, nil, retries)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "503")
+	require.ErrorContains(t, err, "403")
+	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Nil(t, status.LastPullSuccessAt)
+	require.NotNil(t, status.LastError)
+	require.Contains(t, *status.LastError, "403")
+	retry, ok := retries.FederationSyncRetry(project.ID)
+	require.True(t, ok)
+	require.False(t, retry.NextAttemptAt.Before(fleet.now.Add(2*time.Minute)))
+}
+
 // failingClaimAttemptStore cannot record a pending claim attempt.
 type failingClaimAttemptStore struct{ *sqlitestore.Store }
 
