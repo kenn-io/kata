@@ -3778,7 +3778,7 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, remaining: true, prefix: pendingClaimWaitingPrefix},
 		{name: "old relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, old: true},
 		{name: "accepted upstream", old: true, accepted: true, remaining: true, prefix: pendingClaimAcceptedPrefix},
-		{name: "creation push pending", status: 404, old: true, push: "pending", remaining: true},
+		{name: "creation push pending", status: 404, old: true, push: "pending"},
 		{name: "creation kept local", status: 404, old: true, push: "local"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3842,16 +3842,6 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 					require.NotNil(t, pending.LastError)
 					assert.True(t, strings.HasPrefix(*pending.LastError, tc.prefix))
 				}
-			}
-			if tc.push == "pending" {
-				events, err := spoke.DB.PendingFederationPushEvents(ctx, project.ID, spoke.DB.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
-				require.NoError(t, err)
-				require.NotEmpty(t, events)
-				binding.PushCursorEventID = events[len(events)-1].ID
-				require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil))
-				requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
-				require.NoError(t, err)
-				require.Empty(t, requests)
 			}
 		})
 	}

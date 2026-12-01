@@ -2761,16 +2761,7 @@ func retryPendingClaim(
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
 			if waiting {
 				if !accepted && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
-					deliveryPending := false
-					if statusErr.StatusCode == http.StatusNotFound && binding.PushEnabled {
-						deliveryPending, err = db.PendingPushMayMaterializeIssue(ctx, store, binding, pending.IssueUID)
-						if err != nil {
-							return err
-						}
-					}
-					if !deliveryPending {
-						return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
-					}
+					return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
 				}
 				prefix := pendingClaimWaitingPrefix
 				if accepted {
