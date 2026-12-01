@@ -18,7 +18,7 @@ import (
 const (
 	artifact404ProxyNormal int32 = iota
 	artifact404ProxyPull
-	artifact404ProxyAll
+	artifact404ProxyEvents
 	artifact404ProxyPush
 )
 
@@ -31,7 +31,7 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 			var pushRejected atomic.Bool
 			handler := *root.handler.Load()
 			var proxy http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if mode.Load() == artifact404ProxyAll {
+				if mode.Load() == artifact404ProxyEvents && strings.HasSuffix(r.URL.Path, "/federation/relay") && r.URL.Query().Get("stream") == db.RelayStreamEvent {
 					http.NotFound(w, r)
 					return
 				}
@@ -95,7 +95,9 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 				_, err = relay.store.AuthorizeFederationToken(ctx, leaf.credential.Token, relay.project.ID, "pull")
 				require.NoError(t, err)
 			}))
-			mode.Store(artifact404ProxyAll)
+			mode.Store(artifact404ProxyNormal)
+			syncRelayMatrixNode(t, relay)
+			mode.Store(artifact404ProxyEvents)
 			require.True(t, t.Run("grant_refused", func(t *testing.T) {
 				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
