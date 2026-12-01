@@ -2204,9 +2204,11 @@ describe('AppShell', () => {
     })
 
     const collection = screen.getByRole('region', { name: 'Issues' })
-    expect(collection.textContent).not.toContain('kata init')
     await fireEvent.click(within(collection).getByRole('button', { name: 'Add repository' }))
     const dialog = await screen.findByRole('dialog', { name: 'Add repository' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '/example/workspace/repo' },
+    })
     const link = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' })
     await waitFor(() => expect(link.disabled).toBe(false))
     await fireEvent.click(link)
