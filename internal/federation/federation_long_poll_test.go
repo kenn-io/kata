@@ -222,6 +222,15 @@ func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *h
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
+	direct := proxy.Director
+	proxy.Director = func(r *http.Request) {
+		direct(r)
+		if h.oldHub {
+			query := r.URL.Query()
+			query.Del("wait")
+			r.URL.RawQuery = query.Encode()
+		}
+	}
 	proxy.ModifyResponse = func(response *http.Response) error {
 		h.hideWatch(response)
 		if h.oldHub {
@@ -888,4 +897,8 @@ func TestOldHubFrontDoesNotAdvertiseHeldPolls(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, advertised.wait)
 	require.Zero(t, advertised.watchMax)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, _, err = client.pollProjectEvents(ctx, h.hubProject.ID, "", 1<<60, 1, 10*time.Second)
+	require.NoError(t, err, "an old hub should answer a held-poll probe immediately")
 }
