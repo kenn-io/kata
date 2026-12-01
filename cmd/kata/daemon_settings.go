@@ -88,12 +88,9 @@ func settingsValidationError(field, message string) error {
 
 // Save validates input, writes it to config.toml, and applies it. When the
 // daemon can't apply the result, it restores the file.
-func (s *daemonSettings) Save(ctx context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
+func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return api.DaemonSettings{}, err
-	}
 	if err := s.validate(input); err != nil {
 		return api.DaemonSettings{}, err
 	}

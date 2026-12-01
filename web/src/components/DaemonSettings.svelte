@@ -354,10 +354,12 @@
 {/if}
 
 <style>
+  /* Typeahead matches the body-size selects in the rows below it. */
   .daemon-settings {
     display: grid;
     gap: var(--space-4);
     min-width: 0;
+    --typeahead-control-font-size: var(--font-size-md);
   }
 
   .keep {
@@ -365,11 +367,6 @@
     align-items: center;
     gap: var(--space-3);
     color: var(--text-secondary);
-  }
-
-  /* Matches the body-size selects in the rows below it. */
-  .daemon-settings {
-    --typeahead-control-font-size: var(--font-size-md);
   }
 
   /* Folders run long, so the field takes up to 360px and shrinks on phones. */

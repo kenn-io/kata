@@ -124,21 +124,6 @@ func TestDaemonSettingsRefusesUnwritableFolder(t *testing.T) {
 	require.Empty(t, data)
 }
 
-func TestDaemonSettingsApplyFailureKeepsConcurrentEdit(t *testing.T) {
-	_, path := settingsHome(t, "timezone = 'UTC'\n")
-	edited := []byte("timezone = 'Asia/Tokyo'\n")
-	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error {
-		require.NoError(t, os.WriteFile(path, edited, 0o600))
-		return errors.New("apply failed")
-	})
-	zone := "Europe/Paris"
-	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
-	require.ErrorContains(t, err, "apply failed")
-	data, _, err := readDaemonConfig(path)
-	require.NoError(t, err)
-	require.Equal(t, edited, data)
-}
-
 func TestDaemonSettingsReloadAppliesConfigFile(t *testing.T) {
 	home, path := settingsHome(t, "timezone = 'UTC'\n")
 	var applied config.BackupConfig

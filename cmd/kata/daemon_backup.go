@@ -22,7 +22,6 @@ type daemonBackups struct {
 	storageID string
 	logger    *log.Logger
 	idle      daemon.IdleForegroundAdmission
-	clock     backup.Clock
 
 	mu      sync.Mutex
 	applied bool
@@ -72,13 +71,9 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
 	done := make(chan struct{})
-	clock := b.clock
-	if clock == nil {
-		clock = backup.SystemClock{}
-	}
 	if !b.workers.Go(func() {
 		defer close(done)
-		schedule.Run(ctx, clock, func(err error) { b.logger.Printf("scheduled backup: %v", err) })
+		schedule.Run(ctx, backup.SystemClock{}, func(err error) { b.logger.Printf("scheduled backup: %v", err) })
 	}) {
 		cancel()
 		return errors.New("daemon is shutting down before backup scheduling")
