@@ -407,6 +407,30 @@ func forwardTimedAssignmentClaim(
 	if err != nil {
 		return nil, true, err
 	}
+	if binding.RelayConfig == nil {
+		pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
+		if err != nil {
+			return nil, true, internalAPIError(err)
+		}
+		if pending {
+			if cfg.FederationPushPending == nil {
+				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+			}
+			pushCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			err := cfg.FederationPushPending(pushCtx, binding, cred)
+			cancel()
+			if err != nil {
+				if busy := syncHubBusy(err, binding.HubURL); busy != nil {
+					return nil, true, busy
+				}
+				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+			}
+			current, err := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
+			if err != nil || !sameDocbankForwardRoute(current, binding) {
+				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+			}
+		}
+	}
 	body := in.Body
 	body.Actor = actor
 	forwarded, err := remote.ClaimIssue(ctx, cred.HubProjectID, issue.UID, body)
