@@ -2402,7 +2402,7 @@ func (r *Runner) runSpoke(
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
-		if hubAskedToWait(err) {
+		if hubThrottled(err) {
 			// The hub asked this binding to wait; replication waits too.
 			return false, false, identity, err
 		}
@@ -2533,7 +2533,7 @@ func retryPendingClaimsOnceWithFence(
 				return err
 			}
 			errs = append(errs, err)
-			if hubAskedToWait(err) {
+			if hubThrottled(err) {
 				// Leave the remaining claims queued for the next turn.
 				break
 			}

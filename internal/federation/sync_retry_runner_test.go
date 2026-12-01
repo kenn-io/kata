@@ -229,7 +229,7 @@ func TestInterruptedClaimResponseBacksOffAndRecovers(t *testing.T) {
 	}
 	retries := newSyncRetries(noJitter)
 	fleet.pass(ctx, retries)
-	require.Equal(t, int64(1), fleet.requests.Load())
+	require.Equal(t, int64(3), fleet.requests.Load())
 	status, ok := retries.FederationSyncRetry(project.ID)
 	require.True(t, ok)
 	require.Zero(t, status.HTTPStatus)
@@ -238,7 +238,7 @@ func TestInterruptedClaimResponseBacksOffAndRecovers(t *testing.T) {
 	require.Len(t, pending, 2)
 	fleet.now = status.NextAttemptAt.Add(-time.Second)
 	fleet.pass(ctx, retries)
-	require.Equal(t, int64(1), fleet.requests.Load())
+	require.Equal(t, int64(3), fleet.requests.Load())
 	fleet.failureMode.Store(0)
 	fleet.now = status.NextAttemptAt
 	fleet.pass(ctx, retries)
@@ -278,7 +278,7 @@ func TestInterruptedHubResponseBacksOffPushAndPull(t *testing.T) {
 	}
 }
 
-func TestUnavailableClaimEndsTheTurn(t *testing.T) {
+func TestUnavailableClaimsBackOffAfterTheTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		mode   int32
@@ -298,7 +298,7 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 			}
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
-			require.Equal(t, int64(1), fleet.requests.Load())
+			require.Equal(t, int64(3), fleet.requests.Load())
 			status, ok := retries.FederationSyncRetry(project.ID)
 			require.True(t, ok)
 			require.Equal(t, tc.status, status.HTTPStatus)
@@ -307,7 +307,7 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 			require.Len(t, pending, 2)
 			fleet.now = fleet.now.Add(10 * time.Second)
 			fleet.pass(ctx, retries)
-			require.Equal(t, int64(1), fleet.requests.Load())
+			require.Equal(t, int64(3), fleet.requests.Load())
 		})
 	}
 }

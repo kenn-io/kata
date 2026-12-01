@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -600,6 +602,70 @@ func TestDroppedHeldPollDelaysIntervalSync(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	assert.Equal(t, before, interval.Load())
 	assert.Equal(t, beforeHeld, held.Load())
+}
+
+func TestHeldPollSuccessClearsOnlyMatchingRetry(t *testing.T) {
+	for _, newerFailure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("newer failure %t", newerFailure), func(t *testing.T) {
+			h := newHubSpokeHarness(t, false)
+			h.catchUp(t)
+			started, release := make(chan struct{}), make(chan struct{})
+			var count atomic.Int32
+			h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+				if isHeldPoll(r) {
+					if count.Add(1) == 1 {
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					close(started)
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+					_, _ = w.Write([]byte(`{"events":[],"next_after_id":0}`))
+					return
+				}
+				hub.ServeHTTP(w, r)
+			})
+			binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+			require.NoError(t, err)
+			credentials := config.DefaultFederationCredentialStore()
+			credential, ok, err := credentials.FederationCredential(t.Context(), h.spokeProject.UID)
+			require.NoError(t, err)
+			require.True(t, ok)
+			identity, err := heldRetryIdentity(binding, credential)
+			require.NoError(t, err)
+			var clock atomic.Int64
+			clock.Store(time.Now().UnixNano())
+			now := func() time.Time { return time.Unix(0, clock.Load()) }
+			retries := newSyncRetries(noJitter)
+			polls := newHubLongPolls(context.WithoutCancel(t.Context()), h.spokeDB, credentials, clientOptsWithDefault(clientpkg.Opts{}), 100*time.Millisecond, nil, nil, retries, now)
+			t.Cleanup(polls.stopAll)
+			polls.start(activeSpokeBinding{binding: binding, project: h.spokeProject})
+			var first api.FederationSyncRetry
+			//nolint:kennlint // sleeptest: the held poll crosses an HTTP connection.
+			require.Eventually(t, func() bool { var ok bool; first, ok = retries.FederationSyncRetry(h.spokeProject.ID); return ok }, 5*time.Second, 10*time.Millisecond)
+			clock.Store(first.NextAttemptAt.UnixNano())
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("recovery poll did not start")
+			}
+			if newerFailure {
+				retries.recordSchedule(h.spokeProject.ID, identity, identity, true, &HubStatusError{StatusCode: http.StatusBadGateway}, time.Second, now(), nil, binding.UpdatedAt)
+			}
+			close(release)
+			//nolint:kennlint // sleeptest: the held response crosses an HTTP connection.
+			require.Eventually(t, func() bool {
+				polls.mu.Lock()
+				finished := polls.polls[h.spokeProject.ID].held == -1
+				polls.mu.Unlock()
+				status, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+				return finished && (!newerFailure && !ok || newerFailure && ok && status.HTTPStatus == http.StatusBadGateway)
+			}, 5*time.Second, 10*time.Millisecond)
+		})
+	}
 }
 
 func TestRebindEndsHeldPoll(t *testing.T) {

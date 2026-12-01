@@ -420,7 +420,7 @@ type replicationBody struct {
 func (b replicationBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	var netErr net.Error
-	if err != nil && b.ctx.Err() == nil && !errors.Is(err, context.Canceled) && (errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr)) {
+	if b.ctx.Err() == nil && !errors.Is(err, context.Canceled) && (errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr)) {
 		return n, fmt.Errorf("%w: %w", errIncompleteHubResponse, err)
 	}
 	return n, err
