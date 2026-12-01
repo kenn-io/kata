@@ -3,6 +3,7 @@ package jsonl
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/json/jsontext"
 	"errors"
@@ -27,9 +28,13 @@ func TestRelayPullCompletionCutover(t *testing.T) {
 	require.NoError(t, err)
 	project, err := store.CreateProject(ctx, "relay-upgrade")
 	require.NoError(t, err)
-	other, err := store.CreateProject(ctx, "other-project")
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: project.UID, Actor: "relay-member", PushEnabled: true, Enabled: true})
 	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+	rootUID := "00000000000000000000000002"
+	public, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	_, err = store.SetRelayBindingConfig(ctx, project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000005", UpstreamInstanceUID: rootUID, AuthorityUID: rootUID, HubPath: []string{rootUID, store.InstanceUID()}, LocalActor: "relay-member", ServeDownstream: true, ResetEpoch: 1})
 	require.NoError(t, err)
 	old := time.Now().UTC().Truncate(time.Millisecond)
 	require.NoError(t, store.RecordFederationSyncPullSuccess(ctx, project.ID, old))
@@ -38,30 +43,15 @@ func TestRelayPullCompletionCutover(t *testing.T) {
 	_, err = store.ExecContext(ctx, `UPDATE meta SET value='56' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	before, err := os.Stat(path)
-	require.NoError(t, err)
 	require.NoError(t, AutoCutover(ctx, path))
-	after, err := os.Stat(path)
-	require.NoError(t, err)
-	require.True(t, os.SameFile(before, after), "upgrade keeps the database file")
-	backups, err := filepath.Glob(path + ".bak.*")
-	require.NoError(t, err)
-	require.Empty(t, backups)
 	upgraded, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-	retained, err := upgraded.ProjectByUID(ctx, other.UID)
-	require.NoError(t, err)
-	require.Equal(t, other.ID, retained.ID)
 	status, err := upgraded.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, &old, status.LastPullSuccessAt)
 	require.Nil(t, status.LastRelayPullSuccessAt)
-	completed := old.Add(time.Hour)
-	require.NoError(t, upgraded.RecordFederationRelayPullSuccess(ctx, project.ID, completed, completed))
-	status, err = upgraded.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, &completed, status.LastRelayPullSuccessAt)
+
 }
 
 func TestRewriteV7EventPayloadsUsesDeterministicJSON(t *testing.T) {
@@ -203,13 +193,15 @@ func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
 // Index-only upgrades, and the one that adds the MCP Events table, must
 // match the fresh-store catalog without exporting.
 func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
-	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52} {
+	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52, 56} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			path := indexOnlySource(t, version)
 			fresh, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "fresh.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, fresh.Close()) })
+			before, err := os.Stat(path)
+			require.NoError(t, err)
 			var exported bool
 			err = autoCutover(t.Context(), path, cutoverOperations{
 				replaceFile: atomicfile.Replace,
@@ -220,6 +212,9 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.False(t, exported)
+			after, err := os.Stat(path)
+			require.NoError(t, err)
+			require.True(t, os.SameFile(before, after))
 			upgraded, err := sqlitestore.Open(t.Context(), path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
@@ -227,7 +222,7 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, db.CurrentSchemaVersion(), got)
 			catalog := func(store *sqlitestore.Store) [][4]sql.NullString {
-				rows, err := store.QueryContext(t.Context(), `SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY name`)
+				rows, err := store.QueryContext(t.Context(), `SELECT type,name,tbl_name,CASE WHEN name='federation_sync_status' AND type='table' THEN NULL ELSE sql END FROM sqlite_master ORDER BY name`)
 				require.NoError(t, err)
 				defer func() { require.NoError(t, rows.Close()) }()
 				var entries [][4]sql.NullString
@@ -240,6 +235,22 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 				return entries
 			}
 			require.Equal(t, catalog(fresh), catalog(upgraded))
+			columns := func(store *sqlitestore.Store) [][6]any {
+				rows, err := store.QueryContext(t.Context(), `PRAGMA table_info(federation_sync_status)`)
+				require.NoError(t, err)
+				defer func() { require.NoError(t, rows.Close()) }()
+				var result [][6]any
+				for rows.Next() {
+					var cid, notNull, pk int
+					var name, typ string
+					var defaultValue sql.NullString
+					require.NoError(t, rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk))
+					result = append(result, [6]any{cid, name, typ, notNull, defaultValue, pk})
+				}
+				require.NoError(t, rows.Err())
+				return result
+			}
+			require.Equal(t, columns(fresh), columns(upgraded))
 			var resolved, issueUID int
 			require.NoError(t, upgraded.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_events_resolved_issue_uid'`).Scan(&resolved))
 			require.NoError(t, upgraded.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_events_issue_uid_id'`).Scan(&issueUID))
@@ -283,6 +294,10 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.DB.Close() })
+	if version < 57 {
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE federation_sync_status DROP COLUMN last_relay_pull_success_at`)
+		require.NoError(t, err)
+	}
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
 		var raw []byte

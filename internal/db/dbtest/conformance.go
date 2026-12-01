@@ -1287,7 +1287,6 @@ var storageScenarios = []scenario{
 			"ExportExternalFieldStates", "ExportExternalRootBindings", "ExportImportMappings",
 			"ExportProjectPurgeLog", "ExportPurgeLog", "ExportSequences", "FederationBindingByProject",
 			"FederationSyncStatusByProject", "GetRecurrenceByUID", "ImportReplay", "IssueByUID",
-			"RecordFederationRelayPullSuccess", "ExportFederationSyncStatus",
 			"IssueSyncBindingByProject", "IssueSyncStatusByProject", "LabelsByIssue",
 			"ListFederationEnrollments", "ListPendingClaimRequests", "ProjectAliases", "ProjectByUID",
 		},

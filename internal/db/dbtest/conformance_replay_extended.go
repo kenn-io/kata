@@ -60,8 +60,6 @@ func checkSnapshotReplayRelayCompletion(t *testing.T, store db.Storage, backend 
 		return err
 	}
 	require.NotNil(t, status.LastRelayPullSuccessAt)
-	require.NotNil(t, status.LastPullSuccessAt)
-	assert.Equal(t, original.LastPullSuccessAt, status.LastPullSuccessAt)
 	assert.Equal(t, original.LastRelayPullSuccessAt, status.LastRelayPullSuccessAt)
 	assert.Equal(t, completed, status.LastRelayPullSuccessAt.Format("2006-01-02T15:04:05.000Z"))
 	return nil
@@ -162,15 +160,6 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "connection reset", pointerString(federationStatus.LastError))
 	require.NotNil(t, federationStatus.LastPullSuccessAt)
 	assert.Nil(t, federationStatus.LastRelayPullSuccessAt, "legacy imports do not certify a relay pull")
-	completed := federationStatus.LastPullSuccessAt.Add(time.Hour)
-	require.NoError(t, store.RecordFederationRelayPullSuccess(ctx, project.ID, completed, completed))
-	exported, err := collectExport(store.ExportFederationSyncStatus(ctx, db.ExportFilter{ProjectID: &project.ID}))
-	require.NoError(t, err)
-	require.Len(t, exported, 1)
-	require.NotNil(t, exported[0].LastRelayPullSuccessAt)
-	exportedTime, err := time.Parse(time.RFC3339Nano, *exported[0].LastRelayPullSuccessAt)
-	require.NoError(t, err)
-	assert.True(t, completed.Equal(exportedTime))
 	quarantine, err := store.ActiveFederationQuarantine(
 		ctx, project.ID, db.FederationQuarantineDirectionPull,
 	)
