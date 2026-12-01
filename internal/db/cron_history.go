@@ -80,9 +80,6 @@ type CronRunList struct {
 	CronRunFilters
 	Limit     int
 	BeforeUID string
-	// normalized lets storage skip a second pass over a list that
-	// NormalizeCronRunList already returned.
-	normalized bool
 }
 
 // CronJobExport is the portable backup representation of a job row.

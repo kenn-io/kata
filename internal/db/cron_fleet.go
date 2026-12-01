@@ -31,7 +31,7 @@ type CronRunFilters struct {
 
 // NormalizeCronRunList validates a run page request with the observe path's
 // rules and puts it in canonical form: uppercase UIDs, sorted distinct
-// values and a UTC since instant. The API, storage and clients share it.
+// filter values and a UTC since instant. The API, storage and clients share it.
 func NormalizeCronRunList(in CronRunList) (CronRunList, error) {
 	invalid := func(message string) (CronRunList, error) {
 		return CronRunList{}, fmt.Errorf("%w: %s", cron.ErrInvalid, message)
@@ -45,7 +45,6 @@ func NormalizeCronRunList(in CronRunList) (CronRunList, error) {
 	if in.ProjectID < 0 || (in.ProjectID > 0 && in.ProjectIDs != nil) || slices.ContainsFunc(in.ProjectIDs, func(id int64) bool { return id <= 0 }) {
 		return invalid("select one positive project ID or a set of them")
 	}
-	in.ProjectIDs = sortedSet(in.ProjectIDs)
 	in.JobUID, in.BeforeUID = strings.ToUpper(in.JobUID), strings.ToUpper(in.BeforeUID)
 	in.IssueUIDs = slices.Clone(in.IssueUIDs)
 	for n := range in.IssueUIDs {
@@ -77,7 +76,6 @@ func NormalizeCronRunList(in CronRunList) (CronRunList, error) {
 		}
 		in.Since = &at
 	}
-	in.normalized = true
 	return in, nil
 }
 
@@ -108,11 +106,6 @@ func cronProjectPredicate(ctx context.Context, ids []int64, args *[]any) string 
 
 // AllJobs lists definitions across active, authorized projects in stable order.
 func (a CronSQL) AllJobs(ctx context.Context, in CronAllList) ([]CronJob, error) {
-	for _, id := range in.ProjectIDs {
-		if id <= 0 {
-			return nil, fmt.Errorf("%w: invalid project ID", cron.ErrInvalid)
-		}
-	}
 	rows, err := a.listJobs(ctx, in)
 	if err != nil {
 		return nil, err
