@@ -999,8 +999,10 @@
   // the board showed, then the one the step before returned. Label writes move
   // the revision too, so if anyone changed the issue since the board showed
   // it, even by removing and re-adding needs-review, the daemon refuses and
-  // the move stops before writing anything else. The claim route takes no
-  // If-Match; it refuses to take another actor's live claim instead.
+  // the move stops before writing anything else. A step that returns a
+  // revision more than one ahead also stops the move; see the loop below. The
+  // claim route takes no If-Match; it refuses to take another actor's live
+  // claim instead.
   function moveBoardIssue(issue: KataTaskSummary, plan: BoardMovePlan): Promise<boolean> {
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
@@ -1036,7 +1038,19 @@
       for (const step of steps) {
         result = await step()
         if (result.status < 200 || result.status >= 300) break
-        revision = returnedRevision(result.data) ?? revision
+        // Each of these writes moves the revision by exactly one, or not at all
+        // when it changes nothing. Some routes read the issue back after
+        // committing, so a larger jump means someone else wrote in between:
+        // stop as the daemon would on a stale If-Match.
+        const returned = returnedRevision(result.data)
+        if (returned !== undefined && returned !== revision && returned !== revision + 1) {
+          return {
+            status: 412,
+            headers: new Headers(),
+            data: { code: 'revision_conflict', detail: `issue revision is ${returned}` },
+          }
+        }
+        revision = returned ?? revision
       }
       return result
     })

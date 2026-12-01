@@ -3331,6 +3331,50 @@ describe('App', () => {
     ])
   })
 
+  it("stops a move when a step returns a revision that skips someone else's write", async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection![0]!, { owner: 'agent-a', labels: ['needs-review'] })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // The label removal committed revision 2, but the issue it read back
+          // already holds someone's reassignment at revision 3.
+          return Response.json({
+            issue: { ...accepted.collection![0], owner: 'agent-b', revision: 3 },
+            changed: true,
+          })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(await screen.findByRole('menuitem', { name: /move to Open/ }))
+
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(new URL(writes[0]!.url).pathname).toBe(`${issuePath}/labels/needs-review`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The unassign never runs: it would drop agent-b, whom the board never showed.
+    expect(writes).toHaveLength(1)
+    expect(card).toBeTruthy()
+  })
+
   it('stops before claiming when the review label changed since the board showed it', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
