@@ -220,6 +220,7 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 		{name: "older relay refusal remains an error", rootStatus: 429, rootCode: "hub_claim_failed", wantStatus: 429, wantCode: "hub_claim_failed"},
 		{name: "older relay expanded gateway response remains an error", rootStatus: 502, rootCode: "hub_claim_failed", rootMessage: strings.Repeat("x", 4096), wantStatus: 503, wantCode: "hub_claim_failed"},
 		{name: "credential rejection remains an error", rootStatus: 401, wantStatus: 502, wantCode: "hub_credential_rejected"},
+		{name: "relayed credential rejection remains an error", rootStatus: 502, rootCode: "hub_credential_rejected", wantStatus: 502, wantCode: "hub_credential_rejected"},
 		{name: "authorization failure remains an error", rootStatus: http.StatusForbidden, rootCode: "forbidden", wantStatus: http.StatusForbidden, wantCode: "hub_claim_failed"},
 		{name: "lease denial remains an error", rootStatus: http.StatusConflict, rootCode: "claim_denied", wantStatus: http.StatusConflict, wantCode: "hub_claim_failed"},
 	}
@@ -259,18 +260,23 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 			relay2 := newClaimGateHelperStatusServer(t, relay2Store, relay2Project.ID, issue.UID)
 			t.Cleanup(relay2.Close)
 			enableClaimGateHelperSpoke(t, leafStore, leafProject, relay2.URL, relay2Project.ID)
-			if tt.rootStatus == 429 && tt.rootCode == "" {
+			if (tt.rootStatus == 429 && tt.rootCode == "") || tt.rootCode == "hub_credential_rejected" {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease", relay2.URL, relay2Project.ID, issue.UID), nil)
 				require.NoError(t, err)
 				req.Header.Set("Authorization", "Bearer claim-helper-token")
 				resp, err := http.DefaultClient.Do(req) //nolint:gosec // loopback fixture
 				require.NoError(t, err)
 				defer func() { _ = resp.Body.Close() }()
-				require.Equal(t, 429, resp.StatusCode)
-				require.Equal(t, "60", resp.Header.Get("Retry-After"))
 				var envelope api.ErrorEnvelope
 				require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-				require.Empty(t, envelope.Error.Code)
+				if tt.rootCode == "hub_credential_rejected" {
+					require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+					require.Equal(t, "hub_credential_rejected", envelope.Error.Code)
+				} else {
+					require.Equal(t, 429, resp.StatusCode)
+					require.Equal(t, "60", resp.Header.Get("Retry-After"))
+					require.Empty(t, envelope.Error.Code)
+				}
 			}
 
 			now := time.Now().UTC()
