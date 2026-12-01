@@ -467,7 +467,7 @@ func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	}
 	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
-	err = retryPendingClaimsOnceWithFence(ctx, failingClaimAttemptStore{fleet.store}, binding, fleet.credentials.credentials[project.UID], fleet.runner.clientOpts(), nil)
+	err = retryPendingClaimsOnceWithFence(ctx, failingClaimAttemptStore{fleet.store}, binding, fleet.credentials.credentials[project.UID], fleet.runner.clientOpts(), nil, false)
 	require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
 	require.True(t, hubAskedToWait(err), "the hub's 503 survives: %v", err)
 	require.ErrorContains(t, err, "disk full")

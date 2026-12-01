@@ -2464,7 +2464,13 @@ func (r *Runner) runSpoke(
 	)
 	opts := r.clientOpts()
 	var errs []error
-	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
+	recheck := false
+	if pull := hubPullRetriesFromContext(ctx); pull != nil {
+		if fingerprint, fingerprintErr := heldRetryIdentity(binding, turnCredential); fingerprintErr == nil {
+			recheck = pull.retries.claimChanged(binding.ProjectID, fingerprint, binding.PushCursorEventID)
+		}
+	}
+	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease, !recheck); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
@@ -2525,7 +2531,7 @@ func RetryPendingClaimsOnce(
 		return fmt.Errorf("coordinate pending federation claims: %w", err)
 	}
 	defer finish()
-	return retryPendingClaimsOnceWithFence(ctx, store, binding, creds, opts, nil)
+	return retryPendingClaimsOnceWithFence(ctx, store, binding, creds, opts, nil, false)
 }
 
 func retryPendingClaimsOnceWithFence(
@@ -2535,6 +2541,7 @@ func retryPendingClaimsOnceWithFence(
 	creds config.FederationCredential,
 	opts clientpkg.Opts,
 	validateLease func(context.Context) error,
+	pace bool,
 ) error {
 	if creds.RelayEnrollmentPending {
 		return ErrRelayEnrollmentPending
@@ -2555,13 +2562,26 @@ func retryPendingClaimsOnceWithFence(
 	if len(pending) == 0 {
 		return nil
 	}
+	hasKnownCapabilities := strings.TrimSpace(creds.Capabilities) != ""
+	if pace && (!hasKnownCapabilities || federationCredentialHasCapability(creds.Capabilities, "claim")) {
+		due := pending[:0]
+		for _, req := range pending {
+			if req.LastAttemptAt != nil && req.LastError != nil && !strings.HasPrefix(*req.LastError, "status refresh ") && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
+				continue
+			}
+			due = append(due, req)
+		}
+		pending = due
+		if len(pending) == 0 {
+			return nil
+		}
+	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
 	}
 	if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
 	}
-	hasKnownCapabilities := strings.TrimSpace(creds.Capabilities) != ""
 	if hasKnownCapabilities && !federationCredentialHasCapability(creds.Capabilities, "claim") {
 		now := time.Now().UTC()
 		for _, req := range pending {
@@ -2616,6 +2636,10 @@ func retryPendingClaimsOnceWithFence(
 	}
 	return store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
+
+const pendingClaimWaitingPrefix = "waiting for hub: "
+const pendingClaimAcceptedPrefix = "claim request remains pending upstream"
+const pendingClaimWaitLimit = 7 * 24 * time.Hour
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
 	return recordFederationSyncErrorAt(ctx, store, projectID, syncErr, time.Now().UTC())
@@ -2683,13 +2707,29 @@ func retryPendingClaim(
 		return leaseErr
 	}
 	now := time.Now().UTC()
+	accepted := pending.LastError != nil && strings.HasPrefix(*pending.LastError, pendingClaimAcceptedPrefix)
 	if err != nil {
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
+			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid")
+			if waiting {
+				if !accepted && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
+					return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
+				}
+				prefix := pendingClaimWaitingPrefix
+				if accepted {
+					prefix = pendingClaimAcceptedPrefix + ": "
+				}
+				return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+statusErr.Error(), now)
+			}
 			if statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict {
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
 		}
-		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, err.Error(), now); markErr != nil {
+		prefix := pendingClaimWaitingPrefix
+		if accepted {
+			prefix = pendingClaimAcceptedPrefix + ": "
+		}
+		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {
 			// Keep the hub's answer so a throttled claim still ends the
 			// turn and its Retry-After still counts.
 			return errors.Join(err, markErr)
@@ -2698,7 +2738,7 @@ func retryPendingClaim(
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {
-		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "claim request remains pending upstream", now)
+		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, now)
 	}
 	if resp.Granted && lease != nil {
 		resolved := issueClaimFromAPI(lease)

@@ -1580,15 +1580,6 @@ func markShowClaimStatusRefreshFailure(
 	if err := store.MarkClaimStatusRefreshError(ctx, issue.ProjectID, issue.UID, statusCode, msg, now); err != nil {
 		return err
 	}
-	pending, err := store.ListPendingClaimRequestsForIssue(ctx, issue.ProjectID, issue.UID, 0)
-	if err != nil {
-		return err
-	}
-	for _, req := range pending {
-		if err := store.MarkPendingClaimAttempt(ctx, req.RequestUID, msg, now); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

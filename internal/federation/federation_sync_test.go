@@ -3791,6 +3791,134 @@ func TestPendingClaimRetryKeepsQueuedUpstreamRequestPending(t *testing.T) {
 	assert.Zero(t, rejected, "a downstream pending response is retryable, not a hub denial")
 }
 
+func TestPendingClaimRetryCredentialRefusalWaits(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-credential-wait")
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client"))
+	require.NoError(t, err)
+	grant := false
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !grant {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		now := time.Now().UTC()
+		require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{Granted: true, Claim: &api.IssueClaimOut{
+			ClaimUID: mustTestUID(t), ProjectID: 42, IssueUID: issue.UID, Holder: pending.Holder,
+			HolderInstanceUID: pending.HolderInstanceUID, ClientKind: pending.ClientKind,
+			ClaimKind: pending.ClaimKind, AcquiredAt: now, UpdatedAt: now, Revision: 1,
+		}}))
+	}))
+	t.Cleanup(hub.Close)
+	client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+	require.NoError(t, err)
+	require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil))
+	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+	require.NotNil(t, requests[0].LastError)
+	assert.Contains(t, *requests[0].LastError, "waiting for hub")
+	grant = true
+	require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, requests[0], nil))
+	requests, err = spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	assert.Empty(t, requests)
+}
+
+func TestPendingClaimRetryAcceptedUpstreamSurvivesErrors(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "accepted-claim")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	status := 0
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if status != 0 {
+			http.Error(w, "unavailable", status)
+			return
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{Pending: true}))
+	}))
+	t.Cleanup(hub.Close)
+	client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+	require.NoError(t, err)
+	for _, code := range []int{0, http.StatusNotFound, http.StatusServiceUnavailable, http.StatusUnauthorized} {
+		status = code
+		err = retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil)
+		if code == http.StatusServiceUnavailable {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+		}
+		requests, listErr := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+		require.NoError(t, listErr)
+		require.Len(t, requests, 1)
+		pending = requests[0]
+		require.NotNil(t, pending.LastError)
+		assert.True(t, strings.HasPrefix(*pending.LastError, pendingClaimAcceptedPrefix))
+	}
+}
+
+func TestPendingClaimRetrySetAsideAndPacing(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-pacing")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	requests := 0
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		http.Error(w, "missing", http.StatusNotFound)
+	}))
+	t.Cleanup(hub.Close)
+	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimWaitingPrefix+"missing", time.Now()))
+	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+	assert.Zero(t, requests)
+	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimWaitingPrefix+"missing", time.Now().Add(-16*time.Minute)))
+	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+	assert.Equal(t, 1, requests)
+	remaining, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	assert.Empty(t, remaining)
+}
+
+func TestPendingClaimRechecksAfterBindingOrPushChanges(t *testing.T) {
+	retries := NewSyncRetries()
+	var first, second [32]byte
+	second[0] = 1
+	assert.False(t, retries.claimChanged(1, first, 10))
+	assert.False(t, retries.claimChanged(1, first, 10))
+	assert.True(t, retries.claimChanged(1, second, 10))
+	assert.False(t, retries.claimChanged(1, second, 10))
+	assert.True(t, retries.claimChanged(1, second, 11))
+	assert.False(t, retries.claimChanged(1, second, 11))
+}
+
+func TestPendingClaimRetryAuthInvalidWaits(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-auth-invalid")
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client"))
+	require.NoError(t, err)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(authInvalidBody))
+	}))
+	t.Cleanup(hub.Close)
+	client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+	require.NoError(t, err)
+	require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil))
+	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+}
+
 func TestPendingClaimRetryUnknownCapabilitiesTransportFailureRetriesAfterReconnect(t *testing.T) {
 	ctx := t.Context()
 	hub := testenv.New(t)
@@ -3865,6 +3993,7 @@ func TestPendingClaimRetryUnknownCapabilitiesTransportFailureRetriesAfterReconne
 		Token:        created.Token,
 	}))
 	setFederationBindingHubURL(t, spoke.DB, binding, hub.URL)
+	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimWaitingPrefix+"connection refused", firstAttemptAt.Add(-16*time.Minute)))
 
 	require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 
@@ -3988,7 +4117,7 @@ func TestPendingClaimRetryDoesNotPersistAfterLeaseLoss(t *testing.T) {
 	go func() {
 		done <- retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, config.FederationCredential{
 			HubURL: hub.URL, HubProjectID: 42, Token: "token", Capabilities: "pull,claim",
-		}, clientOptsWithDefault(clientpkg.Opts{}), validateLease)
+		}, clientOptsWithDefault(clientpkg.Opts{}), validateLease, false)
 	}()
 	select {
 	case <-requestStarted:

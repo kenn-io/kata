@@ -776,6 +776,13 @@ from a local write does not bring a waiting project forward. A refused move of
 one pushed issue, `403 federation_project_not_enrolled`, does not count as a
 refused credential.
 
+Queued lease requests retry at most every 15 minutes after a failed attempt. A
+credential or binding change, or an acknowledged push, prompts an earlier
+retry. A fresh `401`, `403 auth_invalid`, or `404` sets aside a request after
+seven days if the hub has not accepted it. A forwarding hub's pending answer
+keeps the request queued until it grants or denies the lease, even if later
+requests fail. Hub and connection failures do not set a request aside.
+
 When a pull or watch receives `429` or `503`, Kata also applies a shared
 pull/watch cooldown for that hub address (starting at the sync interval,
 doubling up to 5 minutes, honoring `Retry-After`, plus up to a quarter of
