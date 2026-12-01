@@ -367,6 +367,8 @@ func TestDaemonRestartPreservesWebAddress(t *testing.T) {
 			require.Empty(t, os.Getenv(daemonRestartAddrEnv))
 			return
 		}
+		require.Empty(t, os.Getenv("KATA_TEST_RESTART_EXECUTED"), "replacement did not receive its browser address")
+		require.NoError(t, os.Setenv("KATA_TEST_RESTART_EXECUTED", "1"))
 		executable, err := os.Executable()
 		require.NoError(t, err)
 		restart := &daemonRestart{executable: executable, args: []string{"-test.run=^TestDaemonRestartPreservesWebAddress$"}, webAddress: "127.0.0.1:12345"}

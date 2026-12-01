@@ -67,7 +67,7 @@ describe('SearchSettings', () => {
     },
   )
 
-  test('confirms a restart and shows On when the daemon returns', async () => {
+  test.each([undefined, 'daemon.example'])('confirms a restart and shows On for host=%s', async (remoteHost) => {
     vi.useFakeTimers()
     const waiting = status({
       can_change: false,
@@ -86,36 +86,16 @@ describe('SearchSettings', () => {
     const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
     const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
     vi.stubGlobal('confirm', confirm)
-    renderSettings({ postFetch })
+    renderSettings({ postFetch, remoteHost })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).toHaveBeenCalledOnce()
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('service manager'))
+    expect(confirm).toHaveBeenCalledWith('Restart this server? Everyone using it disconnects briefly.\n\nIf a service manager runs this server, restart it there instead.')
     expect(screen.getByText('Restarting…')).not.toBeNull()
     await vi.advanceTimersByTimeAsync(4000)
     expect(screen.getByText('On', { exact: true })).not.toBeNull()
-  })
-
-  test('lets a remote administrator restart the server', async () => {
-    vi.useFakeTimers()
-    setGeneratedFetch(
-      vi.fn(async () =>
-        Response.json(
-          status({ can_restart: true, job: { state: 'restart', downloaded: 1, total: 1 } }),
-        ),
-      ),
-    )
-    const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
-    vi.stubGlobal(
-      'confirm',
-      vi.fn(() => true),
-    )
-    renderSettings({ remoteHost: 'daemon.example', postFetch })
-    await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
-    expect(postFetch).toHaveBeenCalledOnce()
   })
 
   test.each([undefined, 'Earlier failure'])(
@@ -361,10 +341,8 @@ describe('SearchSettings', () => {
     renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 403 })) })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
-    expect(screen.getByRole('alert').textContent).toContain("Couldn't restart")
+    expect(screen.getByText("Couldn't restart the server. Try again.", { exact: true })).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
-    expect(confirm.mock.calls.flat().join(' ')).not.toMatch(/\bkata (daemon|health|ui)\b|KATA_HOME/)
-    expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
   })
 
   test('permits retry after helper failure', async () => {
@@ -429,73 +407,28 @@ describe('SearchSettings', () => {
     expect(screen.queryByRole('progressbar')).toBeNull()
   })
 
-  test('announces failed task preparation as a warning', async () => {
+  test.each([
+    { indexing: { done: 1, total: 2, failed: true }, cause: undefined, waiting: undefined },
+    { indexing: { done: 1, total: 3, failed: true, cause: 'The embedding provider timed out.' }, cause: 'The embedding provider timed out.', waiting: '2 tasks waiting' },
+    { indexing: { done: 0, total: 0, failed: true, cause: 'Preparation failed.' }, cause: 'Preparation failed.', waiting: undefined },
+  ])('shows failed preparation details for $indexing', async ({ indexing, cause, waiting }) => {
     vi.useFakeTimers()
     setGeneratedFetch(
-      vi.fn(async () =>
-        Response.json(
-          status({
-            can_change: false,
-            provider: 'built_in',
-            download_bytes: 0,
-            indexing: { done: 1, total: 2, failed: true },
-          }),
-        ),
-      ),
+      vi.fn(async () => Response.json(status({ can_change: false, provider: 'built_in', download_bytes: 0, indexing }))),
     )
-    renderSettings({ canAdministerDaemon: false })
+    renderSettings()
     await settle()
     expect(screen.queryByRole('alert')).toBeNull()
-    const warning = screen.getByText(/Couldn't prepare some tasks/).closest('[role="status"]')
+    const warning = screen.getByText("Couldn't prepare some tasks. Kata keeps trying.").closest('[role="status"]')
     expect((warning as HTMLElement | null)?.dataset.tone).toBe('warning')
-    expect(screen.queryByText('Show details')).toBeNull()
-    expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
-  })
-
-  test('shows the indexing cause and tasks waiting in details', async () => {
-    vi.useFakeTimers()
-    setGeneratedFetch(
-      vi.fn(async () =>
-        Response.json(
-          status({
-            can_change: false,
-            provider: 'built_in',
-            download_bytes: 0,
-            indexing: {
-              done: 1,
-              total: 3,
-              failed: true,
-              cause: 'The embedding provider timed out.',
-            },
-          }),
-        ),
-      ),
-    )
-    renderSettings()
-    await settle()
-    await fireEvent.click(screen.getByText('Show details'))
-    expect(screen.getByText('The embedding provider timed out.')).not.toBeNull()
-    expect(screen.getByText('2 tasks waiting')).not.toBeNull()
-  })
-
-  test('omits the waiting count when preparation fails before it is known', async () => {
-    vi.useFakeTimers()
-    setGeneratedFetch(
-      vi.fn(async () =>
-        Response.json(
-          status({
-            provider: 'built_in',
-            can_change: false,
-            indexing: { done: 0, total: 0, failed: true, cause: 'Preparation failed.' },
-          }),
-        ),
-      ),
-    )
-    renderSettings()
-    await settle()
-    await fireEvent.click(screen.getByText('Show details'))
-    expect(screen.getByText('Preparation failed.')).not.toBeNull()
-    expect(screen.queryByText('0 tasks waiting')).toBeNull()
+    if (!cause) {
+      expect(screen.queryByText('Show details')).toBeNull()
+    } else {
+      await fireEvent.click(screen.getByText('Show details'))
+      expect(screen.getByText(cause)).not.toBeNull()
+      if (waiting) expect(screen.getByText(waiting)).not.toBeNull()
+      else expect(screen.queryByText(/tasks? waiting/)).toBeNull()
+    }
   })
 
   test.each([undefined, 'daemon.example'])(

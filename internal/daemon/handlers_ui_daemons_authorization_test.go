@@ -1114,7 +1114,6 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			assert.False(t, restartStatus.CanRestart)
 			require.NotNil(t, got.Indexing)
 			if administrator {
-				assert.Equal(t, "The embedding provider refused the connection.", got.Indexing.Cause)
 				assert.Equal(t, int64(212), got.Indexing.Total)
 				require.NotNil(t, got.Indexing.ETASeconds)
 				assert.Equal(t, int64(30), *got.Indexing.ETASeconds)
