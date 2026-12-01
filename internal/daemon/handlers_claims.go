@@ -904,11 +904,8 @@ func (w *showClaimHubWaits) waiting(hubURL string, now time.Time) bool {
 }
 
 func claimHubRetryAfterHeader(value string, now time.Time) time.Duration {
-	wait, valid := httpurl.RetryAfterWait(value, now)
-	if valid && wait > 0 {
-		return wait
-	}
-	return 0
+	wait, _ := httpurl.RetryAfterWait(value, now)
+	return wait
 }
 
 func claimHubRetryAfter(err error, now time.Time) time.Duration {
