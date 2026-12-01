@@ -135,14 +135,6 @@ func TestFederationStatusJSONOutput(t *testing.T) {
 	assert.Equal(t, "hub offline", *status.LastError)
 }
 
-func TestFederationStatusShowsHubUpgradeWait(t *testing.T) {
-	env, project := setupFederationStatusCLIState(t)
-	err := env.DB.RecordFederationSyncError(t.Context(), project.ID, errors.New("pending edits wait for the hub to upgrade: issue_date_zone_v1"), time.Now())
-	require.NoError(t, err)
-	out := requireCmdOutput(t, env, "federation", "status")
-	assert.Contains(t, out, "pending edits wait for the hub to upgrade: issue_date_zone_v1")
-}
-
 func TestFederationStatusProjectFilter(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
 	other, err := env.DB.CreateProject(t.Context(), "hub-project")

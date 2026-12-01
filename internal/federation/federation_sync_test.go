@@ -4762,9 +4762,17 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 		IssueID: source.ID, Author: "tester", Body: "Confirmed", ReplyToUID: finding.UID, ReplyKind: "confirm",
 	})
 	require.NoError(t, err)
+	hubIssueUID := mustTestUID(t)
+	hubEvent := syncTestEvent(t, 50, project.UID, project.Name, &hubIssueUID, "issue.snapshot", `{"uid":"`+hubIssueUID+`","short_id":"`+shortIDForSyncTest(hubIssueUID)+`","title":"hub work","body":"","author":"hub","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)
 	const olderHubSchema = 31
 	requests := 0
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/projects/42/federation/events" {
+			w.Header().Set("Content-Type", "application/json")
+			page := api.PollEventsBody{Events: []api.EventEnvelope{eventEnvelopeForSyncTest(hubEvent, 50)}, NextAfterID: 50}
+			require.NoError(t, json.NewEncoder(w).Encode(page))
+			return
+		}
 		if r.URL.Path != "/api/v1/projects/42/federation/events:ingest" {
 			http.NotFound(w, r)
 			return
@@ -4799,6 +4807,8 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 	require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
 	require.ErrorContains(t, err, "schema_version")
 	assert.Equal(t, 1, requests)
+	_, err = spoke.DB.IssueByUID(ctx, hubIssueUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 	_, err = spoke.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
