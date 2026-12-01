@@ -70,6 +70,9 @@ func TestWebLocalFolders(t *testing.T) {
 	rec = httptest.NewRecorder()
 	server.Handler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/ui/folders?path="+url.QueryEscape(root), nil))
 	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Equal(t, http.StatusBadRequest, request("relative").Code)
+	t.Chdir(root)
+	rec = request(".")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "path must be absolute")
 	require.Equal(t, http.StatusBadRequest, request(filepath.Join(root, "missing")).Code)
 }
