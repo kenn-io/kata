@@ -105,6 +105,10 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		case 3:
 			<-r.Context().Done()
 			return
+		case 4:
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte("{"))
+			return
 		}
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
@@ -158,6 +162,50 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 	}
 	fleet.runner = &Runner{DB: store, Credentials: fleet.credentials, Interval: 30 * time.Second, refusalClock: func() time.Time { return fleet.now }}
 	return fleet
+}
+
+func TestInterruptedHubResponseBacksOffPushAndPull(t *testing.T) {
+	for _, projectIndex := range []int{0, 1} {
+		t.Run([]string{"push", "pull"}[projectIndex], func(t *testing.T) {
+			fleet := newSpokeFleet(t, 2)
+			project := fleet.projects[projectIndex]
+			fleet.refuse.Delete(project.UID)
+			fleet.failureMode.Store(4)
+			retries := newSyncRetries(noJitter)
+			_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries)
+			status, ok := retries.FederationSyncRetry(project.ID)
+			require.True(t, ok)
+			require.Equal(t, syncRetryUnavailable, status.Reason)
+			require.Zero(t, status.HTTPStatus)
+			before := fleet.requests.Load()
+			fleet.now = fleet.now.Add(10 * time.Second)
+			_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries)
+			require.Equal(t, before, fleet.requests.Load())
+		})
+	}
+}
+
+func TestUnavailableClaimEndsTheTurn(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.failureMode.Store(1)
+	for i := range 2 {
+		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
+		require.NoError(t, err)
+		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+		require.NoError(t, err)
+	}
+	retries := newSyncRetries(noJitter)
+	fleet.pass(ctx, retries)
+	require.Equal(t, int64(1), fleet.requests.Load())
+	status, ok := retries.FederationSyncRetry(project.ID)
+	require.True(t, ok)
+	require.Equal(t, http.StatusInternalServerError, status.HTTPStatus)
+	fleet.now = fleet.now.Add(10 * time.Second)
+	fleet.pass(ctx, retries)
+	require.Equal(t, int64(1), fleet.requests.Load())
 }
 
 func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {

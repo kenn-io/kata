@@ -411,6 +411,20 @@ func (c *Client) AckRelayDeliveries(ctx context.Context, projectID, epoch int64,
 // Keep the replication error body bounded before the generated runtime reads it.
 type replicationDoer struct{ client *http.Client }
 
+type replicationBody struct{ io.ReadCloser }
+
+type replicationReadError struct{ error }
+
+func (e replicationReadError) Unwrap() error { return e.error }
+
+func (b replicationBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return n, replicationReadError{err}
+	}
+	return n, err
+}
+
 func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	resp, err := d.client.Do(req.WithContext(ctx)) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
@@ -435,6 +449,7 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 		_ = resp.Body.Close()
 		return nil, err
 	}
+	resp.Body = replicationBody{resp.Body}
 	return resp, nil
 }
 
