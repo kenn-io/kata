@@ -3,6 +3,7 @@ package federation_test
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -25,7 +26,7 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
-			root, relay, leaf, _ := relayResetHierarchy(t, backend)
+			root, relay, leaf, pin := relayResetHierarchy(t, backend)
 			var mode atomic.Int32
 			var pushRejected atomic.Bool
 			handler := *root.handler.Load()
@@ -56,21 +57,22 @@ func TestRelayArtifactOnly404KeepsDescendants(t *testing.T) {
 			var issue db.Issue
 			require.True(t, t.Run("pull_404", func(t *testing.T) {
 				mode.Store(artifact404ProxyPull)
-				issue = createRootIssue(t, root, "Issue")
-				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-				require.NoError(t, err)
-				err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
-				require.Error(t, err)
-				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
-				require.NoError(t, err)
-				require.False(t, binding.RelayConfig.UpstreamRevoked)
-				status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-				require.NoError(t, err)
-				require.NotNil(t, status.LastError)
-				require.Contains(t, *status.LastError, "relay artifact exchange failed")
-				syncRelayMatrixNode(t, leaf)
-				_, err = leaf.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-				require.NoError(t, err)
+				for i := range 3 {
+					issue = createRootIssue(t, root, fmt.Sprintf("Issue %d", i))
+					binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+					require.Error(t, err)
+					binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					require.False(t, binding.RelayConfig.UpstreamRevoked)
+					status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+					require.NoError(t, err)
+					require.NotNil(t, status.LastError)
+					require.Contains(t, *status.LastError, "relay artifact exchange failed")
+					syncRelayMatrixNode(t, leaf)
+					requireRootIssueSet(t, leaf, root.project.UID, pin, []db.Issue{issue}, nil)
+				}
 			}))
 			mode.Store(artifact404ProxyNormal)
 			syncRelayMatrixNode(t, relay)
