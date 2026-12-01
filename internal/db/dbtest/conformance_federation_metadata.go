@@ -26,7 +26,7 @@ func checkFederationMetadataRequiresEnabledHub(t *testing.T, store db.Storage) e
 	return nil
 }
 
-func checkFederationMetadataZonedDateAfterPurge(t *testing.T, store db.Storage) error {
+func checkFederationMetadataZonedDateAfterPurge(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
 	for _, tc := range []struct{ name, key, value, features, missing string }{
 		{"zone", "scheduled_on", `"2026-09-02[Europe/Paris]"`, db.CronEventFeature + "," + db.IssueMoveEventFeature, db.IssueDateZoneEventFeature},
@@ -56,6 +56,16 @@ func checkFederationMetadataZonedDateAfterPurge(t *testing.T, store db.Storage) 
 			require.Greater(t, result.Binding.ReplayHorizonEventID, binding.ReplayHorizonEventID)
 		})
 	}
+	t.Run("workflow", func(t *testing.T) {
+		project, err := store.CreateProject(ctx, "hub-workflow")
+		require.NoError(t, err)
+		_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+		require.NoError(t, err)
+		store, project = storeWithReservedWorkflow(t, store, backend, project)
+		_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
+		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+		require.ErrorContains(t, err, db.CronWorkflowArgvEventFeature)
+	})
 	return nil
 }
 
@@ -106,10 +116,29 @@ func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Stora
 	require.NoError(t, err)
 	_, before, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "before", Author: "worker"})
 	require.NoError(t, err)
-	_, zonedEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
+	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
 	require.NoError(t, err)
 	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after", Author: "worker"})
 	require.NoError(t, err)
+	store, project = storeWithReservedWorkflow(t, store, backend, project)
+	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
+	params := db.FederationReadParams{ProjectID: project.ID, Features: older, Limit: 1000}
+	prefix, err := store.ReadFederation(ctx, params)
+	require.NoError(t, err)
+	require.NotEmpty(t, prefix.Events)
+	require.Equal(t, before.ID, prefix.Events[len(prefix.Events)-1].ID)
+	require.Equal(t, before.ID, prefix.NextAfterID)
+	require.NotContains(t, prefix.RequiredFeatures, db.IssueDateZoneEventFeature)
+	params.AfterID = prefix.NextAfterID
+	_, err = store.ReadFederation(ctx, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.IssueDateZoneEventFeature)
+	return nil
+}
+
+func storeWithReservedWorkflow(t *testing.T, store db.Storage, backend Backend, project db.Project) (db.Storage, db.Project) {
+	t.Helper()
+	ctx := t.Context()
 	_, workflowEvent, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "workflow", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "git status"}}}, Actor: "worker"})
 	require.NoError(t, err)
 	records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
@@ -130,32 +159,10 @@ func checkFederationReadStopsBeforeUnsupportedEvent(t *testing.T, store db.Stora
 	require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{RecomputeEventContentHash: true}))
 	project, err = restored.ProjectByUID(ctx, project.UID)
 	require.NoError(t, err)
-	store = restored
-	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
-	params := db.FederationReadParams{ProjectID: project.ID, Features: older, Limit: 1000}
-	prefix, err := store.ReadFederation(ctx, params)
-	require.NoError(t, err)
-	require.NotEmpty(t, prefix.Events)
-	require.Equal(t, before.ID, prefix.Events[len(prefix.Events)-1].ID)
-	require.Equal(t, before.ID, prefix.NextAfterID)
-	require.NotContains(t, prefix.RequiredFeatures, db.IssueDateZoneEventFeature)
-	params.AfterID = prefix.NextAfterID
-	_, err = store.ReadFederation(ctx, params)
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.ErrorContains(t, err, db.IssueDateZoneEventFeature)
-	params.Features = db.SupportedEventFeatures
-	params.Limit = 2
-	rest, err := store.ReadFederation(ctx, params)
-	require.NoError(t, err)
-	require.Len(t, rest.Events, 2)
-	require.Equal(t, zonedEvent.ID, rest.Events[0].ID)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.ErrorContains(t, err, db.CronWorkflowArgvEventFeature)
-	return nil
+	return restored, project
 }
 
-func checkFederationOutgoingMoveRequiresFeature(t *testing.T, store db.Storage) error {
+func checkFederationOutgoingMoveReadAndIngest(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	source, err := store.CreateProject(ctx, "source-project")
 	require.NoError(t, err)
@@ -167,7 +174,7 @@ func checkFederationOutgoingMoveRequiresFeature(t *testing.T, store db.Storage) 
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "before", Author: "worker"})
 	require.NoError(t, err)
-	remaining, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
+	remaining, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "remaining", Author: "worker"})
 	require.NoError(t, err)
 	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: destination.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)

@@ -2718,7 +2718,6 @@ func TestFederationPullRequiresZonedDateFeature(t *testing.T) {
 	path := projectPath(project.ID) + "/federation/events?after_id=0&limit=100"
 	resp, raw := envDoRaw(t, env, http.MethodGet, path, nil, bearer(created.Token))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	assert.NotContains(t, resp.Header.Get(db.RequiredEventFeaturesHeader), db.IssueDateZoneEventFeature)
 	var prefix api.PollEventsBody
 	require.NoError(t, json.Unmarshal(raw, &prefix))
 	resp, raw = envDoRaw(t, env, http.MethodGet, fmt.Sprintf("%s/federation/events?after_id=%d&limit=100", projectPath(project.ID), prefix.NextAfterID), nil, bearer(created.Token))

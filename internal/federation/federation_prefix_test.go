@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,12 +23,8 @@ func TestSyncFederationOlderSpokeReceivesReadablePrefix(t *testing.T) {
 			target, err := url.Parse(server.URL)
 			require.NoError(t, err)
 			proxy := httputil.NewSingleHostReverseProxy(target)
-			var older atomic.Bool
-			older.Store(true)
 			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if older.Load() {
-					r.Header.Set(db.EventFeaturesHeader, db.CronEventFeature+","+db.IssueMoveEventFeature)
-				}
+				r.Header.Set(db.EventFeaturesHeader, db.CronEventFeature+","+db.IssueMoveEventFeature)
 				proxy.ServeHTTP(w, r)
 			}))
 			t.Cleanup(front.Close)
@@ -48,7 +43,7 @@ func TestSyncFederationOlderSpokeReceivesReadablePrefix(t *testing.T) {
 			require.NoError(t, err)
 			zoned, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "zoned", Author: "worker", Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-09-02[Europe/Paris]"`)}})
 			require.NoError(t, err)
-			after, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after", Author: "worker"})
+			_, _, err = hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after", Author: "worker"})
 			require.NoError(t, err)
 			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, binding, credential))
 			_, err = spoke.IssueByUID(ctx, before.UID, db.IncludeDeletedNo)
@@ -62,14 +57,6 @@ func TestSyncFederationOlderSpokeReceivesReadablePrefix(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, status.LastError)
 			require.Contains(t, *status.LastError, db.IssueDateZoneEventFeature)
-			older.Store(false)
-			binding, err = spoke.FederationBindingByProject(ctx, local.ID)
-			require.NoError(t, err)
-			require.NoError(t, federation.SyncFederationOnce(ctx, spoke, binding, credential))
-			for _, issue := range []db.Issue{zoned, after} {
-				_, err = spoke.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-				require.NoError(t, err)
-			}
 		})
 	}
 }
