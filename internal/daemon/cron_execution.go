@@ -64,14 +64,19 @@ func checkCronExecution(ctx context.Context, cfg ServerConfig, project db.Projec
 		if readErr != nil {
 			return readErr
 		}
-		// Only the current notify action is exempt. Adapters refresh current
-		// definitions before launch; an older reference counts as execution.
-		notify := in.Body.DefinitionEventUID != nil &&
-			strings.EqualFold(*in.Body.DefinitionEventUID, job.DefinitionEventUID) &&
-			job.Definition.Action.Kind == "notify"
+		// Only the current revision can be verified against the stored job row.
+		// Adapters refresh current definitions before launch; an outdated
+		// reference cannot prove whether it is a notify action or invokes
+		// another member's workflow.
+		current := in.Body.DefinitionEventUID != nil &&
+			strings.EqualFold(*in.Body.DefinitionEventUID, job.DefinitionEventUID)
+		notify := current && job.Definition.Action.Kind == "notify"
 		if !notify {
 			if !executionEligible(config.CronExecuteMode(policy.Mode), policy.MemberActor, job.Author) {
 				return cronExecutionRefusal(policy, "job", id)
+			}
+			if !current {
+				return cronExecutionStaleDefinition(policy, "job", id)
 			}
 			if job.Definition.Action.WorkflowUID != "" {
 				workflows = append(workflows, job.Definition.Action.WorkflowUID)
@@ -82,7 +87,7 @@ func checkCronExecution(ctx context.Context, cfg ServerConfig, project db.Projec
 		workflows = append(workflows, *in.Body.WorkflowUID)
 	}
 	for _, id := range workflows {
-		workflow, readErr := cfg.DB.CronWorkflow(ctx, project.ID, id)
+		workflow, readErr := cfg.DB.CronWorkflowMetadata(ctx, project.ID, id)
 		if errors.Is(readErr, db.ErrNotFound) {
 			return cronExecutionMissingDefinition(policy, "workflow", id)
 		}
@@ -114,6 +119,10 @@ func cronExecutionRefusal(policy api.CronExecutionPolicy, kind, id string) error
 
 func cronExecutionMissingDefinition(policy api.CronExecutionPolicy, kind, id string) error {
 	return api.NewError(403, "cron_execution_not_enabled", fmt.Sprintf("%s %s definition was not found on this daemon for this replicated project", kind, id), "Check the definition UID and sync this replica before retrying.", map[string]any{"mode": policy.Mode, "member_actor": policy.MemberActor})
+}
+
+func cronExecutionStaleDefinition(policy api.CronExecutionPolicy, kind, id string) error {
+	return api.NewError(403, "cron_execution_not_enabled", fmt.Sprintf("%s %s definition revision is outdated on this daemon for this replicated project", kind, id), "Refresh the definition before retrying.", map[string]any{"mode": policy.Mode, "member_actor": policy.MemberActor})
 }
 
 // CronExecutionWarnings describes unmatched or ineffective overrides once at

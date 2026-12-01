@@ -263,6 +263,134 @@ func TestCronExecutionExistingRun(t *testing.T) {
 	require.Equal(t, finished, unchanged)
 }
 
+func TestCronExecutionHeldLegacyWorkflow(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		document string
+		inEvent  bool
+	}{
+		{name: "null steps", document: `{"version":1,"steps":null}`},
+		{name: "argv step", document: `{"version":1,"steps":[{"key":"reserved","kind":"argv"}]}`},
+		{name: "retained null definition", document: `null`, inEvent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CronExecution = config.CronConfig{ReplicaExecute: "owned"} })
+			project := seedProject(t, env, "company-project")
+			def := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
+			ownedWF, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Owned Legacy", Actor: "company-member", Definition: def})
+			require.NoError(t, err)
+			foreignWF, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Foreign Legacy", Actor: "other-member", Definition: def})
+			require.NoError(t, err)
+			for _, wf := range []db.CronWorkflow{ownedWF, foreignWF} {
+				if tc.inEvent {
+					var payload string
+					require.NoError(t, env.DB.QueryRowContext(t.Context(), `SELECT payload FROM events WHERE uid = ?`, wf.DefinitionEventUID).Scan(&payload))
+					var body db.CronDefinitionEvent
+					require.NoError(t, json.Unmarshal([]byte(payload), &body))
+					body.Definition = []byte(tc.document)
+					heldPayload, err := json.Marshal(body)
+					require.NoError(t, err)
+					_, err = env.DB.ExecContext(t.Context(), `UPDATE events SET payload = ? WHERE uid = ?`, string(heldPayload), wf.DefinitionEventUID)
+					require.NoError(t, err)
+				} else {
+					_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_workflows SET definition_json = ? WHERE uid = ?`, tc.document, wf.UID)
+					require.NoError(t, err)
+				}
+			}
+			executionBinding(t, env.DB, project, db.FederationRoleSpoke, true, false)
+
+			// First completion report for the member's own held legacy workflow succeeds.
+			doneRun := cronHTTPUID(t)
+			status, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, doneRun), map[string]any{
+				"actor": "observer", "workflow_uid": ownedWF.UID, "workflow_definition_event_uid": ownedWF.DefinitionEventUID,
+				"status": "succeeded", "summary": map[string]any{"version": 1}, "expected_revision": 0,
+			})
+			require.Equalf(t, 200, status, "%s", raw)
+
+			// A fresh start for the held legacy workflow is still rejected by storage as unsupported.
+			startRun := cronHTTPUID(t)
+			status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, startRun), map[string]any{
+				"actor": "observer", "workflow_uid": ownedWF.UID, "workflow_definition_event_uid": ownedWF.DefinitionEventUID,
+				"status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0,
+			})
+			require.Equalf(t, 400, status, "%s", raw)
+
+			// Another member's held legacy workflow remains refused with 403.
+			foreignRun := cronHTTPUID(t)
+			status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, foreignRun), map[string]any{
+				"actor": "observer", "workflow_uid": foreignWF.UID, "workflow_definition_event_uid": foreignWF.DefinitionEventUID,
+				"status": "succeeded", "summary": map[string]any{"version": 1}, "expected_revision": 0,
+			})
+			require.Equalf(t, 403, status, "%s", raw)
+		})
+	}
+}
+
+func TestCronExecutionStaleJobRevision(t *testing.T) {
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.CronExecution = config.CronConfig{ReplicaExecute: "owned"} })
+	project := seedProject(t, env, "company-project")
+	wfDef := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}}
+	foreignWF, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Foreign", Actor: "other-member", Definition: wfDef})
+	require.NoError(t, err)
+	ownedWF, _, err := env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Owned", Actor: "company-member", Definition: wfDef})
+	require.NoError(t, err)
+
+	// Job starts referencing a foreign workflow, then switches to a prompt.
+	foreignActionDef := cronHTTPDefinition(t)
+	foreignActionDef.Action = cron.Action{Kind: "execute", WorkflowUID: foreignWF.UID}
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Switched", Actor: "company-member", Definition: foreignActionDef})
+	require.NoError(t, err)
+	staleEventUID := job.DefinitionEventUID
+	promptDef := cronHTTPDefinition(t)
+	job, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, ExpectedEventUID: staleEventUID, Name: job.Name, Actor: "company-member", Definition: promptDef})
+	require.NoError(t, err)
+
+	// A second owned job starts a run before switching to a prompt so updates to existing runs stay covered.
+	ownedActionDef := cronHTTPDefinition(t)
+	ownedActionDef.Action = cron.Action{Kind: "execute", WorkflowUID: ownedWF.UID}
+	existingJob, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "InFlight", Actor: "company-member", Definition: ownedActionDef})
+	require.NoError(t, err)
+	executionBinding(t, env.DB, project, db.FederationRoleSpoke, true, false)
+
+	existingRun := cronHTTPUID(t)
+	existingPath := fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, existingRun)
+	status, raw := cronHTTP(t, env, http.MethodPut, existingPath, map[string]any{
+		"actor": "observer", "job_uid": existingJob.UID, "definition_event_uid": existingJob.DefinitionEventUID,
+		"status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0,
+	})
+	require.Equalf(t, 200, status, "%s", raw)
+	_, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: existingJob.UID, ExpectedEventUID: existingJob.DefinitionEventUID, Name: existingJob.Name, Actor: "company-member", Definition: promptDef})
+	require.NoError(t, err)
+
+	// Reporting the older job revision without workflow_uid must be refused for both starts and first completion reports.
+	for _, runStatus := range []string{"running", "succeeded"} {
+		runUID := cronHTTPUID(t)
+		status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, runUID), map[string]any{
+			"actor": "observer", "job_uid": job.UID, "definition_event_uid": staleEventUID,
+			"status": runStatus, "summary": map[string]any{"version": 1}, "expected_revision": 0,
+		})
+		require.Equalf(t, 403, status, "status %s: %s", runStatus, raw)
+		var problem api.ErrorEnvelope
+		require.NoError(t, json.Unmarshal(raw, &problem))
+		require.Equal(t, "cron_execution_not_enabled", problem.Error.Code)
+		require.Contains(t, problem.Error.Hint, "Refresh")
+	}
+
+	// After refreshing to the current prompt revision, a fresh start succeeds.
+	status, raw = cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", project.ID, cronHTTPUID(t)), map[string]any{
+		"actor": "observer", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID,
+		"status": "running", "summary": map[string]any{"version": 1}, "expected_revision": 0,
+	})
+	require.Equalf(t, 200, status, "%s", raw)
+
+	// An existing run started on the earlier revision can still finish after the job is edited.
+	status, raw = cronHTTP(t, env, http.MethodPut, existingPath, map[string]any{
+		"actor": "observer", "job_uid": existingJob.UID, "definition_event_uid": existingJob.DefinitionEventUID,
+		"status": "succeeded", "summary": map[string]any{"version": 1}, "expected_revision": 1,
+	})
+	require.Equalf(t, 200, status, "%s", raw)
+}
+
 func TestCronExecutionOverrideFollowsCurrentName(t *testing.T) {
 	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
 		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all", Projects: []config.CronProjectConfig{{Name: "company-project", Execute: "none"}, {Name: " spoke-project ", Execute: "owned"}}}
@@ -312,11 +440,11 @@ func (s executionReadErrorStore) CronJob(ctx context.Context, id int64, job stri
 	}
 	return s.Storage.CronJob(ctx, id, job)
 }
-func (s executionReadErrorStore) CronWorkflow(ctx context.Context, id int64, workflow string) (db.CronWorkflow, error) {
+func (s executionReadErrorStore) CronWorkflowMetadata(ctx context.Context, id int64, workflow string) (db.CronDefinition, error) {
 	if s.fail == "workflow" {
-		return db.CronWorkflow{}, errors.New("lookup unavailable")
+		return db.CronDefinition{}, errors.New("lookup unavailable")
 	}
-	return s.Storage.CronWorkflow(ctx, id, workflow)
+	return s.Storage.CronWorkflowMetadata(ctx, id, workflow)
 }
 func TestCronExecutionLookupErrors(t *testing.T) {
 	env := testenv.New(t)
