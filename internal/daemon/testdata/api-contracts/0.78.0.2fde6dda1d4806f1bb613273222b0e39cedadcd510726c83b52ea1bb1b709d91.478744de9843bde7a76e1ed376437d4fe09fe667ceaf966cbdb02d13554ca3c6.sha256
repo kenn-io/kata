@@ -1,0 +1,1 @@
+Notify accepts replace, and replace false refuses to overwrite a held request with a conflict.

@@ -14,6 +14,7 @@ type NotifyIssueRequest struct {
 		Message   string `json:"message" required:"true"`
 		Broadcast bool   `json:"broadcast,omitzero"`
 		Teammates bool   `json:"teammates,omitzero"`
+		Replace   *bool  `json:"replace,omitempty" doc:"false answers 409 notification_held instead of replacing the recipient's held request; absent means true"`
 	}
 }
 
