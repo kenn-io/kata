@@ -26,12 +26,6 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 
 	arrived := make(chan struct{}, sqliteMaxOpenConns)
 	release := make(chan struct{})
-	released := false
-	defer func() {
-		if !released {
-			close(release)
-		}
-	}()
 	d.relayMeasureStage = func(ctx context.Context) error {
 		arrived <- struct{}{}
 		select {
@@ -60,7 +54,6 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	_, _, err = d.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: other.ID, Title: "Concurrent issue", Author: "tester"})
 	require.NoError(t, err)
 	close(release)
-	released = true
 	for range sqliteMaxOpenConns {
 		require.NoError(t, <-results)
 	}

@@ -23,7 +23,6 @@ func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.Re
 	}
 	defer d.relayMeasureTurn.release()
 	var size db.RelayCheckpointSize
-	// Measurement is a read; keep its snapshot out of the write queue.
 	err := d.RetryTransient(ctx, func() error {
 		tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
