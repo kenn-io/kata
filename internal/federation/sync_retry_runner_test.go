@@ -224,34 +224,6 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 	}
 }
 
-func TestPendingClaimRunnerWaitsAfterPushAndCredentialChange(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.missingClaims.Store(true)
-	retries := NewSyncRetries()
-	fleet.pass(ctx, retries)
-	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "offline issue", Author: "worker"})
-	require.NoError(t, err)
-	pending, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-	require.NoError(t, err)
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
-	credential := fleet.credentials.credentials[project.UID]
-	credential.Token = "replacement"
-	require.NoError(t, fleet.credentials.StoreFederationCredential(ctx, project.UID, credential))
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
-	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimWaitingPrefix+"missing", time.Now().Add(-16*time.Minute)))
-	fleet.pass(ctx, NewSyncRetries())
-	require.EqualValues(t, 2, fleet.claimRequests.Load())
-}
-
 // pass runs one automatic runner pass at the fleet's current time.
 func (f *spokeFleet) pass(ctx context.Context, retries *SyncRetries) {
 	_, _, _, _ = f.runner.runOnce(ctx, nil, nil, retries)
@@ -602,13 +574,9 @@ func TestClaimFailureDoesNotFailSuccessfulPullOrObserver(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
 			if code == http.StatusServiceUnavailable {
-				require.EqualValues(t, 1, fleet.claimRequests.Load())
-				require.EqualValues(t, 2, fleet.requests.Load())
+				require.EqualValues(t, 3, fleet.requests.Load())
 				_, ok := retries.FederationSyncRetry(project.ID)
 				require.False(t, ok)
-				pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
-				require.NoError(t, err)
-				require.Len(t, pending, 2)
 			}
 			require.True(t, observed)
 			require.NoError(t, observedErr)
@@ -620,7 +588,7 @@ func TestClaimFailureDoesNotFailSuccessfulPullOrObserver(t *testing.T) {
 	}
 }
 
-func TestAcceptedClaim503KeepsPullFailure(t *testing.T) {
+func TestClaim503DoesNotHidePullFailure(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]

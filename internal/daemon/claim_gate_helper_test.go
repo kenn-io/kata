@@ -533,6 +533,7 @@ func TestRequireDeletedHistoryAccessMapsRefusalsToNotFoundAndKeepsHubErrors(t *t
 	tests := []struct {
 		name       string
 		hubStatus  int // zero: spoke with push disabled, no hub involved
+		hubCode    string
 		wantStatus int
 		wantCode   string
 	}{
@@ -540,6 +541,7 @@ func TestRequireDeletedHistoryAccessMapsRefusalsToNotFoundAndKeepsHubErrors(t *t
 		{name: "hub rate limit keeps its status", hubStatus: http.StatusTooManyRequests, wantStatus: http.StatusTooManyRequests, wantCode: "server_busy"},
 		{name: "hub claim refusal keeps its status", hubStatus: http.StatusConflict, wantStatus: http.StatusConflict, wantCode: "hub_claim_failed"},
 		{name: "hub unauthorized reports a rejected hub credential", hubStatus: http.StatusUnauthorized, wantStatus: http.StatusBadGateway, wantCode: "hub_credential_rejected"},
+		{name: "hub invalid credential reports a rejected hub credential", hubStatus: http.StatusForbidden, hubCode: "auth_invalid", wantStatus: http.StatusBadGateway, wantCode: "hub_credential_rejected"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -552,6 +554,9 @@ func TestRequireDeletedHistoryAccessMapsRefusalsToNotFoundAndKeepsHubErrors(t *t
 			} else {
 				hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					code := "hub_rejected"
+					if tt.hubCode != "" {
+						code = tt.hubCode
+					}
 					if tt.hubStatus == http.StatusTooManyRequests {
 						code = "admission_limited"
 					}

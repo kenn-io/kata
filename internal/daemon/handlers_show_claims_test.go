@@ -814,6 +814,7 @@ func testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t *testing.T, status int
 	require.Len(t, body.PendingClaims, 1)
 	assert.Equal(t, pending.RequestUID, body.PendingClaims[0].RequestUID)
 	assert.Nil(t, body.PendingClaims[0].LastError)
+	assert.Nil(t, body.PendingClaims[0].LastAttemptAt)
 
 	body = getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.Len(t, body.PendingClaims, 1)
