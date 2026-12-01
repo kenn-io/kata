@@ -32,7 +32,6 @@ func TestFederationStatusSyncRetryPresentation(t *testing.T) {
 			cmd := &cobra.Command{}
 			cmd.SetOut(&human)
 			require.NoError(t, printFederationStatus(cmd, body))
-			require.Contains(t, human.String(), tc.human)
 			require.Contains(t, human.String(), "  last error: none\n  "+tc.human+"\n")
 			cmd.SetOut(&agent)
 			require.NoError(t, printFederationStatusAgent(cmd, body))
