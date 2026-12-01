@@ -518,7 +518,11 @@ change. These workflows remain unavailable to adapters and cannot be shown or
 used in new jobs or fresh running observations. Terminal run evidence can still
 reference an exact held revision. Ordinary workflow lists omit held workflows and
 show supported siblings; the list response names the omitted UIDs in
-`held_workflow_uids`, which is absent when none are held. Federation snapshots and adoption fail when a held
+`held_workflow_uids`, which is absent when none are held. That list also names
+a workflow whose latest retained revision storage cannot represent, such as a
+`null` definition kept by an owner restore without a workflow row, until a
+newer supported revision or a tombstone replaces it; creating a supported
+workflow with that UID replaces it. Federation snapshots and adoption fail when a held
 workflow row or retained unsupported workflow event exists. Project merge also
 refuses retained unsupported workflow events. `kata cron workflow show` reports
 a validation failure for a held definition.
