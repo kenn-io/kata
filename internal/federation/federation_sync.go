@@ -2019,12 +2019,8 @@ func (r *Runner) runOnce(
 		if turn.pushed && !turn.remaining {
 			markSourcePushed(awaiting, spoke.binding.HubProjectUID)
 		}
-		delete(continuing, spoke.binding.ProjectID)
-		if turn.more && (turn.err == nil || turn.claimOnlyError) {
+		if updateContinuation(continuing, spoke.binding.ProjectID, turn, claimFailed) {
 			remaining = withProject(remaining, spoke.binding.ProjectID)
-			if continuing != nil {
-				continuing[spoke.binding.ProjectID] = claimFailed || turn.claimOnlyError
-			}
 		}
 		if turn.err != nil {
 			sources, err := pendingMoveSources(ctx, r.DB, spoke.binding.ProjectID, turn.err)
@@ -2067,12 +2063,8 @@ func (r *Runner) runOnce(
 			if turn.pushed && !turn.remaining {
 				markSourcePushed(awaiting, refused.spoke.binding.HubProjectUID)
 			}
-			delete(continuing, refused.spoke.binding.ProjectID)
-			if turn.more && (turn.err == nil || turn.claimOnlyError) {
+			if updateContinuation(continuing, refused.spoke.binding.ProjectID, turn, claimFailed) {
 				remaining = withProject(remaining, refused.spoke.binding.ProjectID)
-				if continuing != nil {
-					continuing[refused.spoke.binding.ProjectID] = claimFailed || turn.claimOnlyError
-				}
 			}
 			if turn.err != nil {
 				sources, err := pendingMoveSources(ctx, r.DB, refused.spoke.binding.ProjectID, turn.err)
@@ -2088,6 +2080,19 @@ func (r *Runner) runOnce(
 		}
 	}
 	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+}
+
+// updateContinuation keeps a successful full pull moving, including when
+// independent work in the same turn failed.
+func updateContinuation(continuing map[int64]bool, projectID int64, turn spokeTurn, claimFailed bool) bool {
+	delete(continuing, projectID)
+	if !turn.more {
+		return false
+	}
+	if continuing != nil {
+		continuing[projectID] = claimFailed || turn.claimFailed
+	}
+	return true
 }
 
 // retryBlocked reports whether a retry schedule holds the spoke back from this
@@ -2130,13 +2135,13 @@ type hubPullRetriesContextKey struct{}
 // throttles never pause unrelated pulls, and pull cooldowns never block claims
 // or pushes.
 type hubPullRetryContext struct {
-	retries        *SyncRetries
-	interval       time.Duration
-	now            func() time.Time
-	pullSkipped    atomic.Bool
-	more           atomic.Bool
-	skipClaims     bool
-	claimOnlyError bool
+	retries     *SyncRetries
+	interval    time.Duration
+	now         func() time.Time
+	pullSkipped atomic.Bool
+	more        atomic.Bool
+	skipClaims  bool
+	claimFailed bool
 }
 
 func withHubPullRetries(ctx context.Context, pull *hubPullRetryContext) context.Context {
@@ -2279,9 +2284,9 @@ type awaitingMoveSource struct {
 // spokeTurn is the outcome of one spoke's sync turn. denied reports that the
 // drain admission refused the turn, and retry fires when it may admit one.
 type spokeTurn struct {
-	remaining      bool
-	more           bool
-	claimOnlyError bool
+	remaining   bool
+	more        bool
+	claimFailed bool
 	// pushed reports that the turn delivered its pending events to the hub,
 	// even when err holds a failed pull or claim retry.
 	pushed bool
@@ -2313,7 +2318,7 @@ func (r *Runner) runSpokeTurn(
 	}
 	var turn spokeTurn
 	var identity retryTurnIdentity
-	pullCtx := &hubPullRetryContext{retries: retries, interval: r.effectiveInterval(), now: r.refusalNow, skipClaims: skipClaims}
+	pullCtx := &hubPullRetryContext{retries: retries, interval: r.effectiveInterval(), now: r.refusalNow, skipClaims: skipClaims, claimFailed: claimFailed}
 	func() {
 		if drain != nil {
 			defer drain.Release()
@@ -2321,7 +2326,7 @@ func (r *Runner) runSpokeTurn(
 		turn.remaining, turn.pushed, identity, turn.err = r.runSpoke(withHubPullRetries(ctx, pullCtx), spoke, credentialStore, validateLease, drain)
 	}()
 	turn.more = pullCtx.more.Load()
-	turn.claimOnlyError = pullCtx.claimOnlyError
+	turn.claimFailed = pullCtx.claimFailed
 	now := r.refusalNow()
 	pullSkipped := pullCtx.pullSkipped.Load()
 	if turn.err != nil || !pullSkipped {
@@ -2417,7 +2422,8 @@ func (r *Runner) runSpoke(
 		}
 		pullCtx := hubPullRetriesFromContext(ctx)
 		pullSkipped := pullCtx != nil && pullCtx.pullSkipped.Load()
-		if r.OnSpokeResult != nil && (resultErr != nil || !pullSkipped) && (!remaining || resultErr != nil) && !errors.Is(resultErr, errFederationRunnerLeaseInvalid) {
+		claimStillFailed := pullCtx != nil && pullCtx.skipClaims && pullCtx.claimFailed
+		if r.OnSpokeResult != nil && (resultErr != nil || (!pullSkipped && !claimStillFailed)) && (!remaining || resultErr != nil) && !errors.Is(resultErr, errFederationRunnerLeaseInvalid) {
 			r.OnSpokeResult(spoke.binding.ProjectID, resultErr)
 		}
 	}()
@@ -2477,9 +2483,8 @@ func (r *Runner) runSpoke(
 			errs = append(errs, err)
 		}
 	}
-	if pullCtx != nil && claimErr != nil && syncErr == nil && len(errs) == 1 {
-		reason, _, _ := classifySyncRetry(claimErr)
-		pullCtx.claimOnlyError = reason == ""
+	if pullCtx != nil && claimErr != nil {
+		pullCtx.claimFailed = true
 	}
 	return remaining, pushed, identity, errors.Join(errs...)
 }
@@ -2870,7 +2875,7 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 			case <-polls.changed:
 				only = polls.takeChanged(only)
 			case <-r.Wake.readyC():
-				only, woken = mergeWake(only, r.Wake)
+				only, woken = mergeWake(only, r.Wake, continuing)
 			default:
 			}
 			continue
@@ -2924,13 +2929,17 @@ func (r *Runner) awaitPass(ctx context.Context, tick <-chan time.Time, polls *hu
 
 // mergeWake adds the pending wakes to only and reports whether any were
 // pending. A wake for every spoke widens the pass to every spoke.
-func mergeWake(only map[int64]bool, wake *WakeQueue) (map[int64]bool, bool) {
+func mergeWake(only map[int64]bool, wake *WakeQueue, continuing map[int64]bool) (map[int64]bool, bool) {
 	woken, projects := wake.take()
 	if !woken {
 		return only, false
 	}
 	if projects == nil {
+		clear(continuing)
 		return nil, true
+	}
+	for projectID := range projects {
+		delete(continuing, projectID)
 	}
 	merged := maps.Clone(only)
 	maps.Copy(merged, projects)

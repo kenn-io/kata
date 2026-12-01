@@ -25,6 +25,8 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/federationcoord"
 )
 
@@ -893,8 +895,12 @@ func TestOldHubCatchUpContinuesAfterClaimFailureWithoutRetryingClaim(t *testing.
 	var claims atomic.Int64
 	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
 		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
-			claims.Add(1)
-			w.WriteHeader(http.StatusNotFound)
+			if claims.Add(1) <= 2 {
+				w.WriteHeader(http.StatusNotFound)
+			} else {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"pending":true,"request_uid":"01HZNQ7VFPK1XGD8R5MABCD4EZ"}`)
+			}
 			return
 		}
 		hub.ServeHTTP(w, r)
@@ -910,16 +916,26 @@ func TestOldHubCatchUpContinuesAfterClaimFailureWithoutRetryingClaim(t *testing.
 		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
 		require.NoError(t, err)
 	}
-	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(error) {}})
+	var successfulResults atomic.Int64
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(error) {}, OnSpokeResult: func(_ int64, err error) {
+		if err == nil {
+			successfulResults.Add(1)
+		}
+	}})
 	//nolint:kennlint // sleeptest: waits for catch-up over real HTTP.
 	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 2002 }, 30*time.Second, 20*time.Millisecond)
 	require.EqualValues(t, 1, claims.Load(), "catch-up retried the claim on later pages")
+	//nolint:kennlint // sleeptest: observes result callbacks after the last page.
+	require.Never(t, func() bool { return successfulResults.Load() > 0 }, 300*time.Millisecond, 20*time.Millisecond, "catch-up reported success while the claim still failed")
 	status, err := h.spokeDB.FederationSyncStatusByProject(t.Context(), h.spokeProject.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastError, "catch-up cleared the failed claim's status")
 	h.wake.WakeProject(h.spokeProject.ID)
 	//nolint:kennlint // sleeptest: waits for an explicit wake over real HTTP.
 	require.Eventually(t, func() bool { return claims.Load() == 2 }, 5*time.Second, 20*time.Millisecond, "a later wake did not retry the claim")
+	h.wake.WakeProject(h.spokeProject.ID)
+	//nolint:kennlint // sleeptest: waits for the successful retry over real HTTP.
+	require.Eventually(t, func() bool { return successfulResults.Load() > 0 }, 5*time.Second, 20*time.Millisecond, "a successful claim retry did not report success")
 }
 
 func TestOldHubCatchUpDoesNotRetryPendingClaimPerPage(t *testing.T) {
@@ -949,4 +965,126 @@ func TestOldHubCatchUpDoesNotRetryPendingClaimPerPage(t *testing.T) {
 	//nolint:kennlint // sleeptest: waits for catch-up over real HTTP.
 	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 1002 }, 30*time.Second, 20*time.Millisecond)
 	require.EqualValues(t, 1, claims.Load(), "catch-up retried the pending claim on later pages")
+}
+
+func TestRunnerWakeRetriesClaimDuringCatchUp(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	var claims atomic.Int64
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			claims.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	h.createHubIssue(t, "claim target")
+	h.catchUp(t)
+	issues, err := h.spokeDB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: h.spokeProject.ID})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	_, err = h.spokeDB.EnqueuePendingClaim(t.Context(), pendingClaimParams(h.spokeDB, h.spokeProject.ID, issues[0].ShortID, "tester"))
+	require.NoError(t, err)
+	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	binding.PushEnabled = true
+	binding.Actor = "tester"
+	_, err = h.spokeDB.UpsertFederationBinding(t.Context(), binding)
+	require.NoError(t, err)
+	enrollment, err := h.hubDB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{Token: "wake-push-pull-token", SpokeInstanceUID: h.spokeDB.InstanceUID(), ProjectID: &h.hubProject.ID, Capabilities: "claim,push,pull", Actor: "tester"}) //nolint:gosec // test-only bearer token
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(h.spokeProject.UID, config.FederationCredential{HubURL: binding.HubURL, HubProjectID: h.hubProject.ID, Token: enrollment.Token, Capabilities: "claim,push,pull", Actor: "tester"}))
+	for i := range 1001 {
+		_, _, err = h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	var pages atomic.Int64
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(error) {}, OnPulledEvents: func(id int64, _ []db.Event) {
+		if id == h.spokeProject.ID && pages.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	}})
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("first page timed out")
+	}
+	require.EqualValues(t, 1, claims.Load())
+	_, _, err = h.spokeDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.spokeProject.ID, Title: "new local work", Author: "tester"})
+	h.wake.WakeProject(h.spokeProject.ID)
+	release <- struct{}{}
+	require.NoError(t, err)
+	//nolint:kennlint // sleeptest: waits for the page over real HTTP.
+	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 1003 }, 30*time.Second, 20*time.Millisecond)
+	//nolint:kennlint // sleeptest: waits for the wake over real HTTP.
+	require.Eventually(t, func() bool { return claims.Load() > 1 }, 10*time.Second, 20*time.Millisecond, "local write's wake did not retry the pending claim during catch-up")
+}
+
+func TestPostgresRunnerWakeRetriesClaimDuringCatchUp(t *testing.T) {
+	h := newHubSpokeHarness(t, true)
+	ctx := t.Context()
+	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+	t.Cleanup(cleanup)
+	spoke, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
+	var claims atomic.Int64
+	hubURL := h.front(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			claims.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	project, err := spoke.CreateProjectWithUID(ctx, "hub-project", h.hubProject.UID)
+	require.NoError(t, err)
+	binding, err := spoke.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hubURL, HubProjectID: h.hubProject.ID, HubProjectUID: h.hubProject.UID, Actor: "tester", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+	enrollment, err := h.hubDB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{Token: "postgres-push-pull-token", SpokeInstanceUID: spoke.InstanceUID(), ProjectID: &h.hubProject.ID, Capabilities: "claim,push,pull", Actor: "tester"}) //nolint:gosec // test-only bearer token
+	require.NoError(t, err)
+	credential := config.FederationCredential{HubURL: hubURL, HubProjectID: h.hubProject.ID, Token: enrollment.Token, Capabilities: "claim,push,pull", Actor: "tester"}
+	require.NoError(t, config.WriteFederationCredential(project.UID, credential))
+	h.createHubIssue(t, "claim target")
+	require.NoError(t, SyncFederationOnce(ctx, spoke, binding, credential))
+	issues, err := spoke.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	_, err = spoke.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issues[0].ShortID, Principal: db.ClaimPrincipal{HolderInstanceUID: spoke.InstanceUID(), Holder: "tester", ClientKind: "cli"}, ClaimKind: "hard", Now: time.Now().UTC()})
+	require.NoError(t, err)
+	for i := range 1001 {
+		_, _, err := h.hubDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	var pages atomic.Int64
+	h.startConfiguredRunner(t, &Runner{DB: spoke, Interval: time.Hour, OnError: func(error) {}, OnPulledEvents: func(id int64, _ []db.Event) {
+		if id == project.ID && pages.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	}})
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("first page timed out")
+	}
+	require.EqualValues(t, 1, claims.Load())
+	_, _, err = spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "new local work", Author: "tester"})
+	h.wake.WakeProject(project.ID)
+	release <- struct{}{}
+	require.NoError(t, err)
+	//nolint:kennlint // sleeptest: waits for the wake over real HTTP.
+	require.Eventually(t, func() bool { return claims.Load() > 1 }, 10*time.Second, 20*time.Millisecond, "local write's wake did not retry the pending claim during catch-up")
+	//nolint:kennlint // sleeptest: waits for the page over real HTTP.
+	require.Eventually(t, func() bool {
+		issues, err := spoke.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
+		return err == nil && len(issues) == 1003
+	}, 30*time.Second, 20*time.Millisecond)
 }
