@@ -11,8 +11,8 @@ import (
 func TestFoldParentLinksMatchFullScan(t *testing.T) {
 	indexed := FoldEvents(nil)
 	reference := FoldEvents(nil)
-	rng := rand.New(rand.NewSource(1349))
-	for i := 0; i < 2000; i++ {
+	rng := rand.New(rand.NewSource(1349)) //nolint:gosec // G404: reproducible regression fixture.
+	for i := range 2000 {
 		child := fmt.Sprintf("child-%d", rng.Intn(80))
 		parent := fmt.Sprintf("parent-%d", rng.Intn(8))
 		typ := "parent"
@@ -39,12 +39,12 @@ func BenchmarkFoldParentLinks(b *testing.B) {
 	for _, count := range []int{2000, 20000} {
 		b.Run(fmt.Sprintf("issues-%d", count), func(b *testing.B) {
 			events := make([]FoldEvent, 0, count+700)
-			for i := 0; i < count; i++ {
+			for i := range count {
 				e := testEvent("issue.created", int64(i+1), `{"title":"fixture","links":[{"type":"parent","to_issue_uid":"parent"}]}`)
 				e.IssueUID = fmt.Sprintf("issue-%d", i)
 				events = append(events, e)
 			}
-			for i := 0; i < 700; i++ {
+			for i := range 700 {
 				e := testEvent("issue.links_changed", int64(count+i+1), `{"parent_set_uid":"new-parent"}`)
 				e.IssueUID = fmt.Sprintf("issue-%d", i)
 				events = append(events, e)
