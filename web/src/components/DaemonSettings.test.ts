@@ -41,14 +41,14 @@ function daemon(initial: Settings) {
   return { fetcher, puts }
 }
 
-function refusing(message: string, field: string) {
+function refusing(message: string, field: string, initial = settings()) {
   return vi.fn<typeof fetch>(async (_input, init) =>
     init?.method === 'PUT'
       ? Response.json(
           { status: 422, error: { code: 'validation', message, data: { field } } },
           { status: 422 },
         )
-      : Response.json(settings()),
+      : Response.json(initial),
   )
 }
 
@@ -138,16 +138,16 @@ describe('DaemonSettings', () => {
   })
 
   test.each([
-    ['backup folder must be absolute', 'backup.dir', true],
-    ['invalid backup interval', 'backup.interval', false],
-  ])('marks the refused field and keeps the draft: %s', async (message, field, folderInvalid) => {
+    ['backup folder must be absolute', 'backup.dir', 'backups', '', true],
+    ['invalid backup interval', 'backup.interval', '/srv/backups', '5m', false],
+  ])('marks the refused field and keeps the draft: %s', async (message, field, folder, interval, folderInvalid) => {
     vi.useFakeTimers()
     render(DaemonSettings, {
-      props: { part: 'backups', postFetch: refusing(message, field) },
+      props: { part: 'backups', postFetch: refusing(message, field, settings({ backup: { dir: '', interval, retain: '' } })) },
     })
     await settle()
 
-    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: 'backups' } })
+    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: folder } })
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
 
@@ -155,7 +155,7 @@ describe('DaemonSettings', () => {
       screen.getByText(message.charAt(0).toUpperCase() + message.slice(1) + '.'),
     ).not.toBeNull()
     expect(screen.getByLabelText('Folder').getAttribute('aria-invalid') === 'true').toBe(folderInvalid)
-    expect(screen.getByLabelText('Folder')).toHaveProperty('value', 'backups')
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', folder)
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
   })
 
