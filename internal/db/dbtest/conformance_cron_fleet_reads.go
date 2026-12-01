@@ -178,7 +178,7 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 			break
 		}
 	}
-	page, err := store.ListCronRuns(ctx, db.CronRunList{BeforeUID: anchor.UID, CronRunFilters: db.CronRunFilters{Statuses: []string{"failed"}}})
+	page, err := store.ListCronRuns(ctx, db.CronRunList{BeforeUID: anchor.UID, Statuses: []string{"failed"}})
 	require.NoError(t, err)
 	wantIDs := []string{}
 	for _, record := range records {
@@ -226,12 +226,12 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 	// Retained run evidence can still be selected by a removed issue's UID.
 	issue, err := store.IssueByUID(ctx, issueUIDs[0], db.IncludeDeletedNo)
 	require.NoError(t, err)
-	before, err := store.ListCronRuns(ctx, db.CronRunList{CronRunFilters: db.CronRunFilters{IssueUIDs: []string{issue.UID}}})
+	before, err := store.ListCronRuns(ctx, db.CronRunList{IssueUIDs: []string{issue.UID}})
 	require.NoError(t, err)
 	require.NotEmpty(t, before)
 	_, _, _, err = store.SoftDeleteIssue(ctx, issue.ID, "operator", "")
 	require.NoError(t, err)
-	after, err := store.ListCronRuns(ctx, db.CronRunList{CronRunFilters: db.CronRunFilters{IssueUIDs: []string{strings.ToLower(issue.UID)}}})
+	after, err := store.ListCronRuns(ctx, db.CronRunList{IssueUIDs: []string{strings.ToLower(issue.UID)}})
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 

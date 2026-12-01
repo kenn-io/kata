@@ -15,7 +15,7 @@ func TestCronFleetSinceUTCYearBounds(t *testing.T) {
 	for _, timestamp := range []string{"9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"} {
 		at, err := time.Parse(time.RFC3339Nano, timestamp)
 		require.NoError(t, err)
-		_, err = NormalizeCronRunList(CronRunList{CronRunFilters: CronRunFilters{Since: &at}})
+		_, err = NormalizeCronRunList(CronRunList{Since: &at})
 		require.ErrorIs(t, err, cron.ErrInvalid)
 	}
 }
@@ -26,13 +26,13 @@ func drawCronFleetInput(ht *hegel.T) CronRunList {
 		return []string{hegel.Draw(ht, hegel.SampledFrom(values)), hegel.Draw(ht, hegel.SampledFrom(values)), hegel.Draw(ht, hegel.SampledFrom(values))}
 	}
 	since := time.Unix(int64(hegel.Draw(ht, hegel.Integers(0, 2000000000))), 1).In(time.FixedZone("offset", 3600))
-	return CronRunList{ProjectIDs: []int64{int64(hegel.Draw(ht, hegel.Integers(1, 1000))), int64(hegel.Draw(ht, hegel.Integers(1, 1000)))}, CronRunFilters: CronRunFilters{
+	return CronRunList{ProjectIDs: []int64{int64(hegel.Draw(ht, hegel.Integers(1, 1000))), int64(hegel.Draw(ht, hegel.Integers(1, 1000)))},
 		Statuses:       draw(states...),
 		IssueUIDs:      draw("01arz3ndektsv4rrffq69g5fa0", "01ARZ3NDEKTSV4RRFFQ69G5FA1"),
 		ExecutorLabels: draw("runtime-b", "runtime-a", "runtime\x00suffix"),
 		Teammates:      draw("runner-b", "runner-a"),
 		Since:          &since,
-	}}
+	}
 }
 
 // Contract: normalization leaves its input untouched and returns a canonical
@@ -68,7 +68,7 @@ func TestCronFleetFilterLabelBounds(t *testing.T) {
 		{"x", true}, {strings.Repeat("x", 256), true}, {strings.Repeat("界", 85), true},
 		{strings.Repeat("x", 257), false}, {strings.Repeat("界", 86), false}, {" \t", false}, {string([]byte{0xff}), false},
 	} {
-		_, err := NormalizeCronRunList(CronRunList{CronRunFilters: CronRunFilters{ExecutorLabels: []string{tc.label}}})
+		_, err := NormalizeCronRunList(CronRunList{ExecutorLabels: []string{tc.label}})
 		if tc.valid {
 			require.NoError(t, err, "%q", tc.label)
 		} else {

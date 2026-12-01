@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -30,9 +31,7 @@ func observeCronFleetRun(t *testing.T, env *testenv.Env, projectID int64, job db
 	t.Helper()
 	id := cronHTTPUID(t)
 	body := map[string]any{"actor": "operator", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "summary": map[string]any{"version": 1}, "expected_revision": 0}
-	for key, value := range fields {
-		body[key] = value
-	}
+	maps.Copy(body, fields)
 	code, raw := cronHTTP(t, env, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", projectID, id), body)
 	require.Equalf(t, 200, code, "%s", raw)
 	return id
