@@ -911,20 +911,12 @@
         >
           {#snippet general()}
             {#if daemonSettingsAvailable}
-              <DaemonSettings
-                part="general"
-                postFetch={searchSettingsPostFetch}
-                originStable={snapshot.origin_stable}
-              />
+              <DaemonSettings part="general" postFetch={searchSettingsPostFetch} />
             {/if}
           {/snippet}
           {#snippet backups()}
             {#if daemonSettingsAvailable}
-              <DaemonSettings
-                part="backups"
-                postFetch={searchSettingsPostFetch}
-                originStable={snapshot.origin_stable}
-              />
+              <DaemonSettings part="backups" postFetch={searchSettingsPostFetch} />
             {/if}
           {/snippet}
           {#snippet search()}
