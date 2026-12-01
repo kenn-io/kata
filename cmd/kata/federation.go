@@ -2377,6 +2377,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
 		}
+		if status.LastPushSuccessAt != nil {
+			lines = append(lines, "last push success: "+formatFederationStatusTime(status.LastPushSuccessAt))
+		}
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
@@ -2434,16 +2437,8 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 }
 
 func federationStatusSyncLabel(status api.FederationProjectStatus) string {
-	if status.LastSuccessfulSyncAt == nil {
-		if status.LastSyncAt != nil || status.LastPullSuccessAt != nil || status.LastPushSuccessAt != nil {
-			return "inbound through"
-		}
-		return "last successful sync"
-	}
-	for _, operationAt := range []*time.Time{status.LastSyncAt, status.LastPullSuccessAt, status.LastPushSuccessAt} {
-		if operationAt != nil && operationAt.After(*status.LastSuccessfulSyncAt) {
-			return "inbound through"
-		}
+	if status.Relay {
+		return "inbound through"
 	}
 	return "last successful sync"
 }

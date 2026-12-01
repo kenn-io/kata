@@ -159,6 +159,7 @@ type FederationProjectStatus struct {
 	ProjectUID                  string                        `json:"project_uid"`
 	ProjectName                 string                        `json:"project_name"`
 	Role                        string                        `json:"role"`
+	Relay                       bool                          `json:"relay" doc:"True when this spoke receives issues through another relay spoke."`
 	Enabled                     bool                          `json:"enabled"`
 	PushEnabled                 bool                          `json:"push_enabled"`
 	BoundActor                  string                        `json:"bound_actor,omitempty"`
