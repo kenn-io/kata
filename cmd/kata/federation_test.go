@@ -368,6 +368,48 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	}
 }
 
+func TestFederationStatusSyncLabel(t *testing.T) {
+	lastPull := time.Date(2026, time.May, 23, 12, 5, 0, 0, time.UTC)
+	lastPush := lastPull.Add(time.Minute)
+	watermark := lastPull.Add(-time.Minute)
+
+	for _, tc := range []struct {
+		name   string
+		status api.FederationProjectStatus
+		want   string
+	}{
+		{
+			name: "relay watermark behind latest operation",
+			status: api.FederationProjectStatus{
+				LastSuccessfulSyncAt: &watermark,
+				LastPullSuccessAt:    &lastPull,
+				LastPushSuccessAt:    &lastPush,
+			},
+			want: "inbound through",
+		},
+		{
+			name: "legacy relay time without verified watermark",
+			status: api.FederationProjectStatus{
+				LastPullSuccessAt: &lastPull,
+			},
+			want: "inbound through",
+		},
+		{
+			name: "direct spoke latest operation",
+			status: api.FederationProjectStatus{
+				LastSuccessfulSyncAt: &lastPush,
+				LastPullSuccessAt:    &lastPull,
+				LastPushSuccessAt:    &lastPush,
+			},
+			want: "last successful sync",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, federationStatusSyncLabel(tc.status))
+		})
+	}
+}
+
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
 	q, err := env.DB.ActiveFederationQuarantine(

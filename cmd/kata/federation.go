@@ -2367,7 +2367,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("pull cursor: %d", status.PullCursorEventID),
 			fmt.Sprintf("push cursor: %d", status.PushCursorEventID),
 			fmt.Sprintf("pending push: %d", status.PendingPushCount),
-			fmt.Sprintf("last successful sync: %s", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
+			fmt.Sprintf("%s: %s", federationStatusSyncLabel(status), formatFederationStatusTime(status.LastSuccessfulSyncAt)),
 			fmt.Sprintf("last error: %s", formatFederationStatusError(status.LastErrorAt, status.LastError)),
 			fmt.Sprintf("live leases: %d", status.LiveClaimCount),
 			fmt.Sprintf("pending leases: %d", status.PendingClaimCount),
@@ -2431,6 +2431,21 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		}
 	}
 	return nil
+}
+
+func federationStatusSyncLabel(status api.FederationProjectStatus) string {
+	if status.LastSuccessfulSyncAt == nil {
+		if status.LastSyncAt != nil || status.LastPullSuccessAt != nil || status.LastPushSuccessAt != nil {
+			return "inbound through"
+		}
+		return "last successful sync"
+	}
+	for _, operationAt := range []*time.Time{status.LastSyncAt, status.LastPullSuccessAt, status.LastPushSuccessAt} {
+		if operationAt != nil && operationAt.After(*status.LastSuccessfulSyncAt) {
+			return "inbound through"
+		}
+	}
+	return "last successful sync"
 }
 
 // formatFederationSyncRetry describes a binding's retry schedule. A refused
