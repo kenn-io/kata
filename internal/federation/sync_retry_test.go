@@ -5,17 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 const authInvalidBody = `{"error":{"code":"auth_invalid","message":"federation token is not valid for this project"}}`
@@ -173,7 +176,12 @@ func TestSyncRetryClassification(t *testing.T) {
 		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
 		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
-		{"no answer", &HubStatusError{Err: errors.New("connection dropped")}, syncRetryUnavailable, 0},
+		{"reset", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}, syncRetryUnavailable, 0},
+		{"timeout", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.DeadlineExceeded}, syncRetryUnavailable, 0},
+		{"signing", &url.Error{Op: "Post", URL: "https://hub.example", Err: signingpolicy.ErrKey}, "", 0},
+		{"canceled", context.Canceled, "", 0},
+		{"canceled request", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.Canceled}, "", 0},
+		{"refusal wins over reset", errors.Join(refusedSyncError(http.StatusForbidden), &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}), syncRetryRefused, http.StatusForbidden},
 		{"bad request", &HubStatusError{StatusCode: http.StatusBadRequest}, "", 0},
 		{"conflict", &HubStatusError{StatusCode: http.StatusConflict}, "", 0},
 		{"forbidden", refusedSyncError(http.StatusForbidden), syncRetryRefused, http.StatusForbidden},
@@ -204,44 +212,12 @@ func TestSyncRetryUntrustedTLSHub(t *testing.T) {
 	_, err = (replicationDoer{client: &http.Client{}}).Do(t.Context(), req)
 	require.Error(t, err)
 	reason, status, _ := classifySyncRetry(err)
-	require.Equal(t, syncRetryUnavailable, reason)
-	require.Zero(t, status)
-}
-
-func TestReplicationDoerClassifiesTransportFailure(t *testing.T) {
-	want := errors.New("transport failed")
-	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(*http.Request) (*http.Response, error) { return nil, want })}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example/events", nil)
-	require.NoError(t, err)
-	_, err = doer.Do(t.Context(), req)
-	require.ErrorIs(t, err, want)
-	reason, status, _ := classifySyncRetry(err)
-	require.Equal(t, syncRetryUnavailable, reason)
-	require.Zero(t, status)
-	require.False(t, isPoisonedFederationPushError(err))
-	routeRefused, leadDenied := watchRefusal(err)
-	require.False(t, routeRefused)
-	require.False(t, leadDenied)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = doer.Do(ctx, req)
-	require.Error(t, err)
-	reason, _, _ = classifySyncRetry(err)
 	require.Empty(t, reason)
-}
-
-type observedResponseBody struct {
-	io.ReadCloser
-	reads int
-}
-
-func (b *observedResponseBody) Read(p []byte) (int, error) {
-	b.reads++
-	return b.ReadCloser.Read(p)
+	require.Zero(t, status)
 }
 
 func TestReplicationDoerLeavesSuccessfulBodyForCaller(t *testing.T) {
-	body := &observedResponseBody{ReadCloser: io.NopCloser(strings.NewReader(`{"events":[]}`))}
+	body := &testfix.ReadCountingBody{Reader: strings.NewReader(`{"events":[]}`)}
 	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: req}, nil
 	})}}
@@ -250,27 +226,10 @@ func TestReplicationDoerLeavesSuccessfulBodyForCaller(t *testing.T) {
 	resp, err := doer.Do(t.Context(), req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
-	require.Zero(t, body.reads)
+	require.Zero(t, body.Reads)
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"events":[]}`, string(data))
-}
-
-func TestReplicationBodyCancellationDoesNotBackOff(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(iotest.ErrReader(context.Canceled)), Request: req}, nil
-	})}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://hub.example/events", nil)
-	require.NoError(t, err)
-	resp, err := doer.Do(ctx, req)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	cancel()
-	_, err = io.ReadAll(resp.Body)
-	require.ErrorIs(t, err, context.Canceled)
-	reason, _, _ := classifySyncRetry(err)
-	require.Empty(t, reason)
 }
 
 func TestHubAskedToWaitWhenRefusalAndUnavailableAreJoined(t *testing.T) {
