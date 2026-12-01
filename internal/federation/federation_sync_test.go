@@ -4758,7 +4758,7 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 	require.NoError(t, err)
 	finding, _, err := spoke.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: target.ID, Author: "tester", Body: "Finding"})
 	require.NoError(t, err)
-	_, _, err = spoke.DB.CreateComment(ctx, db.CreateCommentParams{
+	reply, _, err := spoke.DB.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: source.ID, Author: "tester", Body: "Confirmed", ReplyToUID: finding.UID, ReplyKind: "confirm",
 	})
 	require.NoError(t, err)
@@ -4766,6 +4766,8 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 	hubEvent := syncTestEvent(t, 50, project.UID, project.Name, &hubIssueUID, "issue.snapshot", `{"uid":"`+hubIssueUID+`","short_id":"`+shortIDForSyncTest(hubIssueUID)+`","title":"hub work","body":"","author":"hub","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)
 	const olderHubSchema = 31
 	requests := 0
+	upgraded := false
+	var accepted []api.FederationIngestEventEnvelope
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/projects/42/federation/events" {
 			w.Header().Set("Content-Type", "application/json")
@@ -4781,16 +4783,17 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 		var body api.FederationIngestEventsRequestBody
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		w.Header().Set("Content-Type", "application/json")
-		if body.SchemaVersion <= olderHubSchema {
+		if upgraded || body.SchemaVersion <= olderHubSchema {
+			accepted = append(accepted, body.Events...)
 			w.WriteHeader(http.StatusOK)
 			require.NoError(t, json.NewEncoder(w).Encode(api.FederationIngestEventsBody{
 				Accepted: len(body.Events), PushCursorEventID: body.Events[len(body.Events)-1].EventID,
 			}))
 			return
 		}
-		w.WriteHeader(http.StatusBadRequest)
+		w.WriteHeader(http.StatusUnprocessableEntity)
 		require.NoError(t, json.NewEncoder(w).Encode(api.ErrorEnvelope{
-			Status: http.StatusBadRequest,
+			Status: http.StatusUnprocessableEntity,
 			Error: api.ErrorBody{
 				Code: "unsupported_federation_schema",
 				Message: fmt.Sprintf("federation ingest schema_version %d is newer than hub schema_version %d",
@@ -4814,6 +4817,23 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), binding.PushCursorEventID, "the reply stays pending until the hub upgrades")
+	upgraded = true
+	binding.HubURL = hub.URL
+	_, err = spoke.DB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	credentials := newMoveCredentialStore()
+	require.NoError(t, credentials.StoreFederationCredential(ctx, project.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}))
+	runner := Runner{DB: spoke.DB}
+	_, _, _, err = runner.runSpoke(ctx, activeSpokeBinding{project: project, binding: binding}, credentials, nil, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, accepted)
+	for i := 1; i < len(accepted); i++ {
+		require.Greater(t, accepted[i].EventID, accepted[i-1].EventID)
+	}
+	require.Contains(t, string(accepted[len(accepted)-1].Payload), reply.UID)
+	status, err := spoke.DB.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.Nil(t, status.LastError)
 }
 
 // Forward the real SQLite behavior while observing the full-fold boundary.

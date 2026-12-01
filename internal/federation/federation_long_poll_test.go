@@ -215,19 +215,20 @@ func TestFederationPassLogsWhyItPollsTheHub(t *testing.T) {
 
 // front starts a server that sends each request to serve along with a proxy
 // to the hub, and returns its URL.
-func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
+func frontFederationHub(t *testing.T, hubURL string, modify func(*http.Response) error, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
 	t.Helper()
-	target, err := url.Parse(h.hubURL)
+	target, err := url.Parse(hubURL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
-	proxy.ModifyResponse = func(response *http.Response) error {
-		h.hideWatch(response)
-		return nil
-	}
+	proxy.ModifyResponse = modify
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r, proxy) }))
 	t.Cleanup(front.Close)
 	return front.URL
+}
+
+func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
+	return frontFederationHub(t, h.hubURL, func(response *http.Response) error { h.hideWatch(response); return nil }, serve)
 }
 
 // bindThrough points the spoke's binding and credential at a front server, as
@@ -707,21 +708,18 @@ func TestHeldPollWakesKeepEveryProject(t *testing.T) {
 	require.Equal(t, map[int64]bool{1: true, 2: true, 3: true}, polls.takeChanged(map[int64]bool{3: true}))
 }
 
-func TestFederationRunnerKeepsHeldPollDuringPushQuarantine(t *testing.T) {
+func TestFederationRunnerPullsAtIntervalDuringPushQuarantine(t *testing.T) {
 	for _, failClaim := range []bool{false, true} {
 		t.Run(fmt.Sprintf("claim-fails=%t", failClaim), func(t *testing.T) {
 			ctx := t.Context()
 			h := newHubSpokeHarness(t, false)
-			var held, claims atomic.Int64
+			var claims atomic.Int64
 			if failClaim {
 				h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 					if strings.Contains(r.URL.Path, "acquire") {
 						claims.Add(1)
 						w.WriteHeader(http.StatusBadGateway)
 						return
-					}
-					if isHeldPoll(r) {
-						held.Add(1)
 					}
 					next.ServeHTTP(w, r)
 				})
@@ -739,18 +737,19 @@ func TestFederationRunnerKeepsHeldPollDuringPushQuarantine(t *testing.T) {
 				_, err = h.spokeDB.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: h.spokeProject.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: h.spokeDB.InstanceUID(), Holder: "tester", ClientKind: "cli"}, ClaimKind: "hard", Now: time.Now().UTC()})
 				require.NoError(t, err)
 			}
-			h.startRunner(t, time.Hour)
-			//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
-			require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 || held.Load() > 0 }, 10*time.Second, 20*time.Millisecond, "the spoke never held a poll")
+			h.startRunner(t, 200*time.Millisecond)
+			//nolint:kennlint // sleeptest: the runner reports the failed push over HTTP.
+			require.Eventually(t, func() bool {
+				status, err := h.spokeDB.FederationSyncStatusByProject(ctx, h.spokeProject.ID)
+				return err == nil && status.LastError != nil && strings.Contains(*status.LastError, "quarantined")
+			}, 10*time.Second, 20*time.Millisecond, "the push was not quarantined")
 			if failClaim {
 				require.Positive(t, claims.Load(), "the claim retry did not reach the hub")
 			}
 			h.createHubIssue(t, "hub work")
-			//nolint:kennlint // sleeptest: the held poll wakes the runner over real HTTP.
+			//nolint:kennlint // sleeptest: the runner pulls hub work on its interval.
 			require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 2 }, 10*time.Second, 20*time.Millisecond, "hub work did not arrive")
 			if !failClaim {
-				//nolint:kennlint // sleeptest: the runner must reopen the held poll after applying the page.
-				require.Eventually(t, func() bool { return h.pollsWithWait.Load() >= 2 }, 10*time.Second, 20*time.Millisecond, "the spoke did not resume its held poll")
 				status, err := h.spokeDB.FederationSyncStatusByProject(ctx, h.spokeProject.ID)
 				require.NoError(t, err)
 				require.NotNil(t, status.LastError)
@@ -758,4 +757,35 @@ func TestFederationRunnerKeepsHeldPollDuringPushQuarantine(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFederationRunnerDoesNotRetryHeldPushOnHubEvents(t *testing.T) {
+	ctx := t.Context()
+	h := newHubSpokeHarness(t, false)
+	var pushes atomic.Int64
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			pushes.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"status":400,"error":{"code":"unsupported_federation_schema","message":"hub needs upgrade"}}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	binding, err := h.spokeDB.FederationBindingByProject(ctx, h.spokeProject.ID)
+	require.NoError(t, err)
+	binding.PushEnabled, binding.Actor = true, "tester"
+	_, err = h.spokeDB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	_, _, err = h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.spokeProject.ID, Title: "pending", Author: "tester"})
+	require.NoError(t, err)
+	h.startRunner(t, time.Hour)
+	//nolint:kennlint // sleeptest: the runner sends a push over HTTP.
+	require.Eventually(t, func() bool { return pushes.Load() == 1 }, 10*time.Second, 20*time.Millisecond)
+	//nolint:kennlint // sleeptest: allow the runner to open any held poll before sending hub work.
+	time.Sleep(200 * time.Millisecond)
+	h.createHubIssue(t, "hub work")
+	//nolint:kennlint // sleeptest: a hub event must not trigger another push before the interval.
+	require.Never(t, func() bool { return pushes.Load() > 1 }, time.Second, 20*time.Millisecond)
 }

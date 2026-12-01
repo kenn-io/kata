@@ -410,7 +410,7 @@ func pushDirectSpoke(
 						}
 						err = fmt.Errorf("%w: %w", ErrFederationPushQuarantined, err)
 					}
-					if statusErr != nil && statusErr.StatusCode == http.StatusBadRequest && isFederationSchemaRefusal(statusErr) {
+					if statusErr != nil && isFederationSchemaRefusal(statusErr) {
 						err = fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
@@ -597,19 +597,11 @@ func syncDirectSpoke(
 	}
 	pushed = pushThisTurn && pushErr == nil && !awaited
 	err = pullDirectSpoke(ctx, store, binding, runStartBinding, pushErr, awaited, hubProjectID, client, onPulledEvents, validateLease, opts)
-	if err == nil && pushErr != nil && !isFederationProjectNotEnrolledError(pushErr) {
-		return pushed, heldPushPullComplete{pushErr}
-	}
 	if pushErr != nil && !errors.Is(err, pushErr) {
 		err = errors.Join(pushErr, err)
 	}
 	return pushed, err
 }
-
-// heldPushPullComplete preserves the push error while marking a completed pull.
-type heldPushPullComplete struct{ error }
-
-func (e heldPushPullComplete) Unwrap() error { return e.error }
 
 func isFederationHeldPush(err error) bool {
 	return isFederationProjectNotEnrolledError(err) || errors.Is(err, ErrFederationPushQuarantined) || errors.Is(err, errFederationPushAwaitsHubUpgrade)
@@ -2357,12 +2349,7 @@ func (r *Runner) runSpokeTurn(
 			r.longPolls.start(spoke)
 		}
 	default:
-		var complete heldPushPullComplete
-		if errors.As(turn.err, &complete) && !pullSkipped {
-			r.longPolls.start(spoke)
-		} else {
-			r.longPolls.stop(spoke.binding.ProjectID)
-		}
+		r.longPolls.stop(spoke.binding.ProjectID)
 	}
 	return turn
 }
