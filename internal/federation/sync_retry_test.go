@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -226,6 +227,49 @@ func TestReplicationDoerClassifiesTransportFailure(t *testing.T) {
 	_, err = doer.Do(ctx, req)
 	require.Error(t, err)
 	reason, _, _ = classifySyncRetry(err)
+	require.Empty(t, reason)
+}
+
+type observedResponseBody struct {
+	io.ReadCloser
+	reads int
+}
+
+func (b *observedResponseBody) Read(p []byte) (int, error) {
+	b.reads++
+	return b.ReadCloser.Read(p)
+}
+
+func TestReplicationDoerLeavesSuccessfulBodyForCaller(t *testing.T) {
+	body := &observedResponseBody{ReadCloser: io.NopCloser(strings.NewReader(`{"events":[]}`))}
+	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: req}, nil
+	})}}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example/events", nil)
+	require.NoError(t, err)
+	resp, err := doer.Do(t.Context(), req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Zero(t, body.reads)
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"events":[]}`, string(data))
+}
+
+func TestReplicationBodyCancellationDoesNotBackOff(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(iotest.ErrReader(context.Canceled)), Request: req}, nil
+	})}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://hub.example/events", nil)
+	require.NoError(t, err)
+	resp, err := doer.Do(ctx, req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	cancel()
+	_, err = io.ReadAll(resp.Body)
+	require.ErrorIs(t, err, context.Canceled)
+	reason, _, _ := classifySyncRetry(err)
 	require.Empty(t, reason)
 }
 
