@@ -1115,7 +1115,7 @@ func applyForwardedAssignmentClaim(
 		}
 	}
 	for _, group := range groups {
-		if err := db.MaterializeFederatedEvents(ctx, cfg.DB, cfg.DB, group.projectID, group.eventUIDs); err != nil {
+		if err := db.MaterializeFederatedEvents(ctx, cfg.DB, group.projectID, group.eventUIDs); err != nil {
 			return nil, err
 		}
 	}

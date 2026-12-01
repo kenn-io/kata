@@ -25,35 +25,30 @@ func (p *materializeProbe) MaterializeFederatedEvents(_ context.Context, project
 	return p.err
 }
 
-type fullOnlyProbe struct {
-	full interface {
-		MaterializeFederatedProject(context.Context, int64) error
-	}
+type fullMaterializer interface {
+	MaterializeFederatedProject(context.Context, int64) error
 }
+
+type fullOnlyProbe struct{ fullMaterializer }
 
 func TestMaterializeFederatedEventsDispatch(t *testing.T) {
 	failure := errors.New("materialization failed")
 	for _, tc := range []struct {
-		name      string
-		scoped    bool
-		forceFull bool
-		want      string
+		name   string
+		scoped bool
+		want   string
 	}{
-		{"scoped candidates", true, false, "scoped"},
-		{"unsupported backend", false, false, "full"},
-		{"forced rebuild", true, true, "full"},
+		{"scoped candidates", true, "scoped"},
+		{"unsupported backend", false, "full"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &materializeProbe{err: failure}
-			var scoped any = fullOnlyProbe{full: p}
+			var store fullMaterializer = fullOnlyProbe{p}
 			if tc.scoped {
-				scoped = p
-			}
-			if tc.forceFull {
-				scoped = nil
+				store = p
 			}
 			uids := []string{"already-stored", "new-candidate"}
-			err := MaterializeFederatedEvents(t.Context(), scoped, p, 42, uids)
+			err := MaterializeFederatedEvents(t.Context(), store, 42, uids)
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, tc.want, p.method)
 			require.EqualValues(t, 42, p.projectID)
