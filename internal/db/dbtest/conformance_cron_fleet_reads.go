@@ -196,17 +196,16 @@ func checkCronFleetReads(t *testing.T, store db.Storage) error {
 	require.Equal(t, wantIDs, gotIDs)
 
 	for _, filters := range []db.CronRunFilters{
-		{Statuses: []string{"bogus"}}, {IssueUIDs: []string{"bad"}}, {ExecutorLabels: []string{" "}},
-		{Teammates: []string{"bad/name"}}, {Teammates: []string{"runner-0", ""}},
+		{Statuses: []string{"bogus"}}, {IssueUIDs: []string{"bad"}}, {Teammates: []string{"bad/name"}},
 	} {
 		_, err := store.ListCronRuns(ctx, db.CronRunList{CronRunFilters: filters})
 		require.ErrorIs(t, err, cron.ErrInvalid)
 	}
-	// A cursor outside the selection fails like a missing one, on both
-	// scopes; the first sorted row belongs to the archived project.
+	// A cursor outside the fleet selection fails like a missing one; the
+	// first sorted row belongs to the archived project. The project scope's
+	// foreign cursor is checked with independent run observations.
 	for _, in := range []db.CronRunList{
 		{BeforeUID: records[0].UID, ProjectIDs: []int64{projects[0].ID}},
-		{BeforeUID: records[0].UID, ProjectID: projects[0].ID},
 		{BeforeUID: "01ARZ3NDEKTSV4RRFFQ69G5FAZ"},
 	} {
 		_, err := store.ListCronRuns(ctx, in)

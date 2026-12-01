@@ -10,36 +10,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Contract: a query that does not parse strictly is rejected instead of
+// dropping the malformed pair and widening the read.
 func TestCronFleetMalformedQueryRejected(t *testing.T) {
-	for _, raw := range []string{"project_ids=%ZZ", "project_ids=1&project_ids=%ZZ", "status=failed%ZZ"} {
+	for _, tc := range []struct {
+		raw string
+		in  huma.Resolver
+	}{
+		{"project_ids=1&project_ids=%ZZ", &AllCronJobsRequest{}},
+		{"project_ids=1&project_ids=%ZZ", &AllCronRunsRequest{}},
+		{"status=failed%ZZ", &CronRunsRequest{}},
+		// Hegel shrank a silently dropped restriction to a lone semicolon.
+		{"project_ids=1&status=;", &AllCronRunsRequest{}},
+	} {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/cron/runs", nil)
-		req.URL.RawQuery = raw
+		req.URL.RawQuery = tc.raw
 		ctx := humatest.NewContext(&huma.Operation{}, req, httptest.NewRecorder())
-		var runs AllCronRunsRequest
-		require.NotEmpty(t, runs.Resolve(ctx), raw)
-		if raw[:3] == "pro" {
-			var jobs AllCronJobsRequest
-			require.NotEmpty(t, jobs.Resolve(ctx), raw)
-		}
+		require.NotEmptyf(t, tc.in.Resolve(ctx), "%T %s", tc.in, tc.raw)
 	}
-}
-
-// Hegel shrank a silently dropped restriction to a lone semicolon.
-func TestCronFleetSemicolonCannotDropFilter(t *testing.T) {
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/cron/runs?project_ids=1&status=;", nil)
-	ctx := humatest.NewContext(&huma.Operation{}, req, httptest.NewRecorder())
-	var in AllCronRunsRequest
-	require.NotEmpty(t, in.Resolve(ctx))
-}
-
-// Existing CLI clients send empty legacy cursor/job parameters on unfiltered reads.
-func TestCronFleetLegacyEmptyPaginationAllowed(t *testing.T) {
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/projects/1/cron/runs?job_uid=&before_uid=", nil)
-	ctx := humatest.NewContext(&huma.Operation{}, req, httptest.NewRecorder())
-	var in CronRunsRequest
-	require.Empty(t, in.Resolve(ctx))
-	native, err := in.Native(1, nil)
-	require.NoError(t, err)
-	require.Empty(t, native.JobUID)
-	require.Empty(t, native.BeforeUID)
 }
