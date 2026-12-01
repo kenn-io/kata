@@ -1,6 +1,7 @@
 package api //nolint:revive // wire-types package
 
 import (
+	"net/url"
 	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -17,13 +18,26 @@ func (in *ListAllIssuesRequest) Resolve(ctx huma.Context) []error {
 	if q.Has("project_id") {
 		return []error{NewError(400, "validation", "project_id and project_ids are mutually exclusive", "", nil)}
 	}
-	in.ProjectIDs = make([]int64, 0, len(q["project_ids"]))
+	ids, err := parseProjectIDs(q)
+	if err != nil {
+		return []error{err}
+	}
+	in.ProjectIDs = ids
+	return nil
+}
+
+// parseProjectIDs reads a repeated project_ids selector; nil means omitted.
+func parseProjectIDs(q url.Values) ([]int64, error) {
+	if !q.Has("project_ids") {
+		return nil, nil
+	}
+	ids := make([]int64, 0, len(q["project_ids"]))
 	for _, raw := range q["project_ids"] {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || id <= 0 {
-			return []error{NewError(400, "validation", "project_ids must contain positive integers", "", nil)}
+			return nil, NewError(400, "validation", "project_ids must contain positive integers", "", nil)
 		}
-		in.ProjectIDs = append(in.ProjectIDs, id)
+		ids = append(ids, id)
 	}
-	return nil
+	return ids, nil
 }

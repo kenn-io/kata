@@ -2761,7 +2761,7 @@ route.
 
 ```sh
 kata cron job create --uid <job-uid> --file job.json --json
-kata cron job list [--include-deleted] --json
+kata cron job list [--all] [--include-deleted] --json
 kata cron job show <job-uid> --json
 kata cron job inputs <job-uid> --json
 kata cron job edit <job-uid>
@@ -2771,7 +2771,9 @@ kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 kata cron job restore <job-uid> --expected-event-uid <event-uid> --json
 kata cron capabilities --json
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] --json
+kata cron run list [--all] [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] \
+  [--status <status>]... [--issue-uid <uid>]... [--executor-label <label>]... \
+  [--teammate <name>] [--since <rfc3339>] --json
 kata cron run show <run-uid> --json
 kata show <issue-ref> --planning-dates --json
 ```
@@ -2785,6 +2787,16 @@ definitions require the current expected event UID from `--expected-event-uid`
 or the request body. Independent runs use a retained run UID, exact same-write
 retry idempotency, and ordinary revision CAS for changed evidence. The
 planning-date read returns native resolved dates without changing readiness.
+
+`--all` lists jobs or runs across every non-archived project you can read and
+ignores the workspace project; it cannot be combined with `--project` and
+needs daemon API 0.79.0 or later. Run filters apply to one project or to
+`--all`. Repeat `--status`, `--issue-uid`, or `--executor-label` to match any
+of the values; different filters all apply before paging. `--teammate` filters
+runs only when you pass it, never from `KATA_TEAMMATE`. `--since` takes an
+RFC 3339 instant. An empty filter value is an error. If the daemon does not
+echo the filters it applied, the command fails instead of printing an
+unfiltered page. See [Read cron across projects](cron.md#read-cron-across-projects).
 
 ## Federation
 

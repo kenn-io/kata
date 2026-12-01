@@ -495,6 +495,16 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 		setNumberBounds("limit", 1, maximumResultLimit)
 	case "kata.read_doc":
 		setStringBounds("id", 1, 512)
+	case "kata.cron_runs":
+		// A null, empty or blank filter would otherwise decode as an omitted
+		// predicate and widen the read, so explicit filters must say something.
+		one := 1
+		for _, name := range []string{"status", "issue_uid", "executor_label", "teammate"} {
+			field := property(name)
+			field.Type, field.Types, field.MinItems = "array", nil, &one
+			field.Items.Pattern = `\S`
+		}
+		property("since").Type, property("since").Types, property("since").Pattern = "string", nil, `\S`
 	}
 	switch len(forbidden) {
 	case 0:

@@ -52,7 +52,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	read := toolHints(true, false, false)
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
-	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
+	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions; omit project to list across the startup scope. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
 	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata.cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts.", toolHints(false, false, false), h.cronJobCreate)
@@ -80,10 +80,6 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
 		displayCronEvents(response.Events)
-	case *generated.ListCronJobsResponseBody:
-		for i := range response.Jobs {
-			response.Jobs[i].Author = authorname.Display(response.Jobs[i].Author)
-		}
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
 		displayCronEvents(response.Events)
@@ -93,10 +89,6 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		}
 	case *generated.CronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
-	case *generated.CronRunsResponseBody:
-		for i := range response.Runs {
-			response.Runs[i].Actor = authorname.Display(response.Runs[i].Actor)
-		}
 	case *generated.ObserveCronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
 		displayCronEvents(response.Events)

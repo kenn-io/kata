@@ -27,13 +27,6 @@ type CronJobUpdateInput struct {
 	ExpectedEventUID string `json:"expected_event_uid"`
 }
 
-func (h toolHandlers) cronJobs(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronListInput) (*sdkmcp.CallToolResult, generated.ListCronJobsResponse, error) {
-	p, err := h.createTarget(ctx, in.Project)
-	if err != nil {
-		return nil, generated.ListCronJobsResponse{}, err
-	}
-	return cronResult(h.options.Client.ListCronJobs(ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: p.ID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &in.IncludeDeleted}}))
-}
 func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.ShowCronJobResponse, error) {
 	id, err := cronUID(in.UID)
 	if err != nil {
