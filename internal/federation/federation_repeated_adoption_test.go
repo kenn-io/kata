@@ -1,6 +1,8 @@
 package federation
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -11,6 +13,12 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+type failingPushSuccessStore struct{ db.Storage }
+
+func (s failingPushSuccessStore) RecordFederationSyncPushSuccess(context.Context, int64, time.Time) error {
+	return errors.New("push status unavailable")
+}
 
 // repeatedAdoptionCopy is another Kata home that holds its own copy of an
 // issue the hub project may already hold, and adopts its project into the hub.
@@ -232,6 +240,33 @@ func TestSyncFederationRepeatedAdoptionKeepsItsSnapshotUntilTheHubHistoryArrives
 	require.NotNil(t, status.LastPushSuccessAt)
 	require.NotNil(t, status.LastErrorAt)
 	require.False(t, status.LastPushSuccessAt.Before(*status.LastErrorAt), "the finished push is recorded after the wait")
+}
+
+// A direct push can rebuild an unrelated issue before its caller retries a
+// claim. The committed reset must be published before that retry can fail.
+func TestDirectSpokePushPendingPublishesAdoptionReset(t *testing.T) {
+	ctx := t.Context()
+	hub := testenv.New(t)
+	hubProject := createFederatedHubForPush(t, hub)
+	seed, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "hub copy", Author: "worker"})
+	require.NoError(t, err)
+	home := newRepeatedAdoptionCopy(t, hub, hubProject, seed.UID, "older copy", "home comment", seed.UpdatedAt.Add(-time.Hour))
+	binding, err := home.env.DB.FederationBindingByProject(ctx, home.projectID)
+	require.NoError(t, err)
+	require.NoError(t, SyncFederationPullOnlyOnce(ctx, home.env.DB, binding, home.creds))
+	binding, err = home.env.DB.FederationBindingByProject(ctx, home.projectID)
+	require.NoError(t, err)
+
+	var published []db.Event
+	push := DirectSpokePushPending(failingPushSuccessStore{home.env.DB}, func(_ int64, events []db.Event) {
+		published = append(published, events...)
+	})
+	require.ErrorContains(t, push(ctx, binding, home.creds), "push status unavailable")
+	title, _ := repeatedAdoptionState(t, home.env.DB, seed.UID)
+	require.Equal(t, "hub copy", title)
+	cursor, err := home.env.DB.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Contains(t, published, db.Event{ID: cursor, ProjectID: home.projectID, Type: db.ProjectScopeResetEventType})
 }
 
 func TestSyncFederationPullsAwaitedHistoryWithHeldPoll(t *testing.T) {

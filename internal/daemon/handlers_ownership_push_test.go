@@ -73,7 +73,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				if mode == "no-hook" {
 					return
 				}
-				push := federation.DirectSpokePushPending(cfg.DB)
+				push := federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
 				cfg.FederationPushPending = func(ctx context.Context, binding db.FederationBinding, cred config.FederationCredential) error {
 					calls++
 					switch mode {
