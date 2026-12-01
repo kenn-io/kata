@@ -373,7 +373,7 @@ func TestDirectSpokePushPendingPublishesAdoptionResetPostgres(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	select {
 	case msg := <-sub.Ch:
