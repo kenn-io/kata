@@ -142,8 +142,10 @@ func TestRelayPartialPullSurvivesReopen(t *testing.T) {
 				require.NoError(t, err)
 			}
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(2, 1))
-			runner := &federation.Runner{DB: store, Credentials: relay.credentials}
+			var results []error
+			runner := &federation.Runner{DB: store, Credentials: relay.credentials, OnSpokeResult: func(_ int64, err error) { results = append(results, err) }}
 			require.NoError(t, runner.RunOnce(ctx))
+			require.Empty(t, results, "the partial pull requests another turn")
 			require.NoError(t, store.Close())
 			store, err = open()
 			require.NoError(t, err)
