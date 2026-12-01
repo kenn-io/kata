@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"encoding/json/v2"
+	"fmt"
 	"strings"
 
 	"go.kenn.io/kata/internal/authorname"
@@ -9,43 +9,42 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func cronPreferences(options map[string]any, native bool) cron.Responsibility {
-	// Generated options are JSON values. An unusable option map supplies no
-	// preference; it must never turn into an execution assignment.
-	raw, _ := json.Marshal(options)
-	return cron.DefinitionResponsibility(raw, native)
+// cronDefinitionResponsibility reads preferences straight from the decoded
+// options. ok is false for a definition version this build does not know.
+func cronDefinitionResponsibility(version int64, options map[string]any, native bool) (cron.Responsibility, bool) {
+	return cron.DefinitionResponsibility(version, options["adapter"], options["executor"], native)
 }
 
-func cronJobResponsibility(j generated.CronJob) cron.Responsibility {
+func cronJobResponsibility(j generated.CronJob) (cron.Responsibility, bool) {
 	def := cron.JobDefinition{Action: cron.Action{Kind: j.Definition.Action.Kind}}
 	if j.Definition.Issue != nil {
 		def.Issue = &cron.IssuePolicy{Kind: j.Definition.Issue.Kind}
 	}
-	return cronPreferences(j.Definition.Options, cron.IsRecurringIssueJob(def))
+	return cronDefinitionResponsibility(j.Definition.Version, j.Definition.Options, cron.IsRecurringIssueJob(def))
 }
 
-func cronRuntime(r cron.Responsibility) string {
-	if r.Runtime != nil {
-		return *r.Runtime
-	}
-	if r.RuntimeStatus == "unreported" {
-		return "unreported"
-	}
-	return "unknown"
+func cronWorkflowResponsibility(w generated.CronWorkflow) (cron.Responsibility, bool) {
+	return cronDefinitionResponsibility(w.Definition.Version, w.Definition.Options, false)
 }
 
 func cronPreferenceSearch(r cron.Responsibility) string {
 	return strings.Join([]string{deref(r.Adapter), deref(r.Executor)}, " ")
 }
 
-func cronResponsibilityFields(d *cronDoc, author string, r cron.Responsibility) {
+// cronResponsibilityFields keeps creator provenance, execution assignment and
+// configured preferences apart. Observed runs appear only in run history.
+func cronResponsibilityFields(d *cronDoc, author string, version int64, r cron.Responsibility, ok bool) {
 	d.field("Author", authorname.Display(author)+" (creator)")
-	d.field("Actor", "unknown (execution responsibility)")
-	runtime := cronRuntime(r)
-	if r.RuntimeStatus == "daemon" {
-		runtime += " (health unknown)"
+	switch {
+	case !ok:
+		d.field("Runtime", fmt.Sprintf("not classified (definition version %d)", version))
+		return
+	case r.RuntimeStatus == "daemon":
+		d.field("Runtime", "owning daemon (health unknown)")
+	default:
+		d.field("Actor", "unknown")
+		d.field("Runtime", "unknown; Kata has no runtime registration, so the next runner is not known")
 	}
-	d.field("Runtime", runtime)
 	if r.Adapter != nil {
 		d.field("Adapter preference", *r.Adapter)
 	}
@@ -54,6 +53,14 @@ func cronResponsibilityFields(d *cronDoc, author string, r cron.Responsibility) 
 	}
 }
 
+// cronExecutor is a run's self-reported executor label.
+func cronExecutor(r generated.CronRun) string {
+	if label := cron.RunResponsibility(r.Actor, r.ExecutorLabel).Runtime; label != nil {
+		return *label
+	}
+	return "unreported"
+}
+
 func cronRunAttribution(r generated.CronRun) string {
-	return "actor " + authorname.Display(r.Actor) + " · executor " + cronRuntime(cron.RunResponsibility(r.Actor, r.ExecutorLabel))
+	return "actor " + authorname.Display(r.Actor) + " · executor " + cronExecutor(r)
 }

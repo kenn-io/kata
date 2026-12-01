@@ -330,10 +330,7 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		return nil
 	}
 	if (o.action == "list" || o.action == "show") && (o.definition() || o.resource == "run") {
-		raw, err = cronResponsibilityResponse(raw, o.resource, o.action == "list")
-		if err != nil {
-			return err
-		}
+		raw = cronResponsibilityResponse(raw, o.resource, o.action == "list")
 	}
 	return emitJSON(cmd.OutOrStdout(), jsontext.Value(raw))
 }

@@ -1,8 +1,6 @@
 package cron
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -15,9 +13,8 @@ func TestDefinitionResponsibilityPreferences(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
 		adapter := hegel.Draw(ht, hegel.Text())
 		executor := hegel.Draw(ht, hegel.Text())
-		raw, err := json.Marshal(map[string]string{"adapter": adapter, "executor": executor})
-		require.NoError(ht, err)
-		got := DefinitionResponsibility(raw, false)
+		got, ok := DefinitionResponsibility(1, adapter, executor, false)
+		require.True(ht, ok)
 		require.Nil(ht, got.Actor)
 		require.Nil(ht, got.Runtime)
 		require.Equal(ht, "unknown", got.RuntimeStatus)
@@ -35,23 +32,36 @@ func TestDefinitionResponsibilityPreferences(t *testing.T) {
 }
 
 func TestDefinitionResponsibilityUnusablePreferences(t *testing.T) {
-	for _, raw := range []string{``, `null`, `[]`, `{`, `{"adapter":42,"executor":true}`, `{"adapter":{},"executor":[]}`, `{"adapter":" \t","executor":null}`} {
-		got := DefinitionResponsibility(jsontext.Value(raw), false)
-		require.Nil(t, got.Adapter, raw)
-		require.Nil(t, got.Executor, raw)
-		require.Nil(t, got.Runtime, raw)
-		require.Equal(t, "unknown", got.RuntimeStatus, raw)
+	for _, value := range []any{nil, 42.0, true, map[string]any{"adapter": "nested-runtime"}, []any{"runtime"}, " \t"} {
+		got, ok := DefinitionResponsibility(1, value, value, false)
+		require.True(t, ok)
+		require.Nil(t, got.Adapter, value)
+		require.Nil(t, got.Executor, value)
+		require.Nil(t, got.Runtime, value)
+		require.Equal(t, "unknown", got.RuntimeStatus, value)
 	}
 }
 
 func TestNativeResponsibilityDoesNotInventIdentity(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
-		raw, err := json.Marshal(map[string]string{"adapter": hegel.Draw(ht, hegel.Text())})
-		require.NoError(ht, err)
-		got := DefinitionResponsibility(raw, true)
+		got, ok := DefinitionResponsibility(1, hegel.Draw(ht, hegel.Text()), nil, true)
+		require.True(ht, ok)
 		require.Nil(ht, got.Actor)
 		require.Equal(ht, "owning daemon", *got.Runtime)
 		require.Equal(ht, "daemon", got.RuntimeStatus)
+	}, hegel.WithTestCases(1000))
+}
+
+// Only version 1 has known semantics; any other version infers nothing.
+func TestDefinitionResponsibilityRefusesOtherVersions(t *testing.T) {
+	hegel.Test(t, func(ht *hegel.T) {
+		version := hegel.Draw(ht, hegel.Integers[int64](-1000, 1000))
+		native := hegel.Draw(ht, hegel.Booleans())
+		got, ok := DefinitionResponsibility(version, "adapter-a", "executor-a", native)
+		require.Equal(ht, version == 1, ok)
+		if !ok {
+			require.Equal(ht, Responsibility{}, got)
+		}
 	}, hegel.WithTestCases(1000))
 }
 
@@ -72,27 +82,4 @@ func TestRunResponsibilityPreservesReportedEvidence(t *testing.T) {
 	got := RunResponsibility("worker", nil)
 	require.Nil(t, got.Runtime)
 	require.Equal(t, "unreported", got.RuntimeStatus)
-}
-
-func TestResponsibilityPreferencesAreIndependent(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		text := "runtime-" + hegel.Draw(ht, hegel.Text())
-		validKey := hegel.Draw(ht, hegel.SampledFrom([]string{"adapter", "executor"}))
-		invalidKey := "executor"
-		if validKey == invalidKey {
-			invalidKey = "adapter"
-		}
-		invalid := hegel.Draw(ht, hegel.SampledFrom([]jsontext.Value{[]byte(`null`), []byte(`true`), []byte(`42`), []byte(`[]`), []byte(`{"adapter":"nested-runtime"}`)}))
-		encoded, err := json.Marshal(text)
-		require.NoError(ht, err)
-		raw, err := json.Marshal(map[string]jsontext.Value{validKey: encoded, invalidKey: invalid})
-		require.NoError(ht, err)
-		got := DefinitionResponsibility(raw, false)
-		valid, rejected := got.Adapter, got.Executor
-		if validKey == "executor" {
-			valid, rejected = got.Executor, got.Adapter
-		}
-		require.Equal(ht, text, *valid)
-		require.Nil(ht, rejected)
-	}, hegel.WithTestCases(1000))
 }

@@ -12,23 +12,33 @@ You can browse jobs, runs, and workflows for the current project in `kata tui` u
 
 ### Actor and runtime visibility
 
-The Jobs and Workflows lists show **Author**, **Actor**, and **Runtime**.
-Author is the definition's creator, preserved when someone edits it. Actor is
-the responsible execution actor; it reads `unknown` because definitions do not
-assign an execution actor. Runtime is `unknown` for adapter jobs and workflows.
-Native recurring issue jobs show `owning daemon`, which identifies the delivery
-mechanism without claiming that a particular host is healthy or running.
+The Jobs and Workflows lists add an **Author** column: the definition's
+creator, preserved when someone edits it. On narrow terminals the lists drop
+Author first, then other columns, so each list keeps its name and Jobs keeps
+**State**. Filtering still matches every column.
 
-Open a definition to see its full author and any **Adapter preference** or
-**Executor preference** from string-valued `options.adapter` and
-`options.executor`. These are adapter configuration, not proof of an active
-runtime installation. Workflow preferences describe that workflow's document;
-they do not override or inherit a job's preferences.
+Open a definition to see who is responsible for running it:
 
-The Runs list, run details, and definition run history show the reported actor
-and executor. The executor is the run's `executor_label`; missing or blank
-labels read `unreported`. Labels are self-reported evidence. Past runs do not
-assign future work. The teammate is separately available in run details.
+- **Actor** and **Runtime** read `unknown` for adapter jobs and workflows,
+  because Kata has no runtime registration that says who runs the next
+  occurrence.
+- Native recurring issue jobs show **Runtime** `owning daemon (health unknown)`.
+  This names the delivery mechanism, not a particular host.
+- A definition version this Kata build does not support shows
+  `not classified`, with no runtime or preferences inferred.
+
+The detail also shows any **Adapter preference** or **Executor preference** from
+string-valued `options.adapter` and `options.executor`. These are adapter
+configuration, not proof of an active runtime installation. Workflow
+preferences describe that workflow's document; they do not override or inherit
+a job's preferences.
+
+The Runs list adds **Actor** and **Executor** columns. On narrow terminals it
+drops Occurrence, Started, and Ended before them. Run details and definition run
+history also show the reported actor and executor. The executor is the run's
+`executor_label`; missing or blank labels read `unreported`. Labels are
+self-reported evidence. Past runs do not assign future work. The teammate is
+separately available in run details.
 
 CLI `job`, `workflow`, and `run` **list/show** output includes a derived
 `responsibility` object in every record, with the same JSON shape in `--json`
@@ -44,7 +54,10 @@ and `--agent` mode:
 
 This object is a CLI presentation field. REST responses, stored definitions,
 and mutation output retain their existing shape. Empty lists remain empty;
-pagination and filtering retain their existing scope.
+pagination and filtering retain their existing scope. If any record in the
+response cannot be classified, the CLI prints the daemon response unchanged,
+without `responsibility`. This applies to a definition version other than 1, a
+record that already has `responsibility`, and a run without a string `actor`.
 
 Kata has no registry of active adapter installations. `unknown` means no runtime
 assignment is known, not that no runtime exists. Federation enrollment proves

@@ -10,65 +10,116 @@ import (
 	"hegel.dev/go/hegel"
 )
 
-// A creator and a previous executor must not become future execution owners.
-func TestCronResponsibilityListsAndDetails(t *testing.T) {
-	for _, tab := range []rune{'2', '3', '4'} {
-		m := sendRune(cronFixture(t), tab)
-		m.width, m.height = 120, 70
+// Attribution joins the existing list fields; it never replaces them. Wide
+// rows keep every field, and 80 columns keeps each tab's established fields.
+func TestCronListsKeepExistingFields(t *testing.T) {
+	for _, tc := range []struct {
+		tab     rune
+		width   int
+		headers []string
+		cells   []string
+	}{
+		{'2', 80, []string{"State", "Trigger", "Action", "Last loaded run"}, []string{"enabled", "Daily 07:00", "workflow Summary", "succeeded"}},
+		{'2', 160, []string{"State", "Trigger", "Action", "Last loaded run", "Author"}, []string{"enabled", "Daily 07:00", "workflow Summary flow", "succeeded", "creator"}},
+		{'3', 80, []string{"Status", "Job", "Actor", "Executor", "Summary"}, []string{"succeeded", "Daily summary", "runner", "executor-a", "Report ready"}},
+		{'3', 160, []string{"Occurrence", "Started", "Ended", "Actor", "Executor", "Summary"}, []string{"2026-05-01", "05-01 10:00", "05-01 11:00", "runner", "executor-a", "Report ready"}},
+		{'4', 80, []string{"Steps", "Used by", "Last loaded run", "Updated", "Author"}, []string{"1 job", "succeeded", "05-01 12:00", "flow-creator"}},
+	} {
+		m := sendRune(cronFixture(t), tc.tab)
+		m.width = tc.width
 		m.cron.data.jobs[0].Author = "creator"
 		m.cron.data.workflows[0].Author = "flow-creator"
 		m.cron.data.runs[0].Actor = "runner"
-		m.cron.data.runs[0].Teammate = new("helper")
-		m.cron.data.jobs[0].Definition.Options = map[string]any{"adapter": "adapter-a", "executor": "preferred-worker"}
-		title, header, lines := cronScreen(m)
-		require.Contains(t, header, "Actor")
-		require.Contains(t, header, "Runtime")
+		m.cron.data.runs[0].OccurrenceKey = new("2026-05-01")
+		_, header, lines := cronScreen(m)
 		require.Len(t, lines, 1)
-		require.Contains(t, title, "1 ")
-		if tab == '3' {
-			require.Contains(t, lines[0].text, "runner")
-			require.Contains(t, lines[0].text, "executor-a")
-		} else {
-			require.Contains(t, header, "Author")
-			require.Contains(t, lines[0].text, "creator")
-			require.Equal(t, 2, strings.Count(lines[0].text, "unknown"))
-			require.NotContains(t, lines[0].text, "executor-a")
+		for _, h := range tc.headers {
+			require.Contains(t, header, h, "tab %c width %d", tc.tab, tc.width)
 		}
-		m = sendKey(m, tea.KeyEnter)
-		view := ansi.Strip(m.viewBody())
-		require.Contains(t, view, "Actor:")
-		if tab == '3' {
-			require.Contains(t, view, "Executor:")
-		} else {
-			require.Contains(t, view, "Runtime:")
-		}
-		if tab == '2' {
-			require.Contains(t, view, "adapter-a")
-			require.Contains(t, view, "preferred-worker")
-		}
-		if tab != '3' {
-			require.Contains(t, view, "unknown")
-			require.Contains(t, view, "runner")
-			require.Contains(t, view, "executor-a")
-		} else {
-			require.Contains(t, view, "helper")
+		for _, cell := range tc.cells {
+			require.Contains(t, lines[0].text, cell, "tab %c width %d", tc.tab, tc.width)
 		}
 	}
 }
 
-func TestCronRuntimeUnreportedAndNative(t *testing.T) {
+func TestCronCompactJobsKeepState(t *testing.T) {
+	for width := 40; width < 70; width++ {
+		m := cronFixture(t)
+		m.width = width
+		_, header, lines := cronScreen(m)
+		require.Contains(t, header, "State", "width %d", width)
+		require.Contains(t, lines[0].text, "enabled", "width %d", width)
+		require.Contains(t, lines[0].text, "Daily", "width %d", width)
+	}
+}
+
+// Definitions assign no execution actor, so the lists carry no constant
+// column for it; the detail states the limit once.
+func TestCronDefinitionUnknownAssignmentInDetail(t *testing.T) {
+	for _, tab := range []rune{'2', '4'} {
+		for width := 40; width <= 200; width += 8 {
+			m := sendRune(cronFixture(t), tab)
+			m.width = width
+			_, header, lines := cronScreen(m)
+			require.NotContains(t, header, "Actor", "tab %c width %d", tab, width)
+			require.NotContains(t, lines[0].text, "unknown", "tab %c width %d", tab, width)
+		}
+		m := sendRune(cronFixture(t), tab)
+		m.width, m.height = 100, 70
+		m.cron.data.jobs[0].Definition.Options = map[string]any{"adapter": "adapter-a", "executor": "preferred-worker"}
+		m.cron.data.runs[0].Actor = "runner"
+		view := ansi.Strip(sendKey(m, tea.KeyEnter).viewBody())
+		require.Contains(t, view, "worker (creator)")
+		require.Regexp(t, `Actor: +unknown`, view)
+		require.Regexp(t, `Runtime: +unknown; Kata has no runtime registration`, view)
+		if tab == '2' {
+			require.Regexp(t, `Adapter preference: +adapter-a`, view)
+			require.Regexp(t, `Executor preference: +preferred-worker`, view)
+		}
+		// Observed run evidence stays in run history, never in assignment.
+		require.Contains(t, view, "actor runner · executor executor-a")
+		require.NotRegexp(t, `(Actor|Runtime): +(runner|executor-a)`, view)
+	}
+}
+
+func TestCronNativeJobRuntimeInDetail(t *testing.T) {
 	m := cronFixture(t)
+	m.width, m.height = 100, 70
 	m.cron.data.jobs[0].Definition.Action.Kind = "notify"
 	m.cron.data.jobs[0].Definition.Issue.ParentUID = new("01ARZ3NDEKTSV4RRFFQ69G5FB4")
-	_, _, lines := cronScreen(m)
-	require.Contains(t, lines[0].text, "owning daemon")
+	view := ansi.Strip(sendKey(m, tea.KeyEnter).viewBody())
+	require.Regexp(t, `Runtime: +owning daemon \(health unknown\)`, view)
+	require.NotRegexp(t, `Actor: +unknown`, view)
+}
+
+// A newer definition version may mean something this build does not know, so
+// it gets no runtime, native classification or preferences.
+func TestCronUnsupportedDefinitionVersionNotClassified(t *testing.T) {
+	for _, tab := range []rune{'2', '4'} {
+		m := sendRune(cronFixture(t), tab)
+		m.width, m.height = 100, 70
+		m.cron.data.jobs[0].Definition.Version = 2
+		m.cron.data.jobs[0].Definition.Action.Kind = "notify"
+		m.cron.data.jobs[0].Definition.Issue.ParentUID = new("01ARZ3NDEKTSV4RRFFQ69G5FB4")
+		m.cron.data.jobs[0].Definition.Options = map[string]any{"adapter": "adapter-a"}
+		m.cron.data.workflows[0].Definition.Version = 2
+		m.cron.data.workflows[0].Definition.Options = map[string]any{"adapter": "adapter-a"}
+		view := ansi.Strip(sendKey(m, tea.KeyEnter).viewBody())
+		require.Regexp(t, `Runtime: +not classified \(definition version 2\)`, view)
+		require.NotContains(t, view, "owning daemon")
+		require.NotContains(t, view, "preference")
+		require.NotRegexp(t, `Actor: +unknown`, view)
+	}
+}
+
+func TestCronRunExecutorUnreported(t *testing.T) {
 	for _, label := range []*string{nil, new(" \t")} {
-		m = sendRune(m, '3')
+		m := sendRune(cronFixture(t), '3')
 		m.cron.data.runs[0].ExecutorLabel = label
-		_, _, lines = cronScreen(m)
+		_, _, lines := cronScreen(m)
 		require.Contains(t, lines[0].text, "unreported")
 		view := ansi.Strip(sendKey(m, tea.KeyEnter).viewBody())
-		require.Contains(t, view, "unreported")
+		require.Regexp(t, `Executor: +unreported`, view)
 	}
 }
 
@@ -150,20 +201,32 @@ func TestCronHiddenStateSearchAt40(t *testing.T) {
 	require.Len(t, lines, 1)
 }
 
+// A definition's assignment fields never come from its run history, which
+// appears only in the history section and the Last loaded run column.
 func TestCronDefinitionResponsibilityIndependentOfHistory(t *testing.T) {
+	assignment := func(m Model) []string {
+		_, _, lines := cronScreen(sendKey(m, tea.KeyEnter))
+		var fields []string
+		for _, line := range lines {
+			if strings.HasPrefix(line.text, "Actor:") || strings.HasPrefix(line.text, "Runtime:") {
+				fields = append(fields, line.text)
+			}
+		}
+		return fields
+	}
 	hegel.Test(t, func(ht *hegel.T) {
 		actor := hegel.Draw(ht, hegel.Text())
 		label := hegel.Draw(ht, hegel.Text())
 		for _, tab := range []rune{'2', '4'} {
 			m := sendRune(cronFixture(t), tab)
-			_, _, before := cronScreen(m)
+			m.width, m.height = 100, 70
+			before := assignment(m)
+			require.Len(ht, before, 2)
 			m.cron.data.runs[0].Actor = actor
 			m.cron.data.runs[0].ExecutorLabel = &label
-			_, _, after := cronScreen(m)
-			require.Equal(ht, before, after)
+			require.Equal(ht, before, assignment(m))
 			m.cron.data.runs = nil
-			_, _, after = cronScreen(m)
-			require.Equal(ht, before, after)
+			require.Equal(ht, before, assignment(m))
 		}
 	}, hegel.WithTestCases(1000))
 }

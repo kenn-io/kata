@@ -2,8 +2,8 @@
 kata カタ jobs runs [workflows]
  / search                                                            1 workflow
 
-  Workflow                      Steps Used by Author       Actor   Runtime
-▶ Summary flow                  1     1 job   worker       unknown unknown
+  Workflow             Steps Used by Last loaded run    Updated     Author
+▶ Summary flow         1     1 job   succeeded 1h ago   05-01 12:00 worker
 
 
 

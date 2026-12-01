@@ -21,15 +21,14 @@ func TestCronResponsibilityPreservesPayload(t *testing.T) {
 		actor := hegel.Draw(ht, hegel.Text())
 		text, err := json.Marshal(actor)
 		require.NoError(ht, err)
-		entry := fmt.Sprintf(`{"author":%s,"actor":%s,"executor_label":"runtime-a","definition":{"options":{"adapter":"adapter-a","limit":9007199254740993}},"future":18446744073709551615}`, text, text)
+		entry := fmt.Sprintf(`{"author":%s,"actor":%s,"executor_label":"runtime-a","definition":{"version":1,"options":{"adapter":"adapter-a","limit":9007199254740993}},"future":18446744073709551615}`, text, text)
 		key, value := resource, entry
 		if list {
 			key += "s"
 			value = "[" + entry + "]"
 		}
 		raw := []byte(fmt.Sprintf(`{"%s":%s,"next_before_uid":"cursor","extra":9007199254740993}`, key, value))
-		out, err := cronResponsibilityResponse(raw, resource, list)
-		require.NoError(ht, err)
+		out := cronResponsibilityResponse(raw, resource, list)
 		var before, after map[string]jsontext.Value
 		require.NoError(ht, json.Unmarshal(raw, &before))
 		require.NoError(ht, json.Unmarshal(out, &after))
@@ -63,14 +62,27 @@ func TestCronResponsibilityPreservesPayload(t *testing.T) {
 	}, hegel.WithTestCases(1000))
 }
 
-func TestCronResponsibilityRejectsNonObjectEnvelope(t *testing.T) {
+// A response this build cannot classify, such as a newer definition version
+// or a record that already carries responsibility, is emitted unchanged.
+func TestCronResponsibilityPassesThroughUnclassified(t *testing.T) {
 	for _, tc := range []struct {
-		action string
-		list   bool
-	}{{"show", false}, {"list", true}} {
-		t.Run(tc.action, func(t *testing.T) {
-			_, err := cronResponsibilityResponse([]byte("null"), "job", tc.list)
-			require.EqualError(t, err, "cron job response must be a JSON object")
+		name, resource string
+		list           bool
+		raw            string
+	}{
+		{"null envelope", "job", false, `null`},
+		{"array envelope", "job", true, `[]`},
+		{"missing records", "job", true, `{"next_before_uid":"cursor"}`},
+		{"non-array records", "workflow", true, `{"workflows":"later"}`},
+		{"non-object record", "run", true, `{"runs":[1]}`},
+		{"newer job", "job", false, `{"job":{"author":"creator","definition":{"version":2,"action":{"kind":"notify"},"issue":{"kind":"per-run"},"options":{"adapter":"adapter-a"}}}}`},
+		{"newer workflow in list", "workflow", true, `{"workflows":[{"definition":{"version":1,"steps":[]}},{"definition":{"version":2,"steps":[],"options":{"adapter":"adapter-a"}}}]}`},
+		{"versionless job", "job", false, `{"job":{"definition":{"action":{"kind":"execute"}}}}`},
+		{"daemon responsibility", "job", false, `{"job":{"definition":{"version":1},"responsibility":{"runtime_status":"eligible"}}}`},
+		{"non-string actor", "run", false, `{"run":{"actor":7,"executor_label":"runtime-a"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.raw, string(cronResponsibilityResponse([]byte(tc.raw), tc.resource, tc.list)))
 		})
 	}
 }
@@ -138,12 +150,11 @@ func TestCronResponsibilityPreservesListOrderAndNumbers(t *testing.T) {
 		for _, name := range names {
 			encoded, err := json.Marshal(name)
 			require.NoError(ht, err)
-			entries = append(entries, []byte(fmt.Sprintf(`{"name":%s,"actor":"runner","definition":{},"number":9.007199254740993e+15}`, encoded)))
+			entries = append(entries, []byte(fmt.Sprintf(`{"name":%s,"actor":"runner","definition":{"version":1},"number":9.007199254740993e+15}`, encoded)))
 		}
 		array, err := json.Marshal(entries)
 		require.NoError(ht, err)
-		out, err := cronResponsibilityResponse([]byte(fmt.Sprintf(`{"%ss":%s}`, resource, array)), resource, true)
-		require.NoError(ht, err)
+		out := cronResponsibilityResponse([]byte(fmt.Sprintf(`{"%ss":%s}`, resource, array)), resource, true)
 		var body map[string][]map[string]jsontext.Value
 		require.NoError(ht, json.Unmarshal(out, &body))
 		require.Len(ht, body[resource+"s"], len(names))
@@ -152,6 +163,7 @@ func TestCronResponsibilityPreservesListOrderAndNumbers(t *testing.T) {
 			require.NoError(ht, json.Unmarshal(item["name"], &name))
 			require.Equal(ht, names[i], name)
 			require.Equal(ht, "9.007199254740993e+15", string(item["number"]))
+			require.Contains(ht, item, "responsibility")
 		}
 	}, hegel.WithTestCases(1000))
 }
@@ -165,8 +177,7 @@ func TestCronResponsibilityNativeClassification(t *testing.T) {
 		if native {
 			kind = "notify"
 		}
-		out, err := cronResponsibilityResponse([]byte(fmt.Sprintf(`{"job":{"deleted_at":%s,"definition":{"enabled":%t,"action":{"kind":%q},"issue":{"kind":"per-run"}}}}`, deleted, enabled, kind)), "job", false)
-		require.NoError(ht, err)
+		out := cronResponsibilityResponse([]byte(fmt.Sprintf(`{"job":{"deleted_at":%s,"definition":{"version":1,"enabled":%t,"action":{"kind":%q},"issue":{"kind":"per-run"}}}}`, deleted, enabled, kind)), "job", false)
 		var body struct {
 			Job struct {
 				Responsibility cron.Responsibility `json:"responsibility"`

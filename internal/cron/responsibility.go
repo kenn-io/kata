@@ -1,10 +1,6 @@
 package cron
 
-import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
-	"strings"
-)
+import "strings"
 
 // Responsibility separates configured preferences from reported execution
 // evidence. Unknown assignment does not mean that no runtime exists.
@@ -16,27 +12,28 @@ type Responsibility struct {
 	Executor      *string `json:"executor"`
 }
 
-// DefinitionResponsibility never treats creator provenance or opaque options
-// as an execution assignment. Native jobs identify a mechanism, not a host.
-func DefinitionResponsibility(options jsontext.Value, native bool) Responsibility {
-	r := Responsibility{RuntimeStatus: "unknown"}
-	var fields map[string]jsontext.Value
-	if json.Unmarshal(options, &fields) == nil {
-		r.Adapter = preference(fields["adapter"])
-		r.Executor = preference(fields["executor"])
+// DefinitionResponsibility classifies a version 1 definition from its
+// options.adapter and options.executor values. It never treats creator
+// provenance or opaque options as an execution assignment, and native jobs
+// identify a mechanism, not a host. ok is false for any other version: this
+// build does not know what that document means, so it infers nothing.
+func DefinitionResponsibility(version int64, adapter, executor any, native bool) (r Responsibility, ok bool) {
+	if version != 1 {
+		return Responsibility{}, false
 	}
+	r = Responsibility{RuntimeStatus: "unknown", Adapter: preference(adapter), Executor: preference(executor)}
 	if native {
 		r.Runtime, r.RuntimeStatus = new("owning daemon"), "daemon"
 	}
-	return r
+	return r, true
 }
 
-func preference(raw jsontext.Value) *string {
-	var value string
-	if json.Unmarshal(raw, &value) != nil || strings.TrimSpace(value) == "" {
+func preference(value any) *string {
+	text, ok := value.(string)
+	if !ok || strings.TrimSpace(text) == "" {
 		return nil
 	}
-	return &value
+	return &text
 }
 
 // RunResponsibility preserves self-reported labels without certifying runtime

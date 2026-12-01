@@ -3,8 +3,9 @@ kata カタ jobs runs [workflows]
  workflows / Summary flow
 
 ▶ Author:  worker (creator)
-  Actor:   unknown (execution responsibility)
-  Runtime: unknown
+  Actor:   unknown
+  Runtime: unknown; Kata has no runtime registration, so the next runner is not
+  known
   Updated: 05-01 12:00
 
   About
@@ -18,7 +19,6 @@ kata カタ jobs runs [workflows]
   collect
   Kind:    command
   Retries: 2
-  echo first
 
  j/k move▕ ↵/l follow▕ h/esc back▕ n/e new/edit▕ r refresh▕ 1-4 tabs▕ ? help
  q quit
