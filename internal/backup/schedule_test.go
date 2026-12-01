@@ -120,6 +120,60 @@ func TestScheduleRejectsInvalidSettings(t *testing.T) {
 	}
 }
 
+// Contract: count retention keeps the newest backups for this database.
+func TestScheduleKeepsNewestCount(t *testing.T) {
+	root := t.TempDir()
+	own := filepath.Join(root, "012345abcdef")
+	other := filepath.Join(root, "fedcba543210")
+	require.NoError(t, os.MkdirAll(own, 0o700))
+	require.NoError(t, os.MkdirAll(other, 0o700))
+	old := filepath.Join(own, "kata-backup-20260901T000000.000000000Z-abcdef.jsonl")
+	newer := filepath.Join(own, "kata-backup-20260902T000000.000000000Z-abcdef.jsonl")
+	otherFile := filepath.Join(other, filepath.Base(old))
+	notes := filepath.Join(own, "notes.jsonl")
+	for _, path := range []string{old, newer, otherFile, notes} {
+		require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
+	}
+	exports := make(chan string, 2)
+	schedule, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(_ context.Context, path string) error {
+		if err := os.WriteFile(path, []byte("snapshot"), 0o600); err != nil {
+			return err
+		}
+		exports <- path
+		return nil
+	}})
+	require.NoError(t, err)
+	clock := newFakeClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { schedule.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+	first := receive(t, exports)
+	receive(t, clock.armed)
+	_, err = os.Stat(old)
+	require.True(t, os.IsNotExist(err))
+	_, err = os.Stat(newer)
+	require.NoError(t, err)
+	clock.armed <- struct{}{}
+	clock.advance(t, time.Hour)
+	second := receive(t, exports)
+	select {
+	case <-clock.armed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("schedule did not finish retention")
+	}
+	for _, path := range []string{old, newer} {
+		_, err := os.Stat(path)
+		require.True(t, os.IsNotExist(err), path)
+	}
+	for _, path := range []string{first, second, otherFile, notes} {
+		_, err := os.Stat(path)
+		require.NoError(t, err)
+	}
+	cancel()
+	receive(t, done)
+}
+
 func TestScheduleExportFailureKeepsOldBackupAndRetries(t *testing.T) {
 	root := t.TempDir()
 	own := filepath.Join(root, "012345abcdef")
