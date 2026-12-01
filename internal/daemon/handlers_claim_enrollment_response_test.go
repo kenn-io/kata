@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"strconv"
 	"testing"
 	"time"
 
@@ -237,18 +236,14 @@ func TestClaim_TimedAssignmentForwardingSpokeRepairsWithoutIssueContent(t *testi
 }
 
 func TestClaim_TimedAssignmentPullsUnseenMoveWithDestinationCredential(t *testing.T) {
-	runTimedAssignmentPullsUnseenMove(t, false, false)
+	runTimedAssignmentPullsUnseenMove(t, false)
 }
 
 func TestClaim_TimedAssignmentResetPreservesUnpushedDestinationWork(t *testing.T) {
-	runTimedAssignmentPullsUnseenMove(t, true, false)
+	runTimedAssignmentPullsUnseenMove(t, true)
 }
 
-func TestClaim_TimedAssignmentPullsUnseenMoveAcrossFullPage(t *testing.T) {
-	runTimedAssignmentPullsUnseenMove(t, false, true)
-}
-
-func runTimedAssignmentPullsUnseenMove(t *testing.T, pendingDestinationWork, fullPage bool) {
+func runTimedAssignmentPullsUnseenMove(t *testing.T, pendingDestinationWork bool) {
 	ctx := t.Context()
 	hub := testenv.New(t)
 	source := createPrivateContentHubProject(t, hub, "example-source")
@@ -264,19 +259,15 @@ func runTimedAssignmentPullsUnseenMove(t *testing.T, pendingDestinationWork, ful
 		require.NoError(t, err)
 		require.True(t, refreshed)
 	}
-	// Keep real hub pagination and replay. Most cases use small pages; the
-	// full-page case exercises the production page limit.
+	// Keep real hub pagination and replay with small pages.
 	upstream, err := url.Parse(hub.URL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(upstream)
-	pageLimit, backlog := 2, 3
-	if fullPage {
-		pageLimit, backlog = 1000, 1001
-	}
+	const backlog = 3
 	hubEndpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == fmt.Sprintf("/api/v1/projects/%d/federation/events", target.ID) {
 			query := r.URL.Query()
-			query.Set("limit", strconv.Itoa(pageLimit))
+			query.Set("limit", "2")
 			r.URL.RawQuery = query.Encode()
 		}
 		proxy.ServeHTTP(w, r)

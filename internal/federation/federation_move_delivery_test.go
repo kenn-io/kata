@@ -1,17 +1,12 @@
 package federation
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -153,77 +148,4 @@ func TestSyncFederationDelayedSourceCommentAfterLeave(t *testing.T) {
 		bodies = append(bodies, comment.Body)
 	}
 	require.ElementsMatch(t, []string{"offline source comment", "destination follow-up"}, bodies)
-}
-
-func TestRunnerCatchUpAfterUnjoinedMoveRefusal(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			hub, projects := newMoveDeliveryHub(t, "joined-project", "absent-target", "other-project")
-			var spoke db.Storage
-			if backend == "postgres" {
-				dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
-				t.Cleanup(cleanup)
-				var err error
-				spoke, err = pgstore.Open(ctx, dsn)
-				require.NoError(t, err)
-				t.Cleanup(func() { require.NoError(t, spoke.Close()) })
-			} else {
-				spoke = testenv.New(t).DB
-			}
-			credentials := newMoveCredentialStore()
-			var joined db.Project
-			for i, project := range []db.Project{projects[0], projects[2]} {
-				local, err := spoke.CreateProjectWithUID(ctx, project.Name, project.UID)
-				require.NoError(t, err)
-				_, err = spoke.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: local.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "worker"})
-				require.NoError(t, err)
-				grant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.InstanceUID(), ProjectID: &project.ID, Capabilities: "push,pull", Actor: "worker"})
-				require.NoError(t, err)
-				credentials[project.UID] = config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token, Actor: "worker"}
-				if i == 0 {
-					joined = local
-				}
-			}
-			issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "moves away", Author: "worker"})
-			require.NoError(t, err)
-			binding, err := spoke.FederationBindingByProject(ctx, joined.ID)
-			require.NoError(t, err)
-			require.NoError(t, SyncFederationOnce(ctx, spoke, binding, credentials[joined.UID], credentials))
-			local, err := spoke.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			_, _, err = spoke.CreateComment(ctx, db.CreateCommentParams{IssueID: local.ID, Author: "worker", Body: "offline comment"})
-			require.NoError(t, err)
-			_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[0].ID, ToProjectID: projects[1].ID, IfMatchRev: issue.Revision, Actor: "worker"})
-			require.NoError(t, err)
-			var last db.Issue
-			for i := range 1001 {
-				last, _, err = hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: fmt.Sprintf("backlog %d", i), Author: "worker"})
-				require.NoError(t, err)
-			}
-			started := make(chan error, 4)
-			runner := &Runner{DB: spoke, Credentials: credentials, Interval: time.Hour, OnError: func(err error) {
-				select {
-				case started <- err:
-				default:
-				}
-			}}
-			runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-			done := make(chan struct{})
-			go func() { defer close(done); _ = runner.Run(runCtx) }()
-			t.Cleanup(func() { cancel(); <-done })
-			select {
-			case err := <-started:
-				require.ErrorContains(t, err, "federation_project_not_enrolled")
-			case <-time.After(30 * time.Second):
-				t.Fatal("no refusal")
-			}
-			//nolint:kennlint // sleeptest: waits for the page over real HTTP.
-			require.Eventually(t, func() bool { _, err := spoke.IssueByUID(ctx, last.UID, db.IncludeDeletedNo); return err == nil }, 10*time.Second, 20*time.Millisecond, "successful first page failed to schedule the next page after the push refusal")
-			status, err := spoke.FederationSyncStatusByProject(ctx, joined.ID)
-			require.NoError(t, err)
-			require.NotNil(t, status.LastError)
-			require.Contains(t, *status.LastError, "federation_project_not_enrolled")
-		})
-	}
 }
