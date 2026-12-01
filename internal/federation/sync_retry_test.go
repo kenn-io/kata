@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -19,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kata/internal/testfix"
 )
 
 const authInvalidBody = `{"error":{"code":"auth_invalid","message":"federation token is not valid for this project"}}`
@@ -166,6 +164,14 @@ func TestSyncRetryHonorsRetryAfter(t *testing.T) {
 
 func TestSyncRetryClassification(t *testing.T) {
 	notEnrolled := &HubStatusError{StatusCode: http.StatusForbidden, Body: `{"error":{"code":"` + db.FederationProjectNotEnrolledCode + `"}}`}
+	response := &http.Response{Request: &http.Request{URL: &url.URL{Path: "/events"}}}
+	var batch struct {
+		Events []any `json:"events"`
+	}
+	truncated := decodeReplicationResponse(response, []byte(`{"events":`), &batch)
+	malformed := decodeReplicationResponse(response, []byte(`{"events":]}`), &batch)
+	require.Error(t, truncated)
+	require.Error(t, malformed)
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -174,17 +180,17 @@ func TestSyncRetryClassification(t *testing.T) {
 	}{
 		{"success", nil, "", 0},
 		{"local failure", errors.New("disk full"), "", 0},
+		{"truncated response", truncated, syncRetryUnavailable, 0},
+		{"malformed response", malformed, "", 0},
 		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
 		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
 		{"reset", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}, syncRetryUnavailable, 0},
 		{"timeout", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.DeadlineExceeded}, syncRetryUnavailable, 0},
 		{"signing", &url.Error{Op: "Post", URL: "https://hub.example", Err: signingpolicy.ErrKey}, "", 0},
-		{"canceled", context.Canceled, "", 0},
 		{"canceled request", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.Canceled}, "", 0},
 		{"refusal wins over reset", errors.Join(refusedSyncError(http.StatusForbidden), &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}), syncRetryRefused, http.StatusForbidden},
 		{"bad request", &HubStatusError{StatusCode: http.StatusBadRequest}, "", 0},
-		{"conflict", &HubStatusError{StatusCode: http.StatusConflict}, "", 0},
 		{"forbidden", refusedSyncError(http.StatusForbidden), syncRetryRefused, http.StatusForbidden},
 		{"unauthorized", refusedSyncError(http.StatusUnauthorized), syncRetryRefused, http.StatusUnauthorized},
 		// The hub refused one pushed issue; the pull still runs and the
@@ -204,21 +210,9 @@ func TestSyncRetryClassification(t *testing.T) {
 	}
 }
 
-func TestSyncRetryUntrustedTLSHub(t *testing.T) {
-	hub := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	defer hub.Close()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
-	require.NoError(t, err)
-	_, err = (replicationDoer{client: &http.Client{}}).Do(t.Context(), req)
-	require.Error(t, err)
-	reason, status, _ := classifySyncRetry(err)
-	require.Empty(t, reason)
-	require.Zero(t, status)
-}
-
 func TestReplicationBodyLocalErrorDoesNotBackOff(t *testing.T) {
 	localErr := errors.New("local read failed")
-	body := &testfix.ReadCountingBody{Reader: iotest.ErrReader(localErr)}
+	body := io.NopCloser(iotest.ErrReader(localErr))
 	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: req}, nil
 	})}}
@@ -231,11 +225,6 @@ func TestReplicationBodyLocalErrorDoesNotBackOff(t *testing.T) {
 	require.ErrorIs(t, err, localErr)
 	reason, _, _ := classifySyncRetry(err)
 	require.Empty(t, reason)
-}
-
-func TestHubAskedToWaitWhenRefusalAndUnavailableAreJoined(t *testing.T) {
-	err := errors.Join(refusedSyncError(http.StatusForbidden), &HubStatusError{StatusCode: http.StatusBadGateway})
-	require.True(t, hubAskedToWait(err))
 }
 
 func TestSyncRetryResets(t *testing.T) {

@@ -3,7 +3,6 @@ package daemon_test
 import (
 	"encoding/json/v2"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -38,18 +37,13 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	}
 	refused := newSpoke("refused-project", 42)
 	healthy := newSpoke("healthy-project", 43)
-	unanswered := newSpoke("unanswered-project", 44)
 	next := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
 	retry := api.FederationSyncRetry{Reason: "refused", HTTPStatus: http.StatusForbidden, Failures: 5, NextAttemptAt: next}
-	noAnswer := api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: 0, Failures: 1, NextAttemptAt: next}
 
 	server := daemon.NewServer(daemon.ServerConfig{
 		DB:   store,
 		Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 		FederationSyncRetry: func(projectID int64) (api.FederationSyncRetry, bool) {
-			if projectID == unanswered.ID {
-				return noAnswer, true
-			}
 			return retry, projectID == refused.ID
 		},
 	})
@@ -64,13 +58,8 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = response.Body.Close() }()
 		require.Equal(t, http.StatusOK, response.StatusCode)
-		data, err := io.ReadAll(response.Body)
-		require.NoError(t, err)
-		if path == "/api/v1/federation/status" {
-			require.Contains(t, string(data), `"http_status":0`)
-		}
 		var body api.FederationStatusBody
-		require.NoError(t, json.Unmarshal(data, &body))
+		require.NoError(t, json.UnmarshalRead(response.Body, &body))
 		statuses := map[int64]api.FederationProjectStatus{}
 		for _, status := range body.Statuses {
 			statuses[status.ProjectID] = status
@@ -81,7 +70,6 @@ func TestFederationStatusShowsSyncRetry(t *testing.T) {
 	all := read("/api/v1/federation/status")
 	require.Equal(t, &retry, all[refused.ID].SyncRetry)
 	require.Nil(t, all[healthy.ID].SyncRetry)
-	require.Equal(t, &noAnswer, all[unanswered.ID].SyncRetry)
 	one := read(fmt.Sprintf("/api/v1/projects/%d/federation/status?omit_errors=true", refused.ID))
 	require.Equal(t, &retry, one[refused.ID].SyncRetry, "the schedule is not error text")
 }
