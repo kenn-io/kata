@@ -381,6 +381,7 @@ func forwardTimedAssignmentClaim(
 	issue db.Issue,
 	actor string,
 ) (*api.ClaimResponse, bool, error) {
+	started := time.Now()
 	finishTransport, err := beginClaimFederationTransport(ctx, cfg, issue.ProjectID)
 	if err != nil {
 		return nil, true, err
@@ -407,33 +408,63 @@ func forwardTimedAssignmentClaim(
 	if err != nil {
 		return nil, true, err
 	}
-	if binding.RelayConfig == nil {
-		pending, err := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
-		if err != nil {
-			return nil, true, internalAPIError(err)
-		}
-		if pending {
-			if cfg.FederationPushPending == nil {
-				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
-			}
-			pushCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err := cfg.FederationPushPending(pushCtx, binding, cred)
-			cancel()
-			if err != nil {
-				if busy := syncHubBusy(err, binding.HubURL); busy != nil {
-					return nil, true, busy
-				}
-				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
-			}
-			current, err := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
-			if err != nil || !sameDocbankForwardRoute(current, binding) {
-				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
-			}
-		}
-	}
 	body := in.Body
 	body.Actor = actor
 	forwarded, err := remote.ClaimIssue(ctx, cred.HubProjectID, issue.UID, body)
+	if err != nil && binding.RelayConfig == nil {
+		// Bound all added recovery work, including the pending-event scan.
+		recoveryDeadline := started.Add(4 * time.Second)
+		if deadline, ok := ctx.Deadline(); ok && deadline.Before(recoveryDeadline) {
+			recoveryDeadline = deadline
+		}
+		recoveryCtx, cancelRecovery := context.WithDeadline(ctx, recoveryDeadline)
+		defer cancelRecovery()
+		pending, pendingErr := isPendingSpokePushClaimStatusMiss(recoveryCtx, cfg, binding, issue, err)
+		if pendingErr != nil {
+			return nil, true, pendingErr
+		}
+		if pending {
+			kept, keptErr := cfg.DB.FederationKeptIssue(recoveryCtx, binding.ProjectID, issue.UID)
+			if keptErr != nil {
+				return nil, true, internalAPIError(keptErr)
+			}
+			if kept {
+				return nil, true, assignmentClaimForwardError(err)
+			}
+			if cfg.FederationPushPending == nil {
+				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+			}
+			// Leave room within the default client timeout for a retry and response.
+			pushDeadline := time.Now().Add(2 * time.Second)
+			if latest := recoveryDeadline.Add(-500 * time.Millisecond); latest.Before(pushDeadline) {
+				pushDeadline = latest
+			}
+			if time.Until(pushDeadline) <= 0 {
+				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+			}
+			pushCtx, cancel := context.WithDeadline(ctx, pushDeadline)
+			pushErr := cfg.FederationPushPending(pushCtx, binding, cred)
+			cancel()
+			current, routeErr := cfg.DB.FederationBindingByProject(recoveryCtx, issue.ProjectID)
+			if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
+				return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+			}
+			if ctx.Err() == nil && time.Until(recoveryDeadline) >= 500*time.Millisecond {
+				retryCtx, cancelRetry := context.WithDeadline(ctx, recoveryDeadline)
+				forwarded, err = remote.ClaimIssue(retryCtx, cred.HubProjectID, issue.UID, body)
+				cancelRetry()
+			}
+			if err != nil && pushErr != nil {
+				var status *claimHubStatusError
+				if !errors.As(err, &status) || status.StatusCode >= http.StatusInternalServerError || (status.StatusCode == http.StatusNotFound && hubStatusErrorCode(status) == "issue_not_found") {
+					if busy := syncHubBusy(pushErr, binding.HubURL); busy != nil {
+						return nil, true, busy
+					}
+					return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")
+				}
+			}
+		}
+	}
 	if err != nil {
 		return nil, true, assignmentClaimForwardError(err)
 	}
