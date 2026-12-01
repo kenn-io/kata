@@ -95,21 +95,22 @@ func (s *Store) reconcileImportLabels(
 		}
 		desired[label] = db.ImportLabelExternalID(item.ExternalID, label)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,external_id,label FROM import_mappings
+	rows, err := tx.QueryContext(ctx, `SELECT id,external_id,label,source_updated_at FROM import_mappings
 WHERE project_id=$1 AND source=$2 AND object_type='label' AND issue_id=$3
 ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list source labels: %w", mapSQLError(err, nil))
 	}
 	type labelMapping struct {
-		id         int64
-		externalID string
-		label      sql.NullString
+		id              int64
+		externalID      string
+		label           sql.NullString
+		sourceUpdatedAt sql.NullString
 	}
 	var mappings []labelMapping
 	for rows.Next() {
 		var mapping labelMapping
-		if err := rows.Scan(&mapping.id, &mapping.externalID, &mapping.label); err != nil {
+		if err := rows.Scan(&mapping.id, &mapping.externalID, &mapping.label, &mapping.sourceUpdatedAt); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("scan source label mapping: %w", mapSQLError(err, nil))
 		}
@@ -123,13 +124,13 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 		return nil, err
 	}
 
-	existingMappings := map[string]int64{}
+	existingMappings := map[string]labelMapping{}
 	for _, mapping := range mappings {
 		if labelFilter != nil && (!mapping.label.Valid || !db.ImportLabelAllowed(labelFilter, mapping.label.String)) {
 			continue
 		}
 		if mapping.label.Valid {
-			existingMappings[mapping.label.String] = mapping.id
+			existingMappings[mapping.label.String] = mapping
 		}
 		if mapping.label.Valid && desired[mapping.label.String] == mapping.externalID {
 			continue
@@ -164,7 +165,16 @@ VALUES($1,$2,$3,$4) ON CONFLICT(issue_id,label) DO NOTHING`,
 		if err != nil {
 			return nil, fmt.Errorf("label rows affected: %w", err)
 		}
-		if _, exists := existingMappings[label]; exists || affected > 0 {
+		mapping, exists := existingMappings[label]
+		unchanged := false
+		if exists && mapping.externalID == externalID && mapping.sourceUpdatedAt.Valid {
+			at, err := parseStoredTime(mapping.sourceUpdatedAt.String)
+			if err != nil {
+				return nil, fmt.Errorf("parse import source_updated_at: %w", err)
+			}
+			unchanged = at.Equal(item.UpdatedAt)
+		}
+		if (exists || affected > 0) && !unchanged {
 			if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
 				Source: params.Source, ExternalID: externalID, ObjectType: "label",
 				ProjectID: params.ProjectID, IssueID: &issue.ID, Label: &label,

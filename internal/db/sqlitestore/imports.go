@@ -637,24 +637,29 @@ func (d *Store) reconcileImportLabels(ctx context.Context, tx *sql.Tx, p db.Impo
 		desired[label] = db.ImportLabelExternalID(item.ExternalID, label)
 	}
 
-	rows, err := tx.QueryContext(ctx, `SELECT id, external_id, label FROM import_mappings WHERE project_id = ? AND source = ? AND object_type = 'label' AND issue_id = ?`, p.ProjectID, p.Source, issue.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT id, external_id, label, source_updated_at FROM import_mappings WHERE project_id = ? AND source = ? AND object_type = 'label' AND issue_id = ?`, p.ProjectID, p.Source, issue.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list source labels: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	existingMappings := map[string]int64{}
+	type labelMapping struct {
+		externalID      string
+		sourceUpdatedAt sql.NullTime
+	}
+	existingMappings := map[string]labelMapping{}
 	for rows.Next() {
 		var id int64
 		var externalID string
 		var label sql.NullString
-		if err := rows.Scan(&id, &externalID, &label); err != nil {
+		var sourceUpdatedAt sql.NullTime
+		if err := rows.Scan(&id, &externalID, &label, &sourceUpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan source label mapping: %w", err)
 		}
 		if labelFilter != nil && (!label.Valid || !db.ImportLabelAllowed(labelFilter, label.String)) {
 			continue
 		}
 		if label.Valid {
-			existingMappings[label.String] = id
+			existingMappings[label.String] = labelMapping{externalID: externalID, sourceUpdatedAt: sourceUpdatedAt}
 		}
 		if !label.Valid || desired[label.String] != externalID {
 			if label.Valid {
@@ -685,7 +690,9 @@ func (d *Store) reconcileImportLabels(ctx context.Context, tx *sql.Tx, p db.Impo
 		if err != nil {
 			return nil, fmt.Errorf("label rows affected: %w", err)
 		}
-		if _, ok := existingMappings[label]; ok || affected > 0 {
+		mapping, ok := existingMappings[label]
+		unchanged := ok && mapping.externalID == externalID && mapping.sourceUpdatedAt.Valid && mapping.sourceUpdatedAt.Time.Equal(item.UpdatedAt)
+		if (ok || affected > 0) && !unchanged {
 			_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: externalID, ObjectType: "label", ProjectID: p.ProjectID, IssueID: &issue.ID, Label: &label, SourceUpdatedAt: &item.UpdatedAt})
 			if err != nil {
 				return nil, err

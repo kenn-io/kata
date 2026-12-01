@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func checkImportUnchangedMapping(t *testing.T, store db.Storage) error {
+func checkImportUnchangedMapping(t *testing.T, store db.Storage, backend Backend) error {
 	t.Helper()
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "import-mapping")
@@ -45,6 +45,17 @@ func checkImportUnchangedMapping(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Equal(t, 2000, mapping.ImportedAt.Year())
 
+	count, remove, err := backend.InstallImportMappingUpdateCounter(ctx, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, remove()) })
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	for _, objectType := range []string{"issue", "label"} {
+		updates, err := count(ctx, objectType)
+		require.NoError(t, err)
+		require.Zero(t, updates, "unchanged %s mappings", objectType)
+	}
+
 	batch.Items[0].UpdatedAt = at.Add(time.Nanosecond)
 	_, _, err = store.ImportBatch(ctx, batch)
 	require.NoError(t, err)
@@ -53,5 +64,10 @@ func checkImportUnchangedMapping(t *testing.T, store db.Storage) error {
 	require.NotNil(t, mapping.SourceUpdatedAt)
 	require.True(t, mapping.SourceUpdatedAt.Equal(batch.Items[0].UpdatedAt))
 	require.NotEqual(t, 2000, mapping.ImportedAt.Year())
+	for _, objectType := range []string{"issue", "label"} {
+		updates, err := count(ctx, objectType)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), updates, "changed %s mapping", objectType)
+	}
 	return nil
 }
