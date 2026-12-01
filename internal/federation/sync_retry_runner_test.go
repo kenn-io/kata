@@ -52,11 +52,13 @@ func (s *mapCredentialStore) DeleteFederationCredential(_ context.Context, proje
 
 // spokeFleet is one spoke daemon bound to many projects on one hub.
 type spokeFleet struct {
-	store       *sqlitestore.Store
-	credentials *mapCredentialStore
-	projects    []db.Project
-	requests    atomic.Int64
-	pushes      atomic.Int64
+	store         *sqlitestore.Store
+	credentials   *mapCredentialStore
+	projects      []db.Project
+	requests      atomic.Int64
+	pushes        atomic.Int64
+	claimRequests atomic.Int64
+	missingClaims atomic.Bool
 	// refuse makes the hub answer 403 for a project UID; otherwise it
 	// accepts pushes and returns an empty poll.
 	refuse sync.Map
@@ -109,6 +111,13 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			case <-stopHub:
 			}
 			return
+		}
+		if strings.Contains(r.URL.Path, "/lease/") {
+			fleet.claimRequests.Add(1)
+			if fleet.missingClaims.Load() {
+				http.Error(w, "missing", http.StatusNotFound)
+				return
+			}
 		}
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
@@ -195,6 +204,33 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			require.False(t, ok)
 		})
 	}
+}
+
+func TestPendingClaimRunnerRetriesAfterPushAndCredentialChange(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.missingClaims.Store(true)
+	retries := NewSyncRetries()
+	fleet.pass(ctx, retries)
+	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "offline issue", Author: "worker"})
+	require.NoError(t, err)
+	_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	require.NoError(t, err)
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 1, fleet.claimRequests.Load())
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 2, fleet.claimRequests.Load(), "the acknowledged push prompts a retry")
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 2, fleet.claimRequests.Load(), "an empty push does not prompt another retry")
+	credential := fleet.credentials.credentials[project.UID]
+	credential.Token = "replacement"
+	require.NoError(t, fleet.credentials.StoreFederationCredential(ctx, project.UID, credential))
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 3, fleet.claimRequests.Load(), "a changed credential prompts a retry")
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 3, fleet.claimRequests.Load())
 }
 
 // pass runs one automatic runner pass at the fleet's current time.
