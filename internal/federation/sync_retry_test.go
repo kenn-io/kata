@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -230,6 +231,38 @@ func TestReplicationDoerLeavesSuccessfulBodyForCaller(t *testing.T) {
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"events":[]}`, string(data))
+}
+
+func TestReplicationBodyLocalErrorAndCancellationDoNotBackOff(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		cancel bool
+	}{
+		{"local error", errors.New("local read failed"), false},
+		{"canceled", context.Canceled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			body := &testfix.ReadCountingBody{Reader: iotest.ErrReader(tc.err)}
+			doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: req}, nil
+			})}}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://hub.example/events", nil)
+			require.NoError(t, err)
+			resp, err := doer.Do(ctx, req)
+			require.NoError(t, err)
+			defer func() { _ = resp.Body.Close() }()
+			if tc.cancel {
+				cancel()
+			}
+			_, err = io.ReadAll(resp.Body)
+			require.ErrorIs(t, err, tc.err)
+			reason, _, _ := classifySyncRetry(err)
+			require.Empty(t, reason)
+		})
+	}
 }
 
 func TestHubAskedToWaitWhenRefusalAndUnavailableAreJoined(t *testing.T) {
