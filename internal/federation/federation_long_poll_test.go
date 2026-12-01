@@ -751,47 +751,86 @@ func TestHeldPollWakesKeepEveryProject(t *testing.T) {
 }
 
 func TestOldHubCatchUpServesOtherProjects(t *testing.T) {
-	h := newHubSpokeHarness(t, true)
-	other, otherHub := h.addBinding(t, "other-project", h.url)
-	for i := range 5000 {
-		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
-		require.NoError(t, err)
-	}
-	firstPage := make(chan struct{})
-	release := make(chan struct{})
-	defer close(release)
-	var pages, otherAtPage atomic.Int64
-	otherDelivered := make(chan struct{}, 1)
-	runner := &Runner{DB: h.spokeDB, Interval: time.Hour, OnPulledEvents: func(projectID int64, _ []db.Event) {
-		if projectID == h.spokeProject.ID && pages.Add(1) == 2 {
-			close(firstPage)
-			<-release
+	t.Run("serves other projects", func(t *testing.T) {
+		h := newHubSpokeHarness(t, true)
+		other, otherHub := h.addBinding(t, "other-project", h.url)
+		for i := range 3001 {
+			_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+			require.NoError(t, err)
 		}
-		if projectID == other.ID {
-			otherAtPage.Store(pages.Load())
+		secondPage := make(chan struct{})
+		release := make(chan struct{})
+		defer close(release)
+		var pages, otherAtPage atomic.Int64
+		otherDelivered := make(chan struct{}, 1)
+		runner := &Runner{DB: h.spokeDB, Interval: time.Hour, OnPulledEvents: func(projectID int64, _ []db.Event) {
+			if projectID == h.spokeProject.ID && pages.Add(1) == 2 {
+				close(secondPage)
+				<-release
+			}
+			if projectID == other.ID {
+				otherAtPage.Store(pages.Load())
+				select {
+				case otherDelivered <- struct{}{}:
+				default:
+				}
+			}
+		}}
+		h.startConfiguredRunner(t, runner)
+		select {
+		case <-secondPage:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the second page did not arrive")
+		}
+		h.createIssueIn(t, otherHub.ID, "other project")
+		h.wake.WakeProject(other.ID)
+		release <- struct{}{}
+		select {
+		case <-otherDelivered:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the other project did not receive its event")
+		}
+		require.LessOrEqual(t, otherAtPage.Load(), int64(3), "the other project waited for the backlog")
+		//nolint:kennlint // sleeptest: waits for catch-up over real HTTP.
+		require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 3001 }, 30*time.Second, 20*time.Millisecond)
+	})
+	t.Run("waits after claim failure", func(t *testing.T) {
+		h := newHubSpokeHarness(t, true)
+		h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+			if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			hub.ServeHTTP(w, r)
+		})
+		h.createHubIssue(t, "claim target")
+		h.catchUp(t)
+		issues, err := h.spokeDB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: h.spokeProject.ID})
+		require.NoError(t, err)
+		require.Len(t, issues, 1)
+		_, err = h.spokeDB.EnqueuePendingClaim(t.Context(), pendingClaimParams(h.spokeDB, h.spokeProject.ID, issues[0].ShortID, "tester"))
+		require.NoError(t, err)
+		for i := range 1001 {
+			_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
+			require.NoError(t, err)
+		}
+		failed := make(chan error, 1)
+		h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) {
 			select {
-			case otherDelivered <- struct{}{}:
+			case failed <- err:
 			default:
 			}
+		}})
+		select {
+		case err := <-failed:
+			require.Error(t, err)
+		case <-time.After(30 * time.Second):
+			t.Fatal("claim failure did not arrive")
 		}
-	}}
-	h.startConfiguredRunner(t, runner)
-	select {
-	case <-firstPage:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the first page did not arrive")
-	}
-	h.createIssueIn(t, otherHub.ID, "other project")
-	h.wake.WakeProject(other.ID)
-	release <- struct{}{}
-	select {
-	case <-otherDelivered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the other project did not receive its event")
-	}
-	require.Less(t, otherAtPage.Load(), int64(5), "the other project waited for the backlog")
-	//nolint:kennlint // sleeptest: waits for catch-up over real HTTP.
-	require.Eventually(t, func() bool { return h.spokeIssueCount(t) == 5000 }, 30*time.Second, 20*time.Millisecond)
+		require.Equal(t, 1001, h.spokeIssueCount(t))
+		//nolint:kennlint // sleeptest: observes retries over real HTTP.
+		require.Never(t, func() bool { return h.spokeIssueCount(t) > 1001 }, 300*time.Millisecond, 20*time.Millisecond)
+	})
 }
 
 func TestDirectSyncStopsAfterOnePage(t *testing.T) {
@@ -818,41 +857,4 @@ func TestDirectSyncStopsAfterOnePage(t *testing.T) {
 			require.EqualValues(t, 1, h.pollsWithoutWait.Load())
 		})
 	}
-}
-
-func TestOldHubCatchUpWaitsAfterClaimFailure(t *testing.T) {
-	h := newHubSpokeHarness(t, true)
-	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
-		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		hub.ServeHTTP(w, r)
-	})
-	h.createHubIssue(t, "claim target")
-	h.catchUp(t)
-	issues, err := h.spokeDB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: h.spokeProject.ID})
-	require.NoError(t, err)
-	require.Len(t, issues, 1)
-	_, err = h.spokeDB.EnqueuePendingClaim(t.Context(), pendingClaimParams(h.spokeDB, h.spokeProject.ID, issues[0].ShortID, "tester"))
-	require.NoError(t, err)
-	for i := range 1001 {
-		_, _, err := h.hubDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: fmt.Sprintf("backlog %d", i), Author: "tester"})
-		require.NoError(t, err)
-	}
-	failed := make(chan error, 1)
-	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) {
-		select {
-		case failed <- err:
-		default:
-		}
-	}})
-	select {
-	case err := <-failed:
-		require.Error(t, err)
-	case <-time.After(30 * time.Second):
-		t.Fatal("claim failure did not arrive")
-	}
-	//nolint:kennlint // sleeptest: observes retries over real HTTP.
-	require.Never(t, func() bool { return h.spokeIssueCount(t) > 1001 }, 300*time.Millisecond, 20*time.Millisecond)
 }
