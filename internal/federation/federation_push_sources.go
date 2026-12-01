@@ -30,20 +30,25 @@ type directPush struct {
 func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, credential config.FederationCredential) error {
 	p.active[binding.ProjectID] = true
 	defer delete(p.active, binding.ProjectID)
-	pushOnce := func() error {
+	baseThrough := db.FederationPushThrough(ctx)
+	pushThrough := func(through int64) error {
 		before := binding.PushCursorEventID
-		client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
+		pushCtx := ctx
+		if through > 0 {
+			pushCtx = db.WithFederationPushThrough(ctx, through)
+		}
+		client, err := NewClient(pushCtx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
 		if err != nil {
 			return err
 		}
-		err = pushDirectSpoke(ctx, p.store, binding, credential.HubProjectID, client, p.onPulled, nil, p.credentials, clientpkg.Opts{})
+		err = pushDirectSpoke(pushCtx, p.store, binding, credential.HubProjectID, client, p.onPulled, nil, p.credentials, clientpkg.Opts{})
 		if binding.PushCursorEventID > before {
 			p.progress++
 		}
 		return err
 	}
 	for {
-		err := pushOnce()
+		err := pushThrough(baseThrough)
 		if !slices.ContainsFunc(hubStatusErrors(err), isMovePushRefusal) {
 			return err
 		}
@@ -52,17 +57,79 @@ func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, cr
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return errors.Join(err, sourceErr, ctxErr)
 		}
-		delivered := p.progress > beforeProgress
-		if delivered && (sourceErr == nil || isOnlyMovePushRefusal(sourceErr)) {
+		if sourceErr != nil && !isOnlyMovePushRefusal(sourceErr) {
+			return errors.Join(err, sourceErr)
+		}
+		if p.progress > beforeProgress {
+			continue
+		}
+		committed, prefixErr := p.commitMovePrefix(ctx, binding, pushThrough)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.Join(err, sourceErr, prefixErr, ctxErr)
+		}
+		if prefixErr != nil {
+			return errors.Join(err, sourceErr, prefixErr)
+		}
+		if committed {
 			continue
 		}
 		if sourceErr != nil {
 			return errors.Join(err, sourceErr)
 		}
-		if !delivered {
-			return err
+		return err
+	}
+}
+
+// commitMovePrefix commits a valid prefix of the rejected page before a later
+// issue.moved event, so a source project waiting on that earlier move can push
+// its own dependent move or edit before the destination retries.
+func (p *directPush) commitMovePrefix(
+	ctx context.Context,
+	binding *db.FederationBinding,
+	pushThrough func(through int64) error,
+) (bool, error) {
+	through := db.FederationPushThrough(ctx)
+	pending, err := p.store.PendingFederationPushEvents(ctx, binding.ProjectID, p.store.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+	if err != nil {
+		return false, err
+	}
+	var cuts []int64
+	for i, event := range pending {
+		if through > 0 && event.ID > through {
+			break
+		}
+		if event.Type == "issue.moved" && i > 0 {
+			cuts = append(cuts, pending[i-1].ID)
 		}
 	}
+	if len(cuts) == 0 {
+		return false, nil
+	}
+	// Try the largest prefix before the final move first, then halve on
+	// move-push refusals until a valid prefix commits or none remains.
+	hi := len(cuts)
+	for hi > 0 {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
+		}
+		mid := hi - 1
+		if hi < len(cuts) {
+			mid = hi / 2
+		}
+		before := binding.PushCursorEventID
+		err := pushThrough(cuts[mid])
+		if err != nil && !isOnlyMovePushRefusal(err) {
+			return false, err
+		}
+		if binding.PushCursorEventID > before {
+			return true, nil
+		}
+		if err == nil {
+			return false, nil
+		}
+		hi = mid
+	}
+	return false, nil
 }
 
 func isOnlyMovePushRefusal(err error) bool {
