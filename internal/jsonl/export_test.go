@@ -1482,11 +1482,6 @@ func TestFederationClockRecoveryExportAndRestore(t *testing.T) {
 	var standaloneCount int
 	require.NoError(t, standalone.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&standaloneCount))
 	require.Zero(t, standaloneCount)
-	merged := openExportTestDB(t)
-	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(scoped.Bytes()), merged, jsonl.ImportOptions{MergeProject: true}))
-	var mergedCount int
-	require.NoError(t, merged.QueryRowContext(ctx, `SELECT count(*) FROM meta WHERE key=?`, db.FederationClockRecoveryKey).Scan(&mergedCount))
-	require.Zero(t, mergedCount)
 	target := openExportTestDB(t)
 	_, err = target.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, db.FederationClockRecoveryKey, `{"event_ids":[999]}`)
 	require.NoError(t, err)

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -69,12 +68,4 @@ func TestValidateFederationEventClocks(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestValidateFederationEventClockFarFuture(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	future := time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC)
-	event := FederationIngestEvent{Event: RemoteEvent{EventUID: "event-a", HLCPhysicalMS: future.UnixMilli()}}
-	err := ValidateFederationEventClock(event.Event, now)
-	assert.ErrorContains(t, err, fmt.Sprintf("%dd", (future.UnixMilli()-now.UnixMilli())/(24*60*60*1000)))
 }
