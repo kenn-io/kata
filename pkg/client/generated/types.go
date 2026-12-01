@@ -1206,8 +1206,8 @@ type CreateRecurrenceRequestBody struct {
 	Rrule           string                  `json:"rrule" validate:"required"`
 	Template        RecurrenceTemplateInput `json:"template"`
 
-	// Timezone IANA time zone such as America/New_York or UTC. Local is rejected because it depends on the daemon host.
-	Timezone string `json:"timezone" validate:"required"`
+	// Timezone IANA time zone such as America/New_York or UTC. Omit to use the daemon default. Local is rejected because it depends on the daemon host.
+	Timezone *string `json:"timezone,omitempty"`
 }
 
 func (c CreateRecurrenceRequestBody) Validate() error {
@@ -1222,9 +1222,6 @@ func (c CreateRecurrenceRequestBody) Validate() error {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Template", err)
 		}
-	}
-	if err := typesValidator.Var(c.Timezone, "required"); err != nil {
-		errors = errors.Append("Timezone", err)
 	}
 	if len(errors) == 0 {
 		return nil
@@ -1929,6 +1926,69 @@ func (value *CronWorkflowStepResponse) UnmarshalJSON(data []byte) error {
 
 func (c CronWorkflowStepResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type DaemonBackupInput struct {
+	Dir      string `json:"dir" validate:"required"`
+	Interval string `json:"interval" validate:"required"`
+	Keep     *int64 `json:"keep,omitempty"`
+}
+
+func (d DaemonBackupInput) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DaemonBackupSettings struct {
+	Dir      string `json:"dir" validate:"required"`
+	Interval string `json:"interval" validate:"required"`
+	Retain   string `json:"retain" validate:"required"`
+}
+
+func (d DaemonBackupSettings) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DaemonSettings struct {
+	Backup       DaemonBackupSettings `json:"backup"`
+	BackupLocked bool                 `json:"backup_locked"`
+	CanChange    bool                 `json:"can_change"`
+	Timezone     string               `json:"timezone" validate:"required"`
+}
+
+func (d DaemonSettings) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(d.Backup).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Backup", err)
+		}
+	}
+	if err := typesValidator.Var(d.Timezone, "required"); err != nil {
+		errors = errors.Append("Timezone", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DaemonSettingsInput struct {
+	Backup   *DaemonBackupInput `json:"backup,omitempty"`
+	Timezone *string            `json:"timezone,omitempty"`
+}
+
+func (d DaemonSettingsInput) Validate() error {
+	var errors runtime.ValidationErrors
+	if d.Backup != nil {
+		if v, ok := any(d.Backup).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Backup", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type DestructiveActionRequestBody struct {
@@ -7690,6 +7750,7 @@ type UICapabilities struct {
 	// AuthKind How this request authenticated; matches the instance auth kind. Never contains credentials.
 	AuthKind              *string               `json:"auth_kind,omitempty"`
 	CloseRequiresEvidence *bool                 `json:"close_requires_evidence,omitempty"`
+	DaemonSettings        *bool                 `json:"daemon_settings,omitempty"`
 	ExpiresAt             *time.Time            `json:"expires_at,omitempty"`
 	Scope                 *TokenScopeOut        `json:"scope,omitempty"`
 	TokenAuditRead        *bool                 `json:"token_audit_read,omitempty"`

@@ -319,7 +319,7 @@
           initialIssueRef: mode.initialIssueRef,
           rrule: activeRrule,
           dtstart,
-          timezone: resolvedTimezone(),
+          timezone: timezone === 'System default' ? undefined : timezone,
           template,
         })
         onSaved()

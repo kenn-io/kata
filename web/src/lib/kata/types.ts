@@ -263,7 +263,7 @@ export interface KataCreateRecurrenceInput {
   initialIssueRef: string
   rrule: string
   dtstart: string
-  timezone: string
+  timezone?: string | undefined
   template: KataRecurrenceTemplateInput
 }
 

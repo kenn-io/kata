@@ -1053,7 +1053,7 @@ describe('AppShell', () => {
         })
       }
       await view.rerender({ ...props, route: settingsRoute('appearance') })
-      expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
+      expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
       await view.rerender({ ...props, route: settingsRoute('access') })
       if (draft === 'visibility') {
         expect(visibilitySelect().textContent).toContain('Selected teams')
@@ -1239,14 +1239,10 @@ describe('AppShell', () => {
     }
     const view = render(AppShell, { props })
     await fireEvent.click(screen.getByRole('tab', { name: 'Teams and visibility' }))
-    expect(screen.getByRole('tab', { name: 'Appearance' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
     await view.rerender({ ...props, stale: true })
-    expect(screen.getByRole('tab', { name: 'Appearance' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
-    expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
   })
 
   test('renders Credentials as a Settings section with the Settings tab selected', () => {
@@ -1336,7 +1332,7 @@ describe('AppShell', () => {
     )
     render(AppShell, {
       props: {
-        route: settingsRoute(),
+        route: settingsRoute('search'),
         snapshot: snapshot(),
         loading: false,
         daemons: [
@@ -1398,13 +1394,13 @@ describe('AppShell', () => {
     test.each([
       ['credentials', credentialsRoute()],
       ['access', settingsRoute('access')],
-    ])('opens the Appearance address for unavailable %s', async (_label, route) => {
+    ])('opens the General address for unavailable %s', async (_label, route) => {
       const { onNavigate } = renderSettings(route, {
         token_audit_read: false,
         access_admin: false,
       })
-      expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
-      await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }))
+      expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
+      await fireEvent.click(screen.getByRole('tab', { name: 'General' }))
 
       expect(onNavigate).toHaveBeenCalledWith(settingsRoute('appearance'))
     })

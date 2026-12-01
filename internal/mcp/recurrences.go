@@ -96,7 +96,7 @@ func (h toolHandlers) recurrenceUpdate(ctx context.Context, _ *sdkmcp.CallToolRe
 		}
 		response, createErr := h.options.Client.CreateRecurrence(ctx, &generated.CreateRecurrenceRequestOptions{
 			PathParams: &generated.CreateRecurrencePath{ProjectID: project.ID},
-			Body:       &generated.CreateRecurrenceBody{Actor: &h.options.Actor, Dtstart: input.DTStart, Rrule: input.RRule, Timezone: input.Timezone, InitialIssueRef: optionalString(input.InitialIssueRef), Template: *input.Template},
+			Body:       &generated.CreateRecurrenceBody{Actor: &h.options.Actor, Dtstart: input.DTStart, Rrule: input.RRule, Timezone: optionalString(input.Timezone), InitialIssueRef: optionalString(input.InitialIssueRef), Template: *input.Template},
 		})
 		if createErr != nil {
 			return nil, RecurrenceUpdateOutput{}, createErr

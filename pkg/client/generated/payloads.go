@@ -10,6 +10,8 @@ type ReconcileExternalRootByKeyBody = ReconcileExternalRootByKeyRequestBody
 
 type MapConnectorFieldBody = MapConnectorFieldRequestBody
 
+type SaveDaemonSettingsBody = DaemonSettingsInput
+
 type ConnectFederationBridgeBody = ConnectFederationBridgeRequestBody
 
 type DisconnectFederationBridgeBody = DisconnectFederationBridgeRequestBody

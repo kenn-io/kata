@@ -120,12 +120,19 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 			return nil, api.NewError(400, "validation",
 				"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
 		}
+		timezone := in.Body.Timezone
+		if timezone == "" {
+			timezone = cfg.DefaultTimezone
+			if timezone == "" {
+				timezone = "UTC"
+			}
+		}
 		createInput := db.CreateRecurrenceIn{
 			ProjectID: in.ProjectID,
 			Actor:     actor,
 			Rule:      in.Body.RRule,
 			DTStart:   in.Body.DTStart,
-			Timezone:  in.Body.Timezone,
+			Timezone:  timezone,
 			Template: db.RecurrenceTemplate{
 				Title:    in.Body.Template.Title,
 				Body:     in.Body.Template.Body,

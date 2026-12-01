@@ -62,6 +62,7 @@
   import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
   import SettingsView, { type SettingsSectionID } from './SettingsView.svelte'
+  import DaemonSettings from './DaemonSettings.svelte'
   import Sidebar from './Sidebar.svelte'
   import SplitLayout from './SplitLayout.svelte'
 
@@ -297,12 +298,17 @@
       (!activeDaemonID || activeConnection?.local === true),
   )
   let credentialAuditAvailable = $derived(snapshot.capabilities.token_audit_read === true)
-  // Settings opens on Search by meaning. A section this session can't use
-  // shows Appearance instead, without reading anything it isn't allowed to.
+  let daemonSettingsAvailable = $derived(
+    canAdministerDaemon && snapshot.capabilities.daemon_settings === true,
+  )
+  // An unavailable section falls back to General without reading its data.
   let settingsSection = $derived.by<SettingsSectionID>(() => {
     if (route.view === 'credentials') return credentialAuditAvailable ? 'credentials' : 'appearance'
-    const section = route.section ?? 'search'
-    return section === 'access' && !accessAdministrationAvailable ? 'appearance' : section
+    const section = route.section ?? 'appearance'
+    return (section === 'access' && !accessAdministrationAvailable) ||
+      (section === 'backups' && !daemonSettingsAvailable)
+      ? 'appearance'
+      : section
   })
   let inboxProject = $derived(
     projection.projects.find((project) => project.metadata.role === 'inbox'),
@@ -900,8 +906,27 @@
           onThemeChange={(theme) => onPreferencesChange({ ...preferences, theme })}
           credentialsAvailable={credentialAuditAvailable}
           accessAvailable={accessAdministrationAvailable}
+          backupsAvailable={daemonSettingsAvailable}
           onSelect={openSettingsSection}
         >
+          {#snippet general()}
+            {#if daemonSettingsAvailable}
+              <DaemonSettings
+                part="general"
+                postFetch={searchSettingsPostFetch}
+                originStable={snapshot.origin_stable}
+              />
+            {/if}
+          {/snippet}
+          {#snippet backups()}
+            {#if daemonSettingsAvailable}
+              <DaemonSettings
+                part="backups"
+                postFetch={searchSettingsPostFetch}
+                originStable={snapshot.origin_stable}
+              />
+            {/if}
+          {/snippet}
           {#snippet search()}
             {#key activeDaemonID ?? 'direct'}
               <SearchSettings

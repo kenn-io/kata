@@ -847,6 +847,7 @@ func effectiveUIPolicy(ctx context.Context, cfg ServerConfig, anyEnabledSpoke bo
 	policy.Capabilities.CloseRequiresEvidence = closeRequiresEvidence(ctx)
 	policy.Capabilities.TokenAuditRead = tokenAuditReadAllowed(ctx)
 	policy.Capabilities.AccessAdmin = !cfg.InsecureReadonly && tokenAuditReadAllowed(ctx)
+	policy.Capabilities.DaemonSettings = cfg.DaemonSettings != nil && localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions)
 	if cfg.WebSessions != nil {
 		principal, _ := PrincipalFromContext(ctx)
 		policy.Capabilities.AccessAdmin = policy.Capabilities.AccessAdmin && cfg.WebSessions.CanAdministerAccess(principal)

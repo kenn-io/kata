@@ -352,8 +352,7 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
     expect(payload.actor).toBe('user-a')
     expect(payload.rrule).toMatch(/^FREQ=WEEKLY;INTERVAL=1;BYDAY=/)
     expect(payload.template.title).toBe('Weekly review')
-    expect(payload.timezone).not.toBe('System default')
-    expect(payload.timezone).toBeTruthy()
+    expect(payload.timezone).toBeUndefined()
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 

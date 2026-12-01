@@ -8,8 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/BurntSushi/toml"
+	"github.com/pelletier/go-toml/v2/unstable"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kit/atomicfile"
@@ -97,4 +99,74 @@ func writeDaemonConfigAndRestart(ctx context.Context, stderr io.Writer, path str
 	}
 	_, err = fmt.Fprintln(stderr, "Service environment settings can override this configuration.")
 	return err
+}
+
+// rewriteTOMLKeys replaces a table's fields and removes selected key expressions,
+// preserving unrelated text and comments.
+func rewriteTOMLKeys(data []byte, target []string, encoded []byte, remove func([]string, *unstable.Node) bool) ([]byte, bool, error) {
+	type edit struct {
+		start, end int
+		text       []byte
+	}
+	var edits []edit
+	var table []string
+	inserted := false
+	parser := unstable.Parser{KeepComments: true}
+	parser.Reset(data)
+	for parser.NextExpression() {
+		node := parser.Expression()
+		if node.Kind == unstable.Table || node.Kind == unstable.ArrayTable {
+			table = localTOMLKey(node)
+			if len(target) > 0 && slices.Equal(table, target) && !inserted {
+				key := node.Key()
+				key.Next()
+				end := int(key.Node().Raw.Offset)
+				if n := bytes.IndexByte(data[end:], '\n'); n >= 0 {
+					end += n + 1
+				} else {
+					end = len(data)
+				}
+				text := bytes.Clone(encoded)
+				if end > 0 && data[end-1] != '\n' {
+					text = append([]byte("\n"), text...)
+				}
+				edits = append(edits, edit{end, end, text})
+				inserted = true
+			}
+		}
+		if node.Kind != unstable.KeyValue {
+			continue
+		}
+		path := append(slices.Clone(table), localTOMLKey(node)...)
+		if !remove(path, node) {
+			continue
+		}
+		var comments bytes.Buffer
+		localTOMLComments(node.Value(), &comments)
+		start := int(node.Raw.Offset)
+		end := start + int(node.Raw.Length)
+		if trailing := node.Next(); trailing != nil && trailing.Kind == unstable.Comment {
+			commentEnd := int(trailing.Raw.Offset + trailing.Raw.Length)
+			comments.Write(data[end:commentEnd])
+			comments.WriteByte('\n')
+			end = commentEnd
+		}
+		if n := bytes.IndexByte(data[end:], '\n'); n >= 0 {
+			end += n + 1
+		}
+		start = bytes.LastIndexByte(data[:start], '\n') + 1
+		edits = append(edits, edit{start, end, comments.Bytes()})
+	}
+	if err := parser.Error(); err != nil {
+		return nil, false, fmt.Errorf("parse config text: %w", err)
+	}
+	var result bytes.Buffer
+	position := 0
+	for _, e := range edits {
+		result.Write(data[position:e.start])
+		result.Write(e.text)
+		position = e.end
+	}
+	result.Write(data[position:])
+	return result.Bytes(), inserted, nil
 }

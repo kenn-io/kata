@@ -253,7 +253,7 @@ func Start(ctx context.Context, api *generated.Client, projectID int64, ref stri
 		PathParams: &generated.CreateRecurrencePath{ProjectID: projectID},
 		Header:     &generated.CreateRecurrenceHeaders{IfMatch: ifMatch},
 		Body: &generated.CreateRecurrenceBody{
-			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: terms.Zone, InitialIssueRef: &ref,
+			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: &terms.Zone, InitialIssueRef: &ref,
 			Template: generated.RecurrenceTemplateInput{
 				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels,
 			},

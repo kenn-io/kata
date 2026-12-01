@@ -184,6 +184,8 @@ signing secrets.
 
 ## Scheduled backups
 
+In Settings, open Backups to choose a folder, interval, and number of backups to keep. Save and restart to apply the schedule. Leave the folder blank to turn scheduled backups off. Environment settings override these controls.
+
 To run scheduled backups, start an explicit foreground daemon service with
 `KATA_BACKUP_DIR=/data/backups`. It takes an immediate full JSONL snapshot and
 another every `24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to

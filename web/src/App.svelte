@@ -782,7 +782,7 @@
       initial_issue_ref: input.initialIssueRef,
       rrule: input.rrule,
       dtstart: input.dtstart,
-      timezone: input.timezone,
+      ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
       template: recurrenceTemplate(input.template),
     }
     const accepted = await runMutation({ draft: input }, (context) =>

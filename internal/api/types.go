@@ -1673,7 +1673,7 @@ type CreateRecurrenceRequest struct {
 		InitialIssueRef string                  `json:"initial_issue_ref,omitempty"`
 		RRule           string                  `json:"rrule" required:"true"`
 		DTStart         string                  `json:"dtstart" required:"true"`
-		Timezone        string                  `json:"timezone" required:"true" doc:"IANA time zone such as America/New_York or UTC. Local is rejected because it depends on the daemon host."`
+		Timezone        string                  `json:"timezone,omitempty" doc:"IANA time zone such as America/New_York or UTC. Omit to use the daemon default. Local is rejected because it depends on the daemon host."`
 		Template        RecurrenceTemplateInput `json:"template"`
 	}
 }
@@ -1915,3 +1915,28 @@ type LocalEmbeddingsIndexing struct {
 
 // LocalEmbeddingsResponse carries the daemon-wide setup status.
 type LocalEmbeddingsResponse struct{ Body LocalEmbeddingsStatus }
+
+// DaemonSettings reports the effective daemon defaults and backup schedule.
+type DaemonSettings struct {
+	Timezone     string               `json:"timezone"`
+	Backup       DaemonBackupSettings `json:"backup"`
+	BackupLocked bool                 `json:"backup_locked"`
+	CanChange    bool                 `json:"can_change"`
+}
+
+type DaemonBackupSettings struct {
+	Dir      string `json:"dir"`
+	Interval string `json:"interval"`
+	Retain   string `json:"retain"`
+}
+
+type DaemonSettingsInput struct {
+	Timezone *string            `json:"timezone,omitempty"`
+	Backup   *DaemonBackupInput `json:"backup,omitempty"`
+}
+
+type DaemonBackupInput struct {
+	Dir      string `json:"dir"`
+	Interval string `json:"interval"`
+	Keep     *int   `json:"keep,omitempty"`
+}

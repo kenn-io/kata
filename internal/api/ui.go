@@ -15,6 +15,7 @@ const UISnapshotContractVersion = "2"
 type UICapabilities struct {
 	Attachments           bool           `json:"attachments,omitempty,omitzero"`
 	AccessAdmin           bool           `json:"access_admin,omitempty,omitzero"`
+	DaemonSettings        bool           `json:"daemon_settings,omitempty,omitzero"`
 	Writable              bool           `json:"writable"`
 	Updates               string         `json:"updates" enum:"sse,poll"`
 	ActorPolicy           string         `json:"actor_policy"`

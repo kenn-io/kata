@@ -1794,8 +1794,9 @@ func runDaemonProcess(
 		embeddings: dcfg.Search.Embeddings, idle: idleAdmission,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
+	var restartSelf func() error
 	if restart != nil {
-		localSetup.restart = func() error {
+		restartSelf = func() error {
 			var output bytes.Buffer
 			// The helper acquires the start lock before replacing this daemon.
 			return kitdaemon.StartDetached(context.WithoutCancel(ctx), kitdaemon.StartDetachedOptions{
@@ -1813,6 +1814,7 @@ func runDaemonProcess(
 			})
 		}
 	}
+	localSetup.restart = restartSelf
 	if pg, ok := store.(*pgstore.Store); ok {
 		localSetup.vectorReady = func(ctx context.Context) error {
 			idx, err := vector.OpenPostgres(ctx, pg.DB)
@@ -1823,11 +1825,14 @@ func runDaemonProcess(
 		}
 	}
 
+	settings := &daemonSettings{config: *dcfg, storageID: ns.DBHash, restart: restartSelf}
+
 	// Start the Events worker only after the last fallible startup step, so an
 	// earlier failure cannot leave it running past the store closing.
 	mcpEvents, mcpEventsReason := startDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
 	srv := daemon.NewServer(daemon.ServerConfig{
 		LocalEmbeddings:           localSetup,
+		DaemonSettings:            settings,
 		MCPHandler:                mcpHandler,
 		FederationSigning:         signingVerifier,
 		FederationSigningRequired: dcfg.Federation.Signing.Required,

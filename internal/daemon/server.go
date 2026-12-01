@@ -194,6 +194,7 @@ type ServerConfig struct {
 	// the health response omits the embeddings block entirely.
 	ReconcilerHealth func() ReconcilerHealth
 	LocalEmbeddings  LocalEmbeddings
+	DaemonSettings   DaemonSettings
 
 	// FederationConfigHealth snapshots declarative federation convergence for
 	// /health. Nil means no mappings are configured, so the block is omitted.
@@ -760,6 +761,7 @@ func isMutation(method string) bool {
 func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg ServerConfig) {
 	registerHealth(humaAPI, cfg)
 	registerLocalEmbeddingsHandlers(humaAPI, cfg)
+	registerDaemonSettingsHandlers(humaAPI, cfg)
 	registerDoctorHandlers(humaAPI, cfg)
 	registerInstanceHandlers(humaAPI, cfg)
 	registerTokenHandlers(humaAPI, cfg)

@@ -2334,7 +2334,7 @@ describe('App', () => {
         }),
       )
       render(App)
-      await screen.findByRole('heading', { name: 'Appearance' })
+      await screen.findByRole('heading', { name: 'General' })
       await waitFor(() => expect(window.location.search).toBe('?view=settings&section=appearance'))
     },
   )
@@ -2509,6 +2509,7 @@ describe('App', () => {
       render(App)
       await screen.findByRole('button', { name: /Example issue/ })
       await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      await fireEvent.click(await screen.findByRole('tab', { name: 'Search by meaning' }))
       await fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
 
       if (outcome === 'accepted') {
@@ -3364,7 +3365,7 @@ describe('App', () => {
 
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     await fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Appearance' }))
+    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
     await fireEvent.click(await screen.findByRole('radio', { name: 'System' }))
     expect(JSON.parse(localStorage.getItem(preferencesStorageKey) ?? '{}')).toEqual(
       expect.objectContaining({ theme: 'system', splitDirection: 'horizontal', splitSize: 520 }),
