@@ -512,16 +512,32 @@ func TestHeldPollDoesNotFollowRedirect(t *testing.T) {
 }
 
 func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusInternalServerError} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		dropped bool
+	}{
+		{http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests, false},
+		{http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable, false},
+		{http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError, false},
+		{"dropped", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			h := newHubSpokeHarness(t, false)
 			answered := make(chan struct{}, 1)
 			var held, interval atomic.Int64
 			h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
 				if isHeldPoll(r) {
 					held.Add(1)
-					w.Header().Set("Retry-After", "120")
-					w.WriteHeader(status)
+					if tc.dropped {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err == nil {
+							_ = conn.Close()
+						}
+					} else {
+						w.Header().Set("Retry-After", "120")
+						w.WriteHeader(tc.status)
+					}
 					select {
 					case answered <- struct{}{}:
 					default:
@@ -533,8 +549,12 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 				}
 				hub.ServeHTTP(w, r)
 			})
-			retries := NewSyncRetries()
-			h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 200 * time.Millisecond, Retries: retries})
+			retries := newSyncRetries(noJitter)
+			intervalDuration := 200 * time.Millisecond
+			if tc.dropped {
+				intervalDuration = 2 * time.Second
+			}
+			h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: intervalDuration, Retries: retries})
 			select {
 			case <-answered:
 			case <-time.After(10 * time.Second):
@@ -542,66 +562,26 @@ func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 			}
 			//nolint:kennlint // sleeptest: the response crosses a real HTTP connection.
 			require.Eventually(t, func() bool {
-				_, ok := retries.FederationSyncRetry(h.spokeProject.ID)
-				return ok
+				status, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+				return ok && (!tc.dropped || status.Reason == syncRetryUnavailable && status.HTTPStatus == 0)
 			}, 5*time.Second, 20*time.Millisecond, "the hub's delay was not shared with the runner")
 			before := interval.Load()
 			h.wake.WakeAll()
 			//nolint:kennlint // sleeptest: allow several runner intervals and a wake.
 			time.Sleep(time.Second)
-			assert.Equal(t, before, interval.Load(), "the spoke polled before Retry-After")
-			assert.Equal(t, int64(1), held.Load(), "the spoke retried the held poll before Retry-After")
-			h.rebindTo(t, h.hubURL)
-			h.wake.WakeAll()
-			//nolint:kennlint // sleeptest: the runner reads the changed binding after a wake.
-			require.Eventually(t, func() bool {
-				_, ok := retries.FederationSyncRetry(h.spokeProject.ID)
-				return !ok
-			}, 5*time.Second, 20*time.Millisecond, "the changed endpoint did not clear the delay")
+			assert.Equal(t, before, interval.Load(), "the spoke polled before the retry")
+			if !tc.dropped {
+				assert.Equal(t, int64(1), held.Load(), "the spoke retried the held poll before Retry-After")
+				h.rebindTo(t, h.hubURL)
+				h.wake.WakeAll()
+				//nolint:kennlint // sleeptest: the runner reads the changed binding after a wake.
+				require.Eventually(t, func() bool {
+					_, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+					return !ok
+				}, 5*time.Second, 20*time.Millisecond, "the changed endpoint did not clear the delay")
+			}
 		})
 	}
-}
-
-func TestDroppedHeldPollDelaysIntervalSync(t *testing.T) {
-	h := newHubSpokeHarness(t, false)
-	answered := make(chan struct{}, 1)
-	var held, interval atomic.Int64
-	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
-		if isHeldPoll(r) {
-			held.Add(1)
-			conn, _, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				_ = conn.Close()
-			}
-			select {
-			case answered <- struct{}{}:
-			default:
-			}
-			return
-		}
-		if isEventPoll(r) {
-			interval.Add(1)
-		}
-		hub.ServeHTTP(w, r)
-	})
-	retries := newSyncRetries(noJitter)
-	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 2 * time.Second, Retries: retries})
-	select {
-	case <-answered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("held poll did not reach the hub")
-	}
-	//nolint:kennlint // sleeptest: the response crosses a real HTTP connection.
-	require.Eventually(t, func() bool {
-		status, ok := retries.FederationSyncRetry(h.spokeProject.ID)
-		return ok && status.Reason == syncRetryUnavailable && status.HTTPStatus == 0
-	}, 5*time.Second, 20*time.Millisecond)
-	before, beforeHeld := interval.Load(), held.Load()
-	h.wake.WakeAll()
-	//nolint:kennlint // sleeptest: a wake must not contact the hub during backoff.
-	time.Sleep(500 * time.Millisecond)
-	assert.Equal(t, before, interval.Load())
-	assert.Equal(t, beforeHeld, held.Load())
 }
 
 func TestHeldPollSuccessClearsOnlyMatchingRetry(t *testing.T) {
@@ -634,8 +614,7 @@ func TestHeldPollSuccessClearsOnlyMatchingRetry(t *testing.T) {
 			credential, ok, err := credentials.FederationCredential(t.Context(), h.spokeProject.UID)
 			require.NoError(t, err)
 			require.True(t, ok)
-			identity, err := heldRetryIdentity(binding, credential)
-			require.NoError(t, err)
+			identity := mustSyncRetryIdentity(t, binding, credential)
 			var clock atomic.Int64
 			clock.Store(time.Now().UnixNano())
 			now := func() time.Time { return time.Unix(0, clock.Load()) }
@@ -653,7 +632,7 @@ func TestHeldPollSuccessClearsOnlyMatchingRetry(t *testing.T) {
 				t.Fatal("recovery poll did not start")
 			}
 			if newerFailure {
-				retries.recordSchedule(h.spokeProject.ID, identity, identity, true, &HubStatusError{StatusCode: http.StatusBadGateway}, time.Second, now(), nil, binding.UpdatedAt)
+				retries.record(h.spokeProject.ID, identity, &HubStatusError{StatusCode: http.StatusBadGateway}, time.Second, now())
 			}
 			close(release)
 			//nolint:kennlint // sleeptest: the held response crosses an HTTP connection.

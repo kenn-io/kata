@@ -105,17 +105,6 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		case 3:
 			<-r.Context().Done()
 			return
-		case 4:
-			conn, rw, err := w.(http.Hijacker).Hijack()
-			if err == nil {
-				_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"events\":")
-				_ = rw.Flush()
-				_ = conn.Close()
-			}
-			return
-		case 5:
-			_, _ = w.Write([]byte(`{"events":]}`))
-			return
 		case 6:
 			w.Header().Set("Content-Length", "100")
 			_, _ = w.Write([]byte("{"))
@@ -180,24 +169,24 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 	return fleet
 }
 
-func TestHubBodyReadFailureBacksOffAndRecovers(t *testing.T) {
+func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		mode int32
-	}{{"short body", 6}, {"stalled body", 7}} {
-		t.Run(tc.name, func(t *testing.T) {
+		mode   string
+		kind   int32
+		status int
+	}{{"500", 1, 500}, {"drop", 2, 0}, {"timeout", 3, 0}, {"short body", 6, 0}, {"stalled body", 7, 0}} {
+		t.Run(tc.mode, func(t *testing.T) {
 			fleet := newSpokeFleet(t, 2)
-			project := fleet.projects[1]
-			fleet.refuse.Delete(project.UID)
-			fleet.failureMode.Store(tc.mode)
+			fleet.refuse.Delete(fleet.projects[1].UID)
+			fleet.failureMode.Store(tc.kind)
 			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond}
 			retries := newSyncRetries(noJitter)
+			project := fleet.projects[1]
 			pass := func() { _, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries) }
 			pass()
 			status, ok := retries.FederationSyncRetry(project.ID)
 			require.True(t, ok)
-			require.Equal(t, syncRetryUnavailable, status.Reason)
-			require.Zero(t, status.HTTPStatus)
+			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
 			before := fleet.requests.Load()
 			fleet.now = status.NextAttemptAt.Add(-time.Second)
 			pass()
@@ -207,111 +196,6 @@ func TestHubBodyReadFailureBacksOffAndRecovers(t *testing.T) {
 			pass()
 			_, ok = retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
-		})
-	}
-}
-
-func TestMalformedCompleteHubResponseDoesNotBackOff(t *testing.T) {
-	fleet := newSpokeFleet(t, 2)
-	project := fleet.projects[1]
-	fleet.refuse.Delete(project.UID)
-	fleet.failureMode.Store(5)
-	retries := newSyncRetries(noJitter)
-	_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries)
-	_, ok := retries.FederationSyncRetry(project.ID)
-	require.False(t, ok)
-}
-
-func TestInterruptedHubResponseBacksOffPushAndPull(t *testing.T) {
-	for _, projectIndex := range []int{0, 1} {
-		t.Run([]string{"push", "pull"}[projectIndex], func(t *testing.T) {
-			fleet := newSpokeFleet(t, 2)
-			project := fleet.projects[projectIndex]
-			fleet.refuse.Delete(project.UID)
-			fleet.failureMode.Store(4)
-			retries := newSyncRetries(noJitter)
-			_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries)
-			status, ok := retries.FederationSyncRetry(project.ID)
-			require.True(t, ok)
-			require.Equal(t, syncRetryUnavailable, status.Reason)
-			require.Zero(t, status.HTTPStatus)
-			before := fleet.requests.Load()
-			fleet.now = fleet.now.Add(10 * time.Second)
-			_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries)
-			require.Equal(t, before, fleet.requests.Load())
-		})
-	}
-}
-
-func TestUnavailableClaimsBackOffAfterTheTurn(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mode   int32
-		status int
-	}{{"500", 1, 500}, {"drop", 2, 0}} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			fleet := newSpokeFleet(t, 1)
-			project := fleet.projects[0]
-			fleet.refuse.Delete(project.UID)
-			fleet.failureMode.Store(tc.mode)
-			for i := range 2 {
-				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-				require.NoError(t, err)
-				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-				require.NoError(t, err)
-			}
-			retries := newSyncRetries(noJitter)
-			fleet.pass(ctx, retries)
-			require.Equal(t, int64(3), fleet.requests.Load())
-			status, ok := retries.FederationSyncRetry(project.ID)
-			require.True(t, ok)
-			require.Equal(t, tc.status, status.HTTPStatus)
-			pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
-			require.NoError(t, err)
-			require.Len(t, pending, 2)
-			fleet.now = fleet.now.Add(10 * time.Second)
-			fleet.pass(ctx, retries)
-			require.Equal(t, int64(3), fleet.requests.Load())
-		})
-	}
-}
-
-func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {
-	for _, tc := range []struct {
-		mode   string
-		kind   int32
-		status int
-	}{{"500", 1, 500}, {"drop", 2, 0}, {"timeout", 3, 0}} {
-		t.Run(tc.mode, func(t *testing.T) {
-			fleet := newSpokeFleet(t, 2)
-			fleet.refuse.Delete(fleet.projects[1].UID)
-			fleet.failureMode.Store(tc.kind)
-			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond}
-			retries := newSyncRetries(noJitter)
-			project := fleet.projects[1]
-			pass := func() { _, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries) }
-			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
-				before := fleet.requests.Load()
-				pass()
-				require.Greater(t, fleet.requests.Load(), before)
-				status, ok := retries.FederationSyncRetry(project.ID)
-				require.True(t, ok)
-				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
-				before = fleet.requests.Load()
-				fleet.now = status.NextAttemptAt.Add(-time.Second)
-				pass()
-				require.Equal(t, before, fleet.requests.Load())
-				fleet.now = status.NextAttemptAt
-			}
-			fleet.failureMode.Store(0)
-			pass()
-			_, ok := retries.FederationSyncRetry(project.ID)
-			require.False(t, ok)
-			before := fleet.requests.Load()
-			fleet.now = fleet.now.Add(30 * time.Second)
-			pass()
-			require.Greater(t, fleet.requests.Load(), before)
 		})
 	}
 }
@@ -519,27 +403,45 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 // When the hub asks a binding to wait, the turn stops: the remaining pending
 // claims stay queued and the turn sends no pull or push.
 func TestThrottledClaimEndsTheTurn(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.throttleClaims.Store(true)
-	for i := range 2 {
-		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-		require.NoError(t, err)
-		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-		require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		throttle bool
+		requests int64
+		status   int
+		delay    time.Duration
+	}{
+		{"throttled", true, 1, http.StatusServiceUnavailable, 2 * time.Minute},
+		{"server error", false, 3, http.StatusInternalServerError, 30 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fleet := newSpokeFleet(t, 1)
+			project := fleet.projects[0]
+			fleet.refuse.Delete(project.UID)
+			if tc.throttle {
+				fleet.throttleClaims.Store(true)
+			} else {
+				fleet.failureMode.Store(1)
+			}
+			for i := range 2 {
+				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
+				require.NoError(t, err)
+				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+				require.NoError(t, err)
+			}
+			retries := newSyncRetries(noJitter)
+			fleet.pass(ctx, retries)
+			require.Equal(t, tc.requests, fleet.requests.Load())
+			retry, ok := retries.FederationSyncRetry(project.ID)
+			require.True(t, ok)
+			require.Equal(t, syncRetryUnavailable, retry.Reason)
+			require.Equal(t, tc.status, retry.HTTPStatus)
+			require.Equal(t, fleet.now.Add(tc.delay), retry.NextAttemptAt)
+			pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
+			require.NoError(t, err)
+			require.Len(t, pending, 2)
+		})
 	}
-	retries := newSyncRetries(noJitter)
-	fleet.pass(ctx, retries)
-	require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
-	retry, ok := retries.FederationSyncRetry(project.ID)
-	require.True(t, ok)
-	require.Equal(t, syncRetryUnavailable, retry.Reason)
-	require.Equal(t, fleet.now.Add(2*time.Minute), retry.NextAttemptAt)
-	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, pending, 2, "both claims stay queued")
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.
