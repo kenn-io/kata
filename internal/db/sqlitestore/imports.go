@@ -379,6 +379,17 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
+	if db.ImportOwnsNewerSourceVersionOwner(p, mapping, existing, item) {
+		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedOwnerOnlyItem(existing, item), existing, projectName)
+		if err != nil {
+			return nil, nil, err
+		}
+		_, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: p.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt})
+		if err != nil {
+			return nil, nil, err
+		}
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
+	}
 	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
 		if err != nil {
