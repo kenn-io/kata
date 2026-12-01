@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -63,6 +64,7 @@ type spokeFleet struct {
 	throttleClaims atomic.Bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
+	failureMode  atomic.Int32
 	runner       *Runner
 	now          time.Time
 }
@@ -89,6 +91,20 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		_, _ = fmt.Sscanf(r.URL.Path, "/api/v1/projects/%d/", &hubProjectID)
 		if fleet.beforeAnswer != nil {
 			fleet.beforeAnswer()
+		}
+		switch fleet.failureMode.Load() {
+		case 1:
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		case 2:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		case 3:
+			<-r.Context().Done()
+			return
 		}
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
@@ -142,6 +158,45 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 	}
 	fleet.runner = &Runner{DB: store, Credentials: fleet.credentials, Interval: 30 * time.Second, refusalClock: func() time.Time { return fleet.now }}
 	return fleet
+}
+
+func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {
+	for _, tc := range []struct {
+		mode   string
+		kind   int32
+		status int
+	}{{"500", 1, 500}, {"drop", 2, 0}, {"timeout", 3, 0}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			fleet := newSpokeFleet(t, 2)
+			fleet.refuse.Delete(fleet.projects[1].UID)
+			fleet.failureMode.Store(tc.kind)
+			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond}
+			retries := newSyncRetries(noJitter)
+			project := fleet.projects[1]
+			pass := func() { _, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries) }
+			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+				before := fleet.requests.Load()
+				pass()
+				require.Greater(t, fleet.requests.Load(), before)
+				status, ok := retries.FederationSyncRetry(project.ID)
+				require.True(t, ok)
+				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
+				before = fleet.requests.Load()
+				fleet.now = status.NextAttemptAt.Add(-time.Second)
+				pass()
+				require.Equal(t, before, fleet.requests.Load())
+				fleet.now = status.NextAttemptAt
+			}
+			fleet.failureMode.Store(0)
+			pass()
+			_, ok := retries.FederationSyncRetry(project.ID)
+			require.False(t, ok)
+			before := fleet.requests.Load()
+			fleet.now = fleet.now.Add(30 * time.Second)
+			pass()
+			require.Greater(t, fleet.requests.Load(), before)
+		})
+	}
 }
 
 // pass runs one automatic runner pass at the fleet's current time.

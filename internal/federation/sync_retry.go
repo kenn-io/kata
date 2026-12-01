@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +43,7 @@ const (
 	// or 403).
 	syncRetryRefused = "refused"
 	// syncRetryUnavailable means the hub throttled the request or was
-	// temporarily unavailable (429 or 503).
+	// temporarily unavailable or gave no answer.
 	syncRetryUnavailable = "unavailable"
 	// syncRetryRelayCrossProjectLinks means a relay hub refused the project
 	// because it has cross-project issue links.
@@ -485,12 +486,16 @@ func classifySyncRetry(err error) (reason string, status int, retryAfter time.Du
 			if reason != syncRetryRefused {
 				reason, status = syncRetryRefused, hubErr.StatusCode
 			}
-		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		case http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 			if reason == "" {
 				reason, status = syncRetryUnavailable, hubErr.StatusCode
 			}
 			retryAfter = max(retryAfter, hubErr.RetryAfter)
 		}
+	}
+	var urlErr *url.Error
+	if reason == "" && errors.As(err, &urlErr) && !errors.Is(urlErr, context.Canceled) {
+		reason = syncRetryUnavailable
 	}
 	return reason, status, retryAfter
 }

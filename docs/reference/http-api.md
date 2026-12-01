@@ -404,6 +404,9 @@ prompts you to upgrade the daemon.
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
 
+Unreleased: federation `sync_retry` also reports hub errors 500, 502, and 504,
+and reports `http_status: 0` when the hub gives no answer.
+
 | Version | Change |
 | --- | --- |
 | `0.81.0` | Federation polls return `409 federation_cursor_ahead` when the spoke's cursor is ahead of the hub's history. |

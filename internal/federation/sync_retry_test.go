@@ -1,10 +1,12 @@
 package federation
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -167,8 +169,13 @@ func TestSyncRetryClassification(t *testing.T) {
 	}{
 		{"success", nil, "", 0},
 		{"local failure", errors.New("disk full"), "", 0},
-		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, "", 0},
-		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, "", 0},
+		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
+		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
+		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
+		{"no answer", &url.Error{Op: "Get", URL: "https://hub.example", Err: errors.New("connection dropped")}, syncRetryUnavailable, 0},
+		{"canceled", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.Canceled}, "", 0},
+		{"bad request", &HubStatusError{StatusCode: http.StatusBadRequest}, "", 0},
+		{"conflict", &HubStatusError{StatusCode: http.StatusConflict}, "", 0},
 		{"forbidden", refusedSyncError(http.StatusForbidden), syncRetryRefused, http.StatusForbidden},
 		{"unauthorized", refusedSyncError(http.StatusUnauthorized), syncRetryRefused, http.StatusUnauthorized},
 		// The hub refused one pushed issue; the pull still runs and the
@@ -178,6 +185,7 @@ func TestSyncRetryClassification(t *testing.T) {
 		{"throttled", &HubStatusError{StatusCode: http.StatusTooManyRequests}, syncRetryUnavailable, http.StatusTooManyRequests},
 		{"unavailable", fmt.Errorf("poll: %w", &HubStatusError{StatusCode: http.StatusServiceUnavailable}), syncRetryUnavailable, http.StatusServiceUnavailable},
 		{"refusal wins over unavailability", errors.Join(&HubStatusError{StatusCode: http.StatusServiceUnavailable}, refusedSyncError(http.StatusForbidden)), syncRetryRefused, http.StatusForbidden},
+		{"refusal wins over bad gateway", errors.Join(&HubStatusError{StatusCode: http.StatusBadGateway}, refusedSyncError(http.StatusForbidden)), syncRetryRefused, http.StatusForbidden},
 		{"relay cross-project links", &HubStatusError{StatusCode: http.StatusConflict, relayCrossProjectLinks: true}, syncRetryRelayCrossProjectLinks, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
