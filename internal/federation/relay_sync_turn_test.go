@@ -288,6 +288,9 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 				require.Equal(t, want, mirrored(), "turn %d applies one budgeted batch", turn+1)
 				status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
+				require.NotNil(t, status.LastPullStartedAt)
+				require.NotNil(t, status.LastPullSuccessAt)
+				require.False(t, status.LastPullStartedAt.After(*status.LastPullSuccessAt), "completed turn records pull success")
 				if turn < 3 {
 					require.Equal(t, before.LastRelayPullSuccessAt, status.LastRelayPullSuccessAt)
 				} else {

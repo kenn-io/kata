@@ -565,12 +565,9 @@ func (s *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 	return s.upsertFederationSyncTime(ctx, projectID, "last_pull_success_at", at)
 }
 
-// RecordFederationRelayPullSuccess records the scan boundary and completion time.
-func (s *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, cutoff, completed time.Time) error {
-	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at,last_relay_pull_success_at)
-SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
-ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=EXCLUDED.last_pull_success_at,last_relay_pull_success_at=EXCLUDED.last_relay_pull_success_at`, projectID, storedTime(completed), storedTime(cutoff))
-	return mapSQLError(err, nil)
+// RecordFederationRelayPullSuccess records the scan boundary of a drained pull.
+func (s *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, cutoff time.Time) error {
+	return s.upsertFederationSyncTime(ctx, projectID, "last_relay_pull_success_at", cutoff)
 }
 
 // RecordFederationHeldPullSuccess records an idle poll without hiding an unfinished pull.
@@ -600,7 +597,7 @@ func (s *Store) RecordFederationSyncReset(ctx context.Context, projectID int64, 
 
 func (s *Store) upsertFederationSyncTime(ctx context.Context, projectID int64, column string, at time.Time) error {
 	switch column {
-	case "last_pull_started_at", "last_pull_success_at", "last_push_started_at", "last_push_success_at", "last_reset_at":
+	case "last_pull_started_at", "last_pull_success_at", "last_relay_pull_success_at", "last_push_started_at", "last_push_success_at", "last_reset_at":
 	default:
 		return fmt.Errorf("unsupported federation sync status column %q", column)
 	}
