@@ -217,6 +217,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 					logger = slog.Default()
 				}
 				logger.Warn("could not update .gitignore", "error", err)
+				return nil, api.NewError(http.StatusConflict, "gitignore_update_failed", "The repository is linked, but .kata.local.toml could not be added to .gitignore.", "Fix .gitignore, then retry.", nil)
 			}
 		}
 		resp := &api.InitProjectResponse{}

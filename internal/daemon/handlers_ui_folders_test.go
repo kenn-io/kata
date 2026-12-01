@@ -16,9 +16,9 @@ import (
 func TestWebLocalFolders(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"z", "a", ".hidden"} {
-		require.NoError(t, os.Mkdir(filepath.Join(root, name), 0o755))
+		require.NoError(t, os.Mkdir(filepath.Join(root, name), 0o700))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(root, "a", ".git"), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a", ".git"), nil, 0o600))
 	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := NewServer(ServerConfig{DB: openAuthTestDB(t), StartedAt: time.Now().UTC(), WebSessions: manager})
 	defer func() { _ = server.Close() }()

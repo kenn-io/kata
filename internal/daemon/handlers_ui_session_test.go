@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -264,10 +265,10 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	plainDirectory := t.TempDir()
 	failedCheckout := testfix.InitGitRepo(t)
 	configCheckout := testfix.InitGitRepo(t)
-	require.NoError(t, os.Mkdir(filepath.Join(failedCheckout, ".gitignore"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(failedCheckout, ".gitignore"), 0o700))
 	_, err = store.CreateProject(t.Context(), "existing-project")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte(".kata.local.toml\n!.kata.local.toml\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte(".kata.local.toml\n!.kata.local.toml\n"), 0o600))
 	for _, tc := range []struct {
 		name      string
 		startPath string
@@ -278,7 +279,7 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		{name: "retry", startPath: checkout, want: http.StatusOK},
 		{name: "existing project", startPath: existingCheckout, extra: map[string]any{"name": "existing-project"}, want: http.StatusOK},
 		{name: "non-git folder", startPath: plainDirectory, extra: map[string]any{"name": "existing-project"}, want: http.StatusOK},
-		{name: "ignore write failure", startPath: failedCheckout, want: http.StatusOK},
+		{name: "ignore write failure", startPath: failedCheckout, want: http.StatusConflict},
 		{name: "ignore write retry", startPath: failedCheckout, want: http.StatusOK},
 		{name: "config write failure", startPath: configCheckout, want: http.StatusInternalServerError},
 		{name: "config write retry", startPath: configCheckout, want: http.StatusOK},
@@ -293,13 +294,11 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 				t.Skip("directory permissions differ on Windows")
 			}
 			if tc.name == "config write failure" {
-				require.NoError(t, os.Chmod(configCheckout, 0o555))
-				t.Cleanup(func() { _ = os.Chmod(configCheckout, 0o755) })
+				require.NoError(t, os.Chmod(configCheckout, 0o500))       //nolint:gosec // This fixture must be searchable but unwritable.
+				t.Cleanup(func() { _ = os.Chmod(configCheckout, 0o700) }) //nolint:gosec // Restore access to the fixture directory.
 			}
 			payload := map[string]any{"start_path": tc.startPath, "actor": "user-a"}
-			for key, value := range tc.extra {
-				payload[key] = value
-			}
+			maps.Copy(payload, tc.extra)
 			body, err := json.Marshal(payload)
 			require.NoError(t, err)
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/projects", bytes.NewReader(body))
@@ -316,10 +315,19 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 
 			assert.Equal(t, tc.want, response.Code, response.Body.String())
 			if tc.name == "config write failure" {
-				require.NoError(t, os.Chmod(configCheckout, 0o755))
+				require.NoError(t, os.Chmod(configCheckout, 0o700)) //nolint:gosec // Restore access to the fixture directory.
 			}
 			if tc.name == "ignore write failure" {
+				assert.Contains(t, response.Body.String(), `"code":"gitignore_update_failed"`)
+				assert.Contains(t, response.Body.String(), "Fix .gitignore, then retry.")
+				_, err := os.Stat(filepath.Join(failedCheckout, ".kata.toml"))
+				require.NoError(t, err)
 				require.NoError(t, os.Remove(filepath.Join(failedCheckout, ".gitignore")))
+			}
+			if tc.name == "ignore write retry" {
+				contents, err := os.ReadFile(filepath.Join(failedCheckout, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
+				require.NoError(t, err)
+				assert.Equal(t, ".kata.local.toml\n", string(contents))
 			}
 			if tc.name == "non-git folder" {
 				assert.Contains(t, response.Body.String(), `"alias_kind":"local"`)
@@ -337,10 +345,10 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 			}
 		})
 	}
-	data, err := os.ReadFile(filepath.Join(checkout, ".gitignore"))
+	data, err := os.ReadFile(filepath.Join(checkout, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
 	require.NoError(t, err)
 	assert.Equal(t, ".kata.local.toml\n!.kata.local.toml\n.kata.local.toml\n", string(data))
-	cmd := exec.CommandContext(t.Context(), "git", "-C", checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml")
+	cmd := exec.CommandContext(t.Context(), "git", "-C", checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml") //nolint:gosec // The directory is a temporary test fixture.
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
 	_, err = os.Stat(filepath.Join(checkout, ".kata.toml"))
