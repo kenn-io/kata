@@ -53,8 +53,8 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if diagnostics {
 			out.Body.DBPath = cfg.DB.Path()
 		}
-		if diagnostics {
-			out.Body.Embeddings = embeddingsHealth(cfg)
+		if diagnostics && cfg.ReconcilerHealth != nil {
+			out.Body.Embeddings = embeddingsHealth(cfg, cfg.ReconcilerHealth())
 		}
 		if diagnostics && cfg.Docbank != nil {
 			if checked, err := cfg.Docbank.CheckKey(); checked {
@@ -140,12 +140,7 @@ func probeDocbank(ctx context.Context, c *docbank.Client) api.DocbankProbe {
 	return api.DocbankProbe{}
 }
 
-func embeddingsHealth(cfg ServerConfig) *api.EmbeddingsHealth {
-	if cfg.ReconcilerHealth == nil {
-		return nil
-	}
-
-	h := cfg.ReconcilerHealth()
+func embeddingsHealth(cfg ServerConfig, h ReconcilerHealth) *api.EmbeddingsHealth {
 	out := &api.EmbeddingsHealth{
 		Configured:      h.Configured,
 		ErrorPresent:    h.LastError != "",

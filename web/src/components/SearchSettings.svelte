@@ -75,10 +75,10 @@
     turnOn: 'Restart server…',
     downloaded: status?.restart_in_progress
       ? ''
-      : remoteHost
-        ? `Restart the server on ${remoteHost} to finish.`
-        : (status?.can_restart && canAdministerDaemon) || restartPending
-          ? ''
+      : (status?.can_restart && canAdministerDaemon) || restartPending
+        ? ''
+        : remoteHost
+          ? `Restart the server on ${remoteHost} to finish.`
           : 'Restart the server to finish.',
   })
   let failure = $derived(
@@ -93,7 +93,7 @@
   // The borrowed state offers an action only when restart is available.
   let readonly = $derived(
     restarting
-      ? !(status?.can_restart && canAdministerDaemon && !remoteHost && !restartPending)
+      ? !(status?.can_restart && canAdministerDaemon && !restartPending)
       : turning || !(status?.can_change && canAdministerDaemon),
   )
 
@@ -196,7 +196,7 @@
   }
 
   async function restartDaemon(): Promise<void> {
-    if (posting || restartPending || remoteHost || !page) return
+    if (posting || restartPending || !page) return
     if (
       !confirm(
         `Restart this server? Everyone using it disconnects briefly.\n\nIf a service manager runs this server, restart it there instead.`,
@@ -288,12 +288,14 @@
           {#if status?.diagnostics}
             <Disclosure variant="plain" title="Show details">
               <dl class="settings-note">
-                {#if status.diagnostics.last_error}<dt>Last error</dt>
-                  <dd>{status.diagnostics.last_error}</dd>{/if}
+                {#if status.diagnostics.last_error || status.diagnostics.credential_reason}<dt>
+                    Last error
+                  </dt>
+                  <dd>
+                    {status.diagnostics.last_error || status.diagnostics.credential_reason}
+                  </dd>{/if}
                 {#if status.diagnostics.last_error_status}<dt>Error status</dt>
                   <dd>{status.diagnostics.last_error_status}</dd>{/if}
-                {#if status.diagnostics.credential_reason}<dt>Credential reason</dt>
-                  <dd>{status.diagnostics.credential_reason}</dd>{/if}
                 {#if status.diagnostics.last_success_at}<dt>Last successful pass</dt>
                   <dd>{formatTimestamp(status.diagnostics.last_success_at)}</dd>{/if}
                 <dt>Tasks waiting</dt>

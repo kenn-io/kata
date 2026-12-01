@@ -37,7 +37,6 @@ func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 	}
 	if snapshot.Indexing != nil {
 		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds = 0, 0, nil
-
 	}
 }
 
@@ -65,9 +64,9 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 					ETASeconds: h.ETASeconds, Failed: h.LastError != "",
 				}
 			}
-		}
-		if snapshot.Indexing != nil && snapshot.Indexing.Failed {
-			snapshot.Diagnostics = embeddingsHealth(cfg)
+			if snapshot.Indexing != nil && snapshot.Indexing.Failed {
+				snapshot.Diagnostics = embeddingsHealth(cfg, h)
+			}
 		}
 		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
 			redactLocalEmbeddingsStatus(&snapshot)

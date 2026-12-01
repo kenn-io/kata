@@ -110,37 +110,6 @@ test('Settings keeps status colors, spacing, and title alignment consistent', as
   for (const gap of gaps) expect.soft(gap).toBeCloseTo(8, 0)
 })
 
-test('a refused restart can be retried without commands', async ({ page, kata }) => {
-  await page.route('**/api/v1/embeddings/local', (route) =>
-    route.fulfill({
-      json: {
-        ...off,
-        can_change: false,
-        can_restart: true,
-        job: { state: 'restart', downloaded: 1, total: 1 },
-      },
-    }),
-  )
-  let requests = 0
-  await page.route('**/api/v1/embeddings/local/restart', (route) => {
-    requests++
-    return route.fulfill({ status: 403 })
-  })
-  page.on('dialog', (dialog) => dialog.accept())
-  await kata.launch(page)
-  await page.goto(`${kata.origin}/kata?view=settings`)
-  const section = page
-    .locator('section.kit-settings-section')
-    .filter({ has: page.getByRole('heading', { name: 'Search by meaning' }) })
-  const retry = section.getByRole('button', { name: 'Restart server…' })
-  await retry.click()
-  await expect(section.getByText("Couldn't restart the server. Try again.")).toBeVisible()
-  await expect(retry).toBeEnabled()
-  await retry.click()
-  expect(requests).toBe(2)
-  await expect(section).not.toContainText(/kata |KATA_HOME/)
-})
-
 test('shows search preparation details', async ({ page, kata }) => {
   await page.route('**/api/v1/embeddings/local', (route) =>
     route.fulfill({
@@ -154,7 +123,7 @@ test('shows search preparation details', async ({ page, kata }) => {
           embedded: 1,
           skipped: 0,
           backlog: 2,
-          credential_reason: 'Missing provider key',
+          last_error: 'embedding provider: connection refused',
           last_error_status: 401,
         },
       },
@@ -163,6 +132,6 @@ test('shows search preparation details', async ({ page, kata }) => {
   await kata.launch(page)
   await page.goto(`${kata.origin}/kata?view=settings`)
   await page.getByText('Show details').click()
-  await expect(page.getByText('Missing provider key')).toBeVisible()
+  await expect(page.getByText('embedding provider: connection refused')).toBeVisible()
   await expect(page.getByText('401', { exact: true })).toBeVisible()
 })

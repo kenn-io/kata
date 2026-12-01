@@ -168,7 +168,7 @@ func TestResolveWebEndpointReuseAddress(t *testing.T) {
 		name, listen, reuse, origin, wantAttempt string
 	}{
 		{"default", "", "127.0.0.1:12345", "", "127.0.0.1:12345"},
-		{"hostname", "localhost:0", "127.0.0.1:12345", "", "localhost:12345"},
+		{"expanded IPv6", "[0:0:0:0:0:0:0:1]:0", "[::1]:12345", "", "[0:0:0:0:0:0:0:1]:12345"},
 		{"wildcard", "0.0.0.0:0", "[::]:12345", "", "0.0.0.0:12345"},
 		{"explicit port", "127.0.0.1:12346", "127.0.0.1:12345", "", ""},
 		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "https://example.com", ""},

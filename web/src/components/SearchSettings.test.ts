@@ -98,6 +98,26 @@ describe('SearchSettings', () => {
     expect(screen.getByText('On', { exact: true })).not.toBeNull()
   })
 
+  test('lets a remote administrator restart the server', async () => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn(async () =>
+        Response.json(
+          status({ can_restart: true, job: { state: 'restart', downloaded: 1, total: 1 } }),
+        ),
+      ),
+    )
+    const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    )
+    renderSettings({ remoteHost: 'daemon.example', postFetch })
+    await settle()
+    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+    expect(postFetch).toHaveBeenCalledOnce()
+  })
+
   test.each([undefined, 'Earlier failure'])(
     'keeps waiting with previous error %s while restart is in transit',
     async (error) => {

@@ -206,3 +206,34 @@ func TestLocalEmbeddingsIndexingDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalEmbeddingsTransportDetail(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	address := provider.URL
+	provider.Close()
+	client, err := embedding.New(embedding.Config{BaseURL: address, Model: "m", Dims: 2})
+	require.NoError(t, err)
+	_, err = client.Embed(t.Context(), []string{"private task one", "private task two", "private task three"})
+	require.Error(t, err)
+	mux := http.NewServeMux()
+	reads := 0
+	registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{
+		LocalEmbeddings: &localEmbeddingsFixture{}, Embedder: client,
+		ReconcilerHealth: func() ReconcilerHealth { reads++; return ReconcilerHealth{LastError: "private task", Backlog: 3} },
+	})
+	for _, kind := range []PrincipalKind{PrincipalWebLocal, PrincipalDBToken} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.NotContains(t, rec.Body.String(), "private task")
+		var got api.LocalEmbeddingsStatus
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		if kind == PrincipalWebLocal {
+			require.NotNil(t, got.Diagnostics)
+			require.Equal(t, "embedding provider: connection refused", got.Diagnostics.LastError)
+		} else {
+			require.Nil(t, got.Diagnostics)
+		}
+	}
+	require.Equal(t, 2, reads)
+}
