@@ -197,6 +197,12 @@ func TestLocalEmbeddingsIndexingDetail(t *testing.T) {
 		require.NotContains(t, rec.Body.String(), "secret-token")
 		var got api.LocalEmbeddingsStatus
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-		require.Equal(t, tc.detail, got.Indexing.Error)
+		if tc.detail == "" {
+			require.Nil(t, got.Diagnostics)
+		} else {
+			require.NotNil(t, got.Diagnostics)
+			require.Equal(t, tc.detail, got.Diagnostics.LastError)
+			require.Equal(t, http.StatusUnauthorized, got.Diagnostics.LastErrorStatus)
+		}
 	}
 }

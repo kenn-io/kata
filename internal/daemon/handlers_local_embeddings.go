@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -30,6 +29,7 @@ func localEmbeddingsAdministrator(ctx context.Context, insecureReadonly bool, se
 // redactLocalEmbeddingsStatus removes the setup detail and indexing counts
 // reserved for daemon administrators while keeping the active indexing state.
 func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
+	snapshot.Diagnostics = nil
 	snapshot.CanChange = false
 	snapshot.CanRestart = false
 	if snapshot.Job != nil && snapshot.Job.Error != "" {
@@ -37,7 +37,7 @@ func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 	}
 	if snapshot.Indexing != nil {
 		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds = 0, 0, nil
-		snapshot.Indexing.Error = ""
+
 	}
 }
 
@@ -66,15 +66,8 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
-		if snapshot.Indexing != nil && snapshot.Indexing.Failed && cfg.Embedder != nil {
-			c := cfg.Embedder.CredentialHealth()
-			snapshot.Indexing.Error = c.LastError
-			if snapshot.Indexing.Error == "" {
-				snapshot.Indexing.Error = c.CredentialReason
-			}
-			if snapshot.Indexing.Error == "" && c.LastErrorStatus != 0 {
-				snapshot.Indexing.Error = fmt.Sprintf("The embedding provider answered HTTP %d.", c.LastErrorStatus)
-			}
+		if snapshot.Indexing != nil && snapshot.Indexing.Failed {
+			snapshot.Diagnostics = embeddingsHealth(cfg)
 		}
 		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
 			redactLocalEmbeddingsStatus(&snapshot)

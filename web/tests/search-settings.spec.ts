@@ -140,3 +140,29 @@ test('a refused restart can be retried without commands', async ({ page, kata })
   expect(requests).toBe(2)
   await expect(section).not.toContainText(/kata |KATA_HOME/)
 })
+
+test('shows search preparation details', async ({ page, kata }) => {
+  await page.route('**/api/v1/embeddings/local', (route) =>
+    route.fulfill({
+      json: {
+        ...off,
+        provider: 'built_in',
+        can_change: false,
+        indexing: { done: 1, total: 3, failed: true },
+        diagnostics: {
+          configured: true,
+          embedded: 1,
+          skipped: 0,
+          backlog: 2,
+          credential_reason: 'Missing provider key',
+          last_error_status: 401,
+        },
+      },
+    }),
+  )
+  await kata.launch(page)
+  await page.goto(`${kata.origin}/kata?view=settings`)
+  await page.getByText('Show details').click()
+  await expect(page.getByText('Missing provider key')).toBeVisible()
+  await expect(page.getByText('401', { exact: true })).toBeVisible()
+})

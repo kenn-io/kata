@@ -19,7 +19,6 @@ function renderSettings(
   props: {
     canAdministerDaemon?: boolean
     postFetch?: typeof fetch
-    originStable?: boolean
     remoteHost?: string | undefined
   } = {},
 ) {
@@ -192,7 +191,7 @@ describe('SearchSettings', () => {
         expect(screen.getByText('On', { exact: true })).not.toBeNull()
       } else {
         expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
-        expect(screen.getByRole('alert').textContent).toContain("Couldn't confirm the restart")
+        expect(screen.getByRole('alert').textContent).toContain("Couldn't confirm restart")
         if (mode === 'disconnected') {
           await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
           expect(postFetch).toHaveBeenCalledTimes(2)
@@ -244,12 +243,12 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    [true, undefined, true, "Couldn't reconnect to Kata. It keeps trying."],
-    [false, undefined, false, "Couldn't reconnect to Kata. It keeps trying."],
-    [false, 'daemon.example', true, "Couldn't reconnect to daemon.example. It keeps trying."],
+    [true, undefined, "Couldn't reconnect yet. Kata keeps trying."],
+    [false, undefined, "Couldn't reconnect yet. Kata keeps trying."],
+    [false, 'daemon.example', "Couldn't reach daemon.example yet. Kata keeps trying."],
   ])(
     'gives observing admin=%s host=%s recovery guidance',
-    async (canAdministerDaemon, remoteHost, originStable, message) => {
+    async (canAdministerDaemon, remoteHost, message) => {
       vi.useFakeTimers()
       let recovery: 'offline' | 'progress' | 'on' = 'offline'
       const read = vi
@@ -277,7 +276,7 @@ describe('SearchSettings', () => {
               : new Response(null, { status: 503 }),
         )
       setGeneratedFetch(read)
-      renderSettings({ canAdministerDaemon, remoteHost, originStable })
+      renderSettings({ canAdministerDaemon, remoteHost })
       await settle()
       await vi.advanceTimersByTimeAsync(120_000)
       expect(within(screen.getByRole('alert')).getByText(message)).not.toBeNull()
@@ -338,10 +337,8 @@ describe('SearchSettings', () => {
         ),
       ),
     )
-    vi.stubGlobal(
-      'confirm',
-      vi.fn(() => true),
-    )
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
     const postFetch = vi.fn(async () => new Response(null, { status: 403 }))
     renderSettings({ postFetch })
     await settle()
@@ -349,6 +346,7 @@ describe('SearchSettings', () => {
     expect(screen.getByRole('alert').textContent).toContain("Couldn't restart")
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).toHaveBeenCalledTimes(2)
+    expect(confirm.mock.calls.flat().join(' ')).not.toMatch(/\bkata (daemon|health|ui)\b|KATA_HOME/)
     expect(document.body.textContent).not.toMatch(/kata |KATA_HOME/)
   })
 
@@ -372,7 +370,7 @@ describe('SearchSettings', () => {
       vi.fn(() => true),
     )
     const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
-    renderSettings({ postFetch, originStable: true })
+    renderSettings({ postFetch })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     await vi.advanceTimersByTimeAsync(2000)
@@ -446,7 +444,15 @@ describe('SearchSettings', () => {
             can_change: false,
             provider: 'built_in',
             download_bytes: 0,
-            indexing: { done: 1, total: 2, failed: true, error: 'Missing provider key' },
+            indexing: { done: 1, total: 2, failed: true },
+            diagnostics: {
+              configured: true,
+              embedded: 1,
+              skipped: 0,
+              backlog: 2,
+              credential_reason: 'Missing provider key',
+              last_error_status: 401,
+            },
           }),
         ),
       ),
@@ -455,6 +461,7 @@ describe('SearchSettings', () => {
     await settle()
     await fireEvent.click(screen.getByText('Show details'))
     expect(screen.getByText('Missing provider key')).not.toBeNull()
+    expect(screen.getByText('401')).not.toBeNull()
   })
 
   test.each([undefined, 'daemon.example'])(

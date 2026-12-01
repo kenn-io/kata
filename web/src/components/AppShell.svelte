@@ -907,7 +907,6 @@
               <SearchSettings
                 postFetch={searchSettingsPostFetch}
                 {canAdministerDaemon}
-                originStable={snapshot.origin_stable}
                 remoteHost={settingsHost}
               />
             {/key}

@@ -1887,6 +1887,7 @@ const (
 
 // LocalEmbeddingsStatus reports daemon-wide search setup and its current work.
 type LocalEmbeddingsStatus struct {
+	Diagnostics       *EmbeddingsHealth        `json:"diagnostics,omitempty"`
 	Provider          string                   `json:"provider" enum:"none,ollama,built_in,other"`
 	DownloadBytes     int64                    `json:"download_bytes"`
 	OllamaAvailable   bool                     `json:"ollama_available"`
@@ -1907,7 +1908,6 @@ type LocalEmbeddingsJob struct {
 
 // LocalEmbeddingsIndexing reports indexing progress.
 type LocalEmbeddingsIndexing struct {
-	Error      string `json:"error,omitempty"`
 	Done       int64  `json:"done"`
 	Total      int64  `json:"total"`
 	ETASeconds *int64 `json:"eta_seconds,omitempty"`

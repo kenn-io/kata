@@ -28,15 +28,9 @@
     postFetch: typeof fetch
     /** Host the built-in server downloads to, when the daemon isn't on this computer. */
     remoteHost?: string | undefined
-    originStable?: boolean
   }
 
-  let {
-    canAdministerDaemon,
-    postFetch,
-    remoteHost = undefined,
-    originStable = false,
-  }: Props = $props()
+  let { canAdministerDaemon, postFetch, remoteHost = undefined }: Props = $props()
 
   const pollMs = 2000
   const restartWaitMs = 120_000
@@ -83,9 +77,7 @@
       : remoteHost
         ? `Restart the server on ${remoteHost} to finish.`
         : (status?.can_restart && canAdministerDaemon) || restartPending
-          ? originStable
-            ? ''
-            : 'After the restart, open Kata again.'
+          ? ''
           : 'Restart the server to finish.',
   })
   let failure = $derived(
@@ -183,14 +175,14 @@
         restartDeadline = 0
         posts++
         if (next.can_restart && !next.job?.error)
-          requestError = "Couldn't confirm the restart. Try again."
+          requestError = "Couldn't confirm restart. Try again."
       }
       status = next
     }
     if (restartPending && !next?.can_restart && Date.now() >= restartDeadline) {
       requestError = remoteHost
-        ? `Couldn't reconnect to ${remoteHost}. It keeps trying.`
-        : "Couldn't reconnect to Kata. It keeps trying."
+        ? `Couldn't reach ${remoteHost} yet. Kata keeps trying.`
+        : "Couldn't reconnect yet. Kata keeps trying."
     }
     loading = false
     poll()
@@ -204,10 +196,9 @@
 
   async function restartDaemon(): Promise<void> {
     if (posting || restartPending || remoteHost || !page) return
-    const reopen = originStable ? '' : '\n\nAfter the restart, open Kata again.'
     if (
       !confirm(
-        `Restart this server? Everyone using it disconnects briefly.\n\nIf a service manager runs this server, restart it there instead.${reopen}`,
+        `Restart this server? Everyone using it disconnects briefly.\n\nIf a service manager runs this server, restart it there instead.`,
       )
     )
       return
@@ -293,8 +284,21 @@
           <Notice variant="inline" live tone="warning" icon={warningIcon}>
             Couldn't prepare some tasks. Kata keeps trying.
           </Notice>
-          {#if status?.indexing?.error}
-            <Disclosure variant="plain" title="Show details">{status.indexing.error}</Disclosure>
+          {#if status?.diagnostics}
+            <Disclosure variant="plain" title="Show details">
+              <dl class="settings-note">
+                {#if status.diagnostics.last_error}<dt>Last error</dt>
+                  <dd>{status.diagnostics.last_error}</dd>{/if}
+                {#if status.diagnostics.last_error_status}<dt>Error status</dt>
+                  <dd>{status.diagnostics.last_error_status}</dd>{/if}
+                {#if status.diagnostics.credential_reason}<dt>Credential reason</dt>
+                  <dd>{status.diagnostics.credential_reason}</dd>{/if}
+                {#if status.diagnostics.last_success_at}<dt>Last successful pass</dt>
+                  <dd>{status.diagnostics.last_success_at}</dd>{/if}
+                <dt>Tasks waiting</dt>
+                <dd>{status.diagnostics.backlog}</dd>
+              </dl>
+            </Disclosure>
           {/if}
         {/if}
       </div>
@@ -358,6 +362,14 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     line-height: 1.45;
+  }
+
+  dl.settings-note {
+    overflow-wrap: anywhere;
+  }
+
+  dl.settings-note dd {
+    margin: 0 0 var(--space-2);
   }
 
   /* An error sits apart from the details above it, but no farther below a

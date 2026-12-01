@@ -4585,8 +4585,6 @@ components:
         done:
           format: int64
           type: integer
-        error:
-          type: string
         eta_seconds:
           format: int64
           type: integer
@@ -4623,6 +4621,8 @@ components:
           type: boolean
         can_restart:
           type: boolean
+        diagnostics:
+          $ref: "#/components/schemas/EmbeddingsHealth"
         download_bytes:
           format: int64
           type: integer

@@ -162,3 +162,47 @@ func TestWebEndpointRequiresCanonicalTrustedProxyListenerAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveWebEndpointReuseAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name, listen, reuse, origin string
+		wantReuse                   bool
+	}{
+		{"default", "", "127.0.0.1:12345", "", true},
+		{"other host", "127.0.0.1:0", "127.0.0.2:12345", "", false},
+		{"explicit port", "127.0.0.1:12346", "127.0.0.1:12345", "", false},
+		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "https://example.com", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts []string
+			listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+			_, err = resolveWebEndpoint(WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, Config: config.WebConfig{Listen: tc.listen, PublicOrigin: tc.origin}, ReuseAddress: tc.reuse}, func(_, address string) (net.Listener, error) {
+				attempts = append(attempts, address)
+				if tc.wantReuse && len(attempts) == 1 {
+					return nil, errors.New("occupied")
+				}
+				return listener, nil
+			})
+			require.NoError(t, err)
+			if tc.wantReuse {
+				require.Equal(t, []string{tc.reuse, "127.0.0.1:0"}, attempts)
+			} else {
+				require.NotContains(t, attempts, tc.reuse)
+			}
+		})
+	}
+}
+
+func TestResolveWebEndpointBindsReusedAddress(t *testing.T) {
+	reserved, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	address := reserved.Addr().String()
+	require.NoError(t, reserved.Close())
+	endpoint, err := ResolveWebEndpoint(WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, ReuseAddress: address})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = endpoint.Listener.Close() })
+	require.Equal(t, address, endpoint.Endpoint.Address)
+	require.False(t, endpoint.OriginStable)
+}

@@ -21,6 +21,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Receive hub updates on a direct spoke while its pending push waits for a hub upgrade or an operator to retry a quarantined batch.
 
+- Keep the browser address after restarting the daemon when it is available, and view search preparation details in Settings.
+
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw
   expression. Custom drafts survive cycling through presets; the time zone
