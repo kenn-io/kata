@@ -1,6 +1,7 @@
 package httpurl
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,6 +23,8 @@ func RetryAfterWait(value string, now time.Time) (time.Duration, bool) {
 			return time.Duration(1<<63 - 1), true
 		}
 		return time.Duration(seconds) * time.Second, true
+	} else if errors.Is(err, strconv.ErrRange) && value[0] != '-' {
+		return time.Duration(1<<63 - 1), true
 	}
 	at, err := http.ParseTime(value)
 	if err != nil {

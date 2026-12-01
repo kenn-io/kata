@@ -20,6 +20,8 @@ func TestRetryAfterWait(t *testing.T) {
 		{"0", 0, true},
 		{"3600", time.Hour, true},
 		{"9223372037", time.Duration(1<<63 - 1), true},
+		{"18446744073709551615", time.Duration(1<<63 - 1), true},
+		{"-18446744073709551615", 0, false},
 		{now.Add(2 * time.Hour).Format(http.TimeFormat), 2 * time.Hour, true},
 		{now.Add(-time.Hour).Format(http.TimeFormat), 0, true},
 		{"", 0, false},
