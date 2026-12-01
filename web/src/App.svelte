@@ -701,6 +701,8 @@
     project_binding_conflict: 'This repository is set up for a different project.',
     project_alias_conflict: 'This repository is already linked to a different project.',
     project_archived: 'A removed project has this name. Choose another name.',
+    gitignore_update_failed:
+      'The repository is linked, but .kata.local.toml could not be added to .gitignore. Fix .gitignore, then retry.',
   }
 
   // The daemon switcher refuses folder paths, so linking goes to the page's
