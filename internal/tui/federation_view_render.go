@@ -645,9 +645,6 @@ func renderFederationRow(row FederationProjectStatus, highlight bool, width int)
 	sync := "never"
 	if row.LastSuccessfulSyncAt != nil {
 		sync = humanizeRelative(*row.LastSuccessfulSyncAt)
-		if row.Relay {
-			sync = "thru " + sync
-		}
 	} else if row.LastError != nil {
 		sync = "error"
 	}
@@ -779,7 +776,7 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		fmt.Sprintf("claim violations: %d unresolved, %d recent", row.UnresolvedViolationCount, row.RecentViolationCount),
 		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
 		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
-		federationSyncLabel(row)+": "+formatOptionalTime(row.LastSuccessfulSyncAt),
+		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
 		"last error: "+formatOptionalError(row),
 		"",
 		renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help"),
@@ -807,15 +804,6 @@ func fitFederationLines(lines []string, height int) []string {
 	out = append(out, subtleStyle.Render("..."))
 	out = append(out, lines[len(lines)-1])
 	return out
-}
-
-// federationSyncLabel names LastSuccessfulSyncAt: a relay's value is its
-// inbound watermark, a direct spoke's its last successful sync.
-func federationSyncLabel(row FederationProjectStatus) string {
-	if row.Relay {
-		return "inbound through"
-	}
-	return "last successful sync"
 }
 
 func federationHubDisplay(raw string) string {

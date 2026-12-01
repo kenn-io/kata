@@ -751,10 +751,6 @@ delays the other streams, other projects, and local indexing by at most one
 bounded turn, without making the runner poll unrelated hubs more often. A turn
 that stops before draining its outbound intent does not request a signaled
 reset checkpoint; a later turn does.
-Relay status labels this value `inbound through`. It is a conservative
-watermark captured before the event scan, so a slow pull can finish after the
-displayed time; the watermark advances only after a turn drains every inbound
-stream, even when local edits are still waiting to be pushed.
 
 ### Refused and unavailable hubs
 

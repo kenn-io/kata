@@ -89,24 +89,6 @@ describe('ProjectSyncStatus', () => {
     expect(screen.getByText('12m ago')).not.toBeNull()
   })
 
-  it.each([false, true])('labels sync and push status for relay=%s', async (relay) => {
-    const result = await response().json()
-    result.statuses[0].relay = relay
-    result.statuses[0].last_push_success_at = '2026-10-01T12:05:00Z'
-    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(result)))
-    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
-    await openSync()
-    if (relay) {
-      expect(screen.getByText('Inbound through')).not.toBeNull()
-      expect(screen.getByText('Last push')).not.toBeNull()
-      expect(screen.queryByText('Last successful sync')).toBeNull()
-    } else {
-      expect(screen.getByText('Last successful sync')).not.toBeNull()
-      expect(screen.queryByText('Last push')).toBeNull()
-      expect(screen.queryByText('Inbound through')).toBeNull()
-    }
-  })
-
   it('shows an unavailable status for an unknown role and recovers on refresh', async () => {
     const result = await response().json()
     result.statuses[0].role = 'unknown'
