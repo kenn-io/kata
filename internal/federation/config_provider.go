@@ -54,7 +54,7 @@ func reconcileProviderMapping(
 	if decision.Status != federationprovider.StatusReady {
 		return &providerDecisionError{status: decision.Status}
 	}
-	if decision.PreviousActor == "" && reservation.ProjectUID == decision.HubProjectUID && daemon.FederationProviderReplicaBound(ctx, store, project, reservation) {
+	if strings.TrimSpace(credential.Token) != "" && reservation.ProjectUID == decision.HubProjectUID && daemon.FederationProviderReplicaBound(ctx, store, project, reservation) {
 		return nil
 	}
 	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, mapping.SpokeProject, reservation)

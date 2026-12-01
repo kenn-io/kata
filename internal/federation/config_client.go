@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -51,10 +50,6 @@ type HubError struct {
 func (e *HubError) retryAfterHint() time.Duration { return e.RetryAfter }
 
 func uncappedRetryAfter(value string, now time.Time) time.Duration {
-	value = strings.TrimSpace(value)
-	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds <= 0 {
-		return 0
-	}
 	wait, valid := httpurl.RetryAfterWait(value, now)
 	if !valid {
 		return 0
