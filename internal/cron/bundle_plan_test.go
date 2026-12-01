@@ -321,3 +321,60 @@ func TestBundlePlanRejectsUnusedIssueMapping(t *testing.T) {
 	_, err := PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID, IssueMappings: map[string]string{bundleWorkflowUID: bundleTestUID}})
 	require.ErrorContains(t, err, "unused issue mappings")
 }
+
+// The daemon validates inputs on every write, so a plan must reject what the
+// write would reject before the CLI saves any workflow.
+func TestBundlePlanValidatesInputsBeforeWrites(t *testing.T) {
+	declared := `{"inputs":{"count":{"type":"int","min":1,"max":9}}}`
+	plan := func(t *testing.T, workflowOptions, jobOptions string, mutate func(*JobDefinition)) (ImportPlan, error) {
+		t.Helper()
+		b := bundlePlanFixture(t)
+		workflow, err := ParseWorkflow(b.Workflows[0].Definition)
+		require.NoError(t, err)
+		if workflowOptions != "" {
+			workflow.Options = jsontext.Value(workflowOptions)
+		}
+		b.Workflows[0].Definition, err = json.Marshal(workflow)
+		require.NoError(t, err)
+		job, err := ParseJob(b.Jobs[0].Definition)
+		require.NoError(t, err)
+		job.Options = jsontext.Value(jobOptions)
+		if mutate != nil {
+			mutate(&job)
+		}
+		b.Jobs[0].Definition, err = json.Marshal(job)
+		require.NoError(t, err)
+		return PlanBundle(b, BundleTarget{ProjectUID: b.Source.ProjectUID})
+	}
+	for name, tc := range map[string]struct {
+		workflowOptions, jobOptions, want string
+		mutate                            func(*JobDefinition)
+	}{
+		"undeclared fixed value":  {declared, `{"input_values":{"removed":1}}`, "removed: undeclared input", nil},
+		"wrong typed fixed value": {declared, `{"input_values":{"count":"three"}}`, "count: invalid input value", nil},
+		"malformed declarations":  {`{"inputs":42}`, `{}`, "inputs", nil},
+		"job declares inputs":     {declared, `{"inputs":{"count":{"type":"int"}}}`, "workflow jobs cannot declare inputs", nil},
+		"notify job with inputs": {"", `{"inputs":{"count":{"type":"int"}}}`, "notify jobs cannot use inputs", func(job *JobDefinition) {
+			job.Action = Action{Kind: "notify", Recipient: "operator", Message: "Review"}
+			job.CheckoutKey = ""
+			job.Issue = &IssuePolicy{Kind: "existing", UID: bundleTestUID}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := plan(t, tc.workflowOptions, tc.jobOptions, tc.mutate)
+			require.ErrorIs(t, err, ErrInvalid)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+	t.Run("valid fixed value keeps its bytes", func(t *testing.T) {
+		got, err := plan(t, declared, `{"input_values":{"count":3}}`, nil)
+		require.NoError(t, err)
+		job, err := ParseJob(got.Jobs[0].Definition)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"input_values":{"count":3}}`, string(job.Options))
+	})
+	t.Run("job without fixed values needs no declarations", func(t *testing.T) {
+		_, err := plan(t, "", `{}`, nil)
+		require.NoError(t, err)
+	})
+}

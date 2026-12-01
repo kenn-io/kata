@@ -56,6 +56,7 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		return uid.FromStableSeed([]byte("kata-cron-copy\x00"+source+"\x00"+target.ProjectUID), uid.MustTime(source))
 	}
 	workflows := map[string]string{}
+	workflowOptions := map[string][]byte{}
 	ordered := func(entries []BundleDefinition) []BundleDefinition {
 		entriesCopy := slices.Clone(entries)
 		slices.SortFunc(entriesCopy, func(a, b BundleDefinition) int { return strings.Compare(a.UID, b.UID) })
@@ -69,6 +70,10 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		if err := workflow.Validate(); err != nil {
 			return plan, err
 		}
+		if err := ValidateWorkflowInputs(workflow.Options); err != nil {
+			return plan, err
+		}
+		workflowOptions[entry.UID] = workflow.Options
 		id, err := destination(entry.UID)
 		if err != nil {
 			return plan, err
@@ -116,6 +121,7 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		if err != nil {
 			return plan, err
 		}
+		sourceWorkflow := job.Action.WorkflowUID
 		if job.Action.WorkflowUID != "" {
 			mapped, ok := workflows[job.Action.WorkflowUID]
 			if !ok {
@@ -130,6 +136,20 @@ func PlanBundle(b Bundle, target BundleTarget) (ImportPlan, error) {
 		}
 		job.Enabled = job.Enabled && target.KeepEnabled
 		if err := job.Validate(); err != nil {
+			return plan, err
+		}
+		// Match the write handler: fixed values are checked against the bundled workflow's declarations.
+		if err := ValidateJobInputEligibility(job); err != nil {
+			return plan, err
+		}
+		var declared []byte
+		if sourceWorkflow != "" && HasFixedInputs(job.Options) {
+			declared = workflowOptions[sourceWorkflow]
+			if declared == nil {
+				declared = []byte(`{}`)
+			}
+		}
+		if err := ValidateInputs(job.Options, job.Action.WorkflowUID, declared); err != nil {
 			return plan, err
 		}
 		raw, err := json.Marshal(job, json.Deterministic(true))

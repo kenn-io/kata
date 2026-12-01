@@ -290,3 +290,84 @@ func TestCronBundleReplaceExpandedHistoricalJob(t *testing.T) {
 		require.Equal(t, job.Definition.Options, after.Definition.Options)
 	})
 }
+
+func TestCronBundleImportRejectsInvalidInputsBeforeWrites(t *testing.T) {
+	env, bundle := cronImportFixture(t)
+	job, err := cron.ParseJob(bundle.Jobs[0].Definition)
+	require.NoError(t, err)
+	// The bundled workflow declares no inputs, so this fixed value is undeclared.
+	job.Options = jsontext.Value(`{"input_values":{"removed":1}}`)
+	bundle.Jobs[0].Definition, err = json.Marshal(job)
+	require.NoError(t, err)
+	target, err := env.DB.ProjectByName(t.Context(), "target-project")
+	require.NoError(t, err)
+	for _, extra := range [][]string{nil, {"--dry-run"}} {
+		report, _, err := importBundleCLI(t, env, bundle, extra...)
+		require.ErrorContains(t, err, "removed: undeclared input", "extra %v", extra)
+		require.Empty(t, report.Items)
+		workflows, err := env.DB.ListCronWorkflows(t.Context(), db.CronList{ProjectID: target.ID, IncludeDeleted: true})
+		require.NoError(t, err)
+		require.Empty(t, workflows, "no workflow is saved when a job would be rejected")
+	}
+}
+
+func TestCronBundleReplaceExpandedHistoricalWorkflow(t *testing.T) {
+	env, bundle := cronImportFixture(t)
+	initial, _, err := importBundleCLI(t, env, bundle)
+	require.NoError(t, err)
+	require.Len(t, initial.Items, 2)
+	target, err := env.DB.ProjectByName(t.Context(), "target-project")
+	require.NoError(t, err)
+	id := initial.Items[0].UID
+	workflow, err := env.DB.CronWorkflow(t.Context(), target.ID, id)
+	require.NoError(t, err)
+
+	raw, err := json.Marshal(workflow.Definition)
+	require.NoError(t, err)
+	var fields map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	var steps []map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal(fields["steps"], &steps))
+	// The API adds key:"" when reading a historical step without this field.
+	delete(steps[0], "key")
+	fields["steps"], err = json.Marshal(steps)
+	require.NoError(t, err)
+	fields["options"] = jsontext.Value(`{"padding":""}`)
+	raw, err = json.Marshal(fields)
+	require.NoError(t, err)
+	fields["options"] = jsontext.Value(`{"padding":"` + strings.Repeat("x", cron.DefinitionLimit-len(raw)) + `"}`)
+	raw, err = json.Marshal(fields)
+	require.NoError(t, err)
+	require.Len(t, raw, cron.DefinitionLimit)
+	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, string(raw), id)
+	require.NoError(t, err)
+	shown, _, err := executeCronCLI(t, env.URL, nil, "workflow", "show", id, "--project", "target-project")
+	require.NoError(t, err)
+	var response struct {
+		Workflow struct {
+			Definition jsontext.Value `json:"definition"`
+		} `json:"workflow"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(shown), &response))
+	require.Greater(t, len(response.Workflow.Definition), cron.DefinitionLimit, "the API document expands past the stored limit")
+
+	t.Run("dry-run", func(t *testing.T) {
+		report, _, err := importBundleCLI(t, env, bundle, "--replace", "--dry-run")
+		require.NoError(t, err)
+		require.Len(t, report.Items, 2)
+		require.Equal(t, "replaced", report.Items[0].Outcome)
+		after, err := env.DB.CronWorkflow(t.Context(), target.ID, id)
+		require.NoError(t, err)
+		require.Equal(t, workflow.DefinitionEventUID, after.DefinitionEventUID)
+	})
+	t.Run("execute", func(t *testing.T) {
+		report, _, err := importBundleCLI(t, env, bundle, "--replace")
+		require.NoError(t, err)
+		require.Len(t, report.Items, 2)
+		require.Equal(t, "replaced", report.Items[0].Outcome)
+		after, err := env.DB.CronWorkflow(t.Context(), target.ID, id)
+		require.NoError(t, err)
+		require.NotEqual(t, workflow.DefinitionEventUID, after.DefinitionEventUID)
+		require.Equal(t, "inspect", after.Definition.Steps[0].Key)
+	})
+}

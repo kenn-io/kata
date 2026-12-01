@@ -442,7 +442,7 @@ func cronValidateBundleCurrent(current cronBundleRecord, project projectRef, kin
 			return fmt.Errorf("current definition has wrong job kind")
 		}
 	} else {
-		workflow, err := cron.DecodeWorkflow(current.Definition)
+		workflow, err := (cron.BundleDefinition{Definition: current.Definition}).DecodeWorkflow()
 		if err != nil {
 			return err
 		}

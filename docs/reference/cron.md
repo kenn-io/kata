@@ -200,7 +200,9 @@ Rerunning the same command resumes a partially completed copy and leaves
 completed, unchanged copies alone.
 Workflow references are remapped automatically. Runs and source delivery
 checkpoints are excluded. Import validates every planned definition against
-current write rules before the first write. Optional empty fields and explicit
+current write rules before the first write, including input declarations and
+fixed values against the bundled workflows, so `--dry-run` reports the same
+rejection. Optional empty fields and explicit
 defaults follow current API serialization; opaque numeric tokens retain their
 exact values and spellings.
 
