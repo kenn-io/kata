@@ -807,13 +807,13 @@ func claimForwardError(err error) error {
 		return busy
 	}
 	if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
-		if statusErr.ReadErr != nil && (statusErr.StatusCode == http.StatusInternalServerError || statusErr.StatusCode == http.StatusBadGateway || statusErr.StatusCode == http.StatusGatewayTimeout) {
+		if statusErr.Partial && statusErr.StatusCode >= 500 && statusErr.StatusCode < 600 {
 			return api.NewError(http.StatusServiceUnavailable, "hub_claim_failed", statusErr.Error(), "", nil)
 		}
 		if statusErr.StatusCode == http.StatusUnauthorized || hubStatusErrorCode(statusErr) == "hub_credential_rejected" {
 			return federationBridgeHubRejection(http.StatusUnauthorized)
 		}
-		if statusErr.StatusCode == http.StatusTooManyRequests && statusErr.ReadErr == nil && hubStatusErrorCode(statusErr) == "" {
+		if statusErr.StatusCode == http.StatusTooManyRequests && !statusErr.Partial && hubStatusErrorCode(statusErr) == "" {
 			failure := api.NewError(http.StatusTooManyRequests, "", statusErr.Error(), "", nil)
 			if statusErr.RetryAfter != "" {
 				return huma.ErrorWithHeaders(failure, http.Header{"Retry-After": []string{statusErr.RetryAfter}})
@@ -881,7 +881,7 @@ type claimHubStatusError struct {
 	StatusCode int
 	Body       string
 	RetryAfter string
-	ReadErr    error
+	Partial    bool
 }
 
 func (e *claimHubStatusError) Error() string {
@@ -1311,8 +1311,12 @@ func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)), RetryAfter: resp.Header.Get("Retry-After"), ReadErr: readErr}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4097))
+		partial := readErr != nil || len(body) > 4096
+		if len(body) > 4096 {
+			body = body[:4096]
+		}
+		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)), RetryAfter: resp.Header.Get("Retry-After"), Partial: partial}
 	}
 	return resp, nil
 }

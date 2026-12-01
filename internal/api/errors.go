@@ -44,24 +44,16 @@ func BusyRefusal(body []byte, host string) (string, string, bool) {
 	}
 }
 
-type failedBodyReader struct{ err error }
-
-func (r failedBodyReader) Read([]byte) (int, error) { return 0, r.err }
-
 // InspectBusyResponse reads a bounded error prefix and restores it for the caller.
 func InspectBusyResponse(resp *http.Response, host string) (string, string, bool) {
 	if resp == nil || resp.StatusCode != http.StatusTooManyRequests || resp.Body == nil {
 		return "", "", false
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	remainder := io.Reader(resp.Body)
-	if err != nil {
-		remainder = failedBodyReader{err}
-	}
 	resp.Body = struct {
 		io.Reader
 		io.Closer
-	}{io.MultiReader(bytes.NewReader(body), remainder), resp.Body}
+	}{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
 	if err != nil {
 		return "", "", false
 	}

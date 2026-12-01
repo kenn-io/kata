@@ -638,15 +638,29 @@ func TestClaimGateRefreshesLeaseAfterGatewayRecovers(t *testing.T) {
 }
 
 func TestClaimGateRejectsTruncatedHubResponse(t *testing.T) {
-	for _, tc := range []struct{ status, relays, want int }{
-		{429, 0, 429}, {429, 1, 429}, {429, 2, 429},
-		{500, 0, 503}, {500, 1, 503}, {502, 0, 503}, {502, 1, 503}, {504, 0, 503}, {504, 1, 503},
+	for _, tc := range []struct {
+		status, relays, want int
+		oversized            bool
+	}{
+		{429, 0, 429, false}, {429, 1, 429, false}, {429, 2, 429, false},
+		{500, 0, 503, false}, {500, 1, 503, false}, {502, 0, 503, false}, {502, 1, 503, false}, {504, 0, 503, false}, {504, 1, 503, false},
+		{429, 0, 429, true}, {429, 1, 429, true}, {429, 2, 429, true},
+		{502, 0, 503, true}, {502, 1, 503, true}, {502, 2, 503, true},
 	} {
-		t.Run(fmt.Sprintf("status-%d-relays-%d", tc.status, tc.relays), func(t *testing.T) {
+		t.Run(fmt.Sprintf("status-%d-relays-%d-oversized-%t", tc.status, tc.relays, tc.oversized), func(t *testing.T) {
 			root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Length", "100")
-				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(`{"error":{"code":"server_`))
+				if tc.oversized {
+					w.WriteHeader(tc.status)
+					code := "hub_credential_rejected"
+					if tc.status == 429 {
+						code = "hub_claim_failed"
+					}
+					_, _ = w.Write([]byte(`{"error":{"message":"` + strings.Repeat("x", 4096) + `","code":"` + code + `"}}`))
+				} else {
+					w.Header().Set("Content-Length", "100")
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(`{"error":{"code":"server_`))
+				}
 			}))
 			t.Cleanup(root.Close)
 			var relayStores []*sqlitestore.Store
@@ -683,6 +697,26 @@ func TestClaimGateRejectsTruncatedHubResponse(t *testing.T) {
 			var envelope api.ErrorEnvelope
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
 			require.Equal(t, "hub_claim_failed", envelope.Error.Code)
+			stored, err := store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, issue.Title, stored.Title)
 		})
 	}
+}
+
+func TestClaimGateAcceptsComplete4KBHubResponse(t *testing.T) {
+	store := openClaimGateHelperDB(t)
+	project, issue := createClaimGateHelperIssue(t, store)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
+	}))
+	t.Cleanup(hub.Close)
+	enableClaimGateHelperSpoke(t, store, project, hub.URL, 99)
+	require.NoError(t, requireFederatedIssueClaim(t.Context(), ServerConfig{DB: store}, project.ID, issue, "agent"))
+}
+
+func TestClaimForwardRejectsIncompleteOfflineResponse(t *testing.T) {
+	err := claimForwardError(&claimHubStatusError{StatusCode: http.StatusServiceUnavailable, Body: `{"error":{"code":"federation_offline"}}`, Partial: true})
+	assertClaimGateHelperAPIError(t, err, http.StatusServiceUnavailable, "hub_claim_failed")
 }
