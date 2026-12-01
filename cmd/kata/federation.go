@@ -2545,6 +2545,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
+		var inboundThrough string
+		if status.Relay {
+			inboundThrough = formatFederationStatusTime(status.LastSuccessfulSyncAt)
+		}
 		var lastPush string
 		if status.LastPushSuccessAt != nil {
 			lastPush = formatFederationStatusTime(status.LastPushSuccessAt)
@@ -2565,6 +2569,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("push_cursor", strconv.FormatInt(status.PushCursorEventID, 10)),
 			agentRowField("pending_push", strconv.FormatInt(status.PendingPushCount, 10)),
 			agentRowField("last_sync", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
+			agentOptionalRowField("inbound_through", &inboundThrough),
 			agentOptionalRowField("last_push_success", &lastPush),
 			agentRowField("last_error", formatFederationStatusError(status.LastErrorAt, status.LastError)),
 			agentRowField("live_leases", strconv.FormatInt(status.LiveClaimCount, 10)),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -68,4 +69,39 @@ func TestFederationStatusOmitsRelayCapacityForSpokes(t *testing.T) {
 	cmd.SetOut(&human)
 	require.NoError(t, printFederationStatus(cmd, body))
 	require.NotContains(t, human.String(), "relay checkpoint")
+}
+
+func TestFederationStatusSyncPresentation(t *testing.T) {
+	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
+	push := at.Add(time.Minute)
+	for _, tc := range []struct {
+		name  string
+		relay bool
+		label string
+	}{
+		{"direct", false, "last successful sync:"},
+		{"relay", true, "inbound through:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", Relay: tc.relay, LastSuccessfulSyncAt: &at, LastPushSuccessAt: &push}}}
+			var human, agent bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&human)
+			require.NoError(t, printFederationStatus(cmd, body))
+			require.Contains(t, human.String(), tc.label)
+			if tc.relay {
+				require.Contains(t, human.String(), "last push success:")
+			} else {
+				require.NotContains(t, human.String(), "last push success:")
+			}
+			cmd.SetOut(&agent)
+			require.NoError(t, printFederationStatusAgent(cmd, body))
+			require.Contains(t, agent.String(), "last_push_success=2026-05-23T12:01:00Z")
+			if tc.relay {
+				require.Contains(t, agent.String(), "inbound_through=2026-05-23T12:00:00Z")
+			} else {
+				require.NotContains(t, agent.String(), "inbound_through=")
+			}
+		})
+	}
 }

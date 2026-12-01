@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"encoding/pem"
@@ -368,25 +367,7 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 		assert.Contains(t, out, want)
 	}
 	assert.NotContains(t, out, "last push success:")
-	agent := requireCmdOutput(t, env, "--agent", "federation", "status")
-	assert.Contains(t, agent, "last_sync=2026-05-23T12:05:00Z")
-	assert.Contains(t, agent, "last_push_success=2026-05-23T12:05:00Z")
-	assert.NotContains(t, agent, "inbound_through=")
-	rootUID := "00000000000000000000000002"
-	project, err := env.DB.ProjectByName(t.Context(), "spoke-cli")
-	require.NoError(t, err)
-	public, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	require.NoError(t, env.DB.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-	_, err = env.DB.SetRelayBindingConfig(t.Context(), project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: "00000000000000000000000005", UpstreamInstanceUID: rootUID, AuthorityUID: rootUID, HubPath: []string{rootUID, env.DB.InstanceUID()}, LocalActor: "tester", ServeDownstream: true, ResetEpoch: 1})
-	require.NoError(t, err)
-	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
-	require.NoError(t, env.DB.RecordFederationRelayPullSuccess(t.Context(), project.ID, at))
-	out = requireCmdOutput(t, env, "federation", "status")
-	assert.Contains(t, out, "inbound through:")
-	assert.Contains(t, out, "last push success: 2026-05-23T12:05:00Z")
-	agent = requireCmdOutput(t, env, "--agent", "federation", "status")
-	assert.Contains(t, agent, "last_sync=2026-05-23T12:00:00Z")
+
 }
 
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {
