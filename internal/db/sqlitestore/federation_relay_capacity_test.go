@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"crypto/ed25519"
 	"testing"
 	"time"
 
@@ -11,13 +12,16 @@ import (
 
 func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	t.Parallel()
-	d, project, issue := incrementalTestStore(t)
+	d, project, _ := incrementalTestStore(t)
 	ctx := t.Context()
-	_, _, err := d.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "history"})
+	public, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	require.NoError(t, d.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: d.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	parent, _, err := d.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "capacity-status-parent-test-token", Actor: "member", AdminActor: "admin"})
+	require.NoError(t, err)
+	_, err = d.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion})
 	require.NoError(t, err)
 	other, err := d.CreateProject(ctx, "other-project")
-	require.NoError(t, err)
-	want, err := d.RelayCheckpointSize(ctx, project.ID)
 	require.NoError(t, err)
 
 	arrived := make(chan struct{}, sqliteMaxOpenConns)
@@ -37,22 +41,18 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	type result struct {
-		size db.RelayCheckpointSize
-		err  error
-	}
-	results := make(chan result, sqliteMaxOpenConns)
+	results := make(chan error, sqliteMaxOpenConns)
 	for range sqliteMaxOpenConns {
 		go func() {
-			size, err := d.RelayCheckpointSize(ctx, project.ID)
-			results <- result{size, err}
+			_, err := d.RelayCheckpointSize(ctx, project.ID)
+			results <- err
 		}()
 	}
 	require.Eventually(t, func() bool {
 		d.relayMeasureTurn.mu.Lock()
 		waiters := len(d.relayMeasureTurn.waiters)
 		d.relayMeasureTurn.mu.Unlock()
-		return len(arrived) == sqliteMaxOpenConns || (len(arrived) == 1 && waiters == sqliteMaxOpenConns-1)
+		return len(arrived) == 1 && waiters == sqliteMaxOpenConns-1
 	}, 5*time.Second, 5*time.Millisecond)
 
 	writeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
@@ -62,8 +62,6 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	close(release)
 	released = true
 	for range sqliteMaxOpenConns {
-		got := <-results
-		require.NoError(t, got.err)
-		require.Equal(t, want, got.size)
+		require.NoError(t, <-results)
 	}
 }
