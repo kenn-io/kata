@@ -121,9 +121,10 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			}
 		}
 		if accepted.Through < batch.Envelopes[len(batch.Envelopes)-1].Sequence {
+			turn.inboundPending = true
 			break
 		}
-		if turn.spent(batches) {
+		if turn.spentInbound(batches) {
 			break
 		}
 	}

@@ -157,6 +157,19 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		at := time.Now().UTC()
 		require.NoError(t, store.RecordFederationSyncError(t.Context(), result.Project.ID, errors.New("upstream unavailable"), at))
 		read("offline")
+		require.NoError(t, store.RecordFederationSyncPushSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
+		read("connected")
+		code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var bridge struct {
+			Federation struct {
+				LastSuccessfulSyncAt *time.Time `json:"last_successful_sync_at"`
+				LastPushSuccessAt    *time.Time `json:"last_push_success_at"`
+			} `json:"federation"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &bridge))
+		require.Nil(t, bridge.Federation.LastSuccessfulSyncAt)
+		require.NotNil(t, bridge.Federation.LastPushSuccessAt)
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
 		read("connected")
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)

@@ -66,7 +66,8 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		failing := status.LastErrorAt != nil && (status.LastSuccessfulSyncAt == nil || status.LastErrorAt.After(*status.LastSuccessfulSyncAt))
+		lastSuccess := latestTime(status.LastSyncAt, status.LastPullSuccessAt, status.LastPushSuccessAt)
+		failing := status.LastErrorAt != nil && (lastSuccess == nil || status.LastErrorAt.After(*lastSuccess))
 		state := "connected"
 		switch {
 		case binding.RelayConfig.UpstreamRevoked:

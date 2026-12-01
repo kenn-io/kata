@@ -1693,6 +1693,10 @@ func federationProjectStatus(
 	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
 		credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	lastSuccessfulSync := latestTime(binding.LastSyncAt, syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt)
+	if binding.RelayConfig != nil {
+		lastSuccessfulSync = syncStatus.LastPullSuccessAt
+	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
 		ProjectUID:    project.UID,
@@ -1726,15 +1730,14 @@ func federationProjectStatus(
 		RecentViolationCount:        int64(len(recentViolations)),
 		RecentViolations:            federationViolationSummaries(recentViolations),
 		LastSyncAt:                  binding.LastSyncAt,
-		LastSuccessfulSyncAt: latestTime(binding.LastSyncAt,
-			syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt),
-		LastPullStartedAt: syncStatus.LastPullStartedAt,
-		LastPullSuccessAt: syncStatus.LastPullSuccessAt,
-		LastPushStartedAt: syncStatus.LastPushStartedAt,
-		LastPushSuccessAt: syncStatus.LastPushSuccessAt,
-		LastErrorAt:       syncStatus.LastErrorAt,
-		LastError:         syncStatus.LastError,
-		LastResetAt:       syncStatus.LastResetAt,
+		LastSuccessfulSyncAt:        lastSuccessfulSync,
+		LastPullStartedAt:           syncStatus.LastPullStartedAt,
+		LastPullSuccessAt:           syncStatus.LastPullSuccessAt,
+		LastPushStartedAt:           syncStatus.LastPushStartedAt,
+		LastPushSuccessAt:           syncStatus.LastPushSuccessAt,
+		LastErrorAt:                 syncStatus.LastErrorAt,
+		LastError:                   syncStatus.LastError,
+		LastResetAt:                 syncStatus.LastResetAt,
 	}, nil
 }
 
