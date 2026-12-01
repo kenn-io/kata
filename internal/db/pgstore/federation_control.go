@@ -565,11 +565,11 @@ func (s *Store) RecordFederationSyncPullSuccess(ctx context.Context, projectID i
 	return s.upsertFederationSyncTime(ctx, projectID, "last_pull_success_at", at)
 }
 
-// RecordFederationRelayPullSuccess records a completed relay pull.
-func (s *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, at time.Time) error {
+// RecordFederationRelayPullSuccess records the scan boundary and completion time.
+func (s *Store) RecordFederationRelayPullSuccess(ctx context.Context, projectID int64, cutoff, completed time.Time) error {
 	_, err := s.ExecContext(ctx, `INSERT INTO federation_sync_status(project_id,last_pull_success_at,last_relay_pull_success_at)
-SELECT $1,$2,$2 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
-ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=EXCLUDED.last_pull_success_at,last_relay_pull_success_at=EXCLUDED.last_relay_pull_success_at`, projectID, storedTime(at))
+SELECT $1,$2,$3 WHERE EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$1)
+ON CONFLICT(project_id) DO UPDATE SET last_pull_success_at=EXCLUDED.last_pull_success_at,last_relay_pull_success_at=EXCLUDED.last_relay_pull_success_at`, projectID, storedTime(completed), storedTime(cutoff))
 	return mapSQLError(err, nil)
 }
 

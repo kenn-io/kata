@@ -433,7 +433,7 @@ func TestExportFederationSyncStatus(t *testing.T) {
 	require.NoError(t, err)
 	err = d.RecordFederationSyncPullSuccess(ctx, p.ID, mustParseTime(t, "2026-05-23T01:00:01.000Z"))
 	require.NoError(t, err)
-	err = d.RecordFederationRelayPullSuccess(ctx, p.ID, mustParseTime(t, "2026-05-23T01:00:01.000Z"))
+	err = d.RecordFederationRelayPullSuccess(ctx, p.ID, mustParseTime(t, "2026-05-23T01:00:01.000Z"), mustParseTime(t, "2026-05-23T01:00:01.000Z"))
 	require.NoError(t, err)
 	err = d.RecordFederationSyncPushStarted(ctx, p.ID, mustParseTime(t, "2026-05-23T01:00:02.000Z"))
 	require.NoError(t, err)

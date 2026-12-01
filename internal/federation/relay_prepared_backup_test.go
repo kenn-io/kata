@@ -62,7 +62,8 @@ func TestRelayPreparedArtifactBackupRoundTrip(t *testing.T) {
 
 			postCheckpoint, _, err := root.store.CreateIssue(db.WithRootAttribution(t.Context(), root.signer, root.account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Post-checkpoint artifact source"})
 			require.NoError(t, err)
-			postCheckpointArtifact := relayBackupArtifact(t, root, postCheckpoint)
+			postCheckpointArtifact, err := relayBackupArtifact(root, postCheckpoint, "example-model")
+			require.NoError(t, err)
 			_, err = root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(t.Context(), postCheckpointArtifact)
 			require.NoError(t, err)
 			_, _, changed, err := root.store.SoftDeleteIssue(t.Context(), issue.ID, root.account, "")
@@ -151,12 +152,9 @@ func TestRelayPreparedArtifactBackupRoundTrip(t *testing.T) {
 	}
 }
 
-func relayBackupArtifact(t *testing.T, node *relayMatrixNode, issue db.Issue) embedding.EmbeddingArtifact {
-	t.Helper()
-	identity := embedding.ArtifactIdentity{ProjectUID: node.project.UID, IssueUID: issue.UID, ProducerInstanceUID: node.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("b", 64)}
-	artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{0, 1}})
-	require.NoError(t, err)
-	return artifact
+func relayBackupArtifact(node *relayMatrixNode, issue db.Issue, model string) (embedding.EmbeddingArtifact, error) {
+	identity := embedding.ArtifactIdentity{ProjectUID: node.project.UID, IssueUID: issue.UID, ProducerInstanceUID: node.store.InstanceUID(), Provider: "openai-compatible", Model: model, Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("b", 64)}
+	return embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{0, 1}})
 }
 
 func relayBackupOutboxSourceUIDs(records []db.RelayOutboxExport) []string {
