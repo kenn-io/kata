@@ -2173,6 +2173,101 @@ describe('AppShell', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
 
+  test('links a repository from the empty project list and opens its project', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    empty.capabilities.auth_kind = 'web_local'
+    const onNavigate = vi.fn()
+    const onListFolders = vi.fn(async () => ({
+      path: '/example/workspace/repo',
+      parent: '/example/workspace',
+      folders: [],
+    }))
+    const onLinkRepository = vi.fn(async () => 'project-linked')
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'all-open',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate,
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onListFolders,
+        onLinkRepository,
+      },
+    })
+
+    const collection = screen.getByRole('region', { name: 'Issues' })
+    expect(collection.textContent).not.toContain('kata init')
+    await fireEvent.click(within(collection).getByRole('button', { name: 'Add repository' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add repository' })
+    const link = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' })
+    await waitFor(() => expect(link.disabled).toBe(false))
+    await fireEvent.click(link)
+
+    await waitFor(() =>
+      expect(onLinkRepository).toHaveBeenCalledWith('/example/workspace/repo', undefined),
+    )
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add repository' })).toBeNull())
+    expect(onNavigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'kata', projectUID: 'project-linked' }),
+    )
+  })
+
+  test.each([
+    ['a token session', 'static_token', undefined, true],
+    ['a remote daemon', 'web_local', 'team', true],
+    ['the page daemon', 'web_local', 'local', false],
+  ])('offers Add repository only on owner-local sessions: %s', (_, authKind, daemonID, hidden) => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    Object.assign(empty.capabilities, { auth_kind: authKind })
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'all-open',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        daemons: [
+          {
+            id: 'local',
+            url: 'http://127.0.0.1:7777',
+            default: true,
+            local: true,
+            auth: 'none',
+            health: 'connected',
+          },
+          {
+            id: 'team',
+            url: 'https://kata.example.com',
+            default: false,
+            auth: 'token',
+            health: 'connected',
+          },
+        ],
+        activeDaemonID: daemonID,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onListFolders: vi.fn(async () => ({ path: '/', folders: [] })),
+        onLinkRepository: vi.fn(async () => 'project-linked'),
+      },
+    })
+
+    expect(screen.queryAllByRole('button', { name: 'Add repository' })).toHaveLength(hidden ? 0 : 2)
+  })
+
   test.each(['close', 'fence'])(
     'cancels pending first-project capture after %s',
     async (action) => {

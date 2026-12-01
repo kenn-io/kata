@@ -75,7 +75,8 @@ The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open
   active and completed work.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
-  to create a daemon project without changing any workspace files.
+  to create a daemon project without changing any workspace files. In a direct
+  local session, select **Add repository** to link a checkout to a project.
 - **Settings** contains Appearance, Search by meaning, Credentials, and Teams
   and visibility. It opens on Search by meaning. Credentials uses
   `?view=credentials`; the other sections use `?view=settings&section=…`.

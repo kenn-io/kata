@@ -972,7 +972,7 @@ func webDaemonProxyRequestAllowed(r *http.Request, path string) bool {
 		return false
 	}
 	// The roster and browser telemetry belong to the daemon serving the page.
-	if path == "/api/v1/ui/daemons" || path == "/api/v1/ui/telemetry" {
+	if path == "/api/v1/ui/daemons" || path == "/api/v1/ui/telemetry" || path == "/api/v1/ui/folders" {
 		return false
 	}
 	if (path == pathPing || path == pathHealth) && r.Method == http.MethodGet {

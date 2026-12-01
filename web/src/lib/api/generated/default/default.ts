@@ -186,6 +186,7 @@ import type {
   ListRecurrencesResponseBody,
   ListTeamsResponseBody,
   ListTokensResponseBody,
+  ListUIFoldersParams,
   LocalEmbeddingsStatus,
   MCPEventsListResponseBody,
   MCPEventsSubscribeBody,
@@ -331,6 +332,7 @@ import type {
   SkipFederationQuarantinePathParameters,
   SkipFederationQuarantineRequestBody,
   TeamResponseBody,
+  UIFoldersResponseBody,
   UIIssueReferenceResponseBody,
   UILaunchTargetResponseBody,
   UIReferencesResponseBody,
@@ -7710,6 +7712,54 @@ export const revokeToken = async (
   return orvalFetch<revokeTokenResponse>(getRevokeTokenUrl({ id }), {
     ...options,
     method: 'POST',
+  })
+}
+
+export type listUIFoldersResponse200 = {
+  data: UIFoldersResponseBody
+  status: 200
+}
+
+export type listUIFoldersResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listUIFoldersResponseSuccess = listUIFoldersResponse200 & {
+  headers: Headers
+}
+export type listUIFoldersResponseError = listUIFoldersResponseDefault & {
+  headers: Headers
+}
+
+export type listUIFoldersResponse = listUIFoldersResponseSuccess | listUIFoldersResponseError
+
+export const getListUIFoldersUrl = (params?: ListUIFoldersParams) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/ui/folders?${stringifiedParams}`
+    : `/api/v1/ui/folders`
+}
+
+/**
+ * @summary List local folders for the browser
+ */
+export const listUIFolders = async (
+  params?: ListUIFoldersParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<listUIFoldersResponse> => {
+  return orvalFetch<listUIFoldersResponse>(getListUIFoldersUrl(params), {
+    ...options,
+    method: 'GET',
   })
 }
 

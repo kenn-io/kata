@@ -99,6 +99,7 @@ type uiETagBasis struct {
 }
 
 func registerUIHandlers(humaAPI huma.API, cfg ServerConfig) {
+	registerUIFoldersHandler(humaAPI)
 	authorityCache := newUISnapshotAuthorityCache()
 	enrichmentCache := newUISnapshotEnrichmentCache()
 	huma.Register(humaAPI, huma.Operation{

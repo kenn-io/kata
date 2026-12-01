@@ -280,6 +280,32 @@ describe('Sidebar', () => {
     expect(onCreateProject).not.toHaveBeenCalled()
   })
 
+  it('offers Add repository under New project only when linking is available', async () => {
+    const view = renderSidebar()
+    expect(screen.queryByRole('button', { name: 'Add repository' })).toBeNull()
+
+    const onAddRepository = vi.fn()
+    await view.rerender({ onAddRepository })
+    const create = screen.getByRole('button', { name: 'New project' })
+    const add = screen.getByRole('button', { name: 'Add repository' })
+    expect(create.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await fireEvent.click(add)
+    expect(onAddRepository).toHaveBeenCalledOnce()
+  })
+
+  it('blocks Add repository with the project creation reason', async () => {
+    const onAddRepository = vi.fn()
+    const reason = 'Example blocked reason.'
+    renderSidebar({ onAddRepository, projectCreationBlockedReason: reason })
+
+    const add = screen.getByRole('button', { name: 'Add repository', description: reason })
+    expect(add.getAttribute('aria-disabled')).toBe('true')
+    add.focus()
+    expect((await screen.findByRole('tooltip')).textContent?.trim()).toBe(reason)
+    await fireEvent.click(add)
+    expect(onAddRepository).not.toHaveBeenCalled()
+  })
+
   it('discards its local draft when shared project creation ends', async () => {
     const view = renderSidebar({ creationIntent: 'task' })
     await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {

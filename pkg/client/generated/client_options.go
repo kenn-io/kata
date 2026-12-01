@@ -7719,6 +7719,50 @@ func (o *RevokeTokenRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ListUIFoldersRequestOptions is the options needed to make a request to ListUIFolders.
+type ListUIFoldersRequestOptions struct {
+	Query *ListUIFoldersQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ListUIFoldersRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListUIFoldersRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListUIFoldersRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListUIFoldersRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListUIFoldersRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ResolveUIIssueReferenceRequestOptions is the options needed to make a request to ResolveUIIssueReference.
 type ResolveUIIssueReferenceRequestOptions struct {
 	Query *ResolveUIIssueReferenceQuery

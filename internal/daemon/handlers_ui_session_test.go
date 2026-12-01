@@ -9,6 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestBrowserAttachmentRequestsMapRemoteAuthenticationFailure(t *testing.T) {
@@ -231,7 +236,16 @@ func TestIssueTrustedProxyUISession(t *testing.T) {
 	assert.Equal(t, "identity", session.ActorPolicy)
 }
 
-func TestWebLocalSessionRejectsPathBasedProjectInit(t *testing.T) {
+func TestWebLocalSessionProjectInitPath(t *testing.T) {
+	for _, item := range os.Environ() {
+		key, _, _ := strings.Cut(item, "=")
+		if strings.HasPrefix(key, "GIT_") {
+			t.Setenv(key, "")
+			require.NoError(t, os.Unsetenv(key))
+		}
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	store := openAuthTestDB(t)
 	manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
 	server := NewServer(ServerConfig{
@@ -245,15 +259,48 @@ func TestWebLocalSessionRejectsPathBasedProjectInit(t *testing.T) {
 	require.NoError(t, err)
 	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
 	require.NoError(t, err)
+	checkout := testfix.InitGitRepo(t)
+	existingCheckout := testfix.InitGitRepo(t)
+	plainDirectory := t.TempDir()
+	failedCheckout := testfix.InitGitRepo(t)
+	configCheckout := testfix.InitGitRepo(t)
+	require.NoError(t, os.Mkdir(filepath.Join(failedCheckout, ".gitignore"), 0o755))
+	_, err = store.CreateProject(t.Context(), "existing-project")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte(".kata.local.toml\n!.kata.local.toml\n"), 0o644))
 	for _, tc := range []struct {
 		name      string
 		startPath string
+		want      int
+		extra     map[string]any
 	}{
-		{name: "filesystem path", startPath: t.TempDir()},
-		{name: "whitespace-only path", startPath: " "},
+		{name: "filesystem path", startPath: checkout, want: http.StatusOK},
+		{name: "retry", startPath: checkout, want: http.StatusOK},
+		{name: "existing project", startPath: existingCheckout, extra: map[string]any{"name": "existing-project"}, want: http.StatusOK},
+		{name: "non-git folder", startPath: plainDirectory, extra: map[string]any{"name": "existing-project"}, want: http.StatusOK},
+		{name: "ignore write failure", startPath: failedCheckout, want: http.StatusOK},
+		{name: "ignore write retry", startPath: failedCheckout, want: http.StatusOK},
+		{name: "config write failure", startPath: configCheckout, want: http.StatusInternalServerError},
+		{name: "config write retry", startPath: configCheckout, want: http.StatusOK},
+		{name: "whitespace-only path", startPath: " ", want: http.StatusBadRequest},
+		{name: "relative path", startPath: "relative", want: http.StatusBadRequest},
+		{name: "alias", startPath: checkout, extra: map[string]any{"alias": map[string]string{"kind": "local", "identity": "local:///example"}}, want: http.StatusForbidden},
+		{name: "replace", startPath: checkout, extra: map[string]any{"replace": true}, want: http.StatusForbidden},
+		{name: "reassign", startPath: checkout, extra: map[string]any{"reassign": true}, want: http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body, err := json.Marshal(map[string]string{"start_path": tc.startPath, "actor": "user-a"})
+			if strings.HasPrefix(tc.name, "config write") && runtime.GOOS == "windows" {
+				t.Skip("directory permissions differ on Windows")
+			}
+			if tc.name == "config write failure" {
+				require.NoError(t, os.Chmod(configCheckout, 0o555))
+				t.Cleanup(func() { _ = os.Chmod(configCheckout, 0o755) })
+			}
+			payload := map[string]any{"start_path": tc.startPath, "actor": "user-a"}
+			for key, value := range tc.extra {
+				payload[key] = value
+			}
+			body, err := json.Marshal(payload)
 			require.NoError(t, err)
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/projects", bytes.NewReader(body))
 			request.Host = "127.0.0.1:27123"
@@ -267,9 +314,45 @@ func TestWebLocalSessionRejectsPathBasedProjectInit(t *testing.T) {
 
 			handler.ServeHTTP(response, request)
 
-			assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+			assert.Equal(t, tc.want, response.Code, response.Body.String())
+			if tc.name == "config write failure" {
+				require.NoError(t, os.Chmod(configCheckout, 0o755))
+			}
+			if tc.name == "ignore write failure" {
+				require.NoError(t, os.Remove(filepath.Join(failedCheckout, ".gitignore")))
+			}
+			if tc.name == "non-git folder" {
+				assert.Contains(t, response.Body.String(), `"alias_kind":"local"`)
+			}
+			if tc.name == "existing project" && response.Code == http.StatusOK {
+				var body struct {
+					Created bool `json:"created"`
+					Project struct {
+						Name string `json:"name"`
+					} `json:"project"`
+				}
+				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+				assert.False(t, body.Created)
+				assert.Equal(t, "existing-project", body.Project.Name)
+			}
 		})
 	}
+	data, err := os.ReadFile(filepath.Join(checkout, ".gitignore"))
+	require.NoError(t, err)
+	assert.Equal(t, ".kata.local.toml\n!.kata.local.toml\n.kata.local.toml\n", string(data))
+	cmd := exec.CommandContext(t.Context(), "git", "-C", checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(output))
+	_, err = os.Stat(filepath.Join(checkout, ".kata.toml"))
+	require.NoError(t, err)
+	body, err := json.Marshal(map[string]string{"start_path": checkout})
+	require.NoError(t, err)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/projects/resolve", bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), `"project"`)
 }
 
 type uiCapabilityCredentials struct {

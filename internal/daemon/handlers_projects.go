@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -208,6 +209,15 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out, mutation, created, initErr := initProject(ctx, cfg.DB, in, actor)
 		if err := finishProjectInit(cfg, mutation, initErr); err != nil {
 			return nil, err
+		}
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal && in.Body.StartPath != "" {
+			if _, err := config.EnsureGitignoreEntry(out.WorkspaceRoot, ".kata.local.toml"); err != nil {
+				logger := cfg.Logger
+				if logger == nil {
+					logger = slog.Default()
+				}
+				logger.Warn("could not update .gitignore", "error", err)
+			}
 		}
 		resp := &api.InitProjectResponse{}
 		resp.Body.ProjectResolveBody = *out
@@ -616,11 +626,13 @@ func ensureWebLocalProjectInitAllowed(ctx context.Context, in *api.InitProjectRe
 	if !ok || principal.Kind != PrincipalWebLocal {
 		return nil
 	}
-	if webProjectInitFieldsAllowed(in) {
-		return nil
+	if in.Body.Alias != nil || in.Body.Replace || in.Body.Reassign {
+		return api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions cannot use aliases, replace, or reassign", "", nil)
 	}
-	return api.NewError(http.StatusForbidden, "web_local_operation_forbidden",
-		"local web sessions cannot initialize projects from daemon filesystem paths or aliases", "", nil)
+	if in.Body.StartPath != "" && !filepath.IsAbs(in.Body.StartPath) {
+		return api.NewError(http.StatusBadRequest, "validation", "start_path must be absolute", "", nil)
+	}
+	return nil
 }
 
 func webProjectInitFieldsAllowed(in *api.InitProjectRequest) bool {

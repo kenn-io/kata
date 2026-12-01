@@ -424,6 +424,13 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 			assert.Equal(t, test.want, response.StatusCode)
 		})
 	}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ui/proxy/api/v1/ui/folders", nil)
+	require.NoError(t, err)
+	request.Header.Set("X-Kata-Web-Daemon", "example-remote")
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	_ = response.Body.Close()
+	assert.Equal(t, http.StatusForbidden, response.StatusCode)
 	assert.Equal(t, int64(2), calls.Load())
 }
 
