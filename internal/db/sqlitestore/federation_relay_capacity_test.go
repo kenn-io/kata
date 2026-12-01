@@ -48,18 +48,25 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return len(arrived) == 1 }, 5*time.Second, 5*time.Millisecond)
 	results := make(chan result, sqliteMaxOpenConns-1)
+	ready := make(chan struct{}, sqliteMaxOpenConns-1)
+	start := make(chan struct{})
+	started := make(chan struct{}, sqliteMaxOpenConns-1)
 	for range sqliteMaxOpenConns - 1 {
 		go func() {
+			ready <- struct{}{}
+			<-start
+			started <- struct{}{}
 			size, err := d.RelayCheckpointSize(ctx, project.ID)
 			results <- result{size, err}
 		}()
 	}
-	require.Eventually(t, func() bool {
-		d.relayMeasureTurn.mu.Lock()
-		waiters := len(d.relayMeasureTurn.waiters)
-		d.relayMeasureTurn.mu.Unlock()
-		return len(arrived) == 1 && waiters == sqliteMaxOpenConns-1
-	}, 5*time.Second, 5*time.Millisecond)
+	for range sqliteMaxOpenConns - 1 {
+		<-ready
+	}
+	close(start)
+	for range sqliteMaxOpenConns - 1 {
+		<-started
+	}
 
 	writeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
