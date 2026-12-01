@@ -12,7 +12,6 @@
   let failed = $state(false)
 
   async function signIn(): Promise<void> {
-    if (busy) return
     busy = true
     failed = false
     try {
