@@ -229,7 +229,7 @@ func isPendingSpokePushClaimStatusMiss(
 
 func isHubIssueNotFound(err error) bool {
 	var statusErr *claimHubStatusError
-	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound && hubStatusErrorCode(statusErr) == "issue_not_found"
+	return errors.As(err, &statusErr) && statusErr != nil && statusErr.StatusCode == http.StatusNotFound && hubStatusErrorCode(statusErr) == "issue_not_found"
 }
 
 func hubStatusErrorCode(err *claimHubStatusError) string {

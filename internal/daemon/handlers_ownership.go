@@ -418,7 +418,16 @@ func forwardTimedAssignmentClaim(
 		if kept {
 			return nil, true, assignmentClaimForwardError(err)
 		}
-		pushErr := cfg.FederationPushPending(ctx, binding, cred)
+		pending, pendingErr := pendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
+		if pendingErr != nil {
+			return nil, true, internalAPIError(pendingErr)
+		}
+		if !pending {
+			return nil, true, assignmentClaimForwardError(err)
+		}
+		pushCtx, cancelPush := context.WithTimeout(ctx, 15*time.Second)
+		pushErr := cfg.FederationPushPending(pushCtx, binding, cred)
+		cancelPush()
 		current, routeErr := cfg.DB.FederationBindingByProject(ctx, issue.ProjectID)
 		if routeErr != nil || !sameDocbankForwardRoute(current, binding) {
 			return nil, true, attachmentError(http.StatusServiceUnavailable, "federation_offline")

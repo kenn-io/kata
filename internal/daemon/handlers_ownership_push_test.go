@@ -38,7 +38,7 @@ func (s *pendingScanCounter) PendingFederationPushEvents(ctx context.Context, pr
 // A timed claim on a newly created spoke issue must first make it available
 // to the hub that decides the assignment.
 func TestClaim_TimedAssignmentPush(t *testing.T) {
-	for _, mode := range []string{"success", "slow-first-miss", "partial-failure", "definitive-error", "failure", "busy", "changed-route", "no-hook", "no-pending", "kept"} {
+	for _, mode := range []string{"success", "slow-first-miss", "partial-failure", "definitive-error", "failure", "busy", "changed-route", "no-hook", "no-pending", "missing-target", "stalled", "kept"} {
 		t.Run(mode, func(t *testing.T) {
 			hub := testenv.New(t)
 			hubProject, existing := createClaimHubIssue(t, hub)
@@ -49,9 +49,18 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				proxy := httputil.NewSingleHostReverseProxy(target)
 				var claims atomic.Int32
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if strings.HasSuffix(r.URL.Path, "/actions/claim") && claims.Add(1) == 1 {
+					var delay time.Duration
+					if strings.HasSuffix(r.URL.Path, "/actions/claim") {
+						delay = 800 * time.Millisecond
+						if claims.Add(1) == 1 {
+							delay = 3600 * time.Millisecond
+						}
+					} else if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+						delay = 800 * time.Millisecond
+					}
+					if delay > 0 {
 						select {
-						case <-time.After(3600 * time.Millisecond):
+						case <-time.After(delay):
 						case <-r.Context().Done():
 							return
 						}
@@ -66,7 +75,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			var issue db.Issue
 			var scans *pendingScanCounter
 			spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
-				if mode == "no-pending" {
+				if mode == "no-pending" || mode == "missing-target" {
 					scans = &pendingScanCounter{Storage: cfg.DB}
 					cfg.DB = scans
 				}
@@ -88,6 +97,9 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 						return errors.New("later batch failed")
 					case "failure":
 						return errors.New("push failed")
+					case "stalled":
+						<-ctx.Done()
+						return ctx.Err()
 					case "busy":
 						return &federation.HubStatusError{StatusCode: http.StatusTooManyRequests, Body: `{"error":{"code":"admission_limited","message":"busy"}}`, RetryAfter: 5 * time.Second}
 					case "changed-route":
@@ -124,6 +136,14 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Unrelated task", Author: "tester"})
 				require.NoError(t, err)
 			}
+			if mode == "missing-target" {
+				events, err := spoke.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, IssueUID: issue.UID, Types: []string{"issue.created"}, Limit: 1})
+				require.NoError(t, err)
+				require.Len(t, events, 1)
+				require.NoError(t, spoke.DB.AdvanceFederationPushCursor(t.Context(), project.ID, events[0].ID))
+				_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Unrelated task", Author: "tester"})
+				require.NoError(t, err)
+			}
 			if mode == "no-pending" {
 				// The target is already on the hub; the unrelated new issue remains pending.
 				events, err := hub.DB.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: hubProject.ID, IssueUID: existing.UID, Types: []string{"issue.created"}, Limit: 1})
@@ -140,26 +160,26 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			var raw []byte
 			path := issuePathRef(project.ID, issue.ShortID, "actions/claim")
 			body := map[string]any{"actor": "tester", "if_unowned": true, "ttl_seconds": 120}
-			if mode == "slow-first-miss" {
-				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			if mode == "slow-first-miss" || mode == "stalled" {
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 				defer cancel()
 				payload, err := json.Marshal(body)
 				require.NoError(t, err)
 				req, err := http.NewRequestWithContext(ctx, http.MethodPost, spoke.URL+path, bytes.NewReader(payload))
 				require.NoError(t, err)
 				req.Header.Set("Content-Type", "application/json")
-				response, err = spoke.HTTP.Do(req)
+				response, err = (&http.Client{}).Do(req)
 				require.NoError(t, err)
-				defer response.Body.Close()
+				defer func() { _ = response.Body.Close() }()
 				raw, err = io.ReadAll(response.Body)
 				require.NoError(t, err)
 			} else {
 				response, raw = envDoRaw(t, spoke, http.MethodPost, path, body, nil)
 			}
 			switch mode {
-			case "failure", "changed-route":
+			case "failure", "changed-route", "stalled":
 				assertAPIError(t, response.StatusCode, raw, http.StatusServiceUnavailable, "federation_offline")
-			case "kept", "no-hook":
+			case "kept", "no-hook", "missing-target":
 				assertAPIError(t, response.StatusCode, raw, http.StatusNotFound, "issue_not_found")
 			case "definitive-error":
 				assertAPIError(t, response.StatusCode, raw, http.StatusConflict, "already_claimed")
@@ -190,7 +210,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			if mode == "no-pending" {
 				require.Zero(t, scans.calls.Load())
 			}
-			if mode == "no-pending" || mode == "no-hook" || mode == "kept" {
+			if mode == "no-pending" || mode == "no-hook" || mode == "kept" || mode == "missing-target" {
 				require.Zero(t, calls)
 			} else {
 				require.Equal(t, 1, calls)
