@@ -19,6 +19,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
   See the [adapter contract](reference/cron.md#adapter-responsibilities).
 
+- Receive hub updates on a direct spoke while its pending push waits for a hub upgrade or an operator to retry a quarantined batch.
+
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw
   expression. Custom drafts survive cycling through presets; the time zone

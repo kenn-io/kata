@@ -635,6 +635,7 @@ func pullDirectSpoke(
 	var pollReason string
 	switch {
 	case isFederationProjectNotEnrolledError(pushErr):
+		// A plain poll can discover an issue moved into an unjoined project.
 		pollReason = "push refused"
 	case awaited:
 		pollReason = "push awaits pull"
@@ -2357,8 +2358,7 @@ func (r *Runner) runSpokeTurn(
 		}
 	default:
 		var complete heldPushPullComplete
-		joined, ok := turn.err.(interface{ Unwrap() []error })
-		if ok && len(joined.Unwrap()) == 1 && errors.As(joined.Unwrap()[0], &complete) && !pullSkipped {
+		if errors.As(turn.err, &complete) && !pullSkipped {
 			r.longPolls.start(spoke)
 		} else {
 			r.longPolls.stop(spoke.binding.ProjectID)
