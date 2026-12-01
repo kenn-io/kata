@@ -18,10 +18,21 @@ const relayCheckpointEventPage = 500
 // without writing baseline events or a checkpoint.
 func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
 	var size db.RelayCheckpointSize
-	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+	// Measurement is a read; keep its snapshot out of the write queue.
+	err := d.RetryTransient(ctx, func() error {
+		tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
 		project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=?`, projectID))
 		if err != nil {
 			return err
+		}
+		if d.relayMeasureStage != nil {
+			if err := d.relayMeasureStage(ctx); err != nil {
+				return err
+			}
 		}
 		actor, err := relayCheckpointActorBoundTx(ctx, tx, projectID)
 		if err != nil {
