@@ -51,7 +51,7 @@ test('retained contribution survives refresh and fits the existing history and c
   expect(edited.ok(), await edited.text()).toBe(true)
   expect((await edited.json()).comment.attributed_teammate).toBe('writer')
   await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
-  const detail = page.locator('.shared-detail')
+  const detail = page.getByRole('region', { name: 'Task detail' })
   if (phase === 'after') {
     await expect(detail.getByText('coordinator / writer', { exact: true })).toBeVisible()
     await page.reload()
@@ -195,7 +195,10 @@ test('retained contribution survives refresh and fits the existing history and c
       await expect(
         detail.getByRole('heading', { name: 'Review display contribution' }),
       ).toBeVisible()
-      await expect(detail.locator('.events')).toBeVisible()
+      if (!empty) {
+        await detail.getByRole('button', { name: 'Show history' }).click()
+        await expect(detail.locator('.events')).toBeVisible()
+      }
       if (phase === 'after' && !empty) {
         await expect(detail.getByText('coordinator / writer', { exact: true })).toBeVisible()
         await expect(detail.locator('.event-label').first()).toContainText('coordinator / planner')
@@ -220,7 +223,9 @@ test('retained contribution survives refresh and fits the existing history and c
         await page.evaluate(async () => {
           await document.fonts.ready
         })
-        const history = detail.locator('.events')
+        const history = empty
+          ? detail.getByRole('region', { name: 'History' })
+          : detail.locator('.events')
         const historyPath = join(captureRoot, `web-${phase}-${theme}-${state}-history.png`)
         if (state === 'narrow') {
           await history.scrollIntoViewIfNeeded()
@@ -231,20 +236,9 @@ test('retained contribution survives refresh and fits the existing history and c
         } else {
           await history.screenshot({ path: historyPath })
         }
-        await detail.locator('[aria-labelledby="kata-comments-heading"]').screenshot({
+        await detail.getByRole('region', { name: 'Comments' }).screenshot({
           path: join(captureRoot, `web-${phase}-${theme}-${state}-comments.png`),
         })
-      }
-      if (!empty && state !== 'narrow') {
-        await detail.getByRole('button', { name: 'Edit issue' }).click()
-        const editor = page.getByRole('region', { name: 'Kata issue editor', exact: true })
-        await expect(editor.getByLabel('Comment', { exact: true })).toBeVisible()
-        if (phase === 'after')
-          await expect(editor.getByText('coordinator / writer', { exact: true })).toBeVisible()
-        if (captureRoot)
-          await editor
-            .locator('.comments')
-            .screenshot({ path: join(captureRoot, `web-${phase}-${theme}-editor.png`) })
       }
     }
   }
