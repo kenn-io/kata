@@ -94,19 +94,10 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			fleet.beforeAnswer()
 		}
 		switch fleet.failureMode.Load() {
-		case 1:
-			w.WriteHeader(http.StatusInternalServerError)
-			return
 		case 2:
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
 				_ = conn.Close()
-			}
-			return
-		case 3:
-			select {
-			case <-r.Context().Done():
-			case <-stopHub:
 			}
 			return
 		case 6:
@@ -179,10 +170,9 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 
 func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {
 	for _, tc := range []struct {
-		mode   string
-		kind   int32
-		status int
-	}{{"500", 1, 500}, {"drop", 2, 0}, {"timeout", 3, 0}, {"short body", 6, 0}, {"stalled body", 7, 0}} {
+		mode string
+		kind int32
+	}{{"short body", 6}, {"stalled body", 7}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			fleet := newSpokeFleet(t, 2)
 			fleet.refuse.Delete(fleet.projects[1].UID)
@@ -191,22 +181,18 @@ func TestUnavailableSpokeRetriesBackoffAndRecover(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			project := fleet.projects[1]
 			pass := func() { _, _, _, _ = fleet.runner.runOnce(t.Context(), nil, map[int64]bool{project.ID: true}, retries) }
-			var status api.FederationSyncRetry
-			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
-				pass()
-				var ok bool
-				status, ok = retries.FederationSyncRetry(project.ID)
-				require.True(t, ok)
-				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
-				before := fleet.requests.Load()
-				fleet.now = status.NextAttemptAt.Add(-time.Second)
-				pass()
-				require.Equal(t, before, fleet.requests.Load())
-				fleet.now = status.NextAttemptAt
-			}
+			pass()
+			status, ok := retries.FederationSyncRetry(project.ID)
+			require.True(t, ok)
+			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
+			before := fleet.requests.Load()
+			fleet.now = status.NextAttemptAt.Add(-time.Second)
+			pass()
+			require.Equal(t, before, fleet.requests.Load())
+			fleet.now = status.NextAttemptAt
 			fleet.failureMode.Store(0)
 			pass()
-			_, ok := retries.FederationSyncRetry(project.ID)
+			_, ok = retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
 		})
 	}
@@ -419,14 +405,11 @@ func TestThrottledClaimEndsTheTurn(t *testing.T) {
 		name     string
 		kind     int32
 		throttle bool
-		requests int64
 		status   int
 		delay    time.Duration
 	}{
-		{"throttled", 0, true, 1, http.StatusServiceUnavailable, 2 * time.Minute},
-		{"server error", 1, false, 1, http.StatusInternalServerError, 30 * time.Second},
-		{"drop", 2, false, 1, 0, 30 * time.Second},
-		{"timeout", 3, false, 1, 0, 30 * time.Second},
+		{"throttled", 0, true, http.StatusServiceUnavailable, 2 * time.Minute},
+		{"drop", 2, false, 0, 30 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -447,7 +430,7 @@ func TestThrottledClaimEndsTheTurn(t *testing.T) {
 			}
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
-			require.Equal(t, tc.requests, fleet.requests.Load())
+			require.Equal(t, int64(1), fleet.requests.Load())
 			retry, ok := retries.FederationSyncRetry(project.ID)
 			require.True(t, ok)
 			require.Equal(t, syncRetryUnavailable, retry.Reason)

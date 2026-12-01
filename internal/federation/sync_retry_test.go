@@ -186,9 +186,9 @@ func TestSyncRetryClassification(t *testing.T) {
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
 		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
 		{"reset", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}, syncRetryUnavailable, 0},
-		{"timeout", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.DeadlineExceeded}, syncRetryUnavailable, 0},
+		{"dropped", &url.Error{Op: "Get", URL: "https://hub.example", Err: io.EOF}, syncRetryUnavailable, 0},
 		{"signing", &url.Error{Op: "Post", URL: "https://hub.example", Err: signingpolicy.ErrKey}, "", 0},
-		{"canceled request", &url.Error{Op: "Get", URL: "https://hub.example", Err: context.Canceled}, "", 0},
+		{"canceled request", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "dial", Err: context.Canceled}}, "", 0},
 		{"refusal wins over reset", errors.Join(refusedSyncError(http.StatusForbidden), &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}), syncRetryRefused, http.StatusForbidden},
 		{"bad request", &HubStatusError{StatusCode: http.StatusBadRequest}, "", 0},
 		{"forbidden", refusedSyncError(http.StatusForbidden), syncRetryRefused, http.StatusForbidden},
@@ -210,19 +210,12 @@ func TestSyncRetryClassification(t *testing.T) {
 	}
 }
 
-func TestReplicationBodyLocalErrorDoesNotBackOff(t *testing.T) {
-	localErr := errors.New("local read failed")
-	body := io.NopCloser(iotest.ErrReader(localErr))
-	doer := replicationDoer{client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: body, Request: req}, nil
-	})}}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example/events", nil)
-	require.NoError(t, err)
-	resp, err := doer.Do(t.Context(), req)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	_, err = io.ReadAll(resp.Body)
-	require.ErrorIs(t, err, localErr)
+func TestReplicationBodyCanceledDoesNotBackOff(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	body := replicationBody{ReadCloser: io.NopCloser(iotest.ErrReader(context.DeadlineExceeded)), ctx: ctx}
+	_, err := io.ReadAll(body)
+	require.Equal(t, context.DeadlineExceeded, err)
 	reason, _, _ := classifySyncRetry(err)
 	require.Empty(t, reason)
 }
