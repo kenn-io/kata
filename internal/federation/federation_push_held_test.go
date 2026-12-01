@@ -177,3 +177,44 @@ func TestSyncFederationPushHeldQuarantineStillPulls(t *testing.T) {
 		})
 	}
 }
+
+func TestFederationRunnerPullsWhilePushQuarantined(t *testing.T) {
+	ctx := t.Context()
+	h := newHubSpokeHarness(t, true)
+	binding, err := h.spokeDB.FederationBindingByProject(ctx, h.spokeProject.ID)
+	require.NoError(t, err)
+	binding.PushEnabled = true
+	binding.Actor = "worker"
+	_, err = h.spokeDB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	_, event, err := h.spokeDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.spokeProject.ID, Title: "pending", Author: "worker"})
+	require.NoError(t, err)
+	_, err = h.spokeDB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: h.spokeProject.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
+	require.NoError(t, err)
+	results := make(chan error, 1)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 200 * time.Millisecond, OnSpokeResult: func(_ int64, err error) {
+		select {
+		case results <- err:
+		default:
+		}
+	}})
+	select {
+	case err := <-results:
+		require.ErrorIs(t, err, ErrFederationPushQuarantined)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner did not report the quarantined push")
+	}
+	issue, _, err := h.hubDB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: h.hubProject.ID, Title: "hub work", Author: "worker"})
+	require.NoError(t, err)
+	//nolint:kennlint // sleeptest: the runner pulls hub work over HTTP on its interval.
+	require.Eventually(t, func() bool {
+		_, err := h.spokeDB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		return err == nil
+	}, 10*time.Second, 20*time.Millisecond)
+	_, err = h.spokeDB.ActiveFederationQuarantine(ctx, h.spokeProject.ID, db.FederationQuarantineDirectionPush)
+	require.NoError(t, err)
+	status, err := h.spokeDB.FederationSyncStatusByProject(ctx, h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	require.Contains(t, *status.LastError, "quarantined")
+}
