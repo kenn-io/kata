@@ -66,6 +66,9 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, nil)
 			}
 		}
+		if err := db.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
+			return err
+		}
 		if err := db.MergeCronProjects(ctx, tx, source, target); err != nil {
 			return err
 		}
@@ -148,6 +151,9 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 			if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = $1 WHERE id = $2`, *params.TargetName, target.ID); err != nil {
 				return mapSQLError(err, nil)
 			}
+		}
+		if err := db.DeleteCronAccessPolicyTx(ctx, tx, source.UID); err != nil {
+			return err
 		}
 		if err := deleteProjectRelayMetadataTx(ctx, tx, source.UID); err != nil {
 			return err

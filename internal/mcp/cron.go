@@ -79,17 +79,21 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 	switch response := any(value).(type) {
 	case *generated.CronJobResponseBody:
 		response.Job.Author = authorname.Display(response.Job.Author)
+		response.Job.UpdatedBy = displayOptional(response.Job.UpdatedBy)
 		displayCronEvents(response.Events)
 	case *generated.ListCronJobsResponseBody:
 		for i := range response.Jobs {
 			response.Jobs[i].Author = authorname.Display(response.Jobs[i].Author)
+			response.Jobs[i].UpdatedBy = displayOptional(response.Jobs[i].UpdatedBy)
 		}
 	case *generated.CronWorkflowResponseBody:
 		response.Workflow.Author = authorname.Display(response.Workflow.Author)
+		response.Workflow.UpdatedBy = displayOptional(response.Workflow.UpdatedBy)
 		displayCronEvents(response.Events)
 	case *generated.ListCronWorkflowsResponseBody:
 		for i := range response.Workflows {
 			response.Workflows[i].Author = authorname.Display(response.Workflows[i].Author)
+			response.Workflows[i].UpdatedBy = displayOptional(response.Workflows[i].UpdatedBy)
 		}
 	case *generated.CronRunResponseBody:
 		response.Run.Actor = authorname.Display(response.Run.Actor)
@@ -102,6 +106,15 @@ func cronResult[T any](value *T, err error) (*sdkmcp.CallToolResult, T, error) {
 		displayCronEvents(response.Events)
 	}
 	return successResult(), *value, nil
+}
+
+// displayOptional formats a nullable actor and keeps null as null.
+func displayOptional(actor *string) *string {
+	if actor == nil {
+		return nil
+	}
+	display := authorname.Display(*actor)
+	return &display
 }
 
 func displayCronEvents(events []generated.Event) {

@@ -187,7 +187,7 @@ func requireOneCronRow(result sql.Result) error {
 // ExportCronJobsSQL streams job documents with their winning provenance.
 func ExportCronJobsSQL(ctx context.Context, query CronQuery, filter ExportFilter) iter.Seq2[CronJobExport, error] {
 	return cronExport(ctx, query, filter, "cron_jobs", cronDefinitionColumns, true, func(rows *sql.Rows) (CronJobExport, error) {
-		row, err := scanCron(rows)
+		row, err := scanCronFields(rows)
 		if err != nil {
 			return CronJobExport{}, err
 		}
@@ -199,7 +199,7 @@ func ExportCronJobsSQL(ctx context.Context, query CronQuery, filter ExportFilter
 // ExportCronWorkflowsSQL streams workflow documents with their winning provenance.
 func ExportCronWorkflowsSQL(ctx context.Context, query CronQuery, filter ExportFilter) iter.Seq2[CronWorkflowExport, error] {
 	return cronExport(ctx, query, filter, "cron_workflows", cronDefinitionColumns, true, func(rows *sql.Rows) (CronWorkflowExport, error) {
-		row, err := scanCron(rows)
+		row, err := scanCronFields(rows)
 		if err != nil {
 			return CronWorkflowExport{}, err
 		}
