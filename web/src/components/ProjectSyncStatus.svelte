@@ -78,13 +78,11 @@
   let hubLine = $derived.by(() => {
     if (!status) return ''
     if (status.role === 'hub') return 'Other servers sync with this one'
-    const upstream = status.relay ? 'a root hub or relay' : 'a hub'
-    if (!status.hub_url) return `Syncs with ${upstream}`
+    if (!status.hub_url) return 'Syncs with a hub'
     try {
-      const host = new URL(status.hub_url).host
-      return status.relay ? `Syncs with ${host}, ${upstream}` : `Syncs with ${host}`
+      return `Syncs with ${new URL(status.hub_url).host}`
     } catch {
-      return `Syncs with ${upstream}`
+      return 'Syncs with a hub'
     }
   })
 

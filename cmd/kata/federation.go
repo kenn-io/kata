@@ -2380,9 +2380,6 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		if status.LastPushSuccessAt != nil {
 			lines = append(lines, "last push success: "+formatFederationStatusTime(status.LastPushSuccessAt))
 		}
-		if status.Relay && status.HubURL != "" {
-			lines = append(lines, "upstream (root hub or relay): "+textsafe.Line(status.HubURL))
-		}
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
