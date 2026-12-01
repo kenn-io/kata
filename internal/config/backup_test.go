@@ -63,11 +63,8 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 			cfg, err = config.ReadDaemonConfig()
 			require.NoError(t, err)
 			require.Equal(t, filepath.Join(home, "env-backups"), cfg.Backup.Dir)
-			interval, retain, keep, err = cfg.Backup.Durations()
-			require.NoError(t, err)
-			require.Equal(t, 3*time.Hour, interval)
-			require.Zero(t, retain)
-			require.Equal(t, 4, keep)
+			require.Equal(t, "3h", cfg.Backup.Interval)
+			require.Equal(t, "4", cfg.Backup.Retain)
 		})
 	}
 }
