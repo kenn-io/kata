@@ -626,8 +626,7 @@ func pullDirectSpoke(
 	// pull to a held poll.
 	var pollReason string
 	switch {
-	case isFederationProjectNotEnrolledError(pushErr):
-		// A plain poll can discover an issue moved into an unjoined project.
+	case pushErr != nil:
 		pollReason = "push refused"
 	case awaited:
 		pollReason = "push awaits pull"

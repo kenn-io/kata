@@ -718,7 +718,7 @@ func TestSyncFederationOncePushPoisonLeavesCursorUnchanged(t *testing.T) {
 	})
 
 	require.Error(t, err)
-	require.False(t, polled, "poison push must stop before pull")
+	require.True(t, polled, "a quarantined push still pulls")
 	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), binding.PushCursorEventID)

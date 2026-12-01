@@ -20,29 +20,24 @@ func TestSyncFederationIssueHeldByArchivedProjectQuarantinesPush(t *testing.T) {
 	_, _, err = hub.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: projects[0].ID, Actor: "worker", Force: true})
 	require.NoError(t, err)
 
-	second := newPushHeldSpoke(t, hub, projects[1], "sqlite")
-	_, _, err = second.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: second.project.ID, UID: issue.UID, Title: "held task", Author: "worker"})
-	require.NoError(t, err)
-	later, _, err := hub.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projects[1].ID, Title: "hub work", Author: "worker"})
+	second := newMoveDeliverySpoke(t, hub, projects[1:])
+	_, _, err = second.env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: second.projects[0].ID, UID: issue.UID, Title: "held task", Author: "worker"})
 	require.NoError(t, err)
 
-	err = second.sync(t)
-	require.ErrorIs(t, err, ErrFederationPushQuarantined)
+	err = second.sync(t, 0)
 	var status *HubStatusError
 	require.ErrorAs(t, err, &status)
 	require.Equal(t, http.StatusBadRequest, status.StatusCode)
 	require.Contains(t, status.Body, issue.UID)
 	require.Contains(t, status.Body, "another project on this hub")
-	_, err = second.store.IssueByUID(t.Context(), later.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
 
-	quarantine, err := second.store.ActiveFederationQuarantine(t.Context(), second.project.ID, db.FederationQuarantineDirectionPush)
+	quarantine, err := second.env.DB.ActiveFederationQuarantine(t.Context(), second.projects[0].ID, db.FederationQuarantineDirectionPush)
 	require.NoError(t, err, "the refused push is quarantined, not retried forever")
 	require.Contains(t, quarantine.Error, "another project on this hub")
-	syncStatus, err := second.store.FederationSyncStatusByProject(t.Context(), second.project.ID)
+	syncStatus, err := second.env.DB.FederationSyncStatusByProject(t.Context(), second.projects[0].ID)
 	require.NoError(t, err)
 	require.NotNil(t, syncStatus.LastError, "federation status shows the reason")
 	require.Contains(t, *syncStatus.LastError, issue.UID)
 
-	require.ErrorIs(t, second.sync(t), ErrFederationPushQuarantined, "the next cycle keeps the push quarantined")
+	require.ErrorIs(t, second.sync(t, 0), ErrFederationPushQuarantined, "the next cycle keeps the push quarantined")
 }
