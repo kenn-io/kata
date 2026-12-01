@@ -30,14 +30,27 @@ const (
 	replayBindingUID    = "01HZZZZZZZZZZZZZZZZZZZZZ1D"
 )
 
-func checkSnapshotReplayRelayCompletion(t *testing.T, store db.Storage) error {
+func checkSnapshotReplayRelayCompletion(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
+	source := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	records := extendedReplayRecords()
 	completed := "2026-05-23T01:00:01.000Z"
 	for _, record := range records {
 		if status, ok := record.(*db.FederationSyncStatusExport); ok {
 			status.LastRelayPullSuccessAt = &completed
 		}
+	}
+	if err := source.ImportReplay(ctx, records, db.ImportOptions{}); err != nil {
+		return err
+	}
+	original, err := source.FederationSyncStatusByProject(ctx, 41)
+	if err != nil {
+		return err
+	}
+	records, err = CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
+	if err != nil {
+		return err
 	}
 	if err := store.ImportReplay(ctx, records, db.ImportOptions{}); err != nil {
 		return err
@@ -47,6 +60,9 @@ func checkSnapshotReplayRelayCompletion(t *testing.T, store db.Storage) error {
 		return err
 	}
 	require.NotNil(t, status.LastRelayPullSuccessAt)
+	require.NotNil(t, status.LastPullSuccessAt)
+	assert.Equal(t, original.LastPullSuccessAt, status.LastPullSuccessAt)
+	assert.Equal(t, original.LastRelayPullSuccessAt, status.LastRelayPullSuccessAt)
 	assert.Equal(t, completed, status.LastRelayPullSuccessAt.Format("2006-01-02T15:04:05.000Z"))
 	return nil
 }

@@ -8,8 +8,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// inPlaceUpgrades drop retired indexes, then add canonical tables and canonical
-// indexes. A table is added only when it starts empty, so no existing row
+// inPlaceUpgrades run additive statements, drop retired indexes, then add
+// canonical tables and indexes. A table is added only when it starts empty, so no existing row
 // needs converting. An index that a later step drops is no longer canonical,
 // so an upgrade that runs both steps never creates it.
 var inPlaceUpgrades = []struct {
@@ -33,6 +33,11 @@ var inPlaceUpgrades = []struct {
 	{53, 54, nil, nil, nil},
 	{54, 55, nil, nil, nil},
 	{55, 56, nil, nil, nil},
+	{56, 57, nil, nil, nil},
+}
+
+var inPlaceStatements = map[int][]string{
+	56: {`ALTER TABLE federation_sync_status ADD COLUMN last_relay_pull_success_at DATETIME`},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -52,8 +57,7 @@ func UpgradesInPlace(version int) bool {
 	return version == current
 }
 
-// UpgradeInPlace adds canonical tables and indexes and stamps their version
-// atomically.
+// UpgradeInPlace applies the registered changes and stamps their version atomically.
 // The caller must hold the source's cutover lock.
 func UpgradeInPlace(ctx context.Context, path string) error {
 	sdb, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_txlock=immediate&_pragma=busy_timeout(%d)", sqliteURIPath(path), sqliteBusyTimeout.Milliseconds()))
@@ -97,6 +101,11 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		for _, step := range inPlaceUpgrades {
 			if step.From < version {
 				continue
+			}
+			for _, statement := range inPlaceStatements[step.From] {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
+				}
 			}
 			for _, name := range step.DropIndexes {
 				if skipped[name] {

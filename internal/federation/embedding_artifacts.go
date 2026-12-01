@@ -124,7 +124,8 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			turn.inboundPending = true
 			break
 		}
-		if turn.spentInbound(batches) {
+		if turn.spent(batches) {
+			turn.inboundPending = true
 			break
 		}
 	}

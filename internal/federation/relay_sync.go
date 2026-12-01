@@ -43,14 +43,6 @@ func (t *relaySyncTurn) spent(batches int) bool {
 	return true
 }
 
-func (t *relaySyncTurn) spentInbound(batches int) bool {
-	if !t.spent(batches) {
-		return false
-	}
-	t.inboundPending = true
-	return true
-}
-
 // syncRelayBinding runs one turn inside the existing per-project sync
 // coordination. The sole outbound connection carries both directions and
 // independent streams; each stream loop stops at the turn budget.
@@ -221,7 +213,8 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 			if err := client.AckRelayDeliveries(ctx, remoteProjectID, c.ResetEpoch, stream, accepted); err != nil {
 				return err
 			}
-			if turn.spentInbound(batches) {
+			if turn.spent(batches) {
+				turn.inboundPending = true
 				break
 			}
 		}
