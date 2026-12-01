@@ -244,10 +244,6 @@ func federationKeptLocalSQL(alias string) string {
 
 // PendingPushMayMaterializeIssue reports whether queued work can deliver the issue to the hub.
 func PendingPushMayMaterializeIssue(ctx context.Context, store Storage, binding FederationBinding, issueUID string) (bool, error) {
-	kept, err := store.FederationKeptIssue(ctx, binding.ProjectID, issueUID)
-	if err != nil || kept {
-		return kept, err
-	}
 	afterID := binding.PushCursorEventID
 	for {
 		events, err := store.PendingFederationPushEvents(ctx, binding.ProjectID, store.InstanceUID(), afterID, 1000)

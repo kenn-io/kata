@@ -3934,6 +3934,34 @@ func TestPendingClaimRetryOldUnknownIssueWaitsForCreationPush(t *testing.T) {
 	assert.Empty(t, requests)
 }
 
+func TestPendingClaimRetryOldUnknownIssueKeptLocalIsSetAside(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "retained-claim")
+	binding.Actor = "new-actor"
+	binding.PushEnabled = true
+	binding, err := spoke.DB.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	events, err := spoke.DB.PendingFederationPushEvents(ctx, project.ID, spoke.DB.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+	require.NoError(t, err)
+	require.NotEmpty(t, events)
+	kept, err := spoke.DB.KeepFederationEventLocal(ctx, project.ID, events[0].ID)
+	require.NoError(t, err)
+	require.True(t, kept)
+	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }))
+	t.Cleanup(hub.Close)
+	client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+	require.NoError(t, err)
+	require.NoError(t, retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil))
+	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	assert.Empty(t, requests)
+}
+
 func TestPendingClaimRetryRelayCredentialFailureWaits(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)

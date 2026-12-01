@@ -224,6 +224,13 @@ func isPendingSpokePushClaimStatusMiss(
 	if binding.Role != db.FederationRoleSpoke || !binding.PushEnabled {
 		return false, nil
 	}
+	kept, err := cfg.DB.FederationKeptIssue(ctx, binding.ProjectID, issue.UID)
+	if err != nil {
+		return false, internalAPIError(err)
+	}
+	if kept {
+		return true, nil
+	}
 	pending, err := db.PendingPushMayMaterializeIssue(ctx, cfg.DB, binding, issue.UID)
 	if err != nil {
 		return false, internalAPIError(err)
