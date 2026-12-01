@@ -255,7 +255,7 @@ var storageScenarios = []scenario{
 	{name: "federation metadata requires enabled hub", methods: []string{"CreateProject", "AdoptProjectIntoFederation", "ReadFederation"}, run: checkFederationMetadataRequiresEnabledHub},
 	{name: "federation outgoing move requires feature", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "MoveIssueProject", "ReadFederation"}, run: checkFederationOutgoingMoveRequiresFeature},
 	{name: "federation cron after feature boundary", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "ReadFederation"}, run: checkFederationCronAfterFeatureBoundary},
-	{name: "federation read stops before other unsupported features", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "ReadFederation"}, run: checkFederationReadStopsBeforeOtherFeatures},
+	{name: "federation argv workflow boundary", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "ReadFederation"}, run: checkFederationArgvWorkflowBoundary},
 	{name: "federation read refuses non-date features", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "ReadFederation"}, run: checkFederationReadRefusesNonDateFeatures},
 	{name: "federation read stops before unsupported event", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "ReadFederation"}, run: checkFederationReadStopsBeforeUnsupportedEvent},
 	{name: "federation metadata zoned date after purge", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "PurgeIssue", "ReadFederation", "FederationBindingByProject"}, run: checkFederationMetadataZonedDateAfterPurge},

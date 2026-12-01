@@ -437,7 +437,11 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 			}
 			out.Binding = binding
 		}
-		if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
+		if RequireEventFeatures(in.Features, SupportedEventFeatures) != nil {
+			if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
+				return out, err
+			}
+		} else if err := checkFederationWorkflowReplayFeatures(ctx, tx, project.ID, binding.ReplayHorizonEventID, in.Features); err != nil {
 			return out, err
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),$2) FROM events WHERE project_id=$1 AND id >= $2 AND type IN (`+FederationSnapshotEventTypesSQL()+`)`, project.ID, binding.ReplayHorizonEventID).Scan(&out.BaselineThroughEventID)
@@ -500,12 +504,34 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 // retained history exposes them outside the project-wide feature check.
 func missingProjectFeature(supported, required string) bool {
 	features := strings.Split(required, ",")
-	for _, feature := range []string{CronEventFeature, IssueMoveEventFeature} {
+	for _, feature := range []string{CronEventFeature, IssueMoveEventFeature, CronWorkflowArgvEventFeature} {
 		if slices.Contains(features, feature) && RequireEventFeatures(supported, feature) != nil {
 			return true
 		}
 	}
 	return false
+}
+
+func checkFederationWorkflowReplayFeatures(ctx context.Context, tx *sql.Tx, projectID, horizon int64, features string) error {
+	rows, err := tx.QueryContext(ctx, retainedWorkflowSnapshotSQL+" AND id >= $2", projectID, horizon)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var uid, kind, payload string
+		if err := rows.Scan(&uid, &kind, &payload); err != nil {
+			return err
+		}
+		required, err := PayloadRequiredFeatures(kind, payload)
+		if err != nil {
+			return err
+		}
+		if err := RequireEventFeatures(features, required); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 // WithRelayPeerEventFeatures carries the requesting peer's advertised formats.

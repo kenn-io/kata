@@ -38,6 +38,8 @@ func sqliteCronPlan(t *testing.T, query string, args ...any) string {
 func TestRetainedWorkflowSnapshotCheckReadsOnlyCronEvents(t *testing.T) {
 	plan := sqliteCronPlan(t, retainedWorkflowSnapshotSQL, 1)
 	require.Contains(t, plan, "USING INDEX idx_events_project_cron", "plan: %s", plan)
+	plan = sqliteCronPlan(t, retainedWorkflowSnapshotSQL+" AND id >= $2", 1, 1)
+	require.Contains(t, plan, "USING INDEX idx_events_project_cron", "plan: %s", plan)
 }
 
 // Workflow reads check exact revisions. They must look those revisions up by

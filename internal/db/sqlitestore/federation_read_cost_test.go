@@ -13,6 +13,45 @@ import (
 	"go.kenn.io/kit/search/sqlquery"
 )
 
+func TestReadFederationMetadataHistoryBudget(t *testing.T) {
+	d, path := openTestDBWithPath(t)
+	ctx := t.Context()
+	project := createProject(ctx, t, d, "metadata-project")
+	_, err := d.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ VALUES('00000000000000000000000001',$1,$2,'metadata-project','cron.workflow.created','tester','{}',1,0,$3)`, d.InstanceUID(), project.ID, strings.Repeat("a", 64))
+	require.NoError(t, err)
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	raw.SetMaxOpenConns(1)
+	for _, count := range []int{1000, 10000} {
+		_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<$1)
+ INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ SELECT printf('%026d',x+$2),$3,$4,'metadata-project','issue.updated','tester','{}',1,0,$5 FROM n`, count, count*100, d.InstanceUID(), project.ID, strings.Repeat("a", 64))
+		require.NoError(t, err)
+		conn, err := raw.Conn(ctx)
+		require.NoError(t, err)
+		sqlitePageFetches(t, conn, true)
+		require.NoError(t, conn.Close())
+		rows, err := raw.QueryContext(ctx, `SELECT uid,type,payload FROM events WHERE project_id=$1 AND type LIKE 'cron.%' AND type LIKE 'cron.workflow.%' AND id >= $2`, project.ID, 1)
+		require.NoError(t, err)
+		for rows.Next() {
+			var uid, kind, payload string
+			require.NoError(t, rows.Scan(&uid, &kind, &payload))
+		}
+		require.NoError(t, rows.Err())
+		require.NoError(t, rows.Close())
+		conn, err = raw.Conn(ctx)
+		require.NoError(t, err)
+		pages := sqlitePageFetches(t, conn, false)
+		require.NoError(t, conn.Close())
+		t.Logf("%d page fetches with %d added events", pages, count)
+		require.LessOrEqual(t, pages, 256, "the workflow probe must avoid scanning ordinary event history")
+	}
+}
+
 func TestReadFederationQuietPageBudget(t *testing.T) {
 	d, path := openTestDBWithPath(t)
 	ctx := t.Context()
