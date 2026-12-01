@@ -2187,7 +2187,8 @@ ON CONFLICT(binding_id, mapping_id) DO UPDATE SET
 			if err != nil {
 				return db.ExternalFieldState{}, nil, err
 			}
-			inserted, err := d.insertEventTx(ctx, tx, eventInsert{
+			// The provider owns the conflict, so the request teammate did not author it.
+			inserted, err := d.insertEventTx(db.WithoutEventTeammate(ctx), tx, eventInsert{
 				ProjectID: issue.ProjectID, ProjectUID: issue.ProjectUID, ProjectName: projectName,
 				IssueID: &issue.ID, IssueUID: &issue.UID,
 				Type: "issue.external_field_conflicted", Actor: eventActor, Payload: payload,
