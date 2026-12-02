@@ -175,7 +175,8 @@ card's actions menu. It sends a `kata notify` request to the owner, or to the
 author when nobody owns the card, the same recipient Kata uses for date
 reminders. The card stays where it is. As with `kata notify`, a task holds
 one request per recipient, so asking the same person again replaces the
-earlier request.
+earlier request. A request holds at most 1,024 bytes; the dialog says when a
+message is longer, and shows the daemon's reason if it refuses one.
 
 Blocked and parked work keeps its column, because `kata ready` only filters it
 and does not change who owns it. A card blocked by open issues shows

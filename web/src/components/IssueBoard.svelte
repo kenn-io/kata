@@ -82,6 +82,8 @@
      * so instead of letting it look lost.
      */
     newCardHidden?: ((title: string) => boolean) | undefined
+    /** Why the last change was refused, shown in the Ask dialog over the page. */
+    mutationMessage?: string | undefined
     /** Clears the filters that hide a newly added card. */
     onClearFilters?: (() => void) | undefined
     /** Opens Logbook, which lists every closed issue, once Done can page no further. */
@@ -117,6 +119,7 @@
     draftFenceGeneration = 0,
     onOpenLogbook = undefined,
     newCardHidden = undefined,
+    mutationMessage = undefined,
     onClearFilters = undefined,
     compact = false,
     collapsedColumns = [],
@@ -317,6 +320,12 @@
   let asking = $state<{ issue: KataTaskSummary; to: string } | null>(null)
   let askMessage = $state('')
   let askSaving = $state(false)
+  // Set when the daemon refuses a request, so the dialog explains why.
+  let askRefused = $state(false)
+  // The daemon limits a request to 1,024 bytes of UTF-8, not characters.
+  const maxAskBytes = 1024
+  const askBytes = $derived(new TextEncoder().encode(askMessage.trim()).length)
+  const askTooLong = $derived(askBytes > maxAskBytes)
 
   function canAsk(issue: KataTaskSummary): boolean {
     return (
@@ -346,17 +355,22 @@
   function openAsk(issue: KataTaskSummary): void {
     asking = { issue, to: askRecipient(issue) }
     askMessage = ''
+    askRefused = false
   }
 
   async function submitAsk(): Promise<void> {
     const request = asking
     const message = askMessage.trim()
-    if (!request || !message || askSaving || busy || !onAskIssue) return
+    if (!request || !message || askTooLong || askSaving || busy || !onAskIssue) return
     askSaving = true
+    askRefused = false
     try {
       if (await onAskIssue(request.issue, request.to, message)) {
         asking = null
         showFlash(`Asked ${request.to} about ${request.issue.title}.`)
+      } else {
+        // Keep the message so it can be corrected and sent again.
+        askRefused = true
       }
     } finally {
       askSaving = false
@@ -978,7 +992,6 @@
       <input
         bind:value={askMessage}
         disabled={askSaving}
-        maxlength="1024"
         placeholder="e.g. Which of the two designs should ship?"
         onkeydown={(event) => {
           if (event.key === 'Enter') {
@@ -988,6 +1001,15 @@
         }}
       />
     </label>
+    {#if askTooLong}
+      <p class="ask-error" role="alert">
+        Too long: {askBytes.toLocaleString('en-US')} of {maxAskBytes.toLocaleString('en-US')} bytes.
+      </p>
+    {:else if askRefused}
+      <p class="ask-error" role="alert">
+        Could not send the request{mutationMessage ? `: ${mutationMessage}` : '.'}
+      </p>
+    {/if}
     <p class="ask-hint">
       Sent as a <code>kata notify</code> request; it shows in their inbox until they clear it. A
       task holds one request per person, so this replaces any earlier request to {asking?.to} on this
@@ -1009,7 +1031,7 @@
       surface="solid"
       label={askSaving ? 'Sending…' : 'Send'}
       ariaLabel="Send request"
-      disabled={askSaving || busy || !askMessage.trim()}
+      disabled={askSaving || busy || askTooLong || !askMessage.trim()}
       onclick={() => void submitAsk()}
     />
   {/snippet}
@@ -1553,6 +1575,13 @@
     margin: 0;
     color: var(--text-muted);
     font-size: var(--font-size-xs);
+  }
+
+  .ask-error {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
   }
 
   .ask-field input {

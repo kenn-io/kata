@@ -1280,6 +1280,7 @@
           ? (title) => onCreateBoardIssue(selectedProject!.id, title)
           : undefined}
         newCardHidden={(title) => filtersHideNewCard(route.filters, title)}
+        {mutationMessage}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
         onToggleColumn={toggleBoardColumn}

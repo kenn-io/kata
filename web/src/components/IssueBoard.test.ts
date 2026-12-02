@@ -331,6 +331,43 @@ describe('IssueBoard moves', () => {
     expect(within(column('In progress')).getByText('Write the parser')).toBeTruthy()
   })
 
+  it('explains a refused request inside the Ask dialog and keeps the message', async () => {
+    const onAskIssue = vi.fn(async () => false)
+    renderBoard({ onAskIssue, mutationMessage: 'validation: message is not allowed' })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Write the parser' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask user-b…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ask user-b' })
+    const field = within(dialog).getByRole('textbox', { name: 'What do you need?' })
+    await fireEvent.input(field, { target: { value: 'Which parser API should ship?' } })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveProperty(
+      'textContent',
+      expect.stringContaining('validation: message is not allowed'),
+    )
+    expect((field as HTMLTextAreaElement).value).toBe('Which parser API should ship?')
+  })
+
+  it('counts a request in bytes, as the daemon does, before it is sent', async () => {
+    const onAskIssue = vi.fn(async () => true)
+    renderBoard({ onAskIssue })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Write the parser' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask user-b…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ask user-b' })
+    // 400 characters, but 1,200 bytes in UTF-8: over the daemon's 1,024-byte limit.
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'What do you need?' }), {
+      target: { value: '界'.repeat(400) },
+    })
+
+    expect(within(dialog).getByText('Too long: 1,200 of 1,024 bytes.')).toBeTruthy()
+    const send = within(dialog).getByRole('button', { name: 'Send request' })
+    expect(send.hasAttribute('disabled')).toBe(true)
+    await fireEvent.click(send)
+    expect(onAskIssue).not.toHaveBeenCalled()
+  })
+
   it('asks the author when nobody owns the card, and never offers to ask yourself', async () => {
     renderBoard({ onAskIssue: vi.fn(async () => true), viewer: { actor: 'user-b' } })
 

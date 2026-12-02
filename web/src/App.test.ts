@@ -3376,6 +3376,45 @@ describe('App', () => {
     expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
   })
 
+  it('shows why the daemon refused a board Ask inside the dialog', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection![0]!, { owner: 'agent-a' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method === 'POST' && request.url.endsWith('/notifications')) {
+          return new Response(
+            JSON.stringify({
+              status: 400,
+              detail: 'message must be nonblank valid UTF-8 and at most 1024 bytes',
+              code: 'validation',
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/problem+json' } },
+          )
+        }
+        return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask agent-a…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'What do you need?' }), {
+      target: { value: 'Is this ready?' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('at most 1024 bytes')
+  })
+
   it('closes a board card only if it is still the revision the board showed', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
