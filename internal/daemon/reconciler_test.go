@@ -893,6 +893,15 @@ func TestReconcileDefersProjectAfterArtifactSyncUnavailable(t *testing.T) {
 	require.Zero(t, r.Health().Backlog)
 }
 
+func TestReconcilerReportsSearchDataFailure(t *testing.T) {
+	store := newReconcilerTestStore(t)
+	idx := openTestVectorIndex(t)
+	require.NoError(t, idx.Close())
+	r := NewReconciler(store, idx, &fakeEmbedder{model: "m1", dims: 2}, ReconcilerConfig{})
+	require.Error(t, r.reconcileOnce(t.Context()))
+	require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
+}
+
 func TestReconcilerFailureCause(t *testing.T) {
 	for _, tc := range []struct {
 		err  error

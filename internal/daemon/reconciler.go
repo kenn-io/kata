@@ -334,22 +334,18 @@ func requestRejected(apiErr *embedclient.APIError) bool {
 // keep the old recipe active.
 func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 	if _, err := r.idx.RefreshMirror(ctx, r.store, r.cfg.EmbeddingProjectAllowed); err != nil {
-		r.markError(err)
-		return err
+		return r.markSearchDataError(err)
 	}
 	gen := r.emb.Generation()
 	key := gen.Fingerprint()
 	if err := r.idx.EnsureBuilding(ctx, key, gen); err != nil {
-		r.markError(err)
-		return err
+		return r.markSearchDataError(err)
 	}
 	if _, active, err := r.idx.ActiveGeneration(ctx); err != nil {
-		r.markError(err)
-		return err
+		return r.markSearchDataError(err)
 	} else if !active {
 		if err := r.idx.CutOver(ctx, key); err != nil {
-			r.markError(err)
-			return err
+			return r.markSearchDataError(err)
 		}
 	}
 	var portableRecipe *embedding.ArtifactIdentity
@@ -363,16 +359,14 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 		}
 		portableRecipe = &recipe
 		if _, err := r.idx.ReconcileArtifacts(ctx, key, r.store, recipe, r.cfg.EmbeddingProjectAllowed); err != nil {
-			r.markError(err)
-			return err
+			return r.markSearchDataError(err)
 		}
 	}
 	// Publish the pending count before the fill so /health reports the real
 	// backlog during a long backfill instead of the previous cycle's value.
 	embedded, skipped, backlog, err := r.idx.Coverage(ctx, key)
 	if err != nil {
-		r.markError(err)
-		return err
+		return r.markSearchDataError(err)
 	}
 	r.setCoverage(key, embedded, skipped, backlog)
 	var fillErr error
@@ -405,13 +399,11 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 	}
 	embedded, skipped, backlog, err = r.idx.Coverage(ctx, key)
 	if err != nil {
-		r.markError(err)
-		return err
+		return r.markSearchDataError(err)
 	}
 	if backlog == 0 || (eligibilityDeferred > 0 && backlog == int64(eligibilityDeferred)) {
 		if err := r.idx.CutOver(ctx, key); err != nil {
-			r.markError(err)
-			return err
+			return r.markSearchDataError(err)
 		}
 	}
 	r.setCoverage(key, embedded, skipped, backlog)
@@ -439,6 +431,14 @@ func (r *Reconciler) markSuccess() {
 	r.health.LastError = ""
 	r.health.FailureCause = ""
 	r.health.LastErrorStatus = 0
+}
+
+var errSearchData = errors.New("search data")
+
+func (r *Reconciler) markSearchDataError(err error) error {
+	err = fmt.Errorf("%w: %w", errSearchData, err)
+	r.markError(err)
+	return err
 }
 
 func (r *Reconciler) markError(err error) {
@@ -477,6 +477,9 @@ func failureCause(err error) string {
 			return "The embedding provider timed out."
 		}
 		return "The embedding provider couldn't be reached."
+	}
+	if errors.Is(err, errSearchData) {
+		return "Kata couldn't read or update search data."
 	}
 	return "Kata couldn't finish preparing tasks and will try again."
 }
