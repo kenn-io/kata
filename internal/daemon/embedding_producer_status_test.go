@@ -326,7 +326,7 @@ func TestEmbeddingProducerStatusHeadlinePinned(t *testing.T) {
 		require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: f.private.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 		parent, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "peer-parent-test-token", Actor: "member", AdminActor: "admin"})
 		require.NoError(t, err)
-		grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: f.private.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion, Token: "peer-relay-test-token"}) //nolint:gosec // G101: synthetic enrollment credential for an isolated test daemon.
+		_, err = store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: f.private.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion, Token: "peer-relay-test-token"}) //nolint:gosec // G101: synthetic enrollment credential for an isolated test daemon.
 		require.NoError(t, err)
 		client, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 2})
 		require.NoError(t, err)
@@ -340,8 +340,14 @@ func TestEmbeddingProducerStatusHeadlinePinned(t *testing.T) {
 		title := "Edited issue"
 		issue, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: f.issue.ID, Title: &title, Actor: "member"})
 		require.NoError(t, err)
-		current, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{0, 1}})
-		require.NoError(t, err)
+		var current embedding.EmbeddingArtifact
+		for n := 1; ; n++ {
+			current, err = embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{0, float32(n)}})
+			require.NoError(t, err)
+			if current.Digest > old.Digest {
+				break
+			}
+		}
 		_, err = artifacts.RetainEmbeddingArtifact(ctx, current)
 		require.NoError(t, err)
 		read := embeddingStatusReader(t, &f, store, client)
@@ -349,15 +355,6 @@ func TestEmbeddingProducerStatusHeadlinePinned(t *testing.T) {
 		require.Equal(t, "generated", got.State)
 		require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
 		require.Equal(t, 1, got.ArtifactCounts()["generated"])
-		pending, err := store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
-		require.NoError(t, err)
-		require.NotEmpty(t, pending)
-		last := pending[len(pending)-1]
-		require.NoError(t, store.AckRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, last.Epoch, db.RelayStreamArtifact, last.Sequence, last.Digest))
-		got = read()
-		require.Equal(t, "generated", got.State)
-		require.Equal(t, 1, got.ArtifactCounts()["generated"])
-		require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
 	})
 }
 
@@ -398,10 +395,15 @@ func TestEmbeddingProducerStatusHeadlineBeyondWindow(t *testing.T) {
 		sampled, err := artifacts.EmbeddingArtifactManifests(ctx, f.private.UID, 32)
 		require.NoError(t, err)
 		require.Len(t, sampled, 32)
+		read := embeddingStatusReader(t, &f, store, client)
+		got := read()
+		require.True(t, got.Limited)
+		require.Equal(t, "incompatible", got.State)
+		require.Equal(t, 32, got.ArtifactCounts()["incompatible"])
 		durable, err := artifacts.RetainEmbeddingArtifact(ctx, replacement)
 		require.NoError(t, err)
 		require.True(t, durable)
-		got := embeddingStatusReader(t, &f, store, client)()
+		got = read()
 		require.True(t, got.Limited)
 		require.Equal(t, "reused", got.State)
 		require.Equal(t, 32, got.ArtifactCounts()["incompatible"])

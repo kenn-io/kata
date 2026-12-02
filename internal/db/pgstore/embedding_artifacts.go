@@ -224,18 +224,8 @@ func (d *Store) EmbeddingArtifactManifests(ctx context.Context, projectUID strin
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
-			var raw string
-			if err := rows.Scan(&raw); err != nil {
-				return err
-			}
-			var manifest embedding.ArtifactManifest
-			if err := json.Unmarshal([]byte(raw), &manifest, json.RejectUnknownMembers(true)); err != nil {
-				return err
-			}
-			if manifest.ProjectUID != projectUID {
-				return db.ErrFederationIngestValidation
-			}
-			if err := embedding.ValidateArtifactManifest(manifest); err != nil {
+			manifest, err := scanEmbeddingManifest(rows, projectUID)
+			if err != nil {
 				return err
 			}
 			manifests = append(manifests, manifest)
@@ -258,20 +248,31 @@ func (d *Store) EmbeddingArtifactCandidates(ctx context.Context, identity embedd
  WHERE a.project_uid=$1 AND a.issue_uid=$2 AND a.input_hash=$3 AND a.recipe_fingerprint=$4
  AND a.staging_expires_at IS NULL AND p.deleted_at IS NULL AND i.deleted_at IS NULL`
 	scan := func(rows *sql.Rows) (embedding.ArtifactManifest, error) {
-		var raw string
-		var manifest embedding.ArtifactManifest
-		if err := rows.Scan(&raw); err != nil {
+		manifest, err := scanEmbeddingManifest(rows, identity.ProjectUID)
+		if err != nil {
 			return manifest, err
 		}
-		if err := json.Unmarshal([]byte(raw), &manifest, json.RejectUnknownMembers(true)); err != nil {
-			return manifest, err
-		}
-		if manifest.ProjectUID != identity.ProjectUID || manifest.IssueUID != identity.IssueUID || manifest.InputHash != identity.InputHash || manifest.RecipeFingerprint != identity.RecipeFingerprint {
+		if manifest.IssueUID != identity.IssueUID || manifest.InputHash != identity.InputHash || manifest.RecipeFingerprint != identity.RecipeFingerprint {
 			return manifest, db.ErrFederationIngestValidation
 		}
-		return manifest, embedding.ValidateArtifactManifest(manifest)
+		return manifest, nil
 	}
 	return streamExportRows(ctx, d, "embedding artifact candidates", query, []any{identity.ProjectUID, identity.IssueUID, identity.InputHash, identity.RecipeFingerprint}, scan)
+}
+
+func scanEmbeddingManifest(rows *sql.Rows, projectUID string) (embedding.ArtifactManifest, error) {
+	var raw string
+	var manifest embedding.ArtifactManifest
+	if err := rows.Scan(&raw); err != nil {
+		return manifest, err
+	}
+	if err := json.Unmarshal([]byte(raw), &manifest, json.RejectUnknownMembers(true)); err != nil {
+		return manifest, err
+	}
+	if manifest.ProjectUID != projectUID {
+		return manifest, db.ErrFederationIngestValidation
+	}
+	return manifest, embedding.ValidateArtifactManifest(manifest)
 }
 
 // ExportEmbeddingArtifacts uses the export snapshot and selected project fence.
