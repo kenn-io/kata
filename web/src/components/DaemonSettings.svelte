@@ -67,6 +67,7 @@
   // The field the daemon refused, as it names it, such as backup.dir.
   let refused = $state<string>()
   let page: AbortController | undefined
+  let loadVersion = 0
 
   let locked = $derived(part === 'backups' && settings?.backup_locked === true)
   let disabled = $derived(saving || locked)
@@ -162,6 +163,7 @@
   async function load(): Promise<void> {
     if (!page) return
     const signal = page.signal
+    const version = ++loadVersion
     loading = true
     loadFailed = false
     let current: DaemonSettings | undefined
@@ -175,7 +177,7 @@
     } catch {
       // Shown as a load failure below.
     }
-    if (signal.aborted) return
+    if (signal.aborted || version !== loadVersion) return
     loading = false
     if (current) {
       if (!dirty) adopt(current)
@@ -196,6 +198,8 @@
               ...(want.backup.dir && keep !== null ? { keep } : {}),
             },
           }
+    ++loadVersion
+    loading = false
     saving = true
     saved = false
     error = undefined

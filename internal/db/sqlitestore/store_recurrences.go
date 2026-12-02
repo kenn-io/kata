@@ -624,24 +624,27 @@ type scanner interface {
 }
 
 // RecomputeInheritedRecurrences updates the next occurrence for inherited time zones.
-func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) error {
-	_, err := retryWrite1(ctx, d, func() (struct{}, error) {
+func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) (int64, error) {
+	return retryWrite1(ctx, d, func() (int64, error) {
 		tx, err := d.BeginTx(ctx, nil)
 		if err != nil {
-			return struct{}{}, err
+			return 0, err
 		}
 		defer func() { _ = tx.Rollback() }()
 		_, err = db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
 			`UPDATE recurrences SET next_occurrence_key = ?1, timezone = ?2, revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?3 AND (next_occurrence_key IS DISTINCT FROM ?1 OR timezone IS DISTINCT FROM ?2)`)
 		if err != nil {
-			return struct{}{}, err
+			return 0, err
 		}
-		if err := reserveAttributionUIResetTx(ctx, tx, db.RecurrenceUIResetScope); err != nil {
-			return struct{}{}, err
+		cursor, err := reserveAttributionUIResetCursorTx(ctx, tx, db.RecurrenceUIResetScope)
+		if err != nil {
+			return 0, err
 		}
-		return struct{}{}, tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		return cursor, nil
 	})
-	return err
 }
 
 func scanRecurrence(row scanner) (db.Recurrence, error) {

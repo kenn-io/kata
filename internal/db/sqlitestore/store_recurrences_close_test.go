@@ -50,7 +50,7 @@ func TestCloseDone_MaterializesNextRecurrence(t *testing.T) {
 }
 
 func TestCloseDoneUsesCurrentDefaultForInheritedRecurrence(t *testing.T) {
-	fallback := "Asia/Tokyo"
+	fallback := "America/Chicago"
 	d, ctx, p, rec := setupRecurrence(t, db.CreateRecurrenceIn{
 		Rule: "FREQ=WEEKLY;UNTIL=20260517T230000Z", DTStart: "2026-05-11", Timezone: "America/New_York", FallbackTimezone: &fallback,
 		Template: db.RecurrenceTemplate{Title: "Review"},
@@ -86,7 +86,8 @@ func TestRecomputeInheritedRecurrenceWithMissingLastIssue(t *testing.T) {
 	_, err = restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	require.NotNil(t, created.Recurrence.NextOccurrenceKey)
-	require.NoError(t, restored.RecomputeInheritedRecurrences(ctx, "Europe/Paris"))
+	_, err = restored.RecomputeInheritedRecurrences(ctx, "Europe/Paris")
+	require.NoError(t, err)
 	updated, err := restored.GetRecurrenceByID(ctx, created.Recurrence.ID)
 	require.NoError(t, err)
 	require.Equal(t, created.Recurrence.NextOccurrenceKey, updated.NextOccurrenceKey)

@@ -1664,11 +1664,8 @@ func runDaemonProcess(
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
 	var recurrenceReset int64
 	settings.recurrences = func(zone string) error {
-		if err := store.RecomputeInheritedRecurrences(ctx, zone); err != nil {
-			return err
-		}
 		var err error
-		recurrenceReset, err = store.PurgeResetCheck(ctx, 0, 0)
+		recurrenceReset, err = store.RecomputeInheritedRecurrences(ctx, zone)
 		return err
 	}
 	settings.notifyRecurrences = func() { publisher.Reset(0, recurrenceReset) }
