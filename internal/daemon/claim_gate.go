@@ -267,7 +267,7 @@ func isOfflineClaimRefreshError(err error) bool {
 
 func isOfflineClaimHubStatusError(err error) bool {
 	var statusErr *claimHubStatusError
-	if !errors.As(err, &statusErr) || statusErr == nil || statusErr.Partial {
+	if !errors.As(err, &statusErr) || statusErr == nil {
 		return false
 	}
 	code := hubStatusErrorCode(statusErr)
@@ -275,7 +275,7 @@ func isOfflineClaimHubStatusError(err error) bool {
 	case http.StatusTooManyRequests:
 		return code == ""
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout:
-		return code != "hub_credential_rejected"
+		return !strings.Contains(statusErr.Body, "hub_credential_rejected")
 	case http.StatusServiceUnavailable:
 		return code == "federation_offline"
 	}

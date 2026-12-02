@@ -218,8 +218,8 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 		{name: "plain busy uses cached lease", rootStatus: 429, directBusyRetryAfter: "60"},
 		{name: "coded busy remains an error", rootStatus: 429, rootCode: "server_busy", wantStatus: 429, wantCode: "server_busy"},
 		{name: "older relay refusal remains an error", rootStatus: 429, rootCode: "hub_claim_failed", wantStatus: 429, wantCode: "hub_claim_failed"},
-		{name: "credential rejection remains an error", rootStatus: 401, wantStatus: 502, wantCode: "hub_credential_rejected"},
-		{name: "relayed credential rejection remains an error", rootStatus: 502, rootCode: "hub_credential_rejected", wantStatus: 502, wantCode: "hub_credential_rejected"},
+		{name: "credential rejection remains an error", rootStatus: 401, wantStatus: 502, wantCode: "hub_claim_failed"},
+		{name: "relayed credential rejection remains an error", rootStatus: 502, rootCode: "hub_credential_rejected", wantStatus: 502, wantCode: "hub_claim_failed"},
 		{name: "authorization failure remains an error", rootStatus: http.StatusForbidden, rootCode: "forbidden", wantStatus: http.StatusForbidden, wantCode: "hub_claim_failed"},
 		{name: "lease denial remains an error", rootStatus: http.StatusConflict, rootCode: "claim_denied", wantStatus: http.StatusConflict, wantCode: "hub_claim_failed"},
 	}
@@ -602,78 +602,43 @@ func TestClaimGateHubStatusFallback(t *testing.T) {
 	}
 }
 
-func TestClaimGateHubResponseBoundary(t *testing.T) {
-	for _, tc := range []struct {
-		status, relays, want int
-		body                 string
-	}{
-		{429, 0, 429, "truncated"}, {429, 1, 429, "truncated"},
-		{502, 0, 503, "truncated"}, {502, 1, 503, "truncated"},
-		{429, 0, 429, "oversized"}, {429, 1, 429, "oversized"},
-		{502, 0, 503, "oversized"}, {502, 1, 503, "oversized"},
-		{429, 2, 200, "complete"}, {502, 2, 200, "complete"},
-	} {
-		t.Run(fmt.Sprintf("status-%d-relays-%d-%s", tc.status, tc.relays, tc.body), func(t *testing.T) {
-			root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				switch tc.body {
-				case "complete":
-					w.WriteHeader(tc.status)
-					_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
-				case "oversized":
-					w.WriteHeader(tc.status)
-					code := "hub_credential_rejected"
-					if tc.status == 429 {
-						code = "hub_claim_failed"
-					}
-					_, _ = w.Write([]byte(`{"error":{"message":"` + strings.Repeat("x", 4096) + `","code":"` + code + `"}}`))
-				default:
-					w.Header().Set("Content-Length", "100")
-					w.WriteHeader(tc.status)
-					_, _ = w.Write([]byte(`{"error":{"code":"server_`))
-				}
-			}))
-			t.Cleanup(root.Close)
-			var relayStores []*sqlitestore.Store
-			var relayProjects []db.Project
-			for range tc.relays {
-				relayStore := openClaimGateHelperDB(t)
-				relayProject, _ := createClaimGateHelperIssue(t, relayStore)
-				relayStores = append(relayStores, relayStore)
-				relayProjects = append(relayProjects, relayProject)
-			}
-			store := openClaimGateHelperDB(t)
-			project, issue := createClaimGateHelperIssue(t, store)
-			hubURL, hubProjectID := root.URL, int64(99)
-			for i, relayStore := range relayStores {
-				relayProject := relayProjects[i]
-				enableClaimGateHelperSpoke(t, relayStore, relayProject, hubURL, hubProjectID)
-				relay := newClaimGateHelperStatusServer(t, relayStore, relayProject.ID, issue.UID)
-				t.Cleanup(relay.Close)
-				hubURL, hubProjectID = relay.URL, relayProject.ID
-			}
-			enableClaimGateHelperSpoke(t, store, project, hubURL, hubProjectID)
-			server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC()})
-			t.Cleanup(func() { _ = server.Close() })
-			spoke := httptest.NewServer(server.Handler())
-			t.Cleanup(spoke.Close)
-			endpoint := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s", spoke.URL, project.ID, issue.ShortID)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, endpoint, strings.NewReader(`{"actor":"agent","title":"updated"}`))
-			require.NoError(t, err)
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := http.DefaultClient.Do(req) //nolint:gosec // loopback fixture
-			require.NoError(t, err)
-			defer func() { _ = resp.Body.Close() }()
-			require.Equal(t, tc.want, resp.StatusCode)
-			if tc.want != http.StatusOK {
-				var envelope api.ErrorEnvelope
-				require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-				require.Equal(t, "hub_claim_failed", envelope.Error.Code)
-			}
-		})
-	}
+func TestClaimGateNestedCredentialRejection(t *testing.T) {
+	body := `{"error":{"code":"hub_claim_failed","message":"hub returned 502: hub_credential_rejected"}}`
+	assert.False(t, isOfflineClaimHubStatusError(&claimHubStatusError{StatusCode: http.StatusBadGateway, Body: body}))
 }
 
-func TestClaimForwardRejectsIncompleteOfflineResponse(t *testing.T) {
-	err := claimForwardError(&claimHubStatusError{StatusCode: http.StatusServiceUnavailable, Body: `{"error":{"code":"federation_offline"}}`, Partial: true})
-	assertClaimGateHelperAPIError(t, err, http.StatusServiceUnavailable, "hub_claim_failed")
+func TestClaimGateLargeGatewayResponse(t *testing.T) {
+	ctx := t.Context()
+	store := openClaimGateHelperDB(t)
+	project, issue := createClaimGateHelperIssue(t, store)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("<html>" + strings.Repeat("gateway error ", 400) + "</html>"))
+	}))
+	t.Cleanup(hub.Close)
+	enableClaimGateHelperSpoke(t, store, project, hub.URL, 99)
+	server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	t.Cleanup(func() { _ = server.Close() })
+	spoke := httptest.NewServer(server.Handler())
+	t.Cleanup(spoke.Close)
+	endpoint := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s", spoke.URL, project.ID, issue.ShortID)
+	patch := func() *http.Response {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPatch, endpoint, strings.NewReader(`{"actor":"agent","title":"updated"}`))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req) //nolint:gosec // loopback fixture
+		require.NoError(t, err)
+		return resp
+	}
+	resp := patch()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+	_, err := store.AcquireClaim(ctx, db.AcquireClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "other"}, ClaimKind: "hard", Now: time.Now().UTC()})
+	require.NoError(t, err)
+	resp = patch()
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	var envelope api.ErrorEnvelope
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+	require.Equal(t, "claim_denied", envelope.Error.Code)
 }

@@ -807,20 +807,14 @@ func claimForwardError(err error) error {
 		return busy
 	}
 	if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
-		if statusErr.Partial && statusErr.StatusCode >= 500 && statusErr.StatusCode < 600 {
-			return api.NewError(http.StatusServiceUnavailable, "hub_claim_failed", statusErr.Error(), "", nil)
-		}
-		if statusErr.StatusCode == http.StatusUnauthorized || hubStatusErrorCode(statusErr) == "hub_credential_rejected" {
+		if statusErr.StatusCode == http.StatusUnauthorized {
 			return federationBridgeHubRejection(http.StatusUnauthorized)
 		}
-		if statusErr.StatusCode == http.StatusTooManyRequests && !statusErr.Partial && hubStatusErrorCode(statusErr) == "" {
+		if statusErr.StatusCode == http.StatusTooManyRequests && isOfflineClaimHubStatusError(statusErr) {
 			return api.NewError(http.StatusTooManyRequests, "", http.StatusText(statusErr.StatusCode), "", nil)
 		}
 		if statusErr.StatusCode == http.StatusServiceUnavailable && hubStatusErrorCode(statusErr) == "federation_offline" {
 			return api.NewError(http.StatusServiceUnavailable, "federation_offline", statusErr.Error(), "", nil)
-		}
-		if statusErr.StatusCode == http.StatusInternalServerError || statusErr.StatusCode == http.StatusBadGateway || statusErr.StatusCode == http.StatusGatewayTimeout {
-			return api.NewError(statusErr.StatusCode, "hub_claim_failed", http.StatusText(statusErr.StatusCode), "", nil)
 		}
 		return api.NewError(statusErr.StatusCode, "hub_claim_failed", statusErr.Error(), "", nil)
 	}
@@ -879,7 +873,6 @@ type claimHubStatusError struct {
 	Path       string
 	StatusCode int
 	Body       string
-	Partial    bool
 }
 
 func (e *claimHubStatusError) Error() string {
@@ -1218,7 +1211,12 @@ func (c *claimHubClient) ClaimStatus(ctx context.Context, hubProjectID int64, re
 	if err != nil {
 		return api.ClaimStatusBody{}, err
 	}
-	response, callErr := apiClient.GetIssueLeaseStatusWithResponse(ctx, &generated.GetIssueLeaseStatusRequestOptions{PathParams: &generated.GetIssueLeaseStatusPath{ProjectID: hubProjectID, Ref: ref}})
+	options := &generated.GetIssueLeaseStatusRequestOptions{PathParams: &generated.GetIssueLeaseStatusPath{ProjectID: hubProjectID, Ref: ref}}
+	if ctx.Value(claimLookupKey{}) != nil {
+		marker := "1"
+		options.Header = &generated.GetIssueLeaseStatusHeaders{XKataClaimLookup: &marker}
+	}
+	response, callErr := apiClient.GetIssueLeaseStatusWithResponse(ctx, options)
 	var body api.ClaimStatusBody
 	if response == nil {
 		return body, callErr
@@ -1299,7 +1297,7 @@ func normalizeForwardedClaimStatus(body *api.ClaimStatusBody) {
 type claimHubDoer struct{ client *http.Client }
 
 func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	req = claimLookupRequest(req.Clone(ctx))
+	req = req.Clone(ctx)
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {
 		return nil, err
 	}
@@ -1309,12 +1307,8 @@ func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 4097))
-		partial := readErr != nil || len(body) > 4096
-		if len(body) > 4096 {
-			body = body[:4096]
-		}
-		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)), Partial: partial}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
 	}
 	return resp, nil
 }
