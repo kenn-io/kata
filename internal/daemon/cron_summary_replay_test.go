@@ -204,7 +204,7 @@ type summaryBindingReadFailureStore struct {
 
 func (s *summaryBindingReadFailureStore) FederationBindingByProject(ctx context.Context, projectID int64) (db.FederationBinding, error) {
 	s.reads++
-	if s.reads == 2 {
+	if s.reads == 3 {
 		return db.FederationBinding{}, s.failure
 	}
 	return s.Storage.FederationBindingByProject(ctx, projectID)
@@ -241,7 +241,7 @@ func TestCronSummaryAdmissionBindingReadFailure(t *testing.T) {
 			status, raw := cronHTTP(t, f.target, http.MethodPut, fmt.Sprintf("/api/v1/projects/%d/cron/runs/%s", f.sp.ID, uid), map[string]any{"actor": "tester", "job_uid": job.UID, "definition_event_uid": job.DefinitionEventUID, "status": "failed", "summary": map[string]any{"version": 1, "reason": "failed"}, "expected_revision": 0})
 			require.Equal(t, tc.status, status, string(raw))
 			require.Contains(t, string(raw), `"code":"`+tc.code+`"`)
-			require.Equal(t, 2, wrapped.reads)
+			require.Equal(t, 3, wrapped.reads)
 			require.Zero(t, calls)
 			_, err = f.spoke.DB.CronRun(t.Context(), f.sp.ID, uid)
 			require.ErrorIs(t, err, db.ErrNotFound)
