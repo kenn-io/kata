@@ -40,7 +40,7 @@ func TestDaemonSettingsSignalPeer(t *testing.T) {
 	kataHome := filepath.Join(home, "kata")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonSettingsSignalPeer$") // #nosec G204 -- rerun this test binary.
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonSettingsSignalPeer$") // #nosec G204 G702 -- rerun this test binary.
 	child.Env = append(os.Environ(), "KATA_TEST_SETTINGS_PEER=1")
 	stdout, err := child.StdoutPipe()
 	require.NoError(t, err)
