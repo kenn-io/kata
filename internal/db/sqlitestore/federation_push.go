@@ -179,7 +179,7 @@ func federationPushEventTypeCondition(column string) string {
 
 // AcknowledgeFederationPush advances the push cursor. When the hub named
 // adoption snapshots it did not store, the same transaction deletes them and
-// rebuilds the project, so an interruption leaves either the whole batch to
+// reconciles their issues, so an interruption leaves either the whole batch to
 // push again or the finished progress, and the home never shows rows built
 // from a snapshot it no longer holds.
 func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCursor int64, supersededEventUIDs []string) error {
@@ -191,37 +191,49 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			return db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID())
 		})
 	}
-	return d.materializeFederatedProjectAfter(ctx, projectID, func(ctx context.Context, tx *sql.Tx) error {
-		deleted, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
-		if err != nil {
-			return err
-		}
-		if err := advanceFederationPushCursor(ctx, tx, projectID, nextCursor); err != nil {
-			return err
-		}
-		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID()); err != nil {
-			return err
-		}
-		if deleted == 0 {
-			return nil
-		}
-		// The rebuild that follows changes visible rows without a new event of
-		// its own. A reset event moves every reader's cursor past the state
-		// built from the deleted snapshots.
-		var projectUID, projectName string
-		if err := tx.QueryRowContext(ctx, `SELECT uid, name FROM projects WHERE id=?`, projectID).Scan(&projectUID, &projectName); err != nil {
-			return fmt.Errorf("read project for federation push acknowledgement: %w", err)
-		}
-		reset, err := d.insertEventTx(ctx, tx, eventInsert{
-			ProjectID: projectID, ProjectUID: projectUID, ProjectName: projectName,
-			Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+	ctx = withOwnershipFence(ctx)
+	return d.RetryTransient(ctx, func() error {
+		return d.withFederationMaterialization(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			ack, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
+			if err != nil {
+				return err
+			}
+			if err := advanceFederationPushCursor(ctx, tx, projectID, nextCursor); err != nil {
+				return err
+			}
+			if err := db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID()); err != nil {
+				return err
+			}
+			if ack.Deleted == 0 {
+				return nil
+			}
+			// The rebuild that follows changes visible rows without a new event of
+			// its own. A reset event moves every reader's cursor past the state
+			// built from the deleted snapshots.
+			var projectUID, projectName string
+			if err := tx.QueryRowContext(ctx, `SELECT uid, name FROM projects WHERE id=?`, projectID).Scan(&projectUID, &projectName); err != nil {
+				return fmt.Errorf("read project for federation push acknowledgement: %w", err)
+			}
+			reset, err := d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: projectID, ProjectUID: projectUID, ProjectName: projectName,
+				Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+			})
+			if err != nil {
+				return err
+			}
+			// Open stream clients learn of the reset from the caller after commit,
+			// and from the stored cursor on their next heartbeat.
+			if err := db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
+				return err
+			}
+			if ack.FullScope || len(ack.IssueUIDs) == 0 {
+				return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)
+			}
+			return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
+				issueScope:     ack.IssueUIDs,
+				reconcileLinks: true,
+			})
 		})
-		if err != nil {
-			return err
-		}
-		// Open stream clients learn of the reset from the caller after commit,
-		// and from the stored cursor on their next heartbeat.
-		return db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID)
 	})
 }
 

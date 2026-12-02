@@ -292,7 +292,9 @@ replica exists, and it never returns tokens. This status check does not contact
 the hub: `connected` reflects the configured connection and last recorded
 outcome, while `offline`, `paused`, and `revoked` describe observed local
 state. `revoked` records an upstream `401`, `403`, or `404` other than a
-recognized signature failure, and it can clear after access returns. Explicit
+recognized signature failure, and it can clear after access returns. An
+artifact-only `404` leaves the grant intact; the next handshake or content
+request detects a refused grant. Explicit
 enrollment revocation, such as running `kata federation revoke <id>` on the
 hub, is permanent and requires a new enrollment.
 
@@ -2719,6 +2721,7 @@ hub accepts older positive schema versions and rejects any version newer than
 its own with `unsupported_federation_schema`. The spoke treats that error as
 transient version skew. It records the sync error, leaves the push cursor
 unchanged, does not create a quarantine, and retries on later sync passes.
+Direct spokes continue pulling hub work while the push waits.
 
 If a spoke sends events that require a newer hub, `kata federation status`
 shows pending push and the last schema-skew error until the hub catches up.
@@ -2748,7 +2751,8 @@ advancing the push cursor.
 ## Quarantine
 
 A spoke records an active quarantine when it encounters a permanently poisoned
-push batch. Quarantine blocks further push and can block reset.
+push batch. Quarantine blocks further push and can block reset. Direct spokes
+continue pulling hub work while the push is quarantined.
 
 Inspect the retained event range and error before choosing a disposition:
 

@@ -69,6 +69,10 @@ func SetStatementTimeoutForTest(t testing.TB, timeout string) {
 // federation fold runs for projectID, so cost tests can EXPLAIN it.
 var FederationFoldEventsQueryForTest = federationFoldEventsQuery
 
+// FederationFoldEventsScopedQueryForTest returns the scoped fold SQL and
+// arguments for issueScope so cost tests can EXPLAIN it.
+var FederationFoldEventsScopedQueryForTest = federationFoldEventsQueryScoped
+
 // CountStatementsForTest wraps the connections of stores opened after this
 // call, so they count statements run under a sqlcount.Counter context.
 func CountStatementsForTest() func() {

@@ -31,409 +31,377 @@ func (s *Store) IngestFederationEvents(
 	// Take the ownership/policy epoch before project and enrollment locks. A
 	// local move takes the same epoch exclusively before changing issue owners.
 	original := ctx
-	ctx = db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
-		if moveBatch {
-			if err := lockProjectAccessExclusive(fenceCtx, tx); err != nil {
-				return err
-			}
-		} else if err := lockProjectAccess(fenceCtx, tx); err != nil {
-			return err
-		}
-		return db.ApplyTransactionFence(original, tx)
-	})
 	if len(params.Events) == 0 {
-		return s.negotiateEmptyFederationIngest(ctx, params)
+		return s.negotiateEmptyFederationIngest(withProjectAccessFence(original, false), params)
 	}
 	var result db.FederationIngestResult
-	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		result = db.FederationIngestResult{}
-		ctx, resets := db.WithFederationMoveResetCapture(ctx)
-		projectUID, projectName, err := requireFederationIngestHub(ctx, tx, params.ProjectID, true)
-		if err != nil {
-			return err
-		}
-		required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID, true)
-		if err != nil {
-			return err
-		}
-		if err := db.RequireEventFeatures(params.EventFeatures, required); err != nil {
-			return err
-		}
-		result.RequiredEventFeatures = required
-		if err := db.LockCronProject(ctx, tx, params.ProjectID); err != nil {
-			return err
-		}
-		for _, input := range params.Events {
-			feature, err := db.PayloadRequiredFeatures(input.Event.Type, string(input.Event.Payload))
+	run := func(exclusive bool) error {
+		runCtx := withProjectAccessFence(original, exclusive)
+		return s.withSerializableTx(runCtx, func(tx *sql.Tx) error {
+			result = db.FederationIngestResult{}
+			ctx, resets := db.WithFederationMoveResetCapture(runCtx)
+			if !exclusive {
+				ctx = pgWithSharedProjectAccessLock(ctx)
+			}
+			projectUID, projectName, err := requireFederationIngestHub(ctx, tx, params.ProjectID, true)
 			if err != nil {
 				return err
 			}
-			if err := db.CheckRecurringSpokeEvent(ctx, tx, input.Event); err != nil {
-				return err
-			}
-			if err := db.RequireEventFeatures(params.EventFeatures, feature); err != nil {
-				return err
-			}
-			if feature != "" {
-				result.RequiredEventFeatures = db.MergeEventFeatures(result.RequiredEventFeatures, feature)
-			}
-		}
-		knownIssueUIDs, err := currentFederatedIssueUIDSet(ctx, tx, params.ProjectID)
-		if err != nil {
-			return err
-		}
-		adoptionState, err := computeFederationIngestAdoptionSnapshotAuthorState(ctx, tx,
-			params.ProjectID, params.FederationEnrollmentID, params.SpokeInstanceUID,
-			params.AllowSnapshotAuthorPreservation, params.AdoptionBaseline,
-			params.AdoptionBaselineEndSourceEventID, params.Events)
-		if err != nil {
-			return err
-		}
-		prepared := make([]preparedFederationIngestEvent, 0, len(params.Events))
-		seenBatch := map[string]string{}
-		// Projection writes happen after validation; later moves can depend on
-		// fully validated creations earlier in this batch.
-		batchIssueProjects := map[string]int64{}
-		moveSnapshots := db.NewFederationMoveSnapshotValidator(tx)
-		freshSnapshotSeen := false
-		var repeatedWinners []repeatedAdoptionSnapshot
-		repeatedSkipped := 0
-		repeatedLookups := db.RepeatedSnapshotSQLLookups(ctx, tx, params.Events)
-		repeatedSeen := map[string]bool{}
-		boundActor := strings.TrimSpace(params.BoundActor)
-		for _, input := range params.Events {
-			if input.SourceEventID <= 0 {
-				return fmt.Errorf("%w: source event id must be positive", db.ErrFederationIngestValidation)
-			}
-			if input.SourceEventID > result.PushCursorEventID {
-				result.PushCursorEventID = input.SourceEventID
-			}
-			event := input.Event
-			if len(event.Payload) == 0 {
-				event.Payload = jsontext.Value(`{}`)
-			}
-			// The subject is portable identity; live source checks apply only to
-			// fresh moves after duplicate recognition and content integrity checks.
-			if event.Type == "issue.moved" && event.IssueUID != nil {
-				knownIssueUIDs[*event.IssueUID] = struct{}{}
-			}
-
-			if err := validateFederationProjectEvent(
-				projectUID, params.SpokeInstanceUID, event, knownIssueUIDs,
-			); err != nil {
-				return err
-			}
-			if err := db.ValidateEmbeddingProducerEvent(event, ""); err != nil {
-				return err
-			}
-			if _, _, err := db.ValidateRemoteEventContentHash(event); err != nil {
-				return err
-			}
-			if existingHash, ok := seenBatch[event.EventUID]; ok {
-				matches, err := federationEventHashMatches(
-					event, existingHash, boundActor, adoptionState.overrideSnapshotAuthors,
-				)
-				if err != nil {
-					return err
-				}
-				if !matches {
-					return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, event.EventUID)
-				}
-				result.Duplicates++
-				prepared = append(prepared, preparedFederationIngestEvent{
-					sourceEventID: input.SourceEventID, event: event, duplicate: true,
-				})
-				continue
-			}
-			existingHash, err := federationEventHashByUID(ctx, tx, event.EventUID)
-			if err == nil {
-				matches, matchErr := federationEventHashMatches(
-					event, existingHash, boundActor, adoptionState.overrideSnapshotAuthors,
-				)
-				if matchErr != nil {
-					return matchErr
-				}
-				if !matches {
-					return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, event.EventUID)
-				}
-				result.Duplicates++
-				rememberIngestIssueUIDs(event, knownIssueUIDs)
-				prepared = append(prepared, preparedFederationIngestEvent{
-					sourceEventID: input.SourceEventID, event: event, duplicate: true,
-				})
-				continue
-			}
-			if !errors.Is(err, db.ErrNotFound) {
-				return err
-			}
-			// Exact retained history may predate an actor rebind. It is already
-			// admitted and must not be rewritten or projected again; fresh intent
-			// still requires the current enrollment's actor.
-			if boundActor != "" && event.Actor != boundActor {
-				return fmt.Errorf("%w: event %s actor %q does not match bound actor",
-					db.ErrFederationIngestValidation, event.EventUID, event.Actor)
-			}
-			var moveFrom, moveTo int64
-			if event.Type == "issue.moved" {
-				var err error
-				moveFrom, moveTo, err = db.FederationMoveProjects(ctx, tx, params.ProjectID, event)
-				if err != nil {
-					return err
-				}
-				if err := s.authorizeFederationMoveTx(ctx, tx, params, moveFrom, moveTo, event); err != nil {
-					return db.FinishTransactionRollback(ctx, err, tx.Rollback())
-				}
-			}
-			if event.Type == "issue.moved" {
-				current, staged := batchIssueProjects[*event.IssueUID]
-				if !staged {
-					err := tx.QueryRowContext(ctx, `SELECT project_id FROM issues WHERE uid=$1`, *event.IssueUID).Scan(&current)
-					if errors.Is(err, sql.ErrNoRows) {
-						return fmt.Errorf("%w: moved issue source creation has not arrived", db.ErrNotFound)
-					}
-					if err != nil {
-						return err
-					}
-				}
-				if current != moveFrom && current != moveTo {
-					fromUID, _ := db.StringValue(db.PayloadMap(event.Payload)["from_project_uid"])
-					observed, err := db.FederationMoveSourceObserved(ctx, tx, *event.IssueUID, fromUID)
-					if err != nil {
-						return err
-					}
-					if !observed {
-						return fmt.Errorf("%w: moved issue predecessor has not arrived", db.ErrNotFound)
-					}
-				}
-			}
-			// An adoption snapshot of an issue this project already holds is
-			// never stored. A copy that is not newer than the hub's is
-			// acknowledged and changes nothing; that includes the retry of a
-			// consumed baseline.
-			repeated, err := repeatedAdoptionSnapshotIssueTx(ctx, tx, params.ProjectID, event, db.AllowsRepeatedIssueSnapshot(event.Type,
-				adoptionState.allowAuthorPreservation || adoptionState.overrideSnapshotAuthors || adoptionState.duplicateOnly,
-				params.EventFeatures))
+			required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID, true)
 			if err != nil {
 				return err
 			}
-			if repeated != nil {
-				if repeatedSeen[repeated.UID] {
-					return fmt.Errorf("%w: adoption baseline carries issue %s twice",
-						db.ErrFederationIngestValidation, repeated.UID)
-				}
-				repeatedSeen[repeated.UID] = true
-				result.SupersededEventUIDs = append(result.SupersededEventUIDs, event.EventUID)
-			}
-			// A retry of a consumed adoption decided each copy the first time. The
-			// issue's updated_at can have moved since, so it is not asked again.
-			wins := repeated != nil && !adoptionState.duplicateOnly && db.RepeatedSnapshotWins(event.Payload, repeated.UpdatedAt)
-			if repeated != nil && !wins {
-				result.Duplicates++
-				repeatedSkipped++
-				freshSnapshotSeen = true
-				continue
-			}
-			if adoptionState.duplicateOnly {
-				return fmt.Errorf("%w: adoption baseline retry contains fresh event %s",
-					db.ErrFederationIngestValidation, event.EventUID)
-			}
-			if adoptionState.overrideSnapshotAuthors {
-				event, err = db.CanonicalizeFederationSnapshotAuthors(event, boundActor)
-				if err != nil {
-					return err
-				}
-			}
-			if err := validateLegacyRelayAdmissionTx(ctx, tx, params.ProjectID, event); err != nil {
+			if err := db.RequireEventFeatures(params.EventFeatures, required); err != nil {
 				return err
 			}
-			if err := db.ValidateFederationBoundActorPayload(ctx, event, db.FederationBoundActorCheck{
-				BoundActor:                      boundActor,
-				AllowSnapshotAuthorPreservation: adoptionState.allowAuthorPreservation,
-				AdoptionBaseline:                adoptionState.allowAuthorPreservation || adoptionState.overrideSnapshotAuthors,
-				Known:                           db.FederationAttributionSQL{Tx: tx, ProjectID: params.ProjectID},
-			}); err != nil {
-				return err
-			}
-			if err := moveSnapshots.Validate(ctx, event, boundActor); err != nil {
-				return err
-			}
-			if freshSnapshotSeen && !db.IsFederationSnapshotEvent(event.Type) {
-				return fmt.Errorf("%w: non-snapshot event %s follows snapshot baseline in same batch",
-					db.ErrFederationIngestValidation, event.EventUID)
-			}
-			if repeated != nil {
-				// A newer copy becomes ordinary hub events, written after the
-				// batch's own events below.
-				current, err := federationIssueSnapshotPayload(ctx, tx, *repeated)
-				if err != nil {
-					return err
-				}
-				deltas, err := db.RepeatedSnapshotDeltas(event.Actor, jsontext.Value(current), event.Payload, repeatedLookups)
-				if err != nil {
-					return err
-				}
-				repeatedWinners = append(repeatedWinners, repeatedAdoptionSnapshot{issue: *repeated, event: event, deltas: deltas})
-				freshSnapshotSeen = true
-				seenBatch[event.EventUID] = event.ContentHash
-				continue
-			}
-			if err := rejectFreshCreateSnapshotForKnownIssue(ctx, tx, params.ProjectID, event, knownIssueUIDs); err != nil {
-				return err
-			}
-			if db.IsFederationSnapshotEvent(event.Type) {
-				freshSnapshotSeen = true
-			}
-			seenBatch[event.EventUID] = event.ContentHash
-			rememberIngestIssueUIDs(event, knownIssueUIDs)
-			switch event.Type {
-			case "issue.created":
-				batchIssueProjects[db.EventIssueUID(event.IssueUID)] = params.ProjectID
-			case "issue.moved":
-				batchIssueProjects[*event.IssueUID] = moveTo
-			}
-			moveSnapshots.ObservePrepared(event)
-			prepared = append(prepared, preparedFederationIngestEvent{
-				sourceEventID: input.SourceEventID, event: event,
-			})
-		}
-		cronValidator := db.NewCronReplayValidator(tx, true)
-		freshEvents := make([]db.RemoteEvent, 0, len(prepared))
-		for _, input := range prepared {
-			if !input.duplicate {
-				freshEvents = append(freshEvents, input.event)
-			}
-		}
-		if err := cronValidator.PrepareEvents(ctx, params.ProjectID, freshEvents); err != nil {
-			return err
-		}
-
-		// A repeated snapshot is not stored, but the links it adds still need
-		// the pushing spoke's authority over every project they touch.
-		for _, winner := range repeatedWinners {
-			freshEvents = append(freshEvents, winner.event)
-		}
-		allowPartial := params.AllowPartialNotEnrolled &&
-			params.AdoptionBaseline == "" &&
-			!adoptionState.allowAuthorPreservation &&
-			!adoptionState.overrideSnapshotAuthors &&
-			!adoptionState.duplicateOnly
-		refused, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
-		if err != nil {
-			return db.FinishTransactionRollback(ctx, err, tx.Rollback())
-		}
-		if len(refused) > 0 {
-			for _, input := range prepared {
-				if input.duplicate {
-					continue
-				}
-				if err := cronValidator.Validate(ctx, params.ProjectID, input.event); err != nil {
-					return err
-				}
-			}
-			result.RefusedEvents, result.PushCursorEventID = db.SummarizeRefusedFederationIngestEvents(params.Events, refused)
-			filteredPrepared := make([]preparedFederationIngestEvent, 0, len(prepared))
-			filteredFresh := make([]db.RemoteEvent, 0, len(freshEvents))
 			result.RequiredEventFeatures = required
-			for _, input := range prepared {
-				if _, isRefused := refused[input.event.EventUID]; isRefused {
-					if input.duplicate {
-						result.Duplicates--
-					}
-					continue
+			if err := db.LockCronProject(ctx, tx, params.ProjectID); err != nil {
+				return err
+			}
+			for _, input := range params.Events {
+				feature, err := db.PayloadRequiredFeatures(input.Event.Type, string(input.Event.Payload))
+				if err != nil {
+					return err
 				}
-				filteredPrepared = append(filteredPrepared, input)
-				if !input.duplicate {
-					filteredFresh = append(filteredFresh, input.event)
+				if err := db.CheckRecurringSpokeEvent(ctx, tx, input.Event); err != nil {
+					return err
 				}
-				feature, featureErr := db.PayloadRequiredFeatures(input.event.Type, string(input.event.Payload))
-				if featureErr != nil {
-					return featureErr
+				if err := db.RequireEventFeatures(params.EventFeatures, feature); err != nil {
+					return err
 				}
 				if feature != "" {
 					result.RequiredEventFeatures = db.MergeEventFeatures(result.RequiredEventFeatures, feature)
 				}
 			}
-			prepared = filteredPrepared
-			if len(filteredFresh) > 0 {
-				cronValidator = db.NewCronReplayValidator(tx, true)
-				if err := cronValidator.PrepareEvents(ctx, params.ProjectID, filteredFresh); err != nil {
+			knownIssueUIDs, err := federationIngestKnownIssueUIDSet(ctx, tx, params.ProjectID, params.Events)
+			if err != nil {
+				return err
+			}
+			adoptionState, err := computeFederationIngestAdoptionSnapshotAuthorState(ctx, tx,
+				params.ProjectID, params.FederationEnrollmentID, params.SpokeInstanceUID,
+				params.AllowSnapshotAuthorPreservation, params.AdoptionBaseline,
+				params.AdoptionBaselineEndSourceEventID, params.Events)
+			if err != nil {
+				return err
+			}
+			prepared := make([]preparedFederationIngestEvent, 0, len(params.Events))
+			seenBatch := map[string]string{}
+			// Projection writes happen after validation; later moves can depend on
+			// fully validated creations earlier in this batch.
+			batchIssueProjects := map[string]int64{}
+			moveSnapshots := db.NewFederationMoveSnapshotValidator(tx)
+			freshSnapshotSeen := false
+			var repeatedWinners []repeatedAdoptionSnapshot
+			repeatedSkipped := 0
+			repeatedLookups := db.RepeatedSnapshotSQLLookups(ctx, tx, params.Events)
+			repeatedSeen := map[string]bool{}
+			boundActor := strings.TrimSpace(params.BoundActor)
+			for _, input := range params.Events {
+				if input.SourceEventID <= 0 {
+					return fmt.Errorf("%w: source event id must be positive", db.ErrFederationIngestValidation)
+				}
+				if input.SourceEventID > result.PushCursorEventID {
+					result.PushCursorEventID = input.SourceEventID
+				}
+				event := input.Event
+				if len(event.Payload) == 0 {
+					event.Payload = jsontext.Value(`{}`)
+				}
+				// The subject is portable identity; live source checks apply only to
+				// fresh moves after duplicate recognition and content integrity checks.
+				if event.Type == "issue.moved" && event.IssueUID != nil {
+					knownIssueUIDs[*event.IssueUID] = struct{}{}
+				}
+
+				if err := validateFederationProjectEvent(
+					projectUID, params.SpokeInstanceUID, event, knownIssueUIDs,
+				); err != nil {
 					return err
 				}
-			}
-		}
-		linksAffected := false
-		for _, input := range prepared {
-			if input.duplicate {
-				continue
-			}
-			inserted, err := s.insertFederationEventTx(
-				ctx, tx, params.ProjectID, projectName, input.event, cronValidator,
-			)
-			if err != nil {
-				return err
-			}
-			if !inserted {
-				result.Duplicates++
-				continue
-			}
-			result.Accepted++
-			if db.FederationEventAffectsLinks(input.event.Type) {
-				linksAffected = true
-			}
-			result.InsertedEventUIDs = append(result.InsertedEventUIDs, input.event.EventUID)
-			auditEvents, err := s.annotateFederationIngestClaimWorkTx(
-				ctx, tx, params.ProjectID, input.event, db.ClaimPrincipal{
-					HolderInstanceUID: params.SpokeInstanceUID,
-					Holder:            params.BoundActor,
-				},
-			)
-			if err != nil {
-				return err
-			}
-			result.Events = append(result.Events, auditEvents...)
-			for _, auditEvent := range auditEvents {
-				result.InsertedEventUIDs = append(result.InsertedEventUIDs, auditEvent.UID)
-			}
-		}
-		for _, winner := range repeatedWinners {
-			clock, err := db.RepeatedImportClock(ctx, tx, winner.issue.UID, db.EventHLCTimestamp{PhysicalMS: winner.event.HLCPhysicalMS, Counter: winner.event.HLCCounter})
-			if err != nil {
-				return err
-			}
-			for _, delta := range winner.deltas {
-				insert := eventInsert{
-					ProjectID: params.ProjectID, ProjectUID: projectUID, ProjectName: projectName,
-					IssueID: &winner.issue.ID, IssueUID: &winner.issue.UID,
-					Type: delta.Type, Actor: delta.Actor, Payload: string(delta.Payload),
-					// The copy takes the place of the snapshot it replaces, so changes
-					// the home made after that snapshot replay after the copy.
-					HLC: &clock,
+				if err := db.ValidateEmbeddingProducerEvent(event, ""); err != nil {
+					return err
 				}
-				if delta.RelatedIssueUID != "" {
-					insert.RelatedIssueUID = &delta.RelatedIssueUID
-					// A peer the same push creates has no row yet; its UID is enough.
-					if peer, err := eventIssueByUID(ctx, tx, delta.RelatedIssueUID); err == nil {
-						insert.RelatedIssueID = &peer.ID
-					} else if !errors.Is(err, db.ErrNotFound) {
+				if _, _, err := db.ValidateRemoteEventContentHash(event); err != nil {
+					return err
+				}
+				if existingHash, ok := seenBatch[event.EventUID]; ok {
+					matches, err := federationEventHashMatches(
+						event, existingHash, boundActor, adoptionState.overrideSnapshotAuthors,
+					)
+					if err != nil {
 						return err
 					}
+					if !matches {
+						return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, event.EventUID)
+					}
+					result.Duplicates++
+					prepared = append(prepared, preparedFederationIngestEvent{
+						sourceEventID: input.SourceEventID, event: event, duplicate: true,
+					})
+					continue
 				}
-				event, err := s.insertEventTx(ctx, tx, insert)
+				existingHash, err := federationEventHashByUID(ctx, tx, event.EventUID)
+				if err == nil {
+					matches, matchErr := federationEventHashMatches(
+						event, existingHash, boundActor, adoptionState.overrideSnapshotAuthors,
+					)
+					if matchErr != nil {
+						return matchErr
+					}
+					if !matches {
+						return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, event.EventUID)
+					}
+					result.Duplicates++
+					rememberIngestIssueUIDs(event, knownIssueUIDs)
+					prepared = append(prepared, preparedFederationIngestEvent{
+						sourceEventID: input.SourceEventID, event: event, duplicate: true,
+					})
+					continue
+				}
+				if !errors.Is(err, db.ErrNotFound) {
+					return err
+				}
+				// Exact retained history may predate an actor rebind. It is already
+				// admitted and must not be rewritten or projected again; fresh intent
+				// still requires the current enrollment's actor.
+				if boundActor != "" && event.Actor != boundActor {
+					return fmt.Errorf("%w: event %s actor %q does not match bound actor",
+						db.ErrFederationIngestValidation, event.EventUID, event.Actor)
+				}
+				var moveFrom, moveTo int64
+				if event.Type == "issue.moved" {
+					var err error
+					moveFrom, moveTo, err = db.FederationMoveProjects(ctx, tx, params.ProjectID, event)
+					if err != nil {
+						return err
+					}
+					if err := s.authorizeFederationMoveTx(ctx, tx, params, moveFrom, moveTo, event); err != nil {
+						return db.FinishTransactionRollback(ctx, err, tx.Rollback())
+					}
+				}
+				if event.Type == "issue.moved" {
+					current, staged := batchIssueProjects[*event.IssueUID]
+					if !staged {
+						err := tx.QueryRowContext(ctx, `SELECT project_id FROM issues WHERE uid=$1`, *event.IssueUID).Scan(&current)
+						if errors.Is(err, sql.ErrNoRows) {
+							return fmt.Errorf("%w: moved issue source creation has not arrived", db.ErrNotFound)
+						}
+						if err != nil {
+							return err
+						}
+					}
+					if current != moveFrom && current != moveTo {
+						fromUID, _ := db.StringValue(db.PayloadMap(event.Payload)["from_project_uid"])
+						observed, err := db.FederationMoveSourceObserved(ctx, tx, *event.IssueUID, fromUID)
+						if err != nil {
+							return err
+						}
+						if !observed {
+							return fmt.Errorf("%w: moved issue predecessor has not arrived", db.ErrNotFound)
+						}
+					}
+				}
+				// An adoption snapshot of an issue this project already holds is
+				// never stored. A copy that is not newer than the hub's is
+				// acknowledged and changes nothing; that includes the retry of a
+				// consumed baseline.
+				repeated, err := repeatedAdoptionSnapshotIssueTx(ctx, tx, params.ProjectID, event, db.AllowsRepeatedIssueSnapshot(event.Type,
+					adoptionState.allowAuthorPreservation || adoptionState.overrideSnapshotAuthors || adoptionState.duplicateOnly,
+					params.EventFeatures))
 				if err != nil {
 					return err
 				}
-				if db.FederationEventAffectsLinks(delta.Type) {
+				if repeated != nil {
+					if repeatedSeen[repeated.UID] {
+						return fmt.Errorf("%w: adoption baseline carries issue %s twice",
+							db.ErrFederationIngestValidation, repeated.UID)
+					}
+					repeatedSeen[repeated.UID] = true
+					result.SupersededEventUIDs = append(result.SupersededEventUIDs, event.EventUID)
+				}
+				// A retry of a consumed adoption decided each copy the first time. The
+				// issue's updated_at can have moved since, so it is not asked again.
+				wins := repeated != nil && !adoptionState.duplicateOnly && db.RepeatedSnapshotWins(event.Payload, repeated.UpdatedAt)
+				if repeated != nil && !wins {
+					result.Duplicates++
+					repeatedSkipped++
+					freshSnapshotSeen = true
+					continue
+				}
+				if adoptionState.duplicateOnly {
+					return fmt.Errorf("%w: adoption baseline retry contains fresh event %s",
+						db.ErrFederationIngestValidation, event.EventUID)
+				}
+				if adoptionState.overrideSnapshotAuthors {
+					event, err = db.CanonicalizeFederationSnapshotAuthors(event, boundActor)
+					if err != nil {
+						return err
+					}
+				}
+				if err := validateLegacyRelayAdmissionTx(ctx, tx, params.ProjectID, event); err != nil {
+					return err
+				}
+				if err := db.ValidateFederationBoundActorPayload(ctx, event, db.FederationBoundActorCheck{
+					BoundActor:                      boundActor,
+					AllowSnapshotAuthorPreservation: adoptionState.allowAuthorPreservation,
+					AdoptionBaseline:                adoptionState.allowAuthorPreservation || adoptionState.overrideSnapshotAuthors,
+					Known:                           db.FederationAttributionSQL{Tx: tx, ProjectID: params.ProjectID},
+				}); err != nil {
+					return err
+				}
+				if err := moveSnapshots.Validate(ctx, event, boundActor); err != nil {
+					return err
+				}
+				if freshSnapshotSeen && !db.IsFederationSnapshotEvent(event.Type) {
+					return fmt.Errorf("%w: non-snapshot event %s follows snapshot baseline in same batch",
+						db.ErrFederationIngestValidation, event.EventUID)
+				}
+				if repeated != nil {
+					// A newer copy becomes ordinary hub events, written after the
+					// batch's own events below.
+					current, err := federationIssueSnapshotPayload(ctx, tx, *repeated)
+					if err != nil {
+						return err
+					}
+					deltas, err := db.RepeatedSnapshotDeltas(event.Actor, jsontext.Value(current), event.Payload, repeatedLookups)
+					if err != nil {
+						return err
+					}
+					repeatedWinners = append(repeatedWinners, repeatedAdoptionSnapshot{issue: *repeated, event: event, deltas: deltas})
+					freshSnapshotSeen = true
+					seenBatch[event.EventUID] = event.ContentHash
+					continue
+				}
+				if err := rejectFreshCreateSnapshotForKnownIssue(ctx, tx, params.ProjectID, event, knownIssueUIDs); err != nil {
+					return err
+				}
+				if db.IsFederationSnapshotEvent(event.Type) {
+					freshSnapshotSeen = true
+				}
+				seenBatch[event.EventUID] = event.ContentHash
+				rememberIngestIssueUIDs(event, knownIssueUIDs)
+				switch event.Type {
+				case "issue.created":
+					batchIssueProjects[db.EventIssueUID(event.IssueUID)] = params.ProjectID
+				case "issue.moved":
+					batchIssueProjects[*event.IssueUID] = moveTo
+				}
+				moveSnapshots.ObservePrepared(event)
+				prepared = append(prepared, preparedFederationIngestEvent{
+					sourceEventID: input.SourceEventID, event: event,
+				})
+			}
+			cronValidator := db.NewCronReplayValidator(tx, true)
+			freshEvents := make([]db.RemoteEvent, 0, len(prepared))
+			for _, input := range prepared {
+				if !input.duplicate {
+					freshEvents = append(freshEvents, input.event)
+				}
+			}
+			if err := cronValidator.PrepareEvents(ctx, params.ProjectID, freshEvents); err != nil {
+				return err
+			}
+
+			// A repeated snapshot is not stored, but the links it adds still need
+			// the pushing spoke's authority over every project they touch.
+			for _, winner := range repeatedWinners {
+				freshEvents = append(freshEvents, winner.event)
+			}
+			allowPartial := params.AllowPartialNotEnrolled &&
+				params.AdoptionBaseline == "" &&
+				!adoptionState.allowAuthorPreservation &&
+				!adoptionState.overrideSnapshotAuthors &&
+				!adoptionState.duplicateOnly
+			refused, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
+			if err != nil {
+				return db.FinishTransactionRollback(ctx, err, tx.Rollback())
+			}
+			if len(refused) > 0 {
+				for _, input := range prepared {
+					if input.duplicate {
+						continue
+					}
+					if err := cronValidator.Validate(ctx, params.ProjectID, input.event); err != nil {
+						return err
+					}
+				}
+				result.RefusedEvents, result.PushCursorEventID = db.SummarizeRefusedFederationIngestEvents(params.Events, refused)
+				filteredPrepared := make([]preparedFederationIngestEvent, 0, len(prepared))
+				filteredFresh := make([]db.RemoteEvent, 0, len(freshEvents))
+				result.RequiredEventFeatures = required
+				for _, input := range prepared {
+					if _, isRefused := refused[input.event.EventUID]; isRefused {
+						if input.duplicate {
+							result.Duplicates--
+						}
+						continue
+					}
+					filteredPrepared = append(filteredPrepared, input)
+					if !input.duplicate {
+						filteredFresh = append(filteredFresh, input.event)
+					}
+					feature, featureErr := db.PayloadRequiredFeatures(input.event.Type, string(input.event.Payload))
+					if featureErr != nil {
+						return featureErr
+					}
+					if feature != "" {
+						result.RequiredEventFeatures = db.MergeEventFeatures(result.RequiredEventFeatures, feature)
+					}
+				}
+				prepared = filteredPrepared
+				if len(filteredFresh) > 0 {
+					cronValidator = db.NewCronReplayValidator(tx, true)
+					if err := cronValidator.PrepareEvents(ctx, params.ProjectID, filteredFresh); err != nil {
+						return err
+					}
+				}
+			}
+			linksAffected := false
+			cronAffected := false
+			fullReplay := false
+			var issueScope []string
+			seenScope := map[string]struct{}{}
+			addScope := func(eventType string, issueUID *string) {
+				if db.EventRequiredFeatures(eventType) == db.CronEventFeature {
+					cronAffected = true
+					return
+				}
+				uid := db.EventIssueUID(issueUID)
+				if uid == "" || strings.HasPrefix(eventType, "project.") {
+					fullReplay = true
+					return
+				}
+				if _, ok := seenScope[uid]; !ok {
+					seenScope[uid] = struct{}{}
+					issueScope = append(issueScope, uid)
+				}
+			}
+			for _, input := range prepared {
+				if input.duplicate {
+					continue
+				}
+				inserted, err := s.insertFederationEventTx(
+					ctx, tx, params.ProjectID, projectName, input.event, cronValidator,
+				)
+				if err != nil {
+					return err
+				}
+				if !inserted {
+					result.Duplicates++
+					continue
+				}
+				result.Accepted++
+				if db.FederationEventAffectsLinks(input.event.Type) {
 					linksAffected = true
 				}
-				result.Events = append(result.Events, event)
-				result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
-				// The change comes from the pushing spoke, so a claim another
-				// holder has on the issue is audited as for any pushed event.
-				auditEvents, err := s.annotateFederationIngestClaimWorkTx(ctx, tx, params.ProjectID, db.RemoteEvent{
-					EventUID: event.UID, OriginInstanceUID: params.SpokeInstanceUID, ProjectUID: projectUID, ProjectName: projectName,
-					IssueUID: insert.IssueUID, RelatedIssueUID: insert.RelatedIssueUID,
-					Type: delta.Type, Actor: winner.event.Actor, Payload: delta.Payload,
-				}, db.ClaimPrincipal{HolderInstanceUID: params.SpokeInstanceUID, Holder: params.BoundActor})
+				addScope(input.event.Type, input.event.IssueUID)
+				result.InsertedEventUIDs = append(result.InsertedEventUIDs, input.event.EventUID)
+				auditEvents, err := s.annotateFederationIngestClaimWorkTx(
+					ctx, tx, params.ProjectID, input.event, db.ClaimPrincipal{
+						HolderInstanceUID: params.SpokeInstanceUID,
+						Holder:            params.BoundActor,
+					},
+				)
 				if err != nil {
 					return err
 				}
@@ -442,40 +410,110 @@ func (s *Store) IngestFederationEvents(
 					result.InsertedEventUIDs = append(result.InsertedEventUIDs, auditEvent.UID)
 				}
 			}
-			result.Accepted++
-		}
-		if result.Accepted > 0 {
-			// The generated claim audit events are never link-bearing, so the
-			// accepted batch alone decides whether the binding-group link fold
-			// has any work to do.
-			if err := s.materializeFederatedProjectTx(ctx, tx, params.ProjectID, linksAffected, result.InsertedEventUIDs, cronValidator); err != nil {
-				return err
+			for _, winner := range repeatedWinners {
+				clock, err := db.RepeatedImportClock(ctx, tx, winner.issue.UID, db.EventHLCTimestamp{PhysicalMS: winner.event.HLCPhysicalMS, Counter: winner.event.HLCCounter})
+				if err != nil {
+					return err
+				}
+				addScope(winner.event.Type, &winner.issue.UID)
+				for _, delta := range winner.deltas {
+					insert := eventInsert{
+						ProjectID: params.ProjectID, ProjectUID: projectUID, ProjectName: projectName,
+						IssueID: &winner.issue.ID, IssueUID: &winner.issue.UID,
+						Type: delta.Type, Actor: delta.Actor, Payload: string(delta.Payload),
+						// The copy takes the place of the snapshot it replaces, so changes
+						// the home made after that snapshot replay after the copy.
+						HLC: &clock,
+					}
+					if delta.RelatedIssueUID != "" {
+						insert.RelatedIssueUID = &delta.RelatedIssueUID
+						// A peer the same push creates has no row yet; its UID is enough.
+						if peer, err := eventIssueByUID(ctx, tx, delta.RelatedIssueUID); err == nil {
+							insert.RelatedIssueID = &peer.ID
+						} else if !errors.Is(err, db.ErrNotFound) {
+							return err
+						}
+					}
+					event, err := s.insertEventTx(ctx, tx, insert)
+					if err != nil {
+						return err
+					}
+					if db.FederationEventAffectsLinks(delta.Type) {
+						linksAffected = true
+					}
+					result.Events = append(result.Events, event)
+					result.InsertedEventUIDs = append(result.InsertedEventUIDs, event.UID)
+					// The change comes from the pushing spoke, so a claim another
+					// holder has on the issue is audited as for any pushed event.
+					auditEvents, err := s.annotateFederationIngestClaimWorkTx(ctx, tx, params.ProjectID, db.RemoteEvent{
+						EventUID: event.UID, OriginInstanceUID: params.SpokeInstanceUID, ProjectUID: projectUID, ProjectName: projectName,
+						IssueUID: insert.IssueUID, RelatedIssueUID: insert.RelatedIssueUID,
+						Type: delta.Type, Actor: winner.event.Actor, Payload: delta.Payload,
+					}, db.ClaimPrincipal{HolderInstanceUID: params.SpokeInstanceUID, Holder: params.BoundActor})
+					if err != nil {
+						return err
+					}
+					result.Events = append(result.Events, auditEvents...)
+					for _, auditEvent := range auditEvents {
+						result.InsertedEventUIDs = append(result.InsertedEventUIDs, auditEvent.UID)
+					}
+				}
+				result.Accepted++
 			}
-		}
-		// A chunk whose snapshots were all skipped still advances the adoption.
-		// The retry of a consumed baseline has nothing left to advance.
-		if result.Accepted > 0 || (repeatedSkipped > 0 && !adoptionState.duplicateOnly) {
-			if !adoptionState.shouldDeferMarker {
-				err = consumeFederationAdoptionSnapshotAuthorMarker(ctx, tx, params.ProjectID, params.FederationEnrollmentID, params.SpokeInstanceUID)
-			} else {
-				err = recordFederationAdoptionBaselineProgress(ctx, tx, params.ProjectID, params.FederationEnrollmentID, params.SpokeInstanceUID, adoptionState.nextSourceEventID, adoptionState.endSourceEventID, adoptionState.deferAuthorPreservationGrant)
+			if result.Accepted > 0 {
+				// The generated claim audit events are never link-bearing, so the
+				// accepted batch alone decides whether the binding-group link fold
+				// has any work to do.
+				switch {
+				case fullReplay || (len(issueScope) == 0 && !cronAffected):
+					if err := s.materializeFederatedProjectTx(ctx, tx, params.ProjectID, linksAffected, result.InsertedEventUIDs, cronValidator); err != nil {
+						return err
+					}
+				case len(issueScope) == 0 && cronAffected:
+					if err := s.materializeCronOnlyTx(ctx, tx, params.ProjectID, cronValidator); err != nil {
+						return err
+					}
+				default:
+					if err := s.materializeFederatedProjectScopedTx(ctx, tx, params.ProjectID, federatedMaterializeOptions{
+						issueScope:        issueScope,
+						reconcileLinks:    linksAffected,
+						reconcileCron:     cronAffected,
+						acceptedEventUIDs: result.InsertedEventUIDs,
+						validator:         cronValidator,
+					}); err != nil {
+						return err
+					}
+				}
 			}
+			// A chunk whose snapshots were all skipped still advances the adoption.
+			// The retry of a consumed baseline has nothing left to advance.
+			if result.Accepted > 0 || (repeatedSkipped > 0 && !adoptionState.duplicateOnly) {
+				if !adoptionState.shouldDeferMarker {
+					err = consumeFederationAdoptionSnapshotAuthorMarker(ctx, tx, params.ProjectID, params.FederationEnrollmentID, params.SpokeInstanceUID)
+				} else {
+					err = recordFederationAdoptionBaselineProgress(ctx, tx, params.ProjectID, params.FederationEnrollmentID, params.SpokeInstanceUID, adoptionState.nextSourceEventID, adoptionState.endSourceEventID, adoptionState.deferAuthorPreservationGrant)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			result.InsertedEventUIDs, result.Events, err = db.RetainFederationEvents(ctx, result.InsertedEventUIDs, result.Events, func(ctx context.Context, ids []string) ([]db.Event, error) {
+				return eventsByUIDs(ctx, tx, params.ProjectID, ids)
+			})
 			if err != nil {
 				return err
 			}
-		}
-		result.InsertedEventUIDs, result.Events, err = db.RetainFederationEvents(ctx, result.InsertedEventUIDs, result.Events, func(ctx context.Context, ids []string) ([]db.Event, error) {
-			return eventsByUIDs(ctx, tx, params.ProjectID, ids)
+			if err := db.RecordFederationCurrentProjectResets(ctx, tx, result.InsertedEventUIDs, nil); err != nil {
+				return err
+			}
+			result.Resets = resets.Resets
+			return nil
 		})
-		if err != nil {
-			return err
-		}
-		if err := db.RecordFederationCurrentProjectResets(ctx, tx, result.InsertedEventUIDs, nil); err != nil {
-			return err
-		}
-		result.Resets = resets.Resets
-		return nil
-	})
+	}
+	err := run(moveBatch)
+	if !moveBatch && errors.Is(err, errNeedsExclusiveOwnershipLock) {
+		err = run(true)
+	}
 	return result, err
 }
 
@@ -953,18 +991,62 @@ func payloadLinks(event db.RemoteEvent) ([]payloadLink, error) {
 	return payload.Links, nil
 }
 
+func federationIngestKnownIssueUIDSet(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	events []db.FederationIngestEvent,
+) (map[string]struct{}, error) {
+	candidates := map[string]struct{}{}
+	for _, input := range events {
+		if !strings.HasPrefix(input.Event.Type, "issue.") {
+			continue
+		}
+		event := input.Event
+		if len(event.Payload) == 0 {
+			event.Payload = jsontext.Value(`{}`)
+		}
+		if uid := db.EventIssueUID(event.IssueUID); uid != "" {
+			candidates[uid] = struct{}{}
+		}
+		refs, err := payloadReferencedIssueUIDs(event, db.PayloadMap(event.Payload))
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs {
+			if ref != "" {
+				candidates[ref] = struct{}{}
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return map[string]struct{}{}, nil
+	}
+	scope := make([]string, 0, len(candidates))
+	for uid := range candidates {
+		scope = append(scope, uid)
+	}
+	return currentFederatedIssueUIDSet(ctx, tx, projectID, scope...)
+}
+
 func currentFederatedIssueUIDSet(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
+	scope ...string,
 ) (map[string]struct{}, error) {
-	output, err := materializedIssueUIDSet(ctx, tx, projectID)
+	output, err := materializedIssueUIDSet(ctx, tx, projectID, scope...)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT issue_uid FROM events
-WHERE project_id=$1 AND issue_uid IS NOT NULL AND type IN ('issue.created','issue.snapshot','issue.moved')`,
-		projectID)
+	query := `SELECT issue_uid FROM events
+WHERE project_id=$1 AND issue_uid IS NOT NULL AND type IN ('issue.created','issue.snapshot','issue.moved')`
+	args := []any{projectID}
+	if len(scope) > 0 {
+		query += ` AND issue_uid = ANY($2::text[])`
+		args = append(args, scope)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
@@ -983,8 +1065,15 @@ func materializedIssueUIDSet(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
+	scope ...string,
 ) (map[string]struct{}, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT uid FROM issues WHERE project_id=$1`, projectID)
+	query := `SELECT uid FROM issues WHERE project_id=$1`
+	args := []any{projectID}
+	if len(scope) > 0 {
+		query += ` AND uid = ANY($2::text[])`
+		args = append(args, scope)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}

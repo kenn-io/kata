@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"math"
+	"sync"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
@@ -13,15 +14,85 @@ import (
 // checkpoint is assembled or measured.
 const relayCheckpointEventPage = 500
 
+type relayMeasureFlights struct {
+	mu        sync.Mutex
+	byProject map[int64]*relayMeasureFlight
+}
+
+type relayMeasureFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	size    db.RelayCheckpointSize
+	err     error
+}
+
 // RelayCheckpointSize measures the signed checkpoint this root would build for
 // the project now, from the same records and serialization as creation,
 // without writing baseline events or a checkpoint.
 func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
+	flights := d.relayMeasureFlights
+	flights.mu.Lock()
+	if flights.byProject == nil {
+		flights.byProject = make(map[int64]*relayMeasureFlight)
+	}
+	flight := flights.byProject[projectID]
+	if flight == nil {
+		flightCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		flight = &relayMeasureFlight{done: make(chan struct{}), cancel: cancel}
+		flights.byProject[projectID] = flight
+		go func() {
+			size, err := d.relayCheckpointSize(flightCtx, projectID)
+			flights.mu.Lock()
+			flight.size, flight.err = size, err
+			if flights.byProject[projectID] == flight {
+				delete(flights.byProject, projectID)
+			}
+			close(flight.done)
+			flights.mu.Unlock()
+			cancel()
+		}()
+	}
+	flight.waiters++
+	flights.mu.Unlock()
+	select {
+	case <-flight.done:
+		return flight.size, flight.err
+	case <-ctx.Done():
+		flights.mu.Lock()
+		flight.waiters--
+		if flight.waiters == 0 {
+			if flights.byProject[projectID] == flight {
+				delete(flights.byProject, projectID)
+			}
+			flight.cancel()
+		}
+		flights.mu.Unlock()
+		return db.RelayCheckpointSize{}, ctx.Err()
+	}
+}
+
+func (d *Store) relayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
+	// Each measurement holds one of four pool connections; one turn leaves room for writes.
+	if err := d.relayMeasureTurn.acquire(ctx); err != nil {
+		return db.RelayCheckpointSize{}, err
+	}
+	defer d.relayMeasureTurn.release()
 	var size db.RelayCheckpointSize
-	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+	err := d.RetryTransient(ctx, func() error {
+		tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
 		project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=?`, projectID))
 		if err != nil {
 			return err
+		}
+		if d.relayMeasureStage != nil {
+			if err := d.relayMeasureStage(ctx); err != nil {
+				return err
+			}
 		}
 		actor, err := relayCheckpointActorBoundTx(ctx, tx, projectID)
 		if err != nil {
@@ -112,8 +183,9 @@ func (d *Store) relayCheckpointIssuesTx(ctx context.Context, tx *sql.Tx, project
 // or above it are the current-state records a checkpoint creation just wrote.
 func (d *Store) relayCheckpointRecordsTx(ctx context.Context, tx *sql.Tx, project db.Project, boundaryID int64) (db.RelayCheckpointRecords, error) {
 	var records db.RelayCheckpointRecords
+	ownIssues := make(map[string]bool)
 	crosses := func(event db.RemoteEvent) (bool, error) {
-		return relayEventCrossesProjectTx(ctx, tx, project.ID, event)
+		return relayEventCrossesProjectCachedTx(ctx, tx, project.ID, event, ownIssues)
 	}
 	for after := int64(0); ; {
 		events, err := relayCheckpointEventPageTx(ctx, tx, project.ID, after)

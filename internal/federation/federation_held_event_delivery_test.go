@@ -30,7 +30,7 @@ func newHeldEventSpoke(t *testing.T, backend string, hub *testenv.Env, projects 
 	require.NoError(t, err)
 	credentials := newMoveCredentialStore()
 	var localProjects []db.Project
-	for _, project := range projects[:2] {
+	for _, project := range projects {
 		local, err := spoke.CreateProjectWithUID(ctx, project.Name, project.UID)
 		require.NoError(t, err)
 		localProjects = append(localProjects, local)
@@ -49,7 +49,7 @@ func TestSyncFederationHeldEditsAfterDestinationReset(t *testing.T) {
 			t.Run(backend, func(t *testing.T) {
 				ctx := t.Context()
 				hub, projects := newMoveDeliveryHub(t, "link-source", "link-destination", "link-absent")
-				spoke, localProjects, credentials := newHeldEventSpoke(t, backend, hub, projects)
+				spoke, localProjects, credentials := newHeldEventSpoke(t, backend, hub, projects[:2])
 				t.Cleanup(func() { _ = spoke.Close() })
 				sync := func(index int) error {
 					binding, err := spoke.FederationBindingByProject(ctx, localProjects[index].ID)
@@ -110,7 +110,7 @@ func TestSyncAfterApprovedMoveReturnsBeforeLeave(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
 			hub, projects := newMoveDeliveryHub(t, "leave-source", "leave-target", "leave-away")
-			spoke, local, credentials := newHeldEventSpoke(t, backend, hub, projects)
+			spoke, local, credentials := newHeldEventSpoke(t, backend, hub, projects[:2])
 			t.Cleanup(func() { _ = spoke.Close() })
 			sync := func(index int) error {
 				binding, err := spoke.FederationBindingByProject(ctx, local[index].ID)

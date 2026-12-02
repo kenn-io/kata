@@ -214,19 +214,21 @@ func TestFederationPassLogsWhyItPollsTheHub(t *testing.T) {
 
 // front starts a server that sends each request to serve along with a proxy
 // to the hub, and returns its URL.
-func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
+func frontFederationHub(t *testing.T, hubURL string, modify func(*http.Response) error, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
 	t.Helper()
-	target, err := url.Parse(h.hubURL)
+	target, err := url.Parse(hubURL)
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
-	proxy.ModifyResponse = func(response *http.Response) error {
-		h.hideWatch(response)
-		return nil
-	}
+	proxy.ModifyResponse = modify
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r, proxy) }))
 	t.Cleanup(front.Close)
 	return front.URL
+}
+
+func (h *hubSpokeHarness) front(t *testing.T, serve func(http.ResponseWriter, *http.Request, http.Handler)) string {
+	t.Helper()
+	return frontFederationHub(t, h.hubURL, func(response *http.Response) error { h.hideWatch(response); return nil }, serve)
 }
 
 // bindThrough points the spoke's binding and credential at a front server, as

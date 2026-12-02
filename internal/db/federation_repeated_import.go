@@ -157,18 +157,29 @@ func RepeatedImportClock(ctx context.Context, q federationHistoryQuery, issueUID
 // brings the hub's. The next sync cycle pulls and then repeats the push.
 var ErrFederationPushAwaitsPull = errors.New("federation push waits for the hub's history of issues it already held")
 
+// SupersededFederationSnapshotsResult describes the snapshot rows deleted by
+// AcknowledgeSupersededFederationSnapshots. IssueUIDs holds the distinct
+// non-empty issue UIDs from the deleted rows unless FullScope is true (a
+// deleted row had no issue UID and requires a full project reconciliation).
+type SupersededFederationSnapshotsResult struct {
+	Deleted   int64
+	IssueUIDs []string
+	FullScope bool
+}
+
 // AcknowledgeSupersededFederationSnapshots deletes a spoke's own adoption
 // snapshots that the hub did not store because its project already held the
-// issues, and reports how many it deleted. The spoke then replays only what
-// the hub holds, so the two agree. Only this home's own issue.snapshot events
-// qualify, and deleting them again is a no-op.
+// issues, and returns the deleted count and affected issue UIDs from the same
+// DELETE statement. The spoke then reconciles only what the hub holds, so the
+// two agree. Only this home's own issue.snapshot events qualify, and deleting
+// them again is a no-op.
 //
 // A snapshot is deleted only when the log holds another creation of its issue,
 // which a pull brings from the hub. That creation can be another home's, this
 // home's own from an earlier adoption, or a move into the project. Without one
 // the snapshot is the home's only record of the issue, and the function
 // changes nothing and returns ErrFederationPushAwaitsPull.
-func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, eventUIDs []string) (int64, error) {
+func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, eventUIDs []string) (SupersededFederationSnapshotsResult, error) {
 	for chunk := range slices.Chunk(eventUIDs, 500) {
 		slots, args := make([]string, len(chunk)), []any{projectID, originInstanceUID}
 		for i, uid := range chunk {
@@ -183,13 +194,14 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
  AND s.type='issue.snapshot'`+named+` AND NOT EXISTS (SELECT 1 FROM events r WHERE r.issue_uid=s.issue_uid
  AND r.id<>s.id AND r.type IN ('issue.created','issue.snapshot','issue.moved')) LIMIT 1`, args...).Scan(&waiting)
 		if err == nil {
-			return 0, ErrFederationPushAwaitsPull
+			return SupersededFederationSnapshotsResult{}, ErrFederationPushAwaitsPull
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return 0, fmt.Errorf("check superseded federation snapshots: %w", err)
+			return SupersededFederationSnapshotsResult{}, fmt.Errorf("check superseded federation snapshots: %w", err)
 		}
 	}
-	var deleted int64
+	var out SupersededFederationSnapshotsResult
+	seen := map[string]struct{}{}
 	for chunk := range slices.Chunk(eventUIDs, 500) {
 		slots, args := make([]string, len(chunk)), []any{projectID, originInstanceUID}
 		for i, uid := range chunk {
@@ -197,16 +209,38 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
 			args = append(args, uid)
 		}
 		//nolint:gosec // G202: the concatenated SQL fragments contain no user data.
-		result, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND origin_instance_uid=$2
- AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`)`, args...)
+		rows, err := tx.QueryContext(ctx, `DELETE FROM events WHERE project_id=$1 AND origin_instance_uid=$2
+ AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`) RETURNING issue_uid`, args...)
 		if err != nil {
-			return 0, fmt.Errorf("drop superseded federation snapshots: %w", err)
+			return SupersededFederationSnapshotsResult{}, fmt.Errorf("drop superseded federation snapshots: %w", err)
 		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return 0, fmt.Errorf("drop superseded federation snapshots: %w", err)
+		for rows.Next() {
+			var issueUID sql.NullString
+			if err := rows.Scan(&issueUID); err != nil {
+				_ = rows.Close()
+				return SupersededFederationSnapshotsResult{}, fmt.Errorf("scan dropped superseded federation snapshot issue: %w", err)
+			}
+			out.Deleted++
+			uid := strings.TrimSpace(issueUID.String)
+			if !issueUID.Valid || uid == "" {
+				out.FullScope = true
+				continue
+			}
+			if _, ok := seen[uid]; !ok {
+				seen[uid] = struct{}{}
+				out.IssueUIDs = append(out.IssueUIDs, uid)
+			}
 		}
-		deleted += count
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return SupersededFederationSnapshotsResult{}, fmt.Errorf("iterate dropped superseded federation snapshots: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return SupersededFederationSnapshotsResult{}, fmt.Errorf("close dropped superseded federation snapshots: %w", err)
+		}
 	}
-	return deleted, nil
+	if out.FullScope {
+		out.IssueUIDs = nil
+	}
+	return out, nil
 }
