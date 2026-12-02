@@ -124,6 +124,10 @@ type searchConfigError struct{ error }
 
 func (e searchConfigError) Unwrap() error { return e.error }
 
+type searchConfigWriteError struct{ error }
+
+func (e searchConfigWriteError) Unwrap() error { return e.error }
+
 var errSearchProviderOverride = errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
 var errDanglingConfigLink = errors.New("is a symlink to a missing file; create its target or remove the link, then rerun")
 
@@ -189,10 +193,10 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		}
 		if !bytes.Equal(original, proposed) {
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return err
+				return searchConfigWriteError{err}
 			}
 			if err := atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink()); err != nil {
-				return err
+				return searchConfigWriteError{err}
 			}
 		}
 		applied = true
@@ -632,6 +636,11 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 				failure = "The config.toml link points to a missing file. Create its target or remove the link, then try again."
 			} else if _, ok := errors.AsType[searchConfigError](err); ok {
 				failure = "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."
+			} else if _, ok := errors.AsType[searchConfigWriteError](err); ok {
+				failure = "Couldn't save search settings. Check the configuration directory, then try again."
+				if errors.Is(err, os.ErrPermission) {
+					failure = "Couldn't save search settings. Check the configuration directory permissions, then try again."
+				}
 			}
 			s.mu.Lock()
 			s.job.State, s.job.Error = "failed", failure

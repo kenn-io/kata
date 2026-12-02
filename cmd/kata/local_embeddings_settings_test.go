@@ -318,6 +318,34 @@ func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsTurnOnUnwritableConfig(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	oldEndpoint := localEmbeddingsEndpoint
+	t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
+	localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+		if opts.SkipOllama {
+			return "http://localhost:1235/v1", nil
+		}
+		return "http://localhost:1234/v1", nil
+	}
+	require.NoError(t, os.Chmod(home, 0o500))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(home, 0o700)) })
+	probe := filepath.Join(home, "write-probe")
+	if err := os.WriteFile(probe, nil, 0o600); err == nil {
+		require.NoError(t, os.Remove(probe))
+		t.Skip("directory permissions are not enforced")
+	} else {
+		require.ErrorIs(t, err, os.ErrPermission)
+	}
+	var run func(context.Context)
+	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	run(t.Context())
+	require.Equal(t, "failed", setup.job.State)
+	require.Equal(t, "Couldn't save search settings. Check the configuration directory permissions, then try again.", setup.job.Error)
+}
+
 func TestSharedChoiceDaemonStartup(t *testing.T) {
 	for _, scenario := range []string{"vector path directory", "preflight", "enabled"} {
 		t.Run(scenario, func(t *testing.T) {
