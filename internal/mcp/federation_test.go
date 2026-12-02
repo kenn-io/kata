@@ -20,7 +20,7 @@ func TestLeaseToolsArePublished(t *testing.T) {
 	for _, tool := range result.Tools {
 		names[tool.Name] = true
 	}
-	for _, name := range []string{"kata.lease", "kata.lease_force_release", "kata.lease_status", "kata.lease_steal"} {
+	for _, name := range []string{"kata_lease", "kata_lease_force_release", "kata_lease_status", "kata_lease_steal"} {
 		require.True(t, names[name], name)
 	}
 }

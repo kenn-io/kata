@@ -101,9 +101,13 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 				if loaded[definition.section] {
 					options.LoadedSections.selectSection(definition.section)
 				}
+				tools := make([]string, len(definition.tools))
+				for i, name := range definition.tools {
+					tools[i] = publicToolName(name)
+				}
 				return successResult(), ToolSectionOutput{
 					Section: definition.section, Available: definition.available,
-					Loaded: loaded[definition.section], Tools: append([]string(nil), definition.tools...),
+					Loaded: loaded[definition.section], Tools: tools,
 				}, nil
 			})
 	}

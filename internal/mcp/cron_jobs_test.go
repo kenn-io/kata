@@ -76,8 +76,8 @@ func TestCronProgressiveDiscovery(t *testing.T) {
 	require.Equal(t, true, loaded["loaded"])
 	after, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Contains(t, toolNames(after.Tools), "kata.cron_job_create")
-	require.NotContains(t, toolNames(after.Tools), "kata.create")
+	require.Contains(t, toolNames(after.Tools), "kata_cron_job_create")
+	require.NotContains(t, toolNames(after.Tools), "kata_create")
 	require.Equal(t, loaded, cronOK(t, s, "load_cron", map[string]any{}))
 }
 func TestCronUIDHelperHasNoDaemonMutation(t *testing.T) {

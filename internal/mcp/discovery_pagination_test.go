@@ -54,7 +54,7 @@ func TestMCPDiscoveryPagination(t *testing.T) {
 			seen := map[string]bool{}
 			for i := 0; i < tc.count; i++ {
 				args := map[string]any{"limit": 1, "include_total": true, "cursor": cursor}
-				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.list", Arguments: args})
+				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_list", Arguments: args})
 				require.NoError(t, err)
 				require.False(t, result.IsError, "%s", mustJSON(t, result))
 				var page struct {
@@ -81,11 +81,11 @@ func TestMCPDiscoveryPagination(t *testing.T) {
 				}
 			}
 			require.Len(t, seen, tc.count)
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{"priority_unset": true, "project": p.Name, "include_total": true}})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"priority_unset": true, "project": p.Name, "include_total": true}})
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%s", mustJSON(t, result))
 			require.Equal(t, float64(1), result.StructuredContent.(map[string]any)["total"])
-			result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{"priority_unset": true, "priority": 0}})
+			result, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"priority_unset": true, "priority": 0}})
 			require.NoError(t, err)
 			require.True(t, result.IsError)
 		})
@@ -94,7 +94,7 @@ func TestMCPDiscoveryPagination(t *testing.T) {
 	cursor := ""
 	seen := map[string]bool{}
 	for i := range 6 {
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.search", Arguments: map[string]any{"query": "needle", "mode": "lexical", "limit": 1, "cursor": cursor}})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "needle", "mode": "lexical", "limit": 1, "cursor": cursor}})
 		require.NoError(t, err)
 		require.False(t, result.IsError, "%s", mustJSON(t, result))
 		page := result.StructuredContent.(map[string]any)

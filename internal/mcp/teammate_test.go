@@ -48,10 +48,10 @@ func TestMCPTeammateSharedCalls(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, handle := range []string{"reviewer-7", "implementer-3", ""} {
 		wg.Go(func() {
-			for _, tool := range []string{"kata.comment", "kata.create"} {
+			for _, tool := range []string{"kata_comment", "kata_create"} {
 				key := tool + handle
 				args := map[string]any{"ref": "abc1", "body": "progress", "teammate": handle, "idempotency_key": key}
-				if tool == "kata.create" {
+				if tool == "kata_create" {
 					delete(args, "ref")
 					args["title"] = "New work"
 					args["metadata"] = map[string]any{"context": "keep"}
@@ -59,7 +59,7 @@ func TestMCPTeammateSharedCalls(t *testing.T) {
 				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: tool, Arguments: args})
 				require.NoError(t, err)
 				require.False(t, result.IsError, "%s", mustJSON(t, result))
-				if tool == "kata.comment" {
+				if tool == "kata_comment" {
 					comment := result.StructuredContent.(map[string]any)["comment"].(map[string]any)
 					require.Equal(t, "coordinator", comment["author"])
 					if handle != "" {
@@ -76,9 +76,9 @@ func TestMCPTeammateSharedCalls(t *testing.T) {
 	require.Len(t, requests, 6)
 	for key, body := range requests {
 		require.Equal(t, "coordinator", body["actor"])
-		handle := strings.TrimPrefix(strings.TrimPrefix(key, "kata.comment"), "kata.create")
+		handle := strings.TrimPrefix(strings.TrimPrefix(key, "kata_comment"), "kata_create")
 		attribution := body
-		if strings.HasPrefix(key, "kata.create") {
+		if strings.HasPrefix(key, "kata_create") {
 			attribution = body["metadata"].(map[string]any)
 			require.Equal(t, "keep", attribution["context"])
 		}
@@ -89,7 +89,7 @@ func TestMCPTeammateSharedCalls(t *testing.T) {
 		}
 	}
 	mu.Unlock()
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.comment", Arguments: map[string]any{"ref": "other-project#abc1", "body": "progress", "teammate": "reviewer-7", "idempotency_key": "outside"}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_comment", Arguments: map[string]any{"ref": "other-project#abc1", "body": "progress", "teammate": "reviewer-7", "idempotency_key": "outside"}})
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	mu.Lock()
@@ -115,13 +115,13 @@ func TestMCPTeammateRejectsOldDaemonBeforePost(t *testing.T) {
 	require.NoError(t, err)
 	session := connectTestServerWithClient(t, client)
 	for _, handle := range []string{"reviewer-7", "bad/handle"} {
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.comment", Arguments: map[string]any{"ref": "abc1", "body": "progress", "teammate": handle, "idempotency_key": handle}})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_comment", Arguments: map[string]any{"ref": "abc1", "body": "progress", "teammate": handle, "idempotency_key": handle}})
 		require.NoError(t, err)
 		require.True(t, result.IsError)
 		require.Contains(t, string(mustJSON(t, result)), "teammate")
 	}
 	require.Zero(t, posts.Load())
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.comment", Arguments: map[string]any{"ref": "abc1", "body": "progress", "idempotency_key": "legacy"}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_comment", Arguments: map[string]any{"ref": "abc1", "body": "progress", "idempotency_key": "legacy"}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	require.Equal(t, int32(1), posts.Load())
@@ -174,7 +174,7 @@ func TestMCPTeammateStartupFallbackAndMetadata(t *testing.T) {
 			mu.Lock()
 			before := len(requests)
 			mu.Unlock()
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.create", Arguments: args})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_create", Arguments: args})
 			require.NoError(t, err)
 			require.Equal(t, tc.fail, result.IsError, "%s", mustJSON(t, result))
 			mu.Lock()
@@ -202,7 +202,7 @@ func TestMCPTeammateStartupFallbackAndMetadata(t *testing.T) {
 		if tc.override != nil {
 			args["teammate"] = tc.override
 		}
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.comment", Arguments: args})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_comment", Arguments: args})
 		require.NoError(t, err)
 		require.False(t, result.IsError, "%s", mustJSON(t, result))
 		mu.Lock()

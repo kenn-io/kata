@@ -139,7 +139,7 @@ func New(options Options) (*sdkmcp.Server, error) {
 			Source: mcpicon.Source, MIMEType: "image/png", Sizes: []string{"256x256"},
 		}},
 	}, &sdkmcp.ServerOptions{
-		Instructions: "Use returned web_url values when linking to issues. Use Kata to search before creating work, claim actionable issues with ttl_seconds and renew before expiry by claiming again without if_unowned, comment with findings, and close only with evidence. All tools are fixed to " + scopeDescription + " and actor " + options.Actor + `. Call kata.skills with {"name":"workflow"} before your first write; call it with no arguments to list the other guides.`,
+		Instructions: "Use returned web_url values when linking to issues. Use Kata to search before creating work, claim actionable issues with ttl_seconds and renew before expiry by claiming again without if_unowned, comment with findings, and close only with evidence. All tools are fixed to " + scopeDescription + " and actor " + options.Actor + `. Call kata_skills with {"name":"workflow"} before your first write; call it with no arguments to list the other guides.`,
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Tools: &sdkmcp.ToolCapabilities{ListChanged: true},
 		},
@@ -153,6 +153,7 @@ func New(options Options) (*sdkmcp.Server, error) {
 		options.ObserveToolCall,
 	))
 	server.AddReceivingMiddleware(cacheHintsMiddleware)
+	server.AddReceivingMiddleware(toolNameMiddleware)
 	if options.Events {
 		if err := registerNativeEvents(server, options.Client, options.LongRunningClient, options.Scope); err != nil {
 			return nil, err
@@ -164,6 +165,31 @@ func New(options Options) (*sdkmcp.Server, error) {
 	registerSkillsTool(server)
 	registerToolSearch(server, options)
 	return server, nil
+}
+
+func publicToolName(name string) string {
+	if strings.HasPrefix(name, "kata.") {
+		return "kata_" + strings.TrimPrefix(name, "kata.")
+	}
+	return name
+}
+
+func internalToolName(name string) string {
+	if strings.HasPrefix(name, "kata_") {
+		return "kata." + strings.TrimPrefix(name, "kata_")
+	}
+	return name
+}
+
+func toolNameMiddleware(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+	return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
+		if method == "tools/call" {
+			if call, ok := request.(*sdkmcp.CallToolRequest); ok {
+				call.Params.Name = publicToolName(call.Params.Name)
+			}
+		}
+		return next(ctx, method, request)
+	}
 }
 
 func toolAdmissionMiddleware(limiter *rate.Limiter, concurrent chan struct{}, observe func()) sdkmcp.Middleware {
@@ -256,7 +282,7 @@ func addTool[In, Out any](
 	handler sdkmcp.ToolHandlerFor[In, Out],
 ) {
 	sdkmcp.AddTool(server, &sdkmcp.Tool{
-		Name:         name,
+		Name:         publicToolName(name),
 		Title:        title,
 		Description:  description,
 		Annotations:  annotations,

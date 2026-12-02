@@ -23,3 +23,31 @@ func TestHTTPHandlerHostPolicy(t *testing.T) {
 		require.Equal(t, want, recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestDottedToolCallOverHTTP(t *testing.T) {
+	_, client := newRecordingDaemon(t)
+	handler := newTestHTTPHandler(t, client, boundTestScope(t))
+	t.Run("current", func(t *testing.T) {
+		request := currentRequest("tools/call", "kata.skills", eventsRPC("tools/call", `"name":"kata.skills","arguments":{}`))
+		recorder, wire := serve(handler, request)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		require.NotContains(t, wire, "error")
+		require.Contains(t, wire, "result")
+	})
+	t.Run("legacy", func(t *testing.T) {
+		init := currentRequest("initialize", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"legacy","version":"1"}}}`)
+		init.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+		init.Header.Del("Mcp-Method")
+		recorder, _ := serve(handler, init)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		session := recorder.Header().Get("Mcp-Session-Id")
+		require.NotEmpty(t, session)
+		request := currentRequest("tools/call", "", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kata.skills","arguments":{}}}`)
+		request.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+		request.Header.Del("Mcp-Method")
+		request.Header.Set("Mcp-Session-Id", session)
+		recorder, _ = serve(handler, request)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		require.Contains(t, recorder.Body.String(), `"result"`)
+	})
+}

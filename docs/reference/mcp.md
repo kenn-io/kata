@@ -245,11 +245,11 @@ the issue's current project remain inside the startup scope, and retained
 references also work as relationship and closure evidence targets. Returned
 references and delete or purge confirmations always use the current project
 and short ID, and reads and writes keep that boundary even if an issue moves
-during a call. By default, `kata.move` moves the issue along with its active
+during a call. By default, `kata_move` moves the issue along with its active
 descendants and lists every moved issue; pass `single: true` to move only the
 selected issue or `dry_run: true` to preview. If any descendant belongs to an
 excluded project, the subtree move fails atomically. Against a daemon older
-than API `0.35.0`, `kata.move` requires `single: true` instead of silently
+than API `0.35.0`, `kata_move` requires `single: true` instead of silently
 moving only the root. The daemon remains authoritative for authentication,
 attribution, revision checks, federation trust, claims, and mutation policy.
 Because daemon prose can name children, siblings, and prior closes in other
@@ -258,7 +258,7 @@ projects, scoped servers replace close-guard refusal messages
 scope-safe guidance.
 
 You can pass `--teammate` or set `KATA_TEAMMATE` to configure a default
-participant attribution for the process. `kata.comment` and `kata.create` also
+participant attribution for the process. `kata_comment` and `kata_create` also
 accept a per-call `teammate` override, and passing an explicit empty value
 suppresses the startup default. Use the per-call value when sibling agents
 share one MCP process so one participant's handle cannot leak into another
@@ -267,30 +267,30 @@ the teammate in initial `metadata.teammate`, while comments store it in their
 dedicated field.
 
 The MCP server still starts against its documented baseline daemon. When a
-`kata.comment` call includes a nonempty teammate, the server checks for API
+`kata_comment` call includes a nonempty teammate, the server checks for API
 `0.18.0` before mutating and returns a tool error explaining the API
 requirement if the daemon is older. Calls without a teammate keep their
 existing compatibility floor.
 
-With daemon API `0.28.0` or newer, `kata.comment` accepts `reply_to` (a
+With daemon API `0.28.0` or newer, `kata_comment` accepts `reply_to` (a
 comment handle or full UID), `kind` (`reply`, `confirm`, `refute`, or
 `supersede`, where `reply` is a general response and `confirm` asserts
 verification or reproduction), and an optional `force` flag to bypass
 duplicate-reply rejection. The required `idempotency_key` includes the
-resolved target and kind in its request identity. `kata.show` accepts
+resolved target and kind in its request identity. `kata_show` accepts
 `thread`, `inbound`, `kind`, and `since` selectors and returns handles, reply
 lines, backlinks, and edit state. Thread results keep their root inside the
-requested comment limit and report truncation. Use a comment's `author_filter` as the `inbound` author. A `kata.digest` actor's `actor_filters` contains the exact values to pass to its `actors` filter. Use a `kata.audit_closes` row's `actor_filter` as its `actor` filter. Endpoint identities and
+requested comment limit and report truncation. Use a comment's `author_filter` as the `inbound` author. A `kata_digest` actor's `actor_filters` contains the exact values to pass to its `actors` filter. Use a `kata_audit_closes` row's `actor_filter` as its `actor` filter. Endpoint identities and
 backlinks stay inside the server's fixed startup project UID scope, even after
 project moves or renames. See the [CLI reference](cli.md#issue-lifecycle) for
 selector behavior, reply validation, and handle syntax.
 
-When a lexical multi-word `kata.search` returns an empty first page, it
+When a lexical multi-word `kata_search` returns an empty first page, it
 includes
 `hints: [{"code": "every_word_required", "message": "no issue contains every word; search again with fewer words"}]`,
 even when status or label filters are set.
 
-`kata.search` also accepts optional `status: "open"` or `status: "closed"`, or
+`kata_search` also accepts optional `status: "open"` or `status: "closed"`, or
 you can omit it to search both statuses. It combines with labels and the
 selected search mode across every project in scope; empty or other status
 values are invalid. A status-filtered call checks for API `0.20.0` before
@@ -301,7 +301,7 @@ single-project lexical pagination described in
 
 ## Exhaustive issue discovery
 
-`kata.list` returns `issues`, `complete`, `truncated`, and `next_cursor` when
+`kata_list` returns `issues`, `complete`, `truncated`, and `next_cursor` when
 another page exists. Its default limit is 20 and its maximum is 100. To fetch
 the next page, pass `next_cursor` back as `cursor` with the same filters. The
 default `sort: "created"` orders newest creations first, and `sort: "oldest"`
@@ -313,7 +313,7 @@ Each row includes `scheduled_on_date` and `deadline_on_date` when the issue
 carries `scheduled_on` or `deadline_on` metadata, formatted as `YYYY-MM-DD`
 calendar dates resolved as described in
 [Calendar dates on issue rows](metadata.md#calendar-dates-on-issue-rows).
-Daemons older than API `0.36.0` omit these fields. `kata.list` takes no date
+Daemons older than API `0.36.0` omit these fields. `kata_list` takes no date
 filter; compare the row dates yourself.
 
 Pass `include_total: true` to request `total`, which counts all matching
@@ -323,7 +323,7 @@ the same filters and authorization scope as the page. Set
 with `priority` or `max_priority`. `priority: null` still means no
 exact-priority filter, and `max_priority` excludes issues with no priority.
 
-A single-project `kata.search` with explicit `mode: "lexical"` supports the
+A single-project `kata_search` with explicit `mode: "lexical"` supports the
 same `cursor`, `next_cursor`, and `complete` fields in oldest-creation order
 and requires API `0.27.0`. Other search modes and multi-project searches
 return ranked, bounded results without continuation. Check `complete` before
@@ -340,14 +340,14 @@ Stop only when `complete` is `true`.
 
 ## Find tools for a task
 
-In Kata 0.23.0 and later, you can call `kata.search_tools` to find an
+In Kata 0.23.0 and later, you can call `kata_search_tools` to find an
 operation without knowing which section owns it. For example:
 
 ```json
 {"query":"add a comment to an issue","limit":3}
 ```
 
-`kata.search_tools` searches tool metadata, while `kata.search` searches issue
+`kata_search_tools` searches tool metadata, while `kata_search` searches issue
 data. Discovery works before you load any sections and returns the same ranked
 results afterward. It does not call issue APIs, run CLI commands, or activate
 public sections.
@@ -358,7 +358,7 @@ reports its name, JSON `types`, and whether it is unconditionally required; an
 empty types list means you need to consult the full schema. Call the returned
 loader if present, refresh `tools/list`, and read the tool's `inputSchema` for
 full constraints, conditional requirements, and nested inputs. Loaders are
-safe to call again. For any returned guide name, call `kata.skills` with that
+safe to call again. For any returned guide name, call `kata_skills` with that
 `name`.
 
 `query` must be non-blank UTF-8 text of at most 512 bytes. Omit `limit` to get
@@ -376,8 +376,8 @@ permission to invoke it.
 
 ## Progressive tool catalog
 
-At startup, the catalog exposes read-only section loaders, `kata.skills`, and
-(in Kata 0.23.0 and later) `kata.search_tools`. Call the loader you need, then
+At startup, the catalog exposes read-only section loaders, `kata_skills`, and
+(in Kata 0.23.0 and later) `kata_search_tools`. Call the loader you need, then
 refresh the tool list when the server sends the standard
 `notifications/tools/list_changed` notification. That keeps only the detailed
 typed tools for your current task in the model context instead of loading
@@ -392,45 +392,45 @@ flags and fall outside these default catalogs.
 
 | Loader | Detailed tools |
 | --- | --- |
-| `kata.load_issue_discovery` | `kata.search`, `kata.list`, `kata.show`, `kata.ready`, `kata.next`, `kata.labels`, `kata.graph` |
-| `kata.load_issue_mutation` | `kata.create`, `kata.edit`, `kata.comment`, `kata.edit_comment`, `kata.claim`, `kata.set_label`, `kata.set_metadata`, `kata.set_schedule`, `kata.set_deadline`, `kata.move` |
-| `kata.load_coordination` | `kata.assign`, `kata.unassign`, `kata.inbox`, `kata.status`, and `kata.event_subscriptions` when the server offers Events |
-| `kata.load_cron` | `kata.cron_capabilities`, `kata.cron_new_uid`, `kata.cron_jobs`, `kata.cron_job`, `kata.cron_job_inputs`, `kata.cron_job_create`, `kata.cron_job_update`, `kata.cron_job_delete`, `kata.cron_job_restore`, `kata.cron_workflows`, `kata.cron_workflow`, `kata.cron_workflow_create`, `kata.cron_workflow_update`, `kata.cron_workflow_delete`, `kata.cron_workflow_restore`, `kata.cron_runs`, `kata.cron_run`, `kata.cron_run_observe` |
-| `kata.load_issue_lifecycle` | `kata.close`, `kata.reopen`, `kata.delete`, `kata.restore`, `kata.purge`, `kata.wait`, `kata.audit_closes` |
-| `kata.load_leases` | `kata.lease_status`, `kata.lease`, `kata.lease_force_release`, `kata.lease_steal` |
-| `kata.load_projects` | `kata.projects`, `kata.project_show`, `kata.project_create`, `kata.project_update`, `kata.project_merge`, `kata.project_remove`, `kata.project_restore`, `kata.project_purge` |
-| `kata.load_teams` | `kata.teams`, `kata.team_create`, `kata.team_show`, `kata.team_delete`, `kata.team_member_set`, `kata.project_access_show`, `kata.project_access_set` with the same explicit daemon-wide administration capability |
-| `kata.load_tokens` | `kata.tokens`, `kata.token_create`, `kata.token_revoke` when `--enable-token-admin` is set in daemon-wide mode |
-| `kata.load_system` | `kata.system` |
-| `kata.load_federation` | `kata.federation_bridge_connect`, `kata.federation_bridge_status`, `kata.federation_bridge_disconnect`, `kata.federation_status`, `kata.federation_enrollment_revoke`, `kata.federation_spoke_name`, `kata.federation_rebind`, `kata.federation_leave`, `kata.federation_quarantine`, `kata.federation_root_key_repin` |
-| `kata.load_sync` | `kata.sync_status`, `kata.sync_update`, `kata.sync_once` |
-| `kata.load_recurrence` | `kata.recurrences`, `kata.recurrence_update`, `kata.recurrence_delete` |
-| `kata.load_activity` | `kata.digest`, `kata.events` |
-| `kata.load_import` | `kata.import_issues` |
-| `kata.load_external_roots` | `kata.connectors`, `kata.connector_fields`, `kata.connector_field_map`, `kata.connector_field_unmap`, `kata.bridge_bind`, `kata.bridge_show`, `kata.bridge_reconcile`, `kata.bridge_pause`, `kata.bridge_resume`, `kata.bridge_resolve_field`, `kata.bridge_resolve_comment`, `kata.bridge_unbind` |
-| `kata.load_storage` | `kata.storage_export`, `kata.storage_import` when host storage is enabled |
-| `kata.load_docs` | `kata.search_docs`, `kata.read_doc` |
+| `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
+| `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
+| `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
+| `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_runs`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_issue_lifecycle` | `kata_close`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
+| `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
+| `kata_load_projects` | `kata_projects`, `kata_project_show`, `kata_project_create`, `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
+| `kata_load_teams` | `kata_teams`, `kata_team_create`, `kata_team_show`, `kata_team_delete`, `kata_team_member_set`, `kata_project_access_show`, `kata_project_access_set` with the same explicit daemon-wide administration capability |
+| `kata_load_tokens` | `kata_tokens`, `kata_token_create`, `kata_token_revoke` when `--enable-token-admin` is set in daemon-wide mode |
+| `kata_load_system` | `kata_system` |
+| `kata_load_federation` | `kata_federation_bridge_connect`, `kata_federation_bridge_status`, `kata_federation_bridge_disconnect`, `kata_federation_status`, `kata_federation_enrollment_revoke`, `kata_federation_spoke_name`, `kata_federation_rebind`, `kata_federation_leave`, `kata_federation_quarantine`, `kata_federation_root_key_repin` |
+| `kata_load_sync` | `kata_sync_status`, `kata_sync_update`, `kata_sync_once` |
+| `kata_load_recurrence` | `kata_recurrences`, `kata_recurrence_update`, `kata_recurrence_delete` |
+| `kata_load_activity` | `kata_digest`, `kata_events` |
+| `kata_load_import` | `kata_import_issues` |
+| `kata_load_external_roots` | `kata_connectors`, `kata_connector_fields`, `kata_connector_field_map`, `kata_connector_field_unmap`, `kata_bridge_bind`, `kata_bridge_show`, `kata_bridge_reconcile`, `kata_bridge_pause`, `kata_bridge_resume`, `kata_bridge_resolve_field`, `kata_bridge_resolve_comment`, `kata_bridge_unbind` |
+| `kata_load_storage` | `kata_storage_export`, `kata_storage_import` when host storage is enabled |
+| `kata_load_docs` | `kata_search_docs`, `kata_read_doc` |
 
-`kata.connectors`, `kata.connector_fields`, `kata.connector_field_map`,
-`kata.connector_field_unmap`, and `kata.bridge_bind` require the `--all`
+`kata_connectors`, `kata_connector_fields`, `kata_connector_field_map`,
+`kata_connector_field_unmap`, and `kata_bridge_bind` require the `--all`
 daemon-wide scope. The remaining bridge tools work on already-bound issues
 inside the startup project scope.
 
-`kata.inbox` lists open issues that carry a request for one recipient's
+`kata_inbox` lists open issues that carry a request for one recipient's
 attention, the same requests `kata inbox` shows, and never clears them. It
 reads up to `limit` candidate issues per page and returns `next_cursor` when
 more candidate issues remain, with `truncated` indicating that more candidate
 issues remain. Pass `next_cursor` back as `cursor` and follow it until it is
-absent, including through empty pages. Pass a request's `from_address` to `kata notify --to`. `kata.status` reports an issue's owner,
-hold, and lease along with the actor the server writes as. `kata.unassign`
+absent, including through empty pages. Pass a request's `from_address` to `kata notify --to`. `kata_status` reports an issue's owner,
+hold, and lease along with the actor the server writes as. `kata_unassign`
 accepts `expected_owner` so a handoff clears ownership only while that actor
-still holds the issue. `kata.project_show` returns one project's metadata and
+still holds the issue. `kata_project_show` returns one project's metadata and
 workspace aliases.
 
-`kata.search_docs` and `kata.read_doc` search and read the user documentation
+`kata_search_docs` and `kata_read_doc` search and read the user documentation
 bundled into the `kata` binary, covering the overview, getting-started, guide,
 workflow, reference, and operations pages. Search returns section IDs and
-short excerpts, and `kata.read_doc` returns one section's Markdown. Both work
+short excerpts, and `kata_read_doc` returns one section's Markdown. Both work
 offline and reflect the documentation of the running build.
 
 Loaders are idempotent, and a loader reports `available=false` when its
@@ -439,42 +439,42 @@ output schemas and safety annotations; Kata never combines unrelated actions
 into a generic command tool.
 
 Every tool uses structured input and output. List-like results, including
-`kata.audit_closes` rows, default to 20 and cap at 100. `kata.audit_closes`
+`kata_audit_closes` rows, default to 20 and cap at 100. `kata_audit_closes`
 pages with an opaque `cursor` (returning `truncated` and `next_cursor`)
 validated against the close history below it, so shared timestamps cannot skip
 or repeat rows and a project merge or issue purge during pagination fails the
-page with a restart error instead of silently skewing it. `kata.show` returns
+page with a restart error instead of silently skewing it. `kata_show` returns
 at most 100 comments. Create and comment calls require idempotency keys, while
-`kata.close` accepts an optional `idempotency_key` for safe retries and an
+`kata_close` accepts an optional `idempotency_key` for safe retries and an
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
 
-`kata.token_create`, recurrence creation, `kata.storage_import`, `kata.lease`,
-and `kata.sync_once` are annotated non-idempotent. The first two mint a new
+`kata_token_create`, recurrence creation, `kata_storage_import`, `kata_lease`,
+and `kata_sync_once` are annotated non-idempotent. The first two mint a new
 record on every identical retry, a forced storage import replaces the target
 again (with a fresh instance identity when `new_instance` is set), a lease
 renewal extends the expiry on every call, and each sync pass re-imports from
-the provider. `kata.cron_new_uid` is read-only and non-idempotent, returning a
-fresh, unreserved UID on each call. `kata.lease_steal` tries to acquire first
+the provider. `kata_cron_new_uid` is read-only and non-idempotent, returning a
+fresh, unreserved UID on each call. `kata_lease_steal` tries to acquire first
 and only force-releases a holder that denies that acquire, so a retry after a
 lost response keeps a lease the startup principal already holds instead of
 releasing and re-acquiring it. Destructive tools keep Kata's exact
-confirmation and revision contracts. `kata.delete` and `kata.purge` confirm
+confirmation and revision contracts. `kata_delete` and `kata_purge` confirm
 against `project#short_id` and then address the daemon by the issue's
 immutable UID.
 
 Recurrence patch and delete calls require the current positive `revision` and
 send it as `If-Match`. Create calls do not use a revision.
 
-`kata.create` supports `force_new`. `kata.claim` supports `force`,
+`kata_create` supports `force_new`. `kata_claim` supports `force`,
 `if_unowned`, and an optional `ttl_seconds` from 60 through 86400; a timed
 claim renews when the same actor repeats it, and the result includes the
-assignment expiry and previous owner when present. When a timed claim on an open issue expires while `work.attention` is `ok`, Kata sets it to `needs-human` with the message `claim expired without hand-off`. Renew before expiry by calling `kata.claim` again with `ttl_seconds`, without `if_unowned`. A new claim leaves the attention state and message unchanged. `kata.edit` supports field,
+assignment expiry and previous owner when present. When a timed claim on an open issue expires while `work.attention` is `ok`, Kata sets it to `needs-human` with the message `claim expired without hand-off`. Renew before expiry by calling `kata_claim` again with `ttl_seconds`, without `if_unowned`. A new claim leaves the attention state and message unchanged. `kata_edit` supports field,
 owner, priority, relationship, scheduling, and generic metadata changes. Keep
 issue-field or relationship changes separate from metadata changes in distinct
-`kata.edit` calls so one failed request cannot leave a partial edit.
+`kata_edit` calls so one failed request cannot leave a partial edit.
 
-`kata.create` and `kata.set_label` reject labels `p0` through `p4` and labels beginning with `priority:`. Set the priority field with `kata.create` or `kata.edit`.
+`kata_create` and `kata_set_label` reject labels `p0` through `p4` and labels beginning with `priority:`. Set the priority field with `kata_create` or `kata_edit`.
 
 ### Startup sections
 
@@ -487,7 +487,7 @@ startup_sections = ["issue_discovery", "issue_mutation", "coordination", "issue_
 ```
 
 List section IDs such as `issue_discovery` rather than loader tool names such
-as `kata.load_issue_discovery`. The valid IDs are `activity`, `coordination`,
+as `kata_load_issue_discovery`. The valid IDs are `activity`, `coordination`,
 `cron`, `docs`, `external_roots`, `federation`, `import`, `issue_discovery`,
 `issue_lifecycle`, `issue_mutation`, `leases`, `projects`, `recurrence`,
 `storage`, `sync`, `system`, `teams`, and `tokens`. Each ID selects the
@@ -511,17 +511,17 @@ the default loader-only initial catalog, omit the setting or set
 
 ## Native cron through MCP
 
-Load `kata.load_cron` for job and workflow lifecycle tools, live capability
+Load `kata_load_cron` for job and workflow lifecycle tools, live capability
 discovery, and attributed run evidence. These tools manage cron job
-definitions; to manage RRULE issue templates, load `kata.load_recurrence`
+definitions; to manage RRULE issue templates, load `kata_load_recurrence`
 instead.
 
 | Purpose | Tools |
 | --- | --- |
-| Discovery and identity | `kata.cron_capabilities`, `kata.cron_new_uid` |
-| Jobs | `kata.cron_jobs`, `kata.cron_job`, `kata.cron_job_inputs`, `kata.cron_job_create`, `kata.cron_job_update`, `kata.cron_job_delete`, `kata.cron_job_restore` |
-| Workflows | `kata.cron_workflows`, `kata.cron_workflow`, `kata.cron_workflow_create`, `kata.cron_workflow_update`, `kata.cron_workflow_delete`, `kata.cron_workflow_restore` |
-| Run evidence | `kata.cron_runs`, `kata.cron_run`, `kata.cron_run_observe` |
+| Discovery and identity | `kata_cron_capabilities`, `kata_cron_new_uid` |
+| Jobs | `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore` |
+| Workflows | `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore` |
+| Run evidence | `kata_cron_runs`, `kata_cron_run`, `kata_cron_run_observe` |
 
 Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
@@ -529,11 +529,11 @@ explicitly. Run observations accept the usual per-call `teammate` override,
 and an empty value suppresses the startup default without changing the actor.
 Issue-scoped tokens do not gain project-level cron authority.
 
-Before creating a job or workflow, call `kata.cron_new_uid` and keep the
+Before creating a job or workflow, call `kata_cron_new_uid` and keep the
 returned `uid`. That helper creates and reserves nothing and does not bind the
 UID to a project. Pass that caller-retained identity to the create call
 without an expected event UID. If a create response is lost, read the same UID
-with `kata.cron_job` or `kata.cron_workflow`; repeating the create preserves
+with `kata_cron_job` or `kata_cron_workflow`; repeating the create preserves
 the daemon's conflict instead of turning into an update.
 
 Update, delete, and restore calls require the current `expected_event_uid`.
@@ -543,11 +543,11 @@ existing reversible cron tombstone operation. Workflow-in-use checks and native
 parent bindings are preserved, and typed definitions and opaque option objects
 keep exact JSON numbers.
 
-`kata.cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
+`kata_cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
 Use `job_uid` to filter history, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
-defaults. `kata.cron_run_observe` requires a caller-retained run UID,
+defaults. `kata_cron_run_observe` requires a caller-retained run UID,
 `expected_revision` (`0` for new evidence), a job or workflow reference with
 its definition event UID, status, and a versioned summary. Identical retries
 return `replayed: true`, while distinct run UIDs for one scheduled occurrence
@@ -556,15 +556,15 @@ claim an issue, or change its status.
 
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
-`kata.cron_capabilities` to see what the selected daemon actually advertises;
+`kata_cron_capabilities` to see what the selected daemon actually advertises;
 permission denial, unsupported capability, and temporary unavailability stay
 distinct errors. See [Native cron](cron.md) for job definitions and adapters,
 its [MCP recurring inbox example](cron.md#mcp-recurring-inbox-example), and
 [MCP Events](../operations/mcp-events.md) for signed webhook pings.
 
-## Agent guides (`kata.skills`)
+## Agent guides (`kata_skills`)
 
-`kata.skills` is always present in the initial tool catalog. It is not a
+`kata_skills` is always present in the initial tool catalog. It is not a
 section loader, and you do not need to call a loader first to list or read a
 guide. Call it with no arguments to list the catalog, or pass a guide name:
 
@@ -586,7 +586,7 @@ summary. `setup` also returns `managed_block`.
 
 An assistant with a connected Kata server and its own local file editor can
 request the exact repository instruction block by passing this input to
-`kata.skills`:
+`kata_skills`:
 
 ```json
 {"name":"setup"}
@@ -616,23 +616,23 @@ content alone is never reported as a successful file installation.
 For local CLI installation and switching back to CLI guidance, see
 [workspace initialization](cli.md#workspace-initialization).
 
-`kata.skills` serves a fixed catalog of agent workflow guidance and cannot
+`kata_skills` serves a fixed catalog of agent workflow guidance and cannot
 read arbitrary files or other skills. For reference documentation, load
-`kata.load_docs` and use `kata.search_docs` and `kata.read_doc`.
+`kata_load_docs` and use `kata_search_docs` and `kata_read_doc`.
 
 Some workflows have no equivalent MCP call in this version. Sending or
 clearing notification requests requires an operator with CLI access, and
-`kata.wait` waits on issue status only. For an attention wait, poll
-`kata.show` for every watched ref with your own deadline; a closed issue
+`kata_wait` waits on issue status only. For an attention wait, poll
+`kata_show` for every watched ref with your own deadline; a closed issue
 completes first, then `work.attention` of `needs-human` or `stuck`, and report
-timeouts distinctly. `kata.inbox` lists notifications on open issues and does
+timeouts distinctly. `kata_inbox` lists notifications on open issues and does
 not replace an attention wait. In multi-project scope, use `project#ref` for
 existing-issue calls and pass `project` only where the tool's schema includes
 it.
 
 ## Scheduling and someday
 
-`kata.create` and `kata.edit` include first-class `scheduled_on` and
+`kata_create` and `kata_edit` include first-class `scheduled_on` and
 `timezone` fields. Accepted `scheduled_on` forms are:
 
 - `YYYY-MM-DD`
@@ -644,13 +644,13 @@ Civil date and time values use the supplied IANA timezone, and numeric offsets
 are rejected. To clear either field during an edit, pass `clear_scheduled_on`
 or `clear_timezone`.
 
-`kata.set_schedule` writes the reserved `scheduled_on` metadata key with
+`kata_set_schedule` writes the reserved `scheduled_on` metadata key with
 either `schedule` to set a value or `clear_schedule: true` to remove it.
-`kata.set_deadline` writes `deadline_on` with either `deadline` or
+`kata_set_deadline` writes `deadline_on` with either `deadline` or
 `clear_deadline: true`. Each pair is mutually exclusive. Both tools accept the
 same date, local date-time, and UTC-instant forms as `scheduled_on`, along
 with an optional `revision` that adds the same conditional-write guard as
-`kata.set_metadata`.
+`kata_set_metadata`.
 
 Generic metadata supports the native parking marker:
 
@@ -659,25 +659,25 @@ Generic metadata supports the native parking marker:
 ```
 
 To remove it, set the key to JSON `null` rather than writing `someday=false`.
-The same null-removal rule applies to `kata.set_metadata` and other generic
+The same null-removal rule applies to `kata_set_metadata` and other generic
 metadata patches.
 
 ## Team and project access administration
 
 To manage teams and project access, start the server with
-`--all --enable-token-admin`, then load `kata.load_teams`. That startup
+`--all --enable-token-admin`, then load `kata_load_teams`. That startup
 capability makes the tools available, while the daemon still checks the
 credential's owner authority on every call. An ordinary account cannot gain
 administrative access through an MCP actor label.
 
-Create a team with `kata.team_create` and `name`, and select existing teams by
-`team_uid` for `kata.team_show` or `kata.team_delete`. Manage membership with
-`kata.team_member_set` using `team_uid`, `member_actor`, and `present`;
+Create a team with `kata_team_create` and `name`, and select existing teams by
+`team_uid` for `kata_team_show` or `kata_team_delete`. Manage membership with
+`kata_team_member_set` using `team_uid`, `member_actor`, and `present`;
 `member_actor` is the account being enrolled, separate from the authenticated
 actor making the change. Deleting a team keeps its projects restricted.
 
-Read policy by project name with `kata.project_access_show`, and update it
-with `kata.project_access_set` using `project`, `visibility` (`all` or
+Read policy by project name with `kata_project_access_show`, and update it
+with `kata_project_access_set` using `project`, `visibility` (`all` or
 `teams`), and `team_uids`. Pass an optional `revision` to guard against a
 stale edit; omitting it captures the current revision before the write, and a
 concurrent change returns a conflict. See
@@ -695,26 +695,26 @@ grant access, and an omitted verification field makes no verified claim.
 
 ## Events, tokens, and federation
 
-`kata.events` supports immediate `poll` and bounded `wait` modes and returns a
+`kata_events` supports immediate `poll` and bounded `wait` modes and returns a
 resume cursor. Wait mode uses the daemon's SSE stream wherever one stream can
 enforce the selected scope, while fixed multi-project allowlists use bounded
 scoped polling. When a `sync.reset_required` result arrives, it returns
 `reset_after_id`, advances `next_after_id` to that reset cursor, and returns
 no stale events.
 
-Unscoped `kata.token_create` returns the plaintext token once; `kata.tokens`,
+Unscoped `kata_token_create` returns the plaintext token once; `kata_tokens`,
 status tools, errors, and later calls never expose that secret or its hash.
 Token administration requires both the `--all` daemon-wide startup scope and
 the explicit `--enable-token-admin` startup capability. Default workspace
 servers, one-project servers, and fixed-allowlist servers cannot read, create,
 or revoke global daemon tokens.
 
-You can pass `team_uids` to `kata.token_create` to commit initial account
+You can pass `team_uids` to `kata_token_create` to commit initial account
 membership alongside token issuance for both ordinary and scoped credentials.
 If any team is invalid, the call leaves neither a new token nor partial
 membership.
 
-In daemon-wide token-admin mode, `kata.token_create` also accepts `issue`,
+In daemon-wide token-admin mode, `kata_token_create` also accepts `issue`,
 `expires_in_seconds`, and `token_file` together to mint an `issue_subtree`
 credential and write its plaintext once to a new owner-only file on the MCP
 host. The tool withholds the plaintext from its result and attempts immediate
@@ -736,7 +736,7 @@ MCP can connect one project through a catalog account without ever handling
 enrollment secrets. It has no tool to issue an enrollment from this daemon,
 accept an enrollment token, or run a full `kata federation join`; the bridge's
 enrollment token stays inside the daemon's credential store. Pass `project`,
-`hub_catalog`, and `hub_project` to `kata.federation_bridge_connect`, and the
+`hub_catalog`, and `hub_project` to `kata_federation_bridge_connect`, and the
 local daemon uses that catalog account to enroll the narrow bridge. Set
 `preflight=true` to preview without enrollment and check cross-project issue
 links (`hub_links_checked` is `false` when the hub predates that check). Set
@@ -747,34 +747,34 @@ signing source that a required-signing hub needs. The local actor comes from
 MCP startup state.
 
 To inspect one project's recorded bridge state, including a pending
-enrollment, call `kata.federation_bridge_status`. To detach while keeping
+enrollment, call `kata_federation_bridge_status`. To detach while keeping
 local data and retaining retry state after interrupted cleanup, call
-`kata.federation_bridge_disconnect` with `project` and an optional
+`kata_federation_bridge_disconnect` with `project` and an optional
 `preflight`. Pass `local_only=true` to detach from a hub that is gone for good
 without revoking its grant; the result's `warning` notes that the hub operator
 must revoke it. All of these bridge tools require `--all` and daemon-owner
 authority at the API. They never return token values or credential inventory
 and accept no caller-supplied actor or token override.
 
-`kata.federation_root_key_repin` takes `project`, optional `preflight`,
+`kata_federation_root_key_repin` takes `project`, optional `preflight`,
 optional `previous_key_file`, and optional `strand_relays` to call the
 [root key repin endpoint](../operations/federation.md#root-signing-key). It
 requires `--all` and daemon-owner authority at the API.
 
-`kata.federation_status` lists secret-free enrollment records, including each
+`kata_federation_status` lists secret-free enrollment records, including each
 instance's hub-local `spoke_name` when set, and
-`kata.federation_enrollment_revoke` can revoke one.
+`kata_federation_enrollment_revoke` can revoke one.
 
-`kata.federation_spoke_name` takes `spoke_instance_uid` and either `name` or
+`kata_federation_spoke_name` takes `spoke_instance_uid` and either `name` or
 `clear: true` to set or clear that instance's
 [hub-local name](../operations/federation.md#operator-commands). Because a
 name belongs to the instance across every project, this tool requires `--all`
 and daemon-owner authority at the API.
 
 Because enabling issue synchronization selects which external repository the
-daemon's configured GitHub credentials read, `kata.sync_update` with
+daemon's configured GitHub credentials read, `kata_sync_update` with
 `action: "enable"` requires the `--all` daemon-wide scope. Scoped servers can
-still disable an operator-configured binding and run `kata.sync_once` against
+still disable an operator-configured binding and run `kata_sync_once` against
 it.
 
 Federation leave exposes `preflight`, `prepare`, `abort`, and `commit` phases
@@ -787,7 +787,7 @@ with the same `preparation_id` holds the same preparation. Once a reservation
 is marked for leave or local teardown has begun, the daemon refuses `abort`
 with `federation_leave_started`; finish that leave instead. The `commit` phase
 requires `COMMIT FEDERATION LEAVE <project>`. The `archive` disposition and
-`kata.federation_rebind`, which routes the replica's enrollment token to the
+`kata_federation_rebind`, which routes the replica's enrollment token to the
 selected catalog origin, require the `--all` daemon-wide scope. Quarantine
 retry and skip require `RETRY FEDERATION BATCH <id>` or
 `SKIP FEDERATION BATCH <id>`.
@@ -802,7 +802,7 @@ kata mcp serve --all \
   --storage-target restore=restore.db
 ```
 
-`kata.storage_export` also requires the `--all` daemon-wide scope even when
+`kata_storage_export` also requires the `--all` daemon-wide scope even when
 you supply a `project` filter. A project-filtered JSONL export still contains
 cross-project link rows and unredacted event payload references that scoped
 reads deliberately hide.
@@ -874,7 +874,7 @@ sorted ascending, and free of duplicates. Every forwarder mode except `--all`
 explicit `project_uids` list inside the projects it serves. Delivery is a
 signed HTTPS webhook ping that names only the recipient. The event type does
 not replay; a supplied cursor is ignored and results carry `cursor: null`.
-Receivers deduplicate by `webhook-id`, exhaust `kata.inbox` pages, and read
+Receivers deduplicate by `webhook-id`, exhaust `kata_inbox` pages, and read
 the issue. A ping never claims, clears, or completes work.
 
 On the HTTP path, `events/subscribe` and `events/unsubscribe` require an
@@ -885,7 +885,9 @@ capability is `extensions["io.modelcontextprotocol/events"]` plus a top-level
 
 The [MCP Events operator guide](../operations/mcp-events.md) owns subscription
 ownership, project selection, lifetimes, what triggers a ping, delivery and
-retry rules, terminated notices, and key handling. `kata.event_subscriptions`,
-available through `kata.load_coordination`, shows the caller's subscriptions
+retry rules, terminated notices, and key handling. `kata_event_subscriptions`,
+available through `kata_load_coordination`, shows the caller's subscriptions
 and their delivery health. For a narrowed forwarder, it lists only
 subscriptions inside that forwarder's projects.
+
+Dotted tool calls such as `kata.search` remain supported. Client settings that filter tool names must use the listed underscore names, such as `kata_search`.
