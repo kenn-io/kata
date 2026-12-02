@@ -53,6 +53,8 @@
   let restartRequestPending = false
   let restartDeadline = $state(0)
   let restartPending = $derived(restartDeadline > 0)
+  // Set when the last read got no status, as when a restart moves the page's address.
+  let unreachable = $state(false)
   // Set when a Turn on request fails; a read showing a job clears it.
   let requestError = $state<string>()
   // Aborted when the page goes away.
@@ -157,6 +159,7 @@
       // Keep polling while setup is under way.
     }
     if (signal.aborted || post !== posts) return
+    unreachable = !next
     if (next) {
       if (
         (next.job?.error ?? next.restart_in_progress) ||
@@ -182,7 +185,7 @@
     if (restartPending && !next?.can_restart && Date.now() >= restartDeadline) {
       requestError = remoteHost
         ? `Couldn't reach ${remoteHost} yet. Kata keeps trying.`
-        : "Couldn't reconnect yet. If this page doesn't come back, open Kata again."
+        : "Couldn't reconnect. Open Kata again."
     }
     loading = false
     poll()
@@ -279,6 +282,10 @@
         </fieldset>
         {#if failure}
           <Notice variant="inline" live tone="error" icon={errorIcon} message={failure} />
+        {:else if restartPending && unreachable && !remoteHost}
+          <p class="settings-note" role="status">
+            If this page doesn't come back, open Kata again.
+          </p>
         {/if}
         {#if indexingFailed}
           <Notice variant="inline" live tone="warning" icon={warningIcon}>

@@ -15,6 +15,8 @@ function status(patch: Partial<LocalEmbeddingsStatus> = {}): LocalEmbeddingsStat
   }
 }
 
+const reopenNote = "If this page doesn't come back, open Kata again."
+
 function renderSettings(
   props: {
     canAdministerDaemon?: boolean
@@ -248,7 +250,7 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    [true, undefined, "Couldn't reconnect yet. If this page doesn't come back, open Kata again."],
+    [true, undefined, "Couldn't reconnect. Open Kata again."],
     [false, 'daemon.example', "Couldn't reach daemon.example yet. Kata keeps trying."],
   ])(
     'gives observing admin=%s host=%s recovery guidance',
@@ -282,13 +284,19 @@ describe('SearchSettings', () => {
       setGeneratedFetch(read)
       renderSettings({ canAdministerDaemon, remoteHost })
       await settle()
-      await vi.advanceTimersByTimeAsync(120_000)
+      expect(screen.queryByText(reopenNote)).toBeNull()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.queryByText(reopenNote) === null).toBe(!!remoteHost)
+      await vi.advanceTimersByTimeAsync(118_000)
+      expect(screen.queryByText(reopenNote)).toBeNull()
       expect(within(screen.getByRole('alert')).getByText(message)).not.toBeNull()
       const count = read.mock.calls.length
       recovery = 'progress'
       await vi.advanceTimersByTimeAsync(2000)
       expect(screen.getByText('Restarting…')).not.toBeNull()
       expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.queryByText(reopenNote)).toBeNull()
       recovery = 'on'
       await vi.advanceTimersByTimeAsync(2000)
       expect(read.mock.calls.length).toBeGreaterThan(count)
