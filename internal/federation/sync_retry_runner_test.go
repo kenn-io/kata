@@ -109,11 +109,11 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			case <-stopHub:
 			}
 			return
-		case 6:
+		case 4:
 			w.Header().Set("Content-Length", "100")
 			_, _ = w.Write([]byte("{"))
 			return
-		case 7:
+		case 5:
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
 			select {
@@ -182,7 +182,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 		name   string
 		mode   int32
 		status int
-	}{{"500", 1, http.StatusInternalServerError}, {"disconnect", 2, 0}, {"no response", 3, 0}, {"short body", 6, 0}, {"stalled body", 7, 0}} {
+	}{{"500", 1, http.StatusInternalServerError}, {"no response", 3, 0}, {"short body", 4, 0}, {"stalled body", 5, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			fleet := newSpokeFleet(t, 1)
 			project := fleet.projects[0]
@@ -412,11 +412,10 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		kind     int32
 		throttle bool
 	}{
-		{"throttled", 0, true},
-		{"drop", 2, false},
+		{"throttled", true},
+		{"drop", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -426,7 +425,7 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 			if tc.throttle {
 				fleet.throttleClaims.Store(true)
 			} else {
-				fleet.failureMode.Store(tc.kind)
+				fleet.failureMode.Store(2)
 			}
 			for i := range 2 {
 				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})

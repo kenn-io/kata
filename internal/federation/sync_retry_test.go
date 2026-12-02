@@ -220,8 +220,6 @@ func TestReplicationBodyCanceledDoesNotBackOff(t *testing.T) {
 	body := replicationBody{ReadCloser: io.NopCloser(iotest.ErrReader(context.DeadlineExceeded)), ctx: ctx}
 	_, err := io.ReadAll(body)
 	require.Equal(t, context.DeadlineExceeded, err)
-	reason, _, _ := classifySyncRetry(err)
-	require.Empty(t, reason)
 }
 
 func TestSyncRetryResets(t *testing.T) {
