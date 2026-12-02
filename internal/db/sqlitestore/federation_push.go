@@ -144,14 +144,14 @@ func (d *Store) queryPendingFederationPushEvents(ctx context.Context, where stri
 }
 
 // PendingFederationPushStats returns the pending count and high-water local
-// events.id using the same supported-event filter as PendingFederationPushEvents.
+// events.id. A relay binding counts forwarded edits as well as local edits.
 func (d *Store) PendingFederationPushStats(
 	ctx context.Context,
 	projectID int64,
 	originInstanceUID string,
 	afterID int64,
 ) (int64, int64, error) {
-	if count, highWater, negotiated, err := d.pendingRelayRootStats(ctx, projectID, originInstanceUID); err != nil || negotiated {
+	if count, highWater, negotiated, err := d.pendingRelayRootStats(ctx, projectID); err != nil || negotiated {
 		return count, highWater, err
 	}
 

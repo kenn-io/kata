@@ -92,14 +92,15 @@ func (s *Store) queryPendingFederationPushEvents(ctx context.Context, query stri
 	return output, mapSQLError(rows.Err(), nil)
 }
 
-// PendingFederationPushStats returns the supported pending count and event high-water mark.
+// PendingFederationPushStats returns the pending count and event high-water mark.
+// A relay binding counts forwarded edits as well as local edits.
 func (s *Store) PendingFederationPushStats(
 	ctx context.Context,
 	projectID int64,
 	originInstanceUID string,
 	afterID int64,
 ) (int64, int64, error) {
-	if count, highWater, negotiated, err := s.pendingRelayRootStats(ctx, projectID, originInstanceUID); err != nil || negotiated {
+	if count, highWater, negotiated, err := s.pendingRelayRootStats(ctx, projectID); err != nil || negotiated {
 		return count, highWater, err
 	}
 
