@@ -101,3 +101,14 @@ func TestSyncHubBusyJoinedErrors(t *testing.T) {
 	require.ErrorAs(t, got, &headers)
 	assert.Equal(t, "12", headers.GetHeaders().Get("Retry-After"))
 }
+
+func TestSyncHubBusyLargeRetryAfter(t *testing.T) {
+	err := stubSyncHTTPStatusError{
+		status:     http.StatusTooManyRequests,
+		body:       `{"error":{"code":"admission_limited","message":"busy"}}`,
+		retryAfter: time.Duration(1<<63 - 1),
+	}
+	var headers huma.HeadersError
+	require.ErrorAs(t, syncHubBusy(err, "https://hub.example"), &headers)
+	assert.Equal(t, "9223372037", headers.GetHeaders().Get("Retry-After"))
+}

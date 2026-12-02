@@ -97,7 +97,7 @@ func syncHubBusy(err error, hubURL string) error {
 	}
 	failure := api.NewError(http.StatusTooManyRequests, api.CodeServerBusy, message, "", nil)
 	if retryAfter > 0 {
-		seconds := (retryAfter + time.Second - 1) / time.Second
+		seconds := (retryAfter-1)/time.Second + 1
 		return huma.ErrorWithHeaders(failure, http.Header{"Retry-After": []string{strconv.FormatInt(int64(seconds), 10)}})
 	}
 	return failure

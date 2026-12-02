@@ -31,11 +31,10 @@ type HubStatusError struct {
 	StatusCode             int
 	Body                   string
 	// RetryAfter is the hub's Retry-After hint, or zero when it sent none.
-	RetryAfter     time.Duration
-	fullRetryAfter time.Duration
+	RetryAfter time.Duration
 }
 
-func (e *HubStatusError) retryAfterHint() time.Duration { return e.fullRetryAfter }
+func (e *HubStatusError) retryAfterHint() time.Duration { return e.RetryAfter }
 
 // Is classifies the canonical refusal even through joined sync errors.
 func (e *HubStatusError) Is(target error) bool {
@@ -423,11 +422,11 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		retryAfter, _ := httpurl.RetryAfterWait(resp.Header.Get("Retry-After"), time.Now())
 		failure := &HubStatusError{
 			Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)),
-			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			RetryAfter: retryAfter,
 		}
-		failure.fullRetryAfter, _ = httpurl.RetryAfterWait(resp.Header.Get("Retry-After"), time.Now())
 		if resp.StatusCode == http.StatusConflict && federationHubErrorCode(string(body)) == "relay_cross_project_links" {
 			canonical, _ := json.Marshal(api.NewRelayCrossProjectLinksError("hub").Envelope())
 			failure.Body = string(canonical)

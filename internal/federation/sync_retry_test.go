@@ -260,35 +260,16 @@ func TestSyncRetryNilIsInert(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestParseRetryAfter(t *testing.T) {
-	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name   string
-		header string
-		want   time.Duration
-	}{
-		{"date", now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
-		{"past date", now.Add(-time.Minute).Format(http.TimeFormat), 0},
-		{"absent", "", 0},
-		{"malformed", "soon", 0},
-		{"negative", "-5", 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, parseRetryAfter(tc.header, now))
-		})
-	}
-}
-
 func TestHubStatusErrorCarriesRetryAfter(t *testing.T) {
 	client := &Client{baseURL: "https://hub.example", client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
 		header := make(http.Header)
-		header.Set("Retry-After", "120")
+		header.Set("Retry-After", "7200")
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: header, Body: io.NopCloser(strings.NewReader("busy")), Request: req}, nil
 	})}}
 	_, err := client.PollProjectEvents(t.Context(), 42, 0, 1)
 	var status *HubStatusError
 	require.ErrorAs(t, err, &status)
-	require.Equal(t, 2*time.Minute, status.RetryAfter)
+	require.Equal(t, 2*time.Hour, status.RetryAfter)
 }
 
 func TestHeldRetrySurvivesEarlierSyncSuccess(t *testing.T) {

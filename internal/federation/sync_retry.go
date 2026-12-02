@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -613,25 +612,6 @@ func syncRetryIdentity(binding db.FederationBinding, credential config.Federatio
 func heldRetryIdentity(binding db.FederationBinding, credential config.FederationCredential) ([32]byte, error) {
 	binding.UpdatedAt, binding.LastSyncAt = time.Time{}, nil
 	return syncRetryIdentity(binding, credential)
-}
-
-// parseRetryAfter reads a Retry-After header as delay seconds or an HTTP date.
-func parseRetryAfter(value string, now time.Time) time.Duration {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0
-	}
-	if seconds, err := strconv.ParseInt(value, 10, 64); err == nil {
-		if seconds <= 0 {
-			return 0
-		}
-		return time.Duration(min(seconds, int64(maxHonoredRetryAfter/time.Second))) * time.Second
-	}
-	at, err := http.ParseTime(value)
-	if err != nil {
-		return 0
-	}
-	return max(at.Sub(now), 0)
 }
 
 func (r *Runner) effectiveInterval() time.Duration {
