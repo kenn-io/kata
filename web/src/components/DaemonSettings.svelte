@@ -401,10 +401,4 @@
     font-size: var(--font-size-xs);
     line-height: 1.45;
   }
-
-  @media (max-width: 640px) {
-    .settings-indent {
-      margin-left: 0;
-    }
-  }
 </style>
