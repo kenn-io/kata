@@ -169,7 +169,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			if tc.recurrenceErr {
 				require.ErrorIs(t, saveErr, failure)
 				require.NotErrorAs(t, saveErr, &validation)
-				require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "24h"}, {Dir: "/old", Retain: "720h"}}, applied)
+				require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "24h", Retain: "720h"}, {Dir: "/old", Retain: "720h"}}, applied)
 			} else {
 				require.ErrorAs(t, saveErr, &validation)
 				require.Equal(t, 422, validation.Status)
