@@ -416,7 +416,6 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 		throttle bool
 	}{
 		{"throttled", 0, true},
-		{"500", 1, false},
 		{"drop", 2, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

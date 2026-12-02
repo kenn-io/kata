@@ -2468,7 +2468,9 @@ func (r *Runner) runSpoke(
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
-		if hubAskedToWait(err) {
+		if noAnswer(err) || slices.ContainsFunc(hubStatusErrors(err), func(e *HubStatusError) bool {
+			return e.StatusCode == http.StatusTooManyRequests || e.StatusCode == http.StatusServiceUnavailable
+		}) {
 			// Wait before sending more work to the unavailable hub.
 			return false, false, identity, err
 		}
