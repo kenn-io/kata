@@ -15,8 +15,6 @@ function status(patch: Partial<LocalEmbeddingsStatus> = {}): LocalEmbeddingsStat
   }
 }
 
-const reopenNote = "If this page doesn't come back, open Kata again."
-
 function renderSettings(
   props: {
     canAdministerDaemon?: boolean
@@ -282,19 +280,15 @@ describe('SearchSettings', () => {
     setGeneratedFetch(read)
     renderSettings({ remoteHost })
     await settle()
-    expect(screen.queryByText(reopenNote)).toBeNull()
     await vi.advanceTimersByTimeAsync(2000)
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByText(reopenNote) === null).toBe(!!remoteHost)
     await vi.advanceTimersByTimeAsync(118_000)
-    expect(screen.queryByText(reopenNote)).toBeNull()
     expect(within(screen.getByRole('alert')).getByText(message)).not.toBeNull()
     const count = read.mock.calls.length
     recovery = 'progress'
     await vi.advanceTimersByTimeAsync(2000)
     expect(screen.getByText('Restarting…')).not.toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByText(reopenNote)).toBeNull()
     recovery = 'on'
     await vi.advanceTimersByTimeAsync(2000)
     expect(read.mock.calls.length).toBeGreaterThan(count)
@@ -420,18 +414,16 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    { indexing: { done: 1, total: 2, failed: true }, cause: undefined, waiting: undefined },
+    { indexing: { done: 1, total: 2, failed: true }, cause: undefined },
     {
       indexing: { done: 1, total: 3, failed: true, cause: 'The embedding provider timed out.' },
       cause: 'The embedding provider timed out.',
-      waiting: '2 tasks waiting',
     },
     {
       indexing: { done: 0, total: 0, failed: true, cause: 'Preparation failed.' },
       cause: 'Preparation failed.',
-      waiting: undefined,
     },
-  ])('shows failed preparation details for $indexing', async ({ indexing, cause, waiting }) => {
+  ])('shows failed preparation details for $indexing', async ({ indexing, cause }) => {
     vi.useFakeTimers()
     setGeneratedFetch(
       vi.fn(async () =>
@@ -452,8 +444,6 @@ describe('SearchSettings', () => {
     } else {
       await fireEvent.click(screen.getByText('Show details'))
       expect(screen.getByText(cause)).not.toBeNull()
-      if (waiting) expect(screen.getByText(waiting)).not.toBeNull()
-      else expect(screen.queryByText(/tasks? waiting/)).toBeNull()
     }
   })
 
@@ -486,10 +476,9 @@ describe('SearchSettings', () => {
             : 'Downloads 290 MB once, shared by all Kenn apps',
         ),
       ).not.toBeNull()
-      await fireEvent.click(screen.getByText('Show details'))
-      expect(
-        screen.getByText("Install pgvector in this daemon's database, then try again."),
-      ).not.toBeNull()
+      expect(screen.getByRole('alert').textContent).toContain(
+        "Install pgvector in this daemon's database, then try again.",
+      )
       expect(screen.getByRole('button', { name: 'Turn on' }).hasAttribute('disabled')).toBe(false)
     },
   )

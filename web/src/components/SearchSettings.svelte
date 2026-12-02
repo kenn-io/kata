@@ -53,8 +53,6 @@
   let restartRequestPending = false
   let restartDeadline = $state(0)
   let restartPending = $derived(restartDeadline > 0)
-  // Set when the last read got no status, as when a restart moves the page's address.
-  let unreachable = $state(false)
   // Set when a Turn on request fails; a read showing a job clears it.
   let requestError = $state<string>()
   // Aborted when the page goes away.
@@ -64,7 +62,6 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
-  let setupDetails = $derived(job?.state === 'failed' ? job.error : undefined)
   let restarting = $derived(job?.state === 'restart')
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
@@ -91,9 +88,6 @@
   )
   // Indexing keeps polling while failed, so the note clears once a pass succeeds.
   let indexingFailed = $derived(status?.indexing?.failed === true)
-  let waiting = $derived(
-    status?.indexing ? Math.max(0, status.indexing.total - status.indexing.done) : 0,
-  )
 
   // The borrowed state offers an action only when restart is available.
   let readonly = $derived(
@@ -163,7 +157,6 @@
       // Keep polling while setup is under way.
     }
     if (signal.aborted || post !== posts) return
-    unreachable = !next
     if (next) {
       if (
         (next.job?.error ?? next.restart_in_progress) ||
@@ -285,22 +278,7 @@
           />
         </fieldset>
         {#if failure}
-          <Notice
-            variant="inline"
-            live
-            tone="error"
-            icon={errorIcon}
-            message={setupDetails ? "Couldn't turn on search by meaning." : failure}
-          />
-          {#if setupDetails}
-            <Disclosure variant="plain" title="Show details">
-              <p class="settings-note">{setupDetails}</p>
-            </Disclosure>
-          {/if}
-        {:else if restartPending && unreachable && !remoteHost}
-          <p class="settings-note" role="status">
-            If this page doesn't come back, open Kata again.
-          </p>
+          <Notice variant="inline" live tone="error" icon={errorIcon} message={failure} />
         {/if}
         {#if indexingFailed}
           <Notice variant="inline" live tone="warning" icon={warningIcon}>
@@ -309,9 +287,6 @@
           {#if status?.indexing?.cause}
             <Disclosure variant="plain" title="Show details">
               <p class="settings-note">{status.indexing.cause}</p>
-              {#if waiting > 0}
-                <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
-              {/if}
             </Disclosure>
           {/if}
         {/if}
@@ -376,10 +351,6 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     line-height: 1.45;
-  }
-
-  .settings-note + .settings-note {
-    margin-top: var(--space-2);
   }
 
   /* An error sits apart from the details above it, but no farther below a
