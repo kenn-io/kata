@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/api"
 	hubfederation "go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 const (
@@ -777,7 +778,9 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
 		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
 		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
-		"last error: "+formatOptionalError(row),
+	)
+	body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
+	body = append(body,
 		"",
 		renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help"),
 	)

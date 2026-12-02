@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattn/go-runewidth"
 
@@ -29,6 +30,25 @@ func TestFederationDetailShowsEmbeddingReuseAndProducer(t *testing.T) {
 		require.Contains(t, page, want)
 	}
 	t.Logf("Federation detail:\n%s", page)
+}
+
+func TestFederationDetailWrapsLastError(t *testing.T) {
+	message := `hub /api/v1/projects/1/federation/events returned 409: {"error":{"code":"federation_cursor_ahead","message":"this spoke is ahead of its hub, which may have been restored from an older backup","hint":"See the backup and restore guide to reconnect the spoke"}}`
+	status := federationStatusFixture("shared-project", "spoke")
+	status.LastError = &message
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	status.LastErrorAt = &at
+	for _, width := range []int{80, 160} {
+		model := setupFederationViewWithStatuses(status)
+		model.federation.mode = federationModeDetail
+		model.width, model.height = width, 80
+		page := stripANSI(renderFederation(model))
+		page = strings.SplitN(strings.SplitN(page, "last error: ", 2)[1], "\n\n", 2)[0]
+		require.Equal(t, "2026-12-02 12:00:00Z "+message, strings.Join(strings.Fields(page), " "))
+		for _, line := range strings.Split(page, "\n") {
+			require.LessOrEqual(t, runewidth.StringWidth(line), width)
+		}
+	}
 }
 
 func TestFederationEmbeddingLinesWrapAndKeepUnavailableProducerExplicit(t *testing.T) {
