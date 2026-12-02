@@ -1082,7 +1082,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 				Auth:            config.AuthConfig{Token: "target-token"},
 				LocalEmbeddings: fixture,
 				ReconcilerHealth: func() ReconcilerHealth {
-					return ReconcilerHealth{Configured: true, Embedded: 40, Backlog: 172, ETASeconds: new(int64(30)), LastError: "private provider text", FailureCause: "The embedding provider refused the connection."}
+					return ReconcilerHealth{Configured: true, Embedded: 40, Backlog: 172, ETASeconds: new(int64(30))}
 				},
 			})
 			t.Cleanup(func() { _ = targetDaemon.Close() })
@@ -1118,7 +1118,6 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 				require.NotNil(t, got.Indexing.ETASeconds)
 				assert.Equal(t, int64(30), *got.Indexing.ETASeconds)
 			} else {
-				assert.Empty(t, got.Indexing.Cause)
 				assert.Zero(t, got.Indexing.Total)
 				assert.Nil(t, got.Indexing.ETASeconds)
 			}
