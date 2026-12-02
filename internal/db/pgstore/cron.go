@@ -37,6 +37,11 @@ func (s *Store) CronWorkflow(ctx context.Context, project int64, id string) (db.
 	return s.cronSQL().Workflow(ctx, project, id)
 }
 
+// CronWorkflowMetadata reads one project-scoped workflow's provenance without decoding its definition.
+func (s *Store) CronWorkflowMetadata(ctx context.Context, project int64, id string) (db.CronDefinition, error) {
+	return s.cronSQL().WorkflowMetadata(ctx, project, id)
+}
+
 // ListCronJobs lists job definitions under the requested project filter.
 func (s *Store) ListCronJobs(ctx context.Context, in db.CronList) ([]db.CronJob, error) {
 	return s.cronSQL().Jobs(ctx, in)

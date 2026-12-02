@@ -124,6 +124,16 @@ func (a CronSQL) Job(ctx context.Context, project int64, id string) (CronJob, er
 	return jobFromRow(row)
 }
 
+// WorkflowMetadata reads one project-scoped workflow's provenance without
+// decoding its definition document or checking historical revision support.
+func (a CronSQL) WorkflowMetadata(ctx context.Context, project int64, id string) (CronDefinition, error) {
+	row, err := scanCron(a.Query.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM cron_workflows WHERE project_id=$1 AND uid=$2", project, strings.ToUpper(id)))
+	if err != nil {
+		return CronDefinition{}, err
+	}
+	return row.CronDefinition, nil
+}
+
 // Workflow reads one project-scoped definition, including a retained tombstone.
 func (a CronSQL) Workflow(ctx context.Context, project int64, id string) (CronWorkflow, error) {
 	row, err := scanCron(a.Query.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM cron_workflows WHERE project_id=$1 AND uid=$2", project, strings.ToUpper(id)))
