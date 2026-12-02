@@ -64,7 +64,7 @@ func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
 				}
 			}
 		})
-		return int64(result.MemBytes) / int64(result.N)
+		return result.AllocedBytesPerOp()
 	}
 	small, large := allocated(250), allocated(1000)
 	require.Less(t, large, 6*small, "250 events: %d bytes; 1000 events: %d bytes", small, large)
