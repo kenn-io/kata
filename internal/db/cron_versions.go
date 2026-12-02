@@ -42,7 +42,9 @@ type CronVersionPage struct {
 }
 
 // DefinitionVersions reads the row's winner and its events in one statement,
-// so a concurrent edit cannot mark an inconsistent current version. job selects
+// so a concurrent edit cannot mark an inconsistent current version. History
+// stays readable without a row, as when the winning workflow document is null
+// or unsupported and cannot be stored; no version is then current. job selects
 // a fixed table and event prefix, never a caller-supplied SQL identifier.
 func (a CronSQL) DefinitionVersions(ctx context.Context, in CronVersionList, job bool) (CronVersionPage, error) {
 	if in.Limit < 0 || in.Limit > 100 {
@@ -66,14 +68,16 @@ func (a CronSQL) DefinitionVersions(ctx context.Context, in CronVersionList, job
 	}
 	// The explicit LIKE matches the existing partial cron index. No schema or
 	// event-log scan outside the selected project's cron events is needed.
-	query := `SELECT d.definition_event_uid,e.uid,COALESCE(e.type,''),COALESCE(e.actor,''),COALESCE(e.origin_instance_uid,''),COALESCE(e.hlc_physical_ms,0),COALESCE(e.hlc_counter,0),COALESCE(e.payload,'{}') FROM ` + cronTable(job) + ` d LEFT JOIN events e ON e.project_id=d.project_id AND e.type LIKE 'cron.%' AND e.type IN ($3,$4,$5,$6,$7) AND ` + payloadUID + `=$2 WHERE d.project_id=$1 AND d.uid=$2`
+	// The one-row derived table yields the optional winner even without
+	// events, and the events even without a row.
+	query := `SELECT w.winner,e.uid,COALESCE(e.type,''),COALESCE(e.actor,''),COALESCE(e.origin_instance_uid,''),COALESCE(e.hlc_physical_ms,0),COALESCE(e.hlc_counter,0),COALESCE(e.payload,'{}') FROM (SELECT (SELECT d.definition_event_uid FROM ` + cronTable(job) + ` d WHERE d.project_id=$1 AND d.uid=$2) AS winner) w LEFT JOIN events e ON e.project_id=$1 AND e.type LIKE 'cron.%' AND e.type IN ($3,$4,$5,$6,$7) AND ` + payloadUID + `=$2`
 	rows, err := a.Query.QueryContext(ctx, query, in.ProjectID, in.UID, prefix+"created", prefix+"updated", prefix+"deleted", prefix+"restored", prefix+"snapshot")
 	if err != nil {
 		return CronVersionPage{}, err
 	}
 	defer func() { _ = rows.Close() }()
 	events := []FoldEvent{}
-	winner := ""
+	var winner sql.NullString
 	for rows.Next() {
 		var event FoldEvent
 		var eventUID sql.NullString
@@ -92,10 +96,10 @@ func (a CronSQL) DefinitionVersions(ctx context.Context, in CronVersionList, job
 	if err := rows.Err(); err != nil {
 		return CronVersionPage{}, err
 	}
-	if winner == "" {
+	if !winner.Valid && len(events) == 0 {
 		return CronVersionPage{}, ErrNotFound
 	}
-	versions, skipped := cronVersionCandidates(events, winner)
+	versions, skipped := cronVersionCandidates(events, winner.String)
 	start := 0
 	if in.BeforeEventUID != "" {
 		index := slices.IndexFunc(versions, func(v CronDefinitionVersion) bool { return v.EventUID == in.BeforeEventUID })
