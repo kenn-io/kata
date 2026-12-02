@@ -29,6 +29,18 @@ func seedMirror(t *testing.T, ix *Index, uid string, rev int64) {
 	}
 }
 
+func TestFillStorageErrorPreservesControlSignals(t *testing.T) {
+	for _, signal := range []error{kitvec.ErrStale, context.Canceled, context.DeadlineExceeded, errDispatchDeferred} {
+		t.Run(signal.Error(), func(t *testing.T) {
+			wrapped := fmt.Errorf("operation: %w", signal)
+			got := fillStorageError(wrapped)
+			if got != wrapped {
+				t.Fatalf("control signal changed: %v", got)
+			}
+		})
+	}
+}
+
 func TestFillEmbedsChunksAndQueryFindsThem(t *testing.T) {
 	ctx := t.Context()
 	ix := openTestIndex(t)

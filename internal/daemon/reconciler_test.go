@@ -457,6 +457,7 @@ func TestReconcileErrorReportsPendingBacklog(t *testing.T) {
 	if h := r.Health(); h.Backlog != 2 {
 		t.Fatalf("backlog after failed fill = %d, want 2 (documents still pending)", h.Backlog)
 	}
+	require.Equal(t, "The embedding provider returned HTTP 500.", r.Health().FailureCause)
 }
 
 func TestReconcileReportsProgressDuringFill(t *testing.T) {
@@ -902,7 +903,7 @@ func TestReconcilerReportsSearchDataFailure(t *testing.T) {
 	require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
 }
 
-func TestReconcilerReportsUnknownFillFailure(t *testing.T) {
+func TestReconcilerReportsFillStorageFailure(t *testing.T) {
 	store := newReconcilerTestStore(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -915,7 +916,7 @@ func TestReconcilerReportsUnknownFillFailure(t *testing.T) {
 	require.Error(t, r.reconcileOnce(t.Context()))
 	require.Equal(t, 1, emb.calls)
 	require.NoError(t, closeErr)
-	require.Equal(t, "Kata couldn't finish preparing search for an unknown reason.", r.Health().FailureCause)
+	require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
 	require.NotContains(t, r.Health().FailureCause, "private task text")
 }
 

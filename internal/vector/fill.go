@@ -3,6 +3,7 @@ package vector
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kit/embedclient"
@@ -63,9 +64,27 @@ type progressStore struct {
 	onDocument func(bool)
 }
 
+// ErrFillStorage identifies failures reading or writing data during a fill.
+var ErrFillStorage = errors.New("fill storage")
+
+func fillStorageError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, kitvec.ErrStale) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errDispatchDeferred) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrFillStorage, err)
+}
+
+func (s progressStore) PendingForGeneration(ctx context.Context, gen string, after *string, limit int) ([]kitvec.Pending[string], error) {
+	pending, err := s.Store.PendingForGeneration(ctx, gen, after, limit)
+	return pending, fillStorageError(err)
+}
+
 func (s progressStore) SaveVectors(ctx context.Context, gen, doc string, revision any, vectors []kitvec.ChunkVector) error {
 	if err := s.Store.SaveVectors(ctx, gen, doc, revision, vectors); err != nil {
-		return err
+		return fillStorageError(err)
 	}
 	if s.onDocument != nil {
 		s.onDocument(len(vectors) > 0)

@@ -38,7 +38,7 @@ func (ix *Index) FillWithArtifactsDetailed(ctx context.Context, key string, sour
 	stats, err := fill(ctx, backing, key, backing.beforeDispatch(enc), scanBatch, batchOptions, onDocument, backing.prepare, backing.deferEncodedDocument)
 	deferred, deferredErr := backing.ineligiblePendingCount(ctx, key)
 	if err == nil {
-		err = deferredErr
+		err = fillStorageError(deferredErr)
 	}
 	return stats, deferred, err
 }
@@ -160,7 +160,7 @@ func (s *artifactCaptureStore) admitDispatch(ctx context.Context, texts []string
 	// Every project in this batch is authorized before any content is read,
 	// so bytes an eligibility check pulled are visible to the recheck.
 	if err := s.checkPendingContents(ctx, admitted); err != nil {
-		return err
+		return fillStorageError(err)
 	}
 	for _, doc := range admitted {
 		deferred = deferred || s.deferred[doc]
@@ -434,7 +434,7 @@ func (s *artifactCaptureStore) prepare(ctx context.Context, doc kitvec.Pending[s
 	}
 	if !s.pageChecked[doc.Doc] {
 		if err := s.checkPageDocument(ctx, doc.Doc); err != nil {
-			return nil, err
+			return nil, fillStorageError(err)
 		}
 	}
 	if s.deferred[doc.Doc] {

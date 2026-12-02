@@ -394,6 +394,9 @@ func (r *Reconciler) reconcileOnce(ctx context.Context) error {
 		if embedded, skipped, backlog, coverageErr := r.idx.Coverage(ctx, key); coverageErr == nil {
 			r.setCoverage(key, embedded, skipped, backlog)
 		}
+		if errors.Is(err, vector.ErrFillStorage) {
+			return r.markSearchDataError(err)
+		}
 		r.markError(err)
 		return err
 	}
