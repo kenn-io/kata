@@ -330,13 +330,13 @@ func handleClaimAcquire(
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
 	}
+	pendingPrincipal := principal
+	if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
+		pendingPrincipal = incomingPrincipal
+	}
 	resp, err := remote.AcquireClaim(ctx, cred.HubProjectID, ref, forwardedClaimRequest(body, principal))
 	if err != nil {
 		if isTransportClaimError(err) {
-			pendingPrincipal := principal
-			if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
-				pendingPrincipal = incomingPrincipal
-			}
 			pending, enqueueErr := cfg.DB.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 				ProjectID: projectID,
 				IssueRef:  ref,
@@ -356,6 +356,24 @@ func handleClaimAcquire(
 			}, nil
 		}
 		return api.ClaimActionResponseBody{}, claimForwardError(err)
+	}
+	if resp.Pending && !resp.Granted && resp.Lease == nil && resp.Claim == nil {
+		issue, err := activeIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
+		if err != nil {
+			return api.ClaimActionResponseBody{}, claimAPIError(err)
+		}
+		pending, err := cfg.DB.ListPendingClaimRequestsForIssue(ctx, projectID, issue.UID, 0)
+		if err != nil {
+			return api.ClaimActionResponseBody{}, claimAPIError(err)
+		}
+		for _, request := range pending {
+			if request.HolderInstanceUID == pendingPrincipal.HolderInstanceUID && request.Holder == pendingPrincipal.Holder && request.ClientKind == pendingPrincipal.ClientKind {
+				if err := cfg.DB.MarkPendingClaimAccepted(ctx, request.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().UTC()); err != nil {
+					return api.ClaimActionResponseBody{}, claimAPIError(err)
+				}
+				break
+			}
+		}
 	}
 	resp = remapRelayClaimActionResponse(resp, binding, cfg.DB.InstanceUID(), principal, incomingPrincipal)
 	resp, err = remapCachedClaimActionResponse(ctx, cfg.DB, projectID, ref, resp)
@@ -1567,10 +1585,7 @@ func markShowClaimStatusRefreshFailure(
 	msg string,
 	now time.Time,
 ) error {
-	if err := store.MarkClaimStatusRefreshError(ctx, issue.ProjectID, issue.UID, statusCode, msg, now); err != nil {
-		return err
-	}
-	return nil
+	return store.MarkClaimStatusRefreshError(ctx, issue.ProjectID, issue.UID, statusCode, msg, now)
 }
 
 func hydrateClaimOutForIssue(ctx context.Context, cfg ServerConfig, issue db.Issue, out *api.ShowIssueResponse) error {

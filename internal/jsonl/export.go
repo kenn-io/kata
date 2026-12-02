@@ -1675,7 +1675,7 @@ func exportPendingClaimRequests(
 		ResolvedAt        *string `json:"resolved_at,omitempty"`
 		AcceptedUpstream  bool    `json:"accepted_upstream,omitempty"`
 	}
-	accepted := "COALESCE(pending_claim_requests.last_error LIKE 'claim request remains pending upstream%', 0)"
+	accepted := "0"
 	if sourceSchemaVersion >= 59 {
 		accepted = "pending_claim_requests.accepted_upstream"
 	}

@@ -499,7 +499,7 @@ func TestClaimAttemptWriteFailureDoesNotBlockOtherClaims(t *testing.T) {
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]
 	fleet.refuse.Delete(project.UID)
-	fleet.throttleClaims.Store(true)
+	fleet.claimFailure = true
 	for i := range 2 {
 		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
 		require.NoError(t, err)

@@ -478,9 +478,8 @@ func TestPendingMoveSourcesNeedsAMovePushRefusal(t *testing.T) {
 	}
 }
 
-// A source whose events reach the hub counts as pushed even when its turn
-// also fails to retry an offline claim. The claim here names an issue the hub
-// has not seen, so the hub answers it with 404.
+// A source whose events reach the hub counts as pushed even when its pull
+// fails afterwards, so the move it unblocks still lands in the same pass.
 func TestRunnerWakePushesMoveWhenTheSourcePullFails(t *testing.T) {
 	hub := testenv.New(t)
 	spoke := testenv.New(t)

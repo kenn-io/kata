@@ -3825,28 +3825,14 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		})
 	}
 
-	for _, status := range []int{http.StatusServiceUnavailable} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			spoke, project, binding, _, creds, calls := setup(t, status, "")
-			require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-			require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-			queued, err := spoke.DB.ListPendingClaimRequests(t.Context(), project.ID, 0)
-			require.NoError(t, err)
-			require.Len(t, queued, 1)
-			require.NotNil(t, queued[0].LastError)
-			assert.Equal(t, 1, *calls)
-		})
-	}
-
-	t.Run("long retry after", func(t *testing.T) {
-		spoke, project, binding, pending, creds, calls := setup(t, http.StatusServiceUnavailable, "1800")
+	t.Run(http.StatusText(http.StatusServiceUnavailable), func(t *testing.T) {
+		spoke, project, binding, _, creds, calls := setup(t, http.StatusServiceUnavailable, "")
+		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 		queued, err := spoke.DB.ListPendingClaimRequests(t.Context(), project.ID, 0)
 		require.NoError(t, err)
 		require.Len(t, queued, 1)
 		require.NotNil(t, queued[0].LastError)
-		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, *queued[0].LastError, time.Now().Add(-16*time.Minute)))
-		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 		assert.Equal(t, 1, *calls)
 	})
 

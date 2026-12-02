@@ -2468,10 +2468,6 @@ func (r *Runner) runSpoke(
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
-		if hubAskedToWait(err) {
-			// The hub asked this binding to wait; replication waits too.
-			return false, false, identity, err
-		}
 		errs = append(errs, err)
 	}
 	onPulledEvents := r.OnPulledEvents
@@ -2614,6 +2610,12 @@ func retryPendingClaimsOnceWithFence(
 				return err
 			}
 			if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
+				if err != statusErr {
+					errs = append(errs, err)
+				}
+				break
+			}
+			if noAnswer(err) {
 				break
 			}
 			errs = append(errs, err)
@@ -2642,7 +2644,7 @@ func pendingClaimRetryDelay(message string) time.Duration {
 	if value, ok := strings.CutPrefix(message, pendingClaimRetryPrefix); ok {
 		if delay, _, found := strings.Cut(value, ": "); found {
 			parsed, _ := time.ParseDuration(delay)
-			return min(parsed, maxHonoredRetryAfter)
+			return parsed
 		}
 	}
 	return 0
@@ -2727,12 +2729,18 @@ func retryPendingClaim(
 			if hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
 				message = pendingClaimRetryPrefix + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": " + message
 				if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {
-					return markErr
+					return errors.Join(statusErr, markErr)
 				}
 				return statusErr
 			}
 		}
-		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now)
+		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {
+			return markErr
+		}
+		if noAnswer(err) {
+			return err
+		}
+		return nil
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {
