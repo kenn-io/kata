@@ -983,7 +983,7 @@ the [federation procedure](operations/federation.md#compatibility-and-rolling-up
   `kata.load_cron`. Execution jobs and workflows still need an external adapter.
   Read Kata's agent workflow guides through `kata.skills`. See
   [Native cron through MCP](reference/mcp.md#native-cron-through-mcp) and
-  [Agent guides](reference/mcp.md#agent-guides-kataskills).
+  [Agent guides](reference/mcp.md#agent-guides-kata_skills).
 - Name federation spokes on the hub with `kata federation enroll --spoke-name`
   or later with `kata federation enrollments name`. Names appear beside
   enrollment IDs and in hub event history. See
