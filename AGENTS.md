@@ -398,7 +398,6 @@ authorization service. Review browser changes against these boundaries:
   continue through daemon bearer/private-network authentication. A bearer
   header never bypasses Host validation. Bearer CLI event streams remain CLI
   traffic. Do not weaken one boundary to make the other client class work.
-- Name MCP tools with only letters, digits, underscores, and hyphens; Antigravity rejects dots.
 - **The daemon `/mcp` mount is a gateway client class.** Only when `[mcp]`
   mounts it, `/mcp` requires its own constant-time MCP bearer instead of the
   daemon bearer, skips the browser-listener Origin requirement unless the
