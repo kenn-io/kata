@@ -33,6 +33,7 @@ var inPlaceUpgrades = []struct {
 	{53, 54, nil, nil, nil},
 	{54, 55, nil, nil, nil},
 	{55, 56, nil, nil, nil},
+	{56, 57, nil, []string{"idx_events_cron_summary_v2", "idx_cron_runs_summary_v2"}, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.

@@ -10,6 +10,18 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## 0.25.0
 <small>2026-12-02</small>
 
+- Record structured cron run reasons, triggers, steps, usage and log references,
+  inspect them in the TUI, and filter history by reason through the CLI, API
+  and MCP. Reason filtering requires daemon API `0.80.0` or newer; the CLI
+  and MCP refuse older daemons. Existing v1 summaries remain supported. Upgrade
+  every project peer before enabling adapter v2 writes; older Kata versions
+  cannot read stored v2 summaries after a downgrade. See
+  [run summaries](reference/cron.md#structured-run-summaries). Hubs check
+  for structured evidence through two new indexes, so polls and pushes do not
+  slow down as run history grows. Existing stores upgrade to schema 57 in place
+  on SQLite or through the
+  [offline PostgreSQL migration](development/postgres-migrations.md#schema-57-cron-run-summary-indexes).
+
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,

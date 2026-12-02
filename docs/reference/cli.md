@@ -2779,7 +2779,7 @@ kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 kata cron job restore <job-uid> --expected-event-uid <event-uid> --json
 kata cron capabilities --json
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] --json
+kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--reason <code>] --json
 kata cron run show <run-uid> --json
 kata show <issue-ref> --planning-dates --json
 ```
@@ -2791,7 +2791,12 @@ If a create response is lost, keep the generated or explicit definition UID and
 inspect it rather than assuming a create conflict is successful. Mutable
 definitions require the current expected event UID from `--expected-event-uid`
 or the request body. Independent runs use a retained run UID, exact same-write
-retry idempotency, and ordinary revision CAS for changed evidence. The
+retry idempotency, and ordinary revision CAS for changed evidence.
+Use `run list --reason <code>` to filter by a structured reason or an exact
+legacy `reason: <code>` first line before pagination. Structured reasons take
+precedence. Reason filtering requires daemon API `0.80.0` or newer; the CLI
+refuses older daemons with an upgrade message. See
+[run summaries](cron.md#structured-run-summaries) for the reason grammar. The
 planning-date read returns native resolved dates without changing readiness.
 
 ## Federation

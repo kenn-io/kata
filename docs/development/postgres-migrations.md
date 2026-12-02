@@ -537,6 +537,25 @@ Schema 55 changes only the recorded version. It prevents older binaries from
 deleting local-only federation events during a reset. Run `kata storage postgres migrate`
 with schema-owner credentials before starting the new binary. SQLite upgrades in place.
 
+## Schema 57: cron run summary indexes
+
+Federation reads and ingest check whether a cron project holds structured run
+evidence. That check read every retained run event and current run row in the
+table, so it slowed down as run history grew. The 56→57 migration adds two partial
+indexes, `idx_events_cron_summary_v2` on `events(project_id)` and
+`idx_cron_runs_summary_v2` on `cron_runs(project_id)`. They contain only rows
+whose summary has a structured member, then the migration runs `ANALYZE` on
+both tables. Fresh PostgreSQL and SQLite databases include the same indexes.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Building the
+indexes reads `events` and `cron_runs` once and blocks writes to both tables
+while it runs, so allow an offline window that fits their size. Existing table
+grants remain sufficient, and runtime credentials cannot migrate. SQLite
+upgrades in place. Start the matching schema 57 binary after migration. Older
+binaries cannot open schema 57; rollback requires the pre-upgrade backup and
+matching older binary.
+
 ## Schema 56: issue metadata index
 
 A metadata key filter, such as `kata list --all --meta work.attention`, read

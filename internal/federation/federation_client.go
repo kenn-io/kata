@@ -333,11 +333,21 @@ func (c *Client) OfferRelayDeliveries(ctx context.Context, projectID int64, stre
 
 // AcceptRelayDeliveries submits an authenticated hop batch and returns its accepted prefix.
 func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, batch db.RelayBatch) (db.RelayAcceptance, error) {
+	// Probe the hub only when a batch needs a format newer than cron_v1:
+	// Docbank origins in issue payloads or structured run evidence. Preserve
+	// opaque transport for all other bodies; receivers own their validation.
 	required, err := db.RelayBatchRequiredFeatures(batch)
 	if err != nil {
 		return db.RelayAcceptance{}, err
 	}
-	if required != "" {
+	for _, envelope := range batch.Envelopes {
+		summary, err := db.RelayEnvelopeRequiredFeatures(envelope)
+		if err != nil {
+			return db.RelayAcceptance{}, err
+		}
+		required = db.MergeEventFeatures(required, summary)
+	}
+	if db.RequireEventFeatures(db.CronEventFeature, required) != nil {
 		_, supported, err := c.projectFederationFeatures(ctx, projectID)
 		if err != nil {
 			return db.RelayAcceptance{}, err

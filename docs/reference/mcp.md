@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-11-28
+last_edited: 2026-11-30
 ---
 
 # Model Context Protocol server
@@ -547,12 +547,18 @@ keep exact JSON numbers.
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
 Use `job_uid` to filter history, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
-defaults. `kata.cron_run_observe` requires a caller-retained run UID,
-`expected_revision` (`0` for new evidence), a job or workflow reference with
-its definition event UID, status, and a versioned summary. Identical retries
-return `replayed: true`, while distinct run UIDs for one scheduled occurrence
-remain separate observations. Recording evidence does not launch execution,
-claim an issue, or change its status.
+defaults. The optional `reason` input filters by structured reason, or an exact
+legacy `reason: <code>` first line, before pagination; structured reasons take
+precedence. Each reason-filtered call requires daemon API `0.80.0` or newer and
+refuses an older daemon before listing runs. `kata.cron_run_observe` requires a
+caller-retained run UID, `expected_revision` (`0` for new evidence), a job or
+workflow reference with its definition event UID, status, and a versioned
+summary. Identical retries return `replayed: true`, while distinct run UIDs for
+one scheduled occurrence remain separate observations. Recording evidence does
+not launch execution, claim an issue, or change its status. Summaries can
+include structured reasons, triggers, steps, usage and inert log references;
+see [run summaries](cron.md#structured-run-summaries) for validation, retry and
+coordinated peer-upgrade rules.
 
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
