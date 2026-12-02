@@ -548,6 +548,31 @@ describe('IssueBoard moves', () => {
     expect(within(column('Open')).queryByRole('button', { name: 'Clear filters' })).toBeNull()
   })
 
+  it('explains a refused completion inside the form and keeps the draft', async () => {
+    const onCompleteIssue = vi.fn(async () => false)
+    renderBoard({
+      onCompleteIssue,
+      mutationMessage: 'validation: evidence commit xyz is not a commit',
+    })
+
+    await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
+      target: { value: 'Finished the parser and its tests; the suite passes.' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('evidence commit xyz is not a commit')
+    expect(
+      (within(dialog).getByRole('textbox', { name: /Completion note/ }) as HTMLTextAreaElement)
+        .value,
+    ).toBe('Finished the parser and its tests; the suite passes.')
+  })
+
   it('retries a refused completion against the issue as the board now shows it', async () => {
     const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => false)
     const view = render(IssueBoard, { props: baseProps({ onCompleteIssue }) })

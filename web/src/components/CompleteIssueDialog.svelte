@@ -12,11 +12,21 @@
     qualifiedId: string
     /** Open tasks this one blocks, which lose the blocker when it closes. */
     blockedPreview?: number | undefined
+    /** Why the daemon refused the last attempt, shown in the form over the page. */
+    error?: string | undefined
     onComplete: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
     onCancel: () => void
   }
 
-  let { open, title, qualifiedId, blockedPreview = 0, onComplete, onCancel }: Props = $props()
+  let {
+    open,
+    title,
+    qualifiedId,
+    blockedPreview = 0,
+    error = undefined,
+    onComplete,
+    onCancel,
+  }: Props = $props()
 
   type CloseReason = 'done' | 'wontfix' | 'duplicate' | 'superseded'
   type DoneEvidence = 'test' | 'commit' | 'pr' | 'reviewed-paths' | 'external'
@@ -223,6 +233,9 @@
         disabled={pending}
       ></textarea>
     </label>
+    {#if error}
+      <p class="complete-error" role="alert">{error}</p>
+    {/if}
     <Card level="inset" padding="sm">
       <div>Comments and links stay.</div>
       {#if blockedPreview}<div>
@@ -248,6 +261,12 @@
 </Modal>
 
 <style>
+  .complete-error {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: var(--font-size-xs);
+    overflow-wrap: anywhere;
+  }
   .complete-dialog {
     display: grid;
     gap: var(--space-5);

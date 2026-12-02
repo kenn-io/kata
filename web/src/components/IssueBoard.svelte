@@ -185,6 +185,8 @@
   let draggingUID = $state<string | null>(null)
   let dropTarget = $state<BoardColumnID | null>(null)
   let completing = $state<KataTaskSummary | null>(null)
+  // Why the daemon refused the last close, shown in the completion form.
+  let completeError = $state<string | null>(null)
   let menuIssue = $state<KataTaskSummary | null>(null)
   let menuOpen = $state(false)
   let menuAnchor = $state<MenuAnchorPoint | undefined>()
@@ -279,6 +281,7 @@
     if (!plan) return
     if (plan.close) {
       completing = issue
+      completeError = null
       return
     }
     await performMove(issue, target, plan)
@@ -346,6 +349,7 @@
     menuOpen = false
     menuIssue = null
     completing = null
+    completeError = null
     asking = null
     askMessage = ''
     addingTo = null
@@ -400,6 +404,9 @@
     // The form stays open until the daemon accepts the close, so a refused
     // close keeps the reason, note, and evidence for another try.
     if (closed) completing = null
+    completeError = closed
+      ? null
+      : `Could not complete this task${mutationMessage ? `: ${mutationMessage}` : '.'}`
     announcement = closed ? `Completed ${issue.title}.` : `Could not complete ${issue.title}.`
     return closed
   }
@@ -1041,9 +1048,11 @@
   open={completing !== null}
   title={completing?.title ?? ''}
   qualifiedId={completing?.qualified_id ?? ''}
+  error={completeError ?? undefined}
   onComplete={complete}
   onCancel={() => {
     completing = null
+    completeError = null
   }}
 />
 
