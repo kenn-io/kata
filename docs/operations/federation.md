@@ -1148,7 +1148,8 @@ historical keys. Private signing keys never travel with enrollment or normal
 backups.
 
 For a negotiated replica, pending push counts local edits and edits forwarded
-from downstream while they wait for an exact root receipt; an immediate-hop acknowledgement does not clear that count.
+from downstream while they wait for an exact root receipt; an immediate-hop
+acknowledgement does not clear that count.
 Compaction keeps pending intent in the relay outbox, and a compacted source has
 no local event ID to report in the pending high-water field.
 
