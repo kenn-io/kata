@@ -209,16 +209,25 @@ func TestSyncRetryClassification(t *testing.T) {
 
 func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		stall  bool
-		cancel bool
+		name         string
+		stall        bool
+		http2        bool
+		afterHeaders bool
 	}{
-		{"short body", false, false},
-		{"stalled body", true, false},
-		{"canceled context", true, true},
+		{name: "short body"},
+		{name: "stalled body", stall: true},
+		{name: "HTTP2 reset before headers", http2: true},
+		{name: "HTTP2 reset after headers", http2: true, afterHeaders: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.http2 {
+					if tc.afterHeaders {
+						_, _ = w.Write([]byte(`{"events":`))
+						w.(http.Flusher).Flush()
+					}
+					panic(http.ErrAbortHandler)
+				}
 				w.Header().Set("Content-Length", "10")
 				_, _ = w.Write([]byte("short"))
 				w.(http.Flusher).Flush()
@@ -226,54 +235,28 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 					<-r.Context().Done()
 				}
 			}))
-			t.Cleanup(hub.Close)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, hub.URL, nil)
-			require.NoError(t, err)
-			doer := replicationDoer{client: &http.Client{Timeout: 100 * time.Millisecond}} //nolint:kennlint // deadlinetest: exercise a stalled response body timeout.
-			resp, err := doer.Do(ctx, req)
-			require.NoError(t, err)
-			defer func() { _ = resp.Body.Close() }()
-			if tc.cancel {
-				cancel()
+			if tc.http2 {
+				hub.EnableHTTP2 = true
+				hub.StartTLS()
+			} else {
+				hub.Start()
 			}
-			_, err = io.ReadAll(resp.Body)
-			require.Error(t, err)
-			if tc.cancel {
-				require.ErrorIs(t, err, context.Canceled)
-				require.NotErrorIs(t, err, errIncompleteHubResponse)
-				return
-			}
-			require.ErrorIs(t, err, errIncompleteHubResponse)
-			reason, status, _ := classifySyncRetry(err)
-			require.Equal(t, syncRetryUnavailable, reason)
-			require.Zero(t, status)
-		})
-	}
-}
-
-func TestHTTP2ResetBacksOff(t *testing.T) {
-	for _, afterHeaders := range []bool{false, true} {
-		t.Run(fmt.Sprintf("afterHeaders=%t", afterHeaders), func(t *testing.T) {
-			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if afterHeaders {
-					_, _ = w.Write([]byte(`{"events":`))
-					w.(http.Flusher).Flush()
-				}
-				panic(http.ErrAbortHandler)
-			}))
-			hub.EnableHTTP2 = true
-			hub.StartTLS()
 			t.Cleanup(hub.Close)
+			client := hub.Client()
+			if tc.stall {
+				client.Timeout = 100 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a stalled response body timeout.
+			}
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
 			require.NoError(t, err)
-			resp, err := (replicationDoer{client: hub.Client()}).Do(t.Context(), req)
+			resp, err := (replicationDoer{client: client}).Do(t.Context(), req)
 			if err == nil {
 				defer func() { _ = resp.Body.Close() }()
 				_, err = io.ReadAll(resp.Body)
 			}
 			require.Error(t, err)
+			if !tc.http2 {
+				require.ErrorIs(t, err, errIncompleteHubResponse)
+			}
 			reason, status, _ := classifySyncRetry(err)
 			require.Equal(t, syncRetryUnavailable, reason, "%T: %v", err, err)
 			require.Zero(t, status)

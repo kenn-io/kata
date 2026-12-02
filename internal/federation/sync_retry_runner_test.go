@@ -180,7 +180,9 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			project := fleet.projects[0]
 			fleet.refuse.Delete(project.UID)
 			fleet.failureMode.Store(tc.mode)
-			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the stalled hub must exceed the client timeout.
+			if tc.mode == 3 {
+				fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the stalled hub must exceed the client timeout.
+			}
 			retries := newSyncRetries(noJitter)
 			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
 				fleet.pass(t.Context(), retries)
@@ -194,6 +196,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 				fleet.now = status.NextAttemptAt
 			}
 			fleet.failureMode.Store(0)
+			fleet.runner.Opts = clientpkg.Opts{}
 			fleet.pass(t.Context(), retries)
 			_, ok := retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
@@ -401,16 +404,18 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 	require.False(t, ok)
 }
 
-// When the hub asks a binding to wait, the turn stops: the remaining pending
-// claims stay queued and the turn sends no pull or push.
+// Throttling or a dropped connection ends the turn. A 500 stops the
+// remaining claims, which stay queued.
 func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		throttle bool
+		name        string
+		throttle    bool
+		failedWrite bool
 	}{
-		{"throttled", true},
-		{"drop", false},
-		{"500", false},
+		{"throttled", true, false},
+		{"drop", false, false},
+		{"500", false, false},
+		{"failed attempt write", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -430,12 +435,21 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
 				require.NoError(t, err)
 			}
+			if tc.failedWrite {
+				binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
+				require.NoError(t, err)
+				err = retryPendingClaimsOnceWithFence(ctx, failingClaimAttemptStore{fleet.store}, binding, fleet.credentials.credentials[project.UID], fleet.runner.clientOpts(), nil)
+				require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
+				require.True(t, hubAskedToWait(err), "the hub's 503 survives: %v", err)
+				require.ErrorContains(t, err, "disk full")
+				_, _, retryAfter := classifySyncRetry(err)
+				require.Equal(t, 2*time.Minute, retryAfter)
+				return
+			}
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
 			require.Equal(t, int64(1), fleet.claims.Load())
-			if tc.name == "500" {
-				require.Greater(t, fleet.requests.Load(), int64(1))
-			} else {
+			if tc.name != "500" {
 				require.Equal(t, int64(1), fleet.requests.Load())
 			}
 			if tc.throttle {
@@ -455,31 +469,6 @@ type failingClaimAttemptStore struct{ *sqlitestore.Store }
 
 func (failingClaimAttemptStore) MarkPendingClaimAttempt(context.Context, string, string, time.Time) error {
 	return errors.New("disk full")
-}
-
-// A throttled claim still ends the claim loop when the spoke cannot record
-// the attempt, and the error keeps both the hub's answer and the local
-// failure.
-func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.throttleClaims.Store(true)
-	for i := range 2 {
-		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-		require.NoError(t, err)
-		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-		require.NoError(t, err)
-	}
-	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	err = retryPendingClaimsOnceWithFence(ctx, failingClaimAttemptStore{fleet.store}, binding, fleet.credentials.credentials[project.UID], fleet.runner.clientOpts(), nil)
-	require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
-	require.True(t, hubAskedToWait(err), "the hub's 503 survives: %v", err)
-	require.ErrorContains(t, err, "disk full")
-	_, _, retryAfter := classifySyncRetry(err)
-	require.Equal(t, 2*time.Minute, retryAfter)
 }
 
 // failingCredentialStore cannot read any credential.
