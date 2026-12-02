@@ -86,7 +86,7 @@ func TestSyncRetryRefusalKeepsTheTurnsRetryAfter(t *testing.T) {
 	require.Equal(t, api.FederationSyncRetry{Reason: syncRetryRefused, HTTPStatus: http.StatusUnauthorized, Failures: 1, NextAttemptAt: completed.Add(10 * time.Minute)}, retry)
 }
 
-func TestShowAndSyncShareHubWait(t *testing.T) {
+func TestShowAndSyncShareHubWaitAndRetryAfterProbeFailure(t *testing.T) {
 	retries := newSyncRetries(noJitter)
 	now := time.Now()
 	hub := "https://hub.example"
@@ -262,7 +262,21 @@ func TestSyncRetryNilIsInert(t *testing.T) {
 
 func TestParseRetryAfter(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	require.Equal(t, 90*time.Second, parseRetryAfter(now.Add(90*time.Second).Format(http.TimeFormat), now))
+	for _, tc := range []struct {
+		name   string
+		header string
+		want   time.Duration
+	}{
+		{"date", now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
+		{"past date", now.Add(-time.Minute).Format(http.TimeFormat), 0},
+		{"absent", "", 0},
+		{"malformed", "soon", 0},
+		{"negative", "-5", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, parseRetryAfter(tc.header, now))
+		})
+	}
 }
 
 func TestHubStatusErrorCarriesRetryAfter(t *testing.T) {
