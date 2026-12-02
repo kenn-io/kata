@@ -1790,6 +1790,13 @@ func runDaemonProcess(
 			rec.Metadata["mcp"] = "unavailable"
 		}
 	}
+	cronWarnings, err := daemon.CronExecutionWarnings(ctx, store, dcfg.Cron)
+	if err != nil {
+		slog.Warn("check cron execution overrides", "error", err)
+	}
+	for _, warning := range cronWarnings {
+		slog.Warn(warning)
+	}
 	localSetup := &localEmbeddingsSetup{
 		embeddings: dcfg.Search.Embeddings, idle: idleAdmission,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
@@ -1827,6 +1834,7 @@ func runDaemonProcess(
 	// earlier failure cannot leave it running past the store closing.
 	mcpEvents, mcpEventsReason := startDaemonMCPEvents(ctx, workers, dcfg, ns.DBHash, store, broadcaster, daemonLog)
 	srv := daemon.NewServer(daemon.ServerConfig{
+		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
 		MCPHandler:                mcpHandler,
 		FederationSigning:         signingVerifier,
@@ -1885,7 +1893,7 @@ func runDaemonProcess(
 		ExternalRootService:    externalRootService,
 		ExternalRootReconciler: externalRootReconciler,
 		ExternalRootWake:       externalRootWake,
-		FederationPushPending:  federation.DirectSpokePushPending(store),
+		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
 		FederationHubClient:    federation.CredentialHTTPClient,
 		CloseThrottle: daemon.CloseThrottlePolicy{
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),

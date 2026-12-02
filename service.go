@@ -72,13 +72,29 @@ const (
 	EmbeddingProfileRestricted EmbeddingProfile = "restricted"
 )
 
-// PostgresConfig selects an isolated PostgreSQL schema and startup policy.
-// Empty fields use Kata's standalone defaults.
+// PostgresConfig selects an isolated PostgreSQL schema, startup policy, and
+// optional connection pool caps. Zero fields use Kata's standalone defaults.
 type PostgresConfig struct {
 	Schema                 string
 	SchemaMode             PostgresSchemaMode
 	SchemaOwner            string
 	AllowInsecureTransport bool
+	// MaxOpenConns caps the primary PostgreSQL pool. Zero uses the default
+	// (25). Serving services reserve primary connections for the serving lease
+	// and federation runner lease, so non-zero values must be at least 3, or
+	// at least 4 when Config.Embeddings is enabled for the semantic-search
+	// reconciler lease.
+	MaxOpenConns int
+	// MaxIdleConns caps idle connections in the primary pool. Zero uses
+	// min(5, effective MaxOpenConns). Values greater than the effective
+	// MaxOpenConns are rejected.
+	MaxIdleConns int
+	// FederationLockMaxOpenConns caps the federation advisory-lock coordinator
+	// pool and its matching slot capacity. Zero uses the default (25).
+	FederationLockMaxOpenConns int
+	// IdempotencyMaxOpenConns caps the idempotency coordinator pool. Zero uses
+	// the default (4).
+	IdempotencyMaxOpenConns int
 }
 
 // AuthConfig defines Kata-owned authentication for a mounted Service. Select
@@ -202,7 +218,9 @@ type Config struct {
 	TodoistSync  TodoistSyncConfig
 	TickTickSync TickTickSyncConfig
 	Docbank      DocbankConfig
-	Embeddings   EmbeddingsConfig
+	// CronExecution is explicit local policy; services never read config.toml.
+	CronExecution CronExecutionConfig
+	Embeddings    EmbeddingsConfig
 	// EmbeddingProjectAllowed controls which project UIDs may use the embedding
 	// provider. Nil allows all projects. Errors abort the current attempt.
 	// Daemons sharing a PostgreSQL schema must return the same decision for each
@@ -313,6 +331,9 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 }
 
 func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, error) {
+	if err := cfg.CronExecution.Validate(); err != nil {
+		return nil, fmt.Errorf("kata: %w", err)
+	}
 	if strings.TrimSpace(cfg.DSN) == "" {
 		return nil, errors.New("kata: storage DSN is required")
 	}
@@ -335,6 +356,16 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		}
 		if backend != storeopen.BackendPostgres {
 			return nil, errors.New("kata: embeddings require Postgres")
+		}
+		// Serving lease, federation runner lease, and semantic-search
+		// reconciler lease each hold one primary connection, leaving at least
+		// one connection for ordinary queries.
+		const minEmbeddingsServingMaxOpenConns = 4
+		if cfg.Postgres.MaxOpenConns > 0 && cfg.Postgres.MaxOpenConns < minEmbeddingsServingMaxOpenConns {
+			return nil, fmt.Errorf(
+				"kata: invalid postgres max_open_conns %d: embeddings require at least %d connections",
+				cfg.Postgres.MaxOpenConns, minEmbeddingsServingMaxOpenConns,
+			)
 		}
 	}
 	usesAccess := cfg.Access != nil
@@ -413,6 +444,10 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		pgCfg.SchemaOwner,
 		pgCfg.AllowInsecureTransport,
 	)
+	openCfg.Postgres.MaxOpenConns = pgCfg.MaxOpenConns
+	openCfg.Postgres.MaxIdleConns = pgCfg.MaxIdleConns
+	openCfg.Postgres.FederationLockMaxOpenConns = pgCfg.FederationLockMaxOpenConns
+	openCfg.Postgres.IdempotencyMaxOpenConns = pgCfg.IdempotencyMaxOpenConns
 	store, err := storeopen.OpenWithConfig(ctx, cfg.DSN, openCfg, db.Serving())
 	if err != nil {
 		return nil, fmt.Errorf("kata: open storage: %w", err)
@@ -564,6 +599,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		DocbankFolder:         docbankConfig.Folder,
 		WebHandler:            cfg.WebHandler,
 		DefaultTimezone:       cfg.DefaultTimezone,
+		CronExecution:         cfg.CronExecution,
 		StartedAt:             startedAt,
 		Broadcaster:           broadcaster,
 		FederationWake:        federationWake.WakeAll,
@@ -575,7 +611,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, federationCredentials)
 		},
 		FederationCredentials:     federationCredentials,
-		FederationPushPending:     federation.DirectSpokePushPending(store),
+		FederationPushPending:     federation.DirectSpokePushPending(store, publisher.Events, federationCredentials),
 		FederationHubClient:       federation.CredentialHTTPClient,
 		FederationSyncRetry:       federationRetries.FederationSyncRetry,
 		DisableFederationRebind:   true,

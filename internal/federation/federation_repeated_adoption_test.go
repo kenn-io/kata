@@ -1,6 +1,15 @@
 package federation
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -8,9 +17,18 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+type failingPushSuccessStore struct{ db.Storage }
+
+func (s failingPushSuccessStore) RecordFederationSyncPushSuccess(context.Context, int64, time.Time) error {
+	return errors.New("push status unavailable")
+}
 
 // repeatedAdoptionCopy is another Kata home that holds its own copy of an
 // issue the hub project may already hold, and adopts its project into the hub.
@@ -234,6 +252,49 @@ func TestSyncFederationRepeatedAdoptionKeepsItsSnapshotUntilTheHubHistoryArrives
 	require.False(t, status.LastPushSuccessAt.Before(*status.LastErrorAt), "the finished push is recorded after the wait")
 }
 
+// A direct push can rebuild an unrelated issue before its caller retries a
+// claim. The committed reset must be published before that retry can fail.
+func TestDirectSpokePushPendingPublishesAdoptionReset(t *testing.T) {
+	testDirectSpokePushPendingPublishesAdoptionReset(t, false)
+}
+
+func TestDirectSpokePushPendingPublishesAdoptionResetEarlyStop(t *testing.T) {
+	testDirectSpokePushPendingPublishesAdoptionReset(t, true)
+}
+
+func testDirectSpokePushPendingPublishesAdoptionReset(t *testing.T, early bool) {
+	ctx := t.Context()
+	hub := testenv.New(t)
+	hubProject := createFederatedHubForPush(t, hub)
+	seed, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "hub copy", Author: "worker"})
+	require.NoError(t, err)
+	home := newRepeatedAdoptionCopy(t, hub, hubProject, seed.UID, "older copy", "home comment", seed.UpdatedAt.Add(-time.Hour))
+	binding, err := home.env.DB.FederationBindingByProject(ctx, home.projectID)
+	require.NoError(t, err)
+	require.NoError(t, SyncFederationPullOnlyOnce(ctx, home.env.DB, binding, home.creds))
+	binding, err = home.env.DB.FederationBindingByProject(ctx, home.projectID)
+	require.NoError(t, err)
+
+	var published []db.Event
+	push := DirectSpokePushPending(failingPushSuccessStore{home.env.DB}, func(_ int64, events []db.Event) {
+		published = append(published, events...)
+	})
+	if early {
+		events, err := home.env.DB.PendingFederationPushEvents(ctx, home.projectID, home.env.DB.InstanceUID(), binding.PushCursorEventID, 1000)
+		require.NoError(t, err)
+		require.NotEmpty(t, events)
+		ctx = db.WithFederationPushThrough(ctx, events[0].ID)
+		require.NoError(t, push(ctx, binding, home.creds))
+	} else {
+		require.ErrorContains(t, push(ctx, binding, home.creds), "push status unavailable")
+	}
+	title, _ := repeatedAdoptionState(t, home.env.DB, seed.UID)
+	require.Equal(t, "hub copy", title)
+	cursor, err := home.env.DB.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.Contains(t, published, db.Event{ID: cursor, ProjectID: home.projectID, Type: db.ProjectScopeResetEventType})
+}
+
 func TestSyncFederationPullsAwaitedHistoryWithHeldPoll(t *testing.T) {
 	ctx := t.Context()
 	hub := testenv.New(t)
@@ -250,4 +311,77 @@ func TestSyncFederationPullsAwaitedHistoryWithHeldPoll(t *testing.T) {
 	after, err := home.env.DB.FederationBindingByProject(ctx, home.projectID)
 	require.NoError(t, err)
 	require.Greater(t, after.PullCursorEventID, binding.PullCursorEventID, "the turn must pull the history needed to acknowledge the push")
+}
+
+// A reset committed by a direct push reaches subscribers even when the
+// following hub claim fails. PostgreSQL uses a disposable test database.
+func TestDirectSpokePushPendingPublishesAdoptionResetPostgres(t *testing.T) {
+	ctx := t.Context()
+	t.Setenv("KATA_HOME", t.TempDir())
+	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	hub := testenv.New(t)
+	hubProject := createFederatedHubForPush(t, hub)
+	seed, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: hubProject.ID, Title: "hub copy", Author: "worker"})
+	require.NoError(t, err)
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	hubProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/actions/claim") {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		r.Host = target.Host
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(hubProxy.Close)
+	local, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: local.ID, UID: seed.UID, Title: "older copy", Author: "worker"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "worker", Body: "home comment"})
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `UPDATE issues SET updated_at=$1 WHERE id=$2`, seed.UpdatedAt.Add(-time.Hour).UTC().Format(db.EventTimestampFormat), issue.ID)
+	require.NoError(t, err)
+	grant, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: store.InstanceUID(), ProjectID: &hubProject.ID, Capabilities: "pull,push,claim", Actor: "worker", AllowAdoptionSnapshotAuthors: true})
+	require.NoError(t, err)
+	hubBinding, err := hub.DB.FederationBindingByProject(ctx, hubProject.ID)
+	require.NoError(t, err)
+	broadcaster := daemon.NewEventBroadcaster()
+	cfg := daemon.ServerConfig{DB: store, Broadcaster: broadcaster}
+	cfg.FederationPushPending = DirectSpokePushPending(store, cfg.Publish().Events)
+	home := httptest.NewServer(daemon.NewServer(cfg).Handler())
+	t.Cleanup(home.Close)
+	var replica api.CreateFederationReplicaResponseBody
+	postJSON(t, home.URL, "/api/v1/federation/replicas", map[string]any{"hub_url": hubProxy.URL, "hub_project_id": hubProject.ID, "hub_project_uid": hubProject.UID, "project_name": local.Name, "replay_horizon_event_id": hubBinding.ReplayHorizonEventID, "token": grant.Token, "capabilities": "pull,push,claim", "actor": "worker", "push_enabled": true, "adopt_existing": true}, &replica)
+	require.True(t, replica.Adopted)
+	binding, err := store.FederationBindingByProject(ctx, replica.Project.ID)
+	require.NoError(t, err)
+	cred := config.FederationCredential{HubURL: hubProxy.URL, HubProjectID: hubProject.ID, Token: grant.Token, Capabilities: "pull,push,claim"}
+	require.NoError(t, SyncFederationPullOnlyOnce(ctx, store, binding, cred))
+	fresh, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.Project.ID, Title: "new target", Author: "worker"})
+	require.NoError(t, err)
+	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: replica.Project.ID})
+	defer sub.Unsub()
+	path := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/claim", home.URL, replica.Project.ID, fresh.ShortID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewBufferString(`{"actor":"worker","ttl_seconds":120}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	select {
+	case msg := <-sub.Ch:
+		require.Equal(t, daemon.StreamKindReset, msg.Kind)
+		require.Positive(t, msg.ResetID)
+	case <-time.After(3 * time.Second):
+		t.Fatal("committed reset was not published")
+	}
+	title, _ := repeatedAdoptionState(t, store, seed.UID)
+	require.Equal(t, "hub copy", title)
 }

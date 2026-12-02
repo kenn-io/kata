@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-11-30
+last_edited: 2026-12-01
 ---
 
 # HTTP API schema
@@ -268,7 +268,7 @@ older daemon could ignore a filter and return unfiltered rows. Status-filtered
 `search` requires API `0.20.0`, label-filtered `search` and filtered
 `ready --all` require API `0.8.0`, filtered `list --all` requires API
 `0.9.0`, and reason-filtered `cron run list` and MCP `kata.cron_runs` require
-API `0.79.0`. If the daemon is too old, the CLI stops before running the
+API `0.80.0`. If the daemon is too old, the CLI stops before running the
 filtered query and tells the operator to upgrade. `kata mcp serve` runs the
 same check once at startup and requires API `0.11.0`, because its relationship
 tools always send the pinned-target fields and its close-audit paging relies on
@@ -407,7 +407,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.79.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
+| `0.80.0` | Cron run summaries accept `reason`, `trigger`, `usage`, `steps` and `log_ref`. `GET /projects/{project_id}/cron/runs` accepts `reason`; older daemons ignore this query. |
+| `0.79.0` | Cron capabilities include the daemon-local replica execution policy. New ineligible run observations return `403 cron_execution_not_enabled`; existing-run updates and replicated ingest remain available. |
 | `0.78.0` | Notification requests accept `replace: false`, which refuses with `409 notification_held` while the recipient holds a request. The check applies only on the daemon that handles the request; it does not coordinate writes on separate writable federation spokes before sync. |
 | `0.77.0` | `GET /api/v1/projects` accepts `include=aliases` (combinable with `stats` and `archived`) to return each active project's aliases in one request. |
 | `0.76.0` | Adds `getCronJobInputs` to resolve declared cron inputs and diagnostics. |

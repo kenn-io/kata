@@ -118,7 +118,7 @@ func TestCronCLIReasonOmittedWhenUnset(t *testing.T) {
 
 // A selector must never silently become an unfiltered read on an older daemon.
 func TestCronRunListReasonRefusesOldDaemon(t *testing.T) {
-	for _, health := range []string{`{"api_schema_version":"0.78.0"}`, `{"api_schema_version":""}`, `{}`, `{"api_schema_version":"0.79.0"}`} {
+	for _, health := range []string{`{"api_schema_version":"0.79.0"}`, `{"api_schema_version":""}`, `{}`, `{"api_schema_version":"0.80.0"}`} {
 		t.Run(health, func(t *testing.T) {
 			env := testenv.New(t)
 			_, err := env.DB.CreateProject(t.Context(), "spoke-project")
@@ -142,7 +142,7 @@ func TestCronRunListReasonRefusesOldDaemon(t *testing.T) {
 			}))
 			defer server.Close()
 			_, _, err = executeCronCLI(t, server.URL, strings.NewReader(""), "run", "list", "--reason", "failed")
-			if strings.Contains(health, "0.79.0") {
+			if strings.Contains(health, "0.80.0") {
 				require.NoError(t, err)
 				require.EqualValues(t, 1, reads.Load())
 			} else {

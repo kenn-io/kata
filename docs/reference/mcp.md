@@ -549,7 +549,7 @@ Use `job_uid` to filter history, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
 defaults. The optional `reason` input filters by structured reason, or an exact
 legacy `reason: <code>` first line, before pagination; structured reasons take
-precedence. Each reason-filtered call requires daemon API `0.79.0` or newer and
+precedence. Each reason-filtered call requires daemon API `0.80.0` or newer and
 refuses an older daemon before listing runs. `kata.cron_run_observe` requires a
 caller-retained run UID, `expected_revision` (`0` for new evidence), a job or
 workflow reference with its definition event UID, status, and a versioned

@@ -316,7 +316,15 @@ change.
 
 `instructions uninstall muse --home <path> [--dry]` removes only managed blocks,
 and `instructions status muse --home <path>` reads files without contacting a
-daemon. All three commands support human, `--agent`, and `--json` output.
+daemon. All three commands accept `--skills-dir <dir>`, a skills directory
+relative to `--home` that defaults to `workspace/custom-skills`. Unless it names
+`workspace/skills`, they also handle a managed copy left there by Kata 0.24.0
+and earlier: `status` reports it, `install` moves it, and `uninstall` removes its
+managed blocks. Custom text moves with a file when its destination is absent;
+if it already exists, install stops before writing and names both files for
+reconciliation. If the old file cannot be removed, install keeps the new copy
+and reports the old path. Status and uninstall skip unsafe selected paths while
+handling other managed files. All three commands support human, `--agent`, and `--json` output.
 `native_attention` is always false, and the presence of these files does not
 prove runtime loading. Native `install --all` selection does not include these
 instructions.
@@ -2786,7 +2794,7 @@ or the request body. Independent runs use a retained run UID, exact same-write
 retry idempotency, and ordinary revision CAS for changed evidence.
 Use `run list --reason <code>` to filter by a structured reason or an exact
 legacy `reason: <code>` first line before pagination. Structured reasons take
-precedence. Reason filtering requires daemon API `0.79.0` or newer; the CLI
+precedence. Reason filtering requires daemon API `0.80.0` or newer; the CLI
 refuses older daemons with an upgrade message. See
 [run summaries](cron.md#structured-run-summaries) for the reason grammar. The
 planning-date read returns native resolved dates without changing readiness.

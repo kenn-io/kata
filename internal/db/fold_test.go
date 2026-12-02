@@ -318,6 +318,29 @@ func TestFoldParentLinksAreSingleChildLWWRegister(t *testing.T) {
 		assert.False(t, got.Links[FoldLinkKey{FromUID: "issue-1", ToUID: "parent-a", Type: "parent"}].Present)
 		assert.True(t, got.Links[FoldLinkKey{FromUID: "issue-1", ToUID: "parent-b", Type: "parent"}].Present)
 	})
+
+	for _, tc := range []struct {
+		name     string
+		issueUID string
+		seed     FoldEvent
+	}{
+		{"created incoming link", "parent-a", testEvent("issue.created", 1, `{"links":[{"type":"parent","to_issue_uid":"issue-1","incoming":true}]}`)},
+		{"move snapshot", "issue-1", testEvent("issue.moved", 1, `{"to_project_uid":"project-1","snapshot":{"links":[{"type":"parent","to_issue_uid":"parent-a"}]}}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seed := tc.seed
+			seed.IssueUID = tc.issueUID
+			replace := testEvent("issue.links_changed", 2, `{"parent_set_uid":"parent-b"}`)
+			replace.IssueUID = "issue-1"
+
+			got := FoldEvents([]FoldEvent{seed, replace})
+
+			old, ok := got.Links[FoldLinkKey{FromUID: "issue-1", ToUID: "parent-a", Type: "parent"}]
+			assert.True(t, ok)
+			assert.False(t, old.Present)
+			assert.True(t, got.Links[FoldLinkKey{FromUID: "issue-1", ToUID: "parent-b", Type: "parent"}].Present)
+		})
+	}
 }
 
 func TestFoldIssueSnapshotEstablishesIssueStateAndBaselineComments(t *testing.T) {

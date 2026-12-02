@@ -53,6 +53,8 @@ type DaemonConfig struct {
 	Daemons []CatalogDaemonConfig `toml:"daemon"`
 	// Federation declares project mappings managed by daemon startup.
 	Federation FederationConfig `toml:"federation"`
+	// Cron controls local adapter execution on replicated projects.
+	Cron CronConfig `toml:"cron"`
 	// TUI carries client-side interactive UI defaults. Unlike remote
 	// daemon overrides, these are user preferences and belong in
 	// <KATA_HOME>/config.toml.
@@ -535,6 +537,7 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 		trimSearchEmbeddings(&cfg)
 		trimDaemonCatalog(&cfg)
 		trimFederationConfig(&cfg)
+		trimCronConfig(&cfg.Cron)
 		trimGitHubSync(&cfg)
 	case errors.Is(err, os.ErrNotExist):
 		// Absent file: fall through with zero-value cfg. Env merge and
@@ -568,7 +571,7 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 		return nil, err
 	}
 	cfg.Backup.Dir = strings.TrimSpace(cfg.Backup.Dir)
-	if _, _, err := cfg.Backup.Durations(); err != nil {
+	if _, _, _, err := cfg.Backup.Durations(); err != nil {
 		return nil, err
 	}
 	if _, err := cfg.MCPEvents.MaxTTLDuration(); err != nil {
@@ -639,6 +642,9 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 	// normalizeFederationSigning must not contain credentials, file contents, or parser output.
 	if err := normalizeFederationSigning(&cfg, filepath.Dir(path)); err != nil {
 		return nil, &SafeDiagnosticError{err: err}
+	}
+	if err := cfg.Cron.Validate(); err != nil {
+		return nil, err
 	}
 	if err := validateFederationConfig(&cfg); err != nil {
 		return nil, err

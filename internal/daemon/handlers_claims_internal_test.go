@@ -246,6 +246,53 @@ func TestApplyForwardedAssignmentClaimNoOpNormalizesEmptyEvents(t *testing.T) {
 	assert.Contains(t, string(raw), `"events":[]`)
 }
 
+// Hide optional materialization to exercise the caller's full-rebuild fallback.
+type fullMaterializationOnly struct{ db.Storage }
+
+func TestApplyForwardedAssignmentClaimScopesMaterializationAndRetry(t *testing.T) {
+	ctx := t.Context()
+	store, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "spoke.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim target", Author: "tester"})
+	require.NoError(t, err)
+	sibling, siblingCreated, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "untouched", Author: "tester"})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+	require.NoError(t, err)
+	hub := "01HZNQ7VFPK1XGD8R5MABCD4EH"
+	seedHLC := max(created.HLCPhysicalMS, siblingCreated.HLCPhysicalMS)
+	update := forwardedHubWireEvent(t, project, sibling.UID, "issue.updated", "tester", hub, seedHLC+1, `{"title":"unprojected"}`)
+	inserted, err := store.InsertRemoteEvent(ctx, project.ID, remoteEventFromStoredEvent(update))
+	require.NoError(t, err)
+	require.True(t, inserted)
+	assigned := forwardedHubWireEvent(t, project, issue.UID, "issue.assigned", "tester", hub, seedHLC+2, `{"owner":"worker","assignment_expires_on":"2026-11-03T04:00:00.000Z","updated_at":"2026-11-03T03:00:00.000Z"}`)
+	// Simulate interruption after insertion but before materialization.
+	inserted, err = store.InsertRemoteEvent(ctx, project.ID, remoteEventFromStoredEvent(assigned))
+	require.NoError(t, err)
+	require.True(t, inserted)
+	forwarded := api.ClaimResponseBody{Changed: true, Events: []db.Event{assigned}}
+	response, err := applyForwardedAssignmentClaim(ctx, ServerConfig{DB: store}, project.ID, issue.UID, forwarded)
+	require.NoError(t, err)
+	require.NotNil(t, response.Body.Issue.Owner)
+	require.Equal(t, "worker", *response.Body.Issue.Owner)
+	require.NotNil(t, response.Body.Issue.AssignmentExpiresOn)
+	require.Equal(t, time.Date(2026, 11, 3, 4, 0, 0, 0, time.UTC), *response.Body.Issue.AssignmentExpiresOn)
+	require.Len(t, response.Body.Events, 1)
+	require.Equal(t, assigned.UID, response.Body.Events[0].UID)
+	got, err := store.IssueByUID(ctx, sibling.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, "untouched", got.Title)
+
+	_, err = applyForwardedAssignmentClaim(ctx, ServerConfig{DB: fullMaterializationOnly{store}}, project.ID, issue.UID, forwarded)
+	require.NoError(t, err)
+	got, err = store.IssueByUID(ctx, sibling.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, "unprojected", got.Title, "stores without scoped materialization must keep the full rebuild")
+}
+
 func TestApplyForwardedAssignmentClaimFollowsMovedIssueProject(t *testing.T) {
 	ctx := t.Context()
 	hub, err := sqlitestore.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))

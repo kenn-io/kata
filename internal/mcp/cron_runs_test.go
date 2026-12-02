@@ -209,7 +209,7 @@ func TestCronRunReasonFilter(t *testing.T) {
 
 func TestMCPCronRunsReasonRefusesOldDaemon(t *testing.T) {
 	var version atomic.Value
-	version.Store(`{"ok":true,"api_schema_version":"0.79.0"}`)
+	version.Store(`{"ok":true,"api_schema_version":"0.80.0"}`)
 	var reads, probes atomic.Int32
 	var wantReason atomic.Value
 	wantReason.Store("failed")
@@ -233,23 +233,23 @@ func TestMCPCronRunsReasonRefusesOldDaemon(t *testing.T) {
 	require.NoError(t, err)
 	session := connectTestServerWithClient(t, client)
 	// Reuse the session across upgrades and downgrades: no cached permission.
-	for _, health := range []string{`{"ok":true,"api_schema_version":"0.79.0"}`, `{"ok":true,"api_schema_version":"0.78.0"}`, `{"ok":true,"api_schema_version":""}`, `{"ok":true}`, `{"ok":true,"api_schema_version":"0.79.0"}`} {
+	for _, health := range []string{`{"ok":true,"api_schema_version":"0.80.0"}`, `{"ok":true,"api_schema_version":"0.79.0"}`, `{"ok":true,"api_schema_version":""}`, `{"ok":true}`, `{"ok":true,"api_schema_version":"0.80.0"}`} {
 		version.Store(health)
 		before := reads.Load()
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.cron_runs", Arguments: map[string]any{"reason": "failed"}})
 		require.NoError(t, err)
-		if strings.Contains(health, "0.79.0") {
+		if strings.Contains(health, "0.80.0") {
 			require.False(t, result.IsError, "%s", mustJSON(t, result))
 			require.Equal(t, before+1, reads.Load())
 		} else {
 			require.True(t, result.IsError)
-			require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.79.0 or newer")
+			require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.80.0 or newer")
 			require.Equal(t, before, reads.Load())
 		}
 	}
 	require.EqualValues(t, 5, probes.Load())
 	// An unfiltered read remains usable without a version handshake.
-	version.Store(`{"ok":true,"api_schema_version":"0.78.0"}`)
+	version.Store(`{"ok":true,"api_schema_version":"0.79.0"}`)
 	wantReason.Store("")
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.cron_runs", Arguments: map[string]any{}})
 	require.NoError(t, err)

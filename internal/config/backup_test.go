@@ -16,11 +16,15 @@ import (
 func TestDeploymentBackupConfiguration(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, interval, retain string
+		keep                         int
 		wantError                    bool
 	}{
 		{name: "disabled"},
 		{name: "defaults", body: "[backup]\ndir = %q\n", interval: "24h", retain: "720h"},
 		{name: "explicit", body: "[backup]\ndir = %q\ninterval = \"2h\"\nretain = \"48h\"\n", interval: "2h", retain: "48h"},
+		{name: "count", body: "[backup]\ndir = %q\nretain = \"3\"\n", interval: "24h", retain: "0s", keep: 3},
+		{name: "zero count", body: "[backup]\ndir = %q\nretain = \"0\"\n", wantError: true},
+		{name: "negative count", body: "[backup]\ndir = %q\nretain = \"-2\"\n", wantError: true},
 		{name: "destination required", body: "[backup]\ninterval = \"1h\"\n", wantError: true},
 		{name: "invalid interval", body: "[backup]\ndir = %q\ninterval = \"bad\"\n", wantError: true},
 		{name: "zero interval", body: "[backup]\ndir = %q\ninterval = \"0s\"\n", wantError: true},
@@ -37,6 +41,9 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 			cfg, err := config.ReadDaemonConfig()
 			if tc.wantError {
 				require.Error(t, err)
+				if tc.name == "zero count" {
+					require.ErrorContains(t, err, "positive duration or count")
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -44,7 +51,7 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 				require.Empty(t, cfg.Backup.Dir)
 				return
 			}
-			interval, retain, err := cfg.Backup.Durations()
+			interval, retain, keep, err := cfg.Backup.Durations()
 			require.NoError(t, err)
 			wantInterval, err := time.ParseDuration(tc.interval)
 			require.NoError(t, err)
@@ -52,16 +59,15 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, wantInterval, interval)
 			require.Equal(t, wantRetain, retain)
+			require.Equal(t, tc.keep, keep)
 			t.Setenv("KATA_BACKUP_DIR", filepath.Join(home, "env-backups"))
 			t.Setenv("KATA_BACKUP_INTERVAL", "3h")
-			t.Setenv("KATA_BACKUP_RETAIN", "72h")
+			t.Setenv("KATA_BACKUP_RETAIN", "4")
 			cfg, err = config.ReadDaemonConfig()
 			require.NoError(t, err)
 			require.Equal(t, filepath.Join(home, "env-backups"), cfg.Backup.Dir)
-			interval, retain, err = cfg.Backup.Durations()
-			require.NoError(t, err)
-			require.Equal(t, 3*time.Hour, interval)
-			require.Equal(t, 72*time.Hour, retain)
+			require.Equal(t, "3h", cfg.Backup.Interval)
+			require.Equal(t, "4", cfg.Backup.Retain)
 		})
 	}
 }

@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-30
+last_edited: 2026-12-01
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -11,7 +11,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Record structured cron run reasons, triggers, steps, usage and log references,
   inspect them in the TUI, and filter history by reason through the CLI, API
-  and MCP. Reason filtering requires daemon API `0.79.0` or newer; the CLI
+  and MCP. Reason filtering requires daemon API `0.80.0` or newer; the CLI
   and MCP refuse older daemons. Existing v1 summaries remain supported. Upgrade
   every project peer before enabling adapter v2 writes; older Kata versions
   cannot read stored v2 summaries after a downgrade. See
@@ -20,6 +20,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   slow down as run history grows. Existing stores upgrade to schema 57 in place
   on SQLite or through the
   [offline PostgreSQL migration](development/postgres-migrations.md#schema-57-cron-run-summary-indexes).
+
+- Members can now choose which company cron jobs their own adapters execute.
+  Spoke and relay daemons default to `none`; operators who execute jobs locally
+  must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,
+  and restart before resuming local adapter execution. Capabilities advertise
+  the local policy, and new excluded run observations return
+  `403 cron_execution_not_enabled`. Adapters must admit a
+  fresh run before launch; existing-run updates and replicated ingest continue.
+  `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
+  See the [adapter contract](reference/cron.md#adapter-responsibilities).
 
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw
