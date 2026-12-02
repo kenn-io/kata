@@ -179,7 +179,7 @@ func federationPushEventTypeCondition(column string) string {
 
 // AcknowledgeFederationPush advances the push cursor. When the hub named
 // adoption snapshots it did not store, the same transaction deletes them and
-// rebuilds the project, so an interruption leaves either the whole batch to
+// reconciles their issues, so an interruption leaves either the whole batch to
 // push again or the finished progress, and the home never shows rows built
 // from a snapshot it no longer holds.
 func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCursor int64, supersededEventUIDs []string) error {
@@ -191,38 +191,99 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			return db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID())
 		})
 	}
-	return d.materializeFederatedProjectAfter(ctx, projectID, func(ctx context.Context, tx *sql.Tx) error {
-		deleted, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
-		if err != nil {
+	original := ctx
+	ctx = db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
+		if err := lockProjectAccess(fenceCtx, tx); err != nil {
 			return err
 		}
-		if err := advanceFederationPushCursor(ctx, tx, projectID, nextCursor); err != nil {
-			return err
-		}
-		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID()); err != nil {
-			return err
-		}
-		if deleted == 0 {
-			return nil
-		}
-		// The rebuild that follows changes visible rows without a new event of
-		// its own. A reset event moves every reader's cursor past the state
-		// built from the deleted snapshots.
-		var projectUID, projectName string
-		if err := tx.QueryRowContext(ctx, `SELECT uid, name FROM projects WHERE id=?`, projectID).Scan(&projectUID, &projectName); err != nil {
-			return fmt.Errorf("read project for federation push acknowledgement: %w", err)
-		}
-		reset, err := d.insertEventTx(ctx, tx, eventInsert{
-			ProjectID: projectID, ProjectUID: projectUID, ProjectName: projectName,
-			Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
-		})
-		if err != nil {
-			return err
-		}
-		// Open stream clients learn of the reset from the caller after commit,
-		// and from the stored cursor on their next heartbeat.
-		return db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID)
+		return db.ApplyTransactionFence(original, tx)
 	})
+	return d.RetryTransient(ctx, func() error {
+		return d.withFederationMaterialization(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			issueScope, fullScope, err := supersededFederationSnapshotIssueUIDs(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
+			if err != nil {
+				return err
+			}
+			deleted, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
+			if err != nil {
+				return err
+			}
+			if err := advanceFederationPushCursor(ctx, tx, projectID, nextCursor); err != nil {
+				return err
+			}
+			if err := db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID()); err != nil {
+				return err
+			}
+			if deleted == 0 {
+				return nil
+			}
+			// The rebuild that follows changes visible rows without a new event of
+			// its own. A reset event moves every reader's cursor past the state
+			// built from the deleted snapshots.
+			var projectUID, projectName string
+			if err := tx.QueryRowContext(ctx, `SELECT uid, name FROM projects WHERE id=?`, projectID).Scan(&projectUID, &projectName); err != nil {
+				return fmt.Errorf("read project for federation push acknowledgement: %w", err)
+			}
+			reset, err := d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: projectID, ProjectUID: projectUID, ProjectName: projectName,
+				Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+			})
+			if err != nil {
+				return err
+			}
+			// Open stream clients learn of the reset from the caller after commit,
+			// and from the stored cursor on their next heartbeat.
+			if err := db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
+				return err
+			}
+			if fullScope || len(issueScope) == 0 {
+				return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)
+			}
+			return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, issueScope, true, false, nil, nil)
+		})
+	})
+}
+
+func supersededFederationSnapshotIssueUIDs(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, eventUIDs []string) ([]string, bool, error) {
+	seen := map[string]struct{}{}
+	var issueUIDs []string
+	for chunk := range slices.Chunk(eventUIDs, 500) {
+		slots, args := make([]string, len(chunk)), []any{projectID, originInstanceUID}
+		for i, uid := range chunk {
+			slots[i] = "?"
+			args = append(args, uid)
+		}
+		//nolint:gosec // Only count-derived placeholders enter the IN clause; values stay bound.
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT issue_uid FROM events
+ WHERE project_id=? AND origin_instance_uid=? AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`)`, args...)
+		if err != nil {
+			return nil, false, fmt.Errorf("lookup superseded federation snapshot issues: %w", err)
+		}
+		for rows.Next() {
+			var issueUID sql.NullString
+			if err := rows.Scan(&issueUID); err != nil {
+				_ = rows.Close()
+				return nil, false, fmt.Errorf("scan superseded federation snapshot issue: %w", err)
+			}
+			uid := strings.TrimSpace(issueUID.String)
+			if !issueUID.Valid || uid == "" {
+				_ = rows.Close()
+				return nil, true, nil
+			}
+			if _, ok := seen[uid]; !ok {
+				seen[uid] = struct{}{}
+				issueUIDs = append(issueUIDs, uid)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, false, fmt.Errorf("iterate superseded federation snapshot issues: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, false, fmt.Errorf("close superseded federation snapshot issues: %w", err)
+		}
+	}
+	return issueUIDs, false, nil
 }
 
 // AcknowledgeFederationPushEvents records accepted local-origin events out of

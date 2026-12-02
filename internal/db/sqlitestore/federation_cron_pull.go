@@ -25,7 +25,7 @@ func prepareCronFederationMaterialization(ctx context.Context, tx *sql.Tx, proje
 			return federationMaterialization{}, err
 		}
 	}
-	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronAffected: true}, nil
+	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronOnly: true, cronAffected: true}, nil
 }
 
 func federationCronFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {
@@ -86,5 +86,5 @@ func prepareCronPullMaterialization(ctx context.Context, tx *sql.Tx, projectID i
 			return federationMaterialization{}, err
 		}
 	}
-	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronAffected: true}, nil
+	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronOnly: true, cronAffected: true}, nil
 }

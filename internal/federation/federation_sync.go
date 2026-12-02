@@ -800,11 +800,7 @@ func pullDirectSpoke(
 		var deliverProjects []int64
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
-		fullMaterialization := false
 		for i, ev := range body.Events {
-			if ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved" {
-				fullMaterialization = true
-			}
 			var invalidate bool
 			if duplicate[i] && shouldDeliverPage {
 				var err error
@@ -832,7 +828,10 @@ func pullDirectSpoke(
 				}
 				deliverUIDs[project] = append(deliverUIDs[project], ev.EventUID)
 			}
-			if deliver[i] || repairEcho[i] {
+			// Include move and foreign-project envelopes on unadvanced pages so
+			// scoped materialization rehomes and reconciles cross-project history
+			// without rebuilding unrelated issues.
+			if deliver[i] || invalidate || repairEcho[i] || (shouldDeliverPage && (ev.ProjectUID != binding.HubProjectUID || ev.Type == "issue.moved")) {
 				materializeUIDs = append(materializeUIDs, ev.EventUID)
 			}
 		}
@@ -845,13 +844,7 @@ func pullDirectSpoke(
 			// Unadvanced remote duplicates remain candidates: their
 			// insertion may have committed before an interrupted materialization.
 			// Ordinary reconciled local issue echoes already have their projection.
-			var err error
-			if fullMaterialization {
-				err = store.MaterializeFederatedProject(applyCtx, binding.ProjectID)
-			} else {
-				err = db.MaterializeFederatedEvents(applyCtx, store, binding.ProjectID, materializeUIDs)
-			}
-			if err != nil {
+			if err := db.MaterializeFederatedEvents(applyCtx, store, binding.ProjectID, materializeUIDs); err != nil {
 				return err
 			}
 			if onPulledEvents != nil {

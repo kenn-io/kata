@@ -33,7 +33,8 @@ func (d *Store) IngestFederationEvents(
 			break
 		}
 	}
-	if moved {
+	hasOwnershipFence := moved
+	if hasOwnershipFence {
 		original := ctx
 		ctx = db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
 			if err := lockProjectAccess(fenceCtx, tx); err != nil {
@@ -43,11 +44,24 @@ func (d *Store) IngestFederationEvents(
 		})
 	}
 	var result db.FederationIngestResult
-	err := d.retryFederationPreparation(ctx, func(locked bool) error {
-		var err error
-		result, err = d.ingestFederationEventsOnce(ctx, p, locked)
-		return err
-	})
+	run := func(runCtx context.Context, fenced bool) error {
+		return d.retryFederationPreparation(runCtx, func(locked bool) error {
+			var err error
+			result, err = d.ingestFederationEventsOnce(runCtx, p, locked || fenced, fenced)
+			return err
+		})
+	}
+	err := run(ctx, hasOwnershipFence)
+	if errors.Is(err, errNeedsOwnershipFence) && !hasOwnershipFence {
+		original := ctx
+		fencedCtx := db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
+			if err := lockProjectAccess(fenceCtx, tx); err != nil {
+				return err
+			}
+			return db.ApplyTransactionFence(original, tx)
+		})
+		err = run(fencedCtx, true)
+	}
 	return result, err
 }
 
@@ -61,6 +75,7 @@ func (d *Store) ingestFederationEventsOnce(
 	ctx context.Context,
 	p db.FederationIngestParams,
 	lockBeforePreparation bool,
+	hasOwnershipFence bool,
 ) (db.FederationIngestResult, error) {
 	if len(p.Events) == 0 {
 		return d.negotiateEmptyFederationIngest(ctx, p)
@@ -406,6 +421,9 @@ func (d *Store) ingestFederationEventsOnce(
 			}
 		}
 	}
+	if materialization.needsOwnershipFence && !hasOwnershipFence && anyFreshPrepared(prepared) {
+		return db.FederationIngestResult{}, errNeedsOwnershipFence
+	}
 	for _, in := range prepared {
 		if in.Duplicate {
 			continue
@@ -484,11 +502,36 @@ func (d *Store) ingestFederationEventsOnce(
 	}
 	if result.Accepted > 0 {
 		var err error
-		// The hub's own events for a repeated snapshot are not part of the
-		// prepared batch, so they need the full replay.
-		if materialization.fullReplay || len(repeatedWinners) > 0 {
+		switch {
+		case materialization.fullReplay:
 			err = d.materializeFederatedProjectTx(ctx, tx, p.ProjectID, true, result.InsertedEventUIDs, cronValidator)
-		} else {
+		case materialization.scopedMoves || len(repeatedWinners) > 0:
+			// A batch with moves, relocations, or hub-authored repeated-adoption
+			// deltas reconciles post-insert while keeping the scope limited to
+			// its touched subjects (unless a project-wide event widened scope).
+			scope := append([]string(nil), materialization.issueScope...)
+			linksAffected := materialization.linksAffected
+			if len(repeatedWinners) > 0 && (len(scope) > 0 || materialization.cronOnly || len(prepared) == 0 || !anyFreshPrepared(prepared)) {
+				seen := make(map[string]struct{}, len(scope)+len(repeatedWinners))
+				for _, uid := range scope {
+					seen[uid] = struct{}{}
+				}
+				for _, winner := range repeatedWinners {
+					if _, ok := seen[winner.issue.UID]; !ok {
+						seen[winner.issue.UID] = struct{}{}
+						scope = append(scope, winner.issue.UID)
+					}
+					for _, delta := range winner.deltas {
+						linksAffected = linksAffected || db.FederationEventAffectsLinks(delta.Type)
+					}
+				}
+			}
+			if len(scope) == 0 {
+				err = d.materializeFederatedProjectTx(ctx, tx, p.ProjectID, true, result.InsertedEventUIDs, cronValidator)
+			} else {
+				err = d.materializeFederatedProjectScopedTx(ctx, tx, p.ProjectID, scope, linksAffected, materialization.cronAffected, result.InsertedEventUIDs, cronValidator)
+			}
+		default:
 			err = materialization.apply(ctx, tx, p.ProjectID, cronValidator)
 		}
 		if err != nil {
@@ -1517,16 +1560,20 @@ func federationIngestKnownIssueUIDSet(ctx context.Context, tx *sql.Tx, projectID
 	if len(candidates) == 0 {
 		return map[string]struct{}{}, nil
 	}
-	// Snapshot links can name many unresolved peers. Keep large batches on the
-	// complete lookup instead of exceeding SQLite's bound-parameter limit.
-	if len(candidates) > federationIngestIssueScopeLimit {
-		return currentFederatedIssueUIDSet(ctx, tx, projectID)
-	}
 	scope := make([]string, 0, len(candidates))
 	for uid := range candidates {
 		scope = append(scope, uid)
 	}
 	return currentFederatedIssueUIDSet(ctx, tx, projectID, scope...)
+}
+
+func anyFreshPrepared(prepared []preparedFederationIngestEvent) bool {
+	for _, in := range prepared {
+		if !in.Duplicate {
+			return true
+		}
+	}
+	return false
 }
 
 func currentFederatedIssueUIDSet(ctx context.Context, tx *sql.Tx, projectID int64, scope ...string) (map[string]struct{}, error) {
