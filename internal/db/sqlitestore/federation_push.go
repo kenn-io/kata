@@ -191,20 +191,10 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			return db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID())
 		})
 	}
-	original := ctx
-	ctx = db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
-		if err := lockProjectAccess(fenceCtx, tx); err != nil {
-			return err
-		}
-		return db.ApplyTransactionFence(original, tx)
-	})
+	ctx = withOwnershipFence(ctx)
 	return d.RetryTransient(ctx, func() error {
 		return d.withFederationMaterialization(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			issueScope, fullScope, err := supersededFederationSnapshotIssueUIDs(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
-			if err != nil {
-				return err
-			}
-			deleted, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
+			ack, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
 			if err != nil {
 				return err
 			}
@@ -214,7 +204,7 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			if err := db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID()); err != nil {
 				return err
 			}
-			if deleted == 0 {
+			if ack.Deleted == 0 {
 				return nil
 			}
 			// The rebuild that follows changes visible rows without a new event of
@@ -236,54 +226,15 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			if err := db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
 				return err
 			}
-			if fullScope || len(issueScope) == 0 {
+			if ack.FullScope || len(ack.IssueUIDs) == 0 {
 				return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)
 			}
-			return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, issueScope, true, false, nil, nil)
+			return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
+				issueScope:     ack.IssueUIDs,
+				reconcileLinks: true,
+			})
 		})
 	})
-}
-
-func supersededFederationSnapshotIssueUIDs(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, eventUIDs []string) ([]string, bool, error) {
-	seen := map[string]struct{}{}
-	var issueUIDs []string
-	for chunk := range slices.Chunk(eventUIDs, 500) {
-		slots, args := make([]string, len(chunk)), []any{projectID, originInstanceUID}
-		for i, uid := range chunk {
-			slots[i] = "?"
-			args = append(args, uid)
-		}
-		//nolint:gosec // Only count-derived placeholders enter the IN clause; values stay bound.
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT issue_uid FROM events
- WHERE project_id=? AND origin_instance_uid=? AND type='issue.snapshot' AND uid IN (`+strings.Join(slots, ",")+`)`, args...)
-		if err != nil {
-			return nil, false, fmt.Errorf("lookup superseded federation snapshot issues: %w", err)
-		}
-		for rows.Next() {
-			var issueUID sql.NullString
-			if err := rows.Scan(&issueUID); err != nil {
-				_ = rows.Close()
-				return nil, false, fmt.Errorf("scan superseded federation snapshot issue: %w", err)
-			}
-			uid := strings.TrimSpace(issueUID.String)
-			if !issueUID.Valid || uid == "" {
-				_ = rows.Close()
-				return nil, true, nil
-			}
-			if _, ok := seen[uid]; !ok {
-				seen[uid] = struct{}{}
-				issueUIDs = append(issueUIDs, uid)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, false, fmt.Errorf("iterate superseded federation snapshot issues: %w", err)
-		}
-		if err := rows.Close(); err != nil {
-			return nil, false, fmt.Errorf("close superseded federation snapshot issues: %w", err)
-		}
-	}
-	return issueUIDs, false, nil
 }
 
 // AcknowledgeFederationPushEvents records accepted local-origin events out of

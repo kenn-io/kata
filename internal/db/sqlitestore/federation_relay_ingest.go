@@ -355,28 +355,15 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 		return d.materializeFederatedProjectTx(ctx, tx, projectID, linksAffected, insertedEventUIDs, cronValidator)
 	}
 	if len(issueScope) == 0 && cronAffected {
-		if err := db.LockCronProject(ctx, tx, projectID); err != nil {
-			return err
-		}
-		binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id = ?`, projectID))
-		if err != nil {
-			return err
-		}
-		events, err := federationCronFoldEvents(ctx, tx, projectID)
-		if err != nil {
-			return err
-		}
-		for _, event := range events {
-			if err := db.ValidateFederationEntries(event.Type, event.UID, event.Payload); err != nil {
-				return err
-			}
-		}
-		if cronValidator == nil {
-			cronValidator = db.NewCronReplayValidator(tx, false)
-		}
-		return db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), cronValidator)
+		return materializeCronOnlyTx(ctx, tx, projectID, cronValidator)
 	}
-	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, issueScope, linksAffected, cronAffected, insertedEventUIDs, cronValidator)
+	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
+		issueScope:        issueScope,
+		reconcileLinks:    linksAffected,
+		reconcileCron:     cronAffected,
+		acceptedEventUIDs: insertedEventUIDs,
+		validator:         cronValidator,
+	})
 }
 
 func validateRelaySourceSequence(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, sequence int64, sourceUID string) error {

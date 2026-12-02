@@ -66,13 +66,17 @@ func (d *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return err
 			}
-			return d.materializeFederatedIssuesAfter(ctx, projectID, materialization.issueScope, materialization.linksAffected, materialization.cronAffected, eventUIDs, nil)
+			return d.materializeFederatedIssuesAfter(ctx, projectID, federatedMaterializeOptions{
+				issueScope:     materialization.issueScope,
+				reconcileLinks: materialization.linksAffected,
+				reconcileCron:  materialization.cronAffected,
+			}, eventUIDs, nil)
 		}
 		if materialization.fullReplay {
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return err
 			}
-			return d.MaterializeFederatedProject(ctx, projectID)
+			return d.materializeFederatedProjectAfterRematch(ctx, projectID, eventUIDs, nil)
 		}
 		if !locked {
 			if d.federationIngestPrepared != nil {
@@ -258,18 +262,13 @@ func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sq
 	if err := m.apply(txCtx, tx, projectID, db.NewCronReplayValidator(tx, false)); err != nil {
 		return err
 	}
-	pulledUIDs := db.FederationPulledEventUIDs(txCtx)
-	if err := db.RecordFederationCurrentProjectResets(txCtx, tx, pulledUIDs, func(project db.Project) (int64, error) {
+	if err := db.RecordFederationCurrentProjectResets(txCtx, tx, db.FederationPulledEventUIDs(txCtx), func(project db.Project) (int64, error) {
 		event, err := d.insertEventTx(txCtx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true})
 		return event.ID, err
 	}); err != nil {
 		return err
 	}
-	rematchUIDs := pulledUIDs
-	if len(rematchUIDs) == 0 {
-		rematchUIDs = eventUIDs
-	}
-	if err := db.RecordMCPEventsRematch(txCtx, tx, rematchUIDs); err != nil {
+	if err := db.RecordMCPEventsRematch(txCtx, tx, eventUIDs); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

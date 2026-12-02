@@ -35,13 +35,7 @@ func (d *Store) IngestFederationEvents(
 	}
 	hasOwnershipFence := moved
 	if hasOwnershipFence {
-		original := ctx
-		ctx = db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
-			if err := lockProjectAccess(fenceCtx, tx); err != nil {
-				return err
-			}
-			return db.ApplyTransactionFence(original, tx)
-		})
+		ctx = withOwnershipFence(ctx)
 	}
 	var result db.FederationIngestResult
 	run := func(runCtx context.Context, fenced bool) error {
@@ -53,14 +47,7 @@ func (d *Store) IngestFederationEvents(
 	}
 	err := run(ctx, hasOwnershipFence)
 	if errors.Is(err, errNeedsOwnershipFence) && !hasOwnershipFence {
-		original := ctx
-		fencedCtx := db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
-			if err := lockProjectAccess(fenceCtx, tx); err != nil {
-				return err
-			}
-			return db.ApplyTransactionFence(original, tx)
-		})
-		err = run(fencedCtx, true)
+		err = run(withOwnershipFence(ctx), true)
 	}
 	return result, err
 }
@@ -529,7 +516,13 @@ func (d *Store) ingestFederationEventsOnce(
 			if len(scope) == 0 {
 				err = d.materializeFederatedProjectTx(ctx, tx, p.ProjectID, true, result.InsertedEventUIDs, cronValidator)
 			} else {
-				err = d.materializeFederatedProjectScopedTx(ctx, tx, p.ProjectID, scope, linksAffected, materialization.cronAffected, result.InsertedEventUIDs, cronValidator)
+				err = d.materializeFederatedProjectScopedTx(ctx, tx, p.ProjectID, federatedMaterializeOptions{
+					issueScope:        scope,
+					reconcileLinks:    linksAffected,
+					reconcileCron:     materialization.cronAffected,
+					acceptedEventUIDs: result.InsertedEventUIDs,
+					validator:         cronValidator,
+				})
 			}
 		default:
 			err = materialization.apply(ctx, tx, p.ProjectID, cronValidator)

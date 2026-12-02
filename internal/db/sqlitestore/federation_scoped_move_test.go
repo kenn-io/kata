@@ -840,3 +840,172 @@ func TestPulledMaterializationParkedMoveParksIssueAndCleansLinksScoped(t *testin
 	require.NoError(t, reference.MaterializeFederatedProject(applyCtx, source.ID))
 	require.Equal(t, federationProjectionRows(t, reference, source.ID), federationProjectionRows(t, d, source.ID))
 }
+
+func TestMaterializeFederatedEventsRematchConsistentAcrossPulledSubsets(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name string
+		kind string
+	}{
+		{name: "fast_path", kind: "edit"},
+		{name: "scoped_moves", kind: "move"},
+		{name: "full_replay", kind: "project_and_move"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, p, existing := incrementalTestStore(t)
+			dest, err := d.CreateProject(ctx, "dest-rematch")
+			require.NoError(t, err)
+			for _, project := range []db.Project{p, dest} {
+				_, err := d.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+					HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+				})
+				require.NoError(t, err)
+			}
+
+			var echoEventID int64
+			var echoEventUID string
+			require.NoError(t, d.QueryRowContext(ctx, `SELECT id, uid FROM events WHERE issue_id = ? ORDER BY id ASC LIMIT 1`, existing.ID).Scan(&echoEventID, &echoEventUID))
+
+			var remoteBatch []db.RemoteEvent
+			switch tc.kind {
+			case "edit":
+				remoteBatch = []db.RemoteEvent{
+					incrementalRemoteEvent(t, p, existing.UID, "issue.updated", `{"title":"updated-rematch"}`, 9_000_000_000_030),
+				}
+			case "move":
+				destShort, err := shortid.Derive(existing.UID, shortid.MinLength)
+				require.NoError(t, err)
+				snapJSON := fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":%q,"body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}`, existing.UID, destShort, existing.Title)
+				remoteBatch = []db.RemoteEvent{
+					incrementalRemoteEvent(t, dest, existing.UID, "issue.moved", moveEventPayload(t, existing, p, dest, destShort, snapJSON), 9_000_000_000_031),
+				}
+			case "project_and_move":
+				destShort, err := shortid.Derive(existing.UID, shortid.MinLength)
+				require.NoError(t, err)
+				snapJSON := fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":%q,"body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}`, existing.UID, destShort, existing.Title)
+				remoteBatch = []db.RemoteEvent{
+					incrementalRemoteEvent(t, dest, existing.UID, "issue.moved", moveEventPayload(t, existing, p, dest, destShort, snapJSON), 9_000_000_000_031),
+					incrementalRemoteEvent(t, p, "", "project.updated", `{"metadata":{"rematch":"yes"}}`, 9_000_000_000_032),
+				}
+			}
+			_, err = d.InsertRemoteEvents(ctx, p.ID, remoteBatch)
+			require.NoError(t, err)
+
+			lastUID := remoteBatch[len(remoteBatch)-1].EventUID
+			var pulledID int64
+			require.NoError(t, d.QueryRowContext(ctx, `SELECT id FROM events WHERE uid = ?`, lastUID).Scan(&pulledID))
+			require.Less(t, echoEventID, pulledID)
+
+			materializeUIDs := []string{echoEventUID}
+			for _, ev := range remoteBatch {
+				materializeUIDs = append(materializeUIDs, ev.EventUID)
+			}
+
+			// Even when FederationPulledEventUIDs names only the last newly pulled
+			// event, MaterializeFederatedEvents consistently records rematch across
+			// every event UID materialized (including repaired echoes).
+			applyCtx := db.WithFederationPulledEventUIDs(ctx, []string{lastUID})
+			require.NoError(t, d.MaterializeFederatedEvents(applyCtx, p.ID, materializeUIDs))
+
+			from, through, _, ok, err := d.MCPEventsRematch(ctx)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.LessOrEqual(t, from, echoEventID, "rematch range must include repaired echo consistently")
+			require.GreaterOrEqual(t, through, pulledID, "rematch range must include pulled event")
+		})
+	}
+}
+
+func rehashRemoteEvent(t testing.TB, ev db.RemoteEvent) db.RemoteEvent {
+	t.Helper()
+	hash, err := db.EventContentHash(db.EventHashInput{
+		UID: ev.EventUID, OriginInstanceUID: ev.OriginInstanceUID, ProjectUID: ev.ProjectUID, ProjectName: ev.ProjectName,
+		IssueUID: ev.IssueUID, RelatedIssueUID: ev.RelatedIssueUID, Type: ev.Type, Actor: ev.Actor,
+		Payload: ev.Payload, HLCPhysicalMS: ev.HLCPhysicalMS, HLCCounter: ev.HLCCounter,
+		CreatedAt: ev.CreatedAt.UTC().Format(sqliteTimeFormat),
+	})
+	require.NoError(t, err)
+	ev.ContentHash = hash
+	return ev
+}
+
+func TestAcknowledgeSupersededFederationSnapshotsReturnsAffectedIssueUIDs(t *testing.T) {
+	ctx := t.Context()
+	d, p, first := incrementalTestStore(t)
+	second, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "second", Author: "tester"})
+	require.NoError(t, err)
+
+	// Insert two local-origin adoption snapshots alongside existing issue.created rows
+	// so AcknowledgeSupersededFederationSnapshots can delete them.
+	snap1 := incrementalRemoteEvent(t, p, first.UID, "issue.snapshot", fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"first-snap","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z"}`, first.UID, first.ShortID), 9_000_000_000_040)
+	snap1.OriginInstanceUID = d.InstanceUID()
+	snap1 = rehashRemoteEvent(t, snap1)
+	snap2 := incrementalRemoteEvent(t, p, second.UID, "issue.snapshot", fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"second-snap","body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T10:00:00.000Z"}`, second.UID, second.ShortID), 9_000_000_000_041)
+	snap2.OriginInstanceUID = d.InstanceUID()
+	snap2 = rehashRemoteEvent(t, snap2)
+	_, err = d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{snap1, snap2})
+	require.NoError(t, err)
+
+	tx, err := d.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, p.ID, d.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), res.Deleted)
+	require.False(t, res.FullScope)
+	require.ElementsMatch(t, []string{first.UID, second.UID}, res.IssueUIDs)
+
+	// Calling again is a no-op with zero deleted rows and empty scope.
+	again, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, p.ID, d.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
+	require.NoError(t, err)
+	require.Zero(t, again.Deleted)
+	require.False(t, again.FullScope)
+	require.Empty(t, again.IssueUIDs)
+	require.NoError(t, tx.Commit())
+}
+
+func TestScopedMoveDestinationPassAlwaysReconcilesLinks(t *testing.T) {
+	ctx := t.Context()
+	d, source, moved := incrementalTestStore(t)
+	dest, err := d.CreateProject(ctx, "dest-links")
+	require.NoError(t, err)
+	for _, project := range []db.Project{source, dest} {
+		_, err := d.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "tester",
+		})
+		require.NoError(t, err)
+	}
+	destPeer, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "dest-peer", Author: "tester"})
+	require.NoError(t, err)
+
+	destShort, err := shortid.Derive(moved.UID, shortid.MinLength)
+	require.NoError(t, err)
+	snapJSON := fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":%q,"body":"","author":"tester","status":"open","metadata":{},"created_at":"2026-05-23T11:00:00.000Z"}`, moved.UID, destShort, moved.Title)
+	moveEv := incrementalRemoteEvent(t, dest, moved.UID, "issue.moved", moveEventPayload(t, moved, source, dest, destShort, snapJSON), 9_000_000_000_050)
+	linkEv := incrementalRemoteEvent(t, dest, moved.UID, "issue.linked", fmt.Sprintf(`{"from_uid":%q,"to_uid":%q,"type":"blocks"}`, moved.UID, destPeer.UID), 9_000_000_000_051)
+	linkEv.RelatedIssueUID = &destPeer.UID
+	linkEv = rehashRemoteEvent(t, linkEv)
+	_, err = d.InsertRemoteEvents(ctx, source.ID, []db.RemoteEvent{moveEv})
+	require.NoError(t, err)
+	_, err = d.InsertRemoteEvents(ctx, dest.ID, []db.RemoteEvent{linkEv})
+	require.NoError(t, err)
+
+	tx, err := d.BeginTx(withOwnershipFence(ctx), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	// Even when the caller starts with reconcileLinks=false, moving an issue
+	// forces link reconciliation on the destination pass.
+	require.NoError(t, d.materializeFederatedProjectScopedTx(ctx, tx, source.ID, federatedMaterializeOptions{
+		issueScope:     []string{moved.UID},
+		reconcileLinks: false,
+	}))
+	require.NoError(t, tx.Commit())
+
+	links, err := d.LinksByIssue(ctx, moved.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1, "destination pass during scoped move must reconcile links even when caller passed reconcileLinks=false")
+	require.Equal(t, destPeer.ID, links[0].ToIssueID)
+}
