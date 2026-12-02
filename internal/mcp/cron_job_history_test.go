@@ -113,7 +113,7 @@ func TestCronJobHistoryPreservesResponse(t *testing.T) {
 
 func TestCronJobHistoryNormalizesFederatedActor(t *testing.T) {
 	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"versions":[{"actor":%q,"current":true,"definition":{},"definition_hlc":{"counter":1,"origin_instance_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","physical_ms":1794268800000,"version":1},"event_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW","name":"Fixture","operation":"created","updated_at":"2026-11-10T00:00:00Z"}]}`, actor)
 	}))
