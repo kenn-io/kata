@@ -19,6 +19,16 @@ import (
 // from the developer's real agent configs; user-hook tests select their own homes
 // with t.Setenv. No production behavior or real user config is changed.
 func TestMain(m *testing.M) {
+	if os.Getenv("KATA_RESTART_FIXTURE") == "1" && len(os.Args) > 1 && os.Args[1] == "daemon" {
+		if _, ok := os.LookupEnv(daemonRestartPrimaryEnv); ok {
+			panic("primary restart hint leaked into fixture environment")
+		}
+		if _, ok := os.LookupEnv(daemonRestartWebEnv); ok {
+			panic("web restart hint leaked into fixture environment")
+		}
+		main()
+		return
+	}
 	if os.Getenv("KATA_TEST_CLI_PANIC") != "" {
 		runCLIPanicFixture()
 		return

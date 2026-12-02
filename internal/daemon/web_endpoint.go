@@ -16,9 +16,27 @@ import (
 // settings needed to select the browser listener.
 type WebEndpointOptions struct {
 	NamespaceID string
+	ReuseAddr   string
 	GOOS        string
 	Daemon      kitdaemon.Endpoint
 	Config      config.WebConfig
+}
+
+// PreferredRestartAddress retains an automatic port on the currently configured host.
+func PreferredRestartAddress(address, previous string) string {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || port != "0" {
+		return ""
+	}
+	_, previousPort, err := net.SplitHostPort(previous)
+	if err != nil {
+		return ""
+	}
+	n, err := strconv.Atoi(previousPort)
+	if err != nil || n < 1 || n > 65535 {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n))
 }
 
 // WebEndpoint is either a browser-owned listener or the daemon's shared TCP
@@ -148,7 +166,15 @@ func resolveWebEndpoint(
 		return WebEndpoint{}, fmt.Errorf("web endpoint: invalid listen address %q: %w", address, err)
 	}
 
-	listener, err := listen("tcp", address)
+	var listener net.Listener
+	if options.Config.PublicOrigin == "" {
+		if preferred := PreferredRestartAddress(address, options.ReuseAddr); preferred != "" {
+			listener, _ = listen("tcp", preferred)
+		}
+	}
+	if listener == nil {
+		listener, err = listen("tcp", address)
+	}
 	if err != nil {
 		return WebEndpoint{}, fmt.Errorf("web endpoint: listen %q: %w", address, err)
 	}

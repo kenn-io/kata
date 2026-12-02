@@ -21,7 +21,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Receive hub updates on a direct spoke while its pending push waits for a hub upgrade or an operator to retry a quarantined batch.
 
-- Restart the daemon and view search preparation errors in Settings without using commands.
+- Restart the daemon and view search preparation errors in Settings without using commands. The same tab reconnects after restart when its previous port is available.
 
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw
