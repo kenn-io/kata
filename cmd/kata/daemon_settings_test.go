@@ -141,8 +141,6 @@ func TestDaemonSettingsReloadAppliesConfigFile(t *testing.T) {
 		applied = cfg
 		return nil
 	})
-	var notices []string
-	settings.zoneChanged = func(zone string) { notices = append(notices, zone) }
 	folder := filepath.Join(home, "backups")
 	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ndir = '"+filepath.ToSlash(folder)+"'\n"), 0o600))
 
@@ -153,7 +151,6 @@ func TestDaemonSettingsReloadAppliesConfigFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("timezone = 'No/Such_Zone'\n"), 0o600))
 	require.Error(t, settings.Reload())
 	require.Equal(t, "Asia/Tokyo", settings.Timezone(), "a bad file keeps the applied values")
-	require.Equal(t, []string{"Asia/Tokyo"}, notices)
 }
 
 func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {

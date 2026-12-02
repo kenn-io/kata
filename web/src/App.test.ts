@@ -3330,7 +3330,7 @@ describe('App', () => {
     const previousSnapshots = snapshotRequests.length
     stream!.enqueue(
       new TextEncoder().encode(
-        'id: 14\nevent: daemon.settings_changed\ndata: {"timezone":"Europe/Paris"}\n\n',
+        'event: daemon.settings_changed\ndata: {"timezone":"Europe/Paris"}\n\n',
       ),
     )
     await waitFor(() => expect(reads).toBeGreaterThan(previousReads))

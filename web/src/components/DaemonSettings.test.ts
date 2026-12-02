@@ -162,20 +162,23 @@ describe('DaemonSettings', () => {
     expect(onSaved).toHaveBeenCalledTimes(1)
 
     cleanup()
-    const refused = vi.fn()
+    const backupSaved = vi.fn()
+    const backupServer = daemon(
+      settings({ backup: { dir: '/srv/kata-backups', interval: '24h', retain: '5' } }),
+    )
     render(DaemonSettings, {
       props: {
-        part: 'general',
-        postFetch: refusing('unknown time zone', 'timezone'),
-        onSaved: refused,
+        part: 'backups',
+        postFetch: backupServer.fetcher,
+        onSaved: backupSaved,
       },
     })
     await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Not set' }))
-    await fireEvent.mouseDown(screen.getByRole('option', { name: /^UTC/ }))
+    await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '9' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
-    expect(refused).not.toHaveBeenCalled()
+    expect(backupServer.puts).toHaveLength(1)
+    expect(backupSaved).not.toHaveBeenCalled()
   })
 
   test('a blank folder turns backups off', async () => {

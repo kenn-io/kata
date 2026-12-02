@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 )
 
 func TestCloseDone_MaterializesNextRecurrence(t *testing.T) {
@@ -63,17 +64,29 @@ func TestCloseDoneUsesCurrentDefaultForInheritedRecurrence(t *testing.T) {
 }
 
 func TestRecomputeInheritedRecurrenceWithMissingLastIssue(t *testing.T) {
+	d, ctx, project, issue := setupTestIssue(t)
 	fallback := "UTC"
-	d, ctx, _, rec := setupRecurrence(t, db.CreateRecurrenceIn{
-		Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
-		Template: db.RecurrenceTemplate{Title: "Review"},
+	created, err := d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
+		IssueID: issue.ID,
+		Recurrence: db.CreateRecurrenceIn{
+			ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
+			Template: db.RecurrenceTemplate{Title: "Review"},
+		},
 	})
-	_, err := d.ExecContext(ctx, `UPDATE recurrences SET last_materialized_uid = ?, next_occurrence_key = ? WHERE id = ?`, "missing", "2026-05-25", rec.ID)
 	require.NoError(t, err)
-	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "Europe/Paris"))
-	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
+	_, _, _, err = d.SoftDeleteIssue(ctx, issue.ID, "tester", "")
 	require.NoError(t, err)
-	require.Equal(t, "2026-05-25", *updated.NextOccurrenceKey)
+	records, err := dbtest.CollectImportRecords(ctx, d, db.ExportFilter{})
+	require.NoError(t, err)
+	restored := openTestDB(t)
+	require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+	_, err = restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	require.NotNil(t, created.Recurrence.NextOccurrenceKey)
+	require.NoError(t, restored.RecomputeInheritedRecurrences(ctx, "Europe/Paris"))
+	updated, err := restored.GetRecurrenceByID(ctx, created.Recurrence.ID)
+	require.NoError(t, err)
+	require.Equal(t, created.Recurrence.NextOccurrenceKey, updated.NextOccurrenceKey)
 	require.Equal(t, "Europe/Paris", updated.Timezone)
 }
 

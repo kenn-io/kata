@@ -247,11 +247,17 @@ func TestSSE_ReconnectSendsLastEventID(t *testing.T) {
 			close(done)
 		}()
 
-		// The settings frame refreshes the cache without losing the cursor.
-		for {
-			if _, ok := drainOne(t, ch).(resetRequiredMsg); ok {
-				break
-			}
+		msg := drainOne(t, ch)
+		if st, ok := msg.(sseStatusMsg); !ok || st.state != sseConnected {
+			t.Fatalf("first message = %v, want connected status", msg)
+		}
+		msg = drainOne(t, ch)
+		if ev, ok := msg.(eventReceivedMsg); !ok || ev.eventType != "issue.created" {
+			t.Fatalf("second message = %v, want issue.created", msg)
+		}
+		msg = drainOne(t, ch)
+		if _, ok := msg.(resetRequiredMsg); !ok {
+			t.Fatalf("third message = %T, want resetRequiredMsg", msg)
 		}
 		// The second connect arrives after the reconnect backoff, which is
 		// 1s before jitter, and carries Last-Event-ID: 5.

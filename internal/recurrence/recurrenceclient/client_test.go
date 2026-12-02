@@ -44,6 +44,8 @@ func TestStartFallbackTimezone(t *testing.T) {
 				}
 				if tc.wantZone != "" {
 					assert.Equal(t, tc.wantZone, body["timezone"])
+				} else {
+					assert.NotContains(t, body, "timezone")
 				}
 				assert.False(t, tc.wantError, "unexpected recurrence creation")
 				w.WriteHeader(http.StatusCreated)
