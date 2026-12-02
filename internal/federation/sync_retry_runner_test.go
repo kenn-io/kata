@@ -109,18 +109,6 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			case <-stopHub:
 			}
 			return
-		case 4:
-			w.Header().Set("Content-Length", "100")
-			_, _ = w.Write([]byte("{"))
-			return
-		case 5:
-			w.WriteHeader(http.StatusOK)
-			w.(http.Flusher).Flush()
-			select {
-			case <-r.Context().Done():
-			case <-stopHub:
-			}
-			return
 		}
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
@@ -182,7 +170,7 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 		name   string
 		mode   int32
 		status int
-	}{{"500", 1, http.StatusInternalServerError}, {"drop", 2, 0}, {"no response", 3, 0}, {"short body", 4, 0}, {"stalled body", 5, 0}} {
+	}{{"500", 1, http.StatusInternalServerError}, {"drop", 2, 0}, {"no response", 3, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			fleet := newSpokeFleet(t, 1)
 			project := fleet.projects[0]

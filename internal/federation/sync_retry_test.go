@@ -207,6 +207,23 @@ func TestSyncRetryClassification(t *testing.T) {
 	}
 }
 
+func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"short body", io.ErrUnexpectedEOF}, {"stalled body", context.DeadlineExceeded}} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := replicationBody{ReadCloser: io.NopCloser(iotest.ErrReader(tc.err)), ctx: t.Context()}
+			_, err := io.ReadAll(body)
+			require.ErrorIs(t, err, tc.err)
+			require.ErrorIs(t, err, errIncompleteHubResponse)
+			reason, status, _ := classifySyncRetry(err)
+			require.Equal(t, syncRetryUnavailable, reason)
+			require.Zero(t, status)
+		})
+	}
+}
+
 func TestReplicationBodyCanceledDoesNotBackOff(t *testing.T) {
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
