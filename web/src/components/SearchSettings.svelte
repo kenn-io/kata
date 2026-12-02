@@ -62,6 +62,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
+  let setupDetails = $derived(job?.state === 'failed' ? job.error : undefined)
   let restarting = $derived(job?.state === 'restart')
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
@@ -278,7 +279,18 @@
           />
         </fieldset>
         {#if failure}
-          <Notice variant="inline" live tone="error" icon={errorIcon} message={failure} />
+          <Notice
+            variant="inline"
+            live
+            tone="error"
+            icon={errorIcon}
+            message={setupDetails ? "Couldn't turn on search by meaning." : failure}
+          />
+          {#if setupDetails}
+            <Disclosure variant="plain" title="Show details">
+              <p class="settings-note">{setupDetails}</p>
+            </Disclosure>
+          {/if}
         {/if}
         {#if indexingFailed}
           <Notice variant="inline" live tone="warning" icon={warningIcon}>
