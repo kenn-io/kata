@@ -55,8 +55,11 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 	return api.DaemonSettings{Timezone: s.config.Timezone, Backup: api.DaemonBackupSettings{Dir: b.Dir, Interval: b.Interval, Retain: b.Retain}, BackupLocked: s.backupLocked()}
 }
 
-func (s *daemonSettings) applyLocked(cfg config.DaemonConfig) error {
+func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, backupChanged bool) error {
 	if err := s.backups(cfg.Backup); err != nil {
+		if backupChanged {
+			return settingsValidationError("backup.dir", err.Error())
+		}
 		return err
 	}
 	if s.recurrences != nil && cfg.Timezone != s.config.Timezone {
@@ -112,10 +115,7 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 	}
 	next, err := config.ReadDaemonConfig()
 	if err == nil {
-		err = s.applyLocked(*next)
-		if err != nil && input.Backup != nil {
-			err = settingsValidationError("backup.dir", err.Error())
-		}
+		err = s.applyLocked(*next, input.Backup != nil)
 	}
 	if err != nil {
 		_, restoreErr := restoreConfigSnapshot(path, original, existed, proposed)

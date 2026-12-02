@@ -73,6 +73,29 @@ func TestDaemonSettingsSaveValidatesPersistedBackupFolder(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestDaemonSettingsSaveReportsRecurrenceFailure(t *testing.T) {
+	const original = "timezone = 'UTC'\n"
+	home, path := settingsHome(t, original)
+	var applied []config.BackupConfig
+	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(cfg config.BackupConfig) error {
+		applied = append(applied, cfg)
+		return nil
+	})
+	failure := errors.New("recurrence update failed")
+	settings.recurrences = func(string) error { return failure }
+	zone := "Europe/Paris"
+	folder := filepath.Join(home, "backups")
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}})
+	require.ErrorIs(t, err, failure)
+	var validation *api.APIError
+	require.NotErrorAs(t, err, &validation)
+	require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "24h"}, {}}, applied)
+	require.Equal(t, "UTC", settings.Timezone())
+	data, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	require.Equal(t, original, string(data))
+}
+
 func TestDaemonSettingsRewriteBackupFolderControlCharacter(t *testing.T) {
 	folder := "/example/backup\aarchive"
 	result, err := rewriteSettingsTOML(nil, api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}})
