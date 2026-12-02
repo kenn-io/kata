@@ -314,7 +314,7 @@ func TestDaemonSettingsConcurrentSaves(t *testing.T) {
 			select {
 			case err := <-second:
 				t.Fatalf("second save finished before first: %v", err)
-			case <-time.After(100 * time.Millisecond): //nolint:deadlinetest // Confirm the second real file lock remains blocked.
+			case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: confirm the second real file lock remains blocked.
 			}
 			close(release)
 			err = <-first
