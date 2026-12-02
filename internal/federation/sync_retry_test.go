@@ -1,14 +1,15 @@
 package federation
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"testing"
@@ -20,25 +21,84 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 )
 
-type retryRoundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f retryRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func TestSentRequestGoAwayBacksOff(t *testing.T) {
-	client := &http.Client{Transport: retryRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if trace := httptrace.ContextClientTrace(req.Context()); trace != nil && trace.WroteRequest != nil {
-			trace.WroteRequest(httptrace.WroteRequestInfo{})
+	for _, afterHeaders := range []bool{false, true} {
+		t.Run(fmt.Sprintf("after headers %t", afterHeaders), func(t *testing.T) {
+			fixture := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			client := fixture.Client()
+			cert := fixture.TLS.Certificates[0]
+			fixture.Close()
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+			server := tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}, MinVersion: tls.VersionTLS12})
+			done := make(chan error, 1)
+			go func() {
+				conn, err := server.Accept()
+				if err == nil {
+					defer func() { _ = conn.Close() }()
+					_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+					err = sendGoAway(conn, afterHeaders)
+				}
+				done <- err
+			}()
+			transport := client.Transport.(*http.Transport).Clone()
+			transport.ForceAttemptHTTP2 = true
+			client.Transport = transport
+			t.Cleanup(transport.CloseIdleConnections)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+listener.Addr().String(), nil)
+			require.NoError(t, err)
+			resp, err := (replicationDoer{client: client}).Do(t.Context(), req)
+			if err == nil {
+				defer func() { _ = resp.Body.Close() }()
+				_, err = io.ReadAll(resp.Body)
+			}
+			require.Error(t, err)
+			require.NoError(t, <-done)
+			require.ErrorContains(t, err, "GOAWAY")
+			reason, status, _ := classifySyncRetry(err)
+			require.Equal(t, syncRetryUnavailable, reason, "%T: %v", err, err)
+			require.Zero(t, status)
+		})
+	}
+}
+
+func sendGoAway(conn net.Conn, afterHeaders bool) error {
+	preface := make([]byte, len(http2.ClientPreface))
+	if _, err := io.ReadFull(conn, preface); err != nil {
+		return err
+	}
+	if string(preface) != http2.ClientPreface {
+		return fmt.Errorf("unexpected HTTP/2 preface %q", preface)
+	}
+	framer := http2.NewFramer(conn, conn)
+	if err := framer.WriteSettings(); err != nil {
+		return err
+	}
+	for {
+		frame, err := framer.ReadFrame()
+		if err != nil {
+			return err
 		}
-		return nil, http2.GoAwayError{}
-	})}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example", nil)
-	require.NoError(t, err)
-	_, err = (replicationDoer{client: client}).Do(t.Context(), req)
-	reason, status, _ := classifySyncRetry(err)
-	require.Equal(t, syncRetryUnavailable, reason)
-	require.Zero(t, status)
+		headers, ok := frame.(*http2.HeadersFrame)
+		if !ok {
+			continue
+		}
+		if afterHeaders {
+			var block bytes.Buffer
+			encoder := hpack.NewEncoder(&block)
+			if err := encoder.WriteField(hpack.HeaderField{Name: ":status", Value: "200"}); err != nil {
+				return err
+			}
+			if err := framer.WriteHeaders(http2.HeadersFrameParam{StreamID: headers.StreamID, EndHeaders: true, BlockFragment: block.Bytes()}); err != nil {
+				return err
+			}
+		}
+		return framer.WriteGoAway(headers.StreamID, http2.ErrCodeNo, nil)
+	}
 }
 
 const authInvalidBody = `{"error":{"code":"auth_invalid","message":"federation token is not valid for this project"}}`
