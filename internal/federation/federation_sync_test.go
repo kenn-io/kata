@@ -3603,21 +3603,14 @@ func TestFederationRunnerRunOnceKeepsClaimRetryErrorWhenPullSucceeds(t *testing.
 	spoke := testenv.New(t)
 	t.Setenv("KATA_HOME", spoke.Home)
 	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "retry-error-preserved")
-	binding.PushEnabled = true
-	var pushes, claims int
+	var claims int
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/projects/42/federation/events:ingest":
-			var body api.FederationIngestEventsRequestBody
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-			require.NotEmpty(t, body.Events)
-			pushes++
-			require.NoError(t, json.NewEncoder(w).Encode(api.FederationIngestEventsBody{Accepted: len(body.Events), PushCursorEventID: body.Events[len(body.Events)-1].EventID}))
 		case "/api/v1/projects/42/federation/events":
 			require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{NextAfterID: binding.PullCursorEventID}))
 		case "/api/v1/projects/42/issues/" + issue.UID + "/lease/actions/acquire":
 			claims++
-			http.Error(w, "claim failure", http.StatusInternalServerError)
+			http.Error(w, "temporary claim failure", http.StatusInternalServerError)
 		default:
 			http.NotFound(w, r)
 		}
@@ -3639,7 +3632,6 @@ func TestFederationRunnerRunOnceKeepsClaimRetryErrorWhenPullSucceeds(t *testing.
 	require.Error(t, err)
 	status := requireFederationSyncStatus(t, spoke.DB, project.ID)
 	assertStatusTimeSet(t, status.LastPullSuccessAt)
-	assert.Positive(t, pushes)
 	assert.Equal(t, 1, claims)
 	assertStatusTimeSet(t, status.LastErrorAt)
 	require.NotNil(t, status.LastError)

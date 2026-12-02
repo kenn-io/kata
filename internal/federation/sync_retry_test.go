@@ -125,24 +125,17 @@ func TestSyncRetryJitterOnlyShortensTheDelay(t *testing.T) {
 }
 
 func TestSyncRetryUnavailableUsesShorterBackoff(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		err    error
-		status int
-	}{
-		{"429", &HubStatusError{StatusCode: http.StatusTooManyRequests}, http.StatusTooManyRequests},
-		{"503", &HubStatusError{StatusCode: http.StatusServiceUnavailable}, http.StatusServiceUnavailable},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, code := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			completed := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			for i, delay := range []time.Duration{
 				30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute,
 			} {
-				retries.record(1, [32]byte{}, tc.err, 30*time.Second, completed)
+				retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code}, 30*time.Second, completed)
 				status, ok := retries.FederationSyncRetry(1)
 				require.True(t, ok)
-				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: completed.Add(delay)}, status)
+				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: code, Failures: i + 1, NextAttemptAt: completed.Add(delay)}, status)
 				completed = completed.Add(delay)
 			}
 		})
