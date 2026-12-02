@@ -49,14 +49,6 @@ type HubError struct {
 
 func (e *HubError) retryAfterHint() time.Duration { return e.RetryAfter }
 
-func uncappedRetryAfter(value string, now time.Time) time.Duration {
-	wait, valid := httpurl.RetryAfterWait(value, now)
-	if !valid {
-		return 0
-	}
-	return max(wait, 0)
-}
-
 // Error implements error without retaining request coordinates or response
 // bodies, either of which may contain private data or echoed credentials.
 func (e *HubError) Error() string {
@@ -373,7 +365,7 @@ func (d hubDoer) Do(ctx context.Context, req *http.Request) (*http.Response, err
 	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		failure := hubError(hubStatusKind(response.StatusCode), d.operation, response.StatusCode)
-		failure.RetryAfter = uncappedRetryAfter(response.Header.Get("Retry-After"), time.Now())
+		failure.RetryAfter, _ = httpurl.RetryAfterWait(response.Header.Get("Retry-After"), time.Now())
 		_ = response.Body.Close()
 		return nil, failure
 	}

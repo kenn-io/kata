@@ -291,11 +291,7 @@ func (r *Reconciler) reconcile(ctx context.Context, target Target, drain *activi
 	var hub Hub
 	if target.Mapping.CredentialProvider == nil {
 		managed, ok := r.credentials.(config.FederationManagedCredentialStore)
-		if ok && r.store != nil && target.Mapping.Hub == target.Catalog.Name &&
-			strings.TrimSpace(target.Mapping.SpokeProject) != "" &&
-			strings.TrimSpace(target.Mapping.HubProject) != "" &&
-			strings.TrimSpace(target.Mapping.Actor) != "" &&
-			mappingConverged(ctx, r.store, r.credentials, managed, target.Catalog, target.Mapping) {
+		if ok && r.store != nil && mappingConverged(ctx, r.store, r.credentials, managed, target.Catalog, target.Mapping) {
 			return nil
 		}
 		if r.hubFactory == nil {
@@ -529,9 +525,6 @@ func reconcileMapping(
 		ctx, store, managed, hub, catalog, mapping,
 	); handled {
 		return err
-	}
-	if mappingConverged(ctx, store, credentials, managed, catalog, mapping) {
-		return nil
 	}
 	preflight, err := preflightMapping(
 		ctx, store, credentials, managed, hub, catalog, mapping, projectEventSink,
@@ -971,6 +964,15 @@ func preflightMapping(
 	if err != nil {
 		return preflight, reconcileError(ErrCredentialIO, "read federation credential")
 	}
+	managedReservation, hasManagedReservation, err := readManagedReservation(
+		ctx, managed, catalog, mapping,
+	)
+	if err != nil {
+		return preflight, err
+	}
+	preflight.managedReservation = managedReservation
+	preflight.hasReservation = hasManagedReservation
+
 	if !hubResolved {
 		resolvedHubProject, resolveErr = hub.ResolveProject(ctx, mapping.HubProject)
 	}
@@ -978,12 +980,6 @@ func preflightMapping(
 	if resolveErr != nil && !hubProjectNotFound(resolveErr) {
 		return preflight, safeHubError(resolveErr)
 	}
-	managedReservation, hasManagedReservation, err := readManagedReservation(ctx, managed, catalog, mapping)
-	if err != nil {
-		return preflight, err
-	}
-	preflight.managedReservation = managedReservation
-	preflight.hasReservation = hasManagedReservation
 	var credentialState credentialLookup
 	credentialStateRead := false
 	if !hubProjectExists {

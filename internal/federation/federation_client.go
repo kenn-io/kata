@@ -424,9 +424,10 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		header, now := resp.Header.Get("Retry-After"), time.Now()
+		fullRetryAfter, _ := httpurl.RetryAfterWait(header, now)
 		failure := &HubStatusError{
 			Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)),
-			RetryAfter: parseRetryAfter(header, now), fullRetryAfter: uncappedRetryAfter(header, now),
+			RetryAfter: parseRetryAfter(header, now), fullRetryAfter: fullRetryAfter,
 		}
 		if resp.StatusCode == http.StatusConflict && federationHubErrorCode(string(body)) == "relay_cross_project_links" {
 			canonical, _ := json.Marshal(api.NewRelayCrossProjectLinksError("hub").Envelope())

@@ -83,17 +83,3 @@ type fixedRetryClock struct{ now time.Time }
 
 func (c fixedRetryClock) Now() time.Time               { return c.now }
 func (c fixedRetryClock) NewTimer(time.Duration) Timer { panic("unused") }
-
-func TestUncappedRetryAfter(t *testing.T) {
-	now := time.Now()
-	for _, tc := range []struct {
-		value string
-		want  time.Duration
-	}{
-		{"-9223372037", 0}, {"-1", 0}, {"0", 0}, {"soon", 0}, {"120", 2 * time.Minute}, {"7200", 2 * time.Hour}, {"9223372037", time.Duration(math.MaxInt64)},
-	} {
-		if got := uncappedRetryAfter(tc.value, now); got != tc.want {
-			t.Errorf("%q: got %v, want %v", tc.value, got, tc.want)
-		}
-	}
-}
