@@ -53,14 +53,15 @@ func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
 				_ = cmd.Wait()
 			})
 			var before kitdaemon.RuntimeRecord
-			require.Eventually(t, func() bool {
+			err = client.WaitForDaemonStartup(t.Context(), nil, 20*time.Second, nil, func(context.Context) (bool, error) {
 				records, err := store.List()
 				if err != nil || len(records) != 1 || records[0].Metadata["web_origin"] == "" {
-					return false
+					return false, err
 				}
 				before = records[0]
-				return true
-			}, 20*time.Second, 50*time.Millisecond)
+				return true, nil
+			})
+			require.NoError(t, err)
 			origin := before.Metadata["web_origin"]
 			for range 2 {
 				after, err := requestDaemonRestart(t.Context(), ns, before, exe, nil)
@@ -130,15 +131,18 @@ func TestDaemonRestartOccupiedPrimaryPort(t *testing.T) {
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	store := kitdaemon.RuntimeStore{Dir: ns.DataDir}
-	require.Eventually(t, func() bool {
+	var record kitdaemon.RuntimeRecord
+	err = client.WaitForDaemonStartup(t.Context(), nil, 20*time.Second, nil, func(context.Context) (bool, error) {
 		records, err := store.List()
 		if err != nil || len(records) != 1 || records[0].Metadata["web_origin"] == "" {
-			return false
+			return false, err
 		}
-		assert.NotEqual(t, occupied.Addr().String(), records[0].Address)
-		assert.Equal(t, "http://"+records[0].Address, records[0].Metadata["web_origin"])
-		return true
-	}, 20*time.Second, 50*time.Millisecond)
+		record = records[0]
+		return true, nil
+	})
+	require.NoError(t, err)
+	assert.NotEqual(t, occupied.Addr().String(), record.Address)
+	assert.Equal(t, "http://"+record.Address, record.Metadata["web_origin"])
 }
 
 func stubDaemonExecutable(t *testing.T, resolve func() (string, error)) {
