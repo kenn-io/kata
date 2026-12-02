@@ -631,7 +631,7 @@ func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezo
 			return 0, err
 		}
 		defer func() { _ = tx.Rollback() }()
-		_, err = db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
+		err = db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
 			`UPDATE recurrences SET next_occurrence_key = ?1, timezone = ?2, revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?3 AND (next_occurrence_key IS DISTINCT FROM ?1 OR timezone IS DISTINCT FROM ?2)`)
 		if err != nil {
 			return 0, err

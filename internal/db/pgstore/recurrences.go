@@ -30,7 +30,7 @@ type recurrenceDiffEntry struct {
 func (s *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) (int64, error) {
 	var cursor int64
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		_, err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
+		err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
 			`UPDATE recurrences SET next_occurrence_key = $1, timezone = $2, revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE id = $3 AND (next_occurrence_key IS DISTINCT FROM $1 OR timezone IS DISTINCT FROM $2)`)
 		if err != nil {
 			return err

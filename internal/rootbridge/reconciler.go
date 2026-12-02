@@ -3,7 +3,6 @@ package rootbridge
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +11,6 @@ import (
 
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/metadata"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/connector"
 )
@@ -684,32 +682,13 @@ func readCanonicalKataField(
 	mapping db.ExternalFieldMapping,
 ) (connector.FieldValue, error) {
 	if schedule, ok := codec.(scheduleCodec); ok && schedule.key == "scheduled_on" && issue.RecurrenceID != nil {
-		values, err := metadataObject(issue.Metadata)
-		if err != nil {
-			return connector.FieldValue{}, err
+		recurrence, err := store.GetRecurrenceByID(ctx, *issue.RecurrenceID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return connector.FieldValue{}, fmt.Errorf("read recurrence timezone: %w", err)
 		}
-		var value string
-		if raw, ok := values[schedule.key]; ok && string(raw) != "null" {
-			if err := json.Unmarshal(raw, &value); err != nil {
-				return connector.FieldValue{}, err
-			}
-		}
-		unwrapped, zone := metadata.SplitScheduleZone(value)
-		if zone == "" && scheduleKind(unwrapped) == fieldKindLocalDateTime {
-			_, hasTimezone, err := optionalMetadataTimezone(values)
-			if err != nil {
-				return connector.FieldValue{}, err
-			}
-			if !hasTimezone {
-				recurrence, err := store.GetRecurrenceByID(ctx, *issue.RecurrenceID)
-				if err != nil && !errors.Is(err, db.ErrNotFound) {
-					return connector.FieldValue{}, fmt.Errorf("read recurrence timezone: %w", err)
-				}
-				if recurrence.Timezone != "" {
-					schedule.defaultTimezone = func() string { return recurrence.Timezone }
-					codec = schedule
-				}
-			}
+		if recurrence.Timezone != "" {
+			schedule.defaultTimezone = func() string { return recurrence.Timezone }
+			codec = schedule
 		}
 	}
 	value, err := codec.ReadKata(issue)
