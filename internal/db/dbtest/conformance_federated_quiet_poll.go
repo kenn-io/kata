@@ -111,6 +111,25 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 	_, err = writer.PurgeIssue(ctx, purged.ID, "tester", nil)
 	require.NoError(t, err)
 	require.Empty(t, poll().Events)
+	replica, err := writer.CreateProject(ctx, fmt.Sprintf("replica-%d", extraIssues))
+	require.NoError(t, err)
+	_, _, err = writer.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.ID, Title: "Replica event", Author: "tester"})
+	require.NoError(t, err)
+	_, err = writer.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: replica.ID, HubProjectUID: replica.UID, Enabled: true})
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	beforeReset := cursor
+	if extraIssues == 0 {
+		err = writer.ResetFederatedProject(ctx, replica.ID, 0, 0)
+	} else {
+		err = writer.ResetFederatedProjectIfNoPendingPush(ctx, replica.ID, 0, 0, writer.InstanceUID(), beforeReset)
+	}
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	require.Equal(t, beforeReset, cursor)
+	snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: quiet.UID})
+	require.NoError(t, err)
+	require.Equal(t, beforeReset, snapshot.Cursor)
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, AfterID: cursor + 100, Limit: 1000})
 	require.ErrorIs(t, err, db.ErrFederationCursorAhead)
 
