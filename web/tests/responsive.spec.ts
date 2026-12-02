@@ -44,7 +44,7 @@ test('system views stay beside the list until the mobile layout', async ({ page,
 })
 
 test('mobile bar opens task capture without opening navigation', async ({ page, kata }) => {
-  await page.setViewportSize({ width: 390, height: 800 })
+  await page.setViewportSize({ width: 375, height: 844 })
   await kata.launch(page)
 
   await page.locator('.mobile-navigation-trigger').getByRole('button', { name: 'New task' }).click()
@@ -149,8 +149,10 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   await kata.launch(page)
   await kata.loginOwner(page, '/kata?view=settings&section=access')
   const tabs = page.getByRole('tablist', { name: 'Settings' })
+  const fade = page.locator('.settings-tabs-fade')
   const selected = page.getByRole('tab', { name: 'Teams and visibility' })
   await expect(selected).toHaveAttribute('aria-selected', 'true')
+  await expect(fade).toHaveCount(0)
   const strip = (await tabs.boundingBox())!
   const tab = (await selected.boundingBox())!
   const view = (await page.locator('.settings-view').boundingBox())!
@@ -161,10 +163,15 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   const first = page.getByRole('tab', { name: 'Appearance' })
   const last = page.getByRole('tab', { name: 'Teams and visibility' })
   await first.click()
+  await expect(fade).toBeVisible()
+  const fadeBounds = (await fade.boundingBox())!
+  expect(fadeBounds.x + fadeBounds.width).toBeCloseTo(strip.x + strip.width, 0)
+  expect(fadeBounds.y + fadeBounds.height).toBeLessThanOrEqual(strip.y + strip.height - 1)
   await expect(page).toHaveURL(/view=settings&section=appearance/)
   await first.focus()
   await page.keyboard.press('End')
   await expect(last).toBeFocused()
+  await expect(fade).toHaveCount(0)
   await expect(page).toHaveURL(/view=settings&section=appearance/)
   await expect(first).toHaveAttribute('aria-selected', 'true')
   const focusedStrip = (await tabs.boundingBox())!
