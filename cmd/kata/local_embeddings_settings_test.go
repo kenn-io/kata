@@ -226,7 +226,7 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				require.False(t, status.CanChange)
 			} else {
 				require.Equal(t, "failed", status.Job.State)
-				require.Contains(t, status.Job.Error, "pgvector")
+				require.Equal(t, "Couldn't prepare the database for search. Check that pgvector is installed, then try again.", status.Job.Error)
 				require.Zero(t, installs.Load())
 				require.Equal(t, original, data)
 				require.True(t, status.CanChange, "the owner can retry after database preparation")
@@ -281,12 +281,11 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 
 func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
 	for _, tc := range []struct {
-		name, baseURL, config, want    string
-		vectorFailure, endpointFailure bool
+		name, baseURL, config, want string
+		endpointFailure             bool
 	}{
 		{name: "provider override", baseURL: "http://example.test", want: "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
 		{name: "invalid config", config: "[search.embeddings]\nbase_url = 'https://example.com'\n", want: "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
-		{name: "database unavailable", vectorFailure: true, want: "Couldn't prepare the database for search. Check that pgvector is installed, then try again."},
 		{name: "endpoint unavailable", endpointFailure: true, want: "Couldn't turn on search by meaning. Try again."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,9 +297,6 @@ func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
 			}
 			var run func(context.Context)
 			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
-			if tc.vectorFailure {
-				setup.vectorReady = func(context.Context) error { return errors.New("database unavailable") }
-			}
 			if tc.endpointFailure {
 				oldEndpoint := localEmbeddingsEndpoint
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })

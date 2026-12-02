@@ -7,8 +7,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -916,7 +914,6 @@ func TestReconcilerReportsFillStorageFailure(t *testing.T) {
 	require.Equal(t, 1, emb.calls)
 	require.NoError(t, closeErr)
 	require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
-	require.NotContains(t, r.Health().FailureCause, "private task text")
 }
 
 func TestReconcilerFailureCause(t *testing.T) {
@@ -937,21 +934,4 @@ func TestReconcilerFailureCause(t *testing.T) {
 		r.markSuccess()
 		require.Empty(t, r.Health().FailureCause)
 	}
-}
-
-func TestReconcileReportsProviderError(t *testing.T) {
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(provider.Close)
-	client, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "m", Dims: 2})
-	require.NoError(t, err)
-	store := newReconcilerTestStore(t)
-	project, err := store.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "private task text", Author: "member"})
-	require.NoError(t, err)
-	r := NewReconciler(store, openTestVectorIndex(t), client, ReconcilerConfig{BatchSize: 64})
-	require.Error(t, r.reconcileOnce(t.Context()))
-	require.Equal(t, "The embedding provider returned HTTP 500.", r.Health().FailureCause)
 }

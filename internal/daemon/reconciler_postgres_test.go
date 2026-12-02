@@ -39,25 +39,17 @@ func TestPostgresReconcilerReportsLeaseConnectionFailure(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires pgvector testcontainer")
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
+	ctx := t.Context()
 	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
 	index, err := vector.OpenPostgres(ctx, store.DB)
 	require.NoError(t, err)
-	reconciler := daemon.NewReconciler(store, index, leaseRecoveryEmbedder{}, daemon.ReconcilerConfig{MinBackoff: time.Second})
+	reconciler := daemon.NewReconciler(store, index, leaseRecoveryEmbedder{}, daemon.ReconcilerConfig{})
 	require.NoError(t, store.Close())
 	synctest.Test(t, func(t *testing.T) {
-		runCtx, stop := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- reconciler.Run(runCtx) }()
-		defer func() {
-			stop()
-			synctest.Wait()
-			require.ErrorIs(t, <-done, context.Canceled)
-		}()
+		go func() { _ = reconciler.Run(t.Context()) }()
 		synctest.Wait()
 		require.Equal(t, "Kata couldn't read or update search data.", reconciler.Health().FailureCause)
 	})

@@ -85,7 +85,7 @@ func TestDaemonRestartPrimaryBindUsesCurrentSettings(t *testing.T) {
 		name, listen, hint, publicOrigin string
 		want                             []string
 	}{
-		{"automatic", "127.0.0.2:0", "127.0.0.1:12345", "", []string{"127.0.0.2:12345", "127.0.0.2:0"}},
+		{"automatic", "127.0.0.1:0", "127.0.0.1:12345", "", []string{"127.0.0.1:12345", "127.0.0.1:0"}},
 		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "http://127.0.0.1:9999", []string{"127.0.0.1:0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

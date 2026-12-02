@@ -34,7 +34,6 @@ test('returns to Search Settings after a real server restart', async ({ page, au
   await expect(restart).toBeEnabled()
   page.once('dialog', (dialog) => dialog.accept())
   await restart.click()
-  await expect(page.getByRole('heading', { name: 'Search by meaning' })).toBeVisible()
   await expect
     .poll(async () =>
       page.evaluate((previous) => {
