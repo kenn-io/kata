@@ -352,10 +352,6 @@
     color: color-mix(in srgb, var(--accent-blue) 65%, var(--text-primary));
   }
 
-  .search-row :global(.kit-chip__label) {
-    transform: translateY(1px);
-  }
-
   @media (min-width: 641px) {
     /* The button centers on the title's line without growing it. */
     .search-row :global(.kit-search-by-meaning__action) {
