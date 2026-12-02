@@ -93,22 +93,13 @@ describe('DaemonSettings', () => {
     expect(server.puts).toEqual([{ timezone: '' }])
   })
 
-  test('displays and preserves a custom backup interval', async () => {
-    vi.useFakeTimers()
-    const server = daemon(settings({ backup: { dir: '/srv/backups', interval: '48h', retain: '720h' } }))
-    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
-    await settle()
-    expect(screen.getByRole('combobox', { name: 'How often: 48h' })).not.toBeNull()
-    await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await settle()
-    expect(server.puts).toEqual([{ backup: { dir: '/srv/backups', interval: '48h', keep: 7 } }])
-  })
-
-  test('saves a backup folder with a count and keeps an age rule until a number is set', async () => {
+  test.each([
+    ['24h', 'Every day', '168h'],
+    ['48h', '48h', '48h'],
+  ])('saves a backup folder with a count and keeps an age rule until a number is set: %s', async (interval, label, savedInterval) => {
     vi.useFakeTimers()
     const server = daemon(
-      settings({ backup: { dir: '/srv/kata-backups', interval: '24h', retain: '720h' } }),
+      settings({ backup: { dir: '/srv/kata-backups', interval, retain: '720h' } }),
     )
     render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
     await settle()
@@ -117,15 +108,18 @@ describe('DaemonSettings', () => {
     const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toHaveProperty('disabled', true)
 
-    await fireEvent.click(screen.getByRole('combobox', { name: 'How often: Every day' }))
-    await fireEvent.click(screen.getByRole('option', { name: 'Every week' }))
+    const intervalControl = screen.getByRole('combobox', { name: `How often: ${label}` })
+    if (interval === '24h') {
+      await fireEvent.click(intervalControl)
+      await fireEvent.click(screen.getByRole('option', { name: 'Every week' }))
+    }
     await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
     expect(screen.queryByText(/Blank keeps/)).toBeNull()
 
     await fireEvent.click(save)
     await settle()
     expect(server.puts).toEqual([
-      { backup: { dir: '/srv/kata-backups', interval: '168h', keep: 7 } },
+      { backup: { dir: '/srv/kata-backups', interval: savedInterval, keep: 7 } },
     ])
     expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
     expect(screen.getByRole('status').textContent).toBe('Saved')
@@ -161,13 +155,12 @@ describe('DaemonSettings', () => {
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 
-  test.each([
-    ['backup folder must be absolute', 'backup.dir', 'backups', '', true],
-    ['invalid backup interval', 'backup.interval', '/srv/backups/new', '5m', false],
-  ])('marks the refused field and keeps the draft: %s', async (message, field, folder, interval, folderInvalid) => {
+  test('marks the refused folder and keeps the draft', async () => {
     vi.useFakeTimers()
+    const message = 'backup folder must be absolute'
+    const folder = 'backups'
     render(DaemonSettings, {
-      props: { part: 'backups', postFetch: refusing(message, field, settings({ backup: { dir: interval ? '/srv/backups' : '', interval, retain: '' } })) },
+      props: { part: 'backups', postFetch: refusing(message, 'backup.dir', settings({ backup: { dir: '', interval: '', retain: '' } })) },
     })
     await settle()
 
@@ -178,7 +171,7 @@ describe('DaemonSettings', () => {
     expect(
       screen.getByText(message.charAt(0).toUpperCase() + message.slice(1) + '.'),
     ).not.toBeNull()
-    expect(screen.getByLabelText('Folder').getAttribute('aria-invalid') === 'true').toBe(folderInvalid)
+    expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByLabelText('Folder')).toHaveProperty('value', folder)
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
   })

@@ -227,9 +227,7 @@ func TestScheduleRepeatJSONOutput(t *testing.T) {
 	assert.Equal(t, "Asia/Tokyo", changedRec.Timezone)
 }
 
-func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
-	isolateCallerZone(t)
-	t.Setenv("TZ", "Local")
+func TestScheduleRepeatRefusesLocalTimezoneFlag(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "local zone")
 

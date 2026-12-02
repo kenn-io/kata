@@ -38,32 +38,21 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	})
 	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
 
-	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "6h", Keep: &keep}})
+	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "48h", Keep: &keep}})
 
 	require.NoError(t, err)
-	require.Equal(t, api.DaemonSettings{Timezone: zone, Backup: api.DaemonBackupSettings{Dir: folder, Interval: "6h", Retain: "3"}}, status)
+	require.Equal(t, api.DaemonSettings{Timezone: zone, Backup: api.DaemonBackupSettings{Dir: folder, Interval: "48h", Retain: "3"}}, status)
 	require.Equal(t, zone, settings.Timezone())
-	require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "6h", Retain: "3"}}, applied)
+	require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "48h", Retain: "3"}}, applied)
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	require.Equal(t, zone, cfg.Timezone)
-	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "6h", Retain: "3"}, cfg.Backup)
+	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "48h", Retain: "3"}, cfg.Backup)
 
 	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
 	require.NoError(t, err)
 	require.Equal(t, api.DaemonBackupSettings{}, status.Backup, "a blank folder turns backups off")
 	require.Equal(t, config.BackupConfig{}, applied[len(applied)-1])
-}
-
-func TestDaemonSettingsPreservesInlineAgeAndCustomInterval(t *testing.T) {
-	home, path := settingsHome(t, "")
-	folder := filepath.Join(home, "backups")
-	require.NoError(t, os.WriteFile(path, []byte("backup = { dir = '"+folder+"', interval = '48h', retain = '8760h' }\n"), 0o600))
-	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error { return nil })
-	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "48h"}})
-	require.NoError(t, err)
-	require.Equal(t, "8760h", status.Backup.Retain)
-	require.Equal(t, "48h", status.Backup.Interval)
 }
 
 func TestDaemonSettingsRecomputesInheritedRecurrences(t *testing.T) {
@@ -208,6 +197,7 @@ func TestDaemonSettingsRewriteSetsValues(t *testing.T) {
 	}{
 		{"empty file", "", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
 		{"keeps age retention", "[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}},
+		{"keeps inline age retention", "backup = { dir = '/old', interval = '48h', retain = '8760h' }\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "8760h"}},
 		{"no trailing newline", "[web]\nlisten = '127.0.0.1:0'", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
