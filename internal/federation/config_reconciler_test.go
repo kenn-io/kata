@@ -1989,7 +1989,7 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 }
 
 func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
-	for _, field := range []string{"hub project", "missing binding", "missing credential"} {
+	for _, field := range []string{"unchanged", "hub project", "missing binding", "missing credential"} {
 		t.Run(field, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := openReconcileStore(t)
@@ -2008,6 +2008,10 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 				mapping := testMapping()
 				catalog := testCatalog()
 				switch field {
+				case "unchanged":
+					catalog.Token = ""
+					catalog.TokenEnv = "KATA_TEST_MISSING_CATALOG_TOKEN"
+					t.Setenv(catalog.TokenEnv, "")
 				case "hub project":
 					mapping.HubProject = "another-project"
 				}
@@ -2019,19 +2023,27 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 				r := federation.NewReconciler(federation.ReconcilerConfig{
 					Store: store, Credentials: credentials,
 					Targets: []federation.Target{{Catalog: catalog, Mapping: mapping}},
-					HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) {
+					HubFactory: func(ctx context.Context, catalog config.CatalogDaemonConfig) (federation.Hub, error) {
 						factoryCalls++
+						if field == "unchanged" {
+							return federation.NewHubClient(ctx, catalog)
+						}
 						return hub, nil
 					},
 				})
 				ctx, cancel := context.WithCancel(t.Context())
 				done := runReconciler(ctx, t, r)
 				defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-				waitForReconciled(t, r, 0)
-				assert.Equal(t, 1, factoryCalls)
-				assert.Equal(t, 1, hub.resolveCalls)
-				assert.Zero(t, hub.ensureCalls)
-				assert.Empty(t, credentials.storeCalls)
+				if field == "unchanged" {
+					waitForReconciled(t, r, 1)
+					assert.Zero(t, factoryCalls)
+				} else {
+					waitForReconciled(t, r, 0)
+					assert.Equal(t, 1, factoryCalls)
+					assert.Equal(t, 1, hub.resolveCalls)
+					assert.Zero(t, hub.ensureCalls)
+					assert.Empty(t, credentials.storeCalls)
+				}
 			})
 		})
 	}
