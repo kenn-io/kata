@@ -47,8 +47,8 @@ func TestFederationPushIngestBatchEndsOrdinaryBatchAtTarget(t *testing.T) {
 	}
 }
 
-func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
-	allocated := func(n int) int64 {
+func TestFederationPushIngestBatchGrowth(t *testing.T) {
+	measure := func(n int) testing.BenchmarkResult {
 		events := make([]db.Event, n)
 		for i := range events {
 			events[i] = db.Event{ID: int64(i + 1), Type: "issue.created", Payload: `{}`}
@@ -61,10 +61,11 @@ func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
 				}
 			}
 		})
-		return int64(result.MemBytes) / int64(result.N)
+		return result
 	}
-	small, large := allocated(250), allocated(1000)
-	require.Less(t, large, 6*small, "250 events: %d bytes; 1000 events: %d bytes", small, large)
+	small, large := measure(250), measure(1000)
+	require.Less(t, large.AllocedBytesPerOp(), 6*small.AllocedBytesPerOp(), "250 events: %d bytes; 1000 events: %d bytes", small.AllocedBytesPerOp(), large.AllocedBytesPerOp())
+	require.Less(t, large.NsPerOp(), 5*small.NsPerOp(), "250 events: %d ns; 1000 events: %d ns", small.NsPerOp(), large.NsPerOp())
 }
 
 func BenchmarkFederationPushIngestBatch(b *testing.B) {
