@@ -147,7 +147,7 @@
             interval,
             retain: keep === null ? current.backup.retain : String(keep),
           }
-        : { dir: '', interval: '', retain: '' },
+        : { ...current.backup, dir: '' },
     }
   }
 
@@ -194,7 +194,7 @@
         : {
             backup: {
               dir: want.backup.dir,
-              interval: want.backup.interval,
+              interval: want.backup.dir ? want.backup.interval : '',
               ...(want.backup.dir && keep !== null ? { keep } : {}),
             },
           }

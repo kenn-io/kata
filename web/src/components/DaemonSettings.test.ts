@@ -32,7 +32,7 @@ function daemon(initial: Settings) {
           ...current,
           backup: dir
             ? { dir, interval, retain: keep === undefined ? current.backup.retain : String(keep) }
-            : { dir: '', interval: '', retain: '' },
+            : { ...current.backup, dir: '' },
         }
       }
     }
@@ -66,6 +66,22 @@ describe('DaemonSettings', () => {
     await settle()
     expect(screen.getByRole('button', { name: 'Time zone: UTC' })).not.toBeNull()
     expect(server.fetcher).toHaveBeenCalledTimes(calls)
+  })
+
+  test('keeps a disabled backup policy saved', async () => {
+    vi.useFakeTimers()
+    const server = daemon(settings({ backup: { dir: '/srv/backups', interval: '24h', retain: '5' } }))
+    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
+    await settle()
+    const save = screen.getByRole('button', { name: 'Save' })
+    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '' } })
+    await fireEvent.click(save)
+    await settle()
+    expect(save).toHaveProperty('disabled', true)
+    expect(screen.getByRole('status').textContent).toBe('Saved')
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(save).toHaveProperty('disabled', true)
   })
 
   test.each([false, true])(
