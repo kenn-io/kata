@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -441,8 +442,6 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 			assert.Equal(t, pending.Credential.Provider.RequestID, saved.Credential.Provider.RequestID)
 			assert.True(t, pending.Credential.Token == saved.Credential.Token, "retry must preserve the candidate")
 			assert.Equal(t, pending.Credential.Signing, saved.Credential.Signing, "attachment retains the signing selection")
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
 			factoryCalls := 0
 			reconciler := federation.NewReconciler(federation.ReconcilerConfig{
 				Store: store, Credentials: credentials,
@@ -452,11 +451,16 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 					return hub, nil
 				},
 			})
-			done := make(chan error, 1)
-			go func() { done <- reconciler.Run(ctx) }()
-			require.Eventually(t, func() bool { return reconciler.Health().Reconciled == 1 }, time.Second*5, time.Millisecond*10)
-			cancel()
-			require.ErrorIs(t, <-done, context.Canceled)
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan error, 1)
+				go func() { done <- reconciler.Run(ctx) }()
+				synctest.Wait()
+				require.Equal(t, 1, reconciler.Health().Reconciled)
+				cancel()
+				require.ErrorIs(t, <-done, context.Canceled)
+			})
 			assert.Zero(t, factoryCalls, "provider mappings must not construct an admin client")
 			assert.Zero(t, hub.resolveCalls)
 			assert.Zero(t, hub.ensureCalls)
