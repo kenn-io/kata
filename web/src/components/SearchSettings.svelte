@@ -91,6 +91,9 @@
   )
   // Indexing keeps polling while failed, so the note clears once a pass succeeds.
   let indexingFailed = $derived(status?.indexing?.failed === true)
+  let waiting = $derived(
+    status?.indexing ? Math.max(0, status.indexing.total - status.indexing.done) : 0,
+  )
 
   // The borrowed state offers an action only when restart is available.
   let readonly = $derived(
@@ -293,13 +296,18 @@
             <Notice variant="inline" live tone="warning" icon={warningIcon}>
               Couldn't prepare some tasks. Kata keeps trying.
             </Notice>
-            {#if status?.indexing?.cause}
+            {#if status?.indexing?.cause || waiting > 0}
               <Disclosure
                 variant="plain"
                 title={detailsOpen ? 'Hide details' : 'Show details'}
                 bind:open={detailsOpen}
               >
-                <p class="settings-note">{status.indexing.cause}</p>
+                {#if status?.indexing?.cause}
+                  <p class="settings-note">{status.indexing.cause}</p>
+                {/if}
+                {#if waiting > 0}
+                  <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
+                {/if}
               </Disclosure>
             {/if}
           </div>
@@ -369,6 +377,10 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     line-height: 1.45;
+  }
+
+  .settings-note + .settings-note {
+    margin-top: var(--space-2);
   }
 
   .restart-note {
