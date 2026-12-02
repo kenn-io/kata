@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -32,6 +33,9 @@ func (s *countedRelayQuarantineStore) PendingRelayDeliveries(ctx context.Context
 func (s *countedRelayQuarantineStore) AcceptRelayDeliveries(ctx context.Context, binding string, batch db.RelayBatch) (db.RelayAcceptance, error) {
 	s.acceptCalls++
 	return s.Storage.AcceptRelayDeliveries(ctx, binding, batch)
+}
+func (s *countedRelayQuarantineStore) RelayArtifactPayloads(ctx context.Context, binding string, epoch int64, digests []string) ([]embedding.EmbeddingArtifact, error) {
+	return s.Storage.(db.RelayArtifactStorage).RelayArtifactPayloads(ctx, binding, epoch, digests)
 }
 
 // R4: rejected canonical unknown data retains its exact batch and stops retries
@@ -213,6 +217,34 @@ func TestRelayPullQuarantineDrainsBudgetedPushes(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, active, 1)
 			require.Equal(t, db.FederationQuarantineDirectionPull, active[0].Direction)
+		})
+	}
+}
+
+func TestRelayPullQuarantinePushesArtifacts(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-alias", true)
+			issue, _, err := root.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "Artifact work", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			_, err = relay.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
+			require.NoError(t, err)
+			identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: issue.UID, ProducerInstanceUID: relay.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
+			artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
+			require.NoError(t, err)
+			_, err = relay.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+			require.ErrorIs(t, err, db.ErrFederationPullQuarantined)
+			stored, err := root.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
+			require.NoError(t, err)
+			require.Equal(t, artifact, stored)
 		})
 	}
 }

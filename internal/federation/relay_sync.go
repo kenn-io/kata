@@ -181,6 +181,9 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 		return err
 	}
 	if pullQuarantined {
+		if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
+			return err
+		}
 		return db.ErrFederationPullQuarantined
 	}
 	if err := store.RecordFederationSyncPullStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
