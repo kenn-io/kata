@@ -274,10 +274,8 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.DB.Close() })
-	if version < 57 {
-		_, err = source.ExecContext(t.Context(), `ALTER TABLE federation_sync_status DROP COLUMN last_relay_pull_success_at`)
-		require.NoError(t, err)
-	}
+	_, err = source.ExecContext(t.Context(), `ALTER TABLE federation_sync_status DROP COLUMN last_relay_pull_success_at`)
+	require.NoError(t, err)
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
 		var raw []byte

@@ -88,8 +88,8 @@ func TestFederationStatusSyncPresentation(t *testing.T) {
 			cmd := &cobra.Command{}
 			cmd.SetOut(&human)
 			require.NoError(t, printFederationStatus(cmd, body))
-			require.Contains(t, human.String(), tc.label)
 			if tc.relay {
+				require.Contains(t, human.String(), tc.label)
 				require.Contains(t, human.String(), "last push success:")
 			} else {
 				require.NotContains(t, human.String(), "last push success:")

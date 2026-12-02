@@ -150,6 +150,14 @@ func TestRelayInboundWatermark(t *testing.T) {
 				}
 				before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
+				// Persisted timestamps have millisecond precision.
+				timer := time.NewTimer(25 * time.Millisecond) //nolint:kennlint // deadlinetest: the watermark must advance beyond the previous millisecond.
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
 				t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 				runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
 				require.NoError(t, runner.RunOnce(ctx))
@@ -203,7 +211,13 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			mirrored := func() int {
 				issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
 				require.NoError(t, err)
-				return len(issues) - 1
+				count := 0
+				for _, issue := range issues {
+					if issue.Author == "assistant" {
+						count++
+					}
+				}
+				return count
 			}
 			// Recovery waits until the empty fourth batch proves the stream drained;
 			// the first three turns leave the outcome observer untouched.

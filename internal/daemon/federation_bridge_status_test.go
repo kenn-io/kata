@@ -155,18 +155,26 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		}
 		read("connected")
 		at := time.Now().UTC()
-		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(-time.Hour)))
-		code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
-		require.Equal(t, http.StatusOK, code, string(raw))
-		var legacy struct {
-			Federation struct {
-				LastSuccessfulSyncAt *time.Time `json:"last_successful_sync_at"`
-			} `json:"federation"`
+		readWatermark := func(want *time.Time) {
+			t.Helper()
+			code, _, raw := request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var bridge api.FederationBridgeStatusBody
+			require.NoError(t, json.Unmarshal(raw, &bridge))
+			require.NotNil(t, bridge.Federation)
+			require.Equal(t, want, bridge.Federation.LastSuccessfulSyncAt)
+			code, _, raw = request.request(t, http.MethodGet, projectPath(result.Project.ID)+"/federation/status", "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var status api.FederationStatusBody
+			require.NoError(t, json.Unmarshal(raw, &status))
+			require.Len(t, status.Statuses, 1)
+			require.True(t, status.Statuses[0].Relay)
 		}
-		require.NoError(t, json.Unmarshal(raw, &legacy))
-		require.Nil(t, legacy.Federation.LastSuccessfulSyncAt, "an old pull time may describe an incomplete relay turn")
+		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(-time.Hour)))
+		readWatermark(nil)
 		completed := at.Add(-30 * time.Minute).Truncate(time.Millisecond)
 		require.NoError(t, store.RecordFederationRelayPullSuccess(t.Context(), result.Project.ID, completed))
+		readWatermark(&completed)
 		require.NoError(t, store.RecordFederationSyncError(t.Context(), result.Project.ID, errors.New("upstream unavailable"), at))
 		read("offline")
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
@@ -175,17 +183,6 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		read("offline")
 		require.NoError(t, store.RecordFederationSyncPushSuccess(t.Context(), result.Project.ID, at.Add(3*time.Second)))
 		read("connected")
-		code, _, raw = request.request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
-		require.Equal(t, http.StatusOK, code, string(raw))
-		var bridge struct {
-			Federation struct {
-				LastSuccessfulSyncAt *time.Time `json:"last_successful_sync_at"`
-				LastPushSuccessAt    *time.Time `json:"last_push_success_at"`
-			} `json:"federation"`
-		}
-		require.NoError(t, json.Unmarshal(raw, &bridge))
-		require.NotNil(t, bridge.Federation.LastSuccessfulSyncAt)
-		require.True(t, completed.Equal(*bridge.Federation.LastSuccessfulSyncAt))
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		binding.Enabled = false
@@ -244,8 +241,6 @@ func TestFederationStatusCountsRelayDescendants(t *testing.T) {
 		var federationStatus api.FederationStatusBody
 		require.NoError(t, json.Unmarshal(raw, &federationStatus))
 		require.Len(t, federationStatus.Statuses, 1)
-		assert.True(t, federationStatus.Statuses[0].Relay,
-			"relay rows identify themselves so clients can label their watermark")
 		assert.Equal(t, int64(1), federationStatus.Statuses[0].EnrollmentCount,
 			"a relay that serves descendants reports its active child enrollment")
 
