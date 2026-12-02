@@ -269,6 +269,13 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 				defer func() { _ = resp.Body.Close() }()
 				require.Equal(t, 429, resp.StatusCode)
 				require.Equal(t, tt.relayRetryAfter, resp.Header.Get("Retry-After"))
+				var envelope struct {
+					Error struct {
+						Code string `json:"code"`
+					} `json:"error"`
+				}
+				require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+				require.Equal(t, "server_busy", envelope.Error.Code)
 			}
 
 			now := time.Now().UTC()

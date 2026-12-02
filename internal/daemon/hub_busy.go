@@ -15,8 +15,24 @@ import (
 type hubBusyKey struct{}
 type claimLookupKey struct{}
 
+const claimLookupHeader = "X-Kata-Claim-Lookup"
+
 func withClaimLookup(ctx context.Context) context.Context {
 	return context.WithValue(ctx, claimLookupKey{}, true)
+}
+
+func claimLookupContext(ctx context.Context, marker string) context.Context {
+	if marker == "1" {
+		return withClaimLookup(ctx)
+	}
+	return ctx
+}
+
+func claimLookupRequest(req *http.Request) *http.Request {
+	if req.Context().Value(claimLookupKey{}) != nil {
+		req.Header.Set(claimLookupHeader, "1")
+	}
+	return req
 }
 
 type hubBusyTransport struct{ next http.RoundTripper }

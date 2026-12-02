@@ -693,6 +693,7 @@ type ClaimStatusRequest struct {
 	ProjectID     int64  `path:"project_id"`
 	Ref           string `path:"ref"`
 	Authorization string `header:"Authorization"`
+	ClaimLookup   string `header:"X-Kata-Claim-Lookup"`
 }
 
 // ClaimActionResponse is returned by claim/renew/release/force_release.

@@ -258,7 +258,7 @@ func registerClaimHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		body, err := handleClaimStatus(ctx, cfg, issue.ProjectID, issue.UID)
+		body, err := handleClaimStatus(claimLookupContext(ctx, in.ClaimLookup), cfg, issue.ProjectID, issue.UID)
 		if err != nil {
 			return nil, err
 		}
@@ -506,7 +506,7 @@ func handleClaimStatus(ctx context.Context, cfg ServerConfig, projectID int64, r
 	if err != nil {
 		return api.ClaimStatusBody{}, err
 	}
-	resp, err := remote.ClaimStatus(withClaimLookup(ctx), cred.HubProjectID, ref)
+	resp, err := remote.ClaimStatus(ctx, cred.HubProjectID, ref)
 	if err != nil {
 		return api.ClaimStatusBody{}, claimForwardError(err)
 	}
@@ -1304,7 +1304,7 @@ func normalizeForwardedClaimStatus(body *api.ClaimStatusBody) {
 type claimHubDoer struct{ client *http.Client }
 
 func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	req = req.Clone(ctx)
+	req = claimLookupRequest(req.Clone(ctx))
 	if err := addClaimForwardProjectScope(ctx, req); err != nil {
 		return nil, err
 	}

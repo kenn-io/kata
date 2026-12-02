@@ -406,7 +406,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.79.0` | The lease-status route forwards a plain 429 without an error code. |
+| `0.80.0` | Lease checks can request a plain 429 from an updated relay. |
+| `0.79.0` | Cron capabilities include the daemon-local replica execution policy. New ineligible run observations return `403 cron_execution_not_enabled`; existing-run updates and replicated ingest remain available. |
 | `0.78.0` | Notification requests accept `replace: false`, which refuses with `409 notification_held` while the recipient holds a request. The check applies only on the daemon that handles the request; it does not coordinate writes on separate writable federation spokes before sync. |
 | `0.77.0` | `GET /api/v1/projects` accepts `include=aliases` (combinable with `stats` and `archived`) to return each active project's aliases in one request. |
 | `0.76.0` | Adds `getCronJobInputs` to resolve declared cron inputs and diagnostics. |

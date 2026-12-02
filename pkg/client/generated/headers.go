@@ -197,7 +197,8 @@ type RemoveLabelHeaders struct {
 }
 
 type GetIssueLeaseStatusHeaders struct {
-	Authorization *string `json:"Authorization,omitempty"`
+	Authorization    *string `json:"Authorization,omitempty"`
+	XKataClaimLookup *string `json:"X-Kata-Claim-Lookup,omitempty"`
 }
 
 type AcquireIssueLeaseHeaders struct {

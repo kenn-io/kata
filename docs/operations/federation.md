@@ -2506,11 +2506,15 @@ inclusive. A lease without an expiry does not need timed renewal.
 
 Before an ordinary issue mutation, each spoke lease-status refresh gets a
 500 ms budget. If the hub stalls or is unavailable, the spoke checks its cached
-lease state and continues the local operation. An uncoded 429 or a 500, 502, or 504 also counts as unavailable unless it reports a credential rejection. A plain 429 passes through relays only when every relay runs this release; older relays refuse the edit. Older relays can also turn a complete 500, 502, or 504 response into an oversized response that the spoke refuses. A cached live lease held by
+lease state and continues the local operation. An uncoded 429 or a 500, 502, or
+504 also counts as unavailable unless it reports a credential rejection. A plain
+429 passes through relays only when every relay runs this release; older relays
+refuse the edit. Older relays can also turn a complete 500, 502, or 504 response
+into an oversized response that the spoke refuses. A cached live lease held by
 another principal still denies the edit. A coded 429, a credential rejection,
-or a response that is cut off or exceeds 4 KB remains an error. The 500 ms budget applies to each
-refresh rather than the complete mutation, and relationship edits can check
-several endpoints.
+or a response that is cut off or exceeds 4 KB remains an error. The 500 ms
+budget applies to each refresh rather than the complete mutation, and
+relationship edits can check several endpoints.
 
 When you are offline, cached hard leases can still work as a continuity hint,
 though they do not prove that exclusivity still holds. Timed leases expire by
