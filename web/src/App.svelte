@@ -27,6 +27,7 @@
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
     initProject,
+    health,
     listTokens,
     moveIssue as moveIssueRequest,
     patchIssueMetadata,
@@ -806,6 +807,7 @@
         : { fallback_timezone: input.fallbackTimezone }),
       template: recurrenceTemplate(input.template),
     }
+    await resolveRecurrenceFallback(body)
     const accepted = await runMutation({ draft: input }, (context) =>
       createRecurrenceRequest(
         { projectId: projectID },
@@ -827,6 +829,7 @@
     if (input.timezone !== undefined) body.timezone = input.timezone
     if (input.fallbackTimezone !== undefined) body.fallback_timezone = input.fallbackTimezone
     if (input.template !== undefined) body.template = recurrenceTemplateUpdate(input.template)
+    await resolveRecurrenceFallback(body)
     const accepted = await runMutation({ draft: input, revision: etag }, (context) =>
       patchRecurrenceRequest(
         { projectId: recurrence.project_id, recurrenceUid: recurrence.uid },
@@ -845,6 +848,28 @@
       })
     }
     throw new Error(mutationMessage(mutationState) ?? 'Could not update recurrence.')
+  }
+
+  async function resolveRecurrenceFallback(
+    body: CreateRecurrenceRequestBody | PatchRecurrenceRequestBody,
+  ): Promise<void> {
+    if (body.fallback_timezone === undefined) return
+    const daemonID = activeDaemonID
+    const response = await health()
+    const version = response.status === 200 ? response.data.api_schema_version : undefined
+    const parts =
+      typeof version === 'string'
+        ? /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version)
+        : null
+    if (!parts || daemonID !== activeDaemonID)
+      throw new Error('Could not determine daemon API version.')
+    if (
+      Number(parts[1]) === 0 &&
+      (Number(parts[2]) < 80 || (Number(parts[2]) === 80 && Number(parts[3]) === 0 && parts[4]))
+    ) {
+      body.timezone = body.fallback_timezone
+      delete body.fallback_timezone
+    }
   }
 
   async function deleteRecurrence(recurrence: KataRecurrence): Promise<void> {

@@ -3551,6 +3551,79 @@ describe('App', () => {
     },
   )
 
+  it.each(['0.79.0', '0.80.0'])(
+    'sends the selected daemon the supported repeat zone on create (%s)',
+    async (version) => {
+      const accepted = recurrenceDeletionSetup()
+      let body: Record<string, unknown> | undefined
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const path = new URL(request.url).pathname
+          if (path.endsWith('/health')) return Response.json({ api_schema_version: version })
+          if (request.method === 'POST' && path.endsWith('/recurrences')) {
+            body = (await request.json()) as Record<string, unknown>
+            return Response.json({}, { status: 201 })
+          }
+          if (path.endsWith('/recurrences'))
+            return Response.json({ recurrences: accepted.selected.recurrences })
+          return new Response(JSON.stringify(accepted), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
+          })
+        }),
+      )
+      render(App)
+      await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(body).toBeDefined())
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      expect(body).toMatchObject(
+        version === '0.79.0' ? { timezone: zone } : { fallback_timezone: zone },
+      )
+      expect(body).not.toHaveProperty(version === '0.79.0' ? 'fallback_timezone' : 'timezone')
+    },
+  )
+
+  it.each(['0.79.0', '0.80.0'])(
+    'sends the selected daemon the supported repeat zone on edit (%s)',
+    async (version) => {
+      const accepted = recurrenceDeletionSetup()
+      let patch: Record<string, unknown> | undefined
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const path = new URL(request.url).pathname
+          if (path.endsWith('/health')) return Response.json({ api_schema_version: version })
+          if (request.method === 'PATCH') {
+            patch = (await request.json()) as Record<string, unknown>
+            return Response.json({})
+          }
+          if (path.endsWith('/recurrences'))
+            return Response.json({ recurrences: accepted.selected.recurrences })
+          return new Response(JSON.stringify(accepted), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
+          })
+        }),
+      )
+      render(App)
+      await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      await fireEvent.click(screen.getByRole('combobox', { name: /^Timezone:/ }))
+      await fireEvent.click(screen.getByRole('option', { name: 'System default' }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(patch).toBeDefined())
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      expect(patch).toMatchObject(
+        version === '0.79.0' ? { timezone: zone } : { fallback_timezone: zone },
+      )
+      expect(patch).not.toHaveProperty(version === '0.79.0' ? 'fallback_timezone' : 'timezone')
+    },
+  )
+
   it('omits a client actor from temporary claims in identity mode', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
     sessionStorage.setItem(
