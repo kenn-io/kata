@@ -24,8 +24,8 @@ var relaySyncTurnBatches = 8
 // relaySyncBatchLimit is the delivery count one event or receipt batch carries.
 var relaySyncBatchLimit = federationPollLimit
 
-// relaySyncTurn records that a budgeted loop stopped with work still pending.
-type relaySyncTurn struct{ remaining bool }
+// relaySyncTurn records pending work and a pull quarantine held during the turn.
+type relaySyncTurn struct{ remaining, heldPull bool }
 
 // spent records one processed nonempty batch and reports whether the loop's
 // turn budget is used up. Delivery counts, manifest bytes and vector bytes all
@@ -167,12 +167,9 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if err != nil {
 		return err
 	}
-	pullQuarantined := false
-	for _, quarantine := range quarantines {
-		if quarantine.Direction == db.FederationQuarantineDirectionPush {
-			return db.ErrFederationPushQuarantined
-		}
-		pullQuarantined = true
+	quarantineErr := relayQuarantineError(quarantines)
+	if quarantineErr == db.ErrFederationPushQuarantined {
+		return quarantineErr
 	}
 	if err := syncRelayPushEvents(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
@@ -180,7 +177,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
 	}
-	if pullQuarantined {
+	if quarantineErr != nil {
 		if err := syncRelayPushArtifacts(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 			return err
 		}
@@ -236,11 +233,8 @@ func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, binding db.
 	if err != nil {
 		return err
 	}
-	if len(quarantines) > 0 {
-		if quarantines[0].Direction == db.FederationQuarantineDirectionPull {
-			return db.ErrFederationPullQuarantined
-		}
-		return db.ErrFederationPushQuarantined
+	if err := relayQuarantineError(quarantines); err != nil {
+		return err
 	}
 	if err := syncRelayPushEvents(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
@@ -252,6 +246,17 @@ func syncRelayPushBeforeReset(ctx context.Context, store db.Storage, binding db.
 		return err
 	}
 	return syncRelayPullReceiptsBeforeReset(ctx, store, binding, remoteProjectID, client, validateLease, turn)
+}
+
+func relayQuarantineError(quarantines []db.FederationQuarantine) error {
+	var result error
+	for _, quarantine := range quarantines {
+		if quarantine.Direction == db.FederationQuarantineDirectionPush {
+			return db.ErrFederationPushQuarantined
+		}
+		result = db.ErrFederationPullQuarantined
+	}
+	return result
 }
 
 func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {

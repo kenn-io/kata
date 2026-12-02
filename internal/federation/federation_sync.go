@@ -168,7 +168,7 @@ func syncFederationOnceWithPulledEvents(
 	binding = current
 	for {
 		pushThisTurn := allowPush && binding.PushEnabled
-		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, credentialStores...)
+		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, nil, credentialStores...)
 		if err != nil || !remaining {
 			return err
 		}
@@ -199,6 +199,7 @@ func syncFederationOnceWithFence(
 	opts clientpkg.Opts,
 	onPulledEvents func(projectID int64, events []db.Event),
 	validateLease func(context.Context) error,
+	turn *relaySyncTurn,
 	credentialStores ...config.FederationCredentialStore,
 ) (bool, bool, error) {
 	if creds.RelayEnrollmentPending {
@@ -240,7 +241,9 @@ func syncFederationOnceWithFence(
 		return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 	}
 	if binding.RelayConfig != nil {
-		turn := &relaySyncTurn{}
+		if turn == nil {
+			turn = &relaySyncTurn{}
+		}
 		if err := syncRelayBinding(ctx, store, binding, hubProjectID, client, onPulledEvents, validateLease, turn); err != nil {
 			if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 				return false, false, leaseErr
@@ -248,9 +251,10 @@ func syncFederationOnceWithFence(
 			err = recordRelayUpstreamRejection(ctx, store, binding, err)
 			// Keep the held pull visible while the caller drains outbound turns.
 			if turn.remaining && err == db.ErrFederationPullQuarantined {
-				if recordErr := store.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()); recordErr != nil {
-					return false, false, errors.Join(err, recordErr)
+				if recordErr := recordFederationSyncError(ctx, store, binding.ProjectID, err); recordErr != err {
+					return false, false, recordErr
 				}
+				turn.heldPull = true
 				return true, true, nil
 			}
 			return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
@@ -2474,7 +2478,8 @@ func (r *Runner) runSpoke(
 			r.OnPulledEventsFrom(projectID, events, fork)
 		}
 	}
-	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
+	turn := &relaySyncTurn{}
+	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, turn, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
 	}
@@ -2485,7 +2490,7 @@ func (r *Runner) runSpoke(
 		errs = append(errs, err)
 	}
 	pullCtx := hubPullRetriesFromContext(ctx)
-	if len(errs) == 0 && !remaining && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
+	if len(errs) == 0 && !turn.heldPull && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return false, false, identity, err
 		}

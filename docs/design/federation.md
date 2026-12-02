@@ -445,14 +445,12 @@ recovery must use the API or CLI rather than editing database rows or cursors.
 
 ## Quarantine
 
-Permanent validation failures retain the rejected batch. Direct spokes quarantine
-push; negotiated relays can quarantine either push or pull. A relay pull
-quarantine holds inbound work and resets while outbound edits continue; a push
-quarantine stops sync. Retry resolves the stop marker without advancing a cursor
-or changing the source identities, so the same data is offered again after the
-cause is fixed. Transient schema skew is retried after the upstream is upgraded.
-Retry supports legacy push quarantines and negotiated relay quarantines. A legacy
-pull retry returns
+Permanent validation failures retain the rejected batch. Direct spokes quarantine push;
+negotiated relays can quarantine either push or pull. A relay pull quarantine holds inbound work
+and resets while outbound edits continue; a push quarantine stops sync. Retry resolves the stop
+marker without advancing a cursor or changing the source identities, so the same data is offered
+again after the cause is fixed. Transient schema skew is retried after the upstream is upgraded.
+Retry supports legacy push quarantines and negotiated relay quarantines. A legacy pull retry returns
 `federation_quarantine_retry_unsupported`.
 
 Only legacy push quarantine supports an intentional skip. It advances past the

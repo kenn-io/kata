@@ -43,6 +43,7 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 				_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Backlog issue %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
+			require.NoError(t, relay.store.RecordFederationSyncError(ctx, relay.project.ID, fmt.Errorf("previous outage"), time.Now().UTC()))
 			mirrored := func() int {
 				issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
 				require.NoError(t, err)
@@ -57,6 +58,9 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			}}
 			for turn, want := range []int{2, 4, 5, 5} {
 				require.NoError(t, outcomeRunner.RunOnce(ctx))
+				status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Nil(t, status.LastError, "successful turns clear stale errors")
 				require.Equal(t, want, mirrored(), "turn %d applies one budgeted batch", turn+1)
 				if turn < 3 {
 					require.Empty(t, results, "partial turns preserve outage state")

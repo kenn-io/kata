@@ -298,6 +298,10 @@ func TestRelayPullQuarantineBlocksReset(t *testing.T) {
 			require.NoError(t, err)
 			_, err = root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 			require.ErrorIs(t, err, db.ErrNotFound)
+			_, err = relay.store.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential)
+			require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
 		})
 	}
 }
