@@ -23,9 +23,8 @@ var structuredSummaryMembers = map[string]string{
 
 func TestSummaryMembersAreV1OrStructured(t *testing.T) {
 	v1 := map[string]bool{"version": true, "message": true, "input_tokens": true, "output_tokens": true}
-	summary := reflect.TypeFor[Summary]()
-	for i := range summary.NumField() {
-		name, _, _ := strings.Cut(summary.Field(i).Tag.Get("json"), ",")
+	for field := range reflect.TypeFor[Summary]().Fields() {
+		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		_, structured := structuredSummaryMembers[name]
 		require.True(t, v1[name] != structured, "summary member %q must be exactly one of v1 or structured", name)
 	}
