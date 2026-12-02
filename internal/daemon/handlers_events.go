@@ -997,14 +997,6 @@ func runLivePhase(base context.Context, deps livePhaseDeps, projectID, lastSent 
 				return // overflow disconnect
 			}
 			switch msg.Kind {
-			case StreamKindSettingsChanged:
-				if _, err := revalidateEventStreamAuthority(base, deps.cfg.DB); err != nil {
-					return
-				}
-				payload, err := json.Marshal(map[string]string{"timezone": msg.Timezone})
-				if err != nil || !writeSSEFrame(deps.w, deps.flusher, append(append([]byte("event: daemon.settings_changed\ndata: "), payload...), '\n', '\n')) {
-					return
-				}
 			case StreamKindReset:
 				if resetProjectID != 0 && msg.ProjectID != 0 && msg.ProjectID != resetProjectID {
 					continue

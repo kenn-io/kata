@@ -246,23 +246,9 @@ func Active(ctx context.Context, api *generated.Client, projectID int64, id *int
 // revision inside the transaction that moves its date.
 func Start(ctx context.Context, api *generated.Client, projectID int64, ref string, tpl Template, terms Terms, ifMatch *string) error {
 	body := tpl.Body
-	zone := terms.Zone
-	fallbackZone := ""
-	if zone == "" {
-		fallbackZone = terms.FallbackZone
-		health, err := api.Health(ctx)
-		if err != nil {
-			return fmt.Errorf("check daemon API version: %w", err)
-		}
-		if health.APISchemaVersion == nil || !semver.IsValid("v"+*health.APISchemaVersion) {
-			return errors.New("could not determine daemon API version")
-		}
-		if semver.Compare("v"+*health.APISchemaVersion, "v0.80.0") < 0 {
-			if fallbackZone == "" {
-				return errors.New("no timezone known for this recurrence; pass --timezone")
-			}
-			zone, fallbackZone = fallbackZone, ""
-		}
+	zone, fallbackZone, err := startZone(ctx, api, terms)
+	if err != nil {
+		return err
 	}
 	response, callErr := api.CreateRecurrenceWithResponse(ctx, &generated.CreateRecurrenceRequestOptions{
 		PathParams: &generated.CreateRecurrencePath{ProjectID: projectID},
@@ -280,14 +266,42 @@ func Start(ctx context.Context, api *generated.Client, projectID int64, ref stri
 	return statusErr(response.StatusCode, response.Body, response.HTTPResponse, callErr)
 }
 
+func startZone(ctx context.Context, api *generated.Client, terms Terms) (string, string, error) {
+	if terms.Zone != "" {
+		return terms.Zone, "", nil
+	}
+	health, err := api.Health(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("check daemon API version: %w", err)
+	}
+	if health.APISchemaVersion == nil || !semver.IsValid("v"+*health.APISchemaVersion) {
+		return "", "", errors.New("could not determine daemon API version")
+	}
+	if semver.Compare("v"+*health.APISchemaVersion, "v0.80.0") < 0 {
+		if terms.FallbackZone == "" {
+			return "", "", errors.New("no timezone known for this recurrence; pass --timezone")
+		}
+		return terms.FallbackZone, "", nil
+	}
+	return "", terms.FallbackZone, nil
+}
+
 // Change rewrites the rule, start and zone of current, guarded on the
 // revision current carries.
 func Change(ctx context.Context, api *generated.Client, projectID int64, current View, terms Terms) (bool, error) {
+	zone, fallbackZone, err := startZone(ctx, api, terms)
+	if err != nil {
+		return false, err
+	}
+	var fallback *string
+	if zone == "" {
+		fallback = &fallbackZone
+	}
 	tag := ETag(current.Revision)
 	response, callErr := api.PatchRecurrenceWithResponse(ctx, &generated.PatchRecurrenceRequestOptions{
 		PathParams: &generated.PatchRecurrencePath{ProjectID: projectID, RecurrenceUID: current.UID},
 		Header:     &generated.PatchRecurrenceHeaders{IfMatch: &tag},
-		Body:       &generated.PatchRecurrenceBody{Actor: &terms.Actor, Rrule: &terms.Rule, Dtstart: &terms.Start, Timezone: optionalZone(terms.Zone)},
+		Body:       &generated.PatchRecurrenceBody{Actor: &terms.Actor, Rrule: &terms.Rule, Dtstart: &terms.Start, Timezone: optionalZone(zone), FallbackTimezone: fallback},
 	})
 	if response == nil {
 		return false, callErr

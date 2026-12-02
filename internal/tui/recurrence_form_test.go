@@ -206,6 +206,28 @@ func TestRecurrenceFormChangeKeepsInheritedTimezone(t *testing.T) {
 	require.True(t, h.rows()[0].Inherits)
 }
 
+func TestReviewClearRepeatZoneUsesDefault(t *testing.T) {
+	t.Run("change existing", func(t *testing.T) {
+		h := newRecurrenceHarness(t, viewDetail)
+		h.startBehindTheTUI("FREQ=WEEKLY", "2026-11-16", "Europe/Paris")
+		h.open()
+		h.fill("FREQ=WEEKLY", "2026-11-16", "")
+		h.save()
+		require.True(t, h.rows()[0].Inherits)
+	})
+	t.Run("start from issue zone", func(t *testing.T) {
+		h := newRecurrenceHarness(t, viewDetail)
+		h.patchDaemon(map[string]string{"timezone": "Europe/Paris"})
+		h.reload()
+		h.open()
+		_, _, zone := h.values()
+		require.Equal(t, "Europe/Paris", zone)
+		h.fill("FREQ=WEEKLY", "2026-11-16", "")
+		h.save()
+		require.True(t, h.rows()[0].Inherits)
+	})
+}
+
 func TestRecurrenceFormBlankRuleStops(t *testing.T) {
 	h := newRecurrenceHarness(t, viewDetail)
 	h.startBehindTheTUI("FREQ=WEEKLY", "2026-11-09", "Europe/Paris")

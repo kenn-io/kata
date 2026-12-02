@@ -63,6 +63,39 @@ func TestStartFallbackTimezone(t *testing.T) {
 	}
 }
 
+func TestChangeFallbackTimezone(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, fallback string
+		wantZone                bool
+	}{{"older", "0.79.0", "Asia/Tokyo", true}, {"current", "0.80.0", "Asia/Tokyo", false}, {"unknown local zone", "0.80.0", "", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/health" {
+					_ = json.NewEncoder(w).Encode(map[string]string{"api_schema_version": tc.version})
+					return
+				}
+				var body map[string]any
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				if tc.wantZone {
+					assert.Equal(t, tc.fallback, body["timezone"])
+					assert.NotContains(t, body, "fallback_timezone")
+				} else {
+					assert.NotContains(t, body, "timezone")
+					assert.Equal(t, tc.fallback, body["fallback_timezone"])
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"changed":true}`))
+			}))
+			defer srv.Close()
+			api, err := generated.NewDefaultClient(srv.URL)
+			require.NoError(t, err)
+			changed, err := Change(t.Context(), api, 1, View{UID: "repeat", Revision: 1}, Terms{FallbackZone: tc.fallback})
+			require.NoError(t, err)
+			require.True(t, changed)
+		})
+	}
+}
+
 func TestResolveLocalZone(t *testing.T) {
 	link := func(t *testing.T, target string) string {
 		t.Helper()

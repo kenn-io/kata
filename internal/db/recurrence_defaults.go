@@ -4,63 +4,81 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 )
 
-// RecurrenceUIResetScope takes the place of a project UID in the daemon-wide
-// cursor that marks an inherited recurrence recompute.
-const RecurrenceUIResetScope = "recurrences"
-
 // RecomputeInheritedRecurrencesTx recalculates inherited cursors atomically.
-// updateSQL takes a cursor, effective zone and recurrence ID in that order.
-func RecomputeInheritedRecurrencesTx(ctx context.Context, tx *sql.Tx, defaultTimezone, updateSQL string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.rrule, r.dtstart, r.fallback_timezone, r.last_materialized_uid, i.occurrence_key, r.next_occurrence_key
+func RecomputeInheritedRecurrencesTx(ctx context.Context, tx *sql.Tx, defaultTimezone, updateSQL, issueSQL string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.rrule, r.dtstart, r.fallback_timezone, r.timezone, r.last_materialized_uid, i.occurrence_key, r.next_occurrence_key, i.metadata, i.status, i.deleted_at
 FROM recurrences r LEFT JOIN issues i ON i.uid = r.last_materialized_uid AND i.recurrence_id = r.id
 WHERE r.fallback_timezone IS NOT NULL AND r.deleted_at IS NULL`)
 	if err != nil {
-		return false, err
+		return err
 	}
 	type cursor struct {
-		id   int64
-		next *string
-		zone string
+		id       int64
+		next     *string
+		zone     string
+		issueUID *string
+		metadata jsontext.Value
 	}
 	var cursors []cursor
 	for rows.Next() {
-		var id int64
-		var rule, start, fallback string
-		var lastUID, last, next *string
-		if err := rows.Scan(&id, &rule, &start, &fallback, &lastUID, &last, &next); err != nil {
+		var c cursor
+		var rule, start, fallback, oldZone string
+		var lastUID, last, metadata, status, deleted *string
+		if err := rows.Scan(&c.id, &rule, &start, &fallback, &oldZone, &lastUID, &last, &c.next, &metadata, &status, &deleted); err != nil {
 			_ = rows.Close()
-			return false, err
+			return err
 		}
-		zone := cmp.Or(defaultTimezone, fallback, "UTC")
+		c.zone = cmp.Or(defaultTimezone, fallback, "UTC")
 		if lastUID == nil || last != nil {
-			next, err = RecomputeRecurrenceCursor(rule, start, zone, last)
+			c.next, err = RecomputeRecurrenceCursor(rule, start, c.zone, last)
 			if err != nil {
 				_ = rows.Close()
-				return false, err
+				return err
 			}
 		}
-		cursors = append(cursors, cursor{id, next, zone})
+		if oldZone != c.zone && last != nil && metadata != nil && status != nil && *status == "open" && deleted == nil {
+			c.metadata, err = recomputeIssueMetadata(*metadata, *last, oldZone, c.zone)
+			if err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if c.metadata != nil {
+				c.issueUID = lastUID
+			}
+		}
+		cursors = append(cursors, c)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return false, err
+		return err
 	}
 	if err := rows.Close(); err != nil {
-		return false, err
+		return err
 	}
-	changed := false
-	for _, cursor := range cursors {
-		result, err := tx.ExecContext(ctx, updateSQL, cursor.next, cursor.zone, cursor.id)
-		if err != nil {
-			return false, err
+	for _, c := range cursors {
+		if _, err := tx.ExecContext(ctx, updateSQL, c.next, c.zone, c.id); err != nil {
+			return err
 		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return false, err
+		if c.issueUID != nil {
+			if _, err := tx.ExecContext(ctx, issueSQL, string(c.metadata), *c.issueUID); err != nil {
+				return err
+			}
 		}
-		changed = changed || count > 0
 	}
-	return changed, nil
+	return nil
+}
+
+func recomputeIssueMetadata(metadata, occurrence, oldZone, newZone string) (jsontext.Value, error) {
+	var fields map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(metadata), &fields); err != nil {
+		return nil, err
+	}
+	if current, ok := StringValue(fields["timezone"]); !ok || current != oldZone {
+		return nil, nil
+	}
+	return ComposeExistingRecurrenceIssueMetadata(jsontext.Value(metadata), occurrence, newZone)
 }

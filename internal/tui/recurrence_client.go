@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -12,9 +13,7 @@ import (
 // RecurrenceInput is one Repeat form save. Recurrence is the recurrence the
 // form read (nil when the issue had none) and IssueRevision the issue revision
 // it read: a start is guarded on the issue's revision, a change on
-// the recurrence's. Zone is the zone as typed; blank takes the recurrence's
-// zone, then the issue's, then the daemon default, then the caller's own, as
-// kata schedule does.
+// the recurrence's. A blank zone uses the daemon default.
 type RecurrenceInput struct {
 	recurrenceclient.Terms
 	IssueRevision int64
@@ -51,15 +50,11 @@ func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string
 	if in.Stop {
 		err = recurrenceclient.Stop(ctx, apiClient, issue.ProjectID, *in.Recurrence, in.Actor)
 	} else {
-		issueZone, _ := issue.Metadata["timezone"].(string)
-		zone, zoneErr := recurrenceclient.ResolveZone(in.Zone, in.Recurrence.Zone(), issueZone)
-		if errors.Is(zoneErr, recurrenceclient.ErrLocalZone) {
+		zone := strings.TrimSpace(in.Zone)
+		if zone == "Local" {
 			return nil, &mutationPreflightError{errors.New(`"Local" is not an IANA zone; enter a name like Europe/Paris`)}
 		}
 		terms := in.Terms
-		if in.Recurrence != nil && in.Recurrence.Inherits && in.Zone == "" {
-			zone = ""
-		}
 		terms.Zone, terms.FallbackZone = zone, localZone()
 		if in.Recurrence != nil {
 			changed, err = recurrenceclient.Change(ctx, apiClient, issue.ProjectID, *in.Recurrence, terms)

@@ -341,10 +341,6 @@
   const stream = new EventStreamController({
     connect: (cursor, signal, onOpen) => openEventStream(browserFetch, cursor, signal, onOpen),
     onFrame: (frame) => {
-      if (frame.event === 'daemon.settings_changed') {
-        daemonSettingsChanged()
-        return
-      }
       if (frame.event.startsWith('recurrence.')) recurrenceRevision++
       invalidations.frame(frame)
     },

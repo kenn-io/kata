@@ -1257,7 +1257,7 @@ func joinInts(values []int, sep string) string {
 func daemonReloadCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reload",
-		Short: "ask a running daemon to reload hooks, embedding credentials, the default time zone, and backups",
+		Short: "ask a running daemon to reload hooks and embedding credentials",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
 				return err
@@ -1665,9 +1665,6 @@ func runDaemonProcess(
 	// daemon_signaling_{unix,windows}.go.
 	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
-	settings.zoneChanged = func(zone string) {
-		broadcaster.Broadcast(daemon.StreamMsg{Kind: daemon.StreamKindSettingsChanged, Timezone: zone})
-	}
 	settings.recurrences = func(zone string) error { return store.RecomputeInheritedRecurrences(ctx, zone) }
 	if err := settings.recurrences(dcfg.Timezone); err != nil {
 		return fmt.Errorf("recompute recurrence defaults: %w", err)
@@ -1677,10 +1674,6 @@ func runDaemonProcess(
 		runReloadLoop(ctx, sigs, hookCfgPath, disp, daemonLog, func() {
 			if err := reloadEmbeddingCredentials(ctx, dcfg.Search.Embeddings, startup.DBPath, embedder, embeddingWake); err != nil {
 				daemonLog.Printf("embedding credential reload failed: %v", err)
-			}
-		}, func() {
-			if err := settings.Reload(); err != nil {
-				daemonLog.Printf("settings reload failed: %v (keeping previous settings)", err)
 			}
 		})
 	})

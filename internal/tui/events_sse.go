@@ -175,9 +175,7 @@ func readSSEStream(
 			}
 			connected = true
 		}
-		if e.ID > 0 {
-			*updateLastID = e.ID
-		}
+		*updateLastID = e.ID
 		if !forwardFrame(ctx, sseCh, e, firstGen(gen)) {
 			return connected, ctx.Err()
 		}
@@ -203,7 +201,7 @@ func firstGen(gen []uint64) uint64 {
 // ID the authoritative resume checkpoint.
 func forwardFrame(ctx context.Context, sseCh chan<- tea.Msg, event kataclient.Event, gen ...uint64) bool {
 	var msg tea.Msg
-	if event.Reset != nil || event.Oversized || event.Type == "daemon.settings_changed" {
+	if event.Reset != nil || event.Oversized {
 		msg = resetRequiredMsg{gen: firstGen(gen)}
 	} else {
 		ev := decodeEventReceived(event)

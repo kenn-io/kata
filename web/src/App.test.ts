@@ -3283,61 +3283,6 @@ describe('App', () => {
     releaseSnapshot!()
   })
 
-  it('reloads dates and repeat progress when the daemon settings change', async () => {
-    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002#direct=1')
-    sessionStorage.setItem(
-      'kata.web.session.v1',
-      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
-    )
-    const live = snapshot()
-    live.capabilities.updates = 'sse'
-    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
-    let reads = 0
-    const snapshotRequests: Request[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = requestOf(input, init)
-        const path = new URL(request.url).pathname
-        if (path === '/api/v1/events/stream')
-          return new Response(
-            new ReadableStream<Uint8Array>({
-              start(controller) {
-                stream = controller
-              },
-            }),
-            { headers: { 'Content-Type': 'text/event-stream' } },
-          )
-        if (path.endsWith('/recurrences')) {
-          reads++
-          return Response.json({ recurrences: [] })
-        }
-        if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
-        if (path === '/api/v1/ui/snapshot') {
-          snapshotRequests.push(request)
-          if (request.headers.has('If-None-Match')) return new Response(null, { status: 304 })
-        }
-        return Response.json(live, { headers: { ETag: '"snapshot-1"' } })
-      }),
-    )
-    render(App)
-    await waitFor(() => {
-      expect(stream).toBeDefined()
-      expect(reads).toBeGreaterThan(0)
-    })
-    await waitFor(() => expect(snapshotRequests.length).toBeGreaterThan(1))
-    const previousReads = reads
-    const previousSnapshots = snapshotRequests.length
-    stream!.enqueue(
-      new TextEncoder().encode(
-        'event: daemon.settings_changed\ndata: {"timezone":"Europe/Paris"}\n\n',
-      ),
-    )
-    await waitFor(() => expect(reads).toBeGreaterThan(previousReads))
-    await waitFor(() => expect(snapshotRequests.length).toBeGreaterThan(previousSnapshots))
-    expect(snapshotRequests.at(-1)?.headers.has('If-None-Match')).toBe(false)
-  })
-
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(

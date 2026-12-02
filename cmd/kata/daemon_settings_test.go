@@ -38,8 +38,6 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	})
 	var zones []string
 	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
-	var notices []string
-	settings.zoneChanged = func(zone string) { notices = append(notices, zone) }
 	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
 
 	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "48h", Keep: &keep}})
@@ -62,7 +60,6 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
 	require.NoError(t, err)
 	require.Equal(t, []string{"America/New_York", ""}, zones)
-	require.Equal(t, zones, notices)
 }
 
 func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
@@ -132,25 +129,6 @@ func TestDaemonSettingsRefusesUnwritableFolder(t *testing.T) {
 	data, _, err := readDaemonConfig(path)
 	require.NoError(t, err)
 	require.Empty(t, data)
-}
-
-func TestDaemonSettingsReloadAppliesConfigFile(t *testing.T) {
-	home, path := settingsHome(t, "timezone = 'UTC'\n")
-	var applied config.BackupConfig
-	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(cfg config.BackupConfig) error {
-		applied = cfg
-		return nil
-	})
-	folder := filepath.Join(home, "backups")
-	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ndir = '"+filepath.ToSlash(folder)+"'\n"), 0o600))
-
-	require.NoError(t, settings.Reload())
-
-	require.Equal(t, "Asia/Tokyo", settings.Timezone())
-	require.Equal(t, filepath.ToSlash(folder), applied.Dir)
-	require.NoError(t, os.WriteFile(path, []byte("timezone = 'No/Such_Zone'\n"), 0o600))
-	require.Error(t, settings.Reload())
-	require.Equal(t, "Asia/Tokyo", settings.Timezone(), "a bad file keeps the applied values")
 }
 
 func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {

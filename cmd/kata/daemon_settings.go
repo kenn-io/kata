@@ -30,7 +30,6 @@ type daemonSettings struct {
 	zone        atomic.Pointer[string]
 	backups     func(config.BackupConfig) error
 	recurrences func(string) error
-	zoneChanged func(string)
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -56,19 +55,7 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 	return api.DaemonSettings{Timezone: s.config.Timezone, Backup: api.DaemonBackupSettings{Dir: b.Dir, Interval: b.Interval, Retain: b.Retain}, BackupLocked: s.backupLocked()}
 }
 
-// Reload applies config.toml as it is now; `kata daemon reload` calls it.
-func (s *daemonSettings) Reload() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cfg, err := config.ReadDaemonConfig()
-	if err != nil {
-		return err
-	}
-	return s.applyLocked(*cfg)
-}
-
 func (s *daemonSettings) applyLocked(cfg config.DaemonConfig) error {
-	changed := cfg.Timezone != s.config.Timezone
 	if err := s.backups(cfg.Backup); err != nil {
 		return err
 	}
@@ -79,9 +66,6 @@ func (s *daemonSettings) applyLocked(cfg config.DaemonConfig) error {
 	}
 	s.config.Timezone, s.config.Backup = cfg.Timezone, cfg.Backup
 	s.zone.Store(&cfg.Timezone)
-	if changed && s.zoneChanged != nil {
-		s.zoneChanged(cfg.Timezone)
-	}
 	return nil
 }
 

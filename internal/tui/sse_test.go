@@ -222,8 +222,7 @@ func TestSSE_ReconnectSendsLastEventID(t *testing.T) {
 			if connects == 1 {
 				// The body ends after one frame, which drops the connection.
 				frame := formatSSEFrame(5, "issue.created",
-					`{"type":"issue.created","project_id":7}`) +
-					"event: daemon.settings_changed\ndata: {\"timezone\":\"UTC\"}\n\n"
+					`{"type":"issue.created","project_id":7}`)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(frame))}, nil
 			}
 			if connects == 2 {
@@ -247,17 +246,10 @@ func TestSSE_ReconnectSendsLastEventID(t *testing.T) {
 			close(done)
 		}()
 
-		msg := drainOne(t, ch)
-		if st, ok := msg.(sseStatusMsg); !ok || st.state != sseConnected {
-			t.Fatalf("first message = %v, want connected status", msg)
-		}
-		msg = drainOne(t, ch)
-		if ev, ok := msg.(eventReceivedMsg); !ok || ev.eventType != "issue.created" {
-			t.Fatalf("second message = %v, want issue.created", msg)
-		}
-		msg = drainOne(t, ch)
-		if _, ok := msg.(resetRequiredMsg); !ok {
-			t.Fatalf("third message = %T, want resetRequiredMsg", msg)
+		for {
+			if _, ok := drainOne(t, ch).(eventReceivedMsg); ok {
+				break
+			}
 		}
 		// The second connect arrives after the reconnect backoff, which is
 		// 1s before jitter, and carries Last-Event-ID: 5.

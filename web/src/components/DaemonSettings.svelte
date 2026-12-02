@@ -91,7 +91,14 @@
     const abort = new AbortController()
     page = abort
     untrack(() => void load())
-    return () => abort.abort()
+    const refresh = () => {
+      if (!dirty && !saving && authorized) void load()
+    }
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      abort.abort()
+    }
   })
 
   function count(retain: string): number | undefined {

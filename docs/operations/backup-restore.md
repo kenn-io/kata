@@ -188,11 +188,12 @@ In Settings, open Backups to choose a folder, how often backups run, and how
 many to keep. Save applies the schedule at once and takes the first backup;
 the window stays open. Leave the folder blank to turn scheduled backups off.
 When the service environment sets the backup variables below, these controls
-are read-only. After editing `config.toml` by hand, run `kata daemon reload`
-to apply it without a restart.
+are read-only. Restart the daemon after editing `config.toml` by hand. With
+backups enabled, an auto-started daemon stays up between backups; disabling
+backups releases it to shut down when idle.
 
-To run scheduled backups, start an explicit foreground daemon service with
-`KATA_BACKUP_DIR=/data/backups`. It takes an immediate full JSONL snapshot and
+Set `KATA_BACKUP_DIR=/data/backups` to configure scheduled backups through the
+environment. The daemon takes an immediate full JSONL snapshot and
 another every `24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to
 positive Go durations such as `6h` and `720h`. Retention can instead be a count
 of newest backups, including the new one. Retention defaults to `720h`, or

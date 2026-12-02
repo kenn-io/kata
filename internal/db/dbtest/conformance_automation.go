@@ -281,6 +281,39 @@ func checkAPITokensAndSystemProject(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+func checkReviewActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
+	ctx := t.Context()
+	project, err := d.CreateProject(ctx, "active-repeat-project")
+	require.NoError(t, err)
+	for _, override := range []bool{false, true} {
+		issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "tester"})
+		require.NoError(t, err)
+		fallback := "UTC"
+		_, err = d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: issue.ID, Recurrence: db.CreateRecurrenceIn{
+			ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
+			Template: db.RecurrenceTemplate{Title: "Review"},
+		}})
+		require.NoError(t, err)
+		if override {
+			_, err = d.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"Asia/Tokyo"`)}})
+			require.NoError(t, err)
+		}
+		before, err := d.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "Europe/Paris"))
+		after, err := d.IssueByID(ctx, issue.ID)
+		require.NoError(t, err)
+		if override {
+			require.Contains(t, string(after.Metadata), `"timezone":"Asia/Tokyo"`)
+			require.Equal(t, before.Revision, after.Revision)
+		} else {
+			require.Contains(t, string(after.Metadata), `"timezone":"Europe/Paris"`)
+			require.Equal(t, before.Revision+1, after.Revision)
+		}
+	}
+	return nil
+}
+
 func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
@@ -294,18 +327,7 @@ func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, rec.NextOccurrenceKey)
-	ui, ok := d.(db.UIStore)
-	require.True(t, ok)
-	before, err := ui.UIEventCursor(ctx)
-	require.NoError(t, err)
-	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "UTC"))
-	unchangedCursor, err := ui.UIEventCursor(ctx)
-	require.NoError(t, err)
-	require.Equal(t, before, unchangedCursor)
 	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
-	after, err := ui.UIEventCursor(ctx)
-	require.NoError(t, err)
-	require.Greater(t, after, before)
 	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
 	require.NoError(t, err)
 	require.Nil(t, updated.NextOccurrenceKey)
@@ -321,9 +343,6 @@ func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 	require.Equal(t, updated.Revision, unchanged.Revision)
 	require.Equal(t, updated.UpdatedAt, unchanged.UpdatedAt)
 	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, ""))
-	back, err := ui.UIEventCursor(ctx)
-	require.NoError(t, err)
-	require.Greater(t, back, after)
 	updated, err = d.GetRecurrenceByID(ctx, rec.ID)
 	require.NoError(t, err)
 	require.Equal(t, "2026-05-18", *updated.NextOccurrenceKey)

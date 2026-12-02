@@ -58,6 +58,27 @@ describe('DaemonSettings', () => {
     vi.useRealTimers()
   })
 
+  test('refreshes a clean time zone on focus', async () => {
+    vi.useFakeTimers()
+    const server = daemon(settings())
+    render(DaemonSettings, { props: { part: 'general', postFetch: server.fetcher } })
+    await settle()
+    await server.fetcher('/api/v1/daemon/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ timezone: 'Europe/Paris' }),
+    })
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(screen.getByRole('button', { name: 'Time zone: Europe/Paris' })).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Europe/Paris' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /^UTC/ }))
+    const calls = server.fetcher.mock.calls.length
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(screen.getByRole('button', { name: 'Time zone: UTC' })).not.toBeNull()
+    expect(server.fetcher).toHaveBeenCalledTimes(calls)
+  })
+
   test.each([
     ['set', '', 'Not set', 'Europe/Paris'],
     ['clear', 'Europe/Paris', 'Europe/Paris', ''],

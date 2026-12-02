@@ -26,8 +26,6 @@ const (
 	// StreamKindReset carries a purge reset signal; ResetID is non-zero and
 	// Event is nil.
 	StreamKindReset StreamKind = "reset"
-	// StreamKindSettingsChanged carries updated settings to all subscribers.
-	StreamKindSettingsChanged StreamKind = "settings_changed"
 )
 
 // StreamMsg is the envelope on each subscriber's channel. Build one with
@@ -38,7 +36,6 @@ type StreamMsg struct {
 	Event               *db.Event // non-nil iff Kind == StreamKindEvent
 	ResetID             int64     // non-zero iff Kind == StreamKindReset
 	ProjectID           int64     // 0 = cross-project; used for filter matching
-	Timezone            string
 	movedFromProjectUID string
 }
 
@@ -78,9 +75,6 @@ type SubFilter struct {
 }
 
 func (f SubFilter) matches(msg StreamMsg) bool {
-	if msg.Kind == StreamKindSettingsChanged {
-		return true
-	}
 	if f.Projects != nil {
 		if _, watched := f.Projects[msg.ProjectID]; watched {
 			return true
