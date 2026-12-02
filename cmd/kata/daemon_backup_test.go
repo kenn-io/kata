@@ -108,10 +108,13 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		require.Equal(t, 1, count(first), "an unchanged schedule keeps running without a new backup")
 
 		require.Error(t, backups.Apply(config.BackupConfig{Interval: "1h"}))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		require.Equal(t, 2, count(first), "the existing schedule survives a failed apply")
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: second, Interval: "1h", Retain: "5"}))
 		time.Sleep(2*time.Hour + time.Minute)
 		synctest.Wait()
-		require.Equal(t, 1, count(first), "the replaced schedule stopped")
+		require.Equal(t, 2, count(first), "the replaced schedule stopped")
 		require.Equal(t, 3, count(second))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{}))

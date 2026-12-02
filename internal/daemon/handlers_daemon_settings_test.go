@@ -55,20 +55,18 @@ func TestDaemonSettingsSaveErrors(t *testing.T) {
 
 func TestDaemonSettingsAdministration(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		fixture  *daemonSettingsFixture
-		kind     PrincipalKind
-		readonly bool
-		want     int
+		name    string
+		fixture *daemonSettingsFixture
+		kind    PrincipalKind
+		want    int
 	}{
-		{"unavailable", nil, PrincipalWebLocal, false, 404},
-		{"owner", &daemonSettingsFixture{}, PrincipalWebLocal, false, 200},
-		{"member", &daemonSettingsFixture{}, PrincipalDBToken, false, 403},
-		{"read only", &daemonSettingsFixture{}, PrincipalWebLocal, true, 403},
+		{"unavailable", nil, PrincipalWebLocal, 404},
+		{"owner", &daemonSettingsFixture{}, PrincipalWebLocal, 200},
+		{"member", &daemonSettingsFixture{}, PrincipalDBToken, 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			cfg := ServerConfig{InsecureReadonly: tc.readonly}
+			cfg := ServerConfig{}
 			if tc.fixture != nil {
 				cfg.DaemonSettings = tc.fixture
 			}

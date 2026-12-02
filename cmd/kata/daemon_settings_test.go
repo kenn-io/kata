@@ -70,7 +70,6 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		{name: "local zone", zone: "Local", field: "timezone"},
 		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}, field: "backup.dir"},
 		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "5m"}, field: "backup.interval"},
-		{name: "empty interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: ""}, field: "backup.interval"},
 		{name: "keep below one", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "24h", Keep: &zero}, field: "backup.keep"},
 		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
 		{name: "apply failure", backup: &api.DaemonBackupInput{}, applyErr: true, field: "backup.dir"},

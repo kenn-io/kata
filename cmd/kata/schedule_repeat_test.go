@@ -16,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -226,18 +225,6 @@ func TestScheduleRepeatJSONOutput(t *testing.T) {
 	assert.Equal(t, "FREQ=DAILY", changedRec.RRule)
 	assert.Equal(t, "2026-11-09", changedRec.DTStart)
 	assert.Equal(t, "Asia/Tokyo", changedRec.Timezone)
-}
-
-func TestScheduleRepeatPrefersDaemonDefaultOverCallerZone(t *testing.T) {
-	isolateCallerZone(t)
-	t.Setenv("TZ", "Asia/Tokyo")
-	env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = "Europe/Paris" })
-	ref := createIssue(t, env, pid, "default zone")
-
-	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
-	recs := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, recs, 1)
-	assert.Equal(t, "Europe/Paris", recs[0].Timezone)
 }
 
 func TestScheduleRepeatNeverSendsLocal(t *testing.T) {

@@ -139,11 +139,11 @@ describe('DaemonSettings', () => {
 
   test.each([
     ['backup folder must be absolute', 'backup.dir', 'backups', '', true],
-    ['invalid backup interval', 'backup.interval', '/srv/backups', '5m', false],
+    ['invalid backup interval', 'backup.interval', '/srv/backups/new', '5m', false],
   ])('marks the refused field and keeps the draft: %s', async (message, field, folder, interval, folderInvalid) => {
     vi.useFakeTimers()
     render(DaemonSettings, {
-      props: { part: 'backups', postFetch: refusing(message, field, settings({ backup: { dir: '', interval, retain: '' } })) },
+      props: { part: 'backups', postFetch: refusing(message, field, settings({ backup: { dir: interval ? '/srv/backups' : '', interval, retain: '' } })) },
     })
     await settle()
 

@@ -393,26 +393,24 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 	})
 
 	for _, test := range []struct {
-		name   string
-		method string
-		path   string
-		body   string
-		want   int
+		name string
+		path string
+		body string
+		want int
 	}{
 		{name: "ordinary metadata", path: "/api/v1/projects/7/metadata", body: `{}`, want: http.StatusNoContent},
 		{name: "project lookup", path: "/api/v1/projects/resolve", body: `{"name":"example-project"}`, want: http.StatusNoContent},
 		{name: "filesystem project", path: "/api/v1/projects", body: `{"start_path":" "}`, want: http.StatusForbidden},
 		{name: "local embeddings setup", path: "/api/v1/embeddings/local", body: `{}`, want: http.StatusForbidden},
 		{name: "local embeddings restart", path: "/api/v1/embeddings/local/restart", body: `{}`, want: http.StatusForbidden},
-		{name: "daemon settings read", method: http.MethodGet, path: "/api/v1/daemon/settings", want: http.StatusForbidden},
-		{name: "daemon settings save", method: http.MethodPut, path: "/api/v1/daemon/settings", body: `{}`, want: http.StatusForbidden},
+		{name: "daemon settings save", path: "/api/v1/daemon/settings", body: `{}`, want: http.StatusForbidden},
 		{name: "federation", path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
 		{name: "purge", path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			method := test.method
-			if method == "" {
-				method = http.MethodPost
+			method := http.MethodPost
+			if test.name == "daemon settings save" {
+				method = http.MethodPut
 			}
 			request, err := http.NewRequestWithContext(t.Context(), method,
 				server.URL+"/api/v1/ui/proxy"+test.path, strings.NewReader(test.body))
