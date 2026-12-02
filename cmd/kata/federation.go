@@ -2545,15 +2545,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
-		lastSync := status.LastSuccessfulSyncAt
-		var inboundThrough, lastPush string
-		if status.Relay {
-			lastSync = latestFederationStatusTime(status.LastSyncAt, status.LastPullSuccessAt, status.LastPushSuccessAt)
-			inboundThrough = formatFederationStatusTime(status.LastSuccessfulSyncAt)
-			if status.LastPushSuccessAt != nil {
-				lastPush = formatFederationStatusTime(status.LastPushSuccessAt)
-			}
-		}
+		lastSync, inboundThrough, lastPush := federationStatusSyncTimes(status)
 		var retryReason, retryStatus, retryFailures, retryNext string
 		if retry := status.SyncRetry; retry != nil {
 			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
@@ -2641,6 +2633,20 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 		}
 	}
 	return nil
+}
+
+// federationStatusSyncTimes returns the version-1 last_sync value and, for
+// relay rows, the appended inbound_through and last_push_success values.
+func federationStatusSyncTimes(status api.FederationProjectStatus) (lastSync *time.Time, inboundThrough, lastPush string) {
+	lastSync = status.LastSuccessfulSyncAt
+	if !status.Relay {
+		return lastSync, "", ""
+	}
+	lastSync = latestFederationStatusTime(status.LastSyncAt, status.LastPullSuccessAt, status.LastPushSuccessAt)
+	if status.LastPushSuccessAt != nil {
+		lastPush = formatFederationStatusTime(status.LastPushSuccessAt)
+	}
+	return lastSync, formatFederationStatusTime(status.LastSuccessfulSyncAt), lastPush
 }
 
 func latestFederationStatusTime(times ...*time.Time) *time.Time {

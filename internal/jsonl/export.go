@@ -1440,18 +1440,19 @@ func exportFederationBindings(
 	})
 }
 
+type federationSyncStatusRecord struct {
+	ProjectID              int64   `json:"project_id"`
+	LastPullStartedAt      *string `json:"last_pull_started_at,omitempty"`
+	LastPullSuccessAt      *string `json:"last_pull_success_at,omitempty"`
+	LastPushStartedAt      *string `json:"last_push_started_at,omitempty"`
+	LastPushSuccessAt      *string `json:"last_push_success_at,omitempty"`
+	LastErrorAt            *string `json:"last_error_at,omitempty"`
+	LastError              *string `json:"last_error,omitempty"`
+	LastResetAt            *string `json:"last_reset_at,omitempty"`
+	LastRelayPullSuccessAt *string `json:"last_relay_pull_success_at,omitempty"`
+}
+
 func exportFederationSyncStatus(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportOptions, sourceSchemaVersion int) error {
-	type record struct {
-		ProjectID              int64   `json:"project_id"`
-		LastPullStartedAt      *string `json:"last_pull_started_at,omitempty"`
-		LastPullSuccessAt      *string `json:"last_pull_success_at,omitempty"`
-		LastPushStartedAt      *string `json:"last_push_started_at,omitempty"`
-		LastPushSuccessAt      *string `json:"last_push_success_at,omitempty"`
-		LastErrorAt            *string `json:"last_error_at,omitempty"`
-		LastError              *string `json:"last_error,omitempty"`
-		LastResetAt            *string `json:"last_reset_at,omitempty"`
-		LastRelayPullSuccessAt *string `json:"last_relay_pull_success_at,omitempty"`
-	}
 	relayPullSuccess := "NULL"
 	if sourceSchemaVersion >= 57 {
 		relayPullSuccess = "CAST(last_relay_pull_success_at AS TEXT)"
@@ -1471,8 +1472,8 @@ func exportFederationSyncStatus(ctx context.Context, d exportQuerier, enc *Encod
 	if err != nil {
 		return fmt.Errorf("export federation_sync_status: %w", err)
 	}
-	return scanRecords(rows, KindFederationSyncStatus, enc, func(rows *sql.Rows) (record, error) {
-		var rec record
+	return scanRecords(rows, KindFederationSyncStatus, enc, func(rows *sql.Rows) (federationSyncStatusRecord, error) {
+		var rec federationSyncStatusRecord
 		err := rows.Scan(&rec.ProjectID, &rec.LastPullStartedAt, &rec.LastPullSuccessAt,
 			&rec.LastPushStartedAt, &rec.LastPushSuccessAt, &rec.LastErrorAt,
 			&rec.LastError, &rec.LastResetAt, &rec.LastRelayPullSuccessAt)
