@@ -101,6 +101,15 @@ function column(name: string): HTMLElement {
   return screen.getByRole('region', { name: new RegExp(`^${name},`) })
 }
 
+async function fillCompletion(dialog: HTMLElement): Promise<void> {
+  await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+    target: { value: 'make test' },
+  })
+  await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
+    target: { value: 'Finished the parser and its tests; the suite passes.' },
+  })
+}
+
 function cardButton(title: string): HTMLElement {
   return screen.getByRole('button', { name: title })
 }
@@ -573,34 +582,60 @@ describe('IssueBoard moves', () => {
     ).toBe('Finished the parser and its tests; the suite passes.')
   })
 
-  it('retries a refused completion against the issue as the board now shows it', async () => {
-    const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => false)
+  it('closes the revision the form opened with, even after a live refresh', async () => {
+    const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => true)
     const view = render(IssueBoard, { props: baseProps({ onCompleteIssue }) })
 
     await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
-    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
-      target: { value: 'make test' },
-    })
-    await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
-      target: { value: 'Finished the parser and its tests; the suite passes.' },
-    })
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
-    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledOnce())
-
-    // The refusal refreshed the board: an agent had changed the issue.
+    // An agent renames the issue while the form is open; the board refreshes live.
     await view.rerender({
       issues: baseProps().issues.map((issue: KataTaskSummary) =>
-        issue.uid === doing.uid ? { ...issue, revision: issue.revision + 1 } : issue,
+        issue.uid === doing.uid
+          ? { ...issue, title: 'Write the parser v2', revision: issue.revision + 1 }
+          : issue,
       ),
     })
+    await fillCompletion(dialog)
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
 
-    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledTimes(2))
-    expect(onCompleteIssue.mock.calls[1]![0]).toMatchObject({
+    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledOnce())
+    // The daemon refuses this stale revision rather than closing what the form never showed.
+    expect(onCompleteIssue.mock.calls[0]![0]).toMatchObject({
       uid: doing.uid,
-      revision: doing.revision + 1,
+      revision: doing.revision,
     })
+  })
+
+  it('shows the issue as it now is after a refused close, and a deliberate retry closes that', async () => {
+    // The mock needs the rendered board, which exists only after it is created.
+    const board: { view?: ReturnType<typeof render> } = {}
+    const newer = { ...doing, title: 'Write the parser v2', revision: doing.revision + 1 }
+    const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => {
+      if (onCompleteIssue.mock.calls.length > 1) return true
+      // The app refreshes the board before it reports the refusal.
+      await board.view!.rerender({
+        issues: baseProps().issues.map((issue: KataTaskSummary) =>
+          issue.uid === doing.uid ? newer : issue,
+        ),
+      })
+      return false
+    })
+    board.view = render(IssueBoard, { props: baseProps({ onCompleteIssue }) })
+
+    await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fillCompletion(dialog)
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    await within(dialog).findByText('Write the parser v2')
+    const retry = await within(screen.getByRole('dialog', { name: 'Complete task' })).findByRole(
+      'button',
+      { name: 'Complete' },
+    )
+    await fireEvent.click(retry)
+    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledTimes(2))
+    expect(onCompleteIssue.mock.calls[1]![0]).toMatchObject({ revision: newer.revision })
   })
 
   it('drops open forms when the app fences drafts after a lost session', async () => {

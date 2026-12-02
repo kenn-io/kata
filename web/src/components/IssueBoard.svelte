@@ -387,9 +387,11 @@
   }
 
   async function complete(request: KataTaskCloseRequest): Promise<boolean> {
-    // After a refused close the board refreshes, so a retry closes the issue
-    // as the board now shows it, not the revision the form opened with.
-    const issue = completing ? (issuesByUID.get(completing.uid) ?? completing) : null
+    // Close the revision the form opened with, even if the board has
+    // refreshed since: the person decided on that one. If anyone changed it,
+    // the daemon refuses, and the form then shows the issue as it now is (see
+    // below), so only a deliberate second press closes the newer revision.
+    const issue = completing
     if (!issue) return false
     markOwnChange(issue.uid)
     pending.set(issue.uid, 'done')
@@ -404,6 +406,8 @@
     // The form stays open until the daemon accepts the close, so a refused
     // close keeps the reason, note, and evidence for another try.
     if (closed) completing = null
+    // The app refreshed the board before reporting a refusal.
+    else completing = issuesByUID.get(issue.uid) ?? issue
     completeError = closed
       ? null
       : `Could not complete this task${mutationMessage ? `: ${mutationMessage}` : '.'}`
