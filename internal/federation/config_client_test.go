@@ -675,9 +675,6 @@ func TestHubClientHTTPStatusCategories(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if tt.status == http.StatusTooManyRequests {
-					w.Header().Set("Retry-After", "7200")
-				}
 				w.WriteHeader(tt.status)
 			}))
 			t.Cleanup(server.Close)
@@ -695,11 +692,27 @@ func TestHubClientHTTPStatusCategories(t *testing.T) {
 			var hubErr *federation.HubError
 			require.True(t, errors.As(err, &hubErr))
 			assert.Equal(t, tt.status, hubErr.StatusCode)
-			if tt.status == http.StatusTooManyRequests {
-				assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
-			}
 		})
 	}
+}
+
+func TestHubClientRetryAfter(t *testing.T) {
+	unsetHubClientGlobalAuth(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "7200")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	hub, err := federation.NewHubClient(t.Context(), config.CatalogDaemonConfig{
+		Name: "primary", URL: server.URL, AllowInsecure: true,
+	})
+	require.NoError(t, err)
+	_, err = hub.EnsureEnrollment(t.Context(), federation.EnrollmentRequest{
+		ProjectID: 42, SpokeInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA",
+		Token: testEnrollment, Capabilities: "claim,pull,push", Actor: "user-a",
+	})
+	require.ErrorIs(t, err, federation.ErrHubUnavailable)
+	assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
 }
 
 func TestHubClientRevokesEnrollmentByExactID(t *testing.T) {

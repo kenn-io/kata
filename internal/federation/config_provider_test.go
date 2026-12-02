@@ -313,6 +313,32 @@ func TestReconcilerRemovesProviderMappingAndRetriesExactCleanup(t *testing.T) {
 	assert.True(t, peer.Equal(peerAfter))
 }
 
+func TestReconcileProviderMetadataRetryAfter(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("KATA_TEST_RECONCILE_PROVIDER", "1")
+	t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", "7200")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte("private hub response"))
+	}))
+	t.Cleanup(server.Close)
+	previousTransport := http.DefaultTransport
+	http.DefaultTransport = server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = previousTransport })
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	catalog := config.CatalogDaemonConfig{Name: "team-hub", URL: server.URL + "/tasks"}
+	mapping := config.FederationProjectConfig{
+		Hub: catalog.Name, SpokeProject: "spoke-project", HubProject: "hub-project", Intent: federationprovider.IntentReadOnly,
+		CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
+	}
+	err = federation.ReconcileMapping(t.Context(), openReconcileStore(t), config.DefaultFederationCredentialStore(), newFakeHub(), catalog, mapping, nil)
+	require.ErrorIs(t, err, federation.ErrHubUnavailable)
+	assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
+	assert.NotContains(t, err.Error(), "private hub response")
+}
+
 func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *testing.T) {
 	for _, tc := range []struct {
 		name, intent string
@@ -338,15 +364,8 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 			credentials := config.DefaultFederationCredentialStore()
 			metadataCalls := 0
 			badMetadata := true
-			throttled := false
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				metadataCalls++
-				if throttled {
-					w.Header().Set("Retry-After", "7200")
-					w.WriteHeader(http.StatusTooManyRequests)
-					_, _ = w.Write([]byte("private hub response"))
-					return
-				}
 				if tc.signed {
 					assert.NotEmpty(t, r.Header.Get("Signature"), "saved signing selection applies to provider metadata")
 				}
@@ -405,14 +424,6 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 				require.NoError(t, err)
 			}
 			t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
-			if tc.name == "read_only" {
-				throttled = true
-				err = federation.ReconcileMapping(t.Context(), store, credentials, hub, catalog, mapping, nil)
-				require.ErrorIs(t, err, federation.ErrHubUnavailable)
-				assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
-				assert.NotContains(t, err.Error(), "private hub response")
-				throttled = false
-			}
 			err = federation.ReconcileMapping(t.Context(), store, credentials, hub, catalog, mapping, nil)
 			require.ErrorIs(t, err, federation.ErrBindingConflict, "metadata cannot change the approved project")
 			badMetadata = false

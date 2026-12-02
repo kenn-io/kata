@@ -1989,7 +1989,7 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 }
 
 func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
-	for _, field := range []string{"unchanged", "hub project", "missing binding", "missing credential"} {
+	for _, field := range []string{"unchanged", "hub project", "actor", "missing binding", "missing credential"} {
 		t.Run(field, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := openReconcileStore(t)
@@ -2014,6 +2014,8 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 					t.Setenv(catalog.TokenEnv, "")
 				case "hub project":
 					mapping.HubProject = "another-project"
+				case "actor":
+					mapping.Actor = "another-actor"
 				}
 				factoryCalls := 0
 				hub := newFakeHub()
@@ -2047,59 +2049,6 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestFederationConfigReconcilerRestartChecksEditedMapping(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := openReconcileStore(t)
-		credentials := newFakeCredentialStore()
-		targets := make([]federation.Target, 52)
-		var projects []db.Project
-		var bindings []db.FederationBinding
-		for i := range targets {
-			name := fmt.Sprintf("spoke-%02d", i)
-			uid := fmt.Sprintf("%026d", i+1)
-			project, err := store.CreateProjectWithUID(t.Context(), name, uid)
-			require.NoError(t, err)
-			upsertSpokeBinding(t, store, project, "https://hub.example", uid)
-			binding, err := store.FederationBindingByProject(t.Context(), project.ID)
-			require.NoError(t, err)
-			projects = append(projects, project)
-			bindings = append(bindings, binding)
-			credential := managedCredential()
-			credential.SpokeProjectName = name
-			credentials.credentials[uid] = credential
-			mapping := testMapping()
-			mapping.SpokeProject = name
-			targets[i] = federation.Target{Catalog: testCatalog(), Mapping: mapping}
-		}
-		targets[51].Mapping.Actor = "another-actor"
-		hub := newFakeHub()
-		hub.project.UID = projects[51].UID
-		r := federation.NewReconciler(federation.ReconcilerConfig{
-			Store: store, Credentials: credentials, Targets: targets,
-			HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) { return hub, nil },
-		})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := runReconciler(ctx, t, r)
-		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-		synctest.Wait()
-		assert.Equal(t, 51, r.Health().Reconciled)
-		assert.Equal(t, 1, r.Health().Conflicted)
-		assert.Equal(t, 1, hub.resolveCalls)
-		assert.Zero(t, hub.ensureCalls)
-		assert.Empty(t, credentials.storeCalls)
-		for i, project := range projects {
-			binding, err := store.FederationBindingByProject(t.Context(), project.ID)
-			require.NoError(t, err)
-			assert.Equal(t, bindings[i], binding)
-			credential, found := credentials.get(project.UID)
-			require.True(t, found)
-			expected := managedCredential()
-			expected.SpokeProjectName = project.Name
-			assert.Equal(t, expected, credential)
-		}
-	})
 }
 
 func TestReconcileMappingRejectsPathOnlyCatalogChange(t *testing.T) {
