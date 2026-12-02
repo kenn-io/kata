@@ -2438,11 +2438,7 @@ func (r *Runner) runSpoke(
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
-		if hubAskedToWait(err) {
-			_, _, wait := classifySyncRetry(err)
-			if pullCtx := hubPullRetriesFromContext(ctx); pullCtx != nil && wait > 0 {
-				pullCtx.retries.RecordHubWait(binding.HubURL, r.refusalNow().Add(min(wait, maxHonoredRetryAfter)))
-			}
+		if publishClaimHubWait(ctx, binding.HubURL, r.refusalNow(), err) {
 			// The hub asked this binding to wait; replication waits too.
 			return false, false, identity, err
 		}

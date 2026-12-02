@@ -532,6 +532,22 @@ func hubAskedToWait(err error) bool {
 	return false
 }
 
+// publishClaimHubWait reports whether a queued-claim error asks the binding to
+// wait, and shares an eligible hub-wide Retry-After deadline, capped at
+// maxHonoredRetryAfter, so show uses cached leases meanwhile. A 503
+// signature_invalid stays on the project's own schedule.
+func publishClaimHubWait(ctx context.Context, hubURL string, now time.Time, err error) bool {
+	if !hubAskedToWait(err) {
+		return false
+	}
+	if pull := hubPullRetriesFromContext(ctx); pull != nil && hubCapacityUnavailable(err) {
+		if _, _, wait := classifySyncRetry(err); wait > 0 {
+			pull.retries.RecordHubWait(hubURL, now.Add(min(wait, maxHonoredRetryAfter)))
+		}
+	}
+	return true
+}
+
 // hubCapacityUnavailable reports whether err indicates hub-wide throttling or
 // unavailability suitable for a shared hub pull/watch cooldown. The hub uses
 // 503 signature_invalid for both a single enrollment's signing-key fault

@@ -61,6 +61,7 @@ type spokeFleet struct {
 	refuse sync.Map
 	// throttleClaims makes the hub answer 503 to every claim request.
 	throttleClaims atomic.Bool
+	claimErrorBody string
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	runner       *Runner
@@ -93,6 +94,7 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
 			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(fleet.claimErrorBody))
 			return
 		}
 		if _, refused := fleet.refuse.Load(projectsByHubID[hubProjectID]); refused {
@@ -372,6 +374,25 @@ func TestThrottledClaimEndsTheTurn(t *testing.T) {
 	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2, "both claims stay queued")
+}
+
+func TestSigningFaultClaimDoesNotWaitForOtherProjects(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.claimErrorBody = `{"error":{"code":"signature_invalid","message":"invalid signature"}}`
+	fleet.throttleClaims.Store(true)
+	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+	require.NoError(t, err)
+	_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	require.NoError(t, err)
+	retries := newSyncRetries(noJitter)
+	fleet.pass(ctx, retries)
+	require.Equal(t, int64(1), fleet.requests.Load())
+	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.False(t, retries.HubWaiting(binding.HubURL, fleet.now), "a signing fault must not delay other projects")
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.
