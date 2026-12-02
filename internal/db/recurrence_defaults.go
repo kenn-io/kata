@@ -77,6 +77,9 @@ func recomputeIssueMetadata(metadata, oldZone, newZone string) (jsontext.Value, 
 	if err := json.Unmarshal([]byte(metadata), &fields); err != nil {
 		return nil, err
 	}
+	if fields == nil {
+		return nil, nil
+	}
 	if current, ok := StringValue(fields["timezone"]); !ok || current != oldZone {
 		return nil, nil
 	}

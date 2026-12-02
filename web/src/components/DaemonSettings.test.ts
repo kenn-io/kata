@@ -41,17 +41,6 @@ function daemon(initial: Settings) {
   return { fetcher, puts }
 }
 
-function refusing(message: string, field: string, initial = settings()) {
-  return vi.fn<typeof fetch>(async (_input, init) =>
-    init?.method === 'PUT'
-      ? Response.json(
-          { status: 422, error: { code: 'validation', message, data: { field } } },
-          { status: 422 },
-        )
-      : Response.json(initial),
-  )
-}
-
 describe('DaemonSettings', () => {
   afterEach(() => {
     cleanup()

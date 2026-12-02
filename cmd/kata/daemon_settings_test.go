@@ -92,8 +92,8 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			if tc.unwritable {
 				dir := filepath.Join(home, "read-only")
 				require.NoError(t, os.MkdirAll(dir, 0o700))
-				require.NoError(t, os.Chmod(dir, 0o500)) // #nosec G302 -- exercise an unwritable directory
-				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				require.NoError(t, os.Chmod(dir, 0o500))       // #nosec G302 -- exercise an unwritable directory
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- restore access for cleanup
 				tc.backup = &api.DaemonBackupInput{Dir: dir, Interval: "24h"}
 			}
 			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Sources: map[string]string{}}, "0123456789ab", func(config.BackupConfig) error {
@@ -124,7 +124,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 
 func TestDaemonSettingsRewrite(t *testing.T) {
 	zone, empty, keep := "Europe/Paris", "", 4
-	clear := api.DaemonSettingsInput{Timezone: &empty, Backup: &api.DaemonBackupInput{}}
+	clearSettings := api.DaemonSettingsInput{Timezone: &empty, Backup: &api.DaemonBackupInput{}}
 	set := func(k *int) api.DaemonSettingsInput {
 		return api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: "/new", Interval: "6h", Keep: k}}
 	}
@@ -136,11 +136,11 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 		wantHeader, wantWeb bool
 		wantExtra           map[string]any
 	}{
-		{"table", "# header\ntimezone = 'UTC' # zone\n[backup]\ndir = '/old' # directory\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, nil},
-		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, nil},
-		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, nil},
-		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, map[string]any{"future": true}},
-		{"crlf", "# header\r\ntimezone = 'UTC'\r\n[backup]\r\ndir = '/old'\r\nretain = '720h'\r\n[web]\r\nlisten = '127.0.0.1:0'\r\n", clear, "", config.BackupConfig{}, true, true, nil},
+		{"table", "# header\ntimezone = 'UTC' # zone\n[backup]\ndir = '/old' # directory\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
+		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
+		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
+		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, map[string]any{"future": true}},
+		{"crlf", "# header\r\ntimezone = 'UTC'\r\n[backup]\r\ndir = '/old'\r\nretain = '720h'\r\n[web]\r\nlisten = '127.0.0.1:0'\r\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
 		{"empty file", "", set(&keep), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}, false, false, nil},
 		{"age retention", "[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", set(nil), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}, false, true, nil},
 		{"inline retention", "backup = { dir = '/old', interval = '48h', retain = '8760h' }\n", set(nil), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "8760h"}, false, false, nil},
