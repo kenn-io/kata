@@ -3777,7 +3777,7 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, remaining: true, prefix: pendingClaimWaitingPrefix},
 		{name: "old relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, old: true},
 		{name: "unknown issue", status: 404, remaining: true, prefix: pendingClaimWaitingPrefix},
-		{name: "accepted upstream", old: true, accepted: true, remaining: true, prefix: pendingClaimAcceptedPrefix},
+		{name: "accepted upstream", old: true, accepted: true, remaining: true, prefix: db.PendingClaimAcceptedPrefix},
 		{name: "unknown issue after seven days", status: 404, old: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3868,7 +3868,7 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 				}
 				require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimWaitingPrefix+"missing", attempted))
 			}
-			err = retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true)
+			err = retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil)
 			if tc.retryAfter {
 				require.NoError(t, err)
 				queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
@@ -3876,10 +3876,10 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 				require.Len(t, queued, 1)
 				require.NotNil(t, queued[0].LastError)
 				require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, *queued[0].LastError, time.Now().Add(-16*time.Minute)))
-				require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+				require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 			} else if tc.status == 500 {
 				require.NoError(t, err)
-				require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+				require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 				queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 				require.NoError(t, err)
 				require.Len(t, queued, 1)
@@ -3907,7 +3907,7 @@ func TestPendingClaimRetryDueRequestBeyondFirstPage(t *testing.T) {
 		pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 		require.NoError(t, err)
 		if i < federationPollLimit {
-			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, now))
+			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now))
 		}
 	}
 	calls := 0
@@ -3917,7 +3917,7 @@ func TestPendingClaimRetryDueRequestBeyondFirstPage(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
-	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
+	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 	assert.Equal(t, 1, calls)
 }
 
@@ -4042,7 +4042,7 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		params.Now = time.Now().Add(-9 * 24 * time.Hour)
 		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 		require.NoError(t, err)
-		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, accepted.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
+		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
 
 		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 
@@ -4129,7 +4129,7 @@ func TestPendingClaimRetryDoesNotPersistAfterLeaseLoss(t *testing.T) {
 	go func() {
 		done <- retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, config.FederationCredential{
 			HubURL: hub.URL, HubProjectID: 42, Token: "token", Capabilities: "pull,claim",
-		}, clientOptsWithDefault(clientpkg.Opts{}), validateLease, true)
+		}, clientOptsWithDefault(clientpkg.Opts{}), validateLease)
 	}()
 	select {
 	case <-requestStarted:

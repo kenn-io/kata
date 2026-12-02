@@ -2464,13 +2464,7 @@ func (r *Runner) runSpoke(
 	)
 	opts := r.clientOpts()
 	var errs []error
-	recheck := false
-	if pull := hubPullRetriesFromContext(ctx); pull != nil {
-		if fingerprint, fingerprintErr := heldRetryIdentity(binding, turnCredential); fingerprintErr == nil {
-			recheck = pull.retries.claimChanged(binding.ProjectID, fingerprint, binding.PushCursorEventID)
-		}
-	}
-	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease, !recheck); err != nil {
+	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
@@ -2531,7 +2525,7 @@ func RetryPendingClaimsOnce(
 		return fmt.Errorf("coordinate pending federation claims: %w", err)
 	}
 	defer finish()
-	return retryPendingClaimsOnceWithFence(ctx, store, binding, creds, opts, nil, true)
+	return retryPendingClaimsOnceWithFence(ctx, store, binding, creds, opts, nil)
 }
 
 func retryPendingClaimsOnceWithFence(
@@ -2541,7 +2535,6 @@ func retryPendingClaimsOnceWithFence(
 	creds config.FederationCredential,
 	opts clientpkg.Opts,
 	validateLease func(context.Context) error,
-	pace bool,
 ) error {
 	if creds.RelayEnrollmentPending {
 		return ErrRelayEnrollmentPending
@@ -2577,26 +2570,21 @@ func retryPendingClaimsOnceWithFence(
 			return !pendingClaimAccepted(req)
 		})
 	}
-	if pace {
-		due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
-		for _, req := range pending {
-			if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
-				return nil
-			}
-			if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
-				continue
-			}
-			if len(due) < federationPollLimit {
-				due = append(due, req)
-			}
-		}
-		pending = due
-		if len(pending) == 0 {
+	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
+	for _, req := range pending {
+		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
 			return nil
 		}
+		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
+			continue
+		}
+		if len(due) < federationPollLimit {
+			due = append(due, req)
+		}
 	}
-	if len(pending) > federationPollLimit {
-		pending = pending[:federationPollLimit]
+	pending = due
+	if len(pending) == 0 {
+		return nil
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
@@ -2627,10 +2615,7 @@ func retryPendingClaimsOnceWithFence(
 			}
 			var statusErr *HubStatusError
 			if errors.As(err, &statusErr) && err == statusErr && hubUnavailable(statusErr.StatusCode) {
-				if statusErr.RetryAfter > 0 || statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusServiceUnavailable {
-					break
-				}
-				continue
+				break
 			}
 			errs = append(errs, err)
 			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
@@ -2652,11 +2637,10 @@ func retryPendingClaimsOnceWithFence(
 }
 
 const pendingClaimWaitingPrefix = "waiting for hub: "
-const pendingClaimAcceptedPrefix = db.PendingClaimAcceptedPrefix
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
 
 func pendingClaimRetryDelay(message string) time.Duration {
-	for _, prefix := range []string{pendingClaimWaitingPrefix, pendingClaimAcceptedPrefix + ": "} {
+	for _, prefix := range []string{pendingClaimWaitingPrefix, db.PendingClaimAcceptedPrefix + ": "} {
 		if rest, ok := strings.CutPrefix(message, prefix+"retry after "); ok {
 			if value, _, found := strings.Cut(rest, ": "); found {
 				if delay, err := time.ParseDuration(value); err == nil {
@@ -2669,7 +2653,7 @@ func pendingClaimRetryDelay(message string) time.Duration {
 }
 
 func pendingClaimAccepted(req db.PendingClaimRequest) bool {
-	return req.LastError != nil && strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)
+	return req.LastError != nil && strings.HasPrefix(*req.LastError, db.PendingClaimAcceptedPrefix)
 }
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
@@ -2739,6 +2723,10 @@ func retryPendingClaim(
 	}
 	now := time.Now().UTC()
 	accepted := pendingClaimAccepted(pending)
+	prefix := pendingClaimWaitingPrefix
+	if accepted {
+		prefix = db.PendingClaimAcceptedPrefix + ": "
+	}
 	if err != nil {
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
@@ -2746,19 +2734,11 @@ func retryPendingClaim(
 				if !accepted && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
 					return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
 				}
-				prefix := pendingClaimWaitingPrefix
-				if accepted {
-					prefix = pendingClaimAcceptedPrefix + ": "
-				}
 				return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+statusErr.Error(), now)
 			}
 			if statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict {
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
-		}
-		prefix := pendingClaimWaitingPrefix
-		if accepted {
-			prefix = pendingClaimAcceptedPrefix + ": "
 		}
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
 			prefix += "retry after " + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": "
@@ -2773,7 +2753,7 @@ func retryPendingClaim(
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {
-		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimAcceptedPrefix, now)
+		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now)
 	}
 	if resp.Granted && lease != nil {
 		resolved := issueClaimFromAPI(lease)

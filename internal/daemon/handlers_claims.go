@@ -330,13 +330,13 @@ func handleClaimAcquire(
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
 	}
+	pendingPrincipal := principal
+	if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
+		pendingPrincipal = incomingPrincipal
+	}
 	resp, err := remote.AcquireClaim(ctx, cred.HubProjectID, ref, forwardedClaimRequest(body, principal))
 	if err != nil {
 		if isTransportClaimError(err) {
-			pendingPrincipal := principal
-			if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
-				pendingPrincipal = incomingPrincipal
-			}
 			pending, enqueueErr := cfg.DB.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 				ProjectID: projectID,
 				IssueRef:  ref,
@@ -358,10 +358,6 @@ func handleClaimAcquire(
 		return api.ClaimActionResponseBody{}, claimForwardError(err)
 	}
 	if resp.Pending && !resp.Granted && resp.Lease == nil && resp.Claim == nil {
-		pendingPrincipal := principal
-		if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
-			pendingPrincipal = incomingPrincipal
-		}
 		issue, lookupErr := locateClaimIssue(ctx, cfg.DB, projectID, ref)
 		if lookupErr != nil {
 			return api.ClaimActionResponseBody{}, claimAPIError(lookupErr)

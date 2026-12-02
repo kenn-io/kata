@@ -65,7 +65,6 @@ type spokeFleet struct {
 	// claimStatus makes the hub answer every claim request with this status.
 	claimStatus     int
 	claimRetryAfter string
-	claimDrop       bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	failureMode  atomic.Int32
@@ -116,13 +115,6 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		}
 		if strings.Contains(r.URL.Path, "/lease/") {
 			fleet.claimRequests.Add(1)
-			if fleet.claimDrop {
-				conn, _, err := w.(http.Hijacker).Hijack()
-				if err == nil {
-					_ = conn.Close()
-				}
-				return
-			}
 			if fleet.claimStatus != 0 {
 				delay := fleet.claimRetryAfter
 				if delay == "" {
@@ -450,7 +442,7 @@ func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
 	require.NoError(t, err)
 	claim, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
 	require.NoError(t, err)
-	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, claim.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, claim.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
 	var observedErr error
 	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
 	fleet.pass(ctx, newSyncRetries(noJitter))
@@ -494,12 +486,16 @@ func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
 	}
 }
 
+// failingClaimAttemptStore cannot record a pending claim attempt.
 type failingClaimAttemptStore struct{ *sqlitestore.Store }
 
 func (failingClaimAttemptStore) MarkPendingClaimAttempt(context.Context, string, string, time.Time) error {
 	return errors.New("disk full")
 }
 
+// A throttled claim still ends the claim loop when the spoke cannot record
+// the attempt, and the error keeps both the hub's answer and the local
+// failure.
 func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 1)
@@ -514,9 +510,9 @@ func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	}
 	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
-	err = retryPendingClaimsOnceWithFence(ctx, failingClaimAttemptStore{fleet.store}, binding, fleet.credentials.credentials[project.UID], fleet.runner.clientOpts(), nil, true)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
-	require.True(t, hubAskedToWait(err))
+	err = retryPendingClaimsOnceWithFence(ctx, failingClaimAttemptStore{fleet.store}, binding, fleet.credentials.credentials[project.UID], fleet.runner.clientOpts(), nil)
+	require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
+	require.True(t, hubAskedToWait(err), "the hub's 503 survives: %v", err)
 	require.ErrorContains(t, err, "disk full")
 	_, _, retryAfter := classifySyncRetry(err)
 	require.Equal(t, 2*time.Minute, retryAfter)
