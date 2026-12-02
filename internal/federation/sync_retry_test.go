@@ -92,8 +92,11 @@ func TestShowAndSyncShareHubWait(t *testing.T) {
 	hub := "https://hub.example"
 	retries.RecordHubWait(hub, now.Add(time.Second))
 	require.True(t, retries.hubBlocked(hub, now))
+	require.True(t, retries.HubWaiting(hub, now))
 	release, allowed, _, probe := retries.acquireHubProbe(hub, now.Add(time.Second), time.Minute)
 	require.True(t, allowed)
+	require.False(t, retries.HubWaiting(hub, now.Add(time.Second)), "show must refresh while the recovery probe is active")
+	require.True(t, retries.hubBlocked(hub, now.Add(time.Second)), "sync must still wait for the recovery probe")
 	retries.recordHubUnavailable(hub, probe.version, 0, time.Minute, now.Add(time.Second))
 	release()
 	require.True(t, retries.hubBlocked(hub, now.Add(2*time.Second)))

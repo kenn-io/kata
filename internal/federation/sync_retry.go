@@ -466,9 +466,11 @@ func (s *SyncRetries) hubBlocked(hubURL string, now time.Time) bool {
 	return blocked
 }
 
-// HubWaiting reports whether the shared hub cooldown or recovery probe is active.
+// HubWaiting reports whether the shared hub cooldown is active. A recovery
+// probe blocks sync, but does not extend the deadline for lease refreshes.
 func (s *SyncRetries) HubWaiting(hubURL string, now time.Time) bool {
-	return s.hubBlocked(hubURL, now)
+	until, _ := s.hubBlockedUntil(hubURL, now)
+	return !until.IsZero()
 }
 
 // RecordHubWait shares a hub's requested deadline with sync and watch traffic.
