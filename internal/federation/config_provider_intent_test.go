@@ -166,6 +166,20 @@ func TestReconcileProviderUpgradesReadOnlyReplicaInPlace(t *testing.T) {
 	assert.Equal(t, after.Credential.Actor, restarted.Actor)
 }
 
+func TestReconcileProviderMissingToken(t *testing.T) {
+	f := newIntentChangeFixture(t, federationprovider.IntentReadOnly)
+	require.NoError(t, f.reconcile(t, federationprovider.IntentReadOnly))
+	saved := f.saved(t)
+	missing := saved
+	missing.Credential.Token = ""
+	require.NoError(t, f.credentials.ReplaceManagedFederationCredential(t.Context(), saved, missing))
+	beforeMetadata := f.metadataCalls.Load()
+	err := f.reconcile(t, federationprovider.IntentReadOnly)
+	require.ErrorIs(t, err, federation.ErrHubUnavailable)
+	require.EqualError(t, err, "read approved federation metadata")
+	assert.Equal(t, beforeMetadata+1, f.metadataCalls.Load())
+}
+
 func TestReconcileProviderDowngradeWaitsForLocalWork(t *testing.T) {
 	f := newIntentChangeFixture(t, federationprovider.IntentCollaborate)
 	require.NoError(t, f.reconcile(t, federationprovider.IntentCollaborate))
