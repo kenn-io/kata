@@ -711,7 +711,8 @@ configured interval. Ordinary health probes do not renew the timeout. A running
 `kata mcp serve` process discovers the effective timeout from `/health` and
 sends marked `GET /api/v1/ping` keepalives after applicable listener policy
 checks in both stdio and streamable-HTTP modes, so the bridge remains usable
-for its full lifetime. If GitHub, Notion, Plane, Linear, Twenty, or TickTick
+for its full lifetime. Scheduled backups keep an auto-started daemon running
+until backups are disabled. If GitHub, Notion, Plane, Linear, Twenty, or TickTick
 sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
 

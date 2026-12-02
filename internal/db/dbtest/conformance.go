@@ -853,7 +853,7 @@ var storageScenarios = []scenario{
 	{
 		name:    "active issue follows default",
 		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrenceForIssue", "PatchIssueMetadata", "RecomputeInheritedRecurrences", "IssueByID"},
-		run:     checkReviewActiveIssueFollowsDefault,
+		run:     checkActiveIssueFollowsDefault,
 	},
 	{
 		name:    "recompute inherited recurrences",

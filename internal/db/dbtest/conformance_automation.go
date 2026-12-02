@@ -281,7 +281,7 @@ func checkAPITokensAndSystemProject(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-func checkReviewActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
+func checkActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
 	ctx := t.Context()
 	project, err := d.CreateProject(ctx, "active-repeat-project")
 	require.NoError(t, err)
@@ -294,6 +294,8 @@ func checkReviewActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
 			Template: db.RecurrenceTemplate{Title: "Review"},
 		}})
 		require.NoError(t, err)
+		_, err = d.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-05-14"`)}})
+		require.NoError(t, err)
 		if override {
 			_, err = d.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"Asia/Tokyo"`)}})
 			require.NoError(t, err)
@@ -303,6 +305,7 @@ func checkReviewActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
 		require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "Europe/Paris"))
 		after, err := d.IssueByID(ctx, issue.ID)
 		require.NoError(t, err)
+		require.Contains(t, string(after.Metadata), `"scheduled_on":"2026-05-14"`)
 		if override {
 			require.Contains(t, string(after.Metadata), `"timezone":"Asia/Tokyo"`)
 			require.Equal(t, before.Revision, after.Revision)

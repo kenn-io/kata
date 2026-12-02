@@ -32,12 +32,14 @@ type recurrenceRow struct {
 
 func TestScheduleRepeatChangeKeepsInheritedTimezone(t *testing.T) {
 	isolateCallerZone(t)
+	t.Setenv("TZ", "America/New_York")
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "inherited repeat")
 	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY")
 	before := listRecurrencesViaHTTP(t, env, pid)
 	require.Len(t, before, 1)
 	require.NotNil(t, before[0].FallbackTimezone)
+	t.Setenv("TZ", "Asia/Tokyo")
 	runCLI(t, env, dir, "schedule", ref, "2026-11-09", "--repeat", "FREQ=DAILY")
 	after := listRecurrencesViaHTTP(t, env, pid)
 	require.Len(t, after, 1)

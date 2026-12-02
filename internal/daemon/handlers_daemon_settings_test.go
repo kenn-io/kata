@@ -30,39 +30,19 @@ func (f *daemonSettingsFixture) Save(_ context.Context, in api.DaemonSettingsInp
 	return api.DaemonSettings{Timezone: *in.Timezone}, nil
 }
 
-func TestDaemonSettingsSaveErrors(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		err    error
-		status int
-		body   string
-	}{
-		{"folder", api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"}), 422, `"field":"backup.dir"`},
-		{"apply failure", errors.New("apply failed"), 500, `"code":"internal"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			mux := http.NewServeMux()
-			registerDaemonSettingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{DaemonSettings: &daemonSettingsFixture{saveErr: tc.err}})
-			req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal}), http.MethodPut, "/api/v1/daemon/settings", strings.NewReader(`{"backup":{"dir":"/example","interval":"24h"}}`))
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
-			require.Equal(t, tc.status, rec.Code, rec.Body.String())
-			require.Contains(t, rec.Body.String(), tc.body)
-		})
-	}
-}
-
 func TestDaemonSettingsAdministration(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		fixture *daemonSettingsFixture
 		kind    PrincipalKind
 		want    int
+		body    string
 	}{
-		{"unavailable", nil, PrincipalWebLocal, 404},
-		{"owner", &daemonSettingsFixture{}, PrincipalWebLocal, 200},
-		{"member", &daemonSettingsFixture{}, PrincipalDBToken, 403},
+		{"unavailable", nil, PrincipalWebLocal, 404, ""},
+		{"owner", &daemonSettingsFixture{}, PrincipalWebLocal, 200, ""},
+		{"member", &daemonSettingsFixture{}, PrincipalDBToken, 403, ""},
+		{"folder", &daemonSettingsFixture{saveErr: api.NewError(422, "validation", "backup folder must be absolute", "", map[string]any{"field": "backup.dir"})}, PrincipalWebLocal, 422, `"field":"backup.dir"`},
+		{"apply failure", &daemonSettingsFixture{saveErr: errors.New("apply failed")}, PrincipalWebLocal, 500, `"code":"internal"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
@@ -76,16 +56,22 @@ func TestDaemonSettingsAdministration(t *testing.T) {
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
 			require.Equal(t, tc.want, rec.Code, rec.Body.String())
+			if tc.body != "" {
+				require.Contains(t, rec.Body.String(), tc.body)
+			}
 			if tc.want == http.StatusOK {
 				require.Contains(t, rec.Body.String(), `"timezone":"UTC"`, "the response carries the applied settings")
 			}
 			get := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/daemon/settings", nil)
 			status := httptest.NewRecorder()
 			mux.ServeHTTP(status, get)
-			require.Equal(t, tc.want, status.Code, status.Body.String())
-			require.Equal(t, tc.want == http.StatusOK, effectiveUIPolicy(get.Context(), cfg, false).Capabilities.DaemonSettings)
+			getStatus := tc.want
+			if tc.body != "" {
+				getStatus = http.StatusOK
+			}
+			require.Equal(t, getStatus, status.Code, status.Body.String())
 			if tc.fixture != nil {
-				if tc.want == http.StatusOK {
+				if tc.want == http.StatusOK || tc.body != "" {
 					require.Equal(t, 1, tc.fixture.saves)
 				} else {
 					require.Zero(t, tc.fixture.saves)

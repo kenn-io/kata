@@ -41,7 +41,7 @@ WHERE r.fallback_timezone IS NOT NULL AND r.deleted_at IS NULL`)
 			}
 		}
 		if oldZone != c.zone && last != nil && metadata != nil && status != nil && *status == "open" && deleted == nil {
-			c.metadata, err = recomputeIssueMetadata(*metadata, *last, oldZone, c.zone)
+			c.metadata, err = recomputeIssueMetadata(*metadata, oldZone, c.zone)
 			if err != nil {
 				_ = rows.Close()
 				return err
@@ -72,7 +72,7 @@ WHERE r.fallback_timezone IS NOT NULL AND r.deleted_at IS NULL`)
 	return nil
 }
 
-func recomputeIssueMetadata(metadata, occurrence, oldZone, newZone string) (jsontext.Value, error) {
+func recomputeIssueMetadata(metadata, oldZone, newZone string) (jsontext.Value, error) {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal([]byte(metadata), &fields); err != nil {
 		return nil, err
@@ -80,5 +80,10 @@ func recomputeIssueMetadata(metadata, occurrence, oldZone, newZone string) (json
 	if current, ok := StringValue(fields["timezone"]); !ok || current != oldZone {
 		return nil, nil
 	}
-	return ComposeExistingRecurrenceIssueMetadata(jsontext.Value(metadata), occurrence, newZone)
+	value, err := json.Marshal(newZone)
+	if err != nil {
+		return nil, err
+	}
+	fields["timezone"] = value
+	return json.Marshal(fields)
 }

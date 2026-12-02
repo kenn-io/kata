@@ -289,12 +289,16 @@ func startZone(ctx context.Context, api *generated.Client, terms Terms) (string,
 // Change rewrites the rule, start and zone of current, guarded on the
 // revision current carries.
 func Change(ctx context.Context, api *generated.Client, projectID int64, current View, terms Terms) (bool, error) {
-	zone, fallbackZone, err := startZone(ctx, api, terms)
-	if err != nil {
-		return false, err
-	}
+	zone, fallbackZone := terms.Zone, ""
 	var fallback *string
-	if zone == "" {
+	if zone == "" && !current.Inherits {
+		var err error
+		zone, fallbackZone, err = startZone(ctx, api, terms)
+		if err != nil {
+			return false, err
+		}
+	}
+	if zone == "" && !current.Inherits {
 		fallback = &fallbackZone
 	}
 	tag := ETag(current.Revision)

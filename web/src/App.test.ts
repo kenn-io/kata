@@ -3283,6 +3283,49 @@ describe('App', () => {
     releaseSnapshot!()
   })
 
+  it('refreshes the snapshot when daemon settings are saved', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const live = snapshot()
+    const current = { ...live, capabilities: { ...live.capabilities, daemon_settings: true } }
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
+        if (path === '/api/v1/daemon/settings') {
+          const timezone = request.method === 'PUT' ? 'Europe/Paris' : ''
+          return Response.json({
+            timezone,
+            backup: { dir: '', interval: '', retain: '' },
+            backup_locked: false,
+          })
+        }
+        if (path === '/api/v1/ui/snapshot') {
+          requests.push(request)
+          if (request.headers.has('If-None-Match')) return new Response(null, { status: 304 })
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await screen.findByRole('region', { name: 'Kata workspace' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Time zone: Not set' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /Europe\/Paris/ }))
+    const before = requests.length
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(requests.length).toBeGreaterThan(before))
+    expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
+  })
+
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(

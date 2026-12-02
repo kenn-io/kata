@@ -67,12 +67,13 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	zero := 0
 	folder := t.TempDir()
 	for _, tc := range []struct {
-		name     string
-		zone     string
-		backup   *api.DaemonBackupInput
-		locked   bool
-		applyErr bool
-		field    string
+		name       string
+		zone       string
+		backup     *api.DaemonBackupInput
+		locked     bool
+		applyErr   bool
+		unwritable bool
+		field      string
 	}{
 		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
 		{name: "local zone", zone: "Local", field: "timezone"},
@@ -80,10 +81,21 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: folder, Interval: "invalid"}, field: "backup.interval"},
 		{name: "keep below one", backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h", Keep: &zero}, field: "backup.keep"},
 		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
+		{name: "unwritable folder", unwritable: true, field: "backup.dir"},
 		{name: "apply failure", backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}, applyErr: true, field: "backup.dir"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, path := settingsHome(t, original)
+			if tc.unwritable && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("needs a folder the test user can't write to")
+			}
+			home, path := settingsHome(t, original)
+			if tc.unwritable {
+				dir := filepath.Join(home, "read-only")
+				require.NoError(t, os.MkdirAll(dir, 0o700))
+				require.NoError(t, os.Chmod(dir, 0o500)) // #nosec G302 -- exercise an unwritable directory
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				tc.backup = &api.DaemonBackupInput{Dir: dir, Interval: "24h"}
+			}
 			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Sources: map[string]string{}}, "0123456789ab", func(config.BackupConfig) error {
 				if tc.applyErr {
 					return errors.New("backup directory: permission denied")
@@ -110,79 +122,60 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	}
 }
 
-func TestDaemonSettingsRefusesUnwritableFolder(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a folder the test user can't write to")
+func TestDaemonSettingsRewrite(t *testing.T) {
+	zone, empty, keep := "Europe/Paris", "", 4
+	clear := api.DaemonSettingsInput{Timezone: &empty, Backup: &api.DaemonBackupInput{}}
+	set := func(k *int) api.DaemonSettingsInput {
+		return api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: "/new", Interval: "6h", Keep: k}}
 	}
-	home, path := settingsHome(t, "")
-	folder := filepath.Join(home, "read-only")
-	require.NoError(t, os.MkdirAll(folder, 0o700))
-	require.NoError(t, os.Chmod(folder, 0o500))       // #nosec G302 -- a folder the test user can't write to
-	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) }) // #nosec G302 -- let the temporary folder be removed
-	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error { return nil })
-
-	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}})
-
-	var validation *api.APIError
-	require.ErrorAs(t, err, &validation)
-	require.Equal(t, "backup.dir", validation.Data["field"])
-	data, _, err := readDaemonConfig(path)
-	require.NoError(t, err)
-	require.Empty(t, data)
-}
-
-func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
-	for _, tc := range []struct{ name, original string }{
-		{"table", "# header\ntimezone = 'UTC' # zone\n[backup]\ndir = '/old' # directory\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n"},
-		{"crlf", "# header\r\ntimezone = 'UTC'\r\n[backup]\r\ndir = '/old'\r\nretain = '720h'\r\n[web]\r\nlisten = '127.0.0.1:0'\r\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			empty := ""
-			result, err := rewriteSettingsTOML([]byte(tc.original), api.DaemonSettingsInput{Timezone: &empty, Backup: &api.DaemonBackupInput{}})
-			require.NoError(t, err)
-			require.Contains(t, string(result), "# header")
-			require.Contains(t, string(result), "listen = '127.0.0.1:0'")
-			var doc map[string]any
-			_, err = toml.Decode(string(result), &doc)
-			require.NoError(t, err)
-			require.NotContains(t, doc, "timezone")
-			if b, ok := doc["backup"].(map[string]any); ok {
-				require.NotContains(t, b, "dir")
-				require.NotContains(t, b, "retain")
-			}
-			if tc.name == "subtable" {
-				b, ok := doc["backup"].(map[string]any)
-				require.True(t, ok)
-				require.Equal(t, map[string]any{"future": true}, b["extra"])
-			}
-		})
-	}
-}
-
-func TestDaemonSettingsRewriteSetsValues(t *testing.T) {
-	zone, keep := "Europe/Paris", 4
 	for _, tc := range []struct {
-		name, original string
-		keep           *int
-		want           config.BackupConfig
+		name, original      string
+		input               api.DaemonSettingsInput
+		wantZone            string
+		wantBackup          config.BackupConfig
+		wantHeader, wantWeb bool
+		wantExtra           map[string]any
 	}{
-		{"empty file", "", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
-		{"keeps age retention", "[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}},
-		{"keeps inline age retention", "backup = { dir = '/old', interval = '48h', retain = '8760h' }\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "8760h"}},
-		{"keeps dotted age retention", "backup.retain = '720h'\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}},
-		{"no trailing newline", "[web]\nlisten = '127.0.0.1:0'", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
+		{"table", "# header\ntimezone = 'UTC' # zone\n[backup]\ndir = '/old' # directory\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, nil},
+		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, nil},
+		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, nil},
+		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n", clear, "", config.BackupConfig{}, true, true, map[string]any{"future": true}},
+		{"crlf", "# header\r\ntimezone = 'UTC'\r\n[backup]\r\ndir = '/old'\r\nretain = '720h'\r\n[web]\r\nlisten = '127.0.0.1:0'\r\n", clear, "", config.BackupConfig{}, true, true, nil},
+		{"empty file", "", set(&keep), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}, false, false, nil},
+		{"age retention", "[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", set(nil), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}, false, true, nil},
+		{"inline retention", "backup = { dir = '/old', interval = '48h', retain = '8760h' }\n", set(nil), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "8760h"}, false, false, nil},
+		{"dotted retention", "backup.retain = '720h'\n", set(nil), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}, false, false, nil},
+		{"no trailing newline", "[web]\nlisten = '127.0.0.1:0'", set(&keep), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}, false, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := rewriteSettingsTOML([]byte(tc.original), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: "/new", Interval: "6h", Keep: tc.keep}})
+			result, err := rewriteSettingsTOML([]byte(tc.original), tc.input)
 			require.NoError(t, err)
 			var doc config.DaemonConfig
 			_, err = toml.Decode(string(result), &doc)
 			require.NoError(t, err, string(result))
-			require.Equal(t, zone, doc.Timezone)
-			require.Equal(t, tc.want, doc.Backup)
+			require.Equal(t, tc.wantZone, doc.Timezone)
+			require.Equal(t, tc.wantBackup, doc.Backup)
+			if tc.wantHeader {
+				require.Contains(t, string(result), "# header")
+			}
+			if tc.wantWeb {
+				require.Contains(t, string(result), "listen = '127.0.0.1:0'")
+			}
+			if tc.wantZone == "" {
+				var raw map[string]any
+				_, err = toml.Decode(string(result), &raw)
+				require.NoError(t, err)
+				require.NotContains(t, raw, "timezone")
+				if backup, ok := raw["backup"].(map[string]any); ok {
+					require.NotContains(t, backup, "dir")
+					require.NotContains(t, backup, "retain")
+					if tc.wantExtra != nil {
+						require.Equal(t, tc.wantExtra, backup["extra"])
+					}
+				} else {
+					require.Nil(t, tc.wantExtra)
+				}
+			}
 		})
 	}
 }

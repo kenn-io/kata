@@ -177,8 +177,9 @@
     }
     if (signal.aborted) return
     loading = false
-    if (current) adopt(current)
-    else loadFailed = true
+    if (current) {
+      if (!dirty) adopt(current)
+    } else loadFailed = true
   }
 
   async function save(): Promise<void> {

@@ -418,6 +418,12 @@ func TestEffectiveUIPolicyUsesBrowserSessionPrincipal(t *testing.T) {
 		Kind: PrincipalWebLocal,
 	}), cfg, false)
 	assert.True(t, local.Capabilities.Writable)
+	assert.False(t, local.Capabilities.DaemonSettings)
+	cfg.DaemonSettings = &daemonSettingsFixture{}
+	local = effectiveUIPolicy(WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal}), cfg, false)
+	assert.True(t, local.Capabilities.DaemonSettings)
+	remote := effectiveUIPolicy(WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken}), cfg, false)
+	assert.False(t, remote.Capabilities.DaemonSettings)
 }
 
 func TestBrowserSessionExpires(t *testing.T) {
