@@ -188,7 +188,7 @@
     }
     if (restartPending && !next?.can_restart && Date.now() >= restartDeadline) {
       requestError = remoteHost
-        ? `Couldn't reach ${remoteHost}. Find the server's current address and open Kata again. Ask your administrator if needed.`
+        ? `Couldn't reach ${remoteHost}. Kata keeps trying. If its address changed, ask your administrator for the new address and open Kata there.`
         : "Couldn't reconnect. Open Kata again."
     }
     loading = false

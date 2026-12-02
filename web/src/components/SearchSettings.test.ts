@@ -250,7 +250,7 @@ describe('SearchSettings', () => {
     [undefined, "Couldn't reconnect. Open Kata again."],
     [
       'daemon.example',
-      "Couldn't reach daemon.example. Find the server's current address and open Kata again. Ask your administrator if needed.",
+      "Couldn't reach daemon.example. Kata keeps trying. If its address changed, ask your administrator for the new address and open Kata there.",
     ],
   ])('gives host=%s recovery guidance', async (remoteHost, message) => {
     vi.useFakeTimers()
