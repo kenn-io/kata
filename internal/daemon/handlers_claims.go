@@ -357,6 +357,27 @@ func handleClaimAcquire(
 		}
 		return api.ClaimActionResponseBody{}, claimForwardError(err)
 	}
+	if resp.Pending && !resp.Granted && resp.Lease == nil && resp.Claim == nil {
+		pendingPrincipal := principal
+		if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
+			pendingPrincipal = incomingPrincipal
+		}
+		issue, lookupErr := locateClaimIssue(ctx, cfg.DB, projectID, ref)
+		if lookupErr != nil {
+			return api.ClaimActionResponseBody{}, claimAPIError(lookupErr)
+		}
+		pending, lookupErr := cfg.DB.ListPendingClaimRequestsForIssue(ctx, projectID, issue.UID, 0)
+		if lookupErr != nil {
+			return api.ClaimActionResponseBody{}, claimAPIError(lookupErr)
+		}
+		for _, request := range pending {
+			if request.HolderInstanceUID == pendingPrincipal.HolderInstanceUID && request.Holder == pendingPrincipal.Holder && request.ClientKind == pendingPrincipal.ClientKind {
+				if markErr := cfg.DB.MarkPendingClaimAttempt(ctx, request.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().UTC()); markErr != nil {
+					return api.ClaimActionResponseBody{}, claimAPIError(markErr)
+				}
+			}
+		}
+	}
 	resp = remapRelayClaimActionResponse(resp, binding, cfg.DB.InstanceUID(), principal, incomingPrincipal)
 	resp, err = remapCachedClaimActionResponse(ctx, cfg.DB, projectID, ref, resp)
 	if err != nil {

@@ -238,6 +238,9 @@ type IssueClaim struct {
 	UpdatedAt         time.Time
 }
 
+// PendingClaimAcceptedPrefix marks a claim accepted by the hub.
+const PendingClaimAcceptedPrefix = "claim request remains pending upstream"
+
 // PendingClaimRequest mirrors pending_claim_requests for offline claim
 // requests awaiting hub resolution.
 type PendingClaimRequest struct {

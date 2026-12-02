@@ -2642,7 +2642,7 @@ func retryPendingClaimsOnceWithFence(
 }
 
 const pendingClaimWaitingPrefix = "waiting for hub: "
-const pendingClaimAcceptedPrefix = "claim request remains pending upstream"
+const pendingClaimAcceptedPrefix = db.PendingClaimAcceptedPrefix
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
 
 func pendingClaimAccepted(req db.PendingClaimRequest) bool {
