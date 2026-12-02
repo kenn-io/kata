@@ -4853,6 +4853,172 @@ func TestSyncFederationOnceMaterializesOnlyTouchedIssue(t *testing.T) {
 	assertFoldedIssuesMatch(t, hub.DB, spoke.DB, p.ID, replica.ID, meta.ReplayHorizonEventID-1)
 }
 
+func TestSyncFederationOnceScopedMovePullLeavesSiblingsAlone(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke := testenv.New(t), testenv.New(t)
+	source, err := hub.DB.CreateProject(ctx, "hub-source")
+	require.NoError(t, err)
+	dest, err := hub.DB.CreateProject(ctx, "hub-dest")
+	require.NoError(t, err)
+
+	moved, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "moving-work", Author: "tester", Labels: []string{"carried"}})
+	require.NoError(t, err)
+	_, _, err = hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: moved.ID, Author: "tester", Body: "carried note"})
+	require.NoError(t, err)
+	sourceSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "source-sibling", Author: "tester"})
+	require.NoError(t, err)
+	destSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "dest-sibling", Author: "tester"})
+	require.NoError(t, err)
+	destBatchSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "batch-sibling", Author: "tester"})
+	require.NoError(t, err)
+
+	sourceMeta, err := hub.DB.EnableProjectFederation(ctx, source.ID, "tester")
+	require.NoError(t, err)
+	destMeta, err := hub.DB.EnableProjectFederation(ctx, dest.ID, "tester")
+	require.NoError(t, err)
+
+	sourceEnroll, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &source.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	destEnroll, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &dest.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	spokeSource, err := spoke.DB.CreateProjectWithUID(ctx, "spoke-source", source.UID)
+	require.NoError(t, err)
+	spokeDest, err := spoke.DB.CreateProjectWithUID(ctx, "spoke-dest", dest.UID)
+	require.NoError(t, err)
+
+	sourceBinding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeSource.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: source.ID, HubProjectUID: source.UID,
+		ReplayHorizonEventID: sourceMeta.ReplayHorizonEventID, PullCursorEventID: sourceMeta.ReplayHorizonEventID - 1, Enabled: true,
+	})
+	require.NoError(t, err)
+	destBinding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeDest.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: dest.ID, HubProjectUID: dest.UID,
+		ReplayHorizonEventID: destMeta.ReplayHorizonEventID, PullCursorEventID: destMeta.ReplayHorizonEventID - 1, Enabled: true,
+	})
+	require.NoError(t, err)
+
+	sourceCreds := config.FederationCredential{HubURL: hub.URL, HubProjectID: source.ID, Token: sourceEnroll.Token}
+	destCreds := config.FederationCredential{HubURL: hub.URL, HubProjectID: dest.ID, Token: destEnroll.Token}
+	require.NoError(t, SyncFederationOnce(ctx, spoke.DB, sourceBinding, sourceCreds))
+	require.NoError(t, SyncFederationOnce(ctx, spoke.DB, destBinding, destCreds))
+
+	spokeMovedBefore, err := spoke.DB.IssueByUID(ctx, moved.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+
+	_, err = spoke.DB.ExecContext(ctx, `UPDATE issues SET title='untouched-local' WHERE uid IN (?,?)`, sourceSibling.UID, destSibling.UID)
+	require.NoError(t, err)
+
+	// Move on hub plus an unrelated edit in dest, creating a mixed move page.
+	_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: moved.ID, FromProjectID: source.ID, ToProjectID: dest.ID, IfMatchRev: moved.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	_, _, _, err = hub.DB.EditIssue(ctx, db.EditIssueParams{IssueID: destBatchSibling.ID, Title: new("batch-updated"), Actor: "tester"})
+	require.NoError(t, err)
+
+	destBinding, err = spoke.DB.FederationBindingByProject(ctx, spokeDest.ID)
+	require.NoError(t, err)
+	counter := &pullMaterializationCounter{Store: spoke.DB}
+	require.NoError(t, SyncFederationOnce(ctx, counter, destBinding, destCreds))
+	require.Zero(t, counter.fullFolds, "pulled move page must use scoped materialization rather than MaterializeFederatedProject")
+
+	spokeMovedAfter, err := spoke.DB.IssueByUID(ctx, moved.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, spokeMovedBefore.ID, spokeMovedAfter.ID)
+	require.Equal(t, spokeDest.ID, spokeMovedAfter.ProjectID)
+
+	comments, err := spoke.DB.CommentsByIssue(ctx, spokeMovedAfter.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "carried note", comments[0].Body)
+	hasLabel, err := spoke.DB.HasLabel(ctx, spokeMovedAfter.ID, "carried")
+	require.NoError(t, err)
+	require.True(t, hasLabel)
+
+	gotBatch, err := spoke.DB.IssueByUID(ctx, destBatchSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "batch-updated", gotBatch.Title)
+
+	gotSourceSib, err := spoke.DB.IssueByUID(ctx, sourceSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "untouched-local", gotSourceSib.Title, "move pull must leave unrelated source sibling untouched")
+
+	gotDestSib, err := spoke.DB.IssueByUID(ctx, destSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "untouched-local", gotDestSib.Title, "move pull must leave unrelated destination sibling untouched")
+}
+
+func TestSyncFederationOnceScopedMoveBackfillForeignEnvelopeStaysScoped(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke := testenv.New(t), testenv.New(t)
+	source, err := hub.DB.CreateProject(ctx, "hub-source-unjoined")
+	require.NoError(t, err)
+	dest, err := hub.DB.CreateProject(ctx, "hub-dest-joined")
+	require.NoError(t, err)
+
+	moved, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "foreign-born", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: moved.ID, Author: "tester", Body: "source discussion"})
+	require.NoError(t, err)
+	destSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "dest-sibling", Author: "tester"})
+	require.NoError(t, err)
+
+	_, err = hub.DB.EnableProjectFederation(ctx, source.ID, "tester")
+	require.NoError(t, err)
+	destMeta, err := hub.DB.EnableProjectFederation(ctx, dest.ID, "tester")
+	require.NoError(t, err)
+	destEnroll, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &dest.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	spokeDest, err := spoke.DB.CreateProjectWithUID(ctx, "spoke-dest-only", dest.UID)
+	require.NoError(t, err)
+	destBinding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeDest.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: dest.ID, HubProjectUID: dest.UID,
+		ReplayHorizonEventID: destMeta.ReplayHorizonEventID, PullCursorEventID: destMeta.ReplayHorizonEventID - 1, Enabled: true,
+	})
+	require.NoError(t, err)
+	destCreds := config.FederationCredential{HubURL: hub.URL, HubProjectID: dest.ID, Token: destEnroll.Token}
+	require.NoError(t, SyncFederationOnce(ctx, spoke.DB, destBinding, destCreds))
+
+	_, err = spoke.DB.ExecContext(ctx, `UPDATE issues SET title='untouched-local' WHERE uid=?`, destSibling.UID)
+	require.NoError(t, err)
+
+	// Move issue from unjoined source into dest; spoke pull backfills source's
+	// foreign-project envelopes alongside the move.
+	_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: moved.ID, FromProjectID: source.ID, ToProjectID: dest.ID, IfMatchRev: moved.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	destBinding, err = spoke.DB.FederationBindingByProject(ctx, spokeDest.ID)
+	require.NoError(t, err)
+	counter := &pullMaterializationCounter{Store: spoke.DB}
+	require.NoError(t, SyncFederationOnce(ctx, counter, destBinding, destCreds))
+	require.Zero(t, counter.fullFolds, "foreign-envelope move backfill must stay scoped")
+
+	gotMoved, err := spoke.DB.IssueByUID(ctx, moved.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, spokeDest.ID, gotMoved.ProjectID)
+	require.Equal(t, "foreign-born", gotMoved.Title)
+	comments, err := spoke.DB.CommentsByIssue(ctx, gotMoved.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "source discussion", comments[0].Body)
+
+	gotDestSib, err := spoke.DB.IssueByUID(ctx, destSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "untouched-local", gotDestSib.Title)
+}
+
 // The exported push phase needs push authority only. In particular, it cannot
 // accidentally start the runner's pull phase after acknowledging local parents.
 func TestPushDirectSpokeWithPushOnlyEnrollment(t *testing.T) {
