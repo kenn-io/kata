@@ -40,16 +40,16 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
 	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
 
-	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "48h", Keep: &keep}})
+	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h", Keep: &keep}})
 
 	require.NoError(t, err)
-	require.Equal(t, api.DaemonSettings{Timezone: zone, Backup: api.DaemonBackupSettings{Dir: folder, Interval: "48h", Retain: "3"}}, status)
+	require.Equal(t, api.DaemonSettings{Timezone: zone, Backup: api.DaemonBackupSettings{Dir: folder, Interval: "24h", Retain: "3"}}, status)
 	require.Equal(t, zone, settings.Timezone())
-	require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "48h", Retain: "3"}}, applied)
+	require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "24h", Retain: "3"}}, applied)
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	require.Equal(t, zone, cfg.Timezone)
-	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "48h", Retain: "3"}, cfg.Backup)
+	require.Equal(t, config.BackupConfig{Dir: folder, Interval: "24h", Retain: "3"}, cfg.Backup)
 
 	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
 	require.NoError(t, err)
@@ -71,6 +71,33 @@ func TestDaemonSettingsSaveValidatesPersistedBackupFolder(t *testing.T) {
 	require.Equal(t, folder, status.Backup.Dir)
 	_, err = os.Stat(filepath.Join(folder, "0123456789ab"))
 	require.NoError(t, err)
+}
+
+func TestDaemonSettingsSaveBackupIntervals(t *testing.T) {
+	for _, tc := range []struct {
+		interval string
+		valid    bool
+	}{
+		{"", true}, {"1h", true}, {"6h", true}, {"12h", true}, {"24h", true}, {"168h", true},
+		{"1s", false}, {"59m", false}, {"2h", false},
+	} {
+		t.Run(tc.interval, func(t *testing.T) {
+			home, path := settingsHome(t, "")
+			settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error { return nil })
+			_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: filepath.Join(home, "backups"), Interval: tc.interval}})
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			var validation *api.APIError
+			require.ErrorAs(t, err, &validation)
+			require.Equal(t, 422, validation.Status)
+			require.Equal(t, "backup.interval", validation.Data["field"])
+			data, readErr := os.ReadFile(path)
+			require.NoError(t, readErr)
+			require.Empty(t, data)
+		})
+	}
 }
 
 func TestDaemonSettingsSaveReportsRecurrenceFailure(t *testing.T) {
