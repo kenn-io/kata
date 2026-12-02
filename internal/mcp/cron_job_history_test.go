@@ -111,6 +111,25 @@ func TestCronJobHistoryPreservesResponse(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
+func TestCronJobHistoryPreservesNullDefinitionWithOrWithoutDiff(t *testing.T) {
+	const raw = `{"versions":[{"actor":null,"current":false,"definition":null,"definition_hlc":{"counter":1,"origin_instance_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAV","physical_ms":1794268800000,"version":1},"event_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW","name":"Corrupt","operation":"updated","updated_at":"2026-11-10T00:00:00Z"}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, raw)
+	}))
+	t.Cleanup(server.Close)
+	client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+	require.NoError(t, err)
+	session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
+	for _, diff := range []bool{false, true} {
+		t.Run(fmt.Sprintf("diff=%t", diff), func(t *testing.T) {
+			result := cronCall(t, session, "cron_job_history", map[string]any{"uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "diff": diff})
+			require.False(t, result.IsError, "%s", result.Content[0].(*sdkmcp.TextContent).Text)
+			require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, `"definition":null`)
+		})
+	}
+}
+
 func TestCronJobHistoryNormalizesFederatedActor(t *testing.T) {
 	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

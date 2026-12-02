@@ -41,10 +41,23 @@ type CronJobHistoryInput struct {
 
 type cronJobHistoryFields generated.CronDefinitionVersion
 
+// cronJobHistoryDefinition keeps a top-level JSON null distinct from an empty
+// object. The generated client uses map[string]any, while encoding/json/v2
+// encodes a nil map as {} by default.
+type cronJobHistoryDefinition map[string]any
+
+func (d cronJobHistoryDefinition) MarshalJSON() ([]byte, error) {
+	if d == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(map[string]any(d))
+}
+
 // CronJobHistoryVersion is a retained job definition and its optional changes.
 type CronJobHistoryVersion struct {
 	cronJobHistoryFields
-	Changes jsontext.Value `json:"changes,omitzero"`
+	Definition cronJobHistoryDefinition `json:"definition"`
+	Changes    jsontext.Value           `json:"changes,omitzero"`
 }
 
 // CronJobHistoryOutput contains a page of job definition history.
@@ -81,6 +94,7 @@ func (h toolHandlers) cronJobHistory(ctx context.Context, _ *sdkmcp.CallToolRequ
 			fields.Actor = &display
 		}
 		out.Versions[i].cronJobHistoryFields = fields
+		out.Versions[i].Definition = cronJobHistoryDefinition(v.Definition)
 	}
 	if in.Diff {
 		page, err := cronHistoryPage(response)
@@ -113,9 +127,15 @@ func cronHistoryPage(in *generated.ListCronVersionsResponseBody) (db.CronVersion
 		out.NextBeforeEventUID = *in.NextBeforeEventUID
 	}
 	for _, v := range in.Versions {
-		definition, err := json.Marshal(v.Definition)
-		if err != nil {
-			return db.CronVersionPage{}, err
+		var definition jsontext.Value
+		if v.Definition == nil {
+			definition = jsontext.Value(`null`)
+		} else {
+			var err error
+			definition, err = json.Marshal(v.Definition)
+			if err != nil {
+				return db.CronVersionPage{}, err
+			}
 		}
 		out.Versions = append(out.Versions, db.CronDefinitionVersion{Name: v.Name, Definition: definition, DeletedAt: v.DeletedAt})
 	}
