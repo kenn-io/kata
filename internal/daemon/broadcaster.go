@@ -25,7 +25,8 @@ const (
 	StreamKindEvent StreamKind = "event"
 	// StreamKindReset carries a purge reset signal; ResetID is non-zero and
 	// Event is nil.
-	StreamKindReset           StreamKind = "reset"
+	StreamKindReset StreamKind = "reset"
+	// StreamKindSettingsChanged carries updated settings to all subscribers.
 	StreamKindSettingsChanged StreamKind = "settings_changed"
 )
 
