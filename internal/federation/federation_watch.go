@@ -46,6 +46,8 @@ type heldResult struct {
 	// again asks the watcher to hold again at once: the hub answered for
 	// other bindings, or the spoke stopped sending it watches.
 	again bool
+	// watched reports that the hub included and authorized this binding.
+	watched bool
 	// quiet reports a clean caught-up watch answer whose hold was refused or
 	// skipped during hold-backoff; the watcher records pull success, skips
 	// interval pulls for sleep, and rejoins the watch after sleep.
@@ -544,9 +546,9 @@ func (g *hubWatchGroup) deliver(answer watchAnswer, members map[*watchMember]boo
 		case quietSleep > 0:
 			return heldResult{advertised: answer.advertised.wait, elapsed: elapsed, sleep: quietSleep, quiet: true}
 		case recoveryProbeClean:
-			return heldResult{again: true}
+			return heldResult{again: true, watched: true}
 		case len(answer.ready) > 0:
-			return heldResult{again: true}
+			return heldResult{again: true, watched: true}
 		default:
 			return heldResult{advertised: answer.advertised.wait, elapsed: elapsed}
 		}

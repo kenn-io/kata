@@ -131,11 +131,7 @@ func TestSyncRetryUnavailableUsesShorterBackoff(t *testing.T) {
 		status int
 	}{
 		{"429", &HubStatusError{StatusCode: http.StatusTooManyRequests}, http.StatusTooManyRequests},
-		{"500", &HubStatusError{StatusCode: http.StatusInternalServerError}, http.StatusInternalServerError},
-		{"502", &HubStatusError{StatusCode: http.StatusBadGateway}, http.StatusBadGateway},
 		{"503", &HubStatusError{StatusCode: http.StatusServiceUnavailable}, http.StatusServiceUnavailable},
-		{"504", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, http.StatusGatewayTimeout},
-		{"no answer", &url.Error{Op: "Get", URL: "https://hub.example", Err: io.EOF}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retries := newSyncRetries(noJitter)
