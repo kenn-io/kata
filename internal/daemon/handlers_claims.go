@@ -807,6 +807,9 @@ func claimForwardError(err error) error {
 		return busy
 	}
 	if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
+		if statusErr.StatusCode == http.StatusBadGateway && hubStatusErrorCode(statusErr) == "hub_credential_rejected" {
+			return api.NewError(http.StatusBadGateway, "hub_credential_rejected", statusErr.Error(), "", nil)
+		}
 		if statusErr.StatusCode == http.StatusUnauthorized || (statusErr.StatusCode == http.StatusForbidden && hubStatusErrorCode(statusErr) == "auth_invalid") {
 			return federationBridgeHubRejection(statusErr.StatusCode)
 		}

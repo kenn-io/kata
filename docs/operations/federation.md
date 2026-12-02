@@ -778,7 +778,8 @@ refused credential.
 
 Queued lease requests retry at most once every 15 minutes after a credential
 refusal, a `404`, a pending response, or a hub or connection failure. A
-credential or hub fix can take up to 15 minutes to take effect. A fresh `401`, `403 auth_invalid`, or `404` sets aside a request
+credential or hub fix can take up to 15 minutes to take effect. A fresh `401`,
+`403 auth_invalid`, or `404` sets aside a request
 after seven days if this client has no recorded acceptance. A pending response
 keeps the request queued until the hub grants or denies it. Hub and connection
 failures do not set a request aside. Setting aside a request is local and does
