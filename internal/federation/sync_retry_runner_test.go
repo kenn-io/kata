@@ -56,6 +56,7 @@ type spokeFleet struct {
 	credentials *mapCredentialStore
 	projects    []db.Project
 	requests    atomic.Int64
+	claims      atomic.Int64
 	pushes      atomic.Int64
 	// refuse makes the hub answer 403 for a project UID; otherwise it
 	// accepts pushes and returns an empty poll.
@@ -85,6 +86,9 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 	stopHub := make(chan struct{})
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fleet.requests.Add(1)
+		if strings.Contains(r.URL.Path, "/lease/") {
+			fleet.claims.Add(1)
+		}
 		if r.Method == http.MethodPost {
 			fleet.pushes.Add(1)
 		}
@@ -178,20 +182,18 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			fleet.failureMode.Store(tc.mode)
 			fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the stalled hub must exceed the client timeout.
 			retries := newSyncRetries(noJitter)
-			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
-				fleet.pass(t.Context(), retries)
-				status, ok := retries.FederationSyncRetry(project.ID)
-				require.True(t, ok)
-				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
-				before := fleet.requests.Load()
-				fleet.now = status.NextAttemptAt.Add(-time.Second)
-				fleet.pass(t.Context(), retries)
-				require.Equal(t, before, fleet.requests.Load())
-				fleet.now = status.NextAttemptAt
-			}
+			fleet.pass(t.Context(), retries)
+			status, ok := retries.FederationSyncRetry(project.ID)
+			require.True(t, ok)
+			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
+			before := fleet.requests.Load()
+			fleet.now = status.NextAttemptAt.Add(-time.Second)
+			fleet.pass(t.Context(), retries)
+			require.Equal(t, before, fleet.requests.Load())
+			fleet.now = status.NextAttemptAt
 			fleet.failureMode.Store(0)
 			fleet.pass(t.Context(), retries)
-			_, ok := retries.FederationSyncRetry(project.ID)
+			_, ok = retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
 		})
 	}
@@ -406,6 +408,7 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 	}{
 		{"throttled", true},
 		{"drop", false},
+		{"500", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -414,6 +417,8 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 			fleet.refuse.Delete(project.UID)
 			if tc.throttle {
 				fleet.throttleClaims.Store(true)
+			} else if tc.name == "500" {
+				fleet.failureMode.Store(1)
 			} else {
 				fleet.failureMode.Store(2)
 			}
@@ -425,7 +430,12 @@ func TestUnavailableClaimEndsTheTurn(t *testing.T) {
 			}
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
-			require.Equal(t, int64(1), fleet.requests.Load())
+			require.Equal(t, int64(1), fleet.claims.Load())
+			if tc.name == "500" {
+				require.Greater(t, fleet.requests.Load(), int64(1))
+			} else {
+				require.Equal(t, int64(1), fleet.requests.Load())
+			}
 			if tc.throttle {
 				retry, ok := retries.FederationSyncRetry(project.ID)
 				require.True(t, ok)

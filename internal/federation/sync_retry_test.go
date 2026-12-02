@@ -7,10 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -209,27 +209,48 @@ func TestSyncRetryClassification(t *testing.T) {
 
 func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		err  error
-	}{{"short body", io.ErrUnexpectedEOF}, {"stalled body", context.DeadlineExceeded}} {
+		name   string
+		stall  bool
+		cancel bool
+	}{
+		{"short body", false, false},
+		{"stalled body", true, false},
+		{"canceled context", true, true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := replicationBody{ReadCloser: io.NopCloser(iotest.ErrReader(tc.err)), ctx: t.Context()}
-			_, err := io.ReadAll(body)
-			require.ErrorIs(t, err, tc.err)
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Length", "10")
+				_, _ = w.Write([]byte("short"))
+				w.(http.Flusher).Flush()
+				if tc.stall {
+					<-r.Context().Done()
+				}
+			}))
+			t.Cleanup(hub.Close)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, hub.URL, nil)
+			require.NoError(t, err)
+			doer := replicationDoer{client: &http.Client{Timeout: 100 * time.Millisecond}}
+			resp, err := doer.Do(ctx, req)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			if tc.cancel {
+				cancel()
+			}
+			_, err = io.ReadAll(resp.Body)
+			require.Error(t, err)
+			if tc.cancel {
+				require.ErrorIs(t, err, context.Canceled)
+				require.NotErrorIs(t, err, errIncompleteHubResponse)
+				return
+			}
 			require.ErrorIs(t, err, errIncompleteHubResponse)
 			reason, status, _ := classifySyncRetry(err)
 			require.Equal(t, syncRetryUnavailable, reason)
 			require.Zero(t, status)
 		})
 	}
-}
-
-func TestReplicationBodyCanceledDoesNotBackOff(t *testing.T) {
-	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-	defer cancel()
-	body := replicationBody{ReadCloser: io.NopCloser(iotest.ErrReader(context.DeadlineExceeded)), ctx: ctx}
-	_, err := io.ReadAll(body)
-	require.Equal(t, context.DeadlineExceeded, err)
 }
 
 func TestSyncRetryResets(t *testing.T) {
