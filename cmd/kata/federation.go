@@ -2545,10 +2545,11 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
-		syncKey := "last_sync"
-		var lastPush string
+		lastSync := status.LastSuccessfulSyncAt
+		var inboundThrough, lastPush string
 		if status.Relay {
-			syncKey = "inbound_through"
+			lastSync = latestFederationStatusTime(status.LastSyncAt, status.LastPullSuccessAt, status.LastPushSuccessAt)
+			inboundThrough = formatFederationStatusTime(status.LastSuccessfulSyncAt)
 			if status.LastPushSuccessAt != nil {
 				lastPush = formatFederationStatusTime(status.LastPushSuccessAt)
 			}
@@ -2568,8 +2569,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("pull_cursor", strconv.FormatInt(status.PullCursorEventID, 10)),
 			agentRowField("push_cursor", strconv.FormatInt(status.PushCursorEventID, 10)),
 			agentRowField("pending_push", strconv.FormatInt(status.PendingPushCount, 10)),
-			agentRowField(syncKey, formatFederationStatusTime(status.LastSuccessfulSyncAt)),
-			agentOptionalRowField("last_push_success", &lastPush),
+			agentRowField("last_sync", formatFederationStatusTime(lastSync)),
 			agentRowField("last_error", formatFederationStatusError(status.LastErrorAt, status.LastError)),
 			agentRowField("live_leases", strconv.FormatInt(status.LiveClaimCount, 10)),
 			agentRowField("pending_leases", strconv.FormatInt(status.PendingClaimCount, 10)),
@@ -2586,6 +2586,8 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentOptionalRowField("relay_checkpoint_error", &checkpointError),
 			agentRowField("unresolved_violations", strconv.FormatInt(status.UnresolvedViolationCount, 10)),
 			agentRowField("recent_violations", strconv.FormatInt(status.RecentViolationCount, 10)),
+			agentOptionalRowField("inbound_through", &inboundThrough),
+			agentOptionalRowField("last_push_success", &lastPush),
 		); err != nil {
 			return err
 		}
@@ -2639,4 +2641,14 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 		}
 	}
 	return nil
+}
+
+func latestFederationStatusTime(times ...*time.Time) *time.Time {
+	var latest *time.Time
+	for _, at := range times {
+		if at != nil && (latest == nil || at.After(*latest)) {
+			latest = at
+		}
+	}
+	return latest
 }
