@@ -56,6 +56,42 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 	require.NotEqual(t, artifact.Digest, alternate.Digest)
 	_, err = artifacts.StoredEmbeddingArtifact(ctx, project.UID, alternate.Digest)
 	require.ErrorIs(t, err, db.ErrNotFound, "same compatible recipe/input with different exact bytes is a miss")
+	durable, err = artifacts.RetainEmbeddingArtifact(ctx, alternate)
+	require.NoError(t, err)
+	require.True(t, durable)
+	otherRecipe := identity
+	otherRecipe.Model = "different-model"
+	other, err := embedding.NewArtifact(otherRecipe, input, [][]float32{{1, 0}, {0, 1}})
+	require.NoError(t, err)
+	durable, err = artifacts.RetainEmbeddingArtifact(ctx, other)
+	require.NoError(t, err)
+	require.True(t, durable)
+	candidateIdentity := identity
+	candidateIdentity.InputHash = artifact.InputHash
+	var candidates []embedding.ArtifactManifest
+	for candidate, err := range artifacts.EmbeddingArtifactCandidates(ctx, candidateIdentity) {
+		require.NoError(t, err)
+		candidates = append(candidates, candidate)
+	}
+	require.ElementsMatch(t, []embedding.ArtifactManifest{artifact.Manifest(), alternate.Manifest(), other.Manifest()}, candidates)
+	for candidate, err := range artifacts.EmbeddingArtifactCandidates(ctx, candidateIdentity) {
+		require.NoError(t, err)
+		require.NotEmpty(t, candidate.Digest)
+		break
+	}
+	for _, change := range []func(*embedding.ArtifactIdentity){
+		func(i *embedding.ArtifactIdentity) { i.ProjectUID = "00000000000000000000000001" },
+		func(i *embedding.ArtifactIdentity) { i.IssueUID = "00000000000000000000000002" },
+		func(i *embedding.ArtifactIdentity) { i.InputHash = strings.Repeat("0", 64) },
+		func(i *embedding.ArtifactIdentity) { i.RecipeFingerprint = strings.Repeat("0", 64) },
+	} {
+		query := candidateIdentity
+		change(&query)
+		for _, err := range artifacts.EmbeddingArtifactCandidates(ctx, query) {
+			require.NoError(t, err)
+			t.Fatal("unexpected candidate")
+		}
+	}
 	bad := artifact
 	bad.Chunks = bad.Chunks[:1]
 	_, err = artifacts.RetainEmbeddingArtifact(ctx, bad)
@@ -65,6 +101,9 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 	require.ErrorIs(t, err, db.ErrNotFound)
 	_, err = artifacts.EmbeddingArtifactManifests(hidden, project.UID, 10)
 	require.ErrorIs(t, err, db.ErrNotFound)
+	for _, err := range artifacts.EmbeddingArtifactCandidates(hidden, candidateIdentity) {
+		require.ErrorIs(t, err, db.ErrNotFound)
+	}
 	_, err = artifacts.RetainEmbeddingArtifact(hidden, artifact)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	// Valid vectors above PostgreSQL's halfvec dimension limit remain portable.

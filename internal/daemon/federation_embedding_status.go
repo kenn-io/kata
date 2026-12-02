@@ -80,43 +80,93 @@ func federationEmbeddingStatus(ctx context.Context, cfg ServerConfig, project db
 			status.Reason, status.LastError = "producer_unavailable", failure.Message
 		}
 	}
+	inputHashes := make(map[string]string)
+	healthy := make(map[string]string)
+	firstHealthy := ""
 	for _, manifest := range manifests {
-		issue, err := cfg.DB.IssueByUID(ctx, manifest.IssueUID, db.IncludeDeletedNo)
-		if errors.Is(err, db.ErrNotFound) {
-			continue
+		inputHash, found := inputHashes[manifest.IssueUID]
+		if !found {
+			issue, err := cfg.DB.IssueByUID(ctx, manifest.IssueUID, db.IncludeDeletedNo)
+			if errors.Is(err, db.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if issue.ProjectID != project.ID {
+				continue
+			}
+			inputHash = embedding.ArtifactInputHash(embedding.EmbedText(issue.Title, issue.Body))
+			inputHashes[manifest.IssueUID] = inputHash
 		}
-		if err != nil {
-			return nil, err
-		}
-		if issue.ProjectID != project.ID {
-			continue
-		}
-		artifact := api.FederationEmbeddingArtifactStatus{IssueUID: manifest.IssueUID, Digest: manifest.Digest, State: "reused"}
-		if manifest.ProducerInstanceUID == cfg.DB.InstanceUID() {
-			artifact.State = "generated"
-		}
-		matchesRecipe := false
-		if localRecipe != nil {
-			received := manifest.ArtifactIdentity
-			expected := *localRecipe
-			received.ProjectUID, received.IssueUID, received.InputHash, received.ProducerInstanceUID = "", "", "", ""
-			expected.ProjectUID, expected.IssueUID, expected.InputHash, expected.ProducerInstanceUID = "", "", "", ""
-			matchesRecipe = received == expected
-		}
-		switch {
-		case manifest.InputHash != embedding.ArtifactInputHash(embedding.EmbedText(issue.Title, issue.Body)):
-			artifact.State, artifact.Reason = "incompatible", "input_changed"
-		case cfg.VectorIndex == nil || cfg.Embedder == nil || !cfg.VectorIndex.ArtifactDimensionsSupported(manifest.Dimensions):
-			artifact.State, artifact.Reason = "stored_unindexed", "index_unavailable"
-		case !matchesRecipe:
-			artifact.State, artifact.Reason = "incompatible", "recipe_mismatch"
-		case cfg.VectorIndex.ArtifactRejected(manifest.Digest):
-			artifact.State, artifact.Reason = "incompatible", "invalid_artifact"
-		}
+		artifact := classifyEmbeddingArtifact(cfg, localRecipe, inputHash, manifest)
 		status.Artifacts = append(status.Artifacts, artifact)
-		if status.State == "waiting" || status.State == "unconfigured" {
-			status.State = artifact.State
+		if artifact.State == "generated" || artifact.State == "reused" {
+			if healthy[artifact.IssueUID] == "" {
+				healthy[artifact.IssueUID] = artifact.State
+			}
+			if firstHealthy == "" {
+				firstHealthy = artifact.State
+			}
 		}
 	}
+	if status.Limited && localRecipe != nil && cfg.VectorIndex != nil {
+		checked := make(map[string]bool)
+		for _, artifact := range status.Artifacts {
+			if healthy[artifact.IssueUID] != "" || checked[artifact.IssueUID] {
+				continue
+			}
+			checked[artifact.IssueUID] = true
+			identity := *localRecipe
+			identity.ProjectUID, identity.IssueUID, identity.InputHash = project.UID, artifact.IssueUID, inputHashes[artifact.IssueUID]
+			for candidate, err := range artifacts.EmbeddingArtifactCandidates(ctx, identity) {
+				if err != nil {
+					return nil, err
+				}
+				state := classifyEmbeddingArtifact(cfg, localRecipe, identity.InputHash, candidate).State
+				if state == "generated" || state == "reused" {
+					healthy[artifact.IssueUID] = state
+					if firstHealthy == "" {
+						firstHealthy = state
+					}
+					break
+				}
+			}
+		}
+	}
+	for _, artifact := range status.Artifacts {
+		if healthy[artifact.IssueUID] == "" {
+			status.State = artifact.State
+			return status, nil
+		}
+	}
+	if firstHealthy != "" {
+		status.State = firstHealthy
+	}
 	return status, nil
+}
+
+func classifyEmbeddingArtifact(cfg ServerConfig, localRecipe *embedding.ArtifactIdentity, inputHash string, manifest embedding.ArtifactManifest) api.FederationEmbeddingArtifactStatus {
+	artifact := api.FederationEmbeddingArtifactStatus{IssueUID: manifest.IssueUID, Digest: manifest.Digest, State: "reused"}
+	if manifest.ProducerInstanceUID == cfg.DB.InstanceUID() {
+		artifact.State = "generated"
+	}
+	matchesRecipe := false
+	if localRecipe != nil {
+		received, expected := manifest.ArtifactIdentity, *localRecipe
+		received.ProjectUID, received.IssueUID, received.InputHash, received.ProducerInstanceUID = "", "", "", ""
+		expected.ProjectUID, expected.IssueUID, expected.InputHash, expected.ProducerInstanceUID = "", "", "", ""
+		matchesRecipe = received == expected
+	}
+	switch {
+	case manifest.InputHash != inputHash:
+		artifact.State, artifact.Reason = "incompatible", "input_changed"
+	case cfg.VectorIndex == nil || cfg.Embedder == nil || !cfg.VectorIndex.ArtifactDimensionsSupported(manifest.Dimensions):
+		artifact.State, artifact.Reason = "stored_unindexed", "index_unavailable"
+	case !matchesRecipe:
+		artifact.State, artifact.Reason = "incompatible", "recipe_mismatch"
+	case cfg.VectorIndex.ArtifactRejected(manifest.Digest):
+		artifact.State, artifact.Reason = "incompatible", "invalid_artifact"
+	}
+	return artifact
 }

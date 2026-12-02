@@ -245,6 +245,36 @@ func (d *Store) EmbeddingArtifactManifests(ctx context.Context, projectUID strin
 	return manifests, err
 }
 
+// EmbeddingArtifactCandidates streams durable manifests matching an issue's input and recipe fingerprint.
+func (d *Store) EmbeddingArtifactCandidates(ctx context.Context, identity embedding.ArtifactIdentity) iter.Seq2[embedding.ArtifactManifest, error] {
+	if !db.ProjectAttributionVisible(ctx, identity.ProjectUID) {
+		return func(yield func(embedding.ArtifactManifest, error) bool) {
+			yield(embedding.ArtifactManifest{}, db.ErrNotFound)
+		}
+	}
+	query := `SELECT a.manifest FROM federation_embedding_artifacts a
+ JOIN projects p ON p.uid=a.project_uid
+ JOIN issues i ON i.uid=a.issue_uid AND i.project_id=p.id
+ WHERE a.project_uid=? AND a.issue_uid=? AND a.input_hash=? AND a.recipe_fingerprint=?
+ AND a.staging_expires_at IS NULL AND p.deleted_at IS NULL AND i.deleted_at IS NULL
+ ORDER BY a.digest`
+	scan := func(rows *sql.Rows) (embedding.ArtifactManifest, error) {
+		var raw string
+		var manifest embedding.ArtifactManifest
+		if err := rows.Scan(&raw); err != nil {
+			return manifest, err
+		}
+		if err := json.Unmarshal([]byte(raw), &manifest, json.RejectUnknownMembers(true)); err != nil {
+			return manifest, err
+		}
+		if manifest.ProjectUID != identity.ProjectUID || manifest.IssueUID != identity.IssueUID || manifest.InputHash != identity.InputHash || manifest.RecipeFingerprint != identity.RecipeFingerprint {
+			return manifest, db.ErrFederationIngestValidation
+		}
+		return manifest, embedding.ValidateArtifactManifest(manifest)
+	}
+	return streamRows(ctx, d.readQ, "embedding artifact candidates", query, []any{identity.ProjectUID, identity.IssueUID, identity.InputHash, identity.RecipeFingerprint}, scan)
+}
+
 // ExportEmbeddingArtifacts uses the export snapshot and selected project fence.
 func (d *Store) ExportEmbeddingArtifacts(ctx context.Context, filter db.ExportFilter, issueUIDs ...string) iter.Seq2[db.ImportRecord, error] {
 	args := []any{}
