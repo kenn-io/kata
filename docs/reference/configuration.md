@@ -935,10 +935,12 @@ Restarting clears the retry schedule and skips hub checks for mappings already
 bound with matching credentials.
 
 Changing a named catalog entry's URL does not silently rewrite existing spoke
-bindings. For a config-managed spoke, reconciliation reports `binding_conflict`
-and changes nothing during the window after you edit the catalog and before you
-rebind, including after a restart. Resolve that expected migration state
-explicitly:
+bindings. For a config-managed spoke, reconciliation first checks the changed
+mapping with the hub at the new URL. While that hub is unreachable, status
+reports `hub_unavailable` and retries continue. Once it responds,
+reconciliation reports `binding_conflict`. Local data stays unchanged after you
+edit the catalog and before you rebind, including after a restart. Resolve that
+expected migration state explicitly:
 
 ```sh
 kata federation rebind spoke-project --hub team-hub

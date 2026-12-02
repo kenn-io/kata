@@ -1669,9 +1669,12 @@ changes, Kata refuses the replacement. Shared cron definitions and run
 observations use the ordinary federation binding and stable project identity,
 so rebind needs no cron-specific step.
 
-On a config-managed spoke, reconciliation reports `binding_conflict` and
-changes nothing between the catalog edit and a successful rebind, including
-across a restart. Running `rebind` resolves that state without reenrolling,
+On a config-managed spoke, reconciliation first checks the changed mapping
+with the hub at the new URL. While that hub is unreachable, status reports
+`hub_unavailable` and retries continue. Once it responds, reconciliation
+reports `binding_conflict`. Local data stays unchanged between the catalog edit
+and a successful rebind, including across a restart. Running `rebind` resolves
+that state without reenrolling,
 rotating the enrollment token, resetting cursors, altering capabilities or
 actors, or running a database migration. If an earlier run updated the two
 local stores only partially, repeating the same command resumes safely.
