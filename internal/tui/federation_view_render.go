@@ -666,7 +666,7 @@ func renderFederationRow(row FederationProjectStatus, highlight bool, width int)
 
 func federationRowLayout(project, hub, actor, push, pending, sync, badges string, width int, highlight bool) string {
 	const (
-		hubW     = 22
+		hubW     = 19
 		actorW   = 12
 		pushW    = 6
 		pendingW = 7
