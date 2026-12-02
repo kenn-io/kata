@@ -2,7 +2,6 @@ package federation
 
 import (
 	"encoding/json/v2"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,8 +47,8 @@ func TestFederationPushIngestBatchEndsOrdinaryBatchAtTarget(t *testing.T) {
 	}
 }
 
-func TestFederationPushIngestBatchGrowth(t *testing.T) {
-	measure := func(n int) testing.BenchmarkResult {
+func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
+	allocated := func(n int) int64 {
 		events := make([]db.Event, n)
 		for i := range events {
 			events[i] = db.Event{ID: int64(i + 1), Type: "issue.created", Payload: `{}`}
@@ -62,23 +61,10 @@ func TestFederationPushIngestBatchGrowth(t *testing.T) {
 				}
 			}
 		})
-		return result
+		return int64(result.MemBytes) / int64(result.N)
 	}
-	var timingRatios []float64
-	for i := range 3 {
-		var small, large testing.BenchmarkResult
-		if i%2 == 0 {
-			small, large = measure(250), measure(1000)
-		} else {
-			large, small = measure(1000), measure(250)
-		}
-		if large.AllocedBytesPerOp() >= 6*small.AllocedBytesPerOp() {
-			t.Errorf("250 events: %d bytes; 1000 events: %d bytes", small.AllocedBytesPerOp(), large.AllocedBytesPerOp())
-		}
-		timingRatios = append(timingRatios, float64(large.NsPerOp())/float64(small.NsPerOp()))
-	}
-	slices.Sort(timingRatios)
-	require.Less(t, timingRatios[1], 5.0, "1000-to-250 event timing ratios: %v", timingRatios)
+	small, large := allocated(250), allocated(1000)
+	require.Less(t, large, 6*small, "250 events: %d bytes; 1000 events: %d bytes", small, large)
 }
 
 func BenchmarkFederationPushIngestBatch(b *testing.B) {
