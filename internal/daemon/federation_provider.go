@@ -192,7 +192,7 @@ func requireBoundProviderReplica(ctx context.Context, store db.Storage, project 
 func FederationProviderReplicaBound(ctx context.Context, store db.Storage, project db.Project, saved config.FederationManagedCredentialReservation) bool {
 	binding, err := requireBoundProviderReplica(ctx, store, project, saved)
 	return err == nil && binding.Enabled && strings.TrimSpace(binding.Actor) == strings.TrimSpace(saved.Credential.Actor) &&
-		binding.PushEnabled == slices.Contains(strings.Split(saved.Credential.Capabilities, ","), "push")
+		binding.PushEnabled == federationCapabilitiesContain(saved.Credential.Capabilities, "push")
 }
 
 // changeFederationProviderIntent releases the saved request, then saves a new

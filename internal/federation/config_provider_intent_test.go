@@ -24,13 +24,13 @@ import (
 )
 
 type intentChangeFixture struct {
-	store         db.Storage
-	credentials   config.FederationManagedCredentialStore
-	hub           *fakeHub
-	catalog       config.CatalogDaemonConfig
-	mapping       config.FederationProjectConfig
-	log           string
-	metadataCalls *atomic.Int32
+	store       db.Storage
+	credentials config.FederationManagedCredentialStore
+	hub         *fakeHub
+	catalog     config.CatalogDaemonConfig
+	mapping     config.FederationProjectConfig
+	log         string
+	metadata    *atomic.Int32
 }
 
 func newIntentChangeFixture(t *testing.T, intent federationprovider.Intent) *intentChangeFixture {
@@ -42,9 +42,9 @@ func newIntentChangeFixture(t *testing.T, intent federationprovider.Intent) *int
 	t.Setenv("KATA_TEST_PROVIDER_RELEASE_DECISION", "released")
 	log := filepath.Join(t.TempDir(), "provider-requests.jsonl")
 	t.Setenv("KATA_TEST_PROVIDER_LOG", log)
-	metadataCalls := new(atomic.Int32)
+	metadata := new(atomic.Int32)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		metadataCalls.Add(1)
+		metadata.Add(1)
 		if r.Header.Get("Authorization") == "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -63,7 +63,7 @@ func newIntentChangeFixture(t *testing.T, intent federationprovider.Intent) *int
 	catalog := config.CatalogDaemonConfig{Name: "team-hub", URL: server.URL + "/tasks"}
 	return &intentChangeFixture{
 		store: openReconcileStore(t), credentials: config.DefaultFederationCredentialStore(), hub: newFakeHub(),
-		catalog: catalog, log: log, metadataCalls: metadataCalls,
+		catalog: catalog, log: log, metadata: metadata,
 		mapping: config.FederationProjectConfig{
 			Hub: catalog.Name, SpokeProject: "spoke-project", HubProject: "hub-project", Intent: intent,
 			CredentialProvider: []string{executable, "-test.run=^TestReconcileProviderProcess$"},
@@ -156,10 +156,10 @@ func TestReconcileProviderUpgradesReadOnlyReplicaInPlace(t *testing.T) {
 	assert.Equal(t, original.SpokeInstanceUID, requests[2].SpokeInstanceUID)
 	assert.Equal(t, requests[0].Project, requests[2].Project)
 
-	beforeMetadata := f.metadataCalls.Load()
+	beforeMetadata := f.metadata.Load()
 	require.NoError(t, f.reconcile(t, federationprovider.IntentCollaborate))
 	assert.Len(t, f.requests(t), 3, "a ready request is reused after restart")
-	assert.Equal(t, beforeMetadata, f.metadataCalls.Load(), "restart reuses the completed binding")
+	assert.Equal(t, beforeMetadata, f.metadata.Load(), "restart reuses the completed binding")
 	assert.Zero(t, f.hub.resolveCalls)
 	assert.Empty(t, f.hub.enrollmentCalls)
 	_, restarted := f.binding(t)
@@ -173,11 +173,11 @@ func TestReconcileProviderMissingToken(t *testing.T) {
 	missing := saved
 	missing.Credential.Token = ""
 	require.NoError(t, f.credentials.ReplaceManagedFederationCredential(t.Context(), saved, missing))
-	beforeMetadata := f.metadataCalls.Load()
+	beforeMetadata := f.metadata.Load()
 	err := f.reconcile(t, federationprovider.IntentReadOnly)
 	require.ErrorIs(t, err, federation.ErrHubUnavailable)
 	require.EqualError(t, err, "read approved federation metadata")
-	assert.Equal(t, beforeMetadata+1, f.metadataCalls.Load())
+	assert.Equal(t, beforeMetadata+1, f.metadata.Load())
 }
 
 func TestReconcileProviderDowngradeWaitsForLocalWork(t *testing.T) {
