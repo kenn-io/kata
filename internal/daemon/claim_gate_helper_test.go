@@ -206,16 +206,16 @@ func TestClaimGateHelperRelayOfflineResponseFallsBackToCachedClaim(t *testing.T)
 
 func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) {
 	tests := []struct {
-		name            string
-		relayRetryAfter string
-		rootStatus      int
-		rootCode        string
-		offline         bool
-		wantStatus      int
-		wantCode        string
+		name                 string
+		directBusyRetryAfter string
+		rootStatus           int
+		rootCode             string
+		offline              bool
+		wantStatus           int
+		wantCode             string
 	}{
 		{name: "offline root uses leaf cached lease", offline: true},
-		{name: "plain busy uses cached lease", rootStatus: 429, relayRetryAfter: "60"},
+		{name: "plain busy uses cached lease", rootStatus: 429, directBusyRetryAfter: "60"},
 		{name: "coded busy remains an error", rootStatus: 429, rootCode: "server_busy", wantStatus: 429, wantCode: "server_busy"},
 		{name: "older relay refusal remains an error", rootStatus: 429, rootCode: "hub_claim_failed", wantStatus: 429, wantCode: "hub_claim_failed"},
 		{name: "credential rejection remains an error", rootStatus: 401, wantStatus: 502, wantCode: "hub_credential_rejected"},
@@ -260,7 +260,7 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 			relay2 := newClaimGateHelperStatusServer(t, relay2Store, relay2Project.ID, issue.UID)
 			t.Cleanup(relay2.Close)
 			enableClaimGateHelperSpoke(t, leafStore, leafProject, relay2.URL, relay2Project.ID)
-			if tt.relayRetryAfter != "" {
+			if tt.directBusyRetryAfter != "" {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease", relay2.URL, relay2Project.ID, issue.UID), nil)
 				require.NoError(t, err)
 				req.Header.Set("Authorization", "Bearer claim-helper-token")
@@ -268,7 +268,7 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 				require.NoError(t, err)
 				defer func() { _ = resp.Body.Close() }()
 				require.Equal(t, 429, resp.StatusCode)
-				require.Equal(t, tt.relayRetryAfter, resp.Header.Get("Retry-After"))
+				require.Equal(t, tt.directBusyRetryAfter, resp.Header.Get("Retry-After"))
 				var envelope struct {
 					Error struct {
 						Code string `json:"code"`
@@ -615,17 +615,18 @@ func TestClaimGateHubResponseBoundary(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("status-%d-relays-%d-%s", tc.status, tc.relays, tc.body), func(t *testing.T) {
 			root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if tc.body == "complete" {
+				switch tc.body {
+				case "complete":
 					w.WriteHeader(tc.status)
 					_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
-				} else if tc.body == "oversized" {
+				case "oversized":
 					w.WriteHeader(tc.status)
 					code := "hub_credential_rejected"
 					if tc.status == 429 {
 						code = "hub_claim_failed"
 					}
 					_, _ = w.Write([]byte(`{"error":{"message":"` + strings.Repeat("x", 4096) + `","code":"` + code + `"}}`))
-				} else {
+				default:
 					w.Header().Set("Content-Length", "100")
 					w.WriteHeader(tc.status)
 					_, _ = w.Write([]byte(`{"error":{"code":"server_`))

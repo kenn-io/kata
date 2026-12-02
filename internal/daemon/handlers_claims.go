@@ -814,11 +814,7 @@ func claimForwardError(err error) error {
 			return federationBridgeHubRejection(http.StatusUnauthorized)
 		}
 		if statusErr.StatusCode == http.StatusTooManyRequests && !statusErr.Partial && hubStatusErrorCode(statusErr) == "" {
-			failure := api.NewError(http.StatusTooManyRequests, "", http.StatusText(statusErr.StatusCode), "", nil)
-			if statusErr.RetryAfter != "" {
-				return huma.ErrorWithHeaders(failure, http.Header{"Retry-After": []string{statusErr.RetryAfter}})
-			}
-			return failure
+			return api.NewError(http.StatusTooManyRequests, "", http.StatusText(statusErr.StatusCode), "", nil)
 		}
 		if statusErr.StatusCode == http.StatusServiceUnavailable && hubStatusErrorCode(statusErr) == "federation_offline" {
 			return api.NewError(http.StatusServiceUnavailable, "federation_offline", statusErr.Error(), "", nil)
@@ -883,7 +879,6 @@ type claimHubStatusError struct {
 	Path       string
 	StatusCode int
 	Body       string
-	RetryAfter string
 	Partial    bool
 }
 
@@ -1319,7 +1314,7 @@ func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response
 		if len(body) > 4096 {
 			body = body[:4096]
 		}
-		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)), RetryAfter: resp.Header.Get("Retry-After"), Partial: partial}
+		return nil, &claimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body)), Partial: partial}
 	}
 	return resp, nil
 }

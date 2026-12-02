@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-11-30
+last_edited: 2026-12-01
 ---
 
 # HTTP API schema
@@ -83,7 +83,7 @@ scripts, branch on `code` instead of matching `message` or `hint`.
 
 HTTP 429 with code `server_busy` means an upstream hub refused the request
 because it is busy. The message names the hub. A `Retry-After` header, when
-present, states when to retry. The lease-status route forwards a plain 429 without an error code.
+present, states when to retry.
 
 ```json
 {"error":{"code":"project_not_initialized","message":"no .kata.toml ancestor and no git ancestor","hint":"run \"kata init --project <name>\" in the workspace root, or pass --project <name>"}}
