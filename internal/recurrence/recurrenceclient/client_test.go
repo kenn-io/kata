@@ -1,6 +1,9 @@
 package recurrenceclient
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,7 +11,37 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/pkg/client/generated"
 )
+
+func TestStartFallbackTimezone(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		zone         string
+		wantFallback bool
+	}{
+		{name: "explicit zone", zone: "Europe/Paris"},
+		{name: "daemon default", wantFallback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				if tc.wantFallback {
+					assert.Equal(t, "Asia/Tokyo", body["fallback_timezone"])
+				} else {
+					assert.NotContains(t, body, "fallback_timezone")
+				}
+				w.WriteHeader(http.StatusCreated)
+			}))
+			defer srv.Close()
+			api, err := generated.NewDefaultClient(srv.URL)
+			require.NoError(t, err)
+			err = Start(t.Context(), api, 1, "abcd", Template{Title: "Example"}, Terms{Zone: tc.zone, FallbackZone: "Asia/Tokyo"}, nil)
+			require.NoError(t, err)
+		})
+	}
+}
 
 func TestResolveLocalZone(t *testing.T) {
 	link := func(t *testing.T, target string) string {

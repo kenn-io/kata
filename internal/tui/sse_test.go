@@ -222,7 +222,8 @@ func TestSSE_ReconnectSendsLastEventID(t *testing.T) {
 			if connects == 1 {
 				// The body ends after one frame, which drops the connection.
 				frame := formatSSEFrame(5, "issue.created",
-					`{"type":"issue.created","project_id":7}`)
+					`{"type":"issue.created","project_id":7}`) +
+					"event: daemon.settings_changed\ndata: {\"timezone\":\"UTC\"}\n\n"
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(frame))}, nil
 			}
 			if connects == 2 {
@@ -246,9 +247,9 @@ func TestSSE_ReconnectSendsLastEventID(t *testing.T) {
 			close(done)
 		}()
 
-		// Wait for the first event to arrive.
+		// The settings frame refreshes the cache without losing the cursor.
 		for {
-			if _, ok := drainOne(t, ch).(eventReceivedMsg); ok {
+			if _, ok := drainOne(t, ch).(resetRequiredMsg); ok {
 				break
 			}
 		}

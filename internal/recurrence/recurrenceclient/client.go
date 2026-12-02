@@ -245,11 +245,15 @@ func Active(ctx context.Context, api *generated.Client, projectID int64, id *int
 // revision inside the transaction that moves its date.
 func Start(ctx context.Context, api *generated.Client, projectID int64, ref string, tpl Template, terms Terms, ifMatch *string) error {
 	body := tpl.Body
+	fallbackZone := ""
+	if terms.Zone == "" {
+		fallbackZone = terms.FallbackZone
+	}
 	response, callErr := api.CreateRecurrenceWithResponse(ctx, &generated.CreateRecurrenceRequestOptions{
 		PathParams: &generated.CreateRecurrencePath{ProjectID: projectID},
 		Header:     &generated.CreateRecurrenceHeaders{IfMatch: ifMatch},
 		Body: &generated.CreateRecurrenceBody{
-			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: optionalZone(terms.Zone), FallbackTimezone: optionalZone(terms.FallbackZone), InitialIssueRef: &ref,
+			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: optionalZone(terms.Zone), FallbackTimezone: optionalZone(fallbackZone), InitialIssueRef: &ref,
 			Template: generated.RecurrenceTemplateInput{
 				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels,
 			},

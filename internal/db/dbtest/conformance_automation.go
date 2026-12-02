@@ -299,14 +299,25 @@ func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 	require.NoError(t, err)
 	require.Nil(t, updated.NextOccurrenceKey)
 	require.Equal(t, "America/New_York", updated.Timezone)
+	require.Equal(t, rec.Revision+1, updated.Revision)
+	explicit := "UTC"
+	_, err = d.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: rec.ID, IfMatchRev: rec.Revision, Actor: "tester", Update: db.RecurrenceUpdate{Timezone: &explicit, ClearFallbackTimezone: true}})
+	var conflict *db.RevisionConflictError
+	require.ErrorAs(t, err, &conflict)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
+	unchanged, err := d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	require.Equal(t, updated.Revision, unchanged.Revision)
+	require.Equal(t, updated.UpdatedAt, unchanged.UpdatedAt)
 	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, ""))
 	updated, err = d.GetRecurrenceByID(ctx, rec.ID)
 	require.NoError(t, err)
 	require.Equal(t, "2026-05-18", *updated.NextOccurrenceKey)
 	require.Equal(t, "UTC", updated.Timezone)
 	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
-	explicit := "UTC"
-	patched, err := d.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: rec.ID, IfMatchRev: rec.Revision, Actor: "tester", Update: db.RecurrenceUpdate{Timezone: &explicit, ClearFallbackTimezone: true}})
+	updated, err = d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	patched, err := d.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: rec.ID, IfMatchRev: updated.Revision, Actor: "tester", Update: db.RecurrenceUpdate{Timezone: &explicit, ClearFallbackTimezone: true}})
 	require.NoError(t, err)
 	require.Equal(t, "2026-05-18", *patched.Recurrence.NextOccurrenceKey)
 	return nil
