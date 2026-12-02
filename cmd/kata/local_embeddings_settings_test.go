@@ -48,8 +48,8 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 	previous := localEmbeddingsInspect
 	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	t.Cleanup(func() { localEmbeddingsInspect = previous })
-	startErr := errors.New("helper could not start")
-	exitErr := errors.New("replacement refused")
+	startErr := errors.New("run kata daemon restart")
+	exitErr := errors.New("set KATA_HOME and retry")
 	for _, tc := range []struct {
 		name              string
 		callback          bool
@@ -83,11 +83,8 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			require.Equal(t, "restart", status.Job.State)
 			require.Equal(t, tc.canRestart, status.CanRestart)
 			require.Equal(t, tc.calls, calls)
-			if tc.startErr != nil {
-				require.Contains(t, status.Job.Error, tc.startErr.Error())
-			}
-			if tc.exitErr != nil {
-				require.Contains(t, status.Job.Error, tc.exitErr.Error())
+			if tc.startErr != nil || tc.exitErr != nil {
+				require.Equal(t, "Couldn't restart the server. Try again.", status.Job.Error)
 			}
 		})
 	}
@@ -280,6 +277,17 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	got, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
 	require.NoError(t, err)
 	require.Equal(t, original, got, "a page loaded while search was off cannot switch a provider saved later")
+}
+
+func TestLocalEmbeddingsTurnOnHidesCLIInstructions(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", "http://example.test")
+	var run func(context.Context)
+	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	run(t.Context())
+	require.Equal(t, "failed", setup.job.State)
+	require.Equal(t, "Couldn't turn on search by meaning. Try again.", setup.job.Error)
 }
 
 func TestSharedChoiceDaemonStartup(t *testing.T) {

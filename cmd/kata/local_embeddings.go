@@ -549,7 +549,7 @@ func (s *localEmbeddingsSetup) Restart(_ context.Context) error {
 	s.mu.Unlock()
 	if err := s.restart(); err != nil {
 		s.mu.Lock()
-		s.restarting, s.job.Error = false, err.Error()
+		s.restarting, s.job.Error = false, "Couldn't restart the server. Try again."
 		s.mu.Unlock()
 		return err
 	}
@@ -563,7 +563,7 @@ func (s *localEmbeddingsSetup) restartExited(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.job != nil && s.restarting {
-		s.restarting, s.job.Error = false, err.Error()
+		s.restarting, s.job.Error = false, "Couldn't restart the server. Try again."
 	}
 }
 
@@ -590,8 +590,12 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			defer release()
 		}
 		var err error
+		failure := "Couldn't turn on search by meaning. Try again."
 		if s.vectorReady != nil {
 			err = s.vectorReady(ctx)
+			if err != nil {
+				failure = "Couldn't prepare the database for search. Check that pgvector is installed, then try again."
+			}
 		}
 		if err == nil {
 			_, err = enableLocalEmbeddings(ctx, localEmbeddingsRun{
@@ -616,7 +620,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		}
 		if err != nil {
 			s.mu.Lock()
-			s.job.State, s.job.Error = "failed", err.Error()
+			s.job.State, s.job.Error = "failed", failure
 			s.mu.Unlock()
 		}
 	}) {
