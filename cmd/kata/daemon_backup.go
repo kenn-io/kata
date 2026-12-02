@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"time"
 
 	"go.kenn.io/kata/internal/backup"
 	"go.kenn.io/kata/internal/config"
@@ -55,6 +56,7 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 			return err
 		}
 	}
+	waitFirst := b.stop != nil && cfg.Dir == b.current.Dir
 	if b.stop != nil {
 		b.stop()
 		b.stop = nil
@@ -72,6 +74,15 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 	done := make(chan struct{})
 	if !b.workers.Go(func() {
 		defer close(done)
+		if waitFirst {
+			timer := time.NewTimer(interval)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
+		}
 		schedule.Run(ctx, backup.SystemClock{}, func(err error) { b.logger.Printf("scheduled backup: %v", err) })
 	}) {
 		cancel()

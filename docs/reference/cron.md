@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-11-29
+last_edited: 2026-12-01
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -462,6 +462,27 @@ Cron workflows store reusable adapter steps. Execution jobs and workflows need a
 
 Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises only `cron_v1`, covering portable definitions, run observations, and native recurring child delivery. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
+The response also includes daemon-local `execution` policy:
+
+```json
+{"replica": true, "mode": "owned", "member_actor": "company-member", "source": "project"}
+```
+
+`execution.source` identifies which local setting selected the mode:
+
+| Value | Meaning |
+| --- | --- |
+| `project` | A matching `[[cron.project]]` override. |
+| `replica_default` | A spoke or relay using `cron.replica_execute`, including an explicit `all`, or `none` when unset. |
+| `local` | A local or hub-role project, which always uses `all`. |
+
+Local and hub-role projects return `{"replica":false,"mode":"all","source":"local"}`.
+`member_actor` is the binding's upstream account, including on relays; the
+relay's local setup account can differ. Disabled spoke bindings remain replicas.
+This field is local policy, not a replicated event feature, and does not change
+`X-Kata-Event-Features`. Older daemons omit it; adapters keep their previous
+local activation behavior against those daemons.
+
 ### Held legacy workflows
 
 Older databases can contain workflows with a reserved `argv` step or a null
@@ -494,6 +515,12 @@ evidence for recovery with a compatible version. The remaining work for argv
 support is tracked in [issue 1072](https://github.com/kenn-io/kata/issues/1072).
 
 ### Upgrade limits
+
+On unreleased main, replica daemons default execution to `none`. After
+upgrading a spoke or relay, configure `[[cron.project]] execute = "all"` or
+`"owned"` and restart the daemon before resuming local adapter execution. A newly
+reported run can be refused even when its evidence was buffered before the
+upgrade. Updates to existing runs and replicated ingest remain available.
 
 These limits apply to projects with cron data and the adapters that consume it. For ordinary issue synchronization, use the normal [hub-first upgrade procedure](../operations/federation.md#compatibility-and-rolling-upgrades); spokes can upgrade later.
 
@@ -538,7 +565,7 @@ The HTTP operation is `PUT /api/v1/projects/{project_id}/cron/runs/{run_uid}`, w
 
 You must supply at least one paired job and event reference or workflow and event reference, and you can supply both pairs. References identify historical definitions, including earlier versions and tombstones, within the project. An optional issue UID identifies an ordinary existing issue in that project. Distinct run UIDs can share the same occurrence key and issue, and logging a run reserves no occurrence.
 
-UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, and `unknown`, and they impose no transition or launch protocol. Summary version 1 permits a message and nonnegative integer input and output token counts and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
+UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, and `unknown`; storage imposes no transition protocol. Adapters must follow the [launch admission contract](#adapter-responsibilities). Summary version 1 permits a message and nonnegative integer input and output token counts and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
 
 A new observation uses expected revision 0, while a changed observation requires its current revision. An identical retry of the same UID and canonical evidence returns `replayed: true`, emits no event, and changes no revision even when its expected revision is stale. A different immutable identity always conflicts. Authenticated actor attribution overrides an untrusted request actor, and Kata rechecks revocation in the write transaction. Logging does not change an issue's owner, dates, lease, status, or readiness.
 
@@ -569,17 +596,70 @@ An adapter can start date-driven work from the event stream instead of polling. 
 
 Adapters must exclude `notify` jobs with `issue.kind: "per-run"` from their schedulers; those jobs belong to the native hub. Existing strict decoders reject the new `parent_uid` shape instead of scheduling it.
 
-Shared `enabled` configuration does not activate an adapter installation. Each adapter owns its local activation, scheduler, overlap and catchup handling, checkout and secret mappings, process lifecycle, and conversation recovery. A second adapter can independently execute the same occurrence. Each execution keeps a separate run UID, and no shared observation reserves the issue or occurrence.
+Shared `enabled` configuration does not activate an adapter installation.
+On unreleased main, spokes and relays also require a daemon-local execution
+opt-in in `<KATA_HOME>/config.toml`:
+
+```toml
+[cron]
+replica_execute = "none" # none | owned | all; default none
+
+[[cron.project]]
+name = "company-project"
+execute = "owned"
+```
+
+| Mode | Eligible execution on this replica |
+| --- | --- |
+| `none` | No execute jobs or workflows. |
+| `owned` | Jobs and workflows created by the nonblank member actor. |
+| `all` | Every execute job and workflow, subject to the adapter's own activation. |
+
+Local and hub-role projects always use `all`. Overrides match the exact current
+local project name, including any leading or trailing spaces. Renaming a
+project removes its old match immediately; reusing a name applies that name's
+override to the replacement project. Update overrides when renaming, especially
+when the daemon default is `all`. Config edits take effect after
+`kata daemon restart`. Unknown project names are allowed for future joins and
+warn at startup; local/hub overrides warn and have no effect.
+
+Before scheduling or manually starting each new execution, adapters must read
+live capabilities and apply this rule to the job and any workflow named by
+its `action.workflow_uid` or by `workflow_uid` in the observation, including
+workflow-only runs. Only a reference to the current version 1 notify definition
+is exempt from the job execution rule; a notify job with a workflow reference
+must still satisfy the workflow rule. A non-current job definition reference
+counts as execution.
+
+`owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
+Under `none` or `owned`, a fresh observation that references a job or workflow
+without a current row on this daemon receives `403 cron_execution_not_enabled`,
+even if its historical definition event exists. The message names the kind and
+UID and says the definition was not found on this daemon.
+
+Before launch, submit a `running` observation with a fresh run UID and require
+success. The local observe route rejects new excluded runs with
+`403 cron_execution_not_enabled`; its error includes `mode`, `member_actor`
+and a hint to check the definition reference or opt in. A failed admission must
+prevent launch. Existing or
+replicated run UIDs may still accept evidence updates; success on such an
+update never authorizes another execution. Policy uses the current binding
+and stored creator at check time; federation adoption can change the stored creator between checks.
+This cooperative adapter contract does not control an external process or a
+writer sending observations directly to the owning hub. Older adapters that
+launch before reporting must be updated to honor it.
+
+Each adapter owns its local activation, scheduler, overlap and catchup handling, checkout and secret mappings, process lifecycle, and conversation recovery. A second adapter can independently execute the same occurrence. Each execution keeps a separate run UID, and no shared observation reserves the issue or occurrence.
 
 A job can name its adapter in `options.adapter`. An adapter does not schedule or manually run a job whose key names another adapter, and it reports why in its own status. Any adapter can run a job without the key, while Kata stores the key and arbitrates nothing. The value names an adapter rather than an installation, and each adapter decides which of its installations runs the job. `herdr-kata` and `tern-kata` are examples, and each adapter documents its own value. Adapters that do not read the key ignore it; for example, Herdr Kata v0.1.0 logs `ignored options key: adapter` and still runs the job.
 
-Local transcripts, process IDs, session handles, credentials, and delivery buffers are not shared run evidence. An adapter can buffer a failed observation write and retry it later without blocking its own work.
+Local transcripts, process IDs, session handles, credentials, and delivery buffers are not shared run evidence. An adapter can buffer failed evidence updates for an already admitted run and retry them later. Failure to admit a new run must block its launch.
 
 Before starting new scheduled work, the adapter must refresh current definitions; offline cached data is for labeled reads. Portable `cron` triggers use the configured trigger timezone, and issue-date triggers use the planning-date instant above, where issue timezone, recurrence fallback, daemon default, and UTC remain authoritative. Future `scheduled_on` and `someday` defer ordinary execute readiness, while `deadline_on` never does. Deadline actions are notification-only.
 
 Kata's default-date sweeper continues to request the current owner's attention, or the author's when unowned, for reached native schedules and deadlines. The same-source, zero-lead `current-owner-or-author` alias must not produce a second adapter notification, while custom offsets and recipients use ordinary notifications. Inbox addresses are exact: `worker` does not aggregate `worker/adapter`. Reads do not clear requests; the recipient handler clears a request only after handling it and reads back. Attention is a replaceable per-issue and recipient slot, so replacement and clear can race.
 
-Shared definitions and run evidence inherit ordinary authentication, project- and issue-scoped roles, actor attribution, token revocation, and credential-origin checks. Capability discovery advertises compatibility only. Shared federation and backup do not transfer local activation, checkout credentials, execution buffers, or conversation handles; preserve those separately under the adapter's backup workflow. PostgreSQL runtime roles still cannot perform owner-only migrations.
+Shared definitions and run evidence inherit ordinary authentication, project- and issue-scoped roles, actor attribution, token revocation, and credential-origin checks. Capability discovery advertises compatibility and local execution policy. Shared federation and backup do not transfer local activation, checkout credentials, execution buffers, or conversation handles; preserve those separately under the adapter's backup workflow. PostgreSQL runtime roles still cannot perform owner-only migrations.
 
 [Herdr Kata](https://github.com/salmonumbrella/herdr-kata/blob/main/docs/native.md) is one adapter that implements this contract, and its documentation covers setup. [tern-kata](https://github.com/Dangerboi/tern-kata/blob/main/docs/guide/worker.md) is another; its worker runs prompt and workflow jobs through [omp](https://github.com/can1357/oh-my-pi) on the user's machine, and its guide covers setup.
 

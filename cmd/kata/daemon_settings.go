@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -145,7 +146,7 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 	if !filepath.IsAbs(b.Dir) {
 		return settingsValidationError("backup.dir", "backup folder must be absolute")
 	}
-	if !slices.Contains([]string{"1h", "6h", "12h", "24h", "168h"}, b.Interval) {
+	if _, _, _, err := (config.BackupConfig{Dir: b.Dir, Interval: b.Interval}).Durations(); err != nil {
 		return settingsValidationError("backup.interval", "invalid backup interval")
 	}
 	if b.Keep != nil && *b.Keep < 1 {
@@ -186,6 +187,21 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 		fmt.Fprintf(&lines, "dir = %s\ninterval = %s\n", strconv.Quote(b.Dir), strconv.Quote(b.Interval))
 		if b.Keep != nil {
 			fmt.Fprintf(&lines, "retain = %s\n", strconv.Quote(strconv.Itoa(*b.Keep)))
+		} else {
+			var current struct {
+				Backup config.BackupConfig `toml:"backup"`
+			}
+			if err := toml.Unmarshal(data, &current); err != nil {
+				return nil, err
+			}
+			parser := unstable.Parser{}
+			parser.Reset(data)
+			for parser.NextExpression() {
+				node := parser.Expression()
+				if node.Kind == unstable.KeyValue && slices.Equal(localTOMLKey(node), []string{"backup"}) && node.Value().Kind == unstable.InlineTable && current.Backup.Retain != "" {
+					fmt.Fprintf(&lines, "retain = %s\n", strconv.Quote(current.Backup.Retain))
+				}
+			}
 		}
 	}
 	rewritten, inserted, err := rewriteTOMLKeys(data, target, lines.Bytes(), func(path []string, _ *unstable.Node) bool {

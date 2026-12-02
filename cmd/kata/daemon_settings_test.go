@@ -55,6 +55,17 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.Equal(t, config.BackupConfig{}, applied[len(applied)-1])
 }
 
+func TestDaemonSettingsPreservesInlineAgeAndCustomInterval(t *testing.T) {
+	home, path := settingsHome(t, "")
+	folder := filepath.Join(home, "backups")
+	require.NoError(t, os.WriteFile(path, []byte("backup = { dir = '"+folder+"', interval = '48h', retain = '8760h' }\n"), 0o600))
+	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error { return nil })
+	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "48h"}})
+	require.NoError(t, err)
+	require.Equal(t, "8760h", status.Backup.Retain)
+	require.Equal(t, "48h", status.Backup.Interval)
+}
+
 func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	const original = "# config\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n"
 	zero := 0
@@ -69,7 +80,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
 		{name: "local zone", zone: "Local", field: "timezone"},
 		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}, field: "backup.dir"},
-		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "5m"}, field: "backup.interval"},
+		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "invalid"}, field: "backup.interval"},
 		{name: "keep below one", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "24h", Keep: &zero}, field: "backup.keep"},
 		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
 		{name: "apply failure", backup: &api.DaemonBackupInput{}, applyErr: true, field: "backup.dir"},

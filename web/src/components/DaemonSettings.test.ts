@@ -81,6 +81,30 @@ describe('DaemonSettings', () => {
     expect(screen.getByRole('status').textContent).toBe('Saved')
   })
 
+  test('clears a configured time zone', async () => {
+    vi.useFakeTimers()
+    const server = daemon(settings({ timezone: 'Europe/Paris' }))
+    render(DaemonSettings, { props: { part: 'general', postFetch: server.fetcher } })
+    await settle()
+    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Europe/Paris' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: 'UTC (default)' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    expect(server.puts).toEqual([{ timezone: '' }])
+  })
+
+  test('displays and preserves a custom backup interval', async () => {
+    vi.useFakeTimers()
+    const server = daemon(settings({ backup: { dir: '/srv/backups', interval: '48h', retain: '720h' } }))
+    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
+    await settle()
+    expect(screen.getByRole('combobox', { name: 'How often: 48h' })).not.toBeNull()
+    await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    expect(server.puts).toEqual([{ backup: { dir: '/srv/backups', interval: '48h', keep: 7 } }])
+  })
+
   test('saves a backup folder with a count and keeps an age rule until a number is set', async () => {
     vi.useFakeTimers()
     const server = daemon(

@@ -51,6 +51,7 @@
   let timezone = $state('')
   let dir = $state('')
   let interval = $state('24h')
+  let intervalOptions = $derived(intervals.some((option) => option.value === interval) ? intervals : [...intervals, { value: interval, label: interval }])
   let keep = $state<number | null>(null)
   let saving = $state(false)
   let saved = $state(false)
@@ -100,11 +101,11 @@
     const all =
       typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
     const names = [...new Set([local, 'UTC', ...all, timezone].filter(Boolean))]
-    return names.map((name) => ({
+    return [{ name: '', label: 'UTC (default)' }, ...names.map((name) => ({
       name,
       label: name,
       ...(name === local ? { meta: 'This browser' } : {}),
-    }))
+    }))]
   }
 
   function adopt(current: DaemonSettings): void {
@@ -311,7 +312,7 @@
           <SelectDropdown
             title="How often"
             value={interval}
-            options={intervals}
+            options={intervalOptions}
             disabled={disabled || !enabled}
             onchange={(value) => {
               interval = value
