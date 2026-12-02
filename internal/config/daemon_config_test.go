@@ -380,6 +380,13 @@ func TestReadDaemonConfigRejectsInvalidTimezone(t *testing.T) {
 	assert.Contains(t, err.Error(), "timezone")
 }
 
+func TestReadDaemonConfigRejectsLocalTimezone(t *testing.T) {
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("timezone = 'Local'\n"), 0o600))
+	_, err := config.ReadDaemonConfigForHome(home)
+	require.ErrorContains(t, err, "timezone")
+}
+
 func TestReadDaemonConfig_TrimsWhitespace(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)

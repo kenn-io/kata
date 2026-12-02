@@ -62,6 +62,27 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.Equal(t, []string{"America/New_York", ""}, zones)
 }
 
+func TestDaemonSettingsSaveValidatesPersistedBackupFolder(t *testing.T) {
+	home, _ := settingsHome(t, "")
+	folder := filepath.Join(home, "backups")
+	settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", func(config.BackupConfig) error { return nil })
+	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder + " ", Interval: "24h"}})
+	require.NoError(t, err)
+	require.Equal(t, folder, status.Backup.Dir)
+	_, err = os.Stat(filepath.Join(folder, "0123456789ab"))
+	require.NoError(t, err)
+}
+
+func TestDaemonSettingsRewriteBackupFolderControlCharacter(t *testing.T) {
+	folder := "/example/backup\aarchive"
+	result, err := rewriteSettingsTOML(nil, api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}})
+	require.NoError(t, err)
+	var doc config.DaemonConfig
+	_, err = toml.Decode(string(result), &doc)
+	require.NoError(t, err)
+	require.Equal(t, folder, doc.Backup.Dir)
+}
+
 func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	const original = "# config\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n"
 	zero := 0

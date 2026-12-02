@@ -87,6 +87,11 @@ func settingsValidationError(field, message string) error {
 func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) (api.DaemonSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if input.Backup != nil {
+		backup := *input.Backup
+		backup.Dir = strings.TrimSpace(backup.Dir)
+		input.Backup = &backup
+	}
 	if err := s.validate(input); err != nil {
 		return api.DaemonSettings{}, err
 	}
@@ -176,7 +181,14 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 	var target []string
 	if b != nil && b.Dir != "" {
 		target = []string{"backup"}
-		fmt.Fprintf(&lines, "dir = %s\ninterval = %s\n", strconv.Quote(b.Dir), strconv.Quote(b.Interval))
+		encoded, err := toml.Marshal(struct {
+			Dir      string `toml:"dir"`
+			Interval string `toml:"interval"`
+		}{Dir: b.Dir, Interval: b.Interval})
+		if err != nil {
+			return nil, err
+		}
+		lines.Write(encoded)
 		if b.Keep != nil {
 			fmt.Fprintf(&lines, "retain = %s\n", strconv.Quote(strconv.Itoa(*b.Keep)))
 		} else {
