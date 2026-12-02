@@ -288,6 +288,10 @@ snapshot or `pg_dump` archive is your exact-version rollback artifact. For the
 split-role upgrade and restore ordering, see
 [PostgreSQL operations](postgres.md).
 
+### Reconnect spokes after restoring a hub
+
+A spoke whose cursor is ahead of the restored hub reports an error until the hub catches up. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore. To receive the restored hub's new events, [leave and rejoin](federation.md#rejoining-after-a-leave) with fresh enrollment authority. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
+
 ## Make an independent copy of a federated hub
 
 To copy a hub's data for a rehearsal or a move to a different hub, use

@@ -105,6 +105,19 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 		drained = len(poll().Events) == 0
 	}
 	quietPoll()
+	purged, _, err := writer.CreateIssue(ctx, db.CreateIssueParams{ProjectID: busy.ID, Title: "Purged", Author: "tester"})
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	_, err = writer.PurgeIssue(ctx, purged.ID, "tester", nil)
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	if backend.Name == "postgres" {
+		// A concurrent write can advance a sequence beyond an export's snapshot.
+		_, err = executor.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('events','id'), $1, true)`, cursor+1000)
+		require.NoError(t, err)
+	}
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, AfterID: cursor + 100, Limit: 1000})
+	require.ErrorIs(t, err, db.ErrFederationCursorAhead)
 
 	// An event stamped to another project about an issue the project owns,
 	// arriving after the hub wrote more than one page window past the cursor.
