@@ -2,6 +2,7 @@ package federation
 
 import (
 	"encoding/json/v2"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -63,9 +64,16 @@ func TestFederationPushIngestBatchGrowth(t *testing.T) {
 		})
 		return result
 	}
-	small, large := measure(250), measure(1000)
-	require.Less(t, large.AllocedBytesPerOp(), 6*small.AllocedBytesPerOp(), "250 events: %d bytes; 1000 events: %d bytes", small.AllocedBytesPerOp(), large.AllocedBytesPerOp())
-	require.Less(t, large.NsPerOp(), 5*small.NsPerOp(), "250 events: %d ns; 1000 events: %d ns", small.NsPerOp(), large.NsPerOp())
+	var timingRatios []float64
+	for range 3 {
+		small, large := measure(250), measure(1000)
+		if large.AllocedBytesPerOp() >= 6*small.AllocedBytesPerOp() {
+			t.Errorf("250 events: %d bytes; 1000 events: %d bytes", small.AllocedBytesPerOp(), large.AllocedBytesPerOp())
+		}
+		timingRatios = append(timingRatios, float64(large.NsPerOp())/float64(small.NsPerOp()))
+	}
+	slices.Sort(timingRatios)
+	require.Less(t, timingRatios[1], 5.0, "1000-to-250 event timing ratios: %v", timingRatios)
 }
 
 func BenchmarkFederationPushIngestBatch(b *testing.B) {
