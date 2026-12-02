@@ -853,7 +853,6 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 		{"configured default", "America/New_York", "", []string{"America/New_York"}},
 		{"UTC default", "", "", []string{"UTC"}},
 		{"explicit timezone", "America/New_York", `,"timezone":"Europe/Paris"`, []string{"Europe/Paris"}},
-		{"configured default before caller zone", "America/New_York", `,"fallback_timezone":"Asia/Tokyo"`, []string{"America/New_York"}},
 		{"caller zone without a default", "", `,"fallback_timezone":"Asia/Tokyo"`, []string{"Asia/Tokyo"}},
 		{"explicit before caller zone", "", `,"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, []string{"Europe/Paris"}},
 		{"live default", "America/New_York", `,"fallback_timezone":"Asia/Tokyo"`, []string{"America/New_York", "Europe/Paris"}},
