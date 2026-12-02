@@ -1049,12 +1049,18 @@ func nextFederationPushIngestBatch(events []db.Event) ([]db.Event, string, int64
 	if shape := federationPushAdoptionBaselineShape(events); len(events) > 0 && shape.valid && shape.hasSnapshot {
 		return nextFederationPushAdoptionBaselineIngestBatch(events)
 	}
-	envelopes := make([]api.FederationIngestEventEnvelope, 0, len(events))
+	size, err := federationIngestRequestOverhead("", 0)
+	if err != nil {
+		return nil, "", 0, err
+	}
 	for i, ev := range events {
-		envelopes = append(envelopes, federationIngestEnvelope(ev))
-		size, err := federationIngestRequestSize(envelopes, "", 0)
+		eventSize, err := federationIngestEventSize(ev)
 		if err != nil {
 			return nil, "", 0, err
+		}
+		size += eventSize
+		if i > 0 {
+			size++
 		}
 		if size > maxFederationPushIngestBodyBytes && i > 0 {
 			return events[:i], "", 0, nil
@@ -1176,26 +1182,31 @@ func federationContiguousBaselinePrefix(events []db.Event) []db.Event {
 
 func nextFederationPushAdoptionBaselineIngestBatch(events []db.Event) ([]db.Event, string, int64, error) {
 	endEventID := events[len(events)-1].ID
-	envelopes := make([]api.FederationIngestEventEnvelope, 0, len(events))
+	openOverhead, err := federationIngestRequestOverhead(api.FederationAdoptionBaselineOpen, endEventID)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	completeOverhead, err := federationIngestRequestOverhead(api.FederationAdoptionBaselineComplete, endEventID)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	eventsSize := 0
 	for i, ev := range events {
-		envelopes = append(envelopes, federationIngestEnvelope(ev))
-		stage := api.FederationAdoptionBaselineComplete
-		if i < len(events)-1 {
-			stage = api.FederationAdoptionBaselineOpen
-		}
-		size, err := federationIngestRequestSize(envelopes, stage, endEventID)
+		eventSize, err := federationIngestEventSize(ev)
 		if err != nil {
 			return nil, "", 0, err
 		}
+		overhead := completeOverhead
+		if i < len(events)-1 {
+			overhead = openOverhead
+		}
+		eventsSize += eventSize
+		if i > 0 {
+			eventsSize++
+		}
+		size := overhead + eventsSize
 		if size > maxFederationPushIngestBodyBytes && i > 0 {
-			singleStage := api.FederationAdoptionBaselineComplete
-			if i < len(events)-1 {
-				singleStage = api.FederationAdoptionBaselineOpen
-			}
-			singleSize, err := federationIngestRequestSize([]api.FederationIngestEventEnvelope{envelopes[i]}, singleStage, endEventID)
-			if err != nil {
-				return nil, "", 0, err
-			}
+			singleSize := overhead + eventSize
 			if singleSize > maxFederationHubIngestBodyBytes {
 				return nil, "", 0, fmt.Errorf("%w: request body %d bytes exceeds %d bytes",
 					ErrFederationAdoptionBaselineTooLarge, singleSize, maxFederationHubIngestBodyBytes)
@@ -1243,13 +1254,26 @@ func federationPushAdoptionBaselineShape(events []db.Event) federationPushBaseli
 	return shape
 }
 
-func federationIngestRequestSize(events []api.FederationIngestEventEnvelope, adoptionBaseline string, adoptionBaselineEndEventID int64) (int, error) {
+func federationIngestRequestOverhead(adoptionBaseline string, adoptionBaselineEndEventID int64) (int, error) {
+	envelope := api.FederationIngestEventEnvelope{}
+	event, err := json.Marshal(envelope)
+	if err != nil {
+		return 0, fmt.Errorf("marshal federation ingest batch for size check: %w", err)
+	}
 	body, err := json.Marshal(api.FederationIngestEventsRequestBody{
 		SchemaVersion:              db.CurrentSchemaVersion(),
 		AdoptionBaseline:           adoptionBaseline,
 		AdoptionBaselineEndEventID: adoptionBaselineEndEventID,
-		Events:                     events,
+		Events:                     []api.FederationIngestEventEnvelope{envelope},
 	})
+	if err != nil {
+		return 0, fmt.Errorf("marshal federation ingest batch for size check: %w", err)
+	}
+	return len(body) - len(event), nil
+}
+
+func federationIngestEventSize(ev db.Event) (int, error) {
+	body, err := json.Marshal(federationIngestEnvelope(ev))
 	if err != nil {
 		return 0, fmt.Errorf("marshal federation ingest batch for size check: %w", err)
 	}
