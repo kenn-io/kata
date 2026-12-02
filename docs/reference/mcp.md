@@ -890,4 +890,4 @@ available through `kata_load_coordination`, shows the caller's subscriptions
 and their delivery health. For a narrowed forwarder, it lists only
 subscriptions inside that forwarder's projects.
 
-Dotted tool calls such as `kata.search` remain supported. Client settings that filter tool names must use the listed underscore names, such as `kata_search`.
+Scripts, saved instructions, and client settings that name Kata tools must use the underscore names, such as `kata_search`.

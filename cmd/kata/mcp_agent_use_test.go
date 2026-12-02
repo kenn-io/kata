@@ -72,7 +72,7 @@ func TestMCPCallsReportDailyAgentActivity(t *testing.T) {
 	c, err := kataclient.NewWithHTTPClient(env.URL, &httpClient)
 	require.NoError(t, err)
 	session := agentUseMCPSession(t, c)
-	_, _ = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.load_issue_discovery", Arguments: map[string]any{}})
+	_, _ = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery", Arguments: map[string]any{}})
 	select {
 	case <-completed:
 	case <-time.After(time.Second):
@@ -108,7 +108,7 @@ func TestMCPStalledTelemetryPreservesTypedCallDeadline(t *testing.T) {
 		c, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
 		require.NoError(t, err)
 		session := agentUseMCPSession(t, c)
-		_, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.load_issue_discovery"})
+		_, err = session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery"})
 		require.NoError(t, err)
 		select {
 		case <-started:
@@ -118,7 +118,7 @@ func TestMCPStalledTelemetryPreservesTypedCallDeadline(t *testing.T) {
 		synctest.Wait()
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
-		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{}})
+		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{}})
 		require.NoError(t, err)
 		require.False(t, result.IsError)
 	})
@@ -331,7 +331,7 @@ func TestMCPCommandTelemetryAdmission(t *testing.T) {
 			session, err := newMCPHTTPTestClient().Connect(t.Context(), newAuthenticatedMCPHTTPTestTransport(endpoint), nil)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, session.Close()) }()
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.load_issue_discovery"})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery"})
 			require.NoError(t, err)
 			require.False(t, result.IsError)
 			if scenario == "release" {

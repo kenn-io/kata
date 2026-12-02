@@ -153,7 +153,6 @@ func New(options Options) (*sdkmcp.Server, error) {
 		options.ObserveToolCall,
 	))
 	server.AddReceivingMiddleware(cacheHintsMiddleware)
-	server.AddReceivingMiddleware(toolNameMiddleware)
 	if options.Events {
 		if err := registerNativeEvents(server, options.Client, options.LongRunningClient, options.Scope); err != nil {
 			return nil, err
@@ -179,17 +178,6 @@ func internalToolName(name string) string {
 		return "kata." + strings.TrimPrefix(name, "kata_")
 	}
 	return name
-}
-
-func toolNameMiddleware(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
-	return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
-		if method == "tools/call" {
-			if call, ok := request.(*sdkmcp.CallToolRequest); ok {
-				call.Params.Name = publicToolName(call.Params.Name)
-			}
-		}
-		return next(ctx, method, request)
-	}
 }
 
 func toolAdmissionMiddleware(limiter *rate.Limiter, concurrent chan struct{}, observe func()) sdkmcp.Middleware {

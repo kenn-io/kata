@@ -77,7 +77,7 @@ func TestServerPublishesStartupSectionsInitially(t *testing.T) {
 				EnableTokenAdmin: true, StorageAdmin: admin,
 			}
 			progressive := connectRawTestServerWithOptions(t, options)
-			loaded, err := progressive.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: section.loader})
+			loaded, err := progressive.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: publicToolName(section.loader)})
 			require.NoError(t, err)
 			require.False(t, loaded.IsError)
 			want, err := progressive.ListTools(t.Context(), nil)

@@ -48,7 +48,7 @@ func newCronFixture(t *testing.T) cronFixture {
 
 func cronCall(t *testing.T, s *sdkmcp.ClientSession, name string, args any) *sdkmcp.CallToolResult {
 	t.Helper()
-	result, err := s.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata." + name, Arguments: args})
+	result, err := s.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_" + name, Arguments: args})
 	require.NoError(t, err)
 	return result
 }

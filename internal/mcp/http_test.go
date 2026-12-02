@@ -24,11 +24,11 @@ func TestHTTPHandlerHostPolicy(t *testing.T) {
 	}
 }
 
-func TestDottedToolCallOverHTTP(t *testing.T) {
+func TestPublicToolCallOverHTTP(t *testing.T) {
 	_, client := newRecordingDaemon(t)
 	handler := newTestHTTPHandler(t, client, boundTestScope(t))
 	t.Run("current", func(t *testing.T) {
-		request := currentRequest("tools/call", "kata.skills", eventsRPC("tools/call", `"name":"kata.skills","arguments":{}`))
+		request := currentRequest("tools/call", "kata_skills", eventsRPC("tools/call", `"name":"kata_skills","arguments":{}`))
 		recorder, wire := serve(handler, request)
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 		require.NotContains(t, wire, "error")
@@ -42,7 +42,7 @@ func TestDottedToolCallOverHTTP(t *testing.T) {
 		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 		session := recorder.Header().Get("Mcp-Session-Id")
 		require.NotEmpty(t, session)
-		request := currentRequest("tools/call", "", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kata.skills","arguments":{}}}`)
+		request := currentRequest("tools/call", "", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kata_skills","arguments":{}}}`)
 		request.Header.Set("Mcp-Protocol-Version", "2025-11-25")
 		request.Header.Del("Mcp-Method")
 		request.Header.Set("Mcp-Session-Id", session)
