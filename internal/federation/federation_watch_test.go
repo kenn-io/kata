@@ -82,7 +82,7 @@ func TestSharedWatchSuccessClearsMatchingRetry(t *testing.T) {
 			var siblingHubID atomic.Int64
 			frontURL := h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
 				if isWatch(r) {
-					if !(watchNames(t, r, siblingHubID.Load()) || watchNames(t, r, h.hubProject.ID)) || !answered.CompareAndSwap(false, true) {
+					if (!watchNames(t, r, siblingHubID.Load()) && !watchNames(t, r, h.hubProject.ID)) || !answered.CompareAndSwap(false, true) {
 						<-r.Context().Done()
 						return
 					}

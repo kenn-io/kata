@@ -231,10 +231,10 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, hub.URL, nil)
 			require.NoError(t, err)
-			doer := replicationDoer{client: &http.Client{Timeout: 100 * time.Millisecond}}
+			doer := replicationDoer{client: &http.Client{Timeout: 100 * time.Millisecond}} //nolint:kennlint // deadlinetest: exercise a stalled response body timeout.
 			resp, err := doer.Do(ctx, req)
 			require.NoError(t, err)
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if tc.cancel {
 				cancel()
 			}
@@ -256,7 +256,7 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 func TestHTTP2ResetBacksOff(t *testing.T) {
 	for _, afterHeaders := range []bool{false, true} {
 		t.Run(fmt.Sprintf("afterHeaders=%t", afterHeaders), func(t *testing.T) {
-			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if afterHeaders {
 					_, _ = w.Write([]byte(`{"events":`))
 					w.(http.Flusher).Flush()
@@ -270,7 +270,7 @@ func TestHTTP2ResetBacksOff(t *testing.T) {
 			require.NoError(t, err)
 			resp, err := (replicationDoer{client: hub.Client()}).Do(t.Context(), req)
 			if err == nil {
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				_, err = io.ReadAll(resp.Body)
 			}
 			require.Error(t, err)
