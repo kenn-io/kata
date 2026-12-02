@@ -29,7 +29,7 @@ type artifactWire struct {
 
 func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		for _, prefixLength := range []int{0, 900} {
+		for _, prefixLength := range []int{0, 900, 2000} {
 			t.Run(fmt.Sprintf("%s/prefix-%d", backend, prefixLength), func(t *testing.T) {
 				ctx := t.Context()
 				root := newRecoveryRoot(t, backend)
@@ -42,9 +42,16 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 				var maxURI atomic.Int32
 				var refusedDigests atomic.Int32
 				var largestDownload atomic.Int32
+				var largestOffer atomic.Int32
 				maxURI.Store(2048)
+				if prefixLength == 2000 {
+					maxURI.Store(3000)
+				}
 				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					digests := int32(len(r.URL.Query()["artifact_digest"]))
+					if r.URL.Query().Get("stream") == db.RelayStreamArtifact && r.URL.Query().Get("limit") == "32" {
+						largestOffer.Store(32)
+					}
 					if len("http://")+len(r.Host)+len(r.URL.RequestURI()) > int(maxURI.Load()) {
 						refusedDigests.Store(int32(len(r.URL.Query()["artifact_digest"])))
 						http.Error(w, "URI too long", http.StatusRequestURITooLong)
@@ -83,6 +90,7 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 				pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
 				require.NoError(t, err)
 				require.Empty(t, pending)
+				require.Equal(t, int32(32), largestOffer.Load())
 				if prefixLength == 0 {
 					require.Greater(t, largestDownload.Load(), int32(16))
 				}
@@ -93,13 +101,21 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, artifact, stored)
 				}
-				retain(33)
+				for i := 33; i < 37; i++ {
+					retain(i)
+				}
 				maxURI.Store(int32(len(proxy.URL) + 100))
 				err = federation.SyncFederationOnce(ctx, replica.store, binding, replica.credential)
 				var status *federation.HubStatusError
 				require.ErrorAs(t, err, &status)
 				require.Equal(t, http.StatusRequestURITooLong, status.StatusCode)
-				require.Equal(t, int32(1), refusedDigests.Load())
+				require.Positive(t, refusedDigests.Load())
+				if prefixLength == 2000 {
+					require.Equal(t, int32(1), refusedDigests.Load())
+				}
+				pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+				require.NoError(t, err)
+				require.Len(t, pending, 4)
 			})
 		}
 	}

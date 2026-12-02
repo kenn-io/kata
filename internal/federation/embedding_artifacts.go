@@ -80,7 +80,7 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		batch, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamArtifact, client.relayArtifactPullLimit(remoteProjectID, c.ResetEpoch), c.ResetEpoch)
+		batch, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamArtifact, relayArtifactBatchLimit, c.ResetEpoch)
 		if err != nil {
 			return err
 		}
@@ -96,14 +96,17 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			return err
 		}
 		if len(accepted.MissingDigests) > 0 {
-			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-				return err
+			for missing := accepted.MissingDigests; len(missing) > 0; {
+				if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+					return err
+				}
+				payloads, count, err := client.downloadRelayArtifactChunk(ctx, remoteProjectID, c.ResetEpoch, missing)
+				if err != nil {
+					return err
+				}
+				batch.Artifacts = append(batch.Artifacts, payloads.Artifacts...)
+				missing = missing[count:]
 			}
-			payloads, err := client.DownloadRelayArtifacts(ctx, remoteProjectID, c.ResetEpoch, accepted.MissingDigests)
-			if err != nil {
-				return err
-			}
-			batch.Artifacts = payloads.Artifacts
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
