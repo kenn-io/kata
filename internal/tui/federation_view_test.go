@@ -114,7 +114,8 @@ func TestFederationView_RelayInboundWatermarkLabel(t *testing.T) {
 	m := setupFederationViewWithStatuses(row)
 	m.height = 80
 
-	assert.Contains(t, stripANSI(renderFederationRow(row, false, 160)), "thru ")
+	withClock(t, func() time.Time { return row.LastSuccessfulSyncAt.Add(12 * time.Minute) })
+	assert.Contains(t, stripANSI(renderFederationRow(row, false, 160)), "through 12m ago")
 	detail := stripANSI(renderFederationDetail(m, []FederationProjectStatus{row}, 0))
 	assert.Contains(t, detail, "inbound through:")
 	assert.NotContains(t, detail, "last sync success:")

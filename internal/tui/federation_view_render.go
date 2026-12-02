@@ -646,7 +646,7 @@ func renderFederationRow(row FederationProjectStatus, highlight bool, width int)
 	if row.LastSuccessfulSyncAt != nil {
 		sync = humanizeRelative(*row.LastSuccessfulSyncAt)
 		if row.Relay {
-			sync = "thru " + sync
+			sync = "through " + sync
 		}
 	} else if row.LastError != nil {
 		sync = "error"
@@ -670,7 +670,7 @@ func federationRowLayout(project, hub, actor, push, pending, sync, badges string
 		actorW   = 12
 		pushW    = 6
 		pendingW = 7
-		syncW    = 12
+		syncW    = 15
 		gap      = 2
 	)
 	badgesW := 22
