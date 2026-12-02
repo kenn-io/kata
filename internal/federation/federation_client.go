@@ -370,8 +370,15 @@ func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, bat
 // DownloadRelayArtifacts requests complete misses from the same origin-pinned
 // relay route. The sender resolves each digest against its emitted epoch.
 func (c *Client) DownloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string) (db.RelayBatch, error) {
+	return c.downloadRelayArtifacts(ctx, projectID, epoch, digests, nil)
+}
+
+func (c *Client) downloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string, validateLease func(context.Context) error) (db.RelayBatch, error) {
 	batch := db.RelayBatch{Stream: db.RelayStreamArtifact}
 	for len(digests) > 0 {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return db.RelayBatch{}, err
+		}
 		payloads, count, err := c.downloadRelayArtifactChunk(ctx, projectID, epoch, digests)
 		if err != nil {
 			return db.RelayBatch{}, err
