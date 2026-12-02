@@ -256,8 +256,7 @@ func (d *Store) EmbeddingArtifactCandidates(ctx context.Context, identity embedd
  JOIN projects p ON p.uid=a.project_uid
  JOIN issues i ON i.uid=a.issue_uid AND i.project_id=p.id
  WHERE a.project_uid=$1 AND a.issue_uid=$2 AND a.input_hash=$3 AND a.recipe_fingerprint=$4
- AND a.staging_expires_at IS NULL AND p.deleted_at IS NULL AND i.deleted_at IS NULL
- ORDER BY a.digest`
+ AND a.staging_expires_at IS NULL AND p.deleted_at IS NULL AND i.deleted_at IS NULL`
 	scan := func(rows *sql.Rows) (embedding.ArtifactManifest, error) {
 		var raw string
 		var manifest embedding.ArtifactManifest

@@ -298,9 +298,10 @@ func checkEmbeddingProducerStatusHeadline(t *testing.T, healthy string) {
 		original := issues[last].Title
 		_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issues[last].ID, Title: &original, Actor: "member"})
 		require.NoError(t, err)
-		identity, err := client.ArtifactIdentity(f.private.UID, issues[last].UID, producerUID)
+		oldClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "older-model", Dims: 2})
 		require.NoError(t, err)
-		identity.Model = "older-model"
+		identity, err := oldClient.ArtifactIdentity(f.private.UID, issues[last].UID, producerUID)
+		require.NoError(t, err)
 		older, err := embedding.NewArtifact(identity, embedding.EmbedText(issues[last].Title, issues[last].Body), [][]float32{{1, 1}})
 		require.NoError(t, err)
 		durable, err := store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, older)
@@ -313,9 +314,10 @@ func checkEmbeddingProducerStatusHeadline(t *testing.T, healthy string) {
 		if _, ok := store.(*pgstore.Store); ok {
 			wideIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.private.ID, Title: "Wide embedding", Author: "member"})
 			require.NoError(t, err)
-			wideIdentity, err := client.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
+			wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 4001})
 			require.NoError(t, err)
-			wideIdentity.Dimensions = 4001
+			wideIdentity, err := wideClient.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
+			require.NoError(t, err)
 			wide, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{make([]float32, 4001)})
 			require.NoError(t, err)
 			durable, err = store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, wide)
@@ -323,7 +325,8 @@ func checkEmbeddingProducerStatusHeadline(t *testing.T, healthy string) {
 			require.True(t, durable)
 			got = readStatus()
 			require.Equal(t, "stored_unindexed", got.State)
-			wideIdentity.Dimensions = 2
+			wideIdentity, err = client.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
+			require.NoError(t, err)
 			fixed, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{{1, 1}})
 			require.NoError(t, err)
 			durable, err = store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, fixed)
@@ -431,13 +434,18 @@ func TestEmbeddingProducerStatusHeadlineBeyondWindow(t *testing.T) {
 		input := embedding.EmbedText(f.issue.Title, f.issue.Body)
 		replacement, err := embedding.NewArtifact(identity, input, [][]float32{{1, 26}})
 		require.NoError(t, err)
-		old := identity
-		old.Model = "older-model"
+		oldClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "older-model", Dims: 2})
+		require.NoError(t, err)
+		old, err := oldClient.ArtifactIdentity(f.private.UID, f.issue.UID, "00000000000000000000000053")
+		require.NoError(t, err)
 		artifacts := store.(db.EmbeddingArtifactStorage)
-		for _, n := range []float32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 32, 33, 35} {
-			artifact, err := embedding.NewArtifact(old, input, [][]float32{{1, n}})
+		for n, count := 1, 0; count < 32; n++ {
+			artifact, err := embedding.NewArtifact(old, input, [][]float32{{1, float32(n)}})
 			require.NoError(t, err)
-			require.Less(t, artifact.Digest, replacement.Digest)
+			if artifact.Digest >= replacement.Digest {
+				continue
+			}
+			count++
 			durable, err := artifacts.RetainEmbeddingArtifact(ctx, artifact)
 			require.NoError(t, err)
 			require.True(t, durable)

@@ -26,7 +26,10 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Portable vectors", Body: strings.Repeat("界", 2100), Author: "assistant"})
 	require.NoError(t, err)
 	input := embedding.EmbedText(issue.Title, issue.Body)
-	identity := embedding.ArtifactIdentity{ProjectUID: project.UID, IssueUID: issue.UID, ProducerInstanceUID: store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", ModelRevision: "revision-1", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
+	client, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 2})
+	require.NoError(t, err)
+	identity, err := client.ArtifactIdentity(project.UID, issue.UID, store.InstanceUID())
+	require.NoError(t, err)
 	artifact, err := embedding.NewArtifact(identity, input, [][]float32{{1, 0}, {0, 1}})
 	require.NoError(t, err)
 	_, err = artifacts.StoredEmbeddingArtifact(ctx, project.UID, artifact.Digest)
@@ -59,8 +62,10 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 	durable, err = artifacts.RetainEmbeddingArtifact(ctx, alternate)
 	require.NoError(t, err)
 	require.True(t, durable)
-	otherRecipe := identity
-	otherRecipe.Model = "different-model"
+	otherClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "different-model", Dims: 2})
+	require.NoError(t, err)
+	otherRecipe, err := otherClient.ArtifactIdentity(project.UID, issue.UID, store.InstanceUID())
+	require.NoError(t, err)
 	other, err := embedding.NewArtifact(otherRecipe, input, [][]float32{{1, 0}, {0, 1}})
 	require.NoError(t, err)
 	durable, err = artifacts.RetainEmbeddingArtifact(ctx, other)
@@ -73,7 +78,7 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 		require.NoError(t, err)
 		candidates = append(candidates, candidate)
 	}
-	require.ElementsMatch(t, []embedding.ArtifactManifest{artifact.Manifest(), alternate.Manifest(), other.Manifest()}, candidates)
+	require.ElementsMatch(t, []embedding.ArtifactManifest{artifact.Manifest(), alternate.Manifest()}, candidates)
 	for candidate, err := range artifacts.EmbeddingArtifactCandidates(ctx, candidateIdentity) {
 		require.NoError(t, err)
 		require.NotEmpty(t, candidate.Digest)
@@ -107,7 +112,10 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 	_, err = artifacts.RetainEmbeddingArtifact(hidden, artifact)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	// Valid vectors above PostgreSQL's halfvec dimension limit remain portable.
-	identity.Dimensions = 4001
+	wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 4001})
+	require.NoError(t, err)
+	identity, err = wideClient.ArtifactIdentity(project.UID, issue.UID, store.InstanceUID())
+	require.NoError(t, err)
 	vectors := [][]float32{make([]float32, 4001), make([]float32, 4001)}
 	large, err := embedding.NewArtifact(identity, input, vectors)
 	require.NoError(t, err)
