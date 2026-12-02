@@ -13,6 +13,46 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+func checkRecurrenceCursorReplay(t *testing.T, target db.Storage, backend Backend) error {
+	t.Helper()
+	ctx := t.Context()
+	source := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, source.Close()) })
+	project, err := source.CreateProject(ctx, "replay-source")
+	require.NoError(t, err)
+	_, _, err = source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Source", Author: "tester"})
+	require.NoError(t, err)
+	records, err := CollectImportRecords(ctx, source, db.ExportFilter{ProjectID: &project.ID, IncludeDeleted: true})
+	require.NoError(t, err)
+
+	require.NoError(t, target.ImportReplay(ctx, []db.ImportRecord{&db.MetaKV{Key: db.RecurrenceUIResetKey, Value: "900"}}, db.ImportOptions{}))
+	ui := target.(db.UIStore)
+	before, err := ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(900), before)
+	restored := backend.Open(t)
+	t.Cleanup(func() { require.NoError(t, restored.Close()) })
+	require.NoError(t, restored.ImportReplay(ctx, []db.ImportRecord{&db.MetaKV{Key: db.RecurrenceUIResetKey, Value: "900"}}, db.ImportOptions{}))
+	restoredProject, err := restored.CreateProject(ctx, "restored-project")
+	require.NoError(t, err)
+	_, restoredEvent, err := restored.CreateIssue(ctx, db.CreateIssueParams{ProjectID: restoredProject.ID, Title: "After restore", Author: "tester"})
+	require.NoError(t, err)
+	require.Greater(t, restoredEvent.ID, before)
+	require.NoError(t, target.ImportReplay(ctx, records, db.ImportOptions{MergeProject: true}))
+	mergedCursor, err := ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	require.Greater(t, mergedCursor, before)
+	merged, err := target.ProjectByUID(ctx, project.UID)
+	require.NoError(t, err)
+	_, event, err := target.CreateIssue(ctx, db.CreateIssueParams{ProjectID: merged.ID, Title: "After merge", Author: "tester"})
+	require.NoError(t, err)
+	require.Greater(t, event.ID, before)
+	after, err := ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	require.Greater(t, after, before)
+	return nil
+}
+
 func checkSnapshotReplayRejectsMalformedEventEntries(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()

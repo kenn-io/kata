@@ -9,6 +9,13 @@ import (
 
 const RecurrenceUIResetKey = "recurrence_ui_reset"
 
+// RecurrenceUIResetCursorTx returns the stored cursor floor after replay.
+func RecurrenceUIResetCursorTx(ctx context.Context, tx *sql.Tx) (int64, error) {
+	var cursor int64
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(CASE WHEN key=$1 THEN CAST(value AS BIGINT) END),0) FROM meta`, RecurrenceUIResetKey).Scan(&cursor)
+	return cursor, err
+}
+
 // RecordRecurrenceUIResetTx publishes a reserved event cursor with the update.
 func RecordRecurrenceUIResetTx(ctx context.Context, tx *sql.Tx, cursor int64) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, RecurrenceUIResetKey, strconv.FormatInt(cursor, 10))

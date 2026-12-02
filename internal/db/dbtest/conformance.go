@@ -293,6 +293,7 @@ var storageScenarios = []scenario{
 	{name: "native cron definitions", methods: []string{"PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows"}, run: checkNativeCronDefinitions},
 	{name: "native cron constraints", methods: []string{}, run: checkNativeCronConstraints},
 	{name: "native cron dormant storage", methods: []string{}, run: checkNativeCronDormancy},
+	{name: "recurrence cursor replay", methods: []string{"CreateProject", "CreateIssue", "ImportReplay", "UIEventCursor"}, runWithBackend: checkRecurrenceCursorReplay},
 	{name: "cron project merge restore", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "MergeProjects", "ImportReplay"}, runWithBackend: checkCronProjectMergeRestore},
 	{name: "mcp events activate", methods: []string{"ActivateMCPEventSubscription", "GetMCPEventSubscription", "ListMCPEventSubscriptions", "ImportMCPEventSubscription"}, run: checkMCPEventsActivate},
 	{name: "mcp events consent", methods: []string{"ImportMCPEventSubscription", "MCPEventConsentExists", "CountActiveMCPEventSubscriptions"}, run: checkMCPEventsConsent},

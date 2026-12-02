@@ -250,6 +250,11 @@ func projectMergeOffsets(ctx context.Context, tx *sql.Tx) (db.ProjectMergeOffset
 	if err != nil {
 		return db.ProjectMergeOffsets{}, fmt.Errorf("inspect project merge ID ranges: %w", err)
 	}
+	reset, err := db.RecurrenceUIResetCursorTx(ctx, tx)
+	if err != nil {
+		return db.ProjectMergeOffsets{}, err
+	}
+	offsets.Event = max(offsets.Event, reset)
 	for _, entry := range []struct {
 		table string
 		value *int64
@@ -1632,6 +1637,13 @@ func reconcileSequences(ctx context.Context, tx *sql.Tx) error {
 		seq := maxID
 		if stored.Valid && stored.Int64 > seq {
 			seq = stored.Int64
+		}
+		if table == "events" {
+			reset, err := db.RecurrenceUIResetCursorTx(ctx, tx)
+			if err != nil {
+				return err
+			}
+			seq = max(seq, reset)
 		}
 		if seq > 0 {
 			if err := upsertSequence(ctx, tx, table, seq); err != nil {

@@ -106,6 +106,11 @@ func pgProjectMergeOffsets(ctx context.Context, tx *sql.Tx) (db.ProjectMergeOffs
 	if resetHighWater > offsets.Event {
 		offsets.Event = resetHighWater
 	}
+	reset, err := db.RecurrenceUIResetCursorTx(ctx, tx)
+	if err != nil {
+		return db.ProjectMergeOffsets{}, err
+	}
+	offsets.Event = max(offsets.Event, reset)
 	return offsets, nil
 }
 
