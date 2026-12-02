@@ -26,7 +26,7 @@ func validateLocalCommentReplyTx(ctx context.Context, tx *sql.Tx, uid string, p 
 		if err == nil {
 			target = &issue
 		}
-		if !p.Force {
+		if !p.Force && p.Teammate != "" {
 			duplicateArgs := []any{source.ProjectID}
 			replyTargetPredicate := db.CommentUIDLookupPredicate("reply_to_uid", p.ReplyToUID, &duplicateArgs, func(int) string { return "?" }, db.CommentDisplaySQLite)
 			duplicateArgs = append(duplicateArgs, p.ReplyKind, p.Author, p.Teammate)

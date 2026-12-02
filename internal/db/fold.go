@@ -575,7 +575,7 @@ func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attr
 	comment.AttributedTeammateExplicit = attributedTeammateExplicit
 	comment.Body = body
 	comment.CreatedAt = createdAt
-	comment.ReplyToUID, comment.ReplyKind, comment.EditedAt = replyTo, replyKind, editedAt
+	comment.ReplyToUID, comment.ReplyKind, comment.EditedAt = CommentLookupKey(replyTo), replyKind, editedAt
 	if existing, exists := p.Comments[commentUID]; exists {
 		if existing.CreatedAt == "" {
 			comment.Body, comment.EditedAt, comment.Clock = existing.Body, existing.EditedAt, existing.Clock

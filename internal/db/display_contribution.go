@@ -39,6 +39,9 @@ func CommentLookupKey(commentUID string) string {
 	return commentUID
 }
 
+// CanonicalCommentUID is the compatibility name used by comment graph code.
+func CanonicalCommentUID(commentUID string) string { return CommentLookupKey(commentUID) }
+
 // DisplayContribution reads retained display data, never routing or receipt
 // identity. A present native value takes precedence, including empty or invalid
 // values. Only the older creation payloads have a legacy fallback.

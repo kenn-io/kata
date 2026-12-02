@@ -55,7 +55,7 @@ func validateCommentEntry(entry map[string]jsontext.Value) error {
 			present[field] = true
 		}
 	}
-	if !present["comment_uid"] || values["comment_uid"] == "" {
+	if present["comment_uid"] && values["comment_uid"] == "" {
 		return fmt.Errorf("comment_uid must be nonempty")
 	}
 	if present["reply_to_uid"] != present["reply_kind"] {

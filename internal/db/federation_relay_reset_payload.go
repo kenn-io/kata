@@ -129,7 +129,15 @@ func DecodeRootResetPayload(pin RootKeyPin, snapshot RootResetSnapshot) ([]Remot
 		identity := ref.Kind + "/" + entityUID
 		_, receiptExists := receipts[ref.EventUID]
 		_, issueExists := projection.Issues[entityUID]
-		_, commentExists := projection.Comments[entityUID]
+		commentExists := false
+		if ref.Kind == "comment" {
+			for commentUID := range projection.Comments {
+				if CommentLookupKey(commentUID) == entityUID {
+					commentExists = true
+					break
+				}
+			}
+		}
 		if ref.ProjectUID != pin.ProjectUID || !uid.Valid(ref.EntityUID) || !receiptExists || refs[identity] || (ref.Kind != "issue" && ref.Kind != "comment") || (ref.Kind == "issue" && !issueExists) || (ref.Kind == "comment" && !commentExists) {
 			return nil, provenance, errors.New("invalid reset creation reference")
 		}
