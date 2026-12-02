@@ -58,6 +58,7 @@ func TestRemovedProviderCleanupSurvivesPurgedProjectAndDatabaseRetry(t *testing.
 	defer cancel()
 	clock := newManualClock(time.Now())
 	r := federation.NewReconciler(federation.ReconcilerConfig{Store: &unavailableProviderProjectStore{Storage: store}, Credentials: credentials, Clock: clock, Wake: cancel})
+	r.SetJitterForTest(func(time.Duration) time.Duration { return 0 })
 	done := make(chan error, 1)
 	go func() { done <- r.Run(ctx) }()
 	require.Eventually(t, func() bool { return r.Health().LastErrorCategory != "" }, 3*time.Second, 10*time.Millisecond)
