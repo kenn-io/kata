@@ -79,7 +79,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "invalid"}, field: "backup.interval"},
 		{name: "keep below one", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "24h", Keep: &zero}, field: "backup.keep"},
 		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
-		{name: "apply failure", backup: &api.DaemonBackupInput{}, applyErr: true, field: "backup.dir"},
+		{name: "apply failure", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "24h"}, applyErr: true, field: "backup.dir"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, path := settingsHome(t, original)

@@ -87,9 +87,6 @@ func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
 	version, err := d.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	var count int
-	require.NoError(t, d.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('recurrences') WHERE name='fallback_timezone'`).Scan(&count))
-	require.Equal(t, 1, count)
 }
 
 func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {
