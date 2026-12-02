@@ -56,7 +56,7 @@ func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
 			err = client.WaitForDaemonStartup(t.Context(), nil, 20*time.Second, nil, func(context.Context) (bool, error) {
 				records, err := store.List()
 				if err != nil || len(records) != 1 || records[0].Metadata["web_origin"] == "" {
-					return false, err
+					return false, nil
 				}
 				before = records[0]
 				return true, nil
@@ -135,7 +135,7 @@ func TestDaemonRestartOccupiedPrimaryPort(t *testing.T) {
 	err = client.WaitForDaemonStartup(t.Context(), nil, 20*time.Second, nil, func(context.Context) (bool, error) {
 		records, err := store.List()
 		if err != nil || len(records) != 1 || records[0].Metadata["web_origin"] == "" {
-			return false, err
+			return false, nil
 		}
 		record = records[0]
 		return true, nil
