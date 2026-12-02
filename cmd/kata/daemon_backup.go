@@ -24,7 +24,6 @@ type daemonBackups struct {
 	idle      daemon.IdleForegroundAdmission
 
 	mu      sync.Mutex
-	applied bool
 	current config.BackupConfig
 	stop    func()
 	lease   *daemon.IdleLease
@@ -37,7 +36,7 @@ type daemonBackups struct {
 func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.applied && cfg == b.current {
+	if cfg == b.current {
 		return nil
 	}
 	interval, retain, keep, err := cfg.Durations()
@@ -60,7 +59,7 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 		b.stop()
 		b.stop = nil
 	}
-	b.applied, b.current = true, cfg
+	b.current = cfg
 	if schedule == nil {
 		b.lease.Release()
 		b.lease = nil
@@ -80,11 +79,7 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 	}
 	b.stop = func() {
 		cancel()
-		// A runner deferred until startup finishes never starts once the daemon stops.
-		select {
-		case <-done:
-		case <-b.ctx.Done():
-		}
+		<-done
 	}
 	return nil
 }

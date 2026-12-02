@@ -2509,7 +2509,6 @@ describe('App', () => {
       render(App)
       await screen.findByRole('button', { name: /Example issue/ })
       await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-      await fireEvent.click(await screen.findByRole('tab', { name: 'Search by meaning' }))
       await fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
 
       if (outcome === 'accepted') {

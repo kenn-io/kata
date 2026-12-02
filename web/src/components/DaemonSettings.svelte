@@ -69,11 +69,6 @@
   let next = $derived(settings ? proposed(settings) : undefined)
   let dirty = $derived(!!settings && !!next && !matches(settings, next))
   let canSave = $derived(dirty && !disabled && (part === 'general' || !enabled || keepValid))
-  let intervalOptions = $derived(
-    intervals.some((option) => option.value === interval)
-      ? intervals
-      : [...intervals, { value: interval, label: `Every ${interval}` }],
-  )
   let keepNote = $derived(
     enabled && !locked && keep === null && retainCount === undefined
       ? `Blank keeps backups for ${age(settings?.backup.retain || '720h')}.`
@@ -316,7 +311,7 @@
           <SelectDropdown
             title="How often"
             value={interval}
-            options={intervalOptions}
+            options={intervals}
             disabled={disabled || !enabled}
             onchange={(value) => {
               interval = value
