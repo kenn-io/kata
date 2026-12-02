@@ -892,28 +892,30 @@ func TestReconcileDefersProjectAfterArtifactSyncUnavailable(t *testing.T) {
 }
 
 func TestReconcilerReportsSearchDataFailure(t *testing.T) {
-	store := newReconcilerTestStore(t)
-	idx := openTestVectorIndex(t)
-	require.NoError(t, idx.Close())
-	r := NewReconciler(store, idx, &fakeEmbedder{model: "m1", dims: 2}, ReconcilerConfig{})
-	require.Error(t, r.reconcileOnce(t.Context()))
-	require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
-}
-
-func TestReconcilerReportsFillStorageFailure(t *testing.T) {
-	store := newReconcilerTestStore(t)
-	project, err := store.CreateProject(t.Context(), "example-project")
-	require.NoError(t, err)
-	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "private task text", Author: "member"})
-	require.NoError(t, err)
-	idx := openTestVectorIndex(t)
-	var closeErr error
-	emb := &fakeEmbedder{model: "m1", dims: 2, onCall: func(int) { closeErr = idx.Close() }}
-	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
-	require.Error(t, r.reconcileOnce(t.Context()))
-	require.Equal(t, 1, emb.calls)
-	require.NoError(t, closeErr)
-	require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
+	for _, duringFill := range []bool{false, true} {
+		t.Run(fmt.Sprintf("duringFill=%t", duringFill), func(t *testing.T) {
+			store := newReconcilerTestStore(t)
+			idx := openTestVectorIndex(t)
+			emb := &fakeEmbedder{model: "m1", dims: 2}
+			var closeErr error
+			if duringFill {
+				project, err := store.CreateProject(t.Context(), "example-project")
+				require.NoError(t, err)
+				_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "private task text", Author: "member"})
+				require.NoError(t, err)
+				emb.onCall = func(int) { closeErr = idx.Close() }
+			} else {
+				require.NoError(t, idx.Close())
+			}
+			r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
+			require.Error(t, r.reconcileOnce(t.Context()))
+			if duringFill {
+				require.Equal(t, 1, emb.calls)
+				require.NoError(t, closeErr)
+			}
+			require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
+		})
+	}
 }
 
 func TestReconcilerFailureCause(t *testing.T) {

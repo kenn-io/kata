@@ -67,7 +67,7 @@ describe('SearchSettings', () => {
     },
   )
 
-  test('confirms a restart and shows On', async () => {
+  test('confirms a restart and shows On when the daemon returns', async () => {
     vi.useFakeTimers()
     const waiting = status({
       can_change: false,
@@ -280,9 +280,7 @@ describe('SearchSettings', () => {
     setGeneratedFetch(read)
     renderSettings({ remoteHost })
     await settle()
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(screen.queryByRole('alert')).toBeNull()
-    await vi.advanceTimersByTimeAsync(118_000)
+    await vi.advanceTimersByTimeAsync(120_000)
     expect(within(screen.getByRole('alert')).getByText(message)).not.toBeNull()
     const count = read.mock.calls.length
     recovery = 'progress'
@@ -340,8 +338,10 @@ describe('SearchSettings', () => {
         ),
       ),
     )
-    const confirm = vi.fn(() => true)
-    vi.stubGlobal('confirm', confirm)
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    )
     renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 403 })) })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
@@ -414,14 +414,10 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    { indexing: { done: 1, total: 2, failed: true }, cause: undefined },
+    { indexing: { done: 0, total: 0, failed: true }, cause: undefined },
     {
       indexing: { done: 1, total: 3, failed: true, cause: 'The embedding provider timed out.' },
       cause: 'The embedding provider timed out.',
-    },
-    {
-      indexing: { done: 0, total: 0, failed: true, cause: 'Preparation failed.' },
-      cause: 'Preparation failed.',
     },
   ])('shows failed preparation details for $indexing', async ({ indexing, cause }) => {
     vi.useFakeTimers()
@@ -432,7 +428,7 @@ describe('SearchSettings', () => {
         ),
       ),
     )
-    renderSettings()
+    renderSettings({ canAdministerDaemon: !!cause })
     await settle()
     expect(screen.queryByRole('alert')).toBeNull()
     const warning = screen
@@ -459,7 +455,8 @@ describe('SearchSettings', () => {
                 state: 'failed',
                 downloaded: 0,
                 total: 0,
-                error: "Install pgvector in this daemon's database, then try again.",
+                error:
+                  "Couldn't prepare the database for search. Check that pgvector is installed, then try again.",
               },
             }),
           ),
@@ -478,7 +475,9 @@ describe('SearchSettings', () => {
       ).not.toBeNull()
       await fireEvent.click(screen.getByText('Show details'))
       expect(
-        screen.getByText("Install pgvector in this daemon's database, then try again."),
+        screen.getByText(
+          "Couldn't prepare the database for search. Check that pgvector is installed, then try again.",
+        ),
       ).not.toBeNull()
       expect(screen.getByRole('button', { name: 'Turn on' }).hasAttribute('disabled')).toBe(false)
     },

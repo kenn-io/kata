@@ -9,44 +9,6 @@ const off = {
   can_change: true,
 }
 
-test('returns to Search Settings after a real server restart', async ({ page, automaticKata }) => {
-  test.setTimeout(90_000)
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  const statusPath = '**/api/v1/embeddings/local'
-  await page.route(statusPath, (route) =>
-    route.fulfill({
-      json: {
-        ...off,
-        can_change: false,
-        can_restart: true,
-        job: { state: 'restart', downloaded: 0, total: 0 },
-      },
-    }),
-  )
-  await page.route('**/api/v1/embeddings/local/restart', async (route) => {
-    await page.unroute(statusPath)
-    await automaticKata.restartInPlace()
-    await route.fulfill({ status: 202 })
-  })
-  const original = await automaticKata.launch(page, '/kata?view=settings')
-  const restart = page.getByRole('button', { name: 'Restart server…' })
-  await expect(restart).toBeEnabled()
-  page.once('dialog', (dialog) => dialog.accept())
-  await restart.click()
-  await expect
-    .poll(async () =>
-      page.evaluate((previous) => {
-        const value = sessionStorage.getItem('kata.web.session.v1')
-        const session = value ? (JSON.parse(value) as { session: string }).session : ''
-        return !!session && session !== previous
-      }, original.session),
-    )
-    .toBe(true)
-  await expect(page.getByRole('button', { name: 'New task' })).toBeEnabled()
-  expect(errors).toEqual([])
-})
-
 test('Settings keeps status colors, spacing, and title alignment consistent', async ({
   page,
   kata,

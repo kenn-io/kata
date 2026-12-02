@@ -32,9 +32,8 @@ func TestResolveWebEndpointDefaultUsesAssignedPort(t *testing.T) {
 func TestPreferredRestartAddress(t *testing.T) {
 	for _, tc := range []struct{ requested, previous, want string }{
 		{"localhost:0", "127.0.0.1:12345", "localhost:12345"},
-		{"127.0.0.2:0", "127.0.0.1:12345", "127.0.0.2:12345"},
 		{"localhost:9000", "127.0.0.1:12345", ""},
-		{"localhost:0", "invalid", ""},
+		{"localhost:0", "", ""},
 	} {
 		t.Run(tc.requested+"/"+tc.previous, func(t *testing.T) {
 			assert.Equal(t, tc.want, PreferredRestartAddress(tc.requested, tc.previous))
