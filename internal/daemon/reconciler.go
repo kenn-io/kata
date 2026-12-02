@@ -481,7 +481,7 @@ func failureCause(err error) string {
 	if errors.Is(err, errSearchData) {
 		return "Kata couldn't read or update search data."
 	}
-	return "Kata couldn't finish preparing tasks and will try again."
+	return "Kata couldn't finish preparing search for an unknown reason."
 }
 
 func (r *Reconciler) setCoverage(generation string, embedded, skipped, backlog int64) {

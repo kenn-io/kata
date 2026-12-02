@@ -902,12 +902,29 @@ func TestReconcilerReportsSearchDataFailure(t *testing.T) {
 	require.Equal(t, "Kata couldn't read or update search data.", r.Health().FailureCause)
 }
 
+func TestReconcilerReportsUnknownFillFailure(t *testing.T) {
+	store := newReconcilerTestStore(t)
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "private task text", Author: "member"})
+	require.NoError(t, err)
+	idx := openTestVectorIndex(t)
+	var closeErr error
+	emb := &fakeEmbedder{model: "m1", dims: 2, onCall: func(int) { closeErr = idx.Close() }}
+	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
+	require.Error(t, r.reconcileOnce(t.Context()))
+	require.Equal(t, 1, emb.calls)
+	require.NoError(t, closeErr)
+	require.Equal(t, "Kata couldn't finish preparing search for an unknown reason.", r.Health().FailureCause)
+	require.NotContains(t, r.Health().FailureCause, "private task text")
+}
+
 func TestReconcilerFailureCause(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		want string
 	}{
-		{errors.New("private task text"), "Kata couldn't finish preparing tasks and will try again."},
+		{errors.New("private task text"), "Kata couldn't finish preparing search for an unknown reason."},
 		{&embedding.CredentialError{Reason: "path /secret/key"}, "Embedding credentials need attention."},
 		{&embedding.CredentialError{Reason: "env SECRET_KEY", Provider: &embedclient.APIError{StatusCode: 403}}, "The embedding provider denied access (403). Check provider permissions and model access."},
 		{&embedding.CredentialError{Reason: "path /secret/key", Provider: &embedclient.APIError{StatusCode: 401}}, "The embedding provider requires valid credentials (401). Check the configured credentials."},
