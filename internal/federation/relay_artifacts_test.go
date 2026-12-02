@@ -106,6 +106,10 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 				var status *federation.HubStatusError
 				require.ErrorAs(t, err, &status)
 				require.Equal(t, http.StatusRequestURITooLong, status.StatusCode)
+				syncStatus, err := replica.store.FederationSyncStatusByProject(ctx, replica.project.ID)
+				require.NoError(t, err)
+				require.NotNil(t, syncStatus.LastError)
+				require.Contains(t, *syncStatus.LastError, "414: URI too long")
 				require.Positive(t, refusedDigests.Load())
 				if prefixLength == 2000 {
 					require.Equal(t, int32(1), refusedDigests.Load())

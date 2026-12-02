@@ -1027,8 +1027,10 @@ issue and receipt delivery. Complete misses use the same enrolled relay route:
 Repeat `artifact_digest` for multiple misses, up to 32. The sender serves only
 exact previously emitted, unacknowledged offers in that binding's current
 epoch, and every download rechecks enrollment, parent credential, and project
-access. If a response is lost after durable acceptance, the retry resumes with
-a manifest hit and avoids uploading vector bytes a second time.
+access. Relays split downloads to keep each URL within 2,048 bytes. If one
+digest exceeds that limit, the relay sends it alone and the proxy must accept
+the longer URL. If a response is lost after durable acceptance, the retry
+resumes with a manifest hit and avoids uploading vector bytes a second time.
 
 A known issue tombstone retires an outstanding artifact offer without storing
 or downloading its vectors. That records the original hop identity and terminal
