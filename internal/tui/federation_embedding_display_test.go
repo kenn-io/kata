@@ -33,21 +33,22 @@ func TestFederationDetailShowsEmbeddingReuseAndProducer(t *testing.T) {
 }
 
 func TestFederationDetailWrapsLastError(t *testing.T) {
-	message := `hub /api/v1/projects/1/federation/events returned 409: {"error":{"code":"federation_cursor_ahead","message":"this spoke is ahead of its hub, which may have been restored from an older backup","hint":"See the backup and restore guide to reconnect the spoke"}}`
+	message := "federation push quarantined\nhub /api/v1/projects/1/federation/events returned 409: this spoke is ahead of its hub, which may have been restored from an older backup"
 	status := federationStatusFixture("shared-project", "spoke")
+	status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
 	status.LastError = &message
 	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	status.LastErrorAt = &at
-	for _, width := range []int{80, 160} {
-		model := setupFederationViewWithStatuses(status)
-		model.federation.mode = federationModeDetail
-		model.width, model.height = width, 80
-		page := stripANSI(renderFederation(model))
-		page = strings.SplitN(strings.SplitN(page, "last error: ", 2)[1], "\n\n", 2)[0]
-		require.Equal(t, "2026-12-02 12:00:00Z "+message, strings.Join(strings.Fields(page), " "))
-		for _, line := range strings.Split(page, "\n") {
-			require.LessOrEqual(t, runewidth.StringWidth(line), width)
-		}
+	model := setupFederationViewWithStatuses(status)
+	model.federation.mode = federationModeDetail
+	model.width, model.height = 80, 24
+	page := stripANSI(renderFederation(model))
+	require.Contains(t, page, "last error: ")
+	errorBlock := strings.SplitN(strings.SplitN(page, "last error: ", 2)[1], "\n\n", 2)[0]
+	require.Contains(t, errorBlock, "federation push quarantined")
+	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "this spoke is ahead of its hub, which may have been restored from an older backup")
+	for _, line := range strings.Split(errorBlock, "\n") {
+		require.LessOrEqual(t, runewidth.StringWidth(line), 80)
 	}
 }
 

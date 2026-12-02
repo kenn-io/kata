@@ -290,7 +290,9 @@ split-role upgrade and restore ordering, see
 
 ### Reconnect spokes after restoring a hub
 
-A spoke whose cursor is ahead of the restored hub reports an error until the hub catches up. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore. To receive the restored hub's new events, [leave and rejoin](federation.md#rejoining-after-a-leave) with fresh enrollment authority. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
+A spoke whose cursor is ahead of the restored hub reports an error until the hub catches up. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore. While the error shows, [leave and rejoin](federation.md#rejoining-after-a-leave) with fresh enrollment authority to receive the restored hub's new events. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
+
+The hub may refuse an edit to a task the restore removed with `references unknown issue`, before or after rejoining. This quarantines the push and holds later edits. Run `kata federation quarantine list`, then `kata federation quarantine show <id>` to inspect the batch. To resume later edits, run `kata federation quarantine skip <id> --confirm "SKIP FEDERATION BATCH <id>" --reason "..."`. Skipping drops the whole batch from the hub, including unrelated edits in it; those edits remain on the spoke.
 
 ## Make an independent copy of a federated hub
 
