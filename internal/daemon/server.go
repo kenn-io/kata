@@ -232,6 +232,7 @@ type ServerConfig struct {
 	EmbeddingProfile EmbeddingProfile
 }
 
+// HubRetrySchedule tracks when federation requests may retry a hub.
 type HubRetrySchedule interface {
 	HubWaiting(string, time.Time) bool
 	RecordHubWait(string, time.Time)
