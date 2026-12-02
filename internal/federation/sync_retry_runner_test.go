@@ -435,6 +435,31 @@ func TestUnavailableClaimStopsBatchButPulls(t *testing.T) {
 	require.Len(t, pending, 2)
 }
 
+func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.claimStatus = http.StatusServiceUnavailable
+	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+	require.NoError(t, err)
+	claim, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	require.NoError(t, err)
+	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, claim.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+	var observedErr error
+	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
+	fleet.pass(ctx, newSyncRetries(noJitter))
+	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	require.True(t, pendingClaimAccepted(queued[0]))
+	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastPullSuccessAt)
+	require.Nil(t, status.LastErrorAt)
+	require.NoError(t, observedErr)
+}
+
 func TestClaimRetryAfterStopsTurn(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
