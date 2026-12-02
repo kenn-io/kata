@@ -2580,6 +2580,9 @@ func retryPendingClaimsOnceWithFence(
 	if pace {
 		due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
 		for _, req := range pending {
+			if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
+				return nil
+			}
 			if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 				continue
 			}
@@ -2622,6 +2625,13 @@ func retryPendingClaimsOnceWithFence(
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 				return err
 			}
+			var statusErr *HubStatusError
+			if errors.As(err, &statusErr) && err == statusErr && hubUnavailable(statusErr.StatusCode) {
+				if statusErr.RetryAfter > 0 || statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode == http.StatusServiceUnavailable {
+					break
+				}
+				continue
+			}
 			errs = append(errs, err)
 			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
 				// Leave the remaining claims queued for the next turn.
@@ -2644,6 +2654,19 @@ func retryPendingClaimsOnceWithFence(
 const pendingClaimWaitingPrefix = "waiting for hub: "
 const pendingClaimAcceptedPrefix = db.PendingClaimAcceptedPrefix
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
+
+func pendingClaimRetryDelay(message string) time.Duration {
+	for _, prefix := range []string{pendingClaimWaitingPrefix, pendingClaimAcceptedPrefix + ": "} {
+		if rest, ok := strings.CutPrefix(message, prefix+"retry after "); ok {
+			if value, _, found := strings.Cut(rest, ": "); found {
+				if delay, err := time.ParseDuration(value); err == nil {
+					return min(delay, maxHonoredRetryAfter)
+				}
+			}
+		}
+	}
+	return 0
+}
 
 func pendingClaimAccepted(req db.PendingClaimRequest) bool {
 	return req.LastError != nil && strings.HasPrefix(*req.LastError, pendingClaimAcceptedPrefix)
@@ -2737,8 +2760,14 @@ func retryPendingClaim(
 		if accepted {
 			prefix = pendingClaimAcceptedPrefix + ": "
 		}
+		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
+			prefix += "retry after " + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": "
+		}
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {
 			return errors.Join(err, markErr)
+		}
+		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) {
+			return statusErr
 		}
 		return err
 	}

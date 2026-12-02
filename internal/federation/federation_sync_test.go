@@ -3862,7 +3862,7 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 			}
 			err = retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true)
 			if tc.status == 500 {
-				require.Error(t, err)
+				require.NoError(t, err)
 				require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil, true))
 				queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 				require.NoError(t, err)

@@ -63,8 +63,9 @@ type spokeFleet struct {
 	// accepts pushes and returns an empty poll.
 	refuse sync.Map
 	// claimStatus makes the hub answer every claim request with this status.
-	claimStatus int
-	claimDrop   bool
+	claimStatus     int
+	claimRetryAfter string
+	claimDrop       bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	failureMode  atomic.Int32
@@ -123,7 +124,11 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 				return
 			}
 			if fleet.claimStatus != 0 {
-				w.Header().Set("Retry-After", "120")
+				delay := fleet.claimRetryAfter
+				if delay == "" {
+					delay = "120"
+				}
+				w.Header().Set("Retry-After", delay)
 				w.WriteHeader(fleet.claimStatus)
 				return
 			}
@@ -460,14 +465,15 @@ func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
 	require.NoError(t, observedErr)
 }
 
-func TestClaimRetryAfterStopsTurn(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			ctx := t.Context()
 			fleet := newSpokeFleet(t, 1)
 			project := fleet.projects[0]
 			fleet.refuse.Delete(project.UID)
 			fleet.claimStatus = status
+			fleet.claimRetryAfter = "1800"
 			for i := range 2 {
 				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
 				require.NoError(t, err)
@@ -477,10 +483,20 @@ func TestClaimRetryAfterStopsTurn(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
 			require.EqualValues(t, 1, fleet.claimRequests.Load())
-			retry, ok := retries.FederationSyncRetry(project.ID)
-			require.True(t, ok)
-			require.Equal(t, fleet.now.Add(2*time.Minute), retry.NextAttemptAt)
 			queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
+			require.NoError(t, err)
+			for _, request := range queued {
+				if request.LastError != nil {
+					require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, request.RequestUID, *request.LastError, time.Now().Add(-16*time.Minute)))
+				}
+			}
+			fleet.pass(ctx, retries)
+			require.EqualValues(t, 1, fleet.claimRequests.Load())
+			state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, state.LastPullSuccessAt)
+			require.Nil(t, state.LastErrorAt)
+			queued, err = fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
 			require.NoError(t, err)
 			require.Len(t, queued, 2)
 		})
