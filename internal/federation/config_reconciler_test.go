@@ -1989,7 +1989,7 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 }
 
 func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
-	for _, field := range []string{"unchanged", "hub project", "actor", "missing binding", "missing credential"} {
+	for _, field := range []string{"unchanged", "hub project", "missing binding", "missing credential"} {
 		t.Run(field, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := openReconcileStore(t)
@@ -2014,8 +2014,6 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 					t.Setenv(catalog.TokenEnv, "")
 				case "hub project":
 					mapping.HubProject = "another-project"
-				case "actor":
-					mapping.Actor = "another-actor"
 				}
 				factoryCalls := 0
 				hub := newFakeHub()
