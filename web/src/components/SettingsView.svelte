@@ -280,7 +280,7 @@
       z-index: 2;
       top: 0;
       right: 0;
-      width: var(--layout-inset);
+      width: 32px;
       background: linear-gradient(to right, transparent, var(--bg-surface));
       pointer-events: none;
     }
@@ -293,6 +293,8 @@
       box-sizing: border-box;
       padding-inline: var(--layout-inset);
       scroll-padding-inline: var(--layout-inset);
+      padding-right: 32px;
+      scroll-padding-right: 32px;
     }
   }
 </style>

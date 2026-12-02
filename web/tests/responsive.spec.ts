@@ -165,6 +165,7 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   await first.click()
   await expect(fade).toBeVisible()
   const fadeBounds = (await fade.boundingBox())!
+  expect(fadeBounds.width).toBeGreaterThanOrEqual(32)
   expect(fadeBounds.x + fadeBounds.width).toBeCloseTo(strip.x + strip.width, 0)
   expect(fadeBounds.y + fadeBounds.height).toBeLessThanOrEqual(strip.y + strip.height - 1)
   await expect(page).toHaveURL(/view=settings&section=appearance/)
