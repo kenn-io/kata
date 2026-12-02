@@ -711,6 +711,39 @@ func TestHeldPollReportsFirstFailure(t *testing.T) {
 	}
 }
 
+func TestHeldPollFailureDoesNotBlockSync(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	binding.PushEnabled = true
+	binding.Actor = "worker"
+	_, err = h.spokeDB.UpsertFederationBinding(t.Context(), binding)
+	require.NoError(t, err)
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if isHeldPoll(r) {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	notices := make(chan error, 8)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnError: func(err error) { notices <- err }})
+	select {
+	case err := <-notices:
+		assert.Contains(t, err.Error(), "held federation poll")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher did not report the failed held poll")
+	}
+	issue, _, err := h.spokeDB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: h.spokeProject.ID, Title: "pending", Author: "worker"})
+	require.NoError(t, err)
+	h.wake.WakeAll()
+	//nolint:kennlint // sleeptest: the runner pushes over HTTP after the wake.
+	require.Eventually(t, func() bool {
+		_, err := h.hubDB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+		return err == nil
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
 func TestHeldPollWakesKeepEveryProject(t *testing.T) {
 	polls := newHubLongPolls(t.Context(), nil, nil, clientpkg.Opts{}, time.Second, nil, nil, nil, time.Now)
 	polls.signal(1)

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"testing"
@@ -18,7 +19,27 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"golang.org/x/net/http2"
 )
+
+type retryRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f retryRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestSentRequestGoAwayBacksOff(t *testing.T) {
+	client := &http.Client{Transport: retryRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if trace := httptrace.ContextClientTrace(req.Context()); trace != nil && trace.WroteRequest != nil {
+			trace.WroteRequest(httptrace.WroteRequestInfo{})
+		}
+		return nil, http2.GoAwayError{}
+	})}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://hub.example", nil)
+	require.NoError(t, err)
+	_, err = (replicationDoer{client: client}).Do(t.Context(), req)
+	reason, status, _ := classifySyncRetry(err)
+	require.Equal(t, syncRetryUnavailable, reason)
+	require.Zero(t, status)
+}
 
 const authInvalidBody = `{"error":{"code":"auth_invalid","message":"federation token is not valid for this project"}}`
 
