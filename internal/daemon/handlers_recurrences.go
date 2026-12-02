@@ -120,7 +120,7 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 		// A repeat that names no zone takes the daemon default, then the
 		// caller's own zone, then UTC.
 		timezone := cmp.Or(in.Body.Timezone, cfg.defaultTimezone(), in.Body.FallbackTimezone, "UTC")
-		if timezone == "Local" {
+		if in.Body.Timezone == "Local" {
 			return nil, api.NewError(400, "validation",
 				"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
 		}
@@ -283,7 +283,7 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			// Moving to the default: the daemon's, then the caller's own zone.
 			fallback := cmp.Or(*in.Body.FallbackTimezone, "UTC")
 			timezone := cmp.Or(cfg.defaultTimezone(), fallback)
-			if timezone == "Local" || fallback == "Local" {
+			if fallback == "Local" {
 				return nil, api.NewError(400, "validation",
 					"fallback_timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
 			}

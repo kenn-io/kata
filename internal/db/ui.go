@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
+	"errors"
 
 	"go.kenn.io/kata/internal/metadata"
 )
@@ -70,9 +72,9 @@ type UIIssue struct {
 func MatchUICalendarView(
 	raw string,
 	query UISnapshotQuery,
-	scheduledDefaultTimezone string,
+	scheduledDefaultTimezone, recurrenceTimezone string,
 ) (string, string, bool, error) {
-	dates := resolvePlanningCalendarDates(raw, &query.TimeZone, scheduledDefaultTimezone, query.DefaultTimezone)
+	dates := resolvePlanningCalendarDates(raw, &query.TimeZone, scheduledDefaultTimezone, query.DefaultTimezone, recurrenceTimezone)
 	if err := dates.err(); err != nil {
 		return "", "", false, err
 	}
@@ -93,8 +95,15 @@ func MatchUICalendarView(
 }
 
 // ProjectUIPlanningDates gives a selected issue the same dates as collection rows.
-func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery) error {
-	dates := resolvePlanningCalendarDates(string(issue.Metadata), &query.TimeZone, query.DefaultTimezone, query.DefaultTimezone)
+func ProjectUIPlanningDates(ctx context.Context, tx *sql.Tx, issue *UIIssue, query UISnapshotQuery) error {
+	var recurrenceTimezone string
+	if issue.RecurrenceID != nil {
+		err := tx.QueryRowContext(ctx, `SELECT timezone FROM recurrences WHERE id = $1`, *issue.RecurrenceID).Scan(&recurrenceTimezone)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	dates := resolvePlanningCalendarDates(string(issue.Metadata), &query.TimeZone, query.DefaultTimezone, query.DefaultTimezone, recurrenceTimezone)
 	// A legacy schedule may be unreadable; it must not hide the selected issue.
 	if dates.deadlineErr != nil {
 		return dates.deadlineErr

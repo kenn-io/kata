@@ -32,6 +32,8 @@ type daemonSettings struct {
 	backupError       func() string
 	recurrences       func(string) error
 	notifyRecurrences func()
+	notifyPeers       func()
+	preparePeers      func(string, bool) error
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -47,6 +49,16 @@ func (s *daemonSettings) Status(context.Context) (api.DaemonSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.statusLocked(), nil
+}
+
+func (s *daemonSettings) Reload() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := config.ReadDaemonConfig()
+	if err != nil {
+		return err
+	}
+	return s.applyLocked(*cfg, false)
 }
 
 func (s *daemonSettings) statusLocked() api.DaemonSettings {
@@ -129,6 +141,9 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 		_, restoreErr := restoreConfigSnapshot(path, original, existed, proposed)
 		return api.DaemonSettings{}, errors.Join(err, restoreErr)
 	}
+	if s.notifyPeers != nil {
+		s.notifyPeers()
+	}
 	return s.statusLocked(), nil
 }
 
@@ -160,13 +175,24 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 	if !filepath.IsAbs(b.Dir) {
 		return settingsValidationError("backup.dir", "backup folder must be absolute")
 	}
-	return checkBackupFolder(filepath.Join(b.Dir, s.storageID))
+	create := b.Dir != s.config.Backup.Dir
+	if err := checkBackupFolder(filepath.Join(b.Dir, s.storageID), create); err != nil {
+		return err
+	}
+	if s.preparePeers != nil {
+		return s.preparePeers(b.Dir, create)
+	}
+	return nil
 }
 
-// checkBackupFolder creates the backup folder and writes a file in it, so a
-// folder the daemon can't write to is refused before it is saved.
-func checkBackupFolder(dir string) error {
-	if err := safefileio.EnsurePrivateDir(dir); err != nil {
+// checkBackupFolder creates the folder when requested and checks that the
+// daemon can write to it before saving.
+func checkBackupFolder(dir string, create bool) error {
+	validate := safefileio.ValidatePrivateDir
+	if create {
+		validate = safefileio.EnsurePrivateDir
+	}
+	if err := validate(dir); err != nil {
 		return settingsValidationError("backup.dir", fmt.Sprintf("can't use this folder: %v", err))
 	}
 	probe, err := os.CreateTemp(dir, ".write-check-*")

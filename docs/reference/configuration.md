@@ -719,10 +719,11 @@ without a client present, run an explicit daemon service.
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
 When neither is set, Kata uses UTC. UTC instants ending in `Z` do not use this
-setting. Change the default in Settings under General; it applies at once. Restart
-the daemon after editing `timezone` or `[backup]` by hand. Repeats that name no
-zone use this default, then the zone of the browser or terminal that created them,
-then UTC. Daemons sharing a database should use the same default time zone.
+setting. Change the default in Settings under General; it applies at once. Run
+`kata daemon reload` after editing `timezone` or `[backup]` by hand. Repeats
+that name no zone use this default, then the zone of the browser or terminal
+that created them, then UTC. Daemons sharing a database should use the same
+default time zone.
 
 The web UI's daemon selector lists URL entries and home-less local entries.
 Home-bearing profiles are omitted and cannot alias the serving daemon. A plain

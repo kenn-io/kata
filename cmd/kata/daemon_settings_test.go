@@ -57,8 +57,8 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 
 	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
 	require.NoError(t, err)
-	require.Equal(t, api.DaemonBackupSettings{}, status.Backup, "a blank folder turns backups off")
-	require.Equal(t, config.BackupConfig{}, applied[len(applied)-1])
+	require.Equal(t, api.DaemonBackupSettings{Interval: "24h", Retain: "3"}, status.Backup, "a blank folder turns backups off")
+	require.Equal(t, config.BackupConfig{Interval: "24h", Retain: "3"}, applied[len(applied)-1])
 	require.Equal(t, []string{"America/New_York"}, zones)
 	zone = ""
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
@@ -265,4 +265,21 @@ func TestDaemonSettingsKeepsBackupPolicyWhenDisabled(t *testing.T) {
 	require.Error(t, err)
 	_, err = os.Stat(path)
 	require.NoError(t, err)
+}
+
+func TestDaemonSettingsReloadsPeer(t *testing.T) {
+	settingsHome(t, "timezone = 'UTC'\n")
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	var applied config.BackupConfig
+	peer := newDaemonSettings(*cfg, "fedcba543210", func(cfg config.BackupConfig) error { applied = cfg; return nil })
+	s := newDaemonSettings(*cfg, "012345abcdef", func(config.BackupConfig) error { return nil })
+	s.notifyPeers = func() { require.NoError(t, peer.Reload()) }
+	zone := "Europe/Paris"
+	dir := t.TempDir()
+	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: dir, Interval: "6h"}})
+	require.NoError(t, err)
+	require.Equal(t, zone, peer.Timezone())
+	require.Equal(t, dir, applied.Dir)
+	require.Equal(t, "6h", applied.Interval)
 }

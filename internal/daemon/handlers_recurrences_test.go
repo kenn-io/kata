@@ -881,6 +881,7 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 		{"UTC default", "", "", "UTC", new("UTC")},
 		{"explicit timezone", "America/New_York", `,"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, "Europe/Paris", nil},
 		{"caller zone without a default", "", `,"fallback_timezone":"Asia/Tokyo"`, "Asia/Tokyo", new("Asia/Tokyo")},
+		{"legacy local default", "Local", `,"fallback_timezone":"Asia/Tokyo"`, "Local", new("Asia/Tokyo")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var zone atomic.Pointer[string]
@@ -951,6 +952,7 @@ func TestRecurrenceFollowsChangedDefaultTimezone(t *testing.T) {
 func TestPatchRecurrenceFallbackTimezoneMovesToTheDefault(t *testing.T) {
 	for _, tc := range []struct{ name, configured, body, want string }{
 		{"configured default", "America/New_York", `"fallback_timezone":"Asia/Tokyo"`, "America/New_York"},
+		{"legacy local default", "Local", `"fallback_timezone":"Asia/Tokyo"`, "Local"},
 		{"caller zone without a default", "", `"fallback_timezone":"Asia/Tokyo"`, "Asia/Tokyo"},
 		{"explicit zone wins", "America/New_York", `"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, "Europe/Paris"},
 	} {

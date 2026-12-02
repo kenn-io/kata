@@ -107,14 +107,7 @@ func (s *Schedule) initialDelay(now time.Time) time.Duration {
 }
 
 func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
-	info, err := os.Stat(s.settings.Dir)
-	if err != nil {
-		return fmt.Errorf("backup directory: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("backup directory is not a directory")
-	}
-	if err := safefileio.EnsurePrivateDir(s.dir); err != nil {
+	if err := safefileio.ValidatePrivateDir(s.dir); err != nil {
 		return fmt.Errorf("backup directory: %w", err)
 	}
 	var suffix [3]byte

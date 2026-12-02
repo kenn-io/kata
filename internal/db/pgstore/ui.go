@@ -90,7 +90,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 				}
 			}
 		} else {
-			if err := db.ProjectUIPlanningDates(&selected, query); err != nil {
+			if err := db.ProjectUIPlanningDates(ctx, tx, &selected, query); err != nil {
 				return db.UISnapshotData{}, fmt.Errorf(
 					"read UI selected issue %s dates: %w", selected.UID, err,
 				)
@@ -623,7 +623,7 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		if filterReadySchedules && issue.Status == "open" {
 			due, err := metadata.ScheduledOnDue(
 				string(issue.Metadata), readyAt,
-				scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone),
+				query.DefaultTimezone, recurrenceTimezone,
 			)
 			if err != nil {
 				_ = rows.Close()
@@ -640,7 +640,7 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		}
 		scheduledOnDate, deadlineOnDate, matches, err := db.MatchUICalendarView(
 			string(issue.Metadata), query,
-			scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone),
+			query.DefaultTimezone, recurrenceTimezone,
 		)
 		if err != nil {
 			_ = rows.Close()

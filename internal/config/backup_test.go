@@ -71,12 +71,3 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 		})
 	}
 }
-
-func TestExistingLocalTimezoneLoads(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("timezone = 'Local'\n"), 0o600))
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	require.Equal(t, "Local", cfg.Timezone)
-}

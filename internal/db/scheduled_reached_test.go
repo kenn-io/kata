@@ -13,7 +13,7 @@ func TestPlanScheduledReachedResolvesDueDateOnce(t *testing.T) {
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	metadata := json.RawMessage(`{"scheduled_on":"2026-09-16T09:00","timezone":"Europe/Berlin"}`)
 
-	reached, err := PlanScheduledReached(metadata, now, time.Time{}, "UTC", nil)
+	reached, err := PlanScheduledReached(metadata, now, time.Time{}, "UTC", "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, reached)
 	assert.Equal(t, IssuePlanningDate{
@@ -24,7 +24,7 @@ func TestPlanScheduledReachedResolvesDueDateOnce(t *testing.T) {
 	payload, err := json.Marshal(reached)
 	require.NoError(t, err)
 	history := []Event{{Type: "issue.scheduled_reached", Payload: string(payload)}}
-	reached, err = PlanScheduledReached(metadata, now, time.Time{}, "UTC", history)
+	reached, err = PlanScheduledReached(metadata, now, time.Time{}, "UTC", "", history)
 	require.NoError(t, err)
 	assert.Nil(t, reached, "a value already reached is never reached again")
 }
@@ -44,7 +44,7 @@ func TestPlanScheduledReachedSkipsFutureAbsentAndEarlierValues(t *testing.T) {
 		{name: "moved to a new value", metadata: `{"scheduled_on":"2026-09-16"}`, history: earlier, want: "2026-09-16"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			reached, err := PlanScheduledReached(json.RawMessage(test.metadata), now, time.Time{}, "UTC", test.history)
+			reached, err := PlanScheduledReached(json.RawMessage(test.metadata), now, time.Time{}, "UTC", "", test.history)
 			require.NoError(t, err)
 			if test.want == "" {
 				assert.Nil(t, reached)
@@ -90,7 +90,7 @@ func TestPlanScheduledReachedSkipsSchedulesBeforeFloor(t *testing.T) {
 			history: []Event{snapshot(after, `{"scheduled_on":"2026-09-01"}`)}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			reached, err := PlanScheduledReached(json.RawMessage(test.metadata), now, floor, "UTC", test.history)
+			reached, err := PlanScheduledReached(json.RawMessage(test.metadata), now, floor, "UTC", "", test.history)
 			require.NoError(t, err)
 			if test.want == "" {
 				assert.Nil(t, reached)
@@ -119,7 +119,7 @@ func TestPlanScheduledReachedUsesOrderedScheduleProvenance(t *testing.T) {
 			event("snapshot", "issue.snapshot", 300, floor.Add(2*time.Minute), `{"metadata":{"scheduled_on":"2026-09-01"}}`),
 		}
 
-		reached, err := PlanScheduledReached(json.RawMessage(`{"scheduled_on":"2026-09-01"}`), now, floor, "UTC", history)
+		reached, err := PlanScheduledReached(json.RawMessage(`{"scheduled_on":"2026-09-01"}`), now, floor, "UTC", "", history)
 		require.NoError(t, err)
 		require.NotNil(t, reached, "a snapshot that copies the current schedule must preserve its post-floor assignment time")
 		assert.Equal(t, "2026-09-01", reached.Value)
@@ -151,7 +151,7 @@ func TestPlanScheduledReachedUsesOrderedScheduleProvenance(t *testing.T) {
 					older,
 				}
 
-				reached, err := PlanScheduledReached(json.RawMessage(`{"scheduled_on":"2026-09-01"}`), now, floor, "UTC", history)
+				reached, err := PlanScheduledReached(json.RawMessage(`{"scheduled_on":"2026-09-01"}`), now, floor, "UTC", "", history)
 				require.NoError(t, err)
 				require.NotNil(t, reached, "the assignment selected by complete HLC ordering must be recognized as post-floor")
 				assert.Equal(t, "2026-09-01", reached.Value)
@@ -165,7 +165,7 @@ func TestPlanScheduledReachedUsesOrderedScheduleProvenance(t *testing.T) {
 			event("materialized", "recurrence.materialized", 200, floor.Add(time.Minute), `{"occurrence_key":"2026-09-01"}`),
 		}
 
-		reached, err := PlanScheduledReached(json.RawMessage(`{"scheduled_on":"2026-09-01"}`), now, floor, "UTC", history)
+		reached, err := PlanScheduledReached(json.RawMessage(`{"scheduled_on":"2026-09-01"}`), now, floor, "UTC", "", history)
 		require.NoError(t, err)
 		require.NotNil(t, reached, "a recurrence attached after the floor assigns its first occurrence after the floor")
 		assert.Equal(t, "2026-09-01", reached.Value)

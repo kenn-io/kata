@@ -359,6 +359,32 @@ func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 	patched, err := d.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: rec.ID, IfMatchRev: updated.Revision, Actor: "tester", Update: db.RecurrenceUpdate{Timezone: &explicit, ClearFallbackTimezone: true}})
 	require.NoError(t, err)
 	require.Equal(t, "2026-05-18", *patched.Recurrence.NextOccurrenceKey)
+	first, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Attached", Author: "tester", Metadata: map[string]jsontext.Value{
+		"timezone": []byte(`"America/Los_Angeles"`), "deadline_on": []byte(`"2026-05-20"`),
+	}})
+	require.NoError(t, err)
+	_, err = d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: first.ID, Recurrence: db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-18", Timezone: "UTC", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Attached"},
+	}})
+	require.NoError(t, err)
+	ready, err := d.ReadyIssues(ctx, project.ID, 0, db.ReadyIssuesFilter{At: time.Date(2026, 5, 18, 2, 0, 0, 0, time.UTC), DefaultTimezone: "UTC"})
+	require.NoError(t, err)
+	require.Contains(t, issueIDs(ready), first.ID)
+	dates, err := d.IssuePlanningDates(ctx, db.IssuePlanningDatesIn{ProjectID: project.ID, IssueID: first.ID, DefaultTimezone: "UTC"})
+	require.NoError(t, err)
+	require.Equal(t, "UTC", dates.ScheduledOn.Timezone)
+	require.Equal(t, "America/Los_Angeles", dates.DeadlineOn.Timezone)
+	result, err := d.ReconcileDueNotification(ctx, db.ReconcileDueNotificationIn{IssueID: first.ID, Now: time.Date(2026, 5, 18, 2, 0, 0, 0, time.UTC), DefaultTimezone: "UTC"})
+	require.NoError(t, err)
+	require.NotNil(t, result.Event)
+	snapshot, err := d.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: project.UID, Status: "ready", ReadyAt: "2026-05-18T02:00:00Z", TimeZone: "UTC", DefaultTimezone: "UTC"})
+	require.NoError(t, err)
+	var found bool
+	for _, row := range snapshot.Issues {
+		found = found || row.ID == first.ID
+	}
+	require.True(t, found, "attached issue should appear in ready snapshot")
 	return nil
 }
 

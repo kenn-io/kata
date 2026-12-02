@@ -189,16 +189,17 @@ many to keep. Save applies the schedule at once; the window stays open. Leave
 the folder blank to turn scheduled backups off while keeping the interval and
 retention policy.
 When the service environment sets the backup variables below, these controls
-are read-only. Restart the daemon after editing `config.toml` by hand. With
+are read-only. Run `kata daemon reload` after editing `config.toml` by hand. With
 backups enabled, an auto-started daemon stays up between backups; disabling
 backups releases it to shut down when idle.
 
 Set `KATA_BACKUP_DIR=/data/backups` to configure scheduled backups through the
 environment. The daemon takes a full JSONL snapshot when none exists or the
-latest one is at least `24h` old, then takes another every `24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to
-positive Go durations such as `6h` and `720h`. Retention can instead be a count
-of newest backups, including the new one. Retention defaults to `720h`, or
-30 days. You can configure the same settings in `config.toml`:
+latest one is at least `24h` old, then takes another every `24h`. Set
+`KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to positive Go durations such as
+`6h` and `720h`. Retention can instead be a count of newest backups, including
+the new one. Retention defaults to `720h`, or 30 days. You can configure the
+same settings in `config.toml`:
 
 ```toml
 [backup]
@@ -210,7 +211,10 @@ retain = "720h"
 
 Environment settings override the matching config keys. Without `dir`,
 scheduling is disabled and the interval and retention can remain configured.
-An invalid duration stops startup. The destination folder must exist.
+An invalid duration stops startup. For hand-written configuration, create the
+owner-only storage subdirectory before starting backups; Settings creates it
+when you save the folder. Find its name in the `storage_id` field of
+`kata daemon diagnose --json`.
 
 Kata exports all projects, including soft-deleted rows, through the same
 consistent snapshot exporter as `kata export`. Exports run serially, and each
@@ -219,8 +223,8 @@ named for the database's storage identity. Retention uses the UTC timestamp in
 Kata's backup filenames and removes only old regular backup files in that
 subdirectory, leaving unrelated files, symlinks, and other databases'
 subdirectories untouched. If a backup fails, Kata keeps earlier backups, shows
-the error in Settings, logs it, and retries at the next interval. During shutdown, Kata cancels and
-joins the worker before closing storage.
+the error in Settings, logs it, and retries at the next interval. During
+shutdown, Kata cancels and joins the worker before closing storage.
 
 JSONL backups hold database state, including database-managed tokens, but they
 do not include `config.toml`, mounted secrets, or the generated `auth-token`

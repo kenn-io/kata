@@ -29,9 +29,10 @@ func TestReadCanonicalKataFieldUsesRecurrenceTimezone(t *testing.T) {
 		field, metadata, want string
 	}{
 		{"scheduled_on", `{"scheduled_on":"2026-08-20T09:30"}`, "America/New_York"},
-		{"scheduled_on", `{"scheduled_on":"2026-08-20T09:30","timezone":"Asia/Tokyo"}`, "Asia/Tokyo"},
+		{"scheduled_on", `{"scheduled_on":"2026-08-20T09:30","timezone":"Asia/Tokyo"}`, "America/New_York"},
 		{"scheduled_on", `{"scheduled_on":"2026-08-20T09:30[Asia/Tokyo]"}`, "Asia/Tokyo"},
-		{"deadline_on", `{"deadline_on":"2026-08-20T09:30"}`, "Europe/Paris"},
+		{"deadline_on", `{"deadline_on":"2026-08-20T09:30"}`, "America/New_York"},
+		{"deadline_on", `{"deadline_on":"2026-08-20T09:30","timezone":"Asia/Tokyo"}`, "Asia/Tokyo"},
 	} {
 		t.Run(tc.field+tc.want, func(t *testing.T) {
 			issue := db.Issue{RecurrenceID: &id, Metadata: db.JSONBlob(tc.metadata)}

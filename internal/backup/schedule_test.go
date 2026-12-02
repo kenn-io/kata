@@ -17,10 +17,20 @@ type fakeClock struct {
 	now   time.Time
 	tick  chan time.Time
 	armed chan struct{}
+	waits chan time.Duration
 }
 
-func (f *fakeClock) Now() time.Time                       { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
-func (f *fakeClock) After(time.Duration) <-chan time.Time { f.armed <- struct{}{}; return f.tick }
+func (f *fakeClock) Now() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
+func (f *fakeClock) After(d time.Duration) <-chan time.Time {
+	if f.waits != nil {
+		select {
+		case f.waits <- d:
+		default:
+		}
+	}
+	f.armed <- struct{}{}
+	return f.tick
+}
 func (f *fakeClock) advance(t *testing.T, d time.Duration) {
 	t.Helper()
 	select {
@@ -43,22 +53,25 @@ func TestScheduleWaitsForExistingBackup(t *testing.T) {
 	dir := filepath.Join(root, "012345abcdef")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata-backup-20261002T000000.000000000Z-abcdef.jsonl"), []byte("old"), 0o600))
-	exports := make(chan struct{}, 1)
-	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
-	require.NoError(t, err)
 	clock := newFakeClock()
+	clock.waits = make(chan time.Duration, 1)
+	started := clock.Now()
+	exports := make(chan time.Time, 1)
+	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- clock.Now(); return nil }})
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+	require.Equal(t, time.Hour, receive(t, clock.waits))
 	clock.advance(t, time.Hour)
-	receive(t, exports)
+	require.Equal(t, started.Add(time.Hour), receive(t, exports))
 	cancel()
 	receive(t, done)
 }
 
 func TestScheduleRetriesUnavailableDirectory(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "unavailable")
-	require.NoError(t, os.WriteFile(root, []byte("blocked"), 0o600))
+	root := t.TempDir()
+	dir := filepath.Join(root, "012345abcdef")
 	exports := make(chan struct{}, 1)
 	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
 	require.NoError(t, err)
@@ -68,8 +81,9 @@ func TestScheduleRetriesUnavailableDirectory(t *testing.T) {
 	errs := make(chan error, 1)
 	go func() { s.Run(ctx, clock, func(err error) { errs <- err }); close(done) }()
 	require.Error(t, receive(t, errs))
-	require.NoError(t, os.Remove(root))
-	require.NoError(t, os.Mkdir(root, 0o700))
+	_, err = os.Stat(dir)
+	require.True(t, os.IsNotExist(err))
+	require.NoError(t, os.Mkdir(dir, 0o700))
 	clock.advance(t, time.Hour)
 	receive(t, exports)
 	cancel()

@@ -24,14 +24,14 @@ func (d planningCalendarDates) err() error {
 // Each field takes its own default timezone for date-times that carry no issue
 // timezone; scheduled dates can include the legacy recurrence fallback.
 func resolvePlanningCalendarDates(
-	raw string, display *string, scheduledDefaultTimezone, deadlineDefaultTimezone string,
+	raw string, display *string, scheduledDefaultTimezone, deadlineDefaultTimezone, recurrenceTimezone string,
 ) planningCalendarDates {
 	var out planningCalendarDates
 	out.scheduledOn, out.hasScheduledOn, out.scheduledErr = metadata.CalendarDate(
-		raw, "scheduled_on", display, scheduledDefaultTimezone,
+		raw, "scheduled_on", display, scheduledDefaultTimezone, recurrenceTimezone,
 	)
 	out.deadlineOn, out.hasDeadlineOn, out.deadlineErr = metadata.CalendarDate(
-		raw, "deadline_on", display, deadlineDefaultTimezone,
+		raw, "deadline_on", display, deadlineDefaultTimezone, recurrenceTimezone,
 	)
 	return out
 }
@@ -43,8 +43,8 @@ func resolvePlanningCalendarDates(
 // one unreadable value never fails a whole response. scheduledDefaultTimezone
 // can include the legacy recurrence fallback; deadlines use the daemon
 // timezone.
-func RowPlanningDates(raw, scheduledDefaultTimezone, deadlineDefaultTimezone string) (scheduledOn, deadlineOn string) {
-	dates := resolvePlanningCalendarDates(raw, nil, scheduledDefaultTimezone, deadlineDefaultTimezone)
+func RowPlanningDates(raw, scheduledDefaultTimezone, deadlineDefaultTimezone, recurrenceTimezone string) (scheduledOn, deadlineOn string) {
+	dates := resolvePlanningCalendarDates(raw, nil, scheduledDefaultTimezone, deadlineDefaultTimezone, recurrenceTimezone)
 	if dates.scheduledErr == nil {
 		scheduledOn = dates.scheduledOn
 	}
