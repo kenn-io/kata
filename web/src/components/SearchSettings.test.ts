@@ -489,7 +489,10 @@ describe('SearchSettings', () => {
             : 'Downloads 290 MB once, shared by all Kenn apps',
         ),
       ).not.toBeNull()
-      expect(screen.getByRole('alert').textContent).toContain('Install pgvector')
+      await fireEvent.click(screen.getByText('Show details'))
+      expect(
+        screen.getByText("Install pgvector in this daemon's database, then try again."),
+      ).not.toBeNull()
       expect(screen.getByRole('button', { name: 'Turn on' }).hasAttribute('disabled')).toBe(false)
     },
   )

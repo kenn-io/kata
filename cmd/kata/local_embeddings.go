@@ -124,9 +124,11 @@ type searchConfigError struct{ error }
 
 func (e searchConfigError) Unwrap() error { return e.error }
 
+var errSearchProviderOverride = errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
+
 func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string, error) {
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
-		return "", errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
+		return "", errSearchProviderOverride
 	}
 	current, err := config.ReadSearchConfig()
 	if err != nil {
@@ -623,7 +625,9 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			})
 		}
 		if err != nil {
-			if _, ok := errors.AsType[searchConfigError](err); ok {
+			if errors.Is(err, errSearchProviderOverride) {
+				failure = "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."
+			} else if _, ok := errors.AsType[searchConfigError](err); ok {
 				failure = "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."
 			}
 			s.mu.Lock()

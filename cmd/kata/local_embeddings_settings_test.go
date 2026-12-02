@@ -287,7 +287,7 @@ func TestLocalEmbeddingsTurnOnHidesCLIInstructions(t *testing.T) {
 	require.NoError(t, setup.TurnOn(t.Context()))
 	run(t.Context())
 	require.Equal(t, "failed", setup.job.State)
-	require.Equal(t, "Couldn't turn on search by meaning. Try again.", setup.job.Error)
+	require.Contains(t, setup.job.Error, "KATA_SEARCH_EMBEDDINGS_BASE_URL")
 }
 
 func TestLocalEmbeddingsTurnOnInvalidSearchConfig(t *testing.T) {

@@ -285,7 +285,24 @@
           />
         </fieldset>
         {#if failure}
-          <Notice variant="inline" live tone="error" icon={errorIcon} message={failure} />
+          <Notice
+            variant="inline"
+            live
+            tone="error"
+            icon={errorIcon}
+            message={job?.state === 'failed' && failure !== requestFailure
+              ? "Couldn't turn on search by meaning."
+              : failure}
+          />
+          {#if job?.state === 'failed' && failure !== requestFailure}
+            <Disclosure
+              variant="plain"
+              title={detailsOpen ? 'Hide details' : 'Show details'}
+              bind:open={detailsOpen}
+            >
+              <p class="settings-note">{failure}</p>
+            </Disclosure>
+          {/if}
         {:else if restartPending && unreachable && !remoteHost}
           <p class="settings-note restart-note" role="status">
             If this page doesn't come back, open Kata again.
