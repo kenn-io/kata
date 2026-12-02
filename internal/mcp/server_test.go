@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -425,8 +426,10 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_federation_rebind": true, "kata_federation_status": true, "kata_import_issues": true,
 		"kata_search": true, "kata_sync_once": true, "kata_sync_status": true, "kata_sync_update": true,
 	}
+	validName := regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	for _, tool := range result.Tools {
 		gotNames = append(gotNames, tool.Name)
+		require.Regexp(t, validName, tool.Name)
 		require.NotEmpty(t, tool.Title, tool.Name)
 		require.NotEmpty(t, tool.Description, tool.Name)
 
