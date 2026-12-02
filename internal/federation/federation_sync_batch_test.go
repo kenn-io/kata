@@ -47,12 +47,17 @@ func TestFederationPushIngestBatchEndsOrdinaryBatchAtTarget(t *testing.T) {
 	}
 }
 
+func federationPushBatchTestEvents(n int) []db.Event {
+	events := make([]db.Event, n)
+	for i := range events {
+		events[i] = db.Event{ID: int64(i + 1), Type: "issue.created", Payload: `{}`}
+	}
+	return events
+}
+
 func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
 	allocated := func(n int) int64 {
-		events := make([]db.Event, n)
-		for i := range events {
-			events[i] = db.Event{ID: int64(i + 1), Type: "issue.created", Payload: `{}`}
-		}
+		events := federationPushBatchTestEvents(n)
 		result := testing.Benchmark(func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				_, _, _, err := nextFederationPushIngestBatch(events)
@@ -70,10 +75,7 @@ func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
 func BenchmarkFederationPushIngestBatch(b *testing.B) {
 	for _, n := range []int{250, 500, 1000} {
 		b.Run(strconv.Itoa(n), func(b *testing.B) {
-			events := make([]db.Event, n)
-			for i := range events {
-				events[i] = db.Event{ID: int64(i + 1), Type: "issue.created", Payload: `{}`}
-			}
+			events := federationPushBatchTestEvents(n)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				_, _, _, err := nextFederationPushIngestBatch(events)
