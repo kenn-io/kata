@@ -2813,63 +2813,61 @@ func TestFederationConfigReconcilerDeliversExactCreatedProjectEvent(t *testing.T
 }
 
 func TestFederationConfigReconcilerMaintainsIndependentBackoffAndQuietsSuccess(t *testing.T) {
-	t.Run("independent backoff", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			clock := newManualClock(time.Date(2026, 7, 23, 1, 30, 0, 0, time.UTC))
-			factory := newScriptedHubFactory(clock, map[string][]error{
-				"hub-a": {
-					federation.ErrHubUnavailable,
-					federation.ErrHubUnavailable,
-					nil,
-				},
-				"hub-b": {
-					federation.ErrHubUnavailable,
-					nil,
-				},
-			})
-			reconciler := newTestReconciler(t, clock, factory, ioDiscardLogger(),
-				schedulerTarget("hub-a"), schedulerTarget("hub-b"))
-			ctx, cancel := context.WithCancel(t.Context())
-			done := runReconciler(ctx, t, reconciler)
-			defer func() {
-				cancel()
-				require.ErrorIs(t, <-done, context.Canceled)
-			}()
-
-			waitForFactoryCalls(t, factory, 2)
-			synctest.Wait()
-			require.Len(t, clock.snapshotDurations(), 1)
-			clock.Advance(time.Second)
-			waitForFactoryCalls(t, factory, 4)
-			synctest.Wait()
-			require.Len(t, clock.snapshotDurations(), 2)
-			clock.Advance(2 * time.Second)
-			waitForFactoryCalls(t, factory, 5)
-			waitForReconciled(t, reconciler, 2)
-
-			calls := factory.snapshotCalls()
-			require.Len(t, calls, 5)
-			assert.Equal(t,
-				[]string{"hub-a", "hub-b", "hub-a", "hub-b", "hub-a"},
-				[]string{calls[0].name, calls[1].name, calls[2].name, calls[3].name, calls[4].name})
-			assert.True(t, calls[0].at.Equal(clock.start))
-			assert.True(t, calls[1].at.Equal(clock.start))
-			assert.True(t, calls[2].at.Equal(clock.start.Add(time.Second)))
-			assert.True(t, calls[3].at.Equal(clock.start.Add(time.Second)))
-			assert.True(t, calls[4].at.Equal(clock.start.Add(3*time.Second)))
-
-			health := reconciler.Health()
-			assert.Equal(t, federation.Health{
-				Configured:    2,
-				Reconciled:    2,
-				LastAttemptAt: new(clock.start.Add(3 * time.Second)),
-				LastSuccessAt: new(clock.start.Add(3 * time.Second)),
-			}, health)
-
-			clock.Advance(24 * time.Hour)
-			synctest.Wait()
-			assert.Len(t, factory.snapshotCalls(), 5)
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock(time.Date(2026, 7, 23, 1, 30, 0, 0, time.UTC))
+		factory := newScriptedHubFactory(clock, map[string][]error{
+			"hub-a": {
+				federation.ErrHubUnavailable,
+				federation.ErrHubUnavailable,
+				nil,
+			},
+			"hub-b": {
+				federation.ErrHubUnavailable,
+				nil,
+			},
 		})
+		reconciler := newTestReconciler(t, clock, factory, ioDiscardLogger(),
+			schedulerTarget("hub-a"), schedulerTarget("hub-b"))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := runReconciler(ctx, t, reconciler)
+		defer func() {
+			cancel()
+			require.ErrorIs(t, <-done, context.Canceled)
+		}()
+
+		waitForFactoryCalls(t, factory, 2)
+		synctest.Wait()
+		require.Len(t, clock.snapshotDurations(), 1)
+		clock.Advance(time.Second)
+		waitForFactoryCalls(t, factory, 4)
+		synctest.Wait()
+		require.Len(t, clock.snapshotDurations(), 2)
+		clock.Advance(2 * time.Second)
+		waitForFactoryCalls(t, factory, 5)
+		waitForReconciled(t, reconciler, 2)
+
+		calls := factory.snapshotCalls()
+		require.Len(t, calls, 5)
+		assert.Equal(t,
+			[]string{"hub-a", "hub-b", "hub-a", "hub-b", "hub-a"},
+			[]string{calls[0].name, calls[1].name, calls[2].name, calls[3].name, calls[4].name})
+		assert.True(t, calls[0].at.Equal(clock.start))
+		assert.True(t, calls[1].at.Equal(clock.start))
+		assert.True(t, calls[2].at.Equal(clock.start.Add(time.Second)))
+		assert.True(t, calls[3].at.Equal(clock.start.Add(time.Second)))
+		assert.True(t, calls[4].at.Equal(clock.start.Add(3*time.Second)))
+
+		health := reconciler.Health()
+		assert.Equal(t, federation.Health{
+			Configured:    2,
+			Reconciled:    2,
+			LastAttemptAt: new(clock.start.Add(3 * time.Second)),
+			LastSuccessAt: new(clock.start.Add(3 * time.Second)),
+		}, health)
+
+		clock.Advance(24 * time.Hour)
+		synctest.Wait()
+		assert.Len(t, factory.snapshotCalls(), 5)
 	})
 	t.Run("long retry hint", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {

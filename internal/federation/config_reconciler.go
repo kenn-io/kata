@@ -291,7 +291,7 @@ func (r *Reconciler) reconcile(ctx context.Context, target Target, drain *activi
 	var hub Hub
 	if target.Mapping.CredentialProvider == nil {
 		managed, ok := r.credentials.(config.FederationManagedCredentialStore)
-		if ok && r.store != nil && mappingConverged(ctx, r.store, r.credentials, managed, target.Catalog, target.Mapping) {
+		if ok && r.store != nil && mappingConverged(ctx, r.store, managed, target.Catalog, target.Mapping) {
 			return nil
 		}
 		if r.hubFactory == nil {
@@ -601,7 +601,7 @@ func reconcileMapping(
 	return err
 }
 
-func mappingConverged(ctx context.Context, store db.Storage, credentials config.FederationCredentialStore, managed config.FederationManagedCredentialStore, catalog config.CatalogDaemonConfig, mapping config.FederationProjectConfig) bool {
+func mappingConverged(ctx context.Context, store db.Storage, managed config.FederationManagedCredentialStore, catalog config.CatalogDaemonConfig, mapping config.FederationProjectConfig) bool {
 	base, err := httpurl.CanonicalHTTPBaseURL(catalog.URL)
 	if err != nil {
 		return false
@@ -626,7 +626,7 @@ func mappingConverged(ctx context.Context, store db.Storage, credentials config.
 	if err != nil || !found || reservation.ProjectUID != binding.HubProjectUID || reservation.Credential.LeavePending {
 		return false
 	}
-	credential, err := readCredentialState(ctx, credentials, project.UID, binding.HubProjectUID)
+	credential, err := readCredentialState(ctx, managed, project.UID, binding.HubProjectUID)
 	return err == nil && credential.found && credential.key == reservation.ProjectUID &&
 		credential.credential.ManagedByConfig && credential.credential.Equal(reservation.Credential) &&
 		credentialMatchesTarget(credential.credential, base, binding.HubProjectID, allow, caps.API) &&
