@@ -37,6 +37,14 @@ func ScheduleDueCutoff(now time.Time) string {
 	return now.UTC().Add(24*time.Hour - time.Second).Format("2006-01-02T15:04:05")
 }
 
+// ScheduleTimezone chooses the issue zone before a recurrence's scheduled-on fallback.
+func ScheduleTimezone(field, issueTimezone, recurrenceTimezone string) string {
+	if issueTimezone == "" && field == "scheduled_on" {
+		return recurrenceTimezone
+	}
+	return issueTimezone
+}
+
 // ScheduledOnDue reports whether metadata's scheduled_on gate has opened.
 // A date or local date-time uses the issue timezone, then the daemon timezone,
 // then UTC. A UTC value ending in Z is an instant and ignores those zones.
@@ -61,9 +69,7 @@ func ScheduleFieldDue(raw, field string, now time.Time, defaultTimezone, recurre
 	if err != nil {
 		return "", false, false, err
 	}
-	if values.Timezone == "" && field == "scheduled_on" {
-		values.Timezone = recurrenceTimezone
-	}
+	values.Timezone = ScheduleTimezone(field, values.Timezone, recurrenceTimezone)
 	value := values.ScheduledOn
 	if field == "deadline_on" {
 		value = values.DeadlineOn
@@ -94,9 +100,7 @@ func ScheduleFieldInstant(raw, field, defaultTimezone, recurrenceTimezone string
 	if err != nil {
 		return
 	}
-	if values.Timezone == "" && field == "scheduled_on" {
-		values.Timezone = recurrenceTimezone
-	}
+	values.Timezone = ScheduleTimezone(field, values.Timezone, recurrenceTimezone)
 	input := values.ScheduledOn
 	if field == "deadline_on" {
 		input = values.DeadlineOn
@@ -195,9 +199,7 @@ func CalendarDate(raw, field string, displayTimezone *string, defaultTimezone, r
 	if err != nil {
 		return "", false, err
 	}
-	if issueTimezone == "" && field == "scheduled_on" {
-		issueTimezone = recurrenceTimezone
-	}
+	issueTimezone = ScheduleTimezone(field, issueTimezone, recurrenceTimezone)
 	if value == nil {
 		return "", false, nil
 	}
