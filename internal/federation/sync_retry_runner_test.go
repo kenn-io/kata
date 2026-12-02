@@ -61,6 +61,7 @@ type spokeFleet struct {
 	refuse sync.Map
 	// throttleClaims makes the hub answer 503 to every claim request.
 	throttleClaims atomic.Bool
+	claimErrorBody string
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	runner       *Runner
@@ -93,6 +94,7 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
 			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(fleet.claimErrorBody))
 			return
 		}
 		if _, refused := fleet.refuse.Load(projectsByHubID[hubProjectID]); refused {
@@ -348,7 +350,7 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 // claims stay queued and the turn sends no pull or push.
 func TestThrottledClaimEndsTheTurn(t *testing.T) {
 	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
+	fleet := newSpokeFleet(t, 2)
 	project := fleet.projects[0]
 	fleet.refuse.Delete(project.UID)
 	fleet.throttleClaims.Store(true)
@@ -361,13 +363,68 @@ func TestThrottledClaimEndsTheTurn(t *testing.T) {
 	retries := newSyncRetries(noJitter)
 	fleet.pass(ctx, retries)
 	require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
+	_, siblingRetry := retries.FederationSyncRetry(fleet.projects[1].ID)
+	require.False(t, siblingRetry, "the sibling must wait without recording a failure")
 	retry, ok := retries.FederationSyncRetry(project.ID)
 	require.True(t, ok)
 	require.Equal(t, syncRetryUnavailable, retry.Reason)
 	require.Equal(t, fleet.now.Add(2*time.Minute), retry.NextAttemptAt)
+	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.True(t, retries.HubWaiting(binding.HubURL, fleet.now), "show must honor the claim's hub wait")
+	require.False(t, retries.HubWaiting(binding.HubURL, fleet.now.Add(2*time.Minute)))
 	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2, "both claims stay queued")
+}
+
+func TestShowHubWaitStopsAutomaticRequests(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 2)
+	for _, project := range fleet.projects {
+		fleet.refuse.Delete(project.UID)
+		binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
+		require.NoError(t, err)
+		binding.PushEnabled = true
+		_, err = fleet.store.UpsertFederationBinding(ctx, binding)
+		require.NoError(t, err)
+		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+		require.NoError(t, err)
+		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+		require.NoError(t, err)
+	}
+	binding, err := fleet.store.FederationBindingByProject(ctx, fleet.projects[0].ID)
+	require.NoError(t, err)
+	retries := newSyncRetries(noJitter)
+	retries.RecordHubWait(binding.HubURL, fleet.now.Add(time.Hour))
+	fleet.pass(ctx, retries)
+	require.Zero(t, fleet.requests.Load(), "queued claims and pushes must wait for the hub")
+	for _, project := range fleet.projects {
+		_, ok := retries.FederationSyncRetry(project.ID)
+		require.False(t, ok)
+	}
+	fleet.now = fleet.now.Add(time.Hour)
+	fleet.pass(ctx, retries)
+	require.Positive(t, fleet.requests.Load(), "requests resume after the wait")
+}
+
+func TestSigningFaultClaimDoesNotWaitForOtherProjects(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.claimErrorBody = `{"error":{"code":"signature_invalid","message":"invalid signature"}}`
+	fleet.throttleClaims.Store(true)
+	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+	require.NoError(t, err)
+	_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	require.NoError(t, err)
+	retries := newSyncRetries(noJitter)
+	fleet.pass(ctx, retries)
+	require.Equal(t, int64(1), fleet.requests.Load())
+	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.False(t, retries.HubWaiting(binding.HubURL, fleet.now), "a signing fault must not delay other projects")
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.

@@ -80,8 +80,10 @@ type hubRetry struct {
 	version       uint64
 	delay         time.Duration
 	nextAttemptAt time.Time
-	probeID       uint64
-	probeUntil    time.Time
+	// requestedUntil gates automatic writes only for an explicit hub hint.
+	requestedUntil time.Time
+	probeID        uint64
+	probeUntil     time.Time
 }
 
 type syncRetry struct {
@@ -365,7 +367,7 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryA
 	}
 	s.hubs[key] = hubRetry{
 		version: version, delay: delay, nextAttemptAt: nextAt,
-		probeID: probeID, probeUntil: probeUntil,
+		probeID: probeID, probeUntil: probeUntil, requestedUntil: previous.requestedUntil,
 	}
 	return max(nextAt.Sub(completed), 0)
 }
@@ -474,6 +476,15 @@ func (s *SyncRetries) HubWaiting(hubURL string, now time.Time) bool {
 	return !until.IsZero()
 }
 
+func (s *SyncRetries) hubRequestedWait(hubURL string, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return now.Before(s.hubs[retryHubKey(hubURL)].requestedUntil)
+}
+
 // RecordHubWait shares a hub's requested deadline with sync and watch traffic.
 func (s *SyncRetries) RecordHubWait(hubURL string, until time.Time) {
 	if s == nil {
@@ -485,10 +496,18 @@ func (s *SyncRetries) RecordHubWait(hubURL string, until time.Time) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.hubs == nil {
+		s.hubs = map[string]hubRetry{}
+	}
 	state := s.hubs[key]
-	if until.After(state.nextAttemptAt) {
+	if until.After(state.requestedUntil) {
 		s.next++
-		state.version, state.nextAttemptAt = s.next, until.UTC()
+		state.version = s.next
+		state.requestedUntil = until.UTC()
+		s.hubs[key] = state
+	}
+	if until.After(state.nextAttemptAt) {
+		state.nextAttemptAt = until.UTC()
 		s.hubs[key] = state
 	}
 }
@@ -531,6 +550,22 @@ func hubAskedToWait(err error) bool {
 		}
 	}
 	return false
+}
+
+// publishClaimHubWait reports whether a queued-claim error asks the binding to
+// wait, and shares an eligible hub-wide Retry-After deadline, capped at
+// maxHonoredRetryAfter, so show uses cached leases meanwhile. A 503
+// signature_invalid stays on the project's own schedule.
+func publishClaimHubWait(ctx context.Context, hubURL string, now time.Time, err error) bool {
+	if !hubAskedToWait(err) {
+		return false
+	}
+	if pull := hubPullRetriesFromContext(ctx); pull != nil && hubCapacityUnavailable(err) {
+		if _, _, wait := classifySyncRetry(err); wait > 0 {
+			pull.retries.RecordHubWait(hubURL, now.Add(min(wait, maxHonoredRetryAfter)))
+		}
+	}
+	return true
 }
 
 // hubCapacityUnavailable reports whether err indicates hub-wide throttling or
