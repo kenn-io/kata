@@ -288,7 +288,7 @@ type Storage interface {
 	GetRecurrenceByID(ctx context.Context, id int64) (Recurrence, error)
 	GetRecurrenceByUID(ctx context.Context, recUID string) (Recurrence, error)
 	ListRecurrencesByProject(ctx context.Context, projectID int64) ([]Recurrence, error)
-	RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) (int64, error)
+	RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string, refresh bool) (int64, error)
 	PatchRecurrence(ctx context.Context, in PatchRecurrenceIn) (PatchRecurrenceOut, error)
 	SoftDeleteRecurrence(ctx context.Context, in SoftDeleteRecurrenceIn) (Event, error)
 	MaterializeNext(ctx context.Context, recurrenceID int64, afterKey, actor string) (MaterializeNextOut, error)

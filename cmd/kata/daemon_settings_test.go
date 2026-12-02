@@ -197,11 +197,11 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 		wantHeader, wantWeb bool
 		wantExtra           map[string]any
 	}{
-		{"table", "# header\ntimezone = 'UTC' # zone\n[backup]\ndir = '/old' # directory\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
-		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
-		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
-		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{}, true, true, map[string]any{"future": true}},
-		{"crlf", "# header\r\ntimezone = 'UTC'\r\n[backup]\r\ndir = '/old'\r\nretain = '720h'\r\n[web]\r\nlisten = '127.0.0.1:0'\r\n", clearSettings, "", config.BackupConfig{}, true, true, nil},
+		{"table", "# header\ntimezone = 'UTC' # zone\n[backup]\ndir = '/old' # directory\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{Retain: "720h"}, true, true, nil},
+		{"inline", "# header\ntimezone = 'UTC'\nbackup = { dir = '/old', retain = '720h' }\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{Retain: "720h"}, true, true, nil},
+		{"dotted", "# header\ntimezone = 'UTC'\nbackup.dir = '/old'\nbackup.retain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{Retain: "720h"}, true, true, nil},
+		{"subtable", "# header\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n[backup.extra]\nfuture = true\n[web]\nlisten = '127.0.0.1:0'\n", clearSettings, "", config.BackupConfig{Retain: "720h"}, true, true, map[string]any{"future": true}},
+		{"crlf", "# header\r\ntimezone = 'UTC'\r\n[backup]\r\ndir = '/old'\r\nretain = '720h'\r\n[web]\r\nlisten = '127.0.0.1:0'\r\n", clearSettings, "", config.BackupConfig{Retain: "720h"}, true, true, nil},
 		{"control character", "", api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: "/example/backup\aarchive", Interval: "24h"}}, "", config.BackupConfig{Dir: "/example/backup\aarchive", Interval: "24h"}, false, false, nil},
 		{"empty file", "", set(&keep), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}, false, false, nil},
 		{"age retention", "[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", set(nil), zone, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}, false, true, nil},
@@ -228,7 +228,6 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 				require.NotContains(t, raw, "timezone")
 				if backup, ok := raw["backup"].(map[string]any); ok && tc.input.Backup.Dir == "" {
 					require.NotContains(t, backup, "dir")
-					require.NotContains(t, backup, "retain")
 					if tc.wantExtra != nil {
 						require.Equal(t, tc.wantExtra, backup["extra"])
 					}
@@ -238,4 +237,32 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDaemonSettingsKeepsBackupPolicyWhenDisabled(t *testing.T) {
+	_, path := settingsHome(t, "[backup]\ndir = '/old'\ninterval = '6h'\nretain = '2160h'\n")
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	s := newDaemonSettings(*cfg, "storage", func(config.BackupConfig) error { return nil })
+	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
+	require.NoError(t, err)
+	disabled, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.Equal(t, config.BackupConfig{Interval: "6h", Retain: "2160h"}, disabled.Backup)
+	got, err := s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: t.TempDir(), Interval: "6h"}})
+	require.NoError(t, err)
+	require.Equal(t, "2160h", got.Backup.Retain)
+	keep := 5
+	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Interval: "12h", Keep: &keep}})
+	require.NoError(t, err)
+	disabled, err = config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.Equal(t, config.BackupConfig{Interval: "12h", Retain: "5"}, disabled.Backup)
+	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Interval: "invalid"}})
+	require.Error(t, err)
+	keep = 0
+	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Keep: &keep}})
+	require.Error(t, err)
+	_, err = os.Stat(path)
+	require.NoError(t, err)
 }

@@ -578,9 +578,6 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 		return nil, err
 	}
 	if cfg.Timezone != "" {
-		if cfg.Timezone == "Local" {
-			return nil, fmt.Errorf("timezone %q is not a valid IANA timezone", cfg.Timezone)
-		}
 		if _, err := time.LoadLocation(cfg.Timezone); err != nil {
 			return nil, fmt.Errorf("timezone %q is not a valid IANA timezone: %w", cfg.Timezone, err)
 		}

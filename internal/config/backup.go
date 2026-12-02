@@ -8,21 +8,16 @@ import (
 )
 
 // BackupConfig enables daemon-owned JSONL snapshots with time or count retention.
-// An empty section disables scheduling. Dir enables 24h/720h defaults.
+// An empty directory disables scheduling. Dir enables 24h/720h defaults.
 type BackupConfig struct {
 	Dir      string `toml:"dir"`
 	Interval string `toml:"interval"`
 	Retain   string `toml:"retain"`
 }
 
-// Durations validates an enabled schedule or rejects partial configuration.
+// Durations validates the schedule, including settings saved while disabled.
 func (c BackupConfig) Durations() (interval, retain time.Duration, keep int, err error) {
-	if strings.TrimSpace(c.Dir) == "" {
-		if c.Interval != "" || c.Retain != "" {
-			return 0, 0, 0, fmt.Errorf("backup.dir is required when interval or retain is configured")
-		}
-		return 0, 0, 0, nil
-	}
+	disabled := strings.TrimSpace(c.Dir) == ""
 	interval, retain = 24*time.Hour, 30*24*time.Hour
 	for name, raw := range map[string]string{"interval": c.Interval, "retain": c.Retain} {
 		if raw == "" {
@@ -44,6 +39,9 @@ func (c BackupConfig) Durations() (interval, retain time.Duration, keep int, err
 		} else {
 			retain = duration
 		}
+	}
+	if disabled {
+		return 0, 0, 0, nil
 	}
 	return interval, retain, keep, nil
 }

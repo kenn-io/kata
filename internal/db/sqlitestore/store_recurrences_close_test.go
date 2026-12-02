@@ -86,7 +86,7 @@ func TestRecomputeInheritedRecurrenceWithMissingLastIssue(t *testing.T) {
 	_, err = restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound)
 	require.NotNil(t, created.Recurrence.NextOccurrenceKey)
-	_, err = restored.RecomputeInheritedRecurrences(ctx, "Europe/Paris")
+	_, err = restored.RecomputeInheritedRecurrences(ctx, "Europe/Paris", true)
 	require.NoError(t, err)
 	updated, err := restored.GetRecurrenceByID(ctx, created.Recurrence.ID)
 	require.NoError(t, err)

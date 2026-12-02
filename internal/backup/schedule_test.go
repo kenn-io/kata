@@ -37,6 +37,43 @@ func (f *fakeClock) advance(t *testing.T, d time.Duration) {
 func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC), tick: make(chan time.Time), armed: make(chan struct{}, 1)}
 }
+
+func TestScheduleWaitsForExistingBackup(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "012345abcdef")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata-backup-20261002T000000.000000000Z-abcdef.jsonl"), []byte("old"), 0o600))
+	exports := make(chan struct{}, 1)
+	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
+	require.NoError(t, err)
+	clock := newFakeClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+	clock.advance(t, time.Hour)
+	receive(t, exports)
+	cancel()
+	receive(t, done)
+}
+
+func TestScheduleRetriesUnavailableDirectory(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "unavailable")
+	require.NoError(t, os.WriteFile(root, []byte("blocked"), 0o600))
+	exports := make(chan struct{}, 1)
+	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
+	require.NoError(t, err)
+	clock := newFakeClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	errs := make(chan error, 1)
+	go func() { s.Run(ctx, clock, func(err error) { errs <- err }); close(done) }()
+	require.Error(t, receive(t, errs))
+	require.NoError(t, os.Remove(root))
+	clock.advance(t, time.Hour)
+	receive(t, exports)
+	cancel()
+	receive(t, done)
+}
 func receive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {

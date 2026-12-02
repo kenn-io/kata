@@ -1665,11 +1665,11 @@ func runDaemonProcess(
 	var recurrenceReset int64
 	settings.recurrences = func(zone string) error {
 		var err error
-		recurrenceReset, err = store.RecomputeInheritedRecurrences(ctx, zone)
+		recurrenceReset, err = store.RecomputeInheritedRecurrences(ctx, zone, true)
 		return err
 	}
 	settings.notifyRecurrences = func() { publisher.Reset(0, recurrenceReset) }
-	if err := settings.recurrences(dcfg.Timezone); err != nil {
+	if _, err := store.RecomputeInheritedRecurrences(ctx, dcfg.Timezone, false); err != nil {
 		return fmt.Errorf("recompute recurrence defaults: %w", err)
 	}
 	// installReloadSource is platform-specific: SIGHUP delivery on Unix,

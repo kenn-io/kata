@@ -143,17 +143,17 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 		return settingsValidationError("backup", "backup settings are set by the server environment")
 	}
 	b := input.Backup
-	if b.Dir == "" {
-		return nil
-	}
-	if !filepath.IsAbs(b.Dir) {
-		return settingsValidationError("backup.dir", "backup folder must be absolute")
-	}
 	if b.Interval != s.config.Backup.Interval && !slices.Contains([]string{"", "1h", "6h", "12h", "24h", "168h"}, b.Interval) {
 		return settingsValidationError("backup.interval", "choose 1h, 6h, 12h, 24h, or 168h")
 	}
 	if b.Keep != nil && *b.Keep < 1 {
 		return settingsValidationError("backup.keep", "keep must be at least 1")
+	}
+	if b.Dir == "" {
+		return nil
+	}
+	if !filepath.IsAbs(b.Dir) {
+		return settingsValidationError("backup.dir", "backup folder must be absolute")
 	}
 	return checkBackupFolder(filepath.Join(b.Dir, s.storageID))
 }
@@ -182,12 +182,22 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 	backupKeys := []string{"dir", "interval", "retain"}
 	var lines bytes.Buffer
 	var target []string
-	if b != nil && b.Dir != "" {
+	if b != nil {
 		target = []string{"backup"}
+		var current struct {
+			Backup config.BackupConfig `toml:"backup"`
+		}
+		if err := toml.Unmarshal(data, &current); err != nil {
+			return nil, err
+		}
+		interval := b.Interval
+		if b.Dir == "" && interval == "" {
+			interval = current.Backup.Interval
+		}
 		encoded, err := toml.Marshal(struct {
-			Dir      string `toml:"dir"`
-			Interval string `toml:"interval"`
-		}{Dir: b.Dir, Interval: b.Interval})
+			Dir      string `toml:"dir,omitempty"`
+			Interval string `toml:"interval,omitempty"`
+		}{Dir: b.Dir, Interval: interval})
 		if err != nil {
 			return nil, err
 		}
@@ -195,12 +205,6 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 		if b.Keep != nil {
 			fmt.Fprintf(&lines, "retain = %s\n", strconv.Quote(strconv.Itoa(*b.Keep)))
 		} else {
-			var current struct {
-				Backup config.BackupConfig `toml:"backup"`
-			}
-			if err := toml.Unmarshal(data, &current); err != nil {
-				return nil, err
-			}
 			if current.Backup.Retain != "" {
 				fmt.Fprintf(&lines, "retain = %s\n", strconv.Quote(current.Backup.Retain))
 			}

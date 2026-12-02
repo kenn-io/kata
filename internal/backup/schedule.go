@@ -50,21 +50,25 @@ type Schedule struct {
 	dir      string
 }
 
-// New prepares an owner-only subdirectory keyed by the selected storage.
+// New configures an owner-only subdirectory keyed by the selected storage.
 func New(settings Settings) (*Schedule, error) {
 	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
 		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, and an exporter")
 	}
 	dir := filepath.Join(settings.Dir, settings.StorageID)
-	if err := safefileio.EnsurePrivateDir(dir); err != nil {
-		return nil, fmt.Errorf("backup directory: %w", err)
-	}
 	return &Schedule{settings: settings, dir: dir}, nil
 }
 
-// Run takes an immediate snapshot, then waits an interval after each attempt.
+// Run waits until the latest backup is due, then waits an interval after each attempt.
 // Failed exports leave earlier backups intact and retry on the next interval.
 func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
+	if delay := s.initialDelay(clock.Now()); delay > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-clock.After(delay):
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -80,7 +84,32 @@ func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
 	}
 }
 
+func (s *Schedule) initialDelay(now time.Time) time.Duration {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return 0
+	}
+	var latest time.Time
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		match := ownedFilename.FindStringSubmatch(entry.Name())
+		if match == nil {
+			continue
+		}
+		created, err := time.Parse(timestampLayout, match[1])
+		if err == nil && created.After(latest) && !created.After(now) {
+			latest = created
+		}
+	}
+	return max(0, latest.Add(s.settings.Interval).Sub(now))
+}
+
 func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
+	if err := safefileio.EnsurePrivateDir(s.dir); err != nil {
+		return fmt.Errorf("backup directory: %w", err)
+	}
 	var suffix [3]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
