@@ -315,13 +315,6 @@ func (s *Store) reconcileReplayIdentities(
 			}
 		}
 		floor := max(maxID, floors[table])
-		if table == "events" {
-			reset, err := db.RecurrenceUIResetCursorTx(ctx, tx)
-			if err != nil {
-				return err
-			}
-			floor = max(floor, reset)
-		}
 		if floor == 0 {
 			continue
 		}

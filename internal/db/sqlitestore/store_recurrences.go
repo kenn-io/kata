@@ -637,11 +637,7 @@ func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezo
 			return struct{}{}, err
 		}
 		if changed {
-			cursor, err := reserveEventSequence(ctx, tx, true)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if err := db.RecordRecurrenceUIResetTx(ctx, tx, cursor.Int64); err != nil {
+			if err := reserveAttributionUIResetTx(ctx, tx, db.RecurrenceUIResetScope); err != nil {
 				return struct{}{}, err
 			}
 		}

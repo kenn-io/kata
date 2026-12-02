@@ -33,14 +33,7 @@ func (s *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezo
 		if err != nil || !changed {
 			return err
 		}
-		if err := lockEventSequenceTx(ctx, tx); err != nil {
-			return err
-		}
-		cursor, err := s.reserveIdentityValue(ctx, tx, "events", "id")
-		if err != nil {
-			return err
-		}
-		return db.RecordRecurrenceUIResetTx(ctx, tx, cursor)
+		return reserveAttributionUIResetTx(ctx, tx, db.RecurrenceUIResetScope)
 	})
 }
 
