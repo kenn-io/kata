@@ -1,15 +1,17 @@
 package federation_test
 
 import (
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/federation"
 )
 
 func TestRelayDeletedArtifactPrefix(t *testing.T) {
@@ -100,14 +102,17 @@ func TestRelayDeletedArtifactInFlight(t *testing.T) {
 				require.ErrorIs(t, err, db.ErrEmbeddingArtifactMiss, "retired downloads are retryable, not authority revocation")
 				require.Empty(t, payloadsAfterDelete)
 				if direction == "downstream" {
-					remote, err := federation.NewClient(t.Context(), root.http.URL, personal.credential.Token, client.Opts{})
+					query := url.Values{"stream": {db.RelayStreamArtifact}, "epoch": {strconv.FormatInt(c.ResetEpoch, 10)}, "artifact_digest": acceptance.MissingDigests}
+					request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay?%s", root.http.URL, root.project.ID, query.Encode()), nil)
 					require.NoError(t, err)
-					remotePayload, err := remote.DownloadRelayArtifacts(t.Context(), root.project.ID, c.ResetEpoch, acceptance.MissingDigests)
-					var statusErr *federation.HubStatusError
-					require.ErrorAs(t, err, &statusErr)
-					require.Equal(t, http.StatusConflict, statusErr.StatusCode, "artifact retirement must remain a retryable transport miss")
-					require.Contains(t, statusErr.Body, "artifact_miss")
-					require.Empty(t, remotePayload.Artifacts)
+					request.Header.Set("Authorization", "Bearer "+personal.credential.Token)
+					response, err := root.http.Client().Do(request)
+					require.NoError(t, err)
+					body, err := io.ReadAll(response.Body)
+					require.NoError(t, err)
+					require.NoError(t, response.Body.Close())
+					require.Equal(t, http.StatusConflict, response.StatusCode, "artifact retirement must remain a retryable transport miss")
+					require.Contains(t, string(body), "artifact_miss")
 				}
 				receiverIssue, err := receiver.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)

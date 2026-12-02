@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -367,14 +368,12 @@ func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, bat
 	return accepted, err
 }
 
-// DownloadRelayArtifacts requests complete misses from the same origin-pinned
-// relay route. The sender resolves each digest against its emitted epoch.
-func (c *Client) DownloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string) (db.RelayBatch, error) {
-	return c.downloadRelayArtifacts(ctx, projectID, epoch, digests, nil)
-}
-
+// downloadRelayArtifacts requests complete misses from the same origin-pinned relay route.
 func (c *Client) downloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string, validateLease func(context.Context) error) (db.RelayBatch, error) {
 	batch := db.RelayBatch{Stream: db.RelayStreamArtifact}
+	digests = slices.Clone(digests)
+	// The generated query encoder sorts repeated values, so chunk the same order.
+	slices.Sort(digests)
 	for len(digests) > 0 {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return db.RelayBatch{}, err
@@ -398,9 +397,6 @@ func (c *Client) downloadRelayArtifactChunk(ctx context.Context, projectID, epoc
 	count := len(digests)
 	response, callErr := apiClient.OfferRelayDeliveriesWithResponse(ctx, &generated.OfferRelayDeliveriesRequestOptions{PathParams: &generated.OfferRelayDeliveriesPath{ProjectID: projectID}, Query: &generated.OfferRelayDeliveriesQuery{Stream: &stream, ArtifactDigest: digests, Epoch: &epoch}}, func(_ context.Context, req *http.Request) error {
 		query := req.URL.Query()
-		// The generated encoder sorts repeated values; preserve the input prefix.
-		query["artifact_digest"] = digests
-		req.URL.RawQuery = query.Encode()
 		for len(req.URL.String()) > 2048 && count > 1 {
 			count--
 			query["artifact_digest"] = digests[:count]
