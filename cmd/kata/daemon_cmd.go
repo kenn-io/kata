@@ -1665,6 +1665,10 @@ func runDaemonProcess(
 	// daemon_signaling_{unix,windows}.go.
 	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
+	settings.recurrences = func(zone string) error { return store.RecomputeInheritedRecurrences(ctx, zone) }
+	if err := settings.recurrences(dcfg.Timezone); err != nil {
+		return fmt.Errorf("recompute recurrence defaults: %w", err)
+	}
 	sigs, reloadCleanup := installReloadSource(ctx, ns.DBHash)
 	workers.Go(func() {
 		runReloadLoop(ctx, sigs, hookCfgPath, disp, daemonLog, func() {

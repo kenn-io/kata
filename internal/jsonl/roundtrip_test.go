@@ -1133,11 +1133,11 @@ func TestRoundtrip_RecurrenceFullFields(t *testing.T) {
 	_, err = srcDB.ExecContext(ctx, `
 		INSERT INTO recurrences
 		  (uid, project_id, rrule, dtstart, timezone, template_title, template_body,
-		   template_labels, template_metadata, author)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   template_labels, template_metadata, author, fallback_timezone)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		"REC00000000000000000000001", p.ID, "FREQ=WEEKLY;BYDAY=MO", "2026-05-11",
 		"America/New_York", "Weekly review", "What got done?",
-		`["chore","weekly"]`, `{}`, "tester")
+		`["chore","weekly"]`, `{}`, "tester", "Asia/Tokyo")
 	require.NoError(t, err)
 
 	var buf bytes.Buffer
@@ -1145,14 +1145,15 @@ func TestRoundtrip_RecurrenceFullFields(t *testing.T) {
 	dstDB := openImportTargetDB(t)
 	require.NoError(t, jsonl.Import(ctx, &buf, dstDB))
 
-	var rule, dtstart, tz, title, labels string
+	var rule, dtstart, tz, title, labels, fallback string
 	require.NoError(t, dstDB.QueryRowContext(ctx,
-		`SELECT rrule, dtstart, timezone, template_title, template_labels
+		`SELECT rrule, dtstart, timezone, template_title, template_labels, fallback_timezone
 		   FROM recurrences LIMIT 1`,
-	).Scan(&rule, &dtstart, &tz, &title, &labels))
+	).Scan(&rule, &dtstart, &tz, &title, &labels, &fallback))
 	assert.Equal(t, "FREQ=WEEKLY;BYDAY=MO", rule)
 	assert.Equal(t, "2026-05-11", dtstart)
 	assert.Equal(t, "America/New_York", tz)
+	assert.Equal(t, "Asia/Tokyo", fallback)
 	assert.Equal(t, "Weekly review", title)
 	assert.JSONEq(t, `["chore","weekly"]`, labels)
 }

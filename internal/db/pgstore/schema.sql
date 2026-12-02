@@ -105,7 +105,8 @@ CREATE TABLE recurrences (
   revision               BIGINT NOT NULL DEFAULT 1,
   created_at             TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   updated_at             TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-  deleted_at             TEXT
+  deleted_at             TEXT,
+  fallback_timezone      TEXT
 );
 CREATE INDEX recurrences_project ON recurrences(project_id)
   WHERE deleted_at IS NULL;

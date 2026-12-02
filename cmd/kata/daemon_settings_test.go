@@ -66,6 +66,21 @@ func TestDaemonSettingsPreservesInlineAgeAndCustomInterval(t *testing.T) {
 	require.Equal(t, "48h", status.Backup.Interval)
 }
 
+func TestDaemonSettingsRecomputesInheritedRecurrences(t *testing.T) {
+	settingsHome(t, "timezone = 'UTC'\n")
+	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(config.BackupConfig) error { return nil })
+	var zones []string
+	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
+	zone := "Europe/Paris"
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
+	require.NoError(t, err)
+	require.Equal(t, []string{"Europe/Paris"}, zones)
+	zone = ""
+	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
+	require.NoError(t, err)
+	require.Equal(t, []string{"Europe/Paris", ""}, zones)
+}
+
 func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	const original = "# config\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n"
 	zero := 0

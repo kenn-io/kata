@@ -6249,6 +6249,8 @@ components:
           type: string
         dtstart:
           type: string
+        fallback_timezone:
+          type: string
         id:
           format: int64
           type: integer

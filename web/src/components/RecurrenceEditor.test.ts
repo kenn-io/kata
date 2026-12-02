@@ -569,6 +569,28 @@ describe('RecurrenceEditor — edit diff', () => {
     })
   })
 
+  test('an inherited time zone stays selected when editing another field', async () => {
+    const onPatch = vi.fn().mockResolvedValue(undefined)
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: {
+          kind: 'edit',
+          recurrence: { ...sample, fallback_timezone: 'Asia/Tokyo' },
+          etag: '"rev-1"',
+        },
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate: vi.fn(),
+        onPatch,
+      },
+    })
+    expectDropdown('Timezone', 'System default')
+    await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'New title' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onPatch.mock.calls[0]![1]).toEqual({ actor: 'user-a', template: { title: 'New title' } })
+  })
+
   test('schedule-only edit preserves template body whitespace', async () => {
     const onPatch = vi.fn().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {

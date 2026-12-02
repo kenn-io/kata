@@ -84,7 +84,7 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 		}
 	}
 	if sourceSchemaVersion >= 10 {
-		if err := exportRecurrences(ctx, d, enc, opts); err != nil {
+		if err := exportRecurrences(ctx, d, enc, opts, sourceSchemaVersion); err != nil {
 			return err
 		}
 	}
@@ -709,7 +709,7 @@ func exportIssueSyncStatusFromTableV17(ctx context.Context, d exportQuerier, enc
 	})
 }
 
-func exportRecurrences(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportOptions) error {
+func exportRecurrences(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportOptions, sourceSchemaVersion int) error {
 	type record struct {
 		ID                  int64          `json:"id"`
 		UID                 string         `json:"uid"`
@@ -717,6 +717,7 @@ func exportRecurrences(ctx context.Context, d exportQuerier, enc *Encoder, opts 
 		RRule               string         `json:"rrule"`
 		DTStart             string         `json:"dtstart"`
 		Timezone            string         `json:"timezone"`
+		FallbackTimezone    *string        `json:"fallback_timezone,omitempty"`
 		TemplateTitle       string         `json:"template_title"`
 		TemplateBody        string         `json:"template_body"`
 		TemplateOwner       *string        `json:"template_owner,omitempty"`
@@ -731,13 +732,17 @@ func exportRecurrences(ctx context.Context, d exportQuerier, enc *Encoder, opts 
 		UpdatedAt           string         `json:"updated_at"`
 		DeletedAt           *string        `json:"deleted_at,omitempty"`
 	}
+	fallbackColumn := "NULL"
+	if sourceSchemaVersion >= 57 {
+		fallbackColumn = "fallback_timezone"
+	}
 	query := `SELECT id, uid, project_id, rrule, dtstart, timezone,
 	                 template_title, template_body, template_owner, template_priority,
 	                 template_labels, template_metadata,
 	                 next_occurrence_key, last_materialized_uid,
 	                 author, revision,
 	                 CAST(created_at AS TEXT), CAST(updated_at AS TEXT),
-	                 CAST(deleted_at AS TEXT)
+	                 CAST(deleted_at AS TEXT), ` + fallbackColumn + `
 	          FROM recurrences`
 	var where []string
 	var args []any
@@ -769,7 +774,7 @@ func exportRecurrences(ctx context.Context, d exportQuerier, enc *Encoder, opts 
 			&labels, &metadata,
 			&rec.NextOccurrenceKey, &rec.LastMaterializedUID,
 			&rec.Author, &rec.Revision,
-			&rec.CreatedAt, &rec.UpdatedAt, &rec.DeletedAt)
+			&rec.CreatedAt, &rec.UpdatedAt, &rec.DeletedAt, &rec.FallbackTimezone)
 		if err != nil {
 			return rec, err
 		}

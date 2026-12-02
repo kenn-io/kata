@@ -883,6 +883,44 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 	}
 }
 
+func TestRecurrenceFollowsChangedDefaultTimezone(t *testing.T) {
+	initial := "America/New_York"
+	var zone atomic.Pointer[string]
+	zone.Store(&initial)
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+		cfg.LiveDefaultTimezone = func() string { return *zone.Load() }
+	})
+	p := seedProject(t, env, "example-project")
+	url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID)
+	resp := doPost(t, env, url, `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","fallback_timezone":"Asia/Tokyo","template":{"title":"review"}}`)
+	var out struct {
+		Recurrence db.Recurrence `json:"recurrence"`
+	}
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	require.NoError(t, json.Unmarshal(readClose(t, resp), &out))
+	inheritedUID := out.Recurrence.UID
+	resp = doPost(t, env, url, `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","timezone":"Europe/London","template":{"title":"explicit"}}`)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	require.NoError(t, json.Unmarshal(readClose(t, resp), &out))
+	explicitUID := out.Recurrence.UID
+	updated := "Europe/Paris"
+	zone.Store(&updated)
+	resp = doGet(t, env, url+"/"+explicitUID)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, json.Unmarshal(readClose(t, resp), &out))
+	require.Equal(t, "Europe/London", out.Recurrence.Timezone)
+	resp = doGet(t, env, url+"/"+inheritedUID)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, json.Unmarshal(readClose(t, resp), &out))
+	require.Equal(t, updated, out.Recurrence.Timezone)
+	updated = ""
+	zone.Store(&updated)
+	resp = doGet(t, env, url+"/"+inheritedUID)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.NoError(t, json.Unmarshal(readClose(t, resp), &out))
+	require.Equal(t, "Asia/Tokyo", out.Recurrence.Timezone)
+}
+
 func TestPatchRecurrenceFallbackTimezoneMovesToTheDefault(t *testing.T) {
 	for _, tc := range []struct{ name, configured, body, want string }{
 		{"configured default", "America/New_York", `"fallback_timezone":"Asia/Tokyo"`, "America/New_York"},

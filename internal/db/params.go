@@ -105,6 +105,7 @@ type CloseIssueParams struct {
 	// DisallowRecurrenceEffects rejects a done-close whose transaction would
 	// advance a recurrence or materialize another issue.
 	DisallowRecurrenceEffects bool
+	DefaultTimezone           string
 }
 
 // ListIssuesParams filters single-project list output.
@@ -733,12 +734,13 @@ type RecurrenceTemplate struct {
 
 // CreateRecurrenceIn holds the inputs for CreateRecurrence.
 type CreateRecurrenceIn struct {
-	ProjectID int64
-	Actor     string
-	Rule      string
-	DTStart   string
-	Timezone  string
-	Template  RecurrenceTemplate
+	ProjectID        int64
+	Actor            string
+	Rule             string
+	DTStart          string
+	Timezone         string
+	FallbackTimezone *string
+	Template         RecurrenceTemplate
 }
 
 // CreateRecurrenceForIssueIn creates a recurrence and attaches an existing
@@ -764,6 +766,8 @@ type RecurrenceUpdate struct {
 	Rule                  *string
 	DTStart               *string
 	Timezone              *string
+	FallbackTimezone      *string
+	ClearFallbackTimezone bool
 	TemplateTitle         *string
 	TemplateBody          *string
 	TemplateOwner         *string

@@ -8,6 +8,7 @@ export interface Recurrence {
   created_at: string
   deleted_at?: string
   dtstart: string
+  fallback_timezone?: string
   id: number
   last_materialized_uid?: string
   next_occurrence_key?: string

@@ -729,13 +729,13 @@ func importRecurrence(ctx context.Context, tx *sql.Tx, rc *db.RecurrenceExport) 
 		    template_title, template_body, template_owner, template_priority,
 		    template_labels, template_metadata,
 		    next_occurrence_key, last_materialized_uid,
-		    author, revision, created_at, updated_at, deleted_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		    author, revision, created_at, updated_at, deleted_at, fallback_timezone)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rc.ID, rc.UID, rc.ProjectID, rc.RRule, rc.DTStart, rc.Timezone,
 		rc.TemplateTitle, rc.TemplateBody, rc.TemplateOwner, rc.TemplatePriority,
 		string(labels), string(metadata),
 		rc.NextOccurrenceKey, rc.LastMaterializedUID,
-		rc.Author, rc.Revision, rc.CreatedAt, rc.UpdatedAt, rc.DeletedAt)
+		rc.Author, rc.Revision, rc.CreatedAt, rc.UpdatedAt, rc.DeletedAt, rc.FallbackTimezone)
 	return wrapImportErr(db.ImportKindRecurrence, err)
 }
 

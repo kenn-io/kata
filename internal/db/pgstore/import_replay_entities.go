@@ -151,13 +151,13 @@ func pgReplayRecurrence(ctx context.Context, tx *sql.Tx, recurrence *db.Recurren
 	_, err := tx.ExecContext(ctx, `INSERT INTO recurrences(
 id,uid,project_id,rrule,dtstart,timezone,template_title,template_body,template_owner,
 template_priority,template_labels,template_metadata,next_occurrence_key,last_materialized_uid,
-author,revision,created_at,updated_at,deleted_at
-) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+author,revision,created_at,updated_at,deleted_at,fallback_timezone
+) OVERRIDING SYSTEM VALUE VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		recurrence.ID, recurrence.UID, recurrence.ProjectID, recurrence.RRule, recurrence.DTStart,
 		recurrence.Timezone, recurrence.TemplateTitle, recurrence.TemplateBody, recurrence.TemplateOwner,
 		recurrence.TemplatePriority, string(labels), string(metadata), recurrence.NextOccurrenceKey,
 		recurrence.LastMaterializedUID, recurrence.Author, recurrence.Revision, recurrence.CreatedAt,
-		recurrence.UpdatedAt, recurrence.DeletedAt)
+		recurrence.UpdatedAt, recurrence.DeletedAt, recurrence.FallbackTimezone)
 	return pgReplayError(db.ImportKindRecurrence, err)
 }
 

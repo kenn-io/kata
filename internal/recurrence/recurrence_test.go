@@ -35,6 +35,27 @@ func TestWalk_WeeklyDailyMonthly(t *testing.T) {
 	}
 }
 
+func TestWalkCivilDateAcrossZones(t *testing.T) {
+	for _, rule := range []string{"FREQ=DAILY", "FREQ=WEEKLY;BYDAY=MO"} {
+		t.Run(rule, func(t *testing.T) {
+			utc, err := Walk(rule, "2026-05-15", "UTC", "2026-05-17")
+			require.NoError(t, err)
+			for _, zone := range []string{"America/New_York", "Asia/Tokyo", "Europe/Paris"} {
+				next, err := Walk(rule, "2026-05-15", zone, "2026-05-17")
+				require.NoError(t, err)
+				assert.Equal(t, utc, next, zone)
+			}
+		})
+	}
+	rule := "FREQ=DAILY;UNTIL=20260518T030000Z"
+	utc, err := Walk(rule, "2026-05-15", "UTC", "2026-05-17")
+	require.NoError(t, err)
+	require.Equal(t, "2026-05-18", *utc)
+	newYork, err := Walk(rule, "2026-05-15", "America/New_York", "2026-05-17")
+	require.NoError(t, err)
+	require.Nil(t, newYork)
+}
+
 func TestWalk_ExhaustedReturnsNil(t *testing.T) {
 	next, err := Walk("FREQ=DAILY;COUNT=2", "2026-05-15", "UTC", "2026-05-16")
 	require.NoError(t, err)

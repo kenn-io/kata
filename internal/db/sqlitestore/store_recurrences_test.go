@@ -64,6 +64,28 @@ func TestCreateRecurrence_HappyPath(t *testing.T) {
 	assert.Equal(t, "2026-05-11", createdPayload.NextOccurrenceKey)
 }
 
+func TestRecomputeInheritedRecurrences(t *testing.T) {
+	fallback := "UTC"
+	d, ctx, _, rec := setupRecurrence(t, db.CreateRecurrenceIn{
+		Rule: "FREQ=DAILY;UNTIL=20260518T030000Z", DTStart: "2026-05-18", Timezone: "UTC", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Review"},
+	})
+	require.NotNil(t, rec.NextOccurrenceKey)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
+	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	require.Nil(t, updated.NextOccurrenceKey)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, ""))
+	updated, err = d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	require.Equal(t, "2026-05-18", *updated.NextOccurrenceKey)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
+	explicit := "UTC"
+	patched, err := d.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: rec.ID, IfMatchRev: rec.Revision, Actor: "tester", Update: db.RecurrenceUpdate{Timezone: &explicit, ClearFallbackTimezone: true}})
+	require.NoError(t, err)
+	require.Equal(t, "2026-05-18", *patched.Recurrence.NextOccurrenceKey)
+}
+
 func TestPatchRecurrence_BumpsRevisionAndEmitsDiff(t *testing.T) {
 	t.Parallel()
 	d, ctx, _, rec := setupRecurrence(t, db.CreateRecurrenceIn{

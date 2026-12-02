@@ -1,6 +1,7 @@
 package pgstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
@@ -17,12 +18,18 @@ import (
 const recurrenceSelect = `SELECT r.id, r.uid, r.project_id, r.rrule, r.dtstart, r.timezone,
        r.template_title, r.template_body, r.template_owner, r.template_priority,
        r.template_labels, r.template_metadata, r.next_occurrence_key,
-       r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at
+       r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at, r.fallback_timezone
   FROM recurrences r`
 
 type recurrenceDiffEntry struct {
 	From jsontext.Value `json:"from"`
 	To   jsontext.Value `json:"to"`
+}
+
+func (s *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) error {
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		return db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone, `UPDATE recurrences SET next_occurrence_key = $1 WHERE id = $2`)
+	})
 }
 
 // CreateRecurrence persists a validated recurrence and returns it with the
@@ -67,11 +74,11 @@ func (s *Store) CreateRecurrence(ctx context.Context, input db.CreateRecurrenceI
 		err = tx.QueryRowContext(ctx, `INSERT INTO recurrences(
   uid, project_id, rrule, dtstart, timezone, template_title, template_body,
   template_owner, template_priority, template_labels, template_metadata,
-  next_occurrence_key, author
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+  next_occurrence_key, author, fallback_timezone
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
 			recurrenceUID, input.ProjectID, input.Rule, input.DTStart, input.Timezone,
 			input.Template.Title, input.Template.Body, input.Template.Owner, input.Template.Priority,
-			string(labelsJSON), string(metadataJSON), firstOccurrence, input.Actor,
+			string(labelsJSON), string(metadataJSON), firstOccurrence, input.Actor, input.FallbackTimezone,
 		).Scan(&recurrenceID)
 		if err != nil {
 			return mapSQLError(err, nil)
@@ -175,11 +182,11 @@ func (s *Store) CreateRecurrenceForIssue(
 		err = tx.QueryRowContext(ctx, `INSERT INTO recurrences(
   uid, project_id, rrule, dtstart, timezone, template_title, template_body,
   template_owner, template_priority, template_labels, template_metadata,
-  next_occurrence_key, author
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+  next_occurrence_key, author, fallback_timezone
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
 			recurrenceUID, create.ProjectID, create.Rule, create.DTStart, create.Timezone,
 			create.Template.Title, create.Template.Body, create.Template.Owner, create.Template.Priority,
-			string(labelsJSON), string(metadataJSON), firstOccurrence, create.Actor,
+			string(labelsJSON), string(metadataJSON), firstOccurrence, create.Actor, create.FallbackTimezone,
 		).Scan(&recurrenceID)
 		if err != nil {
 			return mapSQLError(err, nil)
@@ -339,6 +346,13 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 			addDiff("timezone", current.Timezone, *value)
 			next.Timezone = *value
 		}
+		if input.Update.ClearFallbackTimezone && current.FallbackTimezone != nil {
+			addDiff("fallback_timezone", current.FallbackTimezone, nil)
+			next.FallbackTimezone = nil
+		} else if value := input.Update.FallbackTimezone; value != nil && (current.FallbackTimezone == nil || *value != *current.FallbackTimezone) {
+			addDiff("fallback_timezone", current.FallbackTimezone, *value)
+			next.FallbackTimezone = value
+		}
 		if value := input.Update.TemplateTitle; value != nil && *value != current.TemplateTitle {
 			addDiff("template_title", current.TemplateTitle, *value)
 			next.TemplateTitle = *value
@@ -404,7 +418,8 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 		_, ruleChanged := diff["rrule"]
 		_, dtstartChanged := diff["dtstart"]
 		_, timezoneChanged := diff["timezone"]
-		if ruleChanged || dtstartChanged || timezoneChanged {
+		_, fallbackChanged := diff["fallback_timezone"]
+		if ruleChanged || dtstartChanged || timezoneChanged || fallbackChanged {
 			var lastOccurrenceKey *string
 			if current.LastMaterializedUID != nil {
 				var key string
@@ -430,10 +445,10 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 		_, err = tx.ExecContext(ctx, `UPDATE recurrences SET
   rrule=$1, dtstart=$2, timezone=$3, template_title=$4, template_body=$5,
   template_owner=$6, template_priority=$7, template_labels=$8, template_metadata=$9,
-  next_occurrence_key=$10, revision=$11, updated_at=$12 WHERE id=$13`,
+  next_occurrence_key=$10, revision=$11, updated_at=$12, fallback_timezone=$13 WHERE id=$14`,
 			next.RRule, next.DTStart, next.Timezone, next.TemplateTitle, next.TemplateBody,
 			next.TemplateOwner, next.TemplatePriority, string(next.TemplateLabels), string(next.TemplateMetadata),
-			next.NextOccurrenceKey, newRevision, updatedAt, current.ID,
+			next.NextOccurrenceKey, newRevision, updatedAt, next.FallbackTimezone, current.ID,
 		)
 		if err != nil {
 			return mapSQLError(err, nil)
@@ -517,7 +532,7 @@ func (s *Store) MaterializeNext(
 	var output db.MaterializeNextOut
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor)
+		output, err = s.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor, "")
 		return err
 	})
 	return output, err
@@ -529,6 +544,7 @@ func (s *Store) materializeNextTx(
 	recurrenceID int64,
 	afterKey string,
 	actor string,
+	defaultTimezone string,
 ) (db.MaterializeNextOut, error) {
 	var buffer recurrenceScanBuffer
 	var projectUID, projectName string
@@ -537,7 +553,7 @@ func (s *Store) materializeNextTx(
   r.id, r.uid, r.project_id, r.rrule, r.dtstart, r.timezone,
   r.template_title, r.template_body, r.template_owner, r.template_priority,
   r.template_labels, r.template_metadata, r.next_occurrence_key,
-  r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at,
+  r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at, r.fallback_timezone,
   p.uid, p.name
 FROM recurrences r JOIN projects p ON p.id = r.project_id
 WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
@@ -548,6 +564,9 @@ WHERE r.id = $1 FOR UPDATE OF r`, recurrenceID).Scan(destinations...)
 		return db.MaterializeNextOut{}, mapSQLError(err, nil)
 	}
 	current := buffer.value()
+	if current.FallbackTimezone != nil {
+		current.Timezone = cmp.Or(defaultTimezone, *current.FallbackTimezone, "UTC")
+	}
 	if current.DeletedAt != nil {
 		return db.MaterializeNextOut{}, nil
 	}
@@ -731,6 +750,7 @@ func (buffer *recurrenceScanBuffer) destinations() []any {
 		(*storedTime)(&buffer.recurrence.CreatedAt),
 		(*storedTime)(&buffer.recurrence.UpdatedAt),
 		&buffer.deletedAt,
+		&buffer.recurrence.FallbackTimezone,
 	}
 }
 

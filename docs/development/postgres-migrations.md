@@ -558,3 +558,9 @@ Existing table grants remain sufficient, and runtime credentials cannot
 migrate. SQLite upgrades in place. Start the matching schema 56 binary after
 migration. Older binaries cannot open schema 56; rollback requires the
 pre-upgrade backup and matching older binary.
+
+## Schema 57: recurrence default time zones
+
+Schema 57 adds a nullable fallback time zone to recurrences. Existing repeats keep their explicitly stored time zones. New repeats can follow the daemon default and use the saved fallback when the default is empty.
+
+Stop serving daemons and imports, back up the database, and run `kata storage postgres migrate` with schema-owner credentials. Adding the column briefly locks `recurrences`. Existing runtime grants remain sufficient. SQLite upgrades in place. Start the matching schema 57 binary after migration. Older binaries cannot open schema 57; rollback requires the pre-upgrade backup and matching older binary.

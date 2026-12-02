@@ -77,7 +77,7 @@ func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `ALTER TABLE recurrences DROP COLUMN fallback_timezone; UPDATE meta SET value='53' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
@@ -87,6 +87,23 @@ func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
 	version, err := d.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
+}
+
+func TestRecurrenceDefaultTimezoneMigration(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	d, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `ALTER TABLE recurrences DROP COLUMN fallback_timezone; UPDATE meta SET value='56' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
+	d, err = sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	var count int
+	require.NoError(t, d.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('recurrences') WHERE name='fallback_timezone'`).Scan(&count))
+	require.Equal(t, 1, count)
 }
 
 func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {

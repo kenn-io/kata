@@ -6506,6 +6506,7 @@ type Recurrence struct {
 	CreatedAt           time.Time      `json:"created_at" validate:"required"`
 	DeletedAt           *time.Time     `json:"deleted_at,omitempty"`
 	Dtstart             string         `json:"dtstart" validate:"required"`
+	FallbackTimezone    *string        `json:"fallback_timezone,omitempty"`
 	ID                  int64          `json:"id"`
 	LastMaterializedUID *string        `json:"last_materialized_uid,omitempty"`
 	NextOccurrenceKey   *string        `json:"next_occurrence_key,omitempty"`

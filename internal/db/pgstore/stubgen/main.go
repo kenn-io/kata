@@ -334,6 +334,7 @@ var alreadyImplemented = map[string]bool{
 	"MarkClaimStatusRefreshError":          true, // claims_pending.go
 	"MarkPendingClaimAttempt":              true, // claims_pending.go
 	"MaterializeNext":                      true, // recurrences.go
+	"RecomputeInheritedRecurrences":        true, // recurrences.go
 	"MergeProjects":                        true, // project_merge.go
 	"MoveIssueProject":                     true, // project_move.go
 	"OpenChildrenOf":                       true, // relationship_queries.go

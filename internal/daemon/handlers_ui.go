@@ -938,10 +938,14 @@ func snapshotResponse(ctx context.Context, data db.UISnapshotData, intent normal
 		if state == "" {
 			state = "missing"
 		}
+		recurrences := slices.Clone(data.Recurrences)
+		for i := range recurrences {
+			resolveRecurrenceTimezone(&recurrences[i], intent.DefaultTimezone)
+		}
 		out.Body.Selected = &api.UISelectedAuthority{
 			State: state, Issue: data.SelectedIssue,
 			Comments: []api.CommentOut{}, Labels: nonNil(data.SelectedLabels),
-			Links: nonNil(data.SelectedLinks), Recurrences: nonNil(data.Recurrences),
+			Links: nonNil(data.SelectedLinks), Recurrences: nonNil(recurrences),
 			History: nonNil(data.History),
 		}
 	}

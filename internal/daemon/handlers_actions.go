@@ -226,6 +226,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				Transcript:     recordedTranscript,
 				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
+				DefaultTimezone:           cfg.defaultTimezone(),
 			})
 			if len(events) > 0 {
 				evt = &events[0]
