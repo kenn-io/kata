@@ -269,8 +269,8 @@
   {#if locked}
     <p class="settings-note settings-indent">Set by this server's environment.</p>
   {/if}
-  {#if error}
-    <div class="settings-indent">
+  {#if error && !(part === 'backups' && (refused === 'backup.dir' || refused === 'backup.keep'))}
+    <div class="settings-indent settings-error">
       <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
     </div>
   {/if}
@@ -336,6 +336,11 @@
             }}
           />
         </div>
+        {#if error && refused === 'backup.dir'}
+          <div class="settings-indent settings-error">
+            <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
+          </div>
+        {/if}
         <div class="settings-row control-row">
           <span>How often</span>
           <SelectDropdown
@@ -367,11 +372,16 @@
             <span>newest backups</span>
           </div>
         </div>
+        {#if error && refused === 'backup.keep'}
+          <div class="settings-indent settings-error">
+            <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
+          </div>
+        {/if}
         {#if keepNote}
           <p class="settings-note settings-indent">{keepNote}</p>
         {/if}
         {#if settings.backup.error}
-          <div class="settings-indent">
+          <div class="settings-indent settings-error">
             <Notice
               variant="inline"
               tone="error"
@@ -415,6 +425,10 @@
     max-width: none;
   }
 
+  .control-row :global(.kit-select-dropdown__trigger) {
+    background: var(--bg-surface);
+  }
+
   .daemon-settings :global(.backup-keep) {
     width: 72px;
   }
@@ -433,6 +447,10 @@
   /* Lines under the rows start where the controls do. */
   .settings-indent {
     margin-left: var(--layout-settings-label-w);
+  }
+
+  .settings-error {
+    max-width: 360px;
   }
 
   .settings-note {

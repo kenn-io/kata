@@ -265,6 +265,13 @@ describe('DaemonSettings', () => {
       screen.getByText(message.charAt(0).toUpperCase() + message.slice(1) + '.'),
     ).not.toBeNull()
     expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).toBe(field ? 'true' : null)
+    if (field === 'backup.dir') {
+      const notice = screen.getByText('Backup folder must be absolute.')
+      expect(
+        notice.compareDocumentPosition(screen.getByText('How often')) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+    }
     expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/b')
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
   })
