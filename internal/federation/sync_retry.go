@@ -539,7 +539,7 @@ func hubAskedToWait(err error) bool {
 // misconfigured enrollment cannot pause healthy siblings on the same hub.
 func hubCapacityUnavailable(err error) bool {
 	for _, hubErr := range hubStatusErrors(err) {
-		if hubErr.StatusCode == http.StatusTooManyRequests && federationHubErrorCode(hubErr.Body) != "signature_invalid" {
+		if hubErr.StatusCode == http.StatusTooManyRequests {
 			return true
 		}
 		if hubErr.StatusCode == http.StatusServiceUnavailable &&

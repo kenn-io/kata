@@ -880,7 +880,7 @@ func claimHubRetryAfterHeader(value string, now time.Time) time.Duration {
 }
 
 func claimHubRetryAfter(err error, now time.Time) time.Duration {
-	if status, ok := errors.AsType[*claimHubStatusError](err); ok && (status.StatusCode == http.StatusTooManyRequests || status.StatusCode == http.StatusServiceUnavailable) && hubStatusErrorCode(status) != "signature_invalid" {
+	if status, ok := errors.AsType[*claimHubStatusError](err); ok && (status.StatusCode == http.StatusTooManyRequests || (status.StatusCode == http.StatusServiceUnavailable && hubStatusErrorCode(status) != "signature_invalid")) {
 		return min(status.RetryAfter, time.Hour)
 	}
 	if forwardedHubBusy(err) != nil {
