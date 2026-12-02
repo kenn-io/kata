@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -485,7 +486,20 @@ func TestRunnerWakePushesMoveWhenTheSourceClaimRetryFails(t *testing.T) {
 	hub := testenv.New(t)
 	spoke := testenv.New(t)
 	t.Setenv("KATA_HOME", t.TempDir())
-	bound := bindSpokeProjects(t, hub.DB, spoke.DB, hub.URL, 2)
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var claimFailures atomic.Int32
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
+			claimFailures.Add(1)
+			http.Error(w, "claim failed", http.StatusBadRequest)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	bound := bindSpokeProjects(t, hub.DB, spoke.DB, front.URL, 2)
 	destination, source := bound[0], bound[1]
 	require.Less(t, destination.spoke.ID, source.spoke.ID)
 
@@ -515,6 +529,7 @@ func TestRunnerWakePushesMoveWhenTheSourceClaimRetryFails(t *testing.T) {
 	wake.WakeAll()
 	awaitDebounce(t, debounces)
 
+	require.Positive(t, claimFailures.Load())
 	got, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err, "the hub has the issue before the next interval")
 	assert.Equal(t, destination.hub.ID, got.ProjectID, "the hub has the move before the next interval")

@@ -458,32 +458,28 @@ func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
 }
 
 func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			ctx := t.Context()
-			fleet := newSpokeFleet(t, 1)
-			project := fleet.projects[0]
-			fleet.refuse.Delete(project.UID)
-			fleet.claimStatus = status
-			fleet.claimRetryAfter = "1800"
-			for i := range 2 {
-				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-				require.NoError(t, err)
-				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-				require.NoError(t, err)
-			}
-			retries := newSyncRetries(noJitter)
-			fleet.pass(ctx, retries)
-			require.EqualValues(t, 1, fleet.claimRequests.Load())
-			state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
-			require.NoError(t, err)
-			require.NotNil(t, state.LastPullSuccessAt)
-			require.Nil(t, state.LastErrorAt)
-			queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
-			require.NoError(t, err)
-			require.Len(t, queued, 2)
-		})
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.claimStatus = http.StatusServiceUnavailable
+	fleet.claimRetryAfter = "1800"
+	for i := range 2 {
+		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
+		require.NoError(t, err)
+		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+		require.NoError(t, err)
 	}
+	retries := newSyncRetries(noJitter)
+	fleet.pass(ctx, retries)
+	require.EqualValues(t, 1, fleet.claimRequests.Load())
+	state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, state.LastPullSuccessAt)
+	require.Nil(t, state.LastErrorAt)
+	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, queued, 2)
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.

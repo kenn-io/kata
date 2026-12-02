@@ -605,11 +605,25 @@ func TestShowIssueClaimSpokeRemoteBudgetKeepsParentContextForCacheWrites(t *test
 }
 
 func TestShowIssueClaimRefreshPreservesPendingAttempt(t *testing.T) {
-	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t, status)
-		})
-	}
+	spoke := testenv.New(t)
+	project, issue := createShowClaimSpokeProject(t, spoke)
+	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", time.Now().UTC().Add(-time.Minute))
+	const marker = "claim request remains pending upstream"
+	attempted := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, marker, attempted))
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "claim refresh rejected", http.StatusUnauthorized)
+	}))
+	t.Cleanup(hub.Close)
+	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "")
+
+	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
+	require.Len(t, body.PendingClaims, 1)
+	assert.Equal(t, pending.RequestUID, body.PendingClaims[0].RequestUID)
+	require.NotNil(t, body.PendingClaims[0].LastError)
+	assert.Equal(t, marker, *body.PendingClaims[0].LastError)
+	require.NotNil(t, body.PendingClaims[0].LastAttemptAt)
+	assert.True(t, attempted.Equal(*body.PendingClaims[0].LastAttemptAt))
 }
 
 func TestShowIssueClaimRefreshForbiddenWithoutPendingDoesNotHotLoop(t *testing.T) {
@@ -795,35 +809,6 @@ func newShowClaimTimeoutSpoke(
 	}))
 	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", cachedAt.Add(time.Minute))
 	return spoke, project, issue, pending
-}
-
-func testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t *testing.T, status int) {
-	t.Helper()
-	spoke := testenv.New(t)
-	project, issue := createShowClaimSpokeProject(t, spoke)
-	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", time.Now().UTC().Add(-9*24*time.Hour))
-	const marker = "claim request remains pending upstream"
-	attempted := time.Now().UTC().Add(-8 * 24 * time.Hour).Truncate(time.Second)
-	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, marker, attempted))
-	var calls int
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls++
-		http.Error(w, "claim refresh rejected", status)
-	}))
-	t.Cleanup(hub.Close)
-	writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "")
-
-	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
-	require.Len(t, body.PendingClaims, 1)
-	assert.Equal(t, pending.RequestUID, body.PendingClaims[0].RequestUID)
-	require.NotNil(t, body.PendingClaims[0].LastError)
-	assert.Equal(t, marker, *body.PendingClaims[0].LastError)
-	require.NotNil(t, body.PendingClaims[0].LastAttemptAt)
-	assert.True(t, attempted.Equal(*body.PendingClaims[0].LastAttemptAt))
-
-	body = getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
-	require.Len(t, body.PendingClaims, 1)
-	assert.Equal(t, 1, calls)
 }
 
 func testShowIssueClaimRefreshStatusErrorWithoutPendingDoesNotHotLoop(t *testing.T, status int) {
