@@ -193,6 +193,8 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		if leadershipAcquired {
 			err = r.runLeader(ctx)
 			err = errors.Join(err, release())
+		} else {
+			err = fmt.Errorf("%w: %w", errSearchData, err)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()

@@ -34,6 +34,35 @@ func (leaseRecoveryEmbedder) EncodeFunc() kitvec.EncodeFunc {
 	}
 }
 
+func TestPostgresReconcilerReportsLeaseConnectionFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires pgvector testcontainer")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	index, err := vector.OpenPostgres(ctx, store.DB)
+	require.NoError(t, err)
+	reconciler := daemon.NewReconciler(store, index, leaseRecoveryEmbedder{}, daemon.ReconcilerConfig{MinBackoff: time.Second})
+	require.NoError(t, store.Close())
+	done := make(chan error, 1)
+	go func() { done <- reconciler.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("reconciler did not stop after cancellation")
+		}
+	})
+	require.Eventually(t, func() bool {
+		return reconciler.Health().FailureCause == "Kata couldn't read or update search data."
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
 func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires pgvector testcontainer")

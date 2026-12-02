@@ -407,19 +407,7 @@ listen = "127.0.0.1:${automaticPort ? 0 : port}"
 }
 
 async function waitForAnyRuntimeOrigin(home: string): Promise<string> {
-  const deadline = Date.now() + 15_000
-  while (Date.now() < deadline) {
-    for (const path of await runtimeRecords(home)) {
-      try {
-        const record = JSON.parse(await readFile(path, 'utf8')) as RuntimeRecord
-        if (record.metadata?.web_origin) return record.metadata.web_origin
-      } catch {
-        // Runtime publication may still be in progress.
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50))
-  }
-  throw new Error('Kata browser runtime record did not become ready')
+  return waitForRuntimeRecord(home, 15_000, (_path, record) => record.metadata?.web_origin)
 }
 
 function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): string {
@@ -479,12 +467,23 @@ async function waitForPing(origin: string, daemon: ChildProcess): Promise<void> 
 }
 
 async function waitForRuntime(home: string, origin: string): Promise<string> {
-  const deadline = Date.now() + 10_000
+  return waitForRuntimeRecord(home, 10_000, (path, record) =>
+    record.metadata?.web_origin === origin ? path : undefined,
+  )
+}
+
+async function waitForRuntimeRecord(
+  home: string,
+  timeout: number,
+  match: (path: string, record: RuntimeRecord) => string | undefined,
+): Promise<string> {
+  const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
     for (const path of await runtimeRecords(home)) {
       try {
         const record = JSON.parse(await readFile(path, 'utf8')) as RuntimeRecord
-        if (record.metadata?.web_origin === origin) return path
+        const result = match(path, record)
+        if (result) return result
       } catch {
         // Runtime publication may still be in progress.
       }
