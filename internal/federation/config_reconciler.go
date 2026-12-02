@@ -54,7 +54,7 @@ type retryAfterHinter interface {
 
 func retryAfterOf(err error) time.Duration {
 	if hint, ok := errors.AsType[retryAfterHinter](err); ok {
-		return max(hint.retryAfterHint(), 0)
+		return hint.retryAfterHint()
 	}
 	return 0
 }
