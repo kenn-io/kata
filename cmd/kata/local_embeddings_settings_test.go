@@ -280,9 +280,14 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 }
 
 func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
-	for _, tc := range []struct{ name, baseURL, config, want string }{
-		{"provider override", "http://example.test", "", "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
-		{"invalid config", "", "[search.embeddings]\nbase_url = 'https://example.com'\n", "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
+	for _, tc := range []struct {
+		name, baseURL, config, want    string
+		vectorFailure, endpointFailure bool
+	}{
+		{name: "provider override", baseURL: "http://example.test", want: "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
+		{name: "invalid config", config: "[search.embeddings]\nbase_url = 'https://example.com'\n", want: "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
+		{name: "database unavailable", vectorFailure: true, want: "Couldn't prepare the database for search. Check that pgvector is installed, then try again."},
+		{name: "endpoint unavailable", endpointFailure: true, want: "Couldn't turn on search by meaning. Try again."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -293,6 +298,16 @@ func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
 			}
 			var run func(context.Context)
 			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+			if tc.vectorFailure {
+				setup.vectorReady = func(context.Context) error { return errors.New("database unavailable") }
+			}
+			if tc.endpointFailure {
+				oldEndpoint := localEmbeddingsEndpoint
+				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
+				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+					return "", errors.New("endpoint unavailable")
+				}
+			}
 			require.NoError(t, setup.TurnOn(t.Context()))
 			run(t.Context())
 			require.Equal(t, "failed", setup.job.State)
