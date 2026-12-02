@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/uid"
 )
 
 // CommentDisplaySQLDialect selects the backend's JSON text extraction syntax
@@ -18,6 +19,25 @@ const (
 	CommentDisplaySQLite CommentDisplaySQLDialect = iota + 1
 	CommentDisplayPostgres
 )
+
+// CommentLookupKey is the key for finding a comment's retained history. A
+// valid ULID matches regardless of ASCII letter case; any other identifier
+// stays exact. It only compares: stored spellings and event bytes never change.
+func CommentLookupKey(commentUID string) string {
+	if len(commentUID) != 26 {
+		return commentUID
+	}
+	upper := []byte(commentUID)
+	for i, char := range upper {
+		if char >= 'a' && char <= 'z' {
+			upper[i] = char - ('a' - 'A')
+		}
+	}
+	if uid.Valid(string(upper)) {
+		return string(upper)
+	}
+	return commentUID
+}
 
 // DisplayContribution reads retained display data, never routing or receipt
 // identity. A present native value takes precedence, including empty or invalid
@@ -92,7 +112,7 @@ func CommentDisplayContributionsWithHistory(
 	// #nosec G202 -- Only trusted backend placeholders are interpolated; issueID is bound.
 	rows, err := query(ctx, `SELECT uid,origin_instance_uid,type,issue_uid,hlc_physical_ms,hlc_counter,payload
  FROM events WHERE issue_uid=(SELECT uid FROM issues WHERE id=`+bind(1)+`)
- AND type IN ('issue.commented','issue.created','issue.snapshot','issue.moved')`, issueID)
+ AND type IN ('issue.commented','issue.created','issue.snapshot','issue.moved','issue.restated')`, issueID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -115,16 +135,16 @@ func CommentDisplayContributionsWithHistory(
 	display := make(map[string]string)
 	creationHistory := make(map[string]struct{})
 	for uid, comment := range FoldEvents(events).Comments {
-		display[uid] = comment.AttributedTeammate
-		creationHistory[uid] = struct{}{}
+		display[CommentLookupKey(uid)] = comment.AttributedTeammate
+		creationHistory[CommentLookupKey(uid)] = struct{}{}
 	}
 	for _, event := range events {
 		if event.Type != "issue.moved" {
 			continue
 		}
 		for commentUID, value := range commentDisplayContributionsFromMoveEvent(event.Payload) {
-			if _, found := display[commentUID]; !found {
-				display[commentUID] = value
+			if _, found := display[CommentLookupKey(commentUID)]; !found {
+				display[CommentLookupKey(commentUID)] = value
 			}
 		}
 	}
@@ -170,7 +190,7 @@ func CommentDisplayContributionsForMoveTx(
 		if err := rows.Scan(&commentUID, &routingTeammate); err != nil {
 			return nil, err
 		}
-		value, found := display[commentUID]
+		value, found := display[CommentLookupKey(commentUID)]
 		if !found {
 			value = CommentDisplayContribution(nil, routingTeammate.String)
 		}
@@ -196,7 +216,7 @@ func commentDisplayContributionsFromMoveEvent(payload jsontext.Value) map[string
 		if commentUID == "" {
 			continue
 		}
-		contributions[commentUID] = LegacyDisplayContribution(value)
+		contributions[CommentLookupKey(commentUID)] = LegacyDisplayContribution(value)
 	}
 	return contributions
 }
@@ -244,7 +264,7 @@ func HydrateCommentDisplayTx(ctx context.Context, tx *sql.Tx, comments []*Commen
 			return err
 		}
 		for _, comment := range group {
-			value, found := display[comment.UID]
+			value, found := display[CommentLookupKey(comment.UID)]
 			if !found && teammate.Validate(comment.Teammate) == nil {
 				value = comment.Teammate
 			}

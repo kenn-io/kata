@@ -109,11 +109,14 @@ type repeatedImportComment struct {
 	CommentUID string `json:"comment_uid"`
 	Author     string `json:"author"`
 	Teammate   string `json:"teammate,omitempty"`
-	Body       string `json:"body"`
-	CreatedAt  string `json:"created_at"`
-	EditedAt   string `json:"edited_at,omitempty"`
-	ReplyToUID string `json:"reply_to_uid,omitempty"`
-	ReplyKind  string `json:"reply_kind,omitempty"`
+	// AttributedTeammate is the retained contributor, kept apart from the
+	// delivery teammate. An intentionally blank value stays present.
+	AttributedTeammate jsontext.Value `json:"attributed_teammate,omitzero"`
+	Body               string         `json:"body"`
+	CreatedAt          string         `json:"created_at"`
+	EditedAt           string         `json:"edited_at,omitempty"`
+	ReplyToUID         string         `json:"reply_to_uid,omitempty"`
+	ReplyKind          string         `json:"reply_kind,omitempty"`
 }
 
 // repeatedImportPayload is the payload of a RepeatedImportEventType event.
@@ -189,7 +192,8 @@ func RepeatedSnapshotDeltas(actor string, current, incoming jsontext.Value, look
 		if comment.CommentUID != "" {
 			restated.Comments = append(restated.Comments, repeatedImportComment{
 				CommentUID: comment.CommentUID, Author: comment.Author, Teammate: comment.Teammate,
-				Body: comment.Body, CreatedAt: comment.CreatedAt, EditedAt: comment.EditedAt,
+				AttributedTeammate: comment.AttributedTeammate,
+				Body:               comment.Body, CreatedAt: comment.CreatedAt, EditedAt: comment.EditedAt,
 				ReplyToUID: comment.ReplyToUID, ReplyKind: comment.ReplyKind,
 			})
 		}

@@ -301,16 +301,22 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 		if comment.CommentUID == "" {
 			continue
 		}
-		attributedTeammate, attributedTeammateExplicit := snapshotCommentDisplay(nil, comment.Teammate)
-		existing, known := p.Comments[comment.CommentUID]
+		attributedTeammate, attributedTeammateExplicit := snapshotCommentDisplay(comment.AttributedTeammate, comment.Teammate)
+		key := p.commentKey(comment.CommentUID)
+		existing, known := p.Comments[key]
 		if !known || existing.CreatedAt == "" {
 			p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, attributedTeammate, attributedTeammateExplicit,
 				comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clock)
 			continue
 		}
+		if attributedTeammateExplicit && !existing.AttributedTeammateExplicit {
+			existing.AttributedTeammate = attributedTeammate
+			existing.AttributedTeammateExplicit = true
+			p.Comments[key] = existing
+		}
 		// A comment both sides hold keeps the text with the later edit.
 		if comment.EditedAt != "" && timestampBefore(existing.EditedAt, comment.EditedAt) {
-			p.editCommentBody(comment.CommentUID, uid, comment.Body, comment.EditedAt, clock)
+			p.editCommentBody(key, uid, comment.Body, comment.EditedAt, clock)
 		}
 	}
 }
@@ -542,10 +548,26 @@ func (p *FoldProjection) applyCommentEdited(e FoldEvent, payload map[string]json
 	p.touchIssue(uid, editedAt)
 }
 
+// commentKey returns the spelling a comment is stored under in p.Comments. A
+// valid ULID that differs only in letter case names the comment already held;
+// the first spelling is kept and no stored identifier is rewritten.
+func (p *FoldProjection) commentKey(commentUID string) string {
+	lookup := CommentLookupKey(commentUID)
+	if key, held := p.commentKeys[lookup]; held {
+		return key
+	}
+	if p.commentKeys == nil {
+		p.commentKeys = map[string]string{}
+	}
+	p.commentKeys[lookup] = commentUID
+	return commentUID
+}
+
 func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attributedTeammate string, attributedTeammateExplicit bool, body, createdAt, replyTo, replyKind, editedAt string, clock FoldClock) {
 	if commentUID == "" {
 		return
 	}
+	commentUID = p.commentKey(commentUID)
 	comment := FoldComment{UID: commentUID, IssueUID: issueUID, Clock: clock}
 	comment.Author = author
 	comment.Teammate = teammate
@@ -568,7 +590,7 @@ func (p *FoldProjection) setComment(commentUID, issueUID, author, teammate, attr
 		attributionConflict := attributedTeammateExplicit && existing.AttributedTeammateExplicit &&
 			existing.AttributedTeammate != attributedTeammate
 		if existing.Author != comment.Author || existing.Teammate != comment.Teammate ||
-			existing.Body != comment.Body || existing.CreatedAt != comment.CreatedAt || existing.ReplyToUID != comment.ReplyToUID || existing.ReplyKind != comment.ReplyKind || attributionConflict {
+			existing.Body != comment.Body || existing.CreatedAt != comment.CreatedAt || CommentLookupKey(existing.ReplyToUID) != CommentLookupKey(comment.ReplyToUID) || existing.ReplyKind != comment.ReplyKind || attributionConflict {
 			p.Warnings = append(p.Warnings, fmt.Sprintf("conflicting duplicate comment %s", commentUID))
 		}
 		return
@@ -580,6 +602,7 @@ func (p *FoldProjection) editCommentBody(commentUID, issueUID, body, editedAt st
 	if commentUID == "" {
 		return
 	}
+	commentUID = p.commentKey(commentUID)
 	comment, exists := p.Comments[commentUID]
 	if !exists {
 		comment = FoldComment{UID: commentUID, IssueUID: issueUID, Clock: clock}

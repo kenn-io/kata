@@ -661,3 +661,49 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	require.ElementsMatch(t, []string{earlier.EventUID, foreignUID}, listSnapshots())
 	return nil
 }
+
+// A repeated import that adds a comment the hub lacks keeps that comment's
+// contributor, including an intentionally blank one, apart from its delivery
+// teammate.
+func checkFederationRepeatedImportKeepsContributor(t *testing.T, source db.Storage, backend Backend) error {
+	ctx := t.Context()
+	h := newRepeatedImportHub(t, source, backend)
+	laterComment := h.commentAt.Add(2 * time.Hour).UTC().Format(db.EventTimestampFormat)
+	const namedUID = "01ARZ3NDEKTSV4RRFFQ69G5FC2"
+	const blankUID = "01ARZ3NDEKTSV4RRFFQ69G5FC3"
+	origin, enrollment, copied := h.repeatedImportCopy(t, h.target, func(issueUID string, payload map[string]any) {
+		if issueUID != h.issueUID {
+			return
+		}
+		repeatedImportShiftUpdatedAt(t, payload, 10*time.Millisecond)
+		payload["comments"] = append(payload["comments"].([]any),
+			map[string]any{
+				"comment_uid": namedUID, "author": "carol", "teammate": "route", "attributed_teammate": "writer",
+				"body": "named contributor", "created_at": laterComment,
+			},
+			map[string]any{
+				"comment_uid": blankUID, "author": "carol", "teammate": "route-2", "attributed_teammate": "",
+				"body": "blank contributor", "created_at": laterComment,
+			})
+	})
+	result, err := pushRepeatedImportBaseline(t, h.hub, h.target.ID, enrollment, origin, copied)
+	require.NoError(t, err)
+	require.Equal(t, len(copied), result.Accepted+result.Duplicates)
+
+	issue, err := h.hub.IssueByUID(ctx, h.issueUID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	comments, err := h.hub.CommentsByIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	byUID := map[string]db.Comment{}
+	for _, comment := range comments {
+		byUID[comment.UID] = comment
+	}
+	named, blank := byUID[namedUID], byUID[blankUID]
+	require.Equal(t, "route", named.Teammate, "delivery routing is unchanged")
+	require.NotNil(t, named.AttributedTeammate)
+	require.Equal(t, "writer", *named.AttributedTeammate)
+	require.Equal(t, "route-2", blank.Teammate, "delivery routing is unchanged")
+	require.NotNil(t, blank.AttributedTeammate)
+	require.Empty(t, *blank.AttributedTeammate, "an intentional blank is not replaced by the delivery teammate")
+	return nil
+}

@@ -353,7 +353,7 @@ func (s *Store) ExportComments(ctx context.Context, filter db.ExportFilter) iter
 					}
 					displayByIssue[records[i].IssueID] = display
 				}
-				value, ok := display[records[i].UID]
+				value, ok := display[db.CommentLookupKey(records[i].UID)]
 				if !ok {
 					value = db.CommentDisplayContribution(nil, records[i].Teammate)
 				}

@@ -42,6 +42,9 @@ type FoldProjection struct {
 	cronAuthors         map[string]foldCronAuthorCandidate
 	// setLink and clearOlderParents maintain this index of live parent links during a fold; Links retains tombstones.
 	parentsByChild map[string]map[string]struct{}
+	// commentKeys maps a comment's lookup key to the spelling it was first
+	// folded under, so a valid ULID that differs only in case is one comment.
+	commentKeys map[string]string
 }
 
 // FoldCronJob retains project identity alongside the winning job document.

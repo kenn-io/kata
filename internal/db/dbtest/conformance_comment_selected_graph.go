@@ -100,7 +100,19 @@ func checkSelectedCommentGraph(t *testing.T, store db.Storage) error {
 				CommentUID string `json:"comment_uid"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
-			if payload.CommentUID == commentUID {
+			if strings.EqualFold(payload.CommentUID, commentUID) {
+				count++
+			}
+		}
+		return count
+	}
+	countSpelledCommentEvents := func(commentUID string) int {
+		t.Helper()
+		events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 1000})
+		require.NoError(t, err)
+		count := 0
+		for _, event := range events {
+			if event.Type == "issue.commented" && strings.Contains(event.Payload, `"comment_uid":"`+commentUID+`"`) {
 				count++
 			}
 		}
@@ -115,9 +127,11 @@ func checkSelectedCommentGraph(t *testing.T, store db.Storage) error {
 		}
 		require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
 		require.Equal(t, 1, countCommentEvents(persistedUID),
-			"a replayed comment keeps its exact UID spelling in one retained creation event")
+			"case-only comment UID changes do not duplicate retained creation history")
 		require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
 		require.Equal(t, 1, countCommentEvents(persistedUID), "replaying the same records adds no creation history")
+		// The retained creation event keeps the bytes it was signed with.
+		require.Equal(t, 1, countSpelledCommentEvents(target.UID))
 		comments, err := store.CommentsByIssue(ctx, other.ID)
 		require.NoError(t, err)
 		var imported *db.Comment

@@ -187,3 +187,48 @@ func checkMergedCommentDisplayKeepsContributor(t *testing.T, store db.Storage) e
 	require.Equal(t, display, *comments[0].AttributedTeammate)
 	return nil
 }
+
+// A comment restored under a different letter case than its creation history
+// is still one comment after federation materializes it. Its stored spelling,
+// contributor and retained creation event stay as they were.
+func checkFederatedRestoreKeepsCommentSpelling(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "restore-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Restored", Author: "worker"})
+	require.NoError(t, err)
+	created, _, err := store.CreateComment(teammate.WithRequest(ctx, "writer"), db.CreateCommentParams{
+		IssueID: issue.ID, Author: "worker", Teammate: "route", Body: "Original evidence",
+	})
+	require.NoError(t, err)
+	lower := strings.ToLower(created.UID)
+	records, err := CollectImportRecords(ctx, store, db.ExportFilter{ProjectID: &project.ID, IncludeDeleted: true})
+	require.NoError(t, err)
+	for _, record := range records {
+		if comment, ok := record.(*db.CommentExport); ok && comment.ID == created.ID {
+			comment.UID = lower
+		}
+	}
+	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
+
+	comments, err := store.CommentsByIssue(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1, "case-only UID differences do not duplicate the comment")
+	require.Equal(t, lower, comments[0].UID, "the stored spelling is kept")
+	require.Equal(t, "route", comments[0].Teammate)
+	require.NotNil(t, comments[0].AttributedTeammate)
+	require.Equal(t, "writer", *comments[0].AttributedTeammate, "the contributor is read from the retained history")
+	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 1000})
+	require.NoError(t, err)
+	spelled := 0
+	for _, event := range events {
+		if event.Type == "issue.commented" && strings.Contains(event.Payload, `"comment_uid":"`+created.UID+`"`) {
+			spelled++
+		}
+	}
+	require.Equal(t, 1, spelled, "the retained creation event keeps its signed bytes")
+	return nil
+}

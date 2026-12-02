@@ -248,7 +248,7 @@ func (d *Store) replayCommentDisplayEvents(ctx context.Context, tx *sql.Tx, reco
 			displayByIssue[issueID] = display
 			creationHistoryByIssue[issueID] = creationHistory
 		}
-		commentUID := comment.UID
+		commentUID := db.CommentLookupKey(comment.UID)
 		if retained, found := display[commentUID]; found && retained == *comment.AttributedTeammate {
 			if _, hasCreationHistory := creationHistoryByIssue[issueID][commentUID]; hasCreationHistory {
 				continue
