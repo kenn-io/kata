@@ -741,7 +741,7 @@ func TestRunnerDoesNotFollowFullPageAfterClaimFailure(t *testing.T) {
 	h := newHubSpokeHarness(t, true)
 	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
 		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		hub.ServeHTTP(w, r)

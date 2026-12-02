@@ -3773,7 +3773,7 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		prefix    string
 	}{
 		{name: "credential refusal", status: 401, remaining: true, prefix: pendingClaimWaitingPrefix},
-		{name: "invalid credential", status: 403, body: authInvalidBody, remaining: true},
+		{name: "invalid credential", status: 403, body: authInvalidBody, remaining: true, prefix: pendingClaimWaitingPrefix},
 		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, remaining: true, prefix: pendingClaimWaitingPrefix},
 		{name: "old relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, old: true},
 		{name: "unknown issue", status: 404, remaining: true, prefix: pendingClaimWaitingPrefix},
@@ -3793,7 +3793,7 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 			status := tc.status
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if status == 0 {
-					require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{Pending: true}))
+					require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{Pending: true, RequestUID: pending.RequestUID}))
 					return
 				}
 				w.WriteHeader(status)
@@ -4022,7 +4022,9 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		}))
 		pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "known-cli"))
 		require.NoError(t, err)
-		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "accepted-cli"))
+		params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "accepted-cli")
+		params.Now = time.Now().Add(-9 * 24 * time.Hour)
+		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 		require.NoError(t, err)
 		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, accepted.RequestUID, pendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
 

@@ -1183,7 +1183,7 @@ func TestPendingClaimManualAcquireRecordsAcceptance(t *testing.T) {
 
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"pending":true}`))
+		_, _ = w.Write([]byte(`{"pending":true,"request_uid":"upstream-request"}`))
 	}))
 	t.Cleanup(hub.Close)
 	creds.HubURL = hub.URL

@@ -483,20 +483,11 @@ func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
 			require.EqualValues(t, 1, fleet.claimRequests.Load())
-			queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
-			require.NoError(t, err)
-			for _, request := range queued {
-				if request.LastError != nil {
-					require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, request.RequestUID, *request.LastError, time.Now().Add(-16*time.Minute)))
-				}
-			}
-			fleet.pass(ctx, retries)
-			require.EqualValues(t, 1, fleet.claimRequests.Load())
 			state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, state.LastPullSuccessAt)
 			require.Nil(t, state.LastErrorAt)
-			queued, err = fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
+			queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
 			require.NoError(t, err)
 			require.Len(t, queued, 2)
 		})

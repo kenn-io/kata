@@ -604,12 +604,12 @@ func TestShowIssueClaimSpokeRemoteBudgetKeepsParentContextForCacheWrites(t *test
 	})
 }
 
-func TestShowIssueClaimRefreshForbiddenRecordsErrorAndDoesNotHotLoop(t *testing.T) {
-	testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t, http.StatusForbidden)
-}
-
-func TestShowIssueClaimRefreshUnauthorizedRecordsErrorAndDoesNotHotLoop(t *testing.T) {
-	testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t, http.StatusUnauthorized)
+func TestShowIssueClaimRefreshPreservesPendingAttempt(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t, status)
+		})
+	}
 }
 
 func TestShowIssueClaimRefreshForbiddenWithoutPendingDoesNotHotLoop(t *testing.T) {
@@ -797,20 +797,14 @@ func newShowClaimTimeoutSpoke(
 	return spoke, project, issue, pending
 }
 
-func TestShowIssueClaimRefreshUnavailablePreservesPendingAcceptance(t *testing.T) {
-	testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t, http.StatusServiceUnavailable)
-}
-
 func testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t *testing.T, status int) {
 	t.Helper()
 	spoke := testenv.New(t)
 	project, issue := createShowClaimSpokeProject(t, spoke)
-	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", time.Now().UTC())
+	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", time.Now().UTC().Add(-9*24*time.Hour))
 	const marker = "claim request remains pending upstream"
 	attempted := time.Now().UTC().Add(-8 * 24 * time.Hour).Truncate(time.Second)
-	if status == http.StatusServiceUnavailable {
-		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, marker, attempted))
-	}
+	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, marker, attempted))
 	var calls int
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls++
@@ -822,15 +816,10 @@ func testShowIssueClaimRefreshStatusErrorDoesNotHotLoop(t *testing.T, status int
 	body := getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.Len(t, body.PendingClaims, 1)
 	assert.Equal(t, pending.RequestUID, body.PendingClaims[0].RequestUID)
-	if status == http.StatusServiceUnavailable {
-		require.NotNil(t, body.PendingClaims[0].LastError)
-		assert.Equal(t, marker, *body.PendingClaims[0].LastError)
-		require.NotNil(t, body.PendingClaims[0].LastAttemptAt)
-		assert.True(t, attempted.Equal(*body.PendingClaims[0].LastAttemptAt))
-	} else {
-		assert.Nil(t, body.PendingClaims[0].LastError)
-		assert.Nil(t, body.PendingClaims[0].LastAttemptAt)
-	}
+	require.NotNil(t, body.PendingClaims[0].LastError)
+	assert.Equal(t, marker, *body.PendingClaims[0].LastError)
+	require.NotNil(t, body.PendingClaims[0].LastAttemptAt)
+	assert.True(t, attempted.Equal(*body.PendingClaims[0].LastAttemptAt))
 
 	body = getShowIssueClaimBody(t, spoke, project.ID, issue.ShortID)
 	require.Len(t, body.PendingClaims, 1)
