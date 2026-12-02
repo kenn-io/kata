@@ -62,7 +62,7 @@ Roles apply to a single project, not an entire daemon.
 | Epoch | A numbered generation of one relay connection's delivery streams that changes during a reset. |
 | Replay horizon | The event boundary before which a direct spoke needs baseline snapshots instead of ordinary replay. |
 | Lease | An optional reservation for coordinating edits to an existing issue. The API capability and stored events use the name `claim`. |
-| Quarantine | A recorded batch rejection that requires operator recovery. A relay quarantine stops automatic sync for that project. |
+| Quarantine | A recorded batch rejection that requires operator recovery. A relay pull quarantine holds inbound work and resets; a push quarantine stops sync. |
 
 ## Moving issues between projects
 
@@ -2860,8 +2860,9 @@ that a separate pull failure is repaired.
 
 Negotiated project relays quarantine rejected canonical data in either
 direction. The retained range names hop sequence numbers, and the event UID
-list identifies the unchanged source events. Quarantine stops automatic
-delivery attempts while status still shows the unresolved batch. Upgrade the
+list identifies the unchanged source events. A pull quarantine holds inbound
+work and resets while outbound edits continue. A push quarantine stops sync.
+Status still shows the unresolved batch. Upgrade the
 incompatible recipient or resolve the validation failure, then retry
 explicitly. Retry keeps every source UID and hash, reset epoch, and
 emitted-prefix acknowledgement intact. If the recipient still rejects the batch,

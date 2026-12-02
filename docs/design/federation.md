@@ -446,8 +446,8 @@ recovery must use the API or CLI rather than editing database rows or cursors.
 ## Quarantine
 
 Permanent validation failures retain the rejected batch. Direct spokes quarantine push;
-negotiated relays can quarantine either push or pull, and an active relay quarantine stops
-automatic sync for that project. Retry resolves the stop marker without advancing a cursor or
+negotiated relays can quarantine either push or pull. A relay pull quarantine holds inbound work
+and resets while outbound edits continue; a push quarantine stops sync. Retry resolves the stop marker without advancing a cursor or
 changing the source identities, so the same data is offered again after the cause is fixed.
 Transient schema skew is retried after the upstream is upgraded. Retry supports legacy push
 quarantines and negotiated relay quarantines. A legacy pull retry returns
@@ -742,9 +742,9 @@ time.
 ### Poisoned Push Batches Require Operator Choice
 
 A validation error, hash conflict, or other permanently poisoned push batch can
-quarantine direct-spoke push or stop a relay project's sync. An operator must
-resolve the cause and retry the retained batch. Direct spokes continue pulling
-while push is quarantined, but a reset stays blocked.
+quarantine direct-spoke or relay push. An operator must resolve the cause and
+retry the retained batch. Direct spokes continue pulling while push is
+quarantined, but a reset stays blocked. A relay push quarantine stops sync.
 Only legacy push supports skipping. A skip leaves the local events in place
 but deliberately prevents their delivery to the hub.
 

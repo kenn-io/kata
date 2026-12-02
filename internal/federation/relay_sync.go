@@ -167,17 +167,21 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if err != nil {
 		return err
 	}
-	if len(quarantines) > 0 {
-		if quarantines[0].Direction == db.FederationQuarantineDirectionPull {
-			return db.ErrFederationPullQuarantined
+	pullQuarantined := false
+	for _, quarantine := range quarantines {
+		if quarantine.Direction == db.FederationQuarantineDirectionPush {
+			return db.ErrFederationPushQuarantined
 		}
-		return db.ErrFederationPushQuarantined
+		pullQuarantined = true
 	}
 	if err := syncRelayPushEvents(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
 	}
 	if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
+	}
+	if pullQuarantined {
+		return db.ErrFederationPullQuarantined
 	}
 	if err := store.RecordFederationSyncPullStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
