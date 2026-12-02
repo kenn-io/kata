@@ -623,8 +623,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			})
 		}
 		if err != nil {
-			var configErr searchConfigError
-			if errors.As(err, &configErr) {
+			if _, ok := errors.AsType[searchConfigError](err); ok {
 				failure = "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."
 			}
 			s.mu.Lock()
