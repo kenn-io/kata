@@ -49,7 +49,7 @@ func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC), tick: make(chan time.Time), armed: make(chan struct{}, 1)}
 }
 
-func TestScheduleWaitsForExistingBackup(t *testing.T) {
+func TestScheduleBacksUpImmediatelyWithExistingBackup(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "012345abcdef")
 	require.NoError(t, safefileio.EnsurePrivateDir(dir))
@@ -63,9 +63,26 @@ func TestScheduleWaitsForExistingBackup(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
-	require.Equal(t, time.Hour, receive(t, clock.waits))
-	clock.advance(t, time.Hour)
-	require.Equal(t, started.Add(time.Hour), receive(t, exports))
+	require.Equal(t, started, receive(t, exports))
+	cancel()
+	receive(t, done)
+}
+
+func TestScheduleCatchesUpAfterClockAdvances(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(root, "012345abcdef")))
+	clock := newFakeClock()
+	clock.waits = make(chan time.Duration, 2)
+	exports := make(chan struct{}, 2)
+	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: 24 * time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+	receive(t, exports)
+	require.Equal(t, time.Minute, receive(t, clock.waits))
+	clock.advance(t, 24*time.Hour)
+	receive(t, exports)
 	cancel()
 	receive(t, done)
 }

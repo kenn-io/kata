@@ -63,10 +63,14 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 	}
 	var schedule *backup.Schedule
 	if cfg.Dir != "" {
+		dir, err := filepath.Abs(cfg.Dir)
+		if err != nil {
+			return err
+		}
 		schedule, err = backup.New(backup.Settings{
-			Dir: cfg.Dir, StorageID: b.storageID, Interval: interval, Retain: retain, Keep: keep,
+			Dir: dir, StorageID: b.storageID, Interval: interval, Retain: retain, Keep: keep,
 			Prepare: func() error {
-				return prepareBackupDestination(b.runtimeDir, filepath.Join(cfg.Dir, b.storageID), b.storageID)
+				return prepareBackupDestination(b.runtimeDir, filepath.Join(dir, b.storageID), b.storageID)
 			},
 			Export: func(ctx context.Context, path string) error {
 				err := writeExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})

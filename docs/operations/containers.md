@@ -108,7 +108,7 @@ credential. The inbound MCP token is a separate secret; see the
 ## Preserve backups
 
 Set the backup folder to `/data/backups` in Settings to enable daily full JSONL snapshots. Settings creates the database's owner-only subdirectory. Kata
-takes the first snapshot when none exists or the latest one is due. Set the
+takes the first snapshot when the schedule starts. Set the
 interval and retention in Settings. Copy snapshots off the volume to
 protect against volume loss. JSONL does not preserve mounted secrets,
 `config.toml`, or `/data/auth-token`; keep those separately. See

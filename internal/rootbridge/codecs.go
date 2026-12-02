@@ -59,7 +59,13 @@ func (c scheduleCodec) ReadKata(issue db.Issue) (connector.FieldValue, error) {
 		return connector.FieldValue{}, err
 	}
 	if c.key == "scheduled_on" && c.recurrenceTimezone != "" {
-		values["timezone"] = mustJSON(c.recurrenceTimezone)
+		zone, _, err := optionalMetadataTimezone(values)
+		if err != nil {
+			return connector.FieldValue{}, err
+		}
+		if zone == "" {
+			values["timezone"] = mustJSON(c.recurrenceTimezone)
+		}
 	}
 	raw, ok := values[c.key]
 	if !ok || string(raw) == "null" {

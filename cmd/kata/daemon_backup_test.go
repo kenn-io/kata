@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
+	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -88,7 +89,7 @@ func TestDaemonSettingsReportsBackupFailure(t *testing.T) {
 		workers := &daemonWorkerGroup{}
 		backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", runtimeDir: home, logger: log.New(io.Discard, "", 0)}
 		cfg := config.BackupConfig{Dir: filepath.Join(home, "missing"), Interval: "1h", Retain: "3"}
-		require.NoError(t, os.WriteFile(filepath.Join(home, "backup-destination"), []byte(strconv.Quote(filepath.Join(cfg.Dir, backups.storageID))+"\n"), 0o600))
+		require.NoError(t, atomicfile.WriteFile(filepath.Join(home, "backup-destination"), []byte(strconv.Quote(filepath.Join(cfg.Dir, backups.storageID))+"\n"), atomicfile.WithPrivate()))
 		settings := newDaemonSettings(config.DaemonConfig{Backup: cfg}, backups.storageID, backups.Apply)
 		settings.backupError = backups.Error
 		require.NoError(t, backups.Apply(cfg))
@@ -140,15 +141,15 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		require.Equal(t, 1, count(first), "an unchanged schedule keeps running without a new backup")
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: first, Interval: "1h", Retain: "6"}))
 		synctest.Wait()
-		require.Equal(t, 1, count(first), "changing retention keeps the existing interval")
+		require.Equal(t, 2, count(first), "changing retention starts the replacement schedule")
 
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		require.Equal(t, 2, count(first))
+		require.Equal(t, 3, count(first))
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: second, Interval: "1h", Retain: "5"}))
 		time.Sleep(2*time.Hour + time.Minute)
 		synctest.Wait()
-		require.Equal(t, 2, count(first), "the replaced schedule stopped")
+		require.Equal(t, 3, count(first), "the replaced schedule stopped")
 		require.Equal(t, 3, count(second))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{}))
@@ -191,6 +192,26 @@ func TestDaemonBackupRetriesFirstDestinationCreation(t *testing.T) {
 		synctest.Wait()
 		require.Empty(t, backups.Error())
 		files, err := filepath.Glob(filepath.Join(root, backups.storageID, "*.jsonl"))
+		require.NoError(t, err)
+		require.Len(t, files, 1)
+		cancel()
+		require.True(t, workers.Wait(t.Context()))
+	})
+}
+
+func TestDaemonBackupAcceptsRelativeDirectory(t *testing.T) {
+	home := deploymentHome(t)
+	t.Chdir(home)
+	synctest.Test(t, func(t *testing.T) {
+		store := openKataTestDB(t, filepath.Join(home, "source.db"))
+		defer func() { _ = store.Close() }()
+		ctx, cancel := context.WithCancel(t.Context())
+		workers := &daemonWorkerGroup{}
+		backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", runtimeDir: home, logger: log.New(io.Discard, "", 0)}
+		require.NoError(t, backups.Apply(config.BackupConfig{Dir: "backups", Interval: "1h", Retain: "3"}))
+		synctest.Wait()
+		require.Empty(t, backups.Error())
+		files, err := filepath.Glob(filepath.Join(home, "backups", backups.storageID, "*.jsonl"))
 		require.NoError(t, err)
 		require.Len(t, files, 1)
 		cancel()

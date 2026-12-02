@@ -60,21 +60,9 @@ func New(settings Settings) (*Schedule, error) {
 	return &Schedule{settings: settings, dir: dir}, nil
 }
 
-// Run waits until the latest backup is due, then waits an interval after each attempt.
+// Run takes an immediate snapshot, then waits an interval after each attempt.
 // Failed exports leave earlier backups intact and retry on the next interval.
 func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
-	if s.settings.Prepare != nil {
-		if err := s.settings.Prepare(); err != nil {
-			report(err)
-		}
-	}
-	if delay := s.initialDelay(clock.Now()); delay > 0 {
-		select {
-		case <-ctx.Done():
-			return
-		case <-clock.After(delay):
-		}
-	}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -82,34 +70,15 @@ func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
 		if err := s.snapshot(ctx, clock.Now()); err != nil && ctx.Err() == nil {
 			report(err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-clock.After(s.settings.Interval):
+		deadline := clock.Now().Round(0).Add(s.settings.Interval)
+		for remaining := deadline.Sub(clock.Now().Round(0)); remaining > 0; remaining = deadline.Sub(clock.Now().Round(0)) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-clock.After(min(remaining, time.Minute)):
+			}
 		}
 	}
-}
-
-func (s *Schedule) initialDelay(now time.Time) time.Duration {
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return 0
-	}
-	var latest time.Time
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
-			continue
-		}
-		match := ownedFilename.FindStringSubmatch(entry.Name())
-		if match == nil {
-			continue
-		}
-		created, err := time.Parse(timestampLayout, match[1])
-		if err == nil && created.After(latest) && !created.After(now) {
-			latest = created
-		}
-	}
-	return max(0, latest.Add(s.settings.Interval).Sub(now))
 }
 
 func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {

@@ -42,7 +42,7 @@ func TestDaemonReloadsSettingsSavedDuringStartup(t *testing.T) {
 			t.Error("daemon did not stop")
 		}
 	}()
-	require.Eventually(t, func() bool { _, err := os.Stat(ns.DataDir); return err == nil }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { _, err := os.Stat(ns.DataDir); return err == nil }, 5*time.Second, 10*time.Millisecond) //nolint:sleeptest // Wait for real daemon startup and filesystem I/O.
 	folder := filepath.Join(home, "backups")
 	data := fmt.Sprintf("timezone = 'Europe/Paris'\n[backup]\ndir = %q\ninterval = '1h'\nretain = '3'\n", folder)
 	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
@@ -51,12 +51,12 @@ func TestDaemonReloadsSettingsSavedDuringStartup(t *testing.T) {
 	runtimePath, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Path(os.Getpid())
 	require.NoError(t, err)
 	var record daemonRuntimeRecordJSON
-	require.Eventually(t, func() bool {
-		data, err := os.ReadFile(runtimePath)
+	require.Eventually(t, func() bool { //nolint:sleeptest // Wait for the real daemon to publish its runtime record.
+		data, err := os.ReadFile(runtimePath) //nolint:gosec // The path comes from the test's private runtime directory.
 		return err == nil && json.Unmarshal(data, &record) == nil
 	}, 10*time.Second, 20*time.Millisecond)
 	var settings api.DaemonSettings
-	require.Eventually(t, func() bool {
+	require.Eventually(t, func() bool { //nolint:sleeptest // Wait for the real HTTP server to finish startup.
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+record.Address+"/api/v1/daemon/settings", nil)
 		if err != nil {
 			return false
@@ -66,10 +66,10 @@ func TestDaemonReloadsSettingsSavedDuringStartup(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&settings) == nil && settings.Timezone == "Europe/Paris" && settings.Backup.Dir == folder
 	}, 10*time.Second, 20*time.Millisecond)
-	require.Eventually(t, func() bool {
+	require.Eventually(t, func() bool { //nolint:sleeptest // Wait for the real backup worker's filesystem I/O.
 		files, _ := filepath.Glob(filepath.Join(folder, ns.DBHash, "*.jsonl"))
 		return len(files) > 0
 	}, 10*time.Second, 20*time.Millisecond)
