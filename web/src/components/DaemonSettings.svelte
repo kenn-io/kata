@@ -273,7 +273,7 @@
 {#if part === 'general'}
   {#if settings}
     <div class="daemon-settings">
-      <div class="settings-row">
+      <div class="settings-row control-row">
         <span>Time zone</span>
         <Typeahead
           options={zones}
@@ -296,7 +296,7 @@
   <SettingsSection title="Backups">
     {#if settings}
       <div class="daemon-settings">
-        <div class="settings-row folder-row">
+        <div class="settings-row control-row">
           <label for="backup-folder">Folder</label>
           <TextInput
             id="backup-folder"
@@ -311,7 +311,7 @@
             }}
           />
         </div>
-        <div class="settings-row">
+        <div class="settings-row control-row">
           <span>How often</span>
           <SelectDropdown
             title="How often"
@@ -369,9 +369,15 @@
     color: var(--text-secondary);
   }
 
-  /* Folders run long, so the field takes up to 360px and shrinks on phones. */
-  .daemon-settings .folder-row {
+  .daemon-settings .control-row {
     grid-template-columns: minmax(min-content, var(--layout-settings-label-w)) minmax(0, 360px);
+  }
+
+  .control-row :global(.kit-select-dropdown),
+  .control-row :global(.kit-typeahead) {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
   }
 
   .daemon-settings :global(.backup-keep) {
