@@ -628,7 +628,7 @@ func mappingConverged(ctx context.Context, store db.Storage, managed config.Fede
 	}
 	credential, err := readCredentialState(ctx, managed, project.UID, binding.HubProjectUID)
 	return err == nil && credential.found && credential.key == reservation.ProjectUID &&
-		credential.credential.ManagedByConfig && credential.credential.Equal(reservation.Credential) &&
+		credential.credential.Equal(reservation.Credential) &&
 		credentialMatchesTarget(credential.credential, base, binding.HubProjectID, allow, caps.API) &&
 		bindingOperational(binding, credential.credential)
 }
