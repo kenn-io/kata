@@ -66,6 +66,7 @@ type spokeFleet struct {
 	throttleClaims  atomic.Bool
 	claimRetryAfter string
 	claimStatus     int
+	claimDrop       bool
 	missingClaimUID string
 	pullUnavailable bool
 	// beforeAnswer, when set, runs before the hub answers each request.
@@ -118,6 +119,13 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		}
 		if strings.Contains(r.URL.Path, "/lease/") {
 			fleet.claimRequests.Add(1)
+			if fleet.claimDrop {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+				return
+			}
 			if fleet.missingClaims.Load() || (fleet.missingClaimUID != "" && strings.Contains(r.URL.Path, fleet.missingClaimUID)) {
 				http.Error(w, "missing", http.StatusNotFound)
 				return
@@ -555,13 +563,20 @@ func TestClaim503DoesNotHoldIndependentPulls(t *testing.T) {
 }
 
 func TestClaimFailureDoesNotFailSuccessfulPullOrObserver(t *testing.T) {
-	for _, code := range []int{http.StatusServiceUnavailable, http.StatusInternalServerError} {
-		t.Run(http.StatusText(code), func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		drop bool
+	}{
+		{name: "unavailable"},
+		{name: "connection dropped", drop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			fleet := newSpokeFleet(t, 1)
 			project := fleet.projects[0]
 			fleet.refuse.Delete(project.UID)
-			fleet.claimStatus = code
+			fleet.claimStatus = http.StatusServiceUnavailable
+			fleet.claimDrop = tc.drop
 			for i := range 2 {
 				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
 				require.NoError(t, err)
@@ -573,11 +588,18 @@ func TestClaimFailureDoesNotFailSuccessfulPullOrObserver(t *testing.T) {
 			fleet.runner.OnSpokeResult = func(_ int64, err error) { observed, observedErr = true, err }
 			retries := newSyncRetries(noJitter)
 			fleet.pass(ctx, retries)
-			if code == http.StatusServiceUnavailable {
-				require.EqualValues(t, 4, fleet.requests.Load())
-				_, ok := retries.FederationSyncRetry(project.ID)
-				require.False(t, ok)
+			if tc.drop {
+				require.EqualValues(t, 1, fleet.claimRequests.Load())
+				queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
+				require.NoError(t, err)
+				require.Len(t, queued, 2)
+				require.True(t, observed)
+				require.Error(t, observedErr)
+				return
 			}
+			require.EqualValues(t, 4, fleet.requests.Load())
+			_, ok := retries.FederationSyncRetry(project.ID)
+			require.False(t, ok)
 			require.True(t, observed)
 			require.NoError(t, observedErr)
 			status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)

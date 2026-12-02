@@ -3768,7 +3768,6 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		status    int
 		body      string
 		old       bool
-		push      string
 		accepted  bool
 		remaining bool
 		prefix    string
@@ -3779,15 +3778,12 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		{name: "old relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, old: true},
 		{name: "unknown issue", status: 404, remaining: true, prefix: pendingClaimWaitingPrefix},
 		{name: "accepted upstream", old: true, accepted: true, remaining: true, prefix: pendingClaimAcceptedPrefix},
-		{name: "creation push pending", status: 404, old: true, push: "pending"},
+		{name: "unknown issue after seven days", status: 404, old: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			spoke := testenv.New(t)
 			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-retry")
-			if tc.push != "" {
-				binding.PushEnabled = true
-			}
 			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
 			if tc.old {
 				params.Now = time.Now().Add(-8 * 24 * time.Hour)
