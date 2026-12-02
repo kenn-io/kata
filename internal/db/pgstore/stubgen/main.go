@@ -87,6 +87,7 @@ var alreadyImplemented = map[string]bool{
 	"PutCronWorkflow":     true,
 	"CronJob":             true,
 	"CronWorkflow":        true,
+	"CronWorkflowMetadata": true,
 	"ListCronJobs":        true,
 	"ListCronWorkflows":   true,
 	"ExportCronJobs":      true,

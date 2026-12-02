@@ -218,7 +218,9 @@ type Config struct {
 	TodoistSync  TodoistSyncConfig
 	TickTickSync TickTickSyncConfig
 	Docbank      DocbankConfig
-	Embeddings   EmbeddingsConfig
+	// CronExecution is explicit local policy; services never read config.toml.
+	CronExecution CronExecutionConfig
+	Embeddings    EmbeddingsConfig
 	// EmbeddingProjectAllowed controls which project UIDs may use the embedding
 	// provider. Nil allows all projects. Errors abort the current attempt.
 	// Daemons sharing a PostgreSQL schema must return the same decision for each
@@ -329,6 +331,9 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 }
 
 func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, error) {
+	if err := cfg.CronExecution.Validate(); err != nil {
+		return nil, fmt.Errorf("kata: %w", err)
+	}
 	if strings.TrimSpace(cfg.DSN) == "" {
 		return nil, errors.New("kata: storage DSN is required")
 	}
@@ -594,6 +599,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 		DocbankFolder:         docbankConfig.Folder,
 		WebHandler:            cfg.WebHandler,
 		DefaultTimezone:       cfg.DefaultTimezone,
+		CronExecution:         cfg.CronExecution,
 		StartedAt:             startedAt,
 		Broadcaster:           broadcaster,
 		FederationWake:        federationWake.WakeAll,
