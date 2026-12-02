@@ -923,14 +923,11 @@ func preflightMapping(
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return preflight, reconcileError(ErrLocalStorage, "resolve local federation project")
 	}
-	var resolvedHubProject HubProject
-	var resolveErr error
-	hubResolved := localProject.ID == 0
-	if hubResolved {
-		resolvedHubProject, resolveErr = hub.ResolveProject(ctx, mapping.HubProject)
-		if resolveErr != nil && !hubProjectNotFound(resolveErr) {
-			return preflight, safeHubError(resolveErr)
-		}
+	resolvedHubProject, resolveErr := hub.ResolveProject(ctx, mapping.HubProject)
+	if resolveErr != nil && !hubProjectNotFound(resolveErr) {
+		return preflight, safeHubError(resolveErr)
+	}
+	if localProject.ID == 0 {
 		if resolveErr == nil {
 			if err := validateResolvedHubProject(resolvedHubProject); err != nil {
 				return preflight, err
@@ -973,13 +970,7 @@ func preflightMapping(
 	preflight.managedReservation = managedReservation
 	preflight.hasReservation = hasManagedReservation
 
-	if !hubResolved {
-		resolvedHubProject, resolveErr = hub.ResolveProject(ctx, mapping.HubProject)
-	}
 	hubProjectExists := resolveErr == nil
-	if resolveErr != nil && !hubProjectNotFound(resolveErr) {
-		return preflight, safeHubError(resolveErr)
-	}
 	var credentialState credentialLookup
 	credentialStateRead := false
 	if !hubProjectExists {

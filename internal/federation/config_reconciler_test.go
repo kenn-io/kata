@@ -8,9 +8,11 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1989,13 +1991,22 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 }
 
 func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
-	for _, field := range []string{"unchanged", "actor", "hub project"} {
+	for _, field := range []string{"unchanged", "actor", "hub project", "missing binding", "missing credential"} {
 		t.Run(field, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := openReconcileStore(t)
-				project := createMatchingBoundProject(t, store)
+				var project db.Project
+				if field == "missing binding" {
+					var err error
+					project, err = store.CreateProjectWithUID(t.Context(), "spoke-project", hubProjectUID)
+					require.NoError(t, err)
+				} else {
+					project = createMatchingBoundProject(t, store)
+				}
 				credentials := newFakeCredentialStore()
-				credentials.credentials[project.UID] = managedCredential()
+				if field != "missing credential" {
+					credentials.credentials[project.UID] = managedCredential()
+				}
 				mapping := testMapping()
 				catalog := testCatalog()
 				switch field {
@@ -2009,6 +2020,10 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 					mapping.HubProject = "another-project"
 				}
 				factoryCalls := 0
+				hub := newFakeHub()
+				if field == "missing binding" || field == "missing credential" {
+					hub.resolveProjectErr = federation.ErrHubUnavailable
+				}
 				r := federation.NewReconciler(federation.ReconcilerConfig{
 					Store: store, Credentials: credentials,
 					Targets: []federation.Target{{Catalog: catalog, Mapping: mapping}},
@@ -2017,7 +2032,7 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 						if field == "unchanged" {
 							return federation.NewHubClient(ctx, catalog)
 						}
-						return newFakeHub(), nil
+						return hub, nil
 					},
 				})
 				ctx, cancel := context.WithCancel(t.Context())
@@ -2029,10 +2044,66 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 				} else {
 					waitForReconciled(t, r, 0)
 					assert.Equal(t, 1, factoryCalls)
+					assert.Equal(t, 1, hub.resolveCalls)
+					assert.Zero(t, hub.ensureCalls)
+					assert.Empty(t, credentials.storeCalls)
 				}
 			})
 		})
 	}
+}
+
+func TestFederationConfigReconcilerRestartChecksEditedMapping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := openReconcileStore(t)
+		credentials := newFakeCredentialStore()
+		targets := make([]federation.Target, 52)
+		var projects []db.Project
+		var bindings []db.FederationBinding
+		for i := range targets {
+			name := fmt.Sprintf("spoke-%02d", i)
+			uid := fmt.Sprintf("%026d", i+1)
+			project, err := store.CreateProjectWithUID(t.Context(), name, uid)
+			require.NoError(t, err)
+			upsertSpokeBinding(t, store, project, "https://hub.example", uid)
+			binding, err := store.FederationBindingByProject(t.Context(), project.ID)
+			require.NoError(t, err)
+			projects = append(projects, project)
+			bindings = append(bindings, binding)
+			credential := managedCredential()
+			credential.SpokeProjectName = name
+			credentials.credentials[uid] = credential
+			mapping := testMapping()
+			mapping.SpokeProject = name
+			targets[i] = federation.Target{Catalog: testCatalog(), Mapping: mapping}
+		}
+		targets[51].Mapping.Actor = "another-actor"
+		hub := newFakeHub()
+		hub.project.UID = projects[51].UID
+		r := federation.NewReconciler(federation.ReconcilerConfig{
+			Store: store, Credentials: credentials, Targets: targets,
+			HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) { return hub, nil },
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := runReconciler(ctx, t, r)
+		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
+		synctest.Wait()
+		assert.Equal(t, 51, r.Health().Reconciled)
+		assert.Equal(t, 1, r.Health().Conflicted)
+		assert.Equal(t, 1, hub.resolveCalls)
+		assert.Zero(t, hub.ensureCalls)
+		assert.Empty(t, credentials.storeCalls)
+		for i, project := range projects {
+			binding, err := store.FederationBindingByProject(t.Context(), project.ID)
+			require.NoError(t, err)
+			assert.Equal(t, bindings[i], binding)
+			credential, found := credentials.get(project.UID)
+			require.True(t, found)
+			expected := managedCredential()
+			expected.SpokeProjectName = project.Name
+			assert.Equal(t, expected, credential)
+		}
+	})
 }
 
 func TestReconcileMappingRejectsPathOnlyCatalogChange(t *testing.T) {
@@ -2050,7 +2121,7 @@ func TestReconcileMappingRejectsPathOnlyCatalogChange(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, federation.ErrBindingConflict)
-	assert.Zero(t, hub.resolveCalls)
+	assert.Equal(t, 1, hub.resolveCalls)
 	assert.Empty(t, hub.enrollmentCalls)
 	assert.Empty(t, hub.rotationCalls)
 	assert.Empty(t, credentials.storeCalls)
@@ -2481,9 +2552,8 @@ func TestReconcileMappingRejectsHubKeyCredentialMismatchBeforeEnable(t *testing.
 
 func TestReconcileMappingRejectsBindingConflictsWithoutMutation(t *testing.T) {
 	tests := []struct {
-		name             string
-		mutate           func(t *testing.T, store *sqlitestore.Store, project db.Project)
-		wantResolveCalls int
+		name   string
+		mutate func(t *testing.T, store *sqlitestore.Store, project db.Project)
 	}{
 		{
 			name: "role",
@@ -2499,15 +2569,13 @@ func TestReconcileMappingRejectsBindingConflictsWithoutMutation(t *testing.T) {
 			},
 		},
 		{
-			name:             "hub project uid",
-			wantResolveCalls: 1,
+			name: "hub project uid",
 			mutate: func(t *testing.T, store *sqlitestore.Store, project db.Project) {
 				upsertSpokeBinding(t, store, project, "https://hub.example", recreatedProjectUID)
 			},
 		},
 		{
-			name:             "hub project id",
-			wantResolveCalls: 1,
+			name: "hub project id",
 			mutate: func(t *testing.T, store *sqlitestore.Store, project db.Project) {
 				upsertSpokeBinding(t, store, project, "https://hub.example", hubProjectUID)
 				binding, err := store.FederationBindingByProject(t.Context(), project.ID)
@@ -2544,7 +2612,7 @@ func TestReconcileMappingRejectsBindingConflictsWithoutMutation(t *testing.T) {
 			assert.Empty(t, credentials.deleteCalls)
 			assert.Empty(t, hub.enrollmentCalls)
 			assert.Empty(t, hub.rotationCalls)
-			assert.Equal(t, tt.wantResolveCalls, hub.resolveCalls)
+			assert.Equal(t, 1, hub.resolveCalls)
 			assert.Zero(t, hub.ensureCalls)
 			assert.Zero(t, wakes)
 		})
@@ -2904,6 +2972,52 @@ func TestFederationConfigReconcilerMaintainsIndependentBackoffAndQuietsSuccess(t
 			waitForReconciled(t, r, 1)
 		})
 	})
+}
+
+func TestFederationConfigReconcilerSpreadsHTTPRetries(t *testing.T) {
+	clock := newManualClock(time.Now())
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "120")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	targets := make([]federation.Target, 52)
+	for i := range targets {
+		targets[i] = schedulerTarget(fmt.Sprintf("hub-%02d", i))
+		targets[i].Catalog.URL = server.URL
+		targets[i].Catalog.AllowInsecure = true
+	}
+	r := federation.NewReconciler(federation.ReconcilerConfig{
+		Store: openReconcileStore(t), Credentials: newFakeCredentialStore(),
+		Targets: targets, Clock: clock, Logger: ioDiscardLogger(),
+		HubFactory: func(ctx context.Context, catalog config.CatalogDaemonConfig) (federation.Hub, error) {
+			return federation.NewHubClient(ctx, catalog)
+		},
+	})
+	var jitter int
+	r.SetJitterForTest(func(time.Duration) time.Duration {
+		value := time.Duration(jitter%52) * 100 * time.Millisecond
+		jitter++
+		return value
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := runReconciler(ctx, t, r)
+	defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
+	waitForTimerCount(t, clock, 1)
+	require.EqualValues(t, 52, calls.Load())
+	clock.Advance(119 * time.Second)
+	assert.EqualValues(t, 52, calls.Load())
+	clock.Advance(time.Second)
+	waitForTimerCount(t, clock, 2)
+	assert.EqualValues(t, 53, calls.Load())
+	clock.Advance(time.Second)
+	waitForTimerCount(t, clock, 3)
+	assert.EqualValues(t, 63, calls.Load())
+	clock.Advance(5 * time.Second)
+	waitForTimerCount(t, clock, 4)
+	assert.EqualValues(t, 104, calls.Load())
 }
 
 func TestFederationConfigReconcilerRecordsSuccessAtCompletion(t *testing.T) {
