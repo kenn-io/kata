@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -48,19 +49,18 @@ func TestPostgresReconcilerReportsLeaseConnectionFailure(t *testing.T) {
 	require.NoError(t, err)
 	reconciler := daemon.NewReconciler(store, index, leaseRecoveryEmbedder{}, daemon.ReconcilerConfig{MinBackoff: time.Second})
 	require.NoError(t, store.Close())
-	done := make(chan error, 1)
-	go func() { done <- reconciler.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("reconciler did not stop after cancellation")
-		}
+	synctest.Test(t, func(t *testing.T) {
+		runCtx, stop := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- reconciler.Run(runCtx) }()
+		defer func() {
+			stop()
+			synctest.Wait()
+			require.ErrorIs(t, <-done, context.Canceled)
+		}()
+		synctest.Wait()
+		require.Equal(t, "Kata couldn't read or update search data.", reconciler.Health().FailureCause)
 	})
-	require.Eventually(t, func() bool {
-		return reconciler.Health().FailureCause == "Kata couldn't read or update search data."
-	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
