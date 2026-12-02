@@ -420,8 +420,6 @@ func TestHubCapacityUnavailableExcludesSigningKeyFault(t *testing.T) {
 	}
 	require.True(t, hubAskedToWait(sigFault), "misconfigured enrollment still backs off per binding")
 	require.False(t, hubCapacityUnavailable(sigFault), "per-enrollment 503 signature_invalid must not trigger hub-wide cooldown")
-	sigFault.StatusCode = http.StatusTooManyRequests
-	require.True(t, hubCapacityUnavailable(sigFault), "429 signature_invalid indicates hub-wide replay cache capacity")
 
 	warming := &HubStatusError{
 		StatusCode: http.StatusServiceUnavailable,

@@ -531,8 +531,7 @@ func hubAskedToWait(err error) bool {
 }
 
 // hubCapacityUnavailable reports whether err indicates hub-wide throttling or
-// unavailability suitable for a shared hub pull/watch cooldown. A 429 signals
-// hub admission or replay-cache capacity, so its wait is shared. The hub uses
+// unavailability suitable for a shared hub pull/watch cooldown. The hub uses
 // 503 signature_invalid for both a single enrollment's signing-key fault
 // (signingpolicy.ErrKey) and a hub verifier state fault
 // (federationsigning.ErrState); because the wire code cannot distinguish them,
