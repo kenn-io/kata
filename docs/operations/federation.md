@@ -2748,7 +2748,7 @@ advancing the push cursor.
 
 ## Quarantine
 
-A spoke records an active quarantine when it encounters a permanently poisoned
+A direct spoke records an active quarantine when it encounters a permanently poisoned
 push batch. Quarantine blocks further push and can block reset. Direct spokes
 continue pulling hub work while the push is quarantined.
 
@@ -2905,7 +2905,8 @@ fresh signed checkpoint with the selected project's current issues and keeps
 the private historical endpoints out of shared history. Upgrade relays that
 serve downstream peers to the same build.
 
-For an existing relay pull quarantine, select that relay's daemon and project,
+While a relay pull quarantine stands, the relay continues sending local and
+downstream edits upstream. For an existing quarantine, select that relay's daemon and project,
 inspect the error, then retry after the root upgrade:
 
 ```sh

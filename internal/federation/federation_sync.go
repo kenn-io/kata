@@ -257,7 +257,7 @@ func syncFederationOnceWithFence(
 				turn.heldPull = true
 				return true, true, nil
 			}
-			return false, turn.pushed && err == db.ErrFederationPullQuarantined, recordFederationSyncError(ctx, store, binding.ProjectID, err)
+			return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 		}
 		return turn.remaining, true, nil
 	}
