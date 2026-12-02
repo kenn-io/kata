@@ -51,7 +51,11 @@
   let timezone = $state('')
   let dir = $state('')
   let interval = $state('24h')
-  let intervalOptions = $derived(intervals.some((option) => option.value === interval) ? intervals : [...intervals, { value: interval, label: interval }])
+  let intervalOptions = $derived(
+    intervals.some((option) => option.value === interval)
+      ? intervals
+      : [...intervals, { value: interval, label: interval }],
+  )
   let keep = $state<number | null>(null)
   let saving = $state(false)
   let saved = $state(false)

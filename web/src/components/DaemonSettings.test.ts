@@ -96,35 +96,38 @@ describe('DaemonSettings', () => {
   test.each([
     ['24h', 'Every day', '168h'],
     ['48h', '48h', '48h'],
-  ])('saves a backup folder with a count and keeps an age rule until a number is set: %s', async (interval, label, savedInterval) => {
-    vi.useFakeTimers()
-    const server = daemon(
-      settings({ backup: { dir: '/srv/kata-backups', interval, retain: '720h' } }),
-    )
-    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
-    await settle()
+  ])(
+    'saves a backup folder with a count and keeps an age rule until a number is set: %s',
+    async (interval, label, savedInterval) => {
+      vi.useFakeTimers()
+      const server = daemon(
+        settings({ backup: { dir: '/srv/kata-backups', interval, retain: '720h' } }),
+      )
+      render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
+      await settle()
 
-    expect(screen.getByText('Blank keeps backups for 30 days.')).not.toBeNull()
-    const save = screen.getByRole('button', { name: 'Save' })
-    expect(save).toHaveProperty('disabled', true)
+      expect(screen.getByText('Blank keeps backups for 30 days.')).not.toBeNull()
+      const save = screen.getByRole('button', { name: 'Save' })
+      expect(save).toHaveProperty('disabled', true)
 
-    const intervalControl = screen.getByRole('combobox', { name: `How often: ${label}` })
-    if (interval === '24h') {
-      await fireEvent.click(intervalControl)
-      await fireEvent.click(screen.getByRole('option', { name: 'Every week' }))
-    }
-    await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
-    expect(screen.queryByText(/Blank keeps/)).toBeNull()
+      const intervalControl = screen.getByRole('combobox', { name: `How often: ${label}` })
+      if (interval === '24h') {
+        await fireEvent.click(intervalControl)
+        await fireEvent.click(screen.getByRole('option', { name: 'Every week' }))
+      }
+      await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
+      expect(screen.queryByText(/Blank keeps/)).toBeNull()
 
-    await fireEvent.click(save)
-    await settle()
-    expect(server.puts).toEqual([
-      { backup: { dir: '/srv/kata-backups', interval: savedInterval, keep: 7 } },
-    ])
-    expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
-    expect(screen.getByRole('status').textContent).toBe('Saved')
-    expect(save).toHaveProperty('disabled', true)
-  })
+      await fireEvent.click(save)
+      await settle()
+      expect(server.puts).toEqual([
+        { backup: { dir: '/srv/kata-backups', interval: savedInterval, keep: 7 } },
+      ])
+      expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
+      expect(screen.getByRole('status').textContent).toBe('Saved')
+      expect(save).toHaveProperty('disabled', true)
+    },
+  )
 
   test('a blank folder turns backups off', async () => {
     vi.useFakeTimers()
@@ -160,7 +163,14 @@ describe('DaemonSettings', () => {
     const message = 'backup folder must be absolute'
     const folder = 'backups'
     render(DaemonSettings, {
-      props: { part: 'backups', postFetch: refusing(message, 'backup.dir', settings({ backup: { dir: '', interval: '', retain: '' } })) },
+      props: {
+        part: 'backups',
+        postFetch: refusing(
+          message,
+          'backup.dir',
+          settings({ backup: { dir: '', interval: '', retain: '' } }),
+        ),
+      },
     })
     await settle()
 
