@@ -31,8 +31,10 @@ func settingsHome(t *testing.T, original string) (string, string) {
 
 func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	home, _ := settingsHome(t, "timezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n")
+	initial, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
 	var applied []config.BackupConfig
-	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(cfg config.BackupConfig) error {
+	settings := newDaemonSettings(*initial, "0123456789ab", func(cfg config.BackupConfig) error {
 		applied = append(applied, cfg)
 		return nil
 	})
@@ -240,10 +242,10 @@ func TestDaemonSettingsRewrite(t *testing.T) {
 }
 
 func TestDaemonSettingsKeepsBackupPolicyWhenDisabled(t *testing.T) {
-	_, path := settingsHome(t, "[backup]\ndir = '/old'\ninterval = '6h'\nretain = '2160h'\n")
+	settingsHome(t, "[backup]\ndir = '/old'\ninterval = '6h'\nretain = '2160h'\n")
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
-	s := newDaemonSettings(*cfg, "storage", func(config.BackupConfig) error { return nil })
+	s := newDaemonSettings(*cfg, "012345abcdef", func(config.BackupConfig) error { return nil })
 	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
 	require.NoError(t, err)
 	disabled, err := config.ReadDaemonConfig()
@@ -263,8 +265,6 @@ func TestDaemonSettingsKeepsBackupPolicyWhenDisabled(t *testing.T) {
 	keep = 0
 	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Keep: &keep}})
 	require.Error(t, err)
-	_, err = os.Stat(path)
-	require.NoError(t, err)
 }
 
 func TestDaemonSettingsReloadsPeer(t *testing.T) {

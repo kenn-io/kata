@@ -385,6 +385,31 @@ func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 		found = found || row.ID == first.ID
 	}
 	require.True(t, found, "attached issue should appear in ready snapshot")
+	stopped, _, err := d.CreateRecurrence(ctx, db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "tester", Rule: "FREQ=DAILY", DTStart: "2026-05-15", Timezone: "Asia/Tokyo", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Stopped repeat"},
+	})
+	require.NoError(t, err)
+	_, err = d.MaterializeNext(ctx, stopped.ID, "2026-05-14", "tester")
+	require.NoError(t, err)
+	stopped, err = d.GetRecurrenceByID(ctx, stopped.ID)
+	require.NoError(t, err)
+	_, err = d.SoftDeleteRecurrence(ctx, db.SoftDeleteRecurrenceIn{RecurrenceID: stopped.ID, Actor: "tester", IfMatchRev: stopped.Revision})
+	require.NoError(t, err)
+	_, err = d.RecomputeInheritedRecurrences(ctx, "America/New_York", true)
+	require.NoError(t, err)
+	issues, err := d.ListIssues(ctx, db.ListIssuesParams{ProjectID: project.ID})
+	require.NoError(t, err)
+	for _, issue := range issues {
+		if issue.RecurrenceID != nil && *issue.RecurrenceID == stopped.ID {
+			dates, err := d.IssuePlanningDates(ctx, db.IssuePlanningDatesIn{ProjectID: project.ID, IssueID: issue.ID, DefaultTimezone: "America/New_York"})
+			require.NoError(t, err)
+			require.NotNil(t, dates.ScheduledOn)
+			assert.Equal(t, "America/New_York", dates.ScheduledOn.Timezone)
+			return nil
+		}
+	}
+	t.Fatal("stopped repeat's issue is missing")
 	return nil
 }
 

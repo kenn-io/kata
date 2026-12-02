@@ -852,7 +852,7 @@ var storageScenarios = []scenario{
 	},
 	{
 		name:    "recompute inherited recurrences",
-		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrence", "CreateRecurrenceForIssue", "IssueByID", "GetRecurrenceByID", "PatchRecurrence", "RecomputeInheritedRecurrences"},
+		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrence", "CreateRecurrenceForIssue", "IssueByID", "GetRecurrenceByID", "PatchRecurrence", "RecomputeInheritedRecurrences", "MaterializeNext", "SoftDeleteRecurrence", "ListIssues", "IssuePlanningDates", "ReadyIssues", "ReconcileDueNotification"},
 		run:     checkRecomputeInheritedRecurrences,
 	},
 	{

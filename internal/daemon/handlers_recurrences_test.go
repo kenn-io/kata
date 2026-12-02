@@ -36,32 +36,6 @@ func seedRecurrence(t *testing.T, env *testenv.Env, projectID int64, rule, dtsta
 	return rec
 }
 
-func TestStoppedRecurrenceFollowsChangedDefault(t *testing.T) {
-	env := testenv.New(t)
-	p := seedProject(t, env, "project")
-	fallback := "UTC"
-	rec, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{
-		ProjectID: p.ID, Actor: "tester", Rule: "FREQ=DAILY", DTStart: "2026-05-15", Timezone: "Asia/Tokyo", FallbackTimezone: &fallback,
-		Template: db.RecurrenceTemplate{Title: "Review"},
-	})
-	require.NoError(t, err)
-	_, err = env.DB.MaterializeNext(t.Context(), rec.ID, "2026-05-14", "tester")
-	require.NoError(t, err)
-	rec, err = env.DB.GetRecurrenceByID(t.Context(), rec.ID)
-	require.NoError(t, err)
-	_, err = env.DB.SoftDeleteRecurrence(t.Context(), db.SoftDeleteRecurrenceIn{RecurrenceID: rec.ID, Actor: "tester", IfMatchRev: rec.Revision})
-	require.NoError(t, err)
-	_, err = env.DB.RecomputeInheritedRecurrences(t.Context(), "America/New_York", true)
-	require.NoError(t, err)
-	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: p.ID})
-	require.NoError(t, err)
-	require.Len(t, issues, 1)
-	dates, err := env.DB.IssuePlanningDates(t.Context(), db.IssuePlanningDatesIn{ProjectID: p.ID, IssueID: issues[0].ID, DefaultTimezone: "America/New_York"})
-	require.NoError(t, err)
-	require.NotNil(t, dates.ScheduledOn)
-	assert.Equal(t, "America/New_York", dates.ScheduledOn.Timezone)
-}
-
 func TestPostRecurrence_HappyPath(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p := seedProject(t, env, "src")
