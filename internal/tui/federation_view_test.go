@@ -110,13 +110,12 @@ func TestFederationView_EnterOpensSelectedStatusDetail(t *testing.T) {
 }
 
 func TestFederationView_RelayInboundWatermarkLabel(t *testing.T) {
-	row := federationStatusFixture("spoke-proj", "spoke")
+	row := federationStatusFixture("spoke-project", "spoke")
 	row.Relay = true
 	m := setupFederationViewWithStatuses(row)
 	m.height = 80
 
 	withClock(t, func() time.Time { return row.LastSuccessfulSyncAt.Add(12 * time.Minute) })
-	row.ProjectName = "spoke-project"
 	line := stripANSI(renderFederationRow(row, false, 110))
 	assert.Contains(t, line, "spoke-project ")
 	assert.Contains(t, line, "through 12m ago")
