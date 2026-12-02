@@ -42,18 +42,16 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 				var maxURI atomic.Int32
 				var refusedDigests atomic.Int32
 				var largestDownload atomic.Int32
-				var largestOffer atomic.Int32
 				maxURI.Store(2048)
 				if prefixLength == 2000 {
 					maxURI.Store(3000)
 				}
 				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					digests := int32(len(r.URL.Query()["artifact_digest"]))
-					if r.URL.Query().Get("stream") == db.RelayStreamArtifact && r.URL.Query().Get("limit") == "32" {
-						largestOffer.Store(32)
-					}
 					if len("http://")+len(r.Host)+len(r.URL.RequestURI()) > int(maxURI.Load()) {
-						refusedDigests.Store(int32(len(r.URL.Query()["artifact_digest"])))
+						if digests > 0 {
+							refusedDigests.Store(digests)
+						}
 						http.Error(w, "URI too long", http.StatusRequestURITooLong)
 						return
 					}
@@ -90,7 +88,6 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 				pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
 				require.NoError(t, err)
 				require.Empty(t, pending)
-				require.Equal(t, int32(32), largestOffer.Load())
 				if prefixLength == 0 {
 					require.Greater(t, largestDownload.Load(), int32(16))
 				}

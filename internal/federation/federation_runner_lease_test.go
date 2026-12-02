@@ -34,7 +34,7 @@ func TestArtifactDownloadStopsBetweenChunksOnLeaseLoss(t *testing.T) {
 		digests[i] = fmt.Sprintf("%064x", i)
 	}
 	var checks int
-	_, err = remote.downloadRelayArtifacts(t.Context(), 1, 1, digests, func(context.Context) error {
+	_, err = remote.DownloadRelayArtifacts(t.Context(), 1, 1, digests, func(context.Context) error {
 		checks++
 		if checks > 1 {
 			return errTestFederationLeaseLost

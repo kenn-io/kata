@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -368,12 +367,10 @@ func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, bat
 	return accepted, err
 }
 
-// downloadRelayArtifacts requests complete misses from the same origin-pinned relay route.
-func (c *Client) downloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string, validateLease func(context.Context) error) (db.RelayBatch, error) {
+// DownloadRelayArtifacts requests complete misses from the same origin-pinned
+// relay route. The sender resolves each digest against its emitted epoch.
+func (c *Client) DownloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string, validateLease func(context.Context) error) (db.RelayBatch, error) {
 	batch := db.RelayBatch{Stream: db.RelayStreamArtifact}
-	digests = slices.Clone(digests)
-	// The generated query encoder sorts repeated values, so chunk the same order.
-	slices.Sort(digests)
 	for len(digests) > 0 {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return db.RelayBatch{}, err

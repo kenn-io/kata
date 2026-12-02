@@ -6,7 +6,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// relayArtifactBatchLimit is the maximum manifest offers in an artifact batch.
+// relayArtifactBatchLimit is the manifest offers one artifact batch carries.
 const relayArtifactBatchLimit = 32
 
 // Artifact exchange follows both directions of ordinary content delivery.
@@ -96,7 +96,7 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 			return err
 		}
 		if len(accepted.MissingDigests) > 0 {
-			payloads, err := client.downloadRelayArtifacts(ctx, remoteProjectID, c.ResetEpoch, accepted.MissingDigests, validateLease)
+			payloads, err := client.DownloadRelayArtifacts(ctx, remoteProjectID, c.ResetEpoch, accepted.MissingDigests, validateLease)
 			if err != nil {
 				return err
 			}

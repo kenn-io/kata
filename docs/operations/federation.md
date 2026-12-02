@@ -744,8 +744,7 @@ configuration changes wake a sync for every project.
 
 Sync runs in turns. In one turn for a project, the runner pushes and pulls at
 most 8 batches per stream and direction (1000 deliveries per event or receipt
-batch, up to 32 manifest offers per artifact batch; artifact downloads split
-requests to fit URLs within 2,048 bytes where possible) and then yields so it can serve
+batch, 32 manifest offers per artifact batch) and then yields so it can serve
 the next project and let local indexing run. When a turn hits that budget with
 deliveries still pending, the runner gives that project another turn right away
 instead of waiting for the sync interval; projects whose turn finished wait for
