@@ -335,9 +335,7 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 				_, err = io.ReadAll(resp.Body)
 			}
 			require.Error(t, err)
-			if !tc.http2 {
-				require.ErrorIs(t, err, errIncompleteHubResponse)
-			}
+			require.ErrorIs(t, err, errIncompleteHubResponse)
 			reason, status, _ := classifySyncRetry(err)
 			require.Equal(t, syncRetryUnavailable, reason, "%T: %v", err, err)
 			require.Zero(t, status)

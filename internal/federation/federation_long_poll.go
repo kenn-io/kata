@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"net/http/httptrace"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -536,9 +534,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 				p.signal(projectID)
 			}
 			var sleep time.Duration
-			if slices.ContainsFunc(hubStatusErrors(err), func(hubErr *HubStatusError) bool {
-				return hubErr.StatusCode == http.StatusTooManyRequests || hubErr.StatusCode == http.StatusServiceUnavailable
-			}) {
+			if hubAskedToWait(err) {
 				p.retries.recordSchedule(projectID, identity, identity, true, err, p.interval, p.now(), &version, binding.UpdatedAt)
 				if held.sleep > 0 {
 					sleep = held.sleep

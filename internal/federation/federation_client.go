@@ -420,7 +420,7 @@ type replicationBody struct {
 
 func (b replicationBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) && b.ctx.Err() == nil {
+	if err != nil && !errors.Is(err, io.EOF) && b.ctx.Err() == nil {
 		return n, fmt.Errorf("%w: %w", errIncompleteHubResponse, err)
 	}
 	return n, err
@@ -429,14 +429,13 @@ func (b replicationBody) Read(p []byte) (int, error) {
 func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	var sent atomic.Bool
-	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
-		if info.Err == nil {
-			sent.Store(true)
-		}
-	}}
+	trace := &httptrace.ClientTrace{
+		GotConn:              func(httptrace.GotConnInfo) { sent.Store(true) },
+		GotFirstResponseByte: func() { sent.Store(false) },
+	}
 	resp, err := d.client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace))) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
 	if err != nil {
-		if sent.Load() && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		if sent.Load() && ctx.Err() == nil {
 			return nil, fmt.Errorf("%w: %w", errIncompleteHubResponse, err)
 		}
 		return nil, err

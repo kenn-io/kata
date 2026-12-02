@@ -2468,9 +2468,7 @@ func (r *Runner) runSpoke(
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
-		if noAnswer(err) || slices.ContainsFunc(hubStatusErrors(err), func(e *HubStatusError) bool {
-			return e.StatusCode == http.StatusTooManyRequests || e.StatusCode == http.StatusServiceUnavailable
-		}) {
+		if noAnswer(err) || hubAskedToWait(err) {
 			// Wait before sending more work to the unavailable hub.
 			return false, false, identity, err
 		}
@@ -2601,7 +2599,7 @@ func retryPendingClaimsOnceWithFence(
 				return err
 			}
 			errs = append(errs, err)
-			if hubAskedToWait(err) {
+			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
 				// Leave the remaining claims queued for the next turn.
 				break
 			}
