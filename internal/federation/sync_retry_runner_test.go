@@ -494,8 +494,11 @@ func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
 		require.NoError(t, err)
 	}
 	retries := newSyncRetries(noJitter)
+	var observedErr error
+	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
 	fleet.pass(ctx, retries)
-	require.EqualValues(t, 2, fleet.claims.Load())
+	require.EqualValues(t, 1, fleet.claims.Load())
+	require.NoError(t, observedErr)
 	state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, state.LastPullSuccessAt)
@@ -513,7 +516,7 @@ func (failingClaimAttemptStore) MarkPendingClaimAttempt(context.Context, string,
 }
 
 // A failed attempt write reports the storage error while other claims run.
-func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
+func TestClaimAttemptWriteFailureDoesNotBlockOtherClaims(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]

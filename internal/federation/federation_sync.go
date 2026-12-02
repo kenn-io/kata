@@ -2572,6 +2572,9 @@ func retryPendingClaimsOnceWithFence(
 	}
 	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
 	for _, req := range pending {
+		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
+			return nil
+		}
 		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 			continue
 		}
@@ -2610,6 +2613,9 @@ func retryPendingClaimsOnceWithFence(
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 				return err
 			}
+			if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
+				break
+			}
 			errs = append(errs, err)
 			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
 				// Leave the remaining claims queued for the next turn.
@@ -2630,6 +2636,17 @@ func retryPendingClaimsOnceWithFence(
 }
 
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
+const pendingClaimRetryPrefix = "claim retry after "
+
+func pendingClaimRetryDelay(message string) time.Duration {
+	if value, ok := strings.CutPrefix(message, pendingClaimRetryPrefix); ok {
+		if delay, _, found := strings.Cut(value, ": "); found {
+			parsed, _ := time.ParseDuration(delay)
+			return min(parsed, maxHonoredRetryAfter)
+		}
+	}
+	return 0
+}
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
 	return recordFederationSyncErrorAt(ctx, store, projectID, syncErr, time.Now().UTC())
@@ -2698,6 +2715,7 @@ func retryPendingClaim(
 	}
 	now := time.Now().UTC()
 	if err != nil {
+		message := err.Error()
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
 			if waiting && !pending.AcceptedUpstream && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
@@ -2706,8 +2724,18 @@ func retryPendingClaim(
 			if !waiting && (statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict) {
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
+			if hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
+				message = pendingClaimRetryPrefix + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": " + message
+				if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {
+					return markErr
+				}
+				return statusErr
+			}
+			if !waiting && !hubUnavailable(statusErr.StatusCode) {
+				return errors.Join(err, store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now))
+			}
 		}
-		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, err.Error(), now)
+		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now)
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {

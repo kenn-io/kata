@@ -3771,9 +3771,9 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		accepted  bool
 		remaining bool
 	}{
-		{name: "credential refusal", status: 401, remaining: true},
+		{name: "credential refusal", status: 401, old: true},
 		{name: "invalid credential", status: 403, body: authInvalidBody, remaining: true},
-		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, remaining: true},
+		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, old: true},
 		{name: "unknown issue", status: 404, remaining: true},
 		{name: "accepted upstream", old: true, accepted: true, remaining: true},
 		{name: "unknown issue after seven days", status: 404, old: true},
@@ -3882,20 +3882,24 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		require.NotNil(t, queued[0].LastError)
 		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, *queued[0].LastError, time.Now().Add(-16*time.Minute)))
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 2, *calls)
+		assert.Equal(t, 1, *calls)
 	})
 
-	t.Run("waiting claim does not delay a new claim", func(t *testing.T) {
+	t.Run("retry after delays other claims", func(t *testing.T) {
 		spoke, project, binding, pending, creds, calls := setup(t, http.StatusServiceUnavailable, "1800")
+		_, err := spoke.DB.EnqueuePendingClaim(t.Context(), pendingClaimParams(spoke.DB, project.ID, pending.IssueUID, "new-client"))
+		require.NoError(t, err)
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+		assert.Equal(t, 1, *calls)
 		queued, err := spoke.DB.ListPendingClaimRequests(t.Context(), project.ID, 0)
 		require.NoError(t, err)
-		require.Len(t, queued, 1)
+		require.Len(t, queued, 2)
 		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, *queued[0].LastError, time.Now().Add(-16*time.Minute)))
-		_, err = spoke.DB.EnqueuePendingClaim(t.Context(), pendingClaimParams(spoke.DB, project.ID, pending.IssueUID, "new-client"))
-		require.NoError(t, err)
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 3, *calls)
+		assert.Equal(t, 1, *calls)
+		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, *queued[0].LastError, time.Now().Add(-31*time.Minute)))
+		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+		assert.Equal(t, 2, *calls)
 	})
 }
 

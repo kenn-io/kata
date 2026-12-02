@@ -610,7 +610,7 @@ func TestShowIssueClaimRefreshPreservesPendingAttempt(t *testing.T) {
 	pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID, "pending-cli", time.Now().UTC().Add(-time.Minute))
 	const marker = "claim request remains pending upstream"
 	attempted := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
-	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, marker, attempted))
+	require.NoError(t, spoke.DB.MarkPendingClaimAccepted(t.Context(), pending.RequestUID, marker, attempted))
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "claim refresh rejected", http.StatusUnauthorized)
 	}))
