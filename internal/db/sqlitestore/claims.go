@@ -1802,7 +1802,7 @@ func claimByIDTx(ctx context.Context, tx claimStore, id int64) (db.IssueClaim, e
 
 const pendingClaimRequestSelect = `SELECT id, request_uid, project_id, issue_id, issue_uid,
        holder, holder_instance_uid, client_kind, claim_kind, ttl_seconds, purpose, requested_at,
-	       last_attempt_at, last_error, rejected_at, resolved_at, accepted_upstream
+       last_attempt_at, last_error, rejected_at, resolved_at, accepted_upstream
   FROM pending_claim_requests`
 
 func pendingClaimRequestByIDTx(ctx context.Context, tx claimStore, id int64) (db.PendingClaimRequest, error) {

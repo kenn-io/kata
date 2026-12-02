@@ -3770,13 +3770,12 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		old       bool
 		accepted  bool
 		remaining bool
-		prefix    string
 	}{
-		{name: "credential refusal", status: 401, remaining: true, prefix: pendingClaimWaitingPrefix},
-		{name: "invalid credential", status: 403, body: authInvalidBody, remaining: true, prefix: pendingClaimWaitingPrefix},
-		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, remaining: true, prefix: pendingClaimWaitingPrefix},
-		{name: "unknown issue", status: 404, remaining: true, prefix: pendingClaimWaitingPrefix},
-		{name: "accepted upstream", old: true, accepted: true, remaining: true, prefix: db.PendingClaimAcceptedPrefix},
+		{name: "credential refusal", status: 401, remaining: true},
+		{name: "invalid credential", status: 403, body: authInvalidBody, remaining: true},
+		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, remaining: true},
+		{name: "unknown issue", status: 404, remaining: true},
+		{name: "accepted upstream", old: true, accepted: true, remaining: true},
 		{name: "unknown issue after seven days", status: 404, old: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3817,10 +3816,6 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 				}
 				require.Len(t, requests, 1)
 				pending = requests[0]
-				if tc.prefix != "" {
-					require.NotNil(t, pending.LastError)
-					assert.True(t, strings.HasPrefix(*pending.LastError, tc.prefix))
-				}
 			}
 		})
 	}
@@ -3859,7 +3854,7 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spoke, _, binding, pending, creds, calls := setup(t, http.StatusNotFound, "")
-			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, pendingClaimWaitingPrefix+"missing", time.Now().Add(-tc.age)))
+			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, "missing", time.Now().Add(-tc.age)))
 			require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 			assert.Equal(t, tc.calls, *calls)
 		})
@@ -4003,7 +3998,7 @@ func TestPendingClaimRetryUnknownCapabilitiesTransportFailureRetriesAfterReconne
 		Token:        created.Token,
 	}))
 	setFederationBindingHubURL(t, spoke.DB, binding, hub.URL)
-	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, pendingClaimWaitingPrefix+"connection refused", firstAttemptAt.Add(-16*time.Minute)))
+	require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, "connection refused", firstAttemptAt.Add(-16*time.Minute)))
 
 	require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 
@@ -4062,6 +4057,8 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		require.NoError(t, spoke.DB.QueryRowContext(ctx, `SELECT last_error FROM pending_claim_requests WHERE request_uid = ?`, pending.RequestUID).Scan(&reason))
 		assert.Equal(t, "lease capability unavailable", reason)
 		status := requireFederationSyncStatus(t, spoke.DB, project.ID)
+		assertStatusTimeSet(t, status.LastPushStartedAt)
+		assertStatusTimeSet(t, status.LastPushSuccessAt)
 		assert.Nil(t, status.LastErrorAt)
 		assert.Nil(t, status.LastError)
 	})

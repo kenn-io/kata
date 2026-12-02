@@ -60,9 +60,9 @@ type spokeFleet struct {
 	// refuse makes the hub answer 403 for a project UID; otherwise it
 	// accepts pushes and returns an empty poll.
 	refuse sync.Map
-	// claimStatus makes the hub answer every claim request with this status.
-	claimStatus     int
-	claimRetryAfter string
+	// throttleClaims makes the hub answer 503 to every claim request.
+	throttleClaims atomic.Bool
+	// claimDisconnect makes the hub drop every claim request.
 	claimDisconnect bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
@@ -112,24 +112,17 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			}
 			return
 		}
-		if strings.Contains(r.URL.Path, "/lease/") {
-			fleet.claimRequests.Add(1)
-			if fleet.claimDisconnect {
-				conn, _, err := w.(http.Hijacker).Hijack()
-				if err == nil {
-					_ = conn.Close()
-				}
-				return
+		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if fleet.claimDisconnect && strings.Contains(r.URL.Path, "/lease/") {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
 			}
-			if fleet.claimStatus != 0 {
-				delay := fleet.claimRetryAfter
-				if delay == "" {
-					delay = "120"
-				}
-				w.Header().Set("Retry-After", delay)
-				w.WriteHeader(fleet.claimStatus)
-				return
-			}
+			return
 		}
 		if _, refused := fleet.refuse.Load(projectsByHubID[hubProjectID]); refused {
 			w.Header().Set("Content-Type", "application/json")
@@ -455,7 +448,7 @@ func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
 	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
-	require.True(t, pendingClaimAccepted(queued[0]))
+	require.True(t, queued[0].AcceptedUpstream)
 	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastPullSuccessAt)
@@ -485,7 +478,7 @@ func TestAcceptedClaimDisconnectKeepsPullSuccessful(t *testing.T) {
 	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
-	require.True(t, pendingClaimAccepted(queued[0]))
+	require.True(t, queued[0].AcceptedUpstream)
 }
 
 func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
@@ -493,8 +486,7 @@ func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]
 	fleet.refuse.Delete(project.UID)
-	fleet.claimStatus = http.StatusServiceUnavailable
-	fleet.claimRetryAfter = "1800"
+	fleet.throttleClaims.Store(true)
 	for i := range 2 {
 		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
 		require.NoError(t, err)
@@ -503,7 +495,7 @@ func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
 	}
 	retries := newSyncRetries(noJitter)
 	fleet.pass(ctx, retries)
-	require.EqualValues(t, 2, fleet.claimRequests.Load())
+	require.EqualValues(t, 2, fleet.claims.Load())
 	state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, state.LastPullSuccessAt)
@@ -526,7 +518,7 @@ func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]
 	fleet.refuse.Delete(project.UID)
-	fleet.claimStatus = http.StatusServiceUnavailable
+	fleet.throttleClaims.Store(true)
 	for i := range 2 {
 		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
 		require.NoError(t, err)

@@ -2560,14 +2560,14 @@ func retryPendingClaimsOnceWithFence(
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
-			if !pendingClaimAccepted(req) {
+			if !req.AcceptedUpstream {
 				if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", time.Now().UTC()); err != nil {
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
 			}
 		}
 		pending = slices.DeleteFunc(pending, func(req db.PendingClaimRequest) bool {
-			return !pendingClaimAccepted(req)
+			return !req.AcceptedUpstream
 		})
 	}
 	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
@@ -2629,12 +2629,7 @@ func retryPendingClaimsOnceWithFence(
 	return store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC())
 }
 
-const pendingClaimWaitingPrefix = "waiting for hub: "
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
-
-func pendingClaimAccepted(req db.PendingClaimRequest) bool {
-	return req.AcceptedUpstream
-}
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
 	return recordFederationSyncErrorAt(ctx, store, projectID, syncErr, time.Now().UTC())
@@ -2702,29 +2697,17 @@ func retryPendingClaim(
 		return leaseErr
 	}
 	now := time.Now().UTC()
-	accepted := pendingClaimAccepted(pending)
-	prefix := pendingClaimWaitingPrefix
-	if accepted {
-		prefix = db.PendingClaimAcceptedPrefix + ": "
-	}
 	if err != nil {
-		statusErr, isStatus := errors.AsType[*HubStatusError](err)
-		if isStatus {
+		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
-			if waiting {
-				if !accepted && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
-					return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
-				}
-				return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+statusErr.Error(), now)
+			if waiting && !pending.AcceptedUpstream && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
+				return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
 			}
-			if statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict {
+			if !waiting && (statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict) {
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
 		}
-		if errors.Is(err, context.Canceled) {
-			return err
-		}
-		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now)
+		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, err.Error(), now)
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {

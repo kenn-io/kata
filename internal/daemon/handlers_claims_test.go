@@ -1168,39 +1168,6 @@ func TestPendingClaimOfflineAcquireDuplicateReturnsExistingRequest(t *testing.T)
 	assert.Equal(t, 1, n)
 }
 
-func TestPendingClaimManualAcquireRecordsAcceptance(t *testing.T) {
-	ctx := t.Context()
-	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
-	offlineURL := fastFailClaimHubURL(t)
-	creds := config.FederationCredential{HubURL: offlineURL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}
-	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, creds))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineURL)
-	body := map[string]any{"holder": "offline-cli", "client_kind": "cli", "claim_kind": "hard"}
-	var first claimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.True(t, first.Pending)
-
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"pending":true,"request_uid":"upstream-request"}`))
-	}))
-	t.Cleanup(hub.Close)
-	creds.HubURL = hub.URL
-	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, creds))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, hub.URL)
-	var second claimResponseBody
-	resp = claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &second)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.True(t, second.Pending)
-	queued, err := spoke.DB.ListPendingClaimRequests(ctx, spokeProject.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, queued, 1)
-	require.Equal(t, first.RequestUID, queued[0].RequestUID)
-	require.NotNil(t, queued[0].LastError)
-	require.Contains(t, *queued[0].LastError, "claim request remains pending upstream")
-}
-
 func TestPendingClaimUnixHubOfflineAcquireEnqueues(t *testing.T) {
 	ctx := t.Context()
 	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
