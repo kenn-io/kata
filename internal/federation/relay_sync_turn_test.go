@@ -305,10 +305,10 @@ func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 			var metadata atomic.Int32
 			rootHandler := root.http.Config.Handler
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// A 502 fails the claim without asking the spoke to
+				// A 400 fails the claim without asking the spoke to
 				// wait, so the sync turn still runs.
 				if strings.Contains(r.URL.Path, "acquire") {
-					w.WriteHeader(http.StatusBadGateway)
+					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				if strings.HasSuffix(r.URL.Path, "/federation/metadata") {
@@ -349,7 +349,7 @@ func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 			go func() { done <- runner.Run(runCtx) }()
 			select {
 			case err := <-failed:
-				require.ErrorContains(t, err, "502")
+				require.ErrorContains(t, err, "400")
 			case <-time.After(20 * time.Second):
 				t.Fatal("the failed claim retry was not reported")
 			}
