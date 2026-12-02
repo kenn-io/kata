@@ -18,13 +18,23 @@ func TestStartFallbackTimezone(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		zone         string
+		version      string
 		wantFallback bool
+		wantZone     string
+		fallback     string
+		wantError    bool
 	}{
-		{name: "explicit zone", zone: "Europe/Paris"},
-		{name: "daemon default", wantFallback: true},
+		{name: "explicit zone", zone: "Europe/Paris", fallback: "Asia/Tokyo", wantZone: "Europe/Paris"},
+		{name: "daemon default", version: "0.80.0", fallback: "Asia/Tokyo", wantFallback: true},
+		{name: "older daemon", version: "0.79.0", fallback: "Asia/Tokyo", wantZone: "Asia/Tokyo"},
+		{name: "older daemon without local zone", version: "0.79.0", wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/health" {
+					_ = json.NewEncoder(w).Encode(map[string]string{"api_schema_version": tc.version})
+					return
+				}
 				var body map[string]any
 				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 				if tc.wantFallback {
@@ -32,13 +42,21 @@ func TestStartFallbackTimezone(t *testing.T) {
 				} else {
 					assert.NotContains(t, body, "fallback_timezone")
 				}
+				if tc.wantZone != "" {
+					assert.Equal(t, tc.wantZone, body["timezone"])
+				}
+				assert.False(t, tc.wantError, "unexpected recurrence creation")
 				w.WriteHeader(http.StatusCreated)
 			}))
 			defer srv.Close()
 			api, err := generated.NewDefaultClient(srv.URL)
 			require.NoError(t, err)
-			err = Start(t.Context(), api, 1, "abcd", Template{Title: "Example"}, Terms{Zone: tc.zone, FallbackZone: "Asia/Tokyo"}, nil)
-			require.NoError(t, err)
+			err = Start(t.Context(), api, 1, "abcd", Template{Title: "Example"}, Terms{Zone: tc.zone, FallbackZone: tc.fallback}, nil)
+			if tc.wantError {
+				require.ErrorContains(t, err, "--timezone")
+			} else {
+				require.NoError(t, err)
+			}
 		})
 	}
 }

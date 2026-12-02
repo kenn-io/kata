@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
+	"golang.org/x/mod/semver"
 )
 
 // CronProgressPrefix starts the metadata keys a native cron job writes on the
@@ -245,15 +246,29 @@ func Active(ctx context.Context, api *generated.Client, projectID int64, id *int
 // revision inside the transaction that moves its date.
 func Start(ctx context.Context, api *generated.Client, projectID int64, ref string, tpl Template, terms Terms, ifMatch *string) error {
 	body := tpl.Body
+	zone := terms.Zone
 	fallbackZone := ""
-	if terms.Zone == "" {
+	if zone == "" {
 		fallbackZone = terms.FallbackZone
+		health, err := api.Health(ctx)
+		if err != nil {
+			return fmt.Errorf("check daemon API version: %w", err)
+		}
+		if health.APISchemaVersion == nil || !semver.IsValid("v"+*health.APISchemaVersion) {
+			return errors.New("could not determine daemon API version")
+		}
+		if semver.Compare("v"+*health.APISchemaVersion, "v0.80.0") < 0 {
+			if fallbackZone == "" {
+				return errors.New("no timezone known for this recurrence; pass --timezone")
+			}
+			zone, fallbackZone = fallbackZone, ""
+		}
 	}
 	response, callErr := api.CreateRecurrenceWithResponse(ctx, &generated.CreateRecurrenceRequestOptions{
 		PathParams: &generated.CreateRecurrencePath{ProjectID: projectID},
 		Header:     &generated.CreateRecurrenceHeaders{IfMatch: ifMatch},
 		Body: &generated.CreateRecurrenceBody{
-			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: optionalZone(terms.Zone), FallbackTimezone: optionalZone(fallbackZone), InitialIssueRef: &ref,
+			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: optionalZone(zone), FallbackTimezone: optionalZone(fallbackZone), InitialIssueRef: &ref,
 			Template: generated.RecurrenceTemplateInput{
 				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels,
 			},
