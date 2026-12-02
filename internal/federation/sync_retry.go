@@ -78,11 +78,13 @@ type hubProbe struct {
 // it. probeID and probeUntil reserve a single recovery probe once nextAttemptAt
 // passes, independently of the cooldown version.
 type hubRetry struct {
-	version       uint64
-	delay         time.Duration
-	nextAttemptAt time.Time
-	probeID       uint64
-	probeUntil    time.Time
+	version        uint64
+	delay          time.Duration
+	nextAttemptAt  time.Time
+	// requestedUntil gates automatic writes only for an explicit hub hint.
+	requestedUntil time.Time
+	probeID        uint64
+	probeUntil     time.Time
 }
 
 type syncRetry struct {
@@ -364,7 +366,7 @@ func (s *SyncRetries) recordHubUnavailable(hubURL string, started uint64, retryA
 	}
 	s.hubs[key] = hubRetry{
 		version: version, delay: delay, nextAttemptAt: nextAt,
-		probeID: probeID, probeUntil: probeUntil,
+		probeID: probeID, probeUntil: probeUntil, requestedUntil: previous.requestedUntil,
 	}
 	return max(nextAt.Sub(completed), 0)
 }
@@ -473,6 +475,15 @@ func (s *SyncRetries) HubWaiting(hubURL string, now time.Time) bool {
 	return !until.IsZero()
 }
 
+func (s *SyncRetries) hubRequestedWait(hubURL string, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return now.Before(s.hubs[retryHubKey(hubURL)].requestedUntil)
+}
+
 // RecordHubWait shares a hub's requested deadline with sync and watch traffic.
 func (s *SyncRetries) RecordHubWait(hubURL string, until time.Time) {
 	if s == nil {
@@ -484,10 +495,18 @@ func (s *SyncRetries) RecordHubWait(hubURL string, until time.Time) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.hubs == nil {
+		s.hubs = map[string]hubRetry{}
+	}
 	state := s.hubs[key]
-	if until.After(state.nextAttemptAt) {
+	if until.After(state.requestedUntil) {
 		s.next++
-		state.version, state.nextAttemptAt = s.next, until.UTC()
+		state.version = s.next
+		state.requestedUntil = until.UTC()
+		s.hubs[key] = state
+	}
+	if until.After(state.nextAttemptAt) {
+		state.nextAttemptAt = until.UTC()
 		s.hubs[key] = state
 	}
 }

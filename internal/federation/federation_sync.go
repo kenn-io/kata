@@ -2032,7 +2032,7 @@ func (r *Runner) runOnce(
 	var awaiting []*awaitingMoveSource
 	for _, spoke := range spokes {
 		started := retries.version(spoke.binding.ProjectID)
-		if (len(only) > 0 && !only[spoke.binding.ProjectID]) ||
+		if (len(only) > 0 && !only[spoke.binding.ProjectID]) || retries.hubRequestedWait(spoke.binding.HubURL, r.refusalNow()) ||
 			r.retryBlocked(ctx, retries, spoke, credentialStore) {
 			continue
 		}
@@ -2074,7 +2074,7 @@ func (r *Runner) runOnce(
 	for progress := true; progress; {
 		progress = false
 		for _, refused := range awaiting {
-			if refused.err == nil || !refused.sourcePushed {
+			if refused.err == nil || !refused.sourcePushed || retries.hubRequestedWait(refused.spoke.binding.HubURL, r.refusalNow()) {
 				continue
 			}
 			refused.sourcePushed, progress = false, true
