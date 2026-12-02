@@ -27,8 +27,8 @@ func (d *Store) attributionUIResetAfter(ctx context.Context, afterID, projectID 
 	args := []any{afterID}
 	// PostgreSQL may evaluate a WHERE cast before discarding nonmatching
 	// join rows. Guard the cast itself; malformed actual reset values still fail.
-	resetValue := `CASE WHEN m.key='attribution_ui_reset.'||p.uid THEN CAST(m.value AS BIGINT) END`
-	query := `SELECT COALESCE(MAX(` + resetValue + `),0) FROM meta m JOIN projects p ON m.key='attribution_ui_reset.'||p.uid WHERE ` + resetValue + `>$1`
+	resetValue := `CASE WHEN (m.key='attribution_ui_reset.'||p.uid OR m.key='attribution_ui_reset.recurrences') THEN CAST(m.value AS BIGINT) END`
+	query := `SELECT COALESCE(MAX(` + resetValue + `),0) FROM meta m JOIN projects p ON (m.key='attribution_ui_reset.'||p.uid OR m.key='attribution_ui_reset.recurrences') WHERE ` + resetValue + `>$1`
 	if projectID != 0 {
 		query += ` AND p.id=$2`
 		args = append(args, projectID)

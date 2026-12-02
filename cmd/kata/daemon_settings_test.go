@@ -38,6 +38,8 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	})
 	var zones []string
 	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
+	var notified []string
+	settings.notifyRecurrences = func() { notified = append(notified, settings.Timezone()) }
 	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
 
 	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder + " ", Interval: "24h", Keep: &keep}})
@@ -62,6 +64,7 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
 	require.NoError(t, err)
 	require.Equal(t, []string{"America/New_York", ""}, zones)
+	require.Equal(t, zones, notified)
 }
 
 func TestDaemonSettingsSaveBackupIntervals(t *testing.T) {

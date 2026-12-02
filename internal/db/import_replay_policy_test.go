@@ -3,6 +3,7 @@ package db_test
 import (
 	"testing"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,6 +49,22 @@ func TestValidateImportRecordsRejectsMalformed(t *testing.T) {
 			assert.Contains(t, err.Error(), "import record 1",
 				"the error must name the slice ordinal")
 		})
+	}
+}
+
+func TestValidateImportRecordsRecurrenceFallbackTimezone(t *testing.T) {
+	for _, tc := range []struct {
+		zone  *string
+		valid bool
+	}{
+		{nil, true}, {new("UTC"), true}, {new("Not/AZone"), false}, {new("Local"), false},
+	} {
+		err := db.ValidateImportRecords([]db.ImportRecord{&db.RecurrenceExport{FallbackTimezone: tc.zone}})
+		if tc.valid {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "fallback_timezone")
+		}
 	}
 }
 

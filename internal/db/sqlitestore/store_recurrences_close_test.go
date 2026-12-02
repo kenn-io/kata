@@ -61,6 +61,9 @@ func TestCloseDoneUsesCurrentDefaultForInheritedRecurrence(t *testing.T) {
 	var metadata string
 	require.NoError(t, d.QueryRowContext(ctx, `SELECT metadata FROM issues WHERE recurrence_id = ? AND occurrence_key = ?`, rec.ID, "2026-05-18").Scan(&metadata))
 	require.NotContains(t, metadata, `"timezone"`)
+	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	require.Nil(t, updated.NextOccurrenceKey)
 }
 
 func TestRecomputeInheritedRecurrenceWithMissingLastIssue(t *testing.T) {

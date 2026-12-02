@@ -1662,7 +1662,16 @@ func runDaemonProcess(
 	stopCleanup := installStopWatcher(ns.DBHash, shutdownTrigger.Call)
 	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
-	settings.recurrences = func(zone string) error { return store.RecomputeInheritedRecurrences(ctx, zone) }
+	var recurrenceReset int64
+	settings.recurrences = func(zone string) error {
+		if err := store.RecomputeInheritedRecurrences(ctx, zone); err != nil {
+			return err
+		}
+		var err error
+		recurrenceReset, err = store.PurgeResetCheck(ctx, 0, 0)
+		return err
+	}
+	settings.notifyRecurrences = func() { publisher.Reset(0, recurrenceReset) }
 	if err := settings.recurrences(dcfg.Timezone); err != nil {
 		return fmt.Errorf("recompute recurrence defaults: %w", err)
 	}

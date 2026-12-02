@@ -57,6 +57,19 @@ func TestBroadcaster_ResetFansToAllMatchingFilters(t *testing.T) {
 	}
 }
 
+func TestBroadcaster_GlobalResetReachesProjectSubscribers(t *testing.T) {
+	b := daemon.NewEventBroadcaster()
+	one := b.Subscribe(daemon.SubFilter{ProjectID: 1})
+	many := b.Subscribe(daemon.SubFilter{Projects: map[int64]string{2: "project"}})
+	defer one.Unsub()
+	defer many.Unsub()
+	b.Broadcast(daemon.NewResetMsg(0, 999))
+	for _, ch := range []<-chan daemon.StreamMsg{one.Ch, many.Ch} {
+		got := receiveMsg(t, ch, time.Second, "global reset subscriber")
+		assert.Equal(t, int64(999), got.ResetID)
+	}
+}
+
 func TestBroadcaster_OverflowDisconnectsSlowSubscriberOnly(t *testing.T) {
 	b := daemon.NewEventBroadcaster()
 	slow := b.Subscribe(daemon.SubFilter{})

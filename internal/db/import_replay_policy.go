@@ -352,7 +352,19 @@ func validateImportRecord(record ImportRecord) error {
 	case *IssueSyncStatusExport:
 		return requireImportPayload(rec, ImportKindIssueSyncStatus)
 	case *RecurrenceExport:
-		return requireImportPayload(rec, ImportKindRecurrence)
+		if err := requireImportPayload(rec, ImportKindRecurrence); err != nil {
+			return err
+		}
+		if rec.FallbackTimezone != nil {
+			zone := *rec.FallbackTimezone
+			if zone == "" || zone == "Local" {
+				return fmt.Errorf("kind %q: invalid fallback_timezone %q", ImportKindRecurrence, zone)
+			}
+			if _, err := time.LoadLocation(zone); err != nil {
+				return fmt.Errorf("kind %q: invalid fallback_timezone %q: %w", ImportKindRecurrence, zone, err)
+			}
+		}
+		return nil
 	case *IssueExport:
 		return requireImportPayload(rec, ImportKindIssue)
 	case *IssueEmbeddingExport:

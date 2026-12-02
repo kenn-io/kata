@@ -20,7 +20,7 @@ func reserveAttributionUIResetTx(ctx context.Context, tx db.Transaction, project
 
 func (d *Store) attributionUIResetAfter(ctx context.Context, afterID, projectID int64) (int64, error) {
 	args := []any{afterID}
-	query := `SELECT COALESCE(MAX(CAST(m.value AS BIGINT)),0) FROM meta m JOIN projects p ON m.key='attribution_ui_reset.'||p.uid WHERE CAST(m.value AS BIGINT)>?`
+	query := `SELECT COALESCE(MAX(CAST(m.value AS BIGINT)),0) FROM meta m JOIN projects p ON (m.key='attribution_ui_reset.'||p.uid OR m.key='attribution_ui_reset.recurrences') WHERE CAST(m.value AS BIGINT)>?`
 	if projectID != 0 {
 		query += ` AND p.id=?`
 		args = append(args, projectID)

@@ -24,12 +24,13 @@ import (
 // daemonSettings saves the default time zone and backup schedule to
 // config.toml and applies them to the running daemon.
 type daemonSettings struct {
-	mu          sync.Mutex
-	config      config.DaemonConfig
-	storageID   string
-	zone        atomic.Pointer[string]
-	backups     func(config.BackupConfig) error
-	recurrences func(string) error
+	mu                sync.Mutex
+	config            config.DaemonConfig
+	storageID         string
+	zone              atomic.Pointer[string]
+	backups           func(config.BackupConfig) error
+	recurrences       func(string) error
+	notifyRecurrences func()
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -62,13 +63,17 @@ func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, backupChanged bool
 		}
 		return err
 	}
-	if s.recurrences != nil && cfg.Timezone != s.config.Timezone {
+	zoneChanged := cfg.Timezone != s.config.Timezone
+	if s.recurrences != nil && zoneChanged {
 		if err := s.recurrences(cfg.Timezone); err != nil {
 			return errors.Join(err, s.backups(s.config.Backup))
 		}
 	}
 	s.config.Timezone, s.config.Backup = cfg.Timezone, cfg.Backup
 	s.zone.Store(&cfg.Timezone)
+	if zoneChanged && s.notifyRecurrences != nil {
+		s.notifyRecurrences()
+	}
 	return nil
 }
 
