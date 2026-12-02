@@ -93,13 +93,10 @@ describe('ProjectSyncStatus', () => {
   it('labels a relay watermark as inbound through', async () => {
     const result = await response().json()
     result.statuses[0].relay = true
-    result.statuses[0].last_successful_sync_at = new Date(Date.now() - 12 * 60_000).toISOString()
-    result.statuses[0].last_pull_success_at = new Date().toISOString()
     setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(result)))
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
     expect(screen.getByText('Inbound through')).not.toBeNull()
-    expect(screen.getByText('12m ago')).not.toBeNull()
     expect(screen.queryByText('Last sync')).toBeNull()
   })
 

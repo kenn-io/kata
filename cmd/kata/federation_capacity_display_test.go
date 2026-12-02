@@ -77,10 +77,9 @@ func TestFederationStatusSyncPresentation(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		relay bool
-		label string
 	}{
-		{"direct", false, "last successful sync:"},
-		{"relay", true, "inbound through:"},
+		{"direct", false},
+		{"relay", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", Relay: tc.relay, LastSuccessfulSyncAt: &at, LastPushSuccessAt: &push}}}
@@ -89,16 +88,16 @@ func TestFederationStatusSyncPresentation(t *testing.T) {
 			cmd.SetOut(&human)
 			require.NoError(t, printFederationStatus(cmd, body))
 			if tc.relay {
-				require.Contains(t, human.String(), tc.label)
+				require.Contains(t, human.String(), "inbound through:")
 				require.Contains(t, human.String(), "last push success:")
 			} else {
 				require.NotContains(t, human.String(), "last push success:")
 			}
 			cmd.SetOut(&agent)
 			require.NoError(t, printFederationStatusAgent(cmd, body))
-			require.Contains(t, agent.String(), "last_push_success=2026-05-23T12:01:00Z")
 			if tc.relay {
 				require.Contains(t, agent.String(), "inbound_through=2026-05-23T12:00:00Z")
+				require.Contains(t, agent.String(), "last_push_success=2026-05-23T12:01:00Z")
 			} else {
 				require.NotContains(t, agent.String(), "inbound_through=")
 			}

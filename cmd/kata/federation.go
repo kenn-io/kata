@@ -2545,13 +2545,12 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
-		var inboundThrough string
+		var inboundThrough, lastPush string
 		if status.Relay {
 			inboundThrough = formatFederationStatusTime(status.LastSuccessfulSyncAt)
-		}
-		var lastPush string
-		if status.LastPushSuccessAt != nil {
-			lastPush = formatFederationStatusTime(status.LastPushSuccessAt)
+			if status.LastPushSuccessAt != nil {
+				lastPush = formatFederationStatusTime(status.LastPushSuccessAt)
+			}
 		}
 		var retryReason, retryStatus, retryFailures, retryNext string
 		if retry := status.SyncRetry; retry != nil {

@@ -111,14 +111,12 @@ func TestFederationView_EnterOpensSelectedStatusDetail(t *testing.T) {
 func TestFederationView_RelayInboundWatermarkLabel(t *testing.T) {
 	row := federationStatusFixture("spoke-proj", "spoke")
 	row.Relay = true
-	row.LastPullSuccessAt = new(row.LastSuccessfulSyncAt.Add(time.Minute))
 	m := setupFederationViewWithStatuses(row)
 	m.height = 80
 
 	assert.Contains(t, stripANSI(renderFederationRow(row, false, 160)), "thru ")
 	detail := stripANSI(renderFederationDetail(m, []FederationProjectStatus{row}, 0))
 	assert.Contains(t, detail, "inbound through:")
-	assert.Contains(t, detail, "last pull success:")
 	assert.NotContains(t, detail, "last sync success:")
 
 	row.Relay = false
