@@ -3,11 +3,14 @@ package federation_test
 import (
 	"encoding/json/v2"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
 )
 
 func TestRelayPendingPushCountsLeafEdits(t *testing.T) {
@@ -69,6 +72,33 @@ func TestRelayPendingPushCountsLeafEdits(t *testing.T) {
 			_, err = root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			pending(0)
+
+			rejected, _, err := leaf.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: leaf.project.ID, Title: "Rejected issue", Author: leaf.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, leaf)
+			syncRelayMatrixNode(t, relay)
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/relay:accept") {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"status":400,"error":{"code":"relay_invalid","message":"recipient upgrade pending"}}`))
+					return
+				}
+				root.http.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			upperBinding, err := upper.store.FederationBindingByProject(t.Context(), upper.project.ID)
+			require.NoError(t, err)
+			credential := upper.credential
+			credential.HubURL = proxy.URL
+			require.Error(t, federation.SyncFederationOnce(t.Context(), upper.store, upperBinding, credential))
+			quarantines, err := upper.store.ActiveFederationQuarantinesByProject(t.Context(), upper.project.ID)
+			require.NoError(t, err)
+			require.Len(t, quarantines, 1)
+			_, err = root.store.IssueByUID(t.Context(), rejected.UID, db.IncludeDeletedNo)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			syncRelayMatrixNode(t, relay)
+			pending(1)
 		})
 	}
 }

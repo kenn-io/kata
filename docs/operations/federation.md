@@ -1150,8 +1150,9 @@ backups.
 For a negotiated replica, pending push counts local edits and edits forwarded
 from downstream while they wait for an exact root receipt; an immediate-hop
 acknowledgement does not clear that count.
+The pending high-water field can name a forwarded edit's local event ID.
 Compaction keeps pending intent in the relay outbox, and a compacted source has
-no local event ID to report in the pending high-water field.
+no local event ID to report in that field.
 
 Fresh local issues and comments on a negotiated replica show
 `verification: pending` until their signed root receipt arrives, including
