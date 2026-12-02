@@ -91,9 +91,7 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if input.Backup != nil {
-		backup := *input.Backup
-		backup.Dir = strings.TrimSpace(backup.Dir)
-		input.Backup = &backup
+		input.Backup.Dir = strings.TrimSpace(input.Backup.Dir)
 	}
 	if err := s.validate(input); err != nil {
 		return api.DaemonSettings{}, err

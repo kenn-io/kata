@@ -281,16 +281,13 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 		}
 		if in.Body.Timezone == nil && in.Body.FallbackTimezone != nil {
 			// Moving to the default: the daemon's, then the caller's own zone.
-			timezone := cmp.Or(cfg.defaultTimezone(), *in.Body.FallbackTimezone, "UTC")
-			if timezone == "Local" {
+			fallback := cmp.Or(*in.Body.FallbackTimezone, "UTC")
+			timezone := cmp.Or(cfg.defaultTimezone(), fallback)
+			if timezone == "Local" || fallback == "Local" {
 				return nil, api.NewError(400, "validation",
 					"fallback_timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
 			}
 			update.Timezone = &timezone
-			fallback := cmp.Or(*in.Body.FallbackTimezone, "UTC")
-			if fallback == "Local" {
-				return nil, api.NewError(400, "validation", "fallback_timezone: use an IANA time zone", "", nil)
-			}
 			if _, err := db.ValidateRecurrenceCore(rec.RRule, rec.DTStart, fallback); err != nil {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
 			}
