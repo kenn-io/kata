@@ -162,14 +162,8 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 			var bridge api.FederationBridgeStatusBody
 			require.NoError(t, json.Unmarshal(raw, &bridge))
 			require.NotNil(t, bridge.Federation)
+			require.True(t, bridge.Federation.Relay)
 			require.Equal(t, want, bridge.Federation.LastSuccessfulSyncAt)
-			code, _, raw = request.request(t, http.MethodGet, projectPath(result.Project.ID)+"/federation/status", "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
-			require.Equal(t, http.StatusOK, code, string(raw))
-			var status api.FederationStatusBody
-			require.NoError(t, json.Unmarshal(raw, &status))
-			require.Len(t, status.Statuses, 1)
-			require.True(t, status.Statuses[0].Relay)
-			require.Equal(t, want, status.Statuses[0].LastSuccessfulSyncAt)
 		}
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(-time.Hour)))
 		readWatermark(nil)

@@ -129,6 +129,14 @@ func TestRelayInboundWatermark(t *testing.T) {
 				require.Len(t, pending, 1, "the first artifact was accepted while the later issue is missing")
 				_, err = relay.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
 				require.NoError(t, err)
+				// Persisted timestamps have millisecond precision.
+				timer := time.NewTimer(25 * time.Millisecond) //nolint:kennlint // deadlinetest: the watermark must advance beyond the previous millisecond.
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
 				require.NoError(t, runner.RunOnce(ctx))
 				after, err = relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 				require.NoError(t, err)

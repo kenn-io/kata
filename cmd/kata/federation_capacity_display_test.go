@@ -74,6 +74,8 @@ func TestFederationStatusOmitsRelayCapacityForSpokes(t *testing.T) {
 func TestFederationStatusSyncPresentation(t *testing.T) {
 	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
 	push := at.Add(time.Minute)
+	sync := at.Add(-time.Minute)
+	pull := at.Add(-2 * time.Minute)
 	for _, tc := range []struct {
 		name  string
 		relay bool
@@ -82,7 +84,7 @@ func TestFederationStatusSyncPresentation(t *testing.T) {
 		{"relay", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", Relay: tc.relay, LastSuccessfulSyncAt: &at, LastPushSuccessAt: &push}}}
+			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", Relay: tc.relay, LastSuccessfulSyncAt: &at, LastSyncAt: &sync, LastPullSuccessAt: &pull, LastPushSuccessAt: &push}}}
 			var human, agent bytes.Buffer
 			cmd := &cobra.Command{}
 			cmd.SetOut(&human)
