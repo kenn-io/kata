@@ -853,9 +853,8 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 	}{
 		{"configured default", "America/New_York", "", []string{"America/New_York"}, new("UTC")},
 		{"UTC default", "", "", []string{"UTC"}, new("UTC")},
-		{"explicit timezone", "America/New_York", `,"timezone":"Europe/Paris"`, []string{"Europe/Paris"}, nil},
+		{"explicit timezone", "America/New_York", `,"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, []string{"Europe/Paris"}, nil},
 		{"caller zone without a default", "", `,"fallback_timezone":"Asia/Tokyo"`, []string{"Asia/Tokyo"}, new("Asia/Tokyo")},
-		{"explicit before caller zone", "", `,"timezone":"Europe/Paris","fallback_timezone":"Asia/Tokyo"`, []string{"Europe/Paris"}, nil},
 		{"live default", "America/New_York", `,"fallback_timezone":"Asia/Tokyo"`, []string{"America/New_York", "Europe/Paris"}, new("Asia/Tokyo")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -931,8 +930,12 @@ func TestPatchRecurrenceFallbackTimezoneMovesToTheDefault(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = tc.configured })
 			p := seedProject(t, env, "example-project")
-			fallback := "Europe/London"
-			rec, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-15", Timezone: "Europe/London", FallbackTimezone: &fallback, Template: db.RecurrenceTemplate{Title: "review"}})
+			var fallback *string
+			if tc.name == "explicit zone wins" {
+				zone := "Europe/London"
+				fallback = &zone
+			}
+			rec, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-15", Timezone: "Europe/London", FallbackTimezone: fallback, Template: db.RecurrenceTemplate{Title: "review"}})
 			require.NoError(t, err)
 			resp := doPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
 				`{"actor":"tester",`+tc.body+`}`, `"rev-1"`)

@@ -38,12 +38,10 @@ describe('SettingsView', () => {
     const panel = screen.getByRole('tabpanel')
     expect(within(panel).getByRole('radiogroup', { name: 'Theme' })).not.toBeNull()
     expect(within(panel).getByText('Time zone row')).not.toBeNull()
-  })
-
-  test('Backups appears when available', () => {
+    cleanup()
     renderView('backups', true)
-    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent?.trim())
-    expect(tabs).toEqual(['General', 'Search by meaning', 'Backups'])
+    const backupTabs = screen.getAllByRole('tab').map((tab) => tab.textContent?.trim())
+    expect(backupTabs).toEqual(['General', 'Search by meaning', 'Backups'])
     expect(within(screen.getByRole('tabpanel')).getByText('Backup rows')).not.toBeNull()
   })
 })

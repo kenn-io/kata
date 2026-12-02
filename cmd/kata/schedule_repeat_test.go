@@ -248,8 +248,9 @@ func TestScheduleRepeatRefusesLocalTimezoneFlag(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "local zone")
 
-	_, _, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
+	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
 	_ = requireCLIError(t, err, ExitValidation)
+	assert.Contains(t, stderr, "--timezone")
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 }
 

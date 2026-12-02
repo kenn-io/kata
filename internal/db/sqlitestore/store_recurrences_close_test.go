@@ -52,7 +52,7 @@ func TestCloseDone_MaterializesNextRecurrence(t *testing.T) {
 func TestCloseDoneUsesCurrentDefaultForInheritedRecurrence(t *testing.T) {
 	fallback := "Asia/Tokyo"
 	d, ctx, p, rec := setupRecurrence(t, db.CreateRecurrenceIn{
-		Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "America/New_York", FallbackTimezone: &fallback,
+		Rule: "FREQ=WEEKLY;UNTIL=20260517T230000Z", DTStart: "2026-05-11", Timezone: "America/New_York", FallbackTimezone: &fallback,
 		Template: db.RecurrenceTemplate{Title: "Review"},
 	})
 	firstID, _ := seedRecurrenceInstance(t, d, p.ID, rec.ID, "2026-05-11", "Review")
@@ -60,7 +60,7 @@ func TestCloseDoneUsesCurrentDefaultForInheritedRecurrence(t *testing.T) {
 	require.NoError(t, err)
 	var metadata string
 	require.NoError(t, d.QueryRowContext(ctx, `SELECT metadata FROM issues WHERE recurrence_id = ? AND occurrence_key = ?`, rec.ID, "2026-05-18").Scan(&metadata))
-	require.Contains(t, metadata, `"timezone":"Europe/Paris"`)
+	require.NotContains(t, metadata, `"timezone"`)
 }
 
 func TestRecomputeInheritedRecurrenceWithMissingLastIssue(t *testing.T) {

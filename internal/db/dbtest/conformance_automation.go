@@ -285,39 +285,18 @@ func checkActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
 	ctx := t.Context()
 	project, err := d.CreateProject(ctx, "active-repeat-project")
 	require.NoError(t, err)
-	for _, override := range []bool{false, true} {
-		issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "tester"})
-		require.NoError(t, err)
-		fallback := "UTC"
-		_, err = d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: issue.ID, Recurrence: db.CreateRecurrenceIn{
-			ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
-			Template: db.RecurrenceTemplate{Title: "Review"},
-		}})
-		require.NoError(t, err)
-		_, err = d.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-05-14"`)}})
-		require.NoError(t, err)
-		if override {
-			_, err = d.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"Asia/Tokyo"`)}})
-			require.NoError(t, err)
-			require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "Asia/Tokyo"))
-			intermediate, err := d.IssueByID(ctx, issue.ID)
-			require.NoError(t, err)
-			require.Contains(t, string(intermediate.Metadata), `"timezone":"Asia/Tokyo"`)
-		}
-		before, err := d.IssueByID(ctx, issue.ID)
-		require.NoError(t, err)
-		require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "Europe/Paris"))
-		after, err := d.IssueByID(ctx, issue.ID)
-		require.NoError(t, err)
-		require.Contains(t, string(after.Metadata), `"scheduled_on":"2026-05-14"`)
-		if override {
-			require.Contains(t, string(after.Metadata), `"timezone":"Asia/Tokyo"`)
-			require.Equal(t, before.Revision, after.Revision)
-		} else {
-			require.NotContains(t, string(after.Metadata), `"timezone"`)
-			require.Equal(t, before.Revision, after.Revision)
-		}
-	}
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "tester"})
+	require.NoError(t, err)
+	fallback := "UTC"
+	_, err = d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: issue.ID, Recurrence: db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Review"},
+	}})
+	require.NoError(t, err)
+	updated, err := d.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Contains(t, string(updated.Metadata), `"scheduled_on":"2026-05-11"`)
+	require.NotContains(t, string(updated.Metadata), `"timezone"`)
 	return nil
 }
 

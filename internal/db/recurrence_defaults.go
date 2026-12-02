@@ -6,6 +6,7 @@ import (
 	"database/sql"
 )
 
+// RecurrenceUIResetScope identifies recurrence updates that require a UI refresh.
 const RecurrenceUIResetScope = "recurrences"
 
 // RecomputeInheritedRecurrencesTx recalculates inherited cursors atomically.

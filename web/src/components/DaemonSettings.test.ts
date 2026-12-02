@@ -66,14 +66,11 @@ describe('DaemonSettings', () => {
     await settle()
     expect(screen.getByRole('button', { name: 'Time zone: UTC' })).not.toBeNull()
     expect(server.fetcher).toHaveBeenCalledTimes(calls)
-  })
-
-  test('keeps edits made while a focus refresh is pending', async () => {
-    vi.useFakeTimers()
+    cleanup()
     let release: ((response: Response) => void) | undefined
-    let calls = 0
+    let refreshCalls = 0
     const fetcher = vi.fn<typeof fetch>(async () => {
-      if (++calls === 1) return Response.json(settings())
+      if (++refreshCalls === 1) return Response.json(settings())
       return new Promise<Response>((resolve) => {
         release = resolve
       })

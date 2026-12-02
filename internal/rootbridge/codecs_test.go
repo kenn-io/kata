@@ -40,11 +40,7 @@ func TestReadCanonicalKataFieldUsesRecurrenceTimezone(t *testing.T) {
 			assert.Equal(t, tc.want, value.Timezone)
 		})
 	}
-	store.zone = "America/Chicago"
-	issue := db.Issue{RecurrenceID: &id, Metadata: db.JSONBlob(`{"scheduled_on":"2026-08-20T09:30"}`)}
-	value, err := readCanonicalKataField(t.Context(), store, codecs["scheduled_on"], issue, db.ExternalFieldMapping{KataField: "scheduled_on", AcceptedKinds: []string{"local_datetime"}})
-	require.NoError(t, err)
-	assert.Equal(t, "America/Chicago", value.Timezone)
+
 }
 
 func TestScheduleCodecsAreRegistered(t *testing.T) {

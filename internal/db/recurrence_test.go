@@ -33,9 +33,7 @@ func TestComposeRecurrenceIssueMetadataStampsScheduleTimezone(t *testing.T) {
 		"scheduled_on":"2026-05-18",
 		"timezone":"America/New_York"
 	}`, string(value))
-}
 
-func TestComposeInheritedRecurrenceIssueMetadata(t *testing.T) {
 	created, err := ComposeRecurrenceIssueMetadata(jsontext.Value(`{"timezone":"UTC"}`), "2026-05-18", "UTC", true)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"scheduled_on":"2026-05-18"}`, string(created))
