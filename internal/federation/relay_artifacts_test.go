@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,56 @@ type artifactWire struct {
 	method            string
 	request, response []byte
 	digests           []string
+}
+
+func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			replica := newRelayMatrixNode(t, backend, "replica-member")
+			handler := root.http.Config.Handler
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if len(r.URL.RequestURI()) > 2048 {
+					http.Error(w, "URI too long", http.StatusRequestURITooLong)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			root.http = proxy
+			enrollRelayMatrixReplica(t, root, replica, "replica", true)
+			syncRelayMatrixNode(t, replica)
+			retain := func(i int) embedding.EmbeddingArtifact {
+				issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: fmt.Sprintf("Search item %d", i), Author: root.account})
+				require.NoError(t, err)
+				identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: issue.UID, ProducerInstanceUID: root.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
+				artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
+				require.NoError(t, err)
+				durable, err := root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+				require.NoError(t, err)
+				require.True(t, durable)
+				return artifact
+			}
+			var artifacts []embedding.EmbeddingArtifact
+			for i := range 32 {
+				artifacts = append(artifacts, retain(i))
+			}
+			syncRelayMatrixNode(t, replica)
+			binding, err := replica.store.FederationBindingByProject(ctx, replica.project.ID)
+			require.NoError(t, err)
+			pending, err := root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			require.NoError(t, err)
+			require.Empty(t, pending)
+			artifacts = append(artifacts, retain(32))
+			syncRelayMatrixNode(t, replica)
+			for _, artifact := range artifacts {
+				stored, err := replica.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
+				require.NoError(t, err)
+				require.Equal(t, artifact, stored)
+			}
+		})
+	}
 }
 
 // R7/A6: a lost reply after committing complete misses resumes with a manifest

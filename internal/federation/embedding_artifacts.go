@@ -9,6 +9,9 @@ import (
 // relayArtifactBatchLimit is the manifest offers one artifact batch carries.
 const relayArtifactBatchLimit = 32
 
+// Limit pull offers so the digest download URL stays below common proxy limits.
+const relayArtifactPullLimit = 16
+
 // Artifact exchange follows both directions of ordinary content delivery.
 // Staging can leave this independent stream pending until a later content sync.
 func syncRelayArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
@@ -80,7 +83,7 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		batch, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamArtifact, relayArtifactBatchLimit, c.ResetEpoch)
+		batch, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamArtifact, relayArtifactPullLimit, c.ResetEpoch)
 		if err != nil {
 			return err
 		}
