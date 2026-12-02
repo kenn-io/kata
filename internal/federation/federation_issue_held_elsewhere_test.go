@@ -39,5 +39,5 @@ func TestSyncFederationIssueHeldByArchivedProjectQuarantinesPush(t *testing.T) {
 	require.NotNil(t, syncStatus.LastError, "federation status shows the reason")
 	require.Contains(t, *syncStatus.LastError, issue.UID)
 
-	require.ErrorIs(t, second.sync(t, 0), ErrFederationPushQuarantined, "the next cycle stops before the network")
+	require.ErrorIs(t, second.sync(t, 0), ErrFederationPushQuarantined, "the next cycle keeps the push quarantined")
 }

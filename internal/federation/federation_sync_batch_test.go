@@ -1,7 +1,9 @@
 package federation
 
 import (
+	"encoding/json/v2"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,6 +43,60 @@ func TestFederationPushIngestBatchEndsOrdinaryBatchAtTarget(t *testing.T) {
 			require.Equal(t, c.want, ids(batch))
 			require.Equal(t, c.wantBaseline, baseline)
 			require.Equal(t, c.wantEnd, end)
+		})
+	}
+}
+
+func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
+	projectUID := mustTestUID(t)
+	allocated := func(n int) int64 {
+		events := make([]db.Event, n)
+		for i := range events {
+			issueUID := mustTestUID(t)
+			payload := `{"uid":"` + issueUID + `","short_id":"` + shortIDForSyncTest(issueUID) + `","title":"example","body":"","author":"agent","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`
+			events[i] = syncTestEvent(t, int64(i+1), projectUID, "spoke-project", &issueUID, "issue.created", payload)
+		}
+		result := testing.Benchmark(func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				_, _, _, err := nextFederationPushIngestBatch(events)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		return result.AllocedBytesPerOp()
+	}
+	small, large := allocated(250), allocated(1000)
+	require.Less(t, large, 6*small, "250 events: %d bytes; 1000 events: %d bytes", small, large)
+}
+
+func TestFederationPushIngestBatchSizeBoundaries(t *testing.T) {
+	for _, baseline := range []bool{false, true} {
+		name, eventType := "ordinary", "issue.created"
+		if baseline {
+			name, eventType = "baseline", "issue.snapshot"
+		}
+		t.Run(name, func(t *testing.T) {
+			for _, extra := range []int{0, 1} {
+				events := []db.Event{
+					{ID: 1, Type: eventType, Actor: "a\"b", ProjectName: "a\\b", Payload: `{"text":"\\escaped"}`},
+					{ID: 2, Type: eventType, Payload: `{"text":""}`},
+				}
+				stage, end := "", int64(0)
+				if baseline {
+					stage, end = api.FederationAdoptionBaselineComplete, 2
+				}
+				body, err := json.Marshal(api.FederationIngestEventsRequestBody{SchemaVersion: db.CurrentSchemaVersion(), AdoptionBaseline: stage, AdoptionBaselineEndEventID: end, Events: federationIngestEnvelopes(events)})
+				require.NoError(t, err)
+				events[1].Payload = `{"text":"` + strings.Repeat("x", maxFederationPushIngestBodyBytes-len(body)+extra) + `"}`
+				batch, _, _, err := nextFederationPushIngestBatch(events)
+				require.NoError(t, err)
+				require.Len(t, batch, 2-extra)
+			}
+			large := db.Event{ID: 1, Type: eventType, Payload: `{"text":"` + strings.Repeat("x", maxFederationPushIngestBodyBytes) + `"}`}
+			batch, _, _, err := nextFederationPushIngestBatch([]db.Event{large})
+			require.NoError(t, err)
+			require.Len(t, batch, 1)
 		})
 	}
 }

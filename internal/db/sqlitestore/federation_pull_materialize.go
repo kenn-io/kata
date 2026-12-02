@@ -62,11 +62,21 @@ func (d *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 				return d.applyFullPull(ctx, projectID, eventUIDs, materialization)
 			}
 		}
+		if materialization.scopedMoves {
+			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+				return err
+			}
+			return d.materializeFederatedIssuesAfter(ctx, projectID, federatedMaterializeOptions{
+				issueScope:     materialization.issueScope,
+				reconcileLinks: materialization.linksAffected,
+				reconcileCron:  materialization.cronAffected,
+			}, eventUIDs, nil)
+		}
 		if materialization.fullReplay {
 			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 				return err
 			}
-			return d.MaterializeFederatedProject(ctx, projectID)
+			return d.materializeFederatedProjectAfterRematch(ctx, projectID, eventUIDs, nil)
 		}
 		if !locked {
 			if d.federationIngestPrepared != nil {
@@ -76,7 +86,7 @@ func (d *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 				return err
 			}
 		}
-		return applyPulledFederationMaterialization(ctx, tx, projectID, eventUIDs, materialization)
+		return d.applyPulledFederationMaterialization(ctx, tx, projectID, eventUIDs, materialization)
 	})
 }
 
@@ -89,24 +99,27 @@ const (
 )
 
 func preparePulledFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID int64, eventUIDs []string, mode pullPrepareMode) (federationMaterialization, error) {
-	events, err := eventsByUIDs(ctx, tx, projectID, eventUIDs)
+	events, err := eventsByUIDsAnyProject(ctx, tx, eventUIDs)
 	if err != nil {
 		return federationMaterialization{}, err
 	}
 	prepared := make([]preparedFederationIngestEvent, 0, len(events))
 	var scope []string
+	seen := map[string]struct{}{}
 	full := false
 	for _, ev := range events {
 		uid := db.EventIssueUID(ev.IssueUID)
 		switch {
 		case db.EventRequiredFeatures(ev.Type) == db.CronEventFeature:
 			// Common preparation folds complete cron history separately.
-		case uid == "" || strings.HasPrefix(ev.Type, "project.") || ev.Type == "issue.moved":
-			// Project state, moves and unidentified events can affect more than
-			// one issue.
+		case uid == "" || strings.HasPrefix(ev.Type, "project."):
+			// Project state and unidentified events affect the full project.
 			full = true
-		case !slices.Contains(scope, uid):
-			scope = append(scope, uid)
+		default:
+			if _, ok := seen[uid]; !ok {
+				seen[uid] = struct{}{}
+				scope = append(scope, uid)
+			}
 		}
 		prepared = append(prepared, preparedFederationIngestEvent{Event: db.RemoteEvent{
 			EventUID: ev.UID, OriginInstanceUID: ev.OriginInstanceUID, ProjectUID: ev.ProjectUID,
@@ -127,6 +140,7 @@ func preparePulledFederationMaterialization(ctx context.Context, tx *sql.Tx, pro
 }
 
 var errStaleFederationPreparation = errors.New("stale federation preparation")
+var errNeedsOwnershipFence = errors.New("federation materialization requires ownership fence")
 
 func (d *Store) prepareFullPull(ctx context.Context, projectID int64, eventUIDs []string) (federationMaterialization, error) {
 	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -156,7 +170,7 @@ func (d *Store) applyFullPull(ctx context.Context, projectID int64, eventUIDs []
 	if err := checkFullPullPreparation(ctx, tx, projectID, m); err != nil {
 		return err
 	}
-	return applyPulledFederationMaterialization(ctx, tx, projectID, eventUIDs, m)
+	return d.applyPulledFederationMaterialization(ctx, tx, projectID, eventUIDs, m)
 }
 
 func checkFullPullPreparation(ctx context.Context, tx *sql.Tx, projectID int64, m federationMaterialization) error {
@@ -242,14 +256,26 @@ func checkFullPullPreparation(ctx context.Context, tx *sql.Tx, projectID int64, 
 	return nil
 }
 
-func applyPulledFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID int64, eventUIDs []string, m federationMaterialization) error {
-	if err := m.apply(ctx, tx, projectID, db.NewCronReplayValidator(tx, false)); err != nil {
+func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID int64, eventUIDs []string, m federationMaterialization) error {
+	parent := ctx
+	txCtx, resets := db.WithFederationMoveResetCapture(ctx)
+	if err := m.apply(txCtx, tx, projectID, db.NewCronReplayValidator(tx, false)); err != nil {
 		return err
 	}
-	if err := db.RecordMCPEventsRematch(ctx, tx, eventUIDs); err != nil {
+	if err := db.RecordFederationCurrentProjectResets(txCtx, tx, db.FederationPulledEventUIDs(txCtx), func(project db.Project) (int64, error) {
+		event, err := d.insertEventTx(txCtx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true})
+		return event.ID, err
+	}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := db.RecordMCPEventsRematch(txCtx, tx, eventUIDs); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.CommitFederationMoveResets(parent, resets.Resets)
+	return nil
 }
 
 // column is an internal SQL identifier; all issue identities are bound values.

@@ -190,8 +190,8 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 	return result, nil
 }
 
-func (d *Store) applyFederationRebuild(ctx context.Context, prepared preparedFederationRebuild) error {
-	return d.withFederationMaterialization(ctx, func(ctx context.Context, tx *sql.Tx) error {
+func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared preparedFederationRebuild, rematchUIDs []string) error {
+	return d.withFederationMaterializationRematch(ctx, rematchUIDs, func(ctx context.Context, tx *sql.Tx) error {
 		stamp, err := federationEventStamp(ctx, tx, 0, nil, prepared.moveUIDs)
 		if err != nil {
 			return err

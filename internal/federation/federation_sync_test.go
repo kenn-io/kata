@@ -691,7 +691,7 @@ func TestSyncFederationOncePushPoisonLeavesCursorUnchanged(t *testing.T) {
 		Enabled:              true,
 	})
 	require.NoError(t, err)
-	_, localEvent, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
+	localIssue, localEvent, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "pending local",
 		Author:    "tester",
@@ -704,7 +704,8 @@ func TestSyncFederationOncePushPoisonLeavesCursorUnchanged(t *testing.T) {
 			http.Error(w, "poison batch", http.StatusConflict)
 		case "/api/v1/projects/42/federation/events":
 			polled = true
-			http.NotFound(w, r)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"reset_required":true}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -717,11 +718,20 @@ func TestSyncFederationOncePushPoisonLeavesCursorUnchanged(t *testing.T) {
 		Token:        "token",
 	})
 
-	require.Error(t, err)
-	require.False(t, polled, "poison push must stop before pull")
+	require.ErrorIs(t, err, ErrFederationResetBlockedByQuarantine)
+	require.True(t, polled, "a quarantined push still pulls")
+	status, err := spoke.DB.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	require.Contains(t, *status.LastError, ErrFederationResetBlockedByQuarantine.Error())
+	unchanged, err := spoke.DB.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, localIssue.Title, unchanged.Title)
 	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), binding.PushCursorEventID)
+	assert.Equal(t, int64(49), binding.PullCursorEventID)
+	assert.Equal(t, int64(50), binding.ReplayHorizonEventID)
 	pending, err := spoke.DB.PendingFederationPushEvents(ctx, project.ID, spoke.DB.InstanceUID(), 0, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
@@ -904,52 +914,6 @@ func TestSyncFederationOnceUnsupportedSchemaDoesNotQuarantine(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, localEvent.ID, pending[0].ID)
-}
-
-func TestSyncFederationOnceActiveQuarantineStopsPushBeforeNetwork(t *testing.T) {
-	ctx := t.Context()
-	spoke := testenv.New(t)
-	project, err := spoke.DB.CreateProject(ctx, "hub")
-	require.NoError(t, err)
-	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID:            project.ID,
-		Role:                 db.FederationRoleSpoke,
-		HubURL:               "http://127.0.0.1:1",
-		HubProjectID:         42,
-		HubProjectUID:        project.UID,
-		ReplayHorizonEventID: 50,
-		PullCursorEventID:    49,
-		PushEnabled:          true,
-		Actor:                "tester",
-		PushCursorEventID:    0,
-		Enabled:              true,
-	})
-	require.NoError(t, err)
-	_, err = spoke.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
-		ProjectID:    project.ID,
-		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 1,
-		LastEventID:  2,
-		EventUIDs:    []string{"event-1"},
-		Error:        "poison",
-		CreatedAt:    time.Now().UTC(),
-	})
-	require.NoError(t, err)
-	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(hub.Close)
-
-	err = SyncFederationOnce(ctx, spoke.DB, binding, config.FederationCredential{
-		HubURL:       hub.URL,
-		HubProjectID: 42,
-		Token:        "token",
-	})
-
-	require.ErrorIs(t, err, ErrFederationPushQuarantined)
-	assert.Equal(t, 0, requests)
 }
 
 func TestSyncFederationOnceAutoRetriesLegacySchemaSkewQuarantine(t *testing.T) {
@@ -1164,7 +1128,7 @@ func TestAutoRetryFederationQuarantineRequiresExactFormerPeerMessage(t *testing.
 	}
 }
 
-func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforeNetwork(t *testing.T) {
+func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforePush(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
 	project, err := spoke.DB.CreateProject(ctx, "spoke-project")
@@ -1206,8 +1170,10 @@ func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforeNe
 	})
 	require.NoError(t, err)
 	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests++
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			requests++
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(hub.Close)
@@ -1224,7 +1190,7 @@ func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforeNe
 	require.NoError(t, err)
 }
 
-func TestSyncFederationOnceUnknownPrimaryQuarantineStillStopsBeforeNetwork(t *testing.T) {
+func TestSyncFederationOnceUnknownPrimaryQuarantineStillStopsBeforePush(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
 	project, err := spoke.DB.CreateProject(ctx, "spoke-project")
@@ -1262,8 +1228,10 @@ func TestSyncFederationOnceUnknownPrimaryQuarantineStillStopsBeforeNetwork(t *te
 	})
 	require.NoError(t, err)
 	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests++
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			requests++
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(hub.Close)
@@ -3024,19 +2992,24 @@ func TestSyncFederationOnceConsumesAdoptionMarkerForEmptyProject(t *testing.T) {
 func TestNextFederationPushIngestBatchRejectsOversizedAdoptionSnapshotBaseline(t *testing.T) {
 	projectUID := mustTestUID(t)
 	issueUID := mustTestUID(t)
-	events := []db.Event{
-		syncTestEvent(t, 1, projectUID, "spoke-project", nil, "project.metadata_updated",
-			`{"diff":{"area":{"from":null,"to":"docs"}}}`),
-		syncTestEvent(t, 2, projectUID, "spoke-project", &issueUID, "issue.snapshot",
-			`{"uid":"`+issueUID+`","short_id":"`+shortIDForSyncTest(issueUID)+`","title":"huge","body":"`+
-				strings.Repeat("x", 64<<20)+
-				`","author":"historical-author","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`),
+	payload := `{"uid":"` + issueUID + `","short_id":"` + shortIDForSyncTest(issueUID) + `","title":"huge","body":"` +
+		strings.Repeat("x", 64<<20) +
+		`","author":"historical-author","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`
+	for _, prefix := range []bool{false, true} {
+		name := "single"
+		if prefix {
+			name = "after metadata"
+		}
+		t.Run(name, func(t *testing.T) {
+			var events []db.Event
+			if prefix {
+				events = append(events, syncTestEvent(t, 1, projectUID, "spoke-project", nil, "project.metadata_updated", `{"diff":{"area":{"from":null,"to":"docs"}}}`))
+			}
+			events = append(events, syncTestEvent(t, int64(len(events)+1), projectUID, "spoke-project", &issueUID, "issue.snapshot", payload))
+			_, _, _, err := nextFederationPushIngestBatch(events)
+			require.ErrorIs(t, err, ErrFederationAdoptionBaselineTooLarge)
+		})
 	}
-
-	_, _, _, err := nextFederationPushIngestBatch(events)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "adoption snapshot baseline")
 }
 
 func TestNextFederationPushIngestBatchMarksSingleSnapshotBaselineComplete(t *testing.T) {
@@ -4790,7 +4763,8 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 		HubURL: hub.URL, HubProjectID: 42, Token: "token",
 	})
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+	require.ErrorContains(t, err, "schema_version")
 	assert.Equal(t, 1, requests)
 	_, err = spoke.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	assert.ErrorIs(t, err, db.ErrNotFound)
@@ -4877,6 +4851,172 @@ func TestSyncFederationOnceMaterializesOnlyTouchedIssue(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, got, folded, "incremental issue state must match a full fold")
 	assertFoldedIssuesMatch(t, hub.DB, spoke.DB, p.ID, replica.ID, meta.ReplayHorizonEventID-1)
+}
+
+func TestSyncFederationOnceScopedMovePullLeavesSiblingsAlone(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke := testenv.New(t), testenv.New(t)
+	source, err := hub.DB.CreateProject(ctx, "hub-source")
+	require.NoError(t, err)
+	dest, err := hub.DB.CreateProject(ctx, "hub-dest")
+	require.NoError(t, err)
+
+	moved, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "moving-work", Author: "tester", Labels: []string{"carried"}})
+	require.NoError(t, err)
+	_, _, err = hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: moved.ID, Author: "tester", Body: "carried note"})
+	require.NoError(t, err)
+	sourceSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "source-sibling", Author: "tester"})
+	require.NoError(t, err)
+	destSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "dest-sibling", Author: "tester"})
+	require.NoError(t, err)
+	destBatchSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "batch-sibling", Author: "tester"})
+	require.NoError(t, err)
+
+	sourceMeta, err := hub.DB.EnableProjectFederation(ctx, source.ID, "tester")
+	require.NoError(t, err)
+	destMeta, err := hub.DB.EnableProjectFederation(ctx, dest.ID, "tester")
+	require.NoError(t, err)
+
+	sourceEnroll, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &source.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	destEnroll, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &dest.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	spokeSource, err := spoke.DB.CreateProjectWithUID(ctx, "spoke-source", source.UID)
+	require.NoError(t, err)
+	spokeDest, err := spoke.DB.CreateProjectWithUID(ctx, "spoke-dest", dest.UID)
+	require.NoError(t, err)
+
+	sourceBinding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeSource.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: source.ID, HubProjectUID: source.UID,
+		ReplayHorizonEventID: sourceMeta.ReplayHorizonEventID, PullCursorEventID: sourceMeta.ReplayHorizonEventID - 1, Enabled: true,
+	})
+	require.NoError(t, err)
+	destBinding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeDest.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: dest.ID, HubProjectUID: dest.UID,
+		ReplayHorizonEventID: destMeta.ReplayHorizonEventID, PullCursorEventID: destMeta.ReplayHorizonEventID - 1, Enabled: true,
+	})
+	require.NoError(t, err)
+
+	sourceCreds := config.FederationCredential{HubURL: hub.URL, HubProjectID: source.ID, Token: sourceEnroll.Token}
+	destCreds := config.FederationCredential{HubURL: hub.URL, HubProjectID: dest.ID, Token: destEnroll.Token}
+	require.NoError(t, SyncFederationOnce(ctx, spoke.DB, sourceBinding, sourceCreds))
+	require.NoError(t, SyncFederationOnce(ctx, spoke.DB, destBinding, destCreds))
+
+	spokeMovedBefore, err := spoke.DB.IssueByUID(ctx, moved.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+
+	_, err = spoke.DB.ExecContext(ctx, `UPDATE issues SET title='untouched-local' WHERE uid IN (?,?)`, sourceSibling.UID, destSibling.UID)
+	require.NoError(t, err)
+
+	// Move on hub plus an unrelated edit in dest, creating a mixed move page.
+	_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: moved.ID, FromProjectID: source.ID, ToProjectID: dest.ID, IfMatchRev: moved.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	_, _, _, err = hub.DB.EditIssue(ctx, db.EditIssueParams{IssueID: destBatchSibling.ID, Title: new("batch-updated"), Actor: "tester"})
+	require.NoError(t, err)
+
+	destBinding, err = spoke.DB.FederationBindingByProject(ctx, spokeDest.ID)
+	require.NoError(t, err)
+	counter := &pullMaterializationCounter{Store: spoke.DB}
+	require.NoError(t, SyncFederationOnce(ctx, counter, destBinding, destCreds))
+	require.Zero(t, counter.fullFolds, "pulled move page must use scoped materialization rather than MaterializeFederatedProject")
+
+	spokeMovedAfter, err := spoke.DB.IssueByUID(ctx, moved.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, spokeMovedBefore.ID, spokeMovedAfter.ID)
+	require.Equal(t, spokeDest.ID, spokeMovedAfter.ProjectID)
+
+	comments, err := spoke.DB.CommentsByIssue(ctx, spokeMovedAfter.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "carried note", comments[0].Body)
+	hasLabel, err := spoke.DB.HasLabel(ctx, spokeMovedAfter.ID, "carried")
+	require.NoError(t, err)
+	require.True(t, hasLabel)
+
+	gotBatch, err := spoke.DB.IssueByUID(ctx, destBatchSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "batch-updated", gotBatch.Title)
+
+	gotSourceSib, err := spoke.DB.IssueByUID(ctx, sourceSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "untouched-local", gotSourceSib.Title, "move pull must leave unrelated source sibling untouched")
+
+	gotDestSib, err := spoke.DB.IssueByUID(ctx, destSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "untouched-local", gotDestSib.Title, "move pull must leave unrelated destination sibling untouched")
+}
+
+func TestSyncFederationOnceScopedMoveBackfillForeignEnvelopeStaysScoped(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke := testenv.New(t), testenv.New(t)
+	source, err := hub.DB.CreateProject(ctx, "hub-source-unjoined")
+	require.NoError(t, err)
+	dest, err := hub.DB.CreateProject(ctx, "hub-dest-joined")
+	require.NoError(t, err)
+
+	moved, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "foreign-born", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: moved.ID, Author: "tester", Body: "source discussion"})
+	require.NoError(t, err)
+	destSibling, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: dest.ID, Title: "dest-sibling", Author: "tester"})
+	require.NoError(t, err)
+
+	_, err = hub.DB.EnableProjectFederation(ctx, source.ID, "tester")
+	require.NoError(t, err)
+	destMeta, err := hub.DB.EnableProjectFederation(ctx, dest.ID, "tester")
+	require.NoError(t, err)
+	destEnroll, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &dest.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	spokeDest, err := spoke.DB.CreateProjectWithUID(ctx, "spoke-dest-only", dest.UID)
+	require.NoError(t, err)
+	destBinding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: spokeDest.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: dest.ID, HubProjectUID: dest.UID,
+		ReplayHorizonEventID: destMeta.ReplayHorizonEventID, PullCursorEventID: destMeta.ReplayHorizonEventID - 1, Enabled: true,
+	})
+	require.NoError(t, err)
+	destCreds := config.FederationCredential{HubURL: hub.URL, HubProjectID: dest.ID, Token: destEnroll.Token}
+	require.NoError(t, SyncFederationOnce(ctx, spoke.DB, destBinding, destCreds))
+
+	_, err = spoke.DB.ExecContext(ctx, `UPDATE issues SET title='untouched-local' WHERE uid=?`, destSibling.UID)
+	require.NoError(t, err)
+
+	// Move issue from unjoined source into dest; spoke pull backfills source's
+	// foreign-project envelopes alongside the move.
+	_, err = hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: moved.ID, FromProjectID: source.ID, ToProjectID: dest.ID, IfMatchRev: moved.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	destBinding, err = spoke.DB.FederationBindingByProject(ctx, spokeDest.ID)
+	require.NoError(t, err)
+	counter := &pullMaterializationCounter{Store: spoke.DB}
+	require.NoError(t, SyncFederationOnce(ctx, counter, destBinding, destCreds))
+	require.Zero(t, counter.fullFolds, "foreign-envelope move backfill must stay scoped")
+
+	gotMoved, err := spoke.DB.IssueByUID(ctx, moved.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, spokeDest.ID, gotMoved.ProjectID)
+	require.Equal(t, "foreign-born", gotMoved.Title)
+	comments, err := spoke.DB.CommentsByIssue(ctx, gotMoved.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "source discussion", comments[0].Body)
+
+	gotDestSib, err := spoke.DB.IssueByUID(ctx, destSibling.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.Equal(t, "untouched-local", gotDestSib.Title)
 }
 
 // The exported push phase needs push authority only. In particular, it cannot

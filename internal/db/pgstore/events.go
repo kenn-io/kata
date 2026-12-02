@@ -183,6 +183,43 @@ func eventsByUIDs(ctx context.Context, q interface {
 	return events, nil
 }
 
+// eventsByUIDsAnyProject resolves events by UID across project boundaries.
+// Pulled move pages may store source-project history in foreign projects while
+// materializing the route project, so single-project filtering cannot resolve
+// every pulled UID.
+func eventsByUIDsAnyProject(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, uids []string) ([]db.Event, error) {
+	events := make([]db.Event, 0, len(uids))
+	if len(uids) == 0 {
+		return events, nil
+	}
+	rows, err := q.QueryContext(ctx, eventSelect+` WHERE e.uid = ANY($1::text[])`, uids)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	found := make(map[string]db.Event, len(uids))
+	for rows.Next() {
+		event, err := scanEvent(rows)
+		if err != nil {
+			return nil, err
+		}
+		found[event.UID] = event
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	for _, uid := range uids {
+		event, ok := found[uid]
+		if !ok {
+			return nil, db.ErrNotFound
+		}
+		events = append(events, event)
+	}
+	return events, nil
+}
+
 // EventsInWindow returns events in the inclusive timestamp window.
 func (s *Store) EventsInWindow(ctx context.Context, params db.EventsInWindowParams) ([]db.Event, error) {
 	conditions := []string{"e.created_at >= $1", "e.created_at <= $2", "p.name <> $3"}
