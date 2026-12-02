@@ -80,24 +80,19 @@ describe('ProjectSyncStatus', () => {
     )
   })
 
-  it('says how long ago the last sync finished', async () => {
+  it.each([
+    { relay: false, label: 'Last sync', otherLabel: 'Inbound through' },
+    { relay: true, label: 'Inbound through', otherLabel: 'Last sync' },
+  ])('labels the sync time for relay=$relay', async ({ relay, label, otherLabel }) => {
     const result = await response().json()
     result.statuses[0].last_successful_sync_at = new Date(Date.now() - 12 * 60_000).toISOString()
+    result.statuses[0].relay = relay
     setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(result)))
     render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
     await openSync()
     expect(screen.getByText('12m ago')).not.toBeNull()
-    expect(screen.getByText('Last sync')).not.toBeNull()
-  })
-
-  it('labels a relay watermark as inbound through', async () => {
-    const result = await response().json()
-    result.statuses[0].relay = true
-    setGeneratedFetch(vi.fn().mockResolvedValueOnce(Response.json(result)))
-    render(ProjectSyncStatus, { props: { projectID: 7, projectUID } })
-    await openSync()
-    expect(screen.getByText('Inbound through')).not.toBeNull()
-    expect(screen.queryByText('Last sync')).toBeNull()
+    expect(screen.getByText(label)).not.toBeNull()
+    expect(screen.queryByText(otherLabel)).toBeNull()
   })
 
   it('shows an unavailable status for an unknown role and recovers on refresh', async () => {

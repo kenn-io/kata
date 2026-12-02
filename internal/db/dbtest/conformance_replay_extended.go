@@ -30,36 +30,6 @@ const (
 	replayBindingUID    = "01HZZZZZZZZZZZZZZZZZZZZZ1D"
 )
 
-func checkSnapshotReplayRelayCompletion(t *testing.T, store db.Storage, backend Backend) error {
-	ctx := t.Context()
-	source := backend.Open(t)
-	t.Cleanup(func() { require.NoError(t, source.Close()) })
-	records := extendedReplayRecords()
-	completed := "2026-05-23T01:00:01.000Z"
-	for _, record := range records {
-		if status, ok := record.(*db.FederationSyncStatusExport); ok {
-			status.LastRelayPullSuccessAt = &completed
-		}
-	}
-	if err := source.ImportReplay(ctx, records, db.ImportOptions{}); err != nil {
-		return err
-	}
-	records, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
-	if err != nil {
-		return err
-	}
-	if err := store.ImportReplay(ctx, records, db.ImportOptions{}); err != nil {
-		return err
-	}
-	status, err := store.FederationSyncStatusByProject(ctx, 41)
-	if err != nil {
-		return err
-	}
-	require.NotNil(t, status.LastRelayPullSuccessAt)
-	assert.Equal(t, completed, status.LastRelayPullSuccessAt.Format("2006-01-02T15:04:05.000Z"))
-	return nil
-}
-
 func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
@@ -153,6 +123,8 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("read replay federation status: %w", err)
 	}
 	assert.Equal(t, "connection reset", pointerString(federationStatus.LastError))
+	require.NotNil(t, federationStatus.LastRelayPullSuccessAt)
+	assert.Equal(t, "2026-07-15T12:00:00.000Z", federationStatus.LastRelayPullSuccessAt.Format("2006-01-02T15:04:05.000Z"))
 	quarantine, err := store.ActiveFederationQuarantine(
 		ctx, project.ID, db.FederationQuarantineDirectionPull,
 	)
@@ -822,7 +794,7 @@ func extendedReplayRecords() []db.ImportRecord {
 			Actor: "sync-agent", Enabled: true, CreatedAt: created, UpdatedAt: created,
 		},
 		&db.FederationSyncStatusExport{
-			ProjectID: projectID, LastErrorAt: &issueSyncLastErrorAt, LastError: new("connection reset"),
+			ProjectID: projectID, LastErrorAt: &issueSyncLastErrorAt, LastError: new("connection reset"), LastRelayPullSuccessAt: &created,
 		},
 		&db.FederationQuarantineExport{
 			ID: 91, ProjectID: projectID, Direction: "pull", FirstEventID: 20, LastEventID: 21,

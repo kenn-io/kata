@@ -89,6 +89,7 @@ func TestFederationStatusSyncPresentation(t *testing.T) {
 			require.NoError(t, printFederationStatus(cmd, body))
 			if tc.relay {
 				require.Contains(t, human.String(), "inbound through:")
+				require.NotContains(t, human.String(), "last successful sync:")
 				require.Contains(t, human.String(), "last push success:")
 			} else {
 				require.NotContains(t, human.String(), "last push success:")
@@ -102,6 +103,7 @@ func TestFederationStatusSyncPresentation(t *testing.T) {
 			} else {
 				require.Contains(t, agent.String(), "last_sync=2026-05-23T12:00:00Z")
 				require.NotContains(t, agent.String(), "inbound_through=")
+				require.NotContains(t, agent.String(), "last_push_success=")
 			}
 		})
 	}

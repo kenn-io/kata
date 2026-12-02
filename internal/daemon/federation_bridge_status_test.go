@@ -169,10 +169,11 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 			require.NoError(t, json.Unmarshal(raw, &status))
 			require.Len(t, status.Statuses, 1)
 			require.True(t, status.Statuses[0].Relay)
+			require.Equal(t, want, status.Statuses[0].LastSuccessfulSyncAt)
 		}
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(-time.Hour)))
 		readWatermark(nil)
-		completed := at.Add(-30 * time.Minute).Truncate(time.Millisecond)
+		completed := at.Add(-90 * time.Minute).Truncate(time.Millisecond)
 		require.NoError(t, store.RecordFederationRelayPullSuccess(t.Context(), result.Project.ID, completed))
 		readWatermark(&completed)
 		require.NoError(t, store.RecordFederationSyncError(t.Context(), result.Project.ID, errors.New("upstream unavailable"), at))

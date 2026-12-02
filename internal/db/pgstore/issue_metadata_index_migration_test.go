@@ -16,8 +16,8 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// dropSchema56IssueMetadataIndex returns a fresh schema to its schema 55 shape.
-func dropSchema56IssueMetadataIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+// restoreSchema55Shape removes additions made after schema 55.
+func restoreSchema55Shape(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.federation_sync_status DROP COLUMN IF EXISTS last_relay_pull_success_at`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	dropSchema56IssueMetadataIndex(ctx, t, admin, schema)
+	restoreSchema55Shape(ctx, t, admin, schema)
 	_, err = admin.ExecContext(ctx, `UPDATE issue_metadata_index_upgrade.meta SET value='55' WHERE key='schema_version'`)
 	require.NoError(t, err)
 

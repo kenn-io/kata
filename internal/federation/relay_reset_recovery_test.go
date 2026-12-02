@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
@@ -168,15 +167,13 @@ func TestRelayResetDrainsPending(t *testing.T) {
 			require.NoError(t, err)
 			inbound, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Author: "root-agent", Title: "Delivery owed before reset"})
 			require.NoError(t, err)
-			before := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
-			require.NoError(t, replica.store.RecordFederationRelayPullSuccess(ctx, replica.project.ID, before))
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 			runner := &federation.Runner{DB: replica.store, Credentials: replica.credentials}
 			require.NoError(t, runner.RunOnce(ctx))
 			require.Positive(t, receiptPulls.Load())
 			status, err := replica.store.FederationSyncStatusByProject(ctx, replica.project.ID)
 			require.NoError(t, err)
-			require.True(t, before.Equal(*status.LastRelayPullSuccessAt))
+			require.Nil(t, status.LastRelayPullSuccessAt)
 			binding, err := replica.store.FederationBindingByProject(ctx, replica.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, int64(1), binding.RelayConfig.ResetEpoch)
@@ -190,7 +187,7 @@ func TestRelayResetDrainsPending(t *testing.T) {
 			}
 			status, err = replica.store.FederationSyncStatusByProject(ctx, replica.project.ID)
 			require.NoError(t, err)
-			require.True(t, status.LastRelayPullSuccessAt.After(before))
+			require.NotNil(t, status.LastRelayPullSuccessAt)
 			binding, err = replica.store.FederationBindingByProject(ctx, replica.project.ID)
 			require.NoError(t, err)
 			require.Greater(t, binding.RelayConfig.ResetEpoch, int64(1))

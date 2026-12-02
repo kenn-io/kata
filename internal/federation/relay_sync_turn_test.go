@@ -37,7 +37,8 @@ func TestRelayInboundWatermark(t *testing.T) {
 				}, 1)
 				handler := root.http.Config.Handler
 				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamReceipt && armed.Swap(false) {
+					handler.ServeHTTP(w, r)
+					if r.Method == http.MethodGet && r.URL.Query().Get("stream") == db.RelayStreamEvent && armed.Swap(false) {
 						issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Arrived during pull", Author: root.account})
 						at := time.Now().UTC().Truncate(time.Millisecond)
 						created <- struct {
@@ -55,7 +56,6 @@ func TestRelayInboundWatermark(t *testing.T) {
 							return
 						}
 					}
-					handler.ServeHTTP(w, r)
 				}))
 				t.Cleanup(proxy.Close)
 				root.http = proxy

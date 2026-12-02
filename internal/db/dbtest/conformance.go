@@ -1293,11 +1293,6 @@ var storageScenarios = []scenario{
 		run: checkSnapshotReplayExtendedState,
 	},
 	{
-		name:           "snapshot replay relay completion",
-		methods:        []string{"ImportReplay", "ExportFederationSyncStatus", "FederationSyncStatusByProject"},
-		runWithBackend: checkSnapshotReplayRelayCompletion,
-	},
-	{
 		name:    "snapshot replay rejects malformed retained status scan",
 		methods: []string{"ImportReplay", "CreateProject", "ProjectByUID", "IssueSyncBindingByProject"},
 		run:     checkSnapshotReplayRejectsMalformedRetainedStatusScan,
