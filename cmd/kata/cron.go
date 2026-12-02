@@ -49,7 +49,7 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 		case "workflow":
 			group.Long = "Manage reusable command or prompt steps. For issue stages with human approval, see docs/workflows/gated-workflows.md."
 		}
-		for _, action := range []string{"list", "show", "create", "update", "edit", "delete", "restore"} {
+		for _, action := range []string{"list", "show", "create", "update", "edit", "delete", "restore", "history"} {
 			group.AddCommand(newCronOperationCmd(resource, action))
 		}
 		if resource == "job" {
@@ -75,6 +75,8 @@ type cronCLIOptions struct {
 	includeDeleted                   bool
 	limit                            int64
 	beforeUID, jobUID                string
+	beforeEventUID                   string
+	diff                             bool
 	author                           *cronAuthorOptions
 }
 
@@ -127,6 +129,11 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		options.author = &cronAuthorOptions{}
 		options.author.register(command)
 	}
+	if action == "history" {
+		command.Flags().Int64Var(&options.limit, "limit", 20, "maximum versions in one page (1-100)")
+		command.Flags().StringVar(&options.beforeEventUID, "before-event-uid", "", "next_before_event_uid for the next live page")
+		command.Flags().BoolVar(&options.diff, "diff", false, "compare name, definition and deletion state against the next older available version")
+	}
 	if resource == "run" && action == "list" {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
@@ -148,6 +155,9 @@ admission before launching. Reads only; creates no cron state.`, "  kata cron ca
 		return `List the project's recorded runs, newest first. --job-uid lists one job's runs.
 For the next page, pass the response's next_before_uid as --before-uid.`,
 			"  " + cmd + " --json\n  " + cmd + " --job-uid <job-uid> --before-uid <run-uid> --json"
+	case "job history", "workflow history":
+		return "List locally retained " + resource + ` versions, newest first, with actor and time.
+A baseline has no known editor; history can be incomplete.`, "  " + cmd + " <" + resource + "-uid> --diff --json\n  " + cmd + " <" + resource + "-uid> --limit 20 --before-event-uid <event-uid> --json"
 	case "job inputs":
 		return "Show a job’s declared inputs, resolved values, and errors.", "  " + cmd + " <job-uid> --json"
 	case "run show":
@@ -243,7 +253,7 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("parent") && strings.TrimSpace(o.parent) == "" {
 		return cronCLIValidation("--parent must not be empty")
 	}
-	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID} {
+	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID, &o.beforeEventUID} {
 		if *value != "" {
 			normalized, err := normalizedCronCLIUID(*value)
 			if err != nil {
