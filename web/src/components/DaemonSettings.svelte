@@ -298,6 +298,7 @@
           <label for="backup-folder">Folder</label>
           <TextInput
             id="backup-folder"
+            class="backup-folder"
             block
             value={dir}
             placeholder="Blank turns backups off"
@@ -380,6 +381,11 @@
 
   .daemon-settings :global(.backup-keep) {
     width: 72px;
+  }
+
+  .daemon-settings :global(.backup-folder) {
+    padding-inline: 8px;
+    font-size: var(--font-size-md);
   }
 
   .settings-actions {
