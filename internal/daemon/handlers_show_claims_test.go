@@ -984,6 +984,7 @@ func TestShowIssueClaimHubRetryAfterSharedAcrossProjects(t *testing.T) {
 	spoke := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.FederationRetries = retries })
 	var calls atomic.Int64
 	var fresh db.Issue
+	var freshHubProjectID int64
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) == 1 {
 			w.Header().Set("Retry-After", "3600")
@@ -992,9 +993,11 @@ func TestShowIssueClaimHubRetryAfterSharedAcrossProjects(t *testing.T) {
 			return
 		}
 		now := time.Now().UTC()
+		claim := showIssueClaimOut(fresh, "fresh-holder", now)
+		claim.ProjectID = freshHubProjectID
 		_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{
 			Held: true, Holder: api.ClaimPrincipalOut{HolderInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", Holder: "fresh-holder", ClientKind: "cli"},
-			Claim: showIssueClaimOut(fresh, "fresh-holder", now), HubNow: now,
+			Claim: claim, HubNow: now,
 		})
 	}))
 	t.Cleanup(hub.Close)
@@ -1015,9 +1018,18 @@ func TestShowIssueClaimHubRetryAfterSharedAcrossProjects(t *testing.T) {
 				Claim: claim, HubNow: at,
 			}))
 		}
-		writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
+		hubProjectID := int64(42 + p)
+		_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+			HubProjectID: hubProjectID, HubProjectUID: project.UID, Enabled: true,
+		})
+		require.NoError(t, err)
+		require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{
+			HubURL: hub.URL, HubProjectID: hubProjectID, Token: "claim-token", Capabilities: "claim",
+		}))
 		allIssues = append(allIssues, issues...)
 		fresh = issues[0]
+		freshHubProjectID = hubProjectID
 	}
 	for _, issue := range allIssues {
 		result := getShowIssueClaimBody(t, spoke, issue.ProjectID, issue.ShortID)

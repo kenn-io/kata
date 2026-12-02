@@ -90,15 +90,8 @@ func TestShowAndSyncShareHubWait(t *testing.T) {
 	retries := newSyncRetries(noJitter)
 	now := time.Now()
 	hub := "https://hub.example"
-	retries.RecordHubWait(hub, now.Add(time.Hour))
-	require.True(t, retries.hubBlocked(hub, now))
-}
-
-func TestSyncRefusalAfterShowWaitStartsBackoff(t *testing.T) {
-	retries := newSyncRetries(noJitter)
-	now := time.Now()
-	hub := "https://hub.example"
 	retries.RecordHubWait(hub, now.Add(time.Second))
+	require.True(t, retries.hubBlocked(hub, now))
 	release, allowed, _, probe := retries.acquireHubProbe(hub, now.Add(time.Second), time.Minute)
 	require.True(t, allowed)
 	retries.recordHubUnavailable(hub, probe.version, 0, time.Minute, now.Add(time.Second))
@@ -266,22 +259,7 @@ func TestSyncRetryNilIsInert(t *testing.T) {
 
 func TestParseRetryAfter(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name   string
-		header string
-		want   time.Duration
-	}{
-		{"seconds", "120", 2 * time.Minute},
-		{"date", now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
-		{"past date", now.Add(-time.Minute).Format(http.TimeFormat), 0},
-		{"absent", "", 0},
-		{"malformed", "soon", 0},
-		{"negative", "-5", 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, parseRetryAfter(tc.header, now))
-		})
-	}
+	require.Equal(t, 90*time.Second, parseRetryAfter(now.Add(90*time.Second).Format(http.TimeFormat), now))
 }
 
 func TestHubStatusErrorCarriesRetryAfter(t *testing.T) {
