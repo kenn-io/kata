@@ -71,10 +71,6 @@ func fillStorageError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, kitvec.ErrStale) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errDispatchDeferred) {
-		return err
-	}
 	return fmt.Errorf("%w: %w", ErrFillStorage, err)
 }
 

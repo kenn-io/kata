@@ -50,26 +50,6 @@
 
   let settingsView: HTMLDivElement | undefined = $state()
   let tabList: HTMLDivElement | undefined = $state()
-  let moreTabs = $state(false)
-  let tabHeight = $state(0)
-  $effect(() => {
-    const list = tabList
-    void tabs
-    if (!list) return
-    const update = () => {
-      moreTabs = list.scrollLeft + list.clientWidth < list.scrollWidth - 1
-      tabHeight = list.offsetHeight
-    }
-    const observer = new ResizeObserver(update)
-    observer.observe(list)
-    for (const tab of list.children) observer.observe(tab)
-    list.addEventListener('scroll', update, { passive: true })
-    update()
-    return () => {
-      observer.disconnect()
-      list.removeEventListener('scroll', update)
-    }
-  })
   $effect(() => {
     void tabs
     // Selection effects can run after arrow keys move focus to an unselected tab.
@@ -133,18 +113,10 @@
       {/snippet}
     </Tabs>
   </div>
-  {#if moreTabs}
-    <div
-      class="settings-tabs-fade"
-      style:height={`${Math.max(0, tabHeight - 1)}px`}
-      aria-hidden="true"
-    ></div>
-  {/if}
 </div>
 
 <style>
   .settings-view {
-    position: relative;
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
@@ -152,10 +124,6 @@
     min-height: 0;
     overflow: hidden;
     background: var(--bg-surface);
-  }
-
-  .settings-tabs-fade {
-    display: none;
   }
 
   .settings-heading {
@@ -274,16 +242,6 @@
   }
 
   @media (max-width: 760px) {
-    .settings-tabs-fade {
-      display: block;
-      position: absolute;
-      z-index: 2;
-      top: 0;
-      right: 0;
-      width: 32px;
-      background: linear-gradient(to right, transparent, var(--bg-surface));
-      pointer-events: none;
-    }
     .settings-heading {
       display: none;
     }
@@ -293,8 +251,6 @@
       box-sizing: border-box;
       padding-inline: var(--layout-inset);
       scroll-padding-inline: var(--layout-inset);
-      padding-right: 32px;
-      scroll-padding-right: 32px;
     }
   }
 </style>

@@ -296,15 +296,13 @@
             <Notice variant="inline" live tone="warning" icon={warningIcon}>
               Couldn't prepare some tasks. Kata keeps trying.
             </Notice>
-            {#if status?.indexing?.cause || waiting > 0}
+            {#if status?.indexing?.cause}
               <Disclosure
                 variant="plain"
                 title={detailsOpen ? 'Hide details' : 'Show details'}
                 bind:open={detailsOpen}
               >
-                {#if status?.indexing?.cause}
-                  <p class="settings-note">{status.indexing.cause}</p>
-                {/if}
+                <p class="settings-note">{status.indexing.cause}</p>
                 {#if waiting > 0}
                   <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
                 {/if}

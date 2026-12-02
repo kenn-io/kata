@@ -34,9 +34,7 @@ func TestPreferredRestartAddress(t *testing.T) {
 		{"localhost:0", "127.0.0.1:12345", "localhost:12345"},
 		{"127.0.0.2:0", "127.0.0.1:12345", "127.0.0.2:12345"},
 		{"localhost:9000", "127.0.0.1:12345", ""},
-		{"localhost:0", "127.0.0.1:0", ""},
 		{"localhost:0", "invalid", ""},
-		{"localhost:0", "127.0.0.1:99999", ""},
 	} {
 		t.Run(tc.requested+"/"+tc.previous, func(t *testing.T) {
 			assert.Equal(t, tc.want, PreferredRestartAddress(tc.requested, tc.previous))

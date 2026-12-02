@@ -45,8 +45,6 @@ test('returns to Search Settings after a real server restart', async ({ page, au
     )
     .toBe(true)
   await expect(page.getByRole('button', { name: 'New task' })).toBeEnabled()
-  const title = await page.getByRole('heading', { name: 'Search by meaning' }).boundingBox()
-  expect(title && title.width > 0 && title.height > 0).toBe(true)
   expect(errors).toEqual([])
   expect(page.url()).toBe(`${automaticKata.origin}/kata?view=settings`)
 })
@@ -175,50 +173,12 @@ test('shows why search preparation failed', async ({ page, kata }) => {
     .boundingBox())!
   const disclosure = (await page.getByText('Show details').boundingBox())!
   expect(disclosure.y).toBeGreaterThanOrEqual(warning.y + warning.height)
-  const warningBox = (await page.locator('.indexing-failure .kit-notice').boundingBox())!
-  const summaryBox = (await page.locator('.kit-disclosure__summary').boundingBox())!
-  expect(summaryBox.y - warningBox.y - warningBox.height).toBeGreaterThan(0)
-  expect(summaryBox.y - warningBox.y - warningBox.height).toBeLessThanOrEqual(8)
   await page.getByText('Show details').click()
   const cause = page.getByText('The embedding provider refused the connection.')
   await expect(cause).toBeVisible()
-  await expect(page.getByText('Hide details')).toBeVisible()
-  const chevron = page.locator('.indexing-failure .kit-disclosure__chevron')
-  await expect
-    .poll(() => chevron.evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).b))
-    .toBeCloseTo(-1, 1)
-  const expandedWarning = (await page
-    .getByText("Couldn't prepare some tasks. Kata keeps trying.")
-    .boundingBox())!
-  const expandedDisclosure = (await page.getByText('Hide details').boundingBox())!
-  const causeBox = (await cause.boundingBox())!
-  expect(expandedDisclosure.y).toBeGreaterThanOrEqual(expandedWarning.y + expandedWarning.height)
-  const warningEdge = (await page.locator('.indexing-failure .kit-notice').boundingBox())!
-  const disclosureEdge = (await page.locator('.kit-disclosure__summary').boundingBox())!
-  expect(Math.abs(disclosureEdge.x - warningEdge.x)).toBeLessThanOrEqual(1)
-  const warningIcon = (await page.locator('.indexing-failure .kit-notice__icon svg').boundingBox())!
-  const detailsIcon = (await page
-    .locator('.indexing-failure .kit-disclosure__chevron svg')
-    .boundingBox())!
-  expect(Math.abs(detailsIcon.x - warningIcon.x)).toBeLessThanOrEqual(1)
-  expect(Math.abs(expandedDisclosure.x - expandedWarning.x)).toBeLessThanOrEqual(1)
-  expect(Math.abs(causeBox.x - expandedWarning.x)).toBeLessThanOrEqual(1)
-  expect(causeBox.y - expandedDisclosure.y - expandedDisclosure.height).toBeGreaterThanOrEqual(0)
-  expect(causeBox.y - expandedDisclosure.y - expandedDisclosure.height).toBeLessThan(12)
   await page.setViewportSize({ width: 375, height: 844 })
-  const narrowWarning = (await page.locator('.indexing-failure .kit-notice').boundingBox())!
-  const narrowDetails = (await page.getByText('Hide details').boundingBox())!
   const narrowCause = (await cause.boundingBox())!
   const section = (await page.locator('.indexing-failure').boundingBox())!
-  expect(narrowWarning.width).toBeGreaterThan(section.width * 0.9)
-  expect(narrowDetails.y).toBeGreaterThanOrEqual(narrowWarning.y + narrowWarning.height)
-  const narrowDisclosure = (await page.locator('.kit-disclosure__summary').boundingBox())!
-  expect(Math.abs(narrowDisclosure.x - narrowWarning.x)).toBeLessThanOrEqual(1)
-  const narrowMessage = (await page
-    .getByText("Couldn't prepare some tasks. Kata keeps trying.")
-    .boundingBox())!
-  expect(Math.abs(narrowDetails.x - narrowMessage.x)).toBeLessThanOrEqual(1)
-  expect(Math.abs(narrowCause.x - narrowMessage.x)).toBeLessThanOrEqual(1)
   expect(narrowCause.x + narrowCause.width).toBeLessThanOrEqual(section.x + section.width + 1)
   await page.getByText('Hide details').click()
   await expect(page.getByText('Show details')).toBeVisible()

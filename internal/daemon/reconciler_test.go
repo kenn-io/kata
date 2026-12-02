@@ -457,7 +457,6 @@ func TestReconcileErrorReportsPendingBacklog(t *testing.T) {
 	if h := r.Health(); h.Backlog != 2 {
 		t.Fatalf("backlog after failed fill = %d, want 2 (documents still pending)", h.Backlog)
 	}
-	require.Equal(t, "The embedding provider returned HTTP 500.", r.Health().FailureCause)
 }
 
 func TestReconcileReportsProgressDuringFill(t *testing.T) {

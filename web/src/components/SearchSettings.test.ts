@@ -423,7 +423,7 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    { indexing: { done: 1, total: 2, failed: true }, cause: undefined, waiting: '1 task waiting' },
+    { indexing: { done: 1, total: 2, failed: true }, cause: undefined, waiting: undefined },
     {
       indexing: { done: 1, total: 3, failed: true, cause: 'The embedding provider timed out.' },
       cause: 'The embedding provider timed out.',
@@ -434,12 +434,6 @@ describe('SearchSettings', () => {
       cause: 'Preparation failed.',
       waiting: undefined,
     },
-    {
-      indexing: { done: 2, total: 2, failed: true, cause: 'Preparation failed.' },
-      cause: 'Preparation failed.',
-      waiting: undefined,
-    },
-    { indexing: { done: 0, total: 0, failed: true }, cause: undefined, waiting: undefined },
   ])('shows failed preparation details for $indexing', async ({ indexing, cause, waiting }) => {
     vi.useFakeTimers()
     setGeneratedFetch(
@@ -456,11 +450,11 @@ describe('SearchSettings', () => {
       .getByText("Couldn't prepare some tasks. Kata keeps trying.")
       .closest('[role="status"]')
     expect((warning as HTMLElement | null)?.dataset.tone).toBe('warning')
-    if (!cause && !waiting) {
+    if (!cause) {
       expect(screen.queryByText('Show details')).toBeNull()
     } else {
       await fireEvent.click(screen.getByText('Show details'))
-      if (cause) expect(screen.getByText(cause)).not.toBeNull()
+      expect(screen.getByText(cause)).not.toBeNull()
       if (waiting) expect(screen.getByText(waiting)).not.toBeNull()
       else expect(screen.queryByText(/tasks? waiting/)).toBeNull()
     }

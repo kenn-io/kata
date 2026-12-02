@@ -33,11 +33,7 @@ func PreferredRestartAddress(address, previous string) string {
 	if err != nil {
 		return ""
 	}
-	n, err := strconv.Atoi(previousPort)
-	if err != nil || n < 1 || n > 65535 {
-		return ""
-	}
-	return net.JoinHostPort(host, strconv.Itoa(n))
+	return net.JoinHostPort(host, previousPort)
 }
 
 // WebEndpoint is either a browser-owned listener or the daemon's shared TCP
