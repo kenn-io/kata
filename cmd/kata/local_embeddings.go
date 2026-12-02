@@ -125,6 +125,7 @@ type searchConfigError struct{ error }
 func (e searchConfigError) Unwrap() error { return e.error }
 
 var errSearchProviderOverride = errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
+var errDanglingConfigLink = errors.New("is a symlink to a missing file; create its target or remove the link, then rerun")
 
 func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string, error) {
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
@@ -314,7 +315,7 @@ func readLocalEmbeddingsConfig(path string) ([]byte, bool, error) {
 		return data, err == nil, err
 	}
 	if _, err := os.Lstat(path); err == nil { // #nosec G703 -- inspect the same operator-selected configuration path
-		return nil, false, fmt.Errorf("configuration %q is a symlink to a missing file; create its target or remove the link, then rerun", path)
+		return nil, false, fmt.Errorf("configuration %q %w", path, errDanglingConfigLink)
 	}
 	return []byte{}, false, nil
 }
@@ -627,6 +628,8 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		if err != nil {
 			if errors.Is(err, errSearchProviderOverride) {
 				failure = "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."
+			} else if errors.Is(err, errDanglingConfigLink) {
+				failure = "The config.toml link points to a missing file. Create its target or remove the link, then try again."
 			} else if _, ok := errors.AsType[searchConfigError](err); ok {
 				failure = "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."
 			}
