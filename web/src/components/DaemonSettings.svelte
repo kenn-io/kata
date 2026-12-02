@@ -236,7 +236,9 @@
       ? message.charAt(0).toUpperCase() + message.slice(1) + (/[.!?]$/.test(message) ? '' : '.')
       : "Couldn't save. Try again."
     const field = failure?.error?.data?.field
-    refused = response?.status === 422 && typeof field === 'string' ? field : undefined
+    // The daemon reports field errors as 400; the generated type still says 422.
+    const status: number | undefined = response?.status
+    refused = (status === 400 || status === 422) && typeof field === 'string' ? field : undefined
   }
 
   function edited(): void {
@@ -367,6 +369,16 @@
         </div>
         {#if keepNote}
           <p class="settings-note settings-indent">{keepNote}</p>
+        {/if}
+        {#if settings.backup.error}
+          <div class="settings-indent">
+            <Notice
+              variant="inline"
+              tone="error"
+              icon={errorIcon}
+              message={`Last backup failed: ${settings.backup.error}`}
+            />
+          </div>
         {/if}
         {@render footer()}
       </div>

@@ -221,6 +221,7 @@ describe('DaemonSettings', () => {
   })
 
   test.each([
+    [400, 'backup folder must be absolute', 'backup.dir'],
     [422, 'backup folder must be absolute', 'backup.dir'],
     [500, 'apply failed', undefined],
   ])('reports a save failure %s and keeps the draft', async (status, message, field) => {
@@ -230,7 +231,7 @@ describe('DaemonSettings', () => {
         ? Response.json(
             {
               error: {
-                code: status === 422 ? 'validation' : 'internal',
+                code: status === 500 ? 'internal' : 'validation',
                 message,
                 ...(field ? { data: { field } } : {}),
               },
@@ -247,9 +248,25 @@ describe('DaemonSettings', () => {
     expect(
       screen.getByText(message.charAt(0).toUpperCase() + message.slice(1) + '.'),
     ).not.toBeNull()
-    if (field) expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).toBe(field ? 'true' : null)
     expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/b')
     expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
+  })
+
+  test("shows the scheduler's backup error until it clears", async () => {
+    vi.useFakeTimers()
+    let current = settings({
+      backup: { dir: '/srv/b', interval: '24h', retain: '5', error: 'open /srv/b: no such file' },
+    })
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json(current))
+    render(DaemonSettings, { props: { part: 'backups', postFetch: fetcher } })
+    await settle()
+    expect(screen.getByText('Last backup failed: open /srv/b: no such file')).not.toBeNull()
+
+    current = settings({ backup: { dir: '/srv/b', interval: '24h', retain: '5' } })
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(screen.queryByText(/Last backup failed/)).toBeNull()
   })
 
   test('shows a load failure and tries again', async () => {
