@@ -1078,6 +1078,16 @@ func RestrictFoldProjectWhere(p *FoldProjection, projectUID string, keep func(st
 // ClearFederatedMovedIssueHistory removes every contributing stream for issues
 // being reset. Keeping a former source baseline would recreate a purged issue.
 func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, postgres bool) error {
+	// A reset can remove the latest event, including history filed elsewhere.
+	// Retain that cursor in the same transaction before deleting those events.
+	var projectUID string
+	var newest int64
+	if err := tx.QueryRowContext(ctx, `SELECT uid,COALESCE((SELECT MAX(id) FROM events),0) FROM projects WHERE id=$1`, projectID).Scan(&projectUID, &newest); err != nil {
+		return err
+	}
+	if err := retainAttributionUIResetCursor(ctx, tx, projectUID, newest); err != nil {
+		return err
+	}
 	// Only quarantines covering subject events being removed block this reset;
 	// unrelated quarantined work in a contributing stream remains independent.
 	rows, err := tx.QueryContext(ctx, `SELECT q.event_uids FROM federation_quarantine q

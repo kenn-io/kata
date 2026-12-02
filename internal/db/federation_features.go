@@ -361,9 +361,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 	movedFrom, candidates := federationCandidates(postgres)
 	candidates = strings.ReplaceAll(candidates, "$3", `(SELECT uid FROM projects WHERE id=$1)`)
 	query := `WITH bounds AS (SELECT COALESCE(MAX(id),0) AS newest FROM events)
- SELECT p.uid, bounds.newest, CASE WHEN bounds.newest<$2 THEN (SELECT MAX(cursor) FROM (
- SELECT bounds.newest AS cursor UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM purge_log
- UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM project_purge_log) history) ELSE bounds.newest END,
+ SELECT p.uid, bounds.newest, CASE WHEN bounds.newest<$2 THEN (` + UIEventCursorSQL + `) ELSE bounds.newest END,
  EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=p.id),
  EXISTS(SELECT 1 FROM purge_log WHERE project_id=p.id AND purge_reset_after_event_id>$2) OR
  EXISTS(SELECT 1 FROM project_purge_log WHERE project_id=p.id AND purge_reset_after_event_id>$2) OR
