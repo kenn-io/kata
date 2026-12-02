@@ -101,11 +101,11 @@
     const all =
       typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
     const names = [...new Set([local, 'UTC', ...all, timezone].filter(Boolean))]
-    return [{ name: '', label: 'UTC (default)' }, ...names.map((name) => ({
+    return names.map((name) => ({
       name,
       label: name,
       ...(name === local ? { meta: 'This browser' } : {}),
-    }))]
+    }))
   }
 
   function adopt(current: DaemonSettings): void {
@@ -274,7 +274,9 @@
         <Typeahead
           options={zones}
           value={timezone}
-          fallbackLabel="UTC (default)"
+          fallbackLabel="Not set"
+          allowClear
+          clearLabel="Not set"
           placeholder="Time zone"
           {disabled}
           onselect={(value) => {

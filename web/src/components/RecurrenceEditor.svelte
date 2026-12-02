@@ -87,7 +87,7 @@
     { value: '5', label: '5th' },
     { value: '-1', label: 'Last' },
   ]
-  const timezoneOptions = [
+  const listedTimezones = [
     { value: 'System default', label: 'System default' },
     { value: 'UTC', label: 'UTC' },
     { value: 'America/Chicago', label: 'America/Chicago' },
@@ -97,6 +97,12 @@
     { value: 'Europe/Berlin', label: 'Europe/Berlin' },
     { value: 'Asia/Tokyo', label: 'Asia/Tokyo' },
   ]
+  // A zone chosen elsewhere stays shown as itself, not as System default.
+  let timezoneOptions = $derived(
+    listedTimezones.some((option) => option.value === timezone)
+      ? listedTimezones
+      : [...listedTimezones, { value: timezone, label: timezone }],
+  )
   const priorityOptions = [
     { value: '', label: '(none)' },
     { value: '0', label: 'P0' },

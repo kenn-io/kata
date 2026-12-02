@@ -67,7 +67,7 @@ describe('DaemonSettings', () => {
     await settle()
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: UTC (default)' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Not set' }))
     await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
       target: { value: 'Europe/Paris' },
     })
@@ -87,7 +87,7 @@ describe('DaemonSettings', () => {
     render(DaemonSettings, { props: { part: 'general', postFetch: server.fetcher } })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Europe/Paris' }))
-    await fireEvent.mouseDown(screen.getByRole('option', { name: 'UTC (default)' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: 'Not set' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
     expect(server.puts).toEqual([{ timezone: '' }])
@@ -210,6 +210,6 @@ describe('DaemonSettings', () => {
     fail = false
     await fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await settle()
-    expect(screen.getByRole('button', { name: 'Time zone: UTC (default)' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Time zone: Not set' })).not.toBeNull()
   })
 })

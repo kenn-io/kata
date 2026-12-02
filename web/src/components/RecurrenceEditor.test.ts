@@ -591,6 +591,28 @@ describe('RecurrenceEditor — edit diff', () => {
     expect(onPatch.mock.calls[0]![1]).toEqual({ actor: 'user-a', template: { title: 'New title' } })
   })
 
+  test('an explicit unlisted time zone stays shown and kept', async () => {
+    const onPatch = vi.fn().mockResolvedValue(undefined)
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: {
+          kind: 'edit',
+          recurrence: { ...sample, timezone: 'Asia/Kolkata' },
+          etag: '"rev-1"',
+        },
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate: vi.fn(),
+        onPatch,
+      },
+    })
+    expectDropdown('Timezone', 'Asia/Kolkata')
+    await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'New title' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onPatch.mock.calls[0]![1]).toEqual({ actor: 'user-a', template: { title: 'New title' } })
+  })
+
   test('schedule-only edit preserves template body whitespace', async () => {
     const onPatch = vi.fn().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
