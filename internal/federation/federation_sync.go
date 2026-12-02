@@ -2731,9 +2731,6 @@ func retryPendingClaim(
 				}
 				return statusErr
 			}
-			if !waiting && !hubUnavailable(statusErr.StatusCode) {
-				return errors.Join(err, store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now))
-			}
 		}
 		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now)
 	}

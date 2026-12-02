@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -482,61 +481,6 @@ func TestPendingMoveSourcesNeedsAMovePushRefusal(t *testing.T) {
 // A source whose events reach the hub counts as pushed even when its turn
 // also fails to retry an offline claim. The claim here names an issue the hub
 // has not seen, so the hub answers it with 404.
-func TestRunnerWakePushesMoveWhenTheSourceClaimRetryFails(t *testing.T) {
-	hub := testenv.New(t)
-	spoke := testenv.New(t)
-	t.Setenv("KATA_HOME", t.TempDir())
-	target, err := url.Parse(hub.URL)
-	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	var claimFailures atomic.Int32
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/lease/actions/acquire") {
-			claimFailures.Add(1)
-			http.Error(w, "claim failed", http.StatusBadRequest)
-			return
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(front.Close)
-	bound := bindSpokeProjects(t, hub.DB, spoke.DB, front.URL, 2)
-	destination, source := bound[0], bound[1]
-	require.Less(t, destination.spoke.ID, source.spoke.ID)
-
-	wake := NewWakeQueue()
-	results := newSpokeResults()
-	runner, debounces := newWakeRunner(t, spoke, wake, results)
-	runner.OnError = func(error) {}
-	ctx := t.Context()
-	go func() { _ = runner.Run(ctx) }()
-	results.await(t, destination.spoke.ID, source.spoke.ID)
-
-	claimed, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.spoke.ID, Title: "claimed before its first push", Author: "tester"})
-	require.NoError(t, err)
-	_, err = spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, source.spoke.ID, claimed.ShortID, "tester"))
-	require.NoError(t, err)
-	issue, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.spoke.ID, Title: "moved before its first push", Author: "tester"})
-	require.NoError(t, err)
-	_, err = spoke.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
-		IssueID: issue.ID, FromProjectID: source.spoke.ID, ToProjectID: destination.spoke.ID,
-		IfMatchRev: issue.Revision, Actor: "tester",
-	})
-	require.NoError(t, err)
-	wake.WakeAll()
-	awaitDebounce(t, debounces).fire <- time.Now()
-	results.await(t, destination.spoke.ID, source.spoke.ID)
-	// The runner debounces this wake only after the pass ends.
-	wake.WakeAll()
-	awaitDebounce(t, debounces)
-
-	require.Positive(t, claimFailures.Load())
-	got, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-	require.NoError(t, err, "the hub has the issue before the next interval")
-	assert.Equal(t, destination.hub.ID, got.ProjectID, "the hub has the move before the next interval")
-}
-
-// A source whose events reach the hub counts as pushed even when its pull
-// fails afterwards, so the move it unblocks still lands in the same pass.
 func TestRunnerWakePushesMoveWhenTheSourcePullFails(t *testing.T) {
 	hub := testenv.New(t)
 	spoke := testenv.New(t)

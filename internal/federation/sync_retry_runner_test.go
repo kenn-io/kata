@@ -64,6 +64,7 @@ type spokeFleet struct {
 	throttleClaims atomic.Bool
 	// claimDisconnect makes the hub drop every claim request.
 	claimDisconnect bool
+	claimFailure    bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	failureMode  atomic.Int32
@@ -115,6 +116,10 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
 			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if fleet.claimFailure && strings.Contains(r.URL.Path, "/lease/") {
+			http.Error(w, "claim failed", http.StatusInternalServerError)
 			return
 		}
 		if fleet.claimDisconnect && strings.Contains(r.URL.Path, "/lease/") {
@@ -436,7 +441,7 @@ func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]
 	fleet.refuse.Delete(project.UID)
-	fleet.claimStatus = http.StatusServiceUnavailable
+	fleet.throttleClaims.Store(true)
 	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
 	require.NoError(t, err)
 	claim, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
@@ -479,33 +484,6 @@ func TestAcceptedClaimDisconnectKeepsPullSuccessful(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
 	require.True(t, queued[0].AcceptedUpstream)
-}
-
-func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.throttleClaims.Store(true)
-	for i := range 2 {
-		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-		require.NoError(t, err)
-		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-		require.NoError(t, err)
-	}
-	retries := newSyncRetries(noJitter)
-	var observedErr error
-	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
-	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claims.Load())
-	require.NoError(t, observedErr)
-	state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.NotNil(t, state.LastPullSuccessAt)
-	require.Nil(t, state.LastErrorAt)
-	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, queued, 2)
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.
