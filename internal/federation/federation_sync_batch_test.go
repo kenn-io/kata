@@ -48,11 +48,13 @@ func TestFederationPushIngestBatchEndsOrdinaryBatchAtTarget(t *testing.T) {
 }
 
 func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
-	projectUID, issueUID := mustTestUID(t), mustTestUID(t)
+	projectUID := mustTestUID(t)
 	allocated := func(n int) int64 {
 		events := make([]db.Event, n)
 		for i := range events {
-			events[i] = syncTestEvent(t, int64(i+1), projectUID, "spoke-project", &issueUID, "issue.created", `{"title":"example","status":"open"}`)
+			issueUID := mustTestUID(t)
+			payload := `{"uid":"` + issueUID + `","short_id":"` + shortIDForSyncTest(issueUID) + `","title":"example","body":"","author":"agent","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`
+			events[i] = syncTestEvent(t, int64(i+1), projectUID, "spoke-project", &issueUID, "issue.created", payload)
 		}
 		result := testing.Benchmark(func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
