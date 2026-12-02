@@ -77,6 +77,7 @@ func explainedEventPage(t *testing.T, tx *sql.Tx, visited *float64) func(string,
 }
 
 type federationPagePlan struct {
+	NodeType  string               `json:"Node Type"`
 	Relation  string               `json:"Relation Name"`
 	Rows      float64              `json:"Actual Rows"`
 	Loops     float64              `json:"Actual Loops"`
@@ -94,6 +95,18 @@ func (p federationPagePlan) visitedEvents() float64 {
 		rows += child.visitedEvents()
 	}
 	return rows
+}
+
+func (p federationPagePlan) hasSeqScanOnEvents() bool {
+	if p.NodeType == "Seq Scan" && p.Relation == "events" {
+		return true
+	}
+	for _, child := range p.Plans {
+		if child.hasSeqScanOnEvents() {
+			return true
+		}
+	}
+	return false
 }
 
 // A federation fold reads the project's history plus moved issues' history
@@ -196,6 +209,102 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 			require.Equal(t, after+stride, events[0].ID)
 			t.Logf("%.0f event rows visited", visited)
 			require.LessOrEqual(t, visited, float64(16), "bulk histories must cost a small multiple of the page size")
+		})
+	}
+}
+
+// A scoped federation fold must drive from idx_events_issue_uid_id and never
+// sequentially scan events from unrelated projects, with or without ANALYZE.
+func TestPGFederationFoldScopedUnrelatedProjectBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	_, err := store.ExecContext(ctx, `ALTER TABLE events SET (autovacuum_enabled=false)`)
+	require.NoError(t, err)
+
+	project, err := store.CreateProject(ctx, "scoped-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "target", Author: "tester"})
+	require.NoError(t, err)
+	unrelated, err := store.CreateProject(ctx, "unrelated-project")
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
+ SELECT lpad(x::text,26,'0'),$1,$2,'unrelated-project','01U' || lpad(x::text,23,'0'),'issue.updated','tester',
+ json_build_object('issue_uid','01U' || lpad(x::text,23,'0'),'title','noise')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,15000) n(x)`, store.InstanceUID(), unrelated.ID, strings.Repeat("d", 64))
+	require.NoError(t, err)
+
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			_, err = store.ExecContext(ctx, `ANALYZE`)
+			require.NoError(t, err)
+		}
+		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
+			query, args := pgstore.FederationFoldEventsScopedQueryForTest(project.ID, nil, []string{issue.UID})
+			var raw []byte
+			require.NoError(t, store.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+query, args...).Scan(&raw))
+			var plans []struct{ Plan federationPagePlan }
+			require.NoError(t, json.Unmarshal(raw, &plans))
+			visited := plans[0].Plan.visitedEvents()
+			t.Logf("15k unrelated events: %.0f event rows visited", visited)
+			require.False(t, plans[0].Plan.hasSeqScanOnEvents(), "scoped fold must not Seq Scan events")
+			require.LessOrEqual(t, visited, float64(200), "scoped fold must skip unrelated project events")
+		})
+	}
+}
+
+// Folding a single moved issue must not scan the 20,000 retained history rows
+// of unrelated moved issues in the former project.
+func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	ctx := t.Context()
+	store, _ := openConformanceStore(t)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	_, err := store.ExecContext(ctx, `ALTER TABLE events SET (autovacuum_enabled=false)`)
+	require.NoError(t, err)
+
+	source, err := store.CreateProject(ctx, "source-project")
+	require.NoError(t, err)
+	dest, err := store.CreateProject(ctx, "dest-project")
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `INSERT INTO issues(uid,short_id,project_id,title,author,created_at,updated_at)
+ SELECT lpad(x::text,26,'0'),lpad(x::text,8,'0'),$1,'Moved issue','tester','2026-05-23T12:00:00.000Z','2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,2000) n(x)`, dest.ID)
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
+ SELECT lpad(x::text,26,'0'),$1,$2,'source-project',lpad((1+(x-1)%2000)::text,26,'0'),'issue.updated','tester',
+ json_build_object('issue_uid',lpad((1+(x-1)%2000)::text,26,'0'),'title','Retained work')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,20000) n(x)`, store.InstanceUID(), source.ID, strings.Repeat("a", 64))
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
+ SELECT lpad((x+20000)::text,26,'0'),$1,$2,'dest-project',lpad(x::text,26,'0'),'issue.moved','tester',
+ json_build_object('issue_uid',lpad(x::text,26,'0'),'from_project_uid',$3::text,'from_short_id',lpad(x::text,8,'0'),'to_project_uid',$4::text,'to_short_id',lpad(x::text,8,'0'),'updated_at','2026-05-23T12:00:00.000Z')::text,x+20000,0,$5,'2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,2000) n(x)`, store.InstanceUID(), dest.ID, source.UID, dest.UID, strings.Repeat("b", 64))
+	require.NoError(t, err)
+
+	const subject = "00000000000000000000000001"
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			_, err = store.ExecContext(ctx, `ANALYZE`)
+			require.NoError(t, err)
+		}
+		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
+			query, args := pgstore.FederationFoldEventsScopedQueryForTest(dest.ID, nil, []string{subject})
+			var raw []byte
+			require.NoError(t, store.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+query, args...).Scan(&raw))
+			var plans []struct{ Plan federationPagePlan }
+			require.NoError(t, json.Unmarshal(raw, &plans))
+			visited := plans[0].Plan.visitedEvents()
+			t.Logf("20k former history / 2k moves: %.0f event rows visited", visited)
+			require.False(t, plans[0].Plan.hasSeqScanOnEvents(), "scoped moved fold must not Seq Scan events")
+			// Dest has 2,000 events (project.% leg scans idx_events_project until Slice 3's partial index)
+			// plus ~11 rows for subject; the 20,000 source-project rows must be skipped.
+			require.LessOrEqual(t, visited, float64(2500), "scoped fold must skip unrelated former-project history")
 		})
 	}
 }
