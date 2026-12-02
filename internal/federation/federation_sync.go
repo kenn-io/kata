@@ -168,7 +168,7 @@ func syncFederationOnceWithPulledEvents(
 	binding = current
 	for {
 		pushThisTurn := allowPush && binding.PushEnabled
-		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, nil, credentialStores...)
+		remaining, _, err := syncFederationOnceWithFence(ctx, store, binding, creds, pushThisTurn, opts, onPulledEvents, nil, &relaySyncTurn{}, credentialStores...)
 		if err != nil || !remaining {
 			return err
 		}
@@ -241,9 +241,6 @@ func syncFederationOnceWithFence(
 		return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 	}
 	if binding.RelayConfig != nil {
-		if turn == nil {
-			turn = &relaySyncTurn{}
-		}
 		if err := syncRelayBinding(ctx, store, binding, hubProjectID, client, onPulledEvents, validateLease, turn); err != nil {
 			if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 				return false, false, leaseErr
