@@ -71,7 +71,7 @@ func TestWebDaemonGatewayAppliesWebLocalProjectPolicyBeforeForwarding(t *testing
 		if r.URL.Path == "/api/v1/instance" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"web_ui_contract_version": cmp.Or(test.contract, api.UISnapshotContractVersion),
+				"web_ui_contract_version": api.UISnapshotContractVersion,
 				"web_ui_capabilities": api.UICapabilities{
 					Writable: true, Updates: "poll", ActorPolicy: "request",
 				},
@@ -477,7 +477,7 @@ func TestWebDaemonGatewayChecksTargetAuthorityBeforeMutation(t *testing.T) {
 					capabilityReads++
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"web_ui_contract_version": api.UISnapshotContractVersion,
+						"web_ui_contract_version": cmp.Or(test.contract, api.UISnapshotContractVersion),
 						"web_ui_capabilities":     test.capabilities,
 					})
 					return
