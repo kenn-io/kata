@@ -31,57 +31,52 @@ func (s *Store) IngestFederationEvents(
 	// Take the ownership/policy epoch before project and enrollment locks. A
 	// local move takes the same epoch exclusively before changing issue owners.
 	original := ctx
-	ctx = db.WithTransactionFence(ctx, func(fenceCtx context.Context, tx db.Transaction) error {
-		if moveBatch {
-			if err := lockProjectAccessExclusive(fenceCtx, tx); err != nil {
-				return err
-			}
-		} else if err := lockProjectAccess(fenceCtx, tx); err != nil {
-			return err
-		}
-		return db.ApplyTransactionFence(original, tx)
-	})
 	if len(params.Events) == 0 {
-		return s.negotiateEmptyFederationIngest(ctx, params)
+		return s.negotiateEmptyFederationIngest(withProjectAccessFence(original, false), params)
 	}
 	var result db.FederationIngestResult
-	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		result = db.FederationIngestResult{}
-		ctx, resets := db.WithFederationMoveResetCapture(ctx)
-		projectUID, projectName, err := requireFederationIngestHub(ctx, tx, params.ProjectID, true)
-		if err != nil {
-			return err
-		}
-		required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID)
-		if err != nil {
-			return err
-		}
-		if err := db.RequireEventFeatures(params.EventFeatures, required); err != nil {
-			return err
-		}
-		result.RequiredEventFeatures = required
-		if err := db.LockCronProject(ctx, tx, params.ProjectID); err != nil {
-			return err
-		}
-		for _, input := range params.Events {
-			feature, err := db.PayloadRequiredFeatures(input.Event.Type, string(input.Event.Payload))
+	run := func(exclusive bool) error {
+		runCtx := withProjectAccessFence(original, exclusive)
+		return s.withSerializableTx(runCtx, func(tx *sql.Tx) error {
+			result = db.FederationIngestResult{}
+			ctx, resets := db.WithFederationMoveResetCapture(runCtx)
+			if !exclusive {
+				ctx = pgWithSharedProjectAccessLock(ctx)
+			}
+			projectUID, projectName, err := requireFederationIngestHub(ctx, tx, params.ProjectID, true)
 			if err != nil {
 				return err
 			}
-			if err := db.CheckRecurringSpokeEvent(ctx, tx, input.Event); err != nil {
+			required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID)
+			if err != nil {
 				return err
 			}
-			if err := db.RequireEventFeatures(params.EventFeatures, feature); err != nil {
+			if err := db.RequireEventFeatures(params.EventFeatures, required); err != nil {
 				return err
 			}
-			if feature != "" {
-				result.RequiredEventFeatures = db.MergeEventFeatures(result.RequiredEventFeatures, feature)
+			result.RequiredEventFeatures = required
+			if err := db.LockCronProject(ctx, tx, params.ProjectID); err != nil {
+				return err
 			}
-		}
-		knownIssueUIDs, err := currentFederatedIssueUIDSet(ctx, tx, params.ProjectID)
-		if err != nil {
-			return err
-		}
+			for _, input := range params.Events {
+				feature, err := db.PayloadRequiredFeatures(input.Event.Type, string(input.Event.Payload))
+				if err != nil {
+					return err
+				}
+				if err := db.CheckRecurringSpokeEvent(ctx, tx, input.Event); err != nil {
+					return err
+				}
+				if err := db.RequireEventFeatures(params.EventFeatures, feature); err != nil {
+					return err
+				}
+				if feature != "" {
+					result.RequiredEventFeatures = db.MergeEventFeatures(result.RequiredEventFeatures, feature)
+				}
+			}
+			knownIssueUIDs, err := federationIngestKnownIssueUIDSet(ctx, tx, params.ProjectID, params.Events)
+			if err != nil {
+				return err
+			}
 		adoptionState, err := computeFederationIngestAdoptionSnapshotAuthorState(ctx, tx,
 			params.ProjectID, params.FederationEnrollmentID, params.SpokeInstanceUID,
 			params.AllowSnapshotAuthorPreservation, params.AdoptionBaseline,
@@ -362,6 +357,25 @@ func (s *Store) IngestFederationEvents(
 			}
 		}
 		linksAffected := false
+		cronAffected := false
+		fullReplay := false
+		var issueScope []string
+		seenScope := map[string]struct{}{}
+		addScope := func(eventType string, issueUID *string) {
+			if db.EventRequiredFeatures(eventType) == db.CronEventFeature {
+				cronAffected = true
+				return
+			}
+			uid := db.EventIssueUID(issueUID)
+			if uid == "" || strings.HasPrefix(eventType, "project.") {
+				fullReplay = true
+				return
+			}
+			if _, ok := seenScope[uid]; !ok {
+				seenScope[uid] = struct{}{}
+				issueScope = append(issueScope, uid)
+			}
+		}
 		for _, input := range prepared {
 			if input.duplicate {
 				continue
@@ -380,6 +394,7 @@ func (s *Store) IngestFederationEvents(
 			if db.FederationEventAffectsLinks(input.event.Type) {
 				linksAffected = true
 			}
+			addScope(input.event.Type, input.event.IssueUID)
 			result.InsertedEventUIDs = append(result.InsertedEventUIDs, input.event.EventUID)
 			auditEvents, err := s.annotateFederationIngestClaimWorkTx(
 				ctx, tx, params.ProjectID, input.event, db.ClaimPrincipal{
@@ -400,6 +415,7 @@ func (s *Store) IngestFederationEvents(
 			if err != nil {
 				return err
 			}
+			addScope(winner.event.Type, &winner.issue.UID)
 			for _, delta := range winner.deltas {
 				insert := eventInsert{
 					ProjectID: params.ProjectID, ProjectUID: projectUID, ProjectName: projectName,
@@ -448,8 +464,25 @@ func (s *Store) IngestFederationEvents(
 			// The generated claim audit events are never link-bearing, so the
 			// accepted batch alone decides whether the binding-group link fold
 			// has any work to do.
-			if err := s.materializeFederatedProjectTx(ctx, tx, params.ProjectID, linksAffected, result.InsertedEventUIDs, cronValidator); err != nil {
-				return err
+			switch {
+			case fullReplay || (len(issueScope) == 0 && !cronAffected):
+				if err := s.materializeFederatedProjectTx(ctx, tx, params.ProjectID, linksAffected, result.InsertedEventUIDs, cronValidator); err != nil {
+					return err
+				}
+			case len(issueScope) == 0 && cronAffected:
+				if err := s.materializeCronOnlyTx(ctx, tx, params.ProjectID, cronValidator); err != nil {
+					return err
+				}
+			default:
+				if err := s.materializeFederatedProjectScopedTx(ctx, tx, params.ProjectID, federatedMaterializeOptions{
+					issueScope:        issueScope,
+					reconcileLinks:    linksAffected,
+					reconcileCron:     cronAffected,
+					acceptedEventUIDs: result.InsertedEventUIDs,
+					validator:         cronValidator,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		// A chunk whose snapshots were all skipped still advances the adoption.
@@ -475,7 +508,12 @@ func (s *Store) IngestFederationEvents(
 		}
 		result.Resets = resets.Resets
 		return nil
-	})
+		})
+	}
+	err := run(moveBatch)
+	if !moveBatch && errors.Is(err, errNeedsExclusiveOwnershipLock) {
+		err = run(true)
+	}
 	return result, err
 }
 
@@ -953,18 +991,62 @@ func payloadLinks(event db.RemoteEvent) ([]payloadLink, error) {
 	return payload.Links, nil
 }
 
+func federationIngestKnownIssueUIDSet(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	events []db.FederationIngestEvent,
+) (map[string]struct{}, error) {
+	candidates := map[string]struct{}{}
+	for _, input := range events {
+		if !strings.HasPrefix(input.Event.Type, "issue.") {
+			continue
+		}
+		event := input.Event
+		if len(event.Payload) == 0 {
+			event.Payload = jsontext.Value(`{}`)
+		}
+		if uid := db.EventIssueUID(event.IssueUID); uid != "" {
+			candidates[uid] = struct{}{}
+		}
+		refs, err := payloadReferencedIssueUIDs(event, db.PayloadMap(event.Payload))
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs {
+			if ref != "" {
+				candidates[ref] = struct{}{}
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return map[string]struct{}{}, nil
+	}
+	scope := make([]string, 0, len(candidates))
+	for uid := range candidates {
+		scope = append(scope, uid)
+	}
+	return currentFederatedIssueUIDSet(ctx, tx, projectID, scope...)
+}
+
 func currentFederatedIssueUIDSet(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
+	scope ...string,
 ) (map[string]struct{}, error) {
-	output, err := materializedIssueUIDSet(ctx, tx, projectID)
+	output, err := materializedIssueUIDSet(ctx, tx, projectID, scope...)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT issue_uid FROM events
-WHERE project_id=$1 AND issue_uid IS NOT NULL AND type IN ('issue.created','issue.snapshot','issue.moved')`,
-		projectID)
+	query := `SELECT issue_uid FROM events
+WHERE project_id=$1 AND issue_uid IS NOT NULL AND type IN ('issue.created','issue.snapshot','issue.moved')`
+	args := []any{projectID}
+	if len(scope) > 0 {
+		query += ` AND issue_uid = ANY($2::text[])`
+		args = append(args, scope)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
@@ -983,8 +1065,15 @@ func materializedIssueUIDSet(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
+	scope ...string,
 ) (map[string]struct{}, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT uid FROM issues WHERE project_id=$1`, projectID)
+	query := `SELECT uid FROM issues WHERE project_id=$1`
+	args := []any{projectID}
+	if len(scope) > 0 {
+		query += ` AND uid = ANY($2::text[])`
+		args = append(args, scope)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
