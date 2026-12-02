@@ -512,7 +512,7 @@ describe('IssueBoard moves', () => {
   })
 
   it('retries a refused completion against the issue as the board now shows it', async () => {
-    const onCompleteIssue = vi.fn(async () => false)
+    const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => false)
     const view = render(IssueBoard, { props: baseProps({ onCompleteIssue }) })
 
     await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
@@ -528,7 +528,7 @@ describe('IssueBoard moves', () => {
 
     // The refusal refreshed the board: an agent had changed the issue.
     await view.rerender({
-      issues: baseProps().issues.map((issue) =>
+      issues: baseProps().issues.map((issue: KataTaskSummary) =>
         issue.uid === doing.uid ? { ...issue, revision: issue.revision + 1 } : issue,
       ),
     })
