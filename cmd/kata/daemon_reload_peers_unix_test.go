@@ -23,8 +23,8 @@ func TestDaemonSettingsSignalPeer(t *testing.T) {
 		require.NoError(t, err)
 		peer := newDaemonSettings(*cfg, "fedcba543210", func(config.BackupConfig) error { return nil })
 		sigs, cleanup := installReloadSource(t.Context(), "fedcba543210")
-		defer cleanup(context.Background())
-		require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("KATA_HOME"), "peer-ready"), nil, 0o600))
+		defer cleanup(context.WithoutCancel(t.Context()))
+		fmt.Println("ready")
 		select {
 		case <-sigs:
 			require.NoError(t, peer.Reload())
@@ -40,7 +40,7 @@ func TestDaemonSettingsSignalPeer(t *testing.T) {
 	kataHome := filepath.Join(home, "kata")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonSettingsSignalPeer$")
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonSettingsSignalPeer$") // #nosec G204 -- rerun this test binary.
 	child.Env = append(os.Environ(), "KATA_TEST_SETTINGS_PEER=1")
 	stdout, err := child.StdoutPipe()
 	require.NoError(t, err)
@@ -52,7 +52,10 @@ func TestDaemonSettingsSignalPeer(t *testing.T) {
 			_ = child.Wait()
 		}
 	})
-	require.Eventually(t, func() bool { _, err := os.Stat(filepath.Join(kataHome, "peer-ready")); return err == nil }, 5*time.Second, 20*time.Millisecond)
+	var ready string
+	_, err = fmt.Fscan(stdout, &ready)
+	require.NoError(t, err)
+	require.Equal(t, "ready", ready)
 	dir := filepath.Join(kataHome, "runtime", "fedcba543210")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	_, err = (kitdaemon.RuntimeStore{Dir: dir}).Write(kitdaemon.RuntimeRecord{PID: child.Process.Pid, Network: "unix", Address: "peer", StartedAt: time.Now()})

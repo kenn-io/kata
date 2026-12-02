@@ -1866,6 +1866,7 @@ func runDaemonProcess(
 		DB:                        store,
 		RootSigning:               rootSigning,
 		LiveDefaultTimezone:       settings.Timezone,
+		TimezoneMu:                &settings.zoneMu,
 		StartedAt:                 time.Now().UTC(),
 		Endpoint:                  &endpoint,
 		Hooks:                     disp,

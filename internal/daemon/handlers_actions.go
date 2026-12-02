@@ -215,6 +215,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		var evt *db.Event
 		var events []db.Event
 		var changed bool
+		unlockTimezone := cfg.lockTimezone()
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
 			evt = nil
@@ -233,6 +234,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return err
 		})
+		unlockTimezone()
 		if err == nil && changed {
 			cfg.Publish().EventsByProject(events)
 			captureCoreAction(ctx, cfg, "issue_closed", in.Surface)

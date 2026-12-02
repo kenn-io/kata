@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/safefileio"
 )
 
 type fakeClock struct {
@@ -51,7 +52,7 @@ func newFakeClock() *fakeClock {
 func TestScheduleWaitsForExistingBackup(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "012345abcdef")
-	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, safefileio.EnsurePrivateDir(dir))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata-backup-20261002T000000.000000000Z-abcdef.jsonl"), []byte("old"), 0o600))
 	clock := newFakeClock()
 	clock.waits = make(chan time.Duration, 1)
@@ -83,7 +84,7 @@ func TestScheduleRetriesUnavailableDirectory(t *testing.T) {
 	require.Error(t, receive(t, errs))
 	_, err = os.Stat(dir)
 	require.True(t, os.IsNotExist(err))
-	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, safefileio.EnsurePrivateDir(dir))
 	clock.advance(t, time.Hour)
 	receive(t, exports)
 	cancel()
@@ -116,7 +117,7 @@ func TestScheduleIntervalsRetentionAndIsolation(t *testing.T) {
 			root := t.TempDir()
 			own := filepath.Join(root, "012345abcdef")
 			other := filepath.Join(root, "fedcba543210")
-			require.NoError(t, os.MkdirAll(own, 0o700))
+			require.NoError(t, safefileio.EnsurePrivateDir(own))
 			old := "kata-backup-20260901T000000.000000000Z-abcdef.jsonl"
 			require.NoError(t, os.WriteFile(filepath.Join(own, old), []byte("old"), 0o600))
 			link := filepath.Join(own, "kata-backup-20260901T000000.000000000Z-123456.jsonl")
@@ -206,7 +207,7 @@ func TestScheduleRejectsInvalidSettings(t *testing.T) {
 func TestScheduleExportFailureKeepsOldBackupAndRetries(t *testing.T) {
 	root := t.TempDir()
 	own := filepath.Join(root, "012345abcdef")
-	require.NoError(t, os.MkdirAll(own, 0o700))
+	require.NoError(t, safefileio.EnsurePrivateDir(own))
 	old := filepath.Join(own, "kata-backup-20260901T000000.000000000Z-abcdef.jsonl")
 	require.NoError(t, os.WriteFile(old, []byte("old"), 0o600))
 	attempts := 0

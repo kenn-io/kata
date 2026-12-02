@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -44,6 +45,22 @@ func TestScheduleRepeatChangeKeepsInheritedTimezone(t *testing.T) {
 	after := listRecurrencesViaHTTP(t, env, pid)
 	require.Len(t, after, 1)
 	require.Equal(t, before[0].FallbackTimezone, after[0].FallbackTimezone)
+}
+
+func TestScheduleRepeatChangesInheritedLocalTimezone(t *testing.T) {
+	isolateCallerZone(t)
+	env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = "Local" })
+	ref := createIssue(t, env, pid, "inherited local repeat")
+	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY")
+	before := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, before, 1)
+	require.NotNil(t, before[0].FallbackTimezone)
+	runCLI(t, env, dir, "schedule", ref, "2026-11-09", "--repeat", "FREQ=DAILY")
+	after := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, after, 1)
+	assert.Equal(t, "Local", after[0].Timezone)
+	assert.Equal(t, before[0].FallbackTimezone, after[0].FallbackTimezone)
+	assert.Equal(t, "FREQ=DAILY", after[0].RRule)
 }
 
 func TestScheduleRepeatPriorityLabelRecovery(t *testing.T) {

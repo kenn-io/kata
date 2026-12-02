@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
+	"go.kenn.io/kit/safefileio"
 )
 
 // A scheduled full snapshot restores both projects and soft-deleted issues.
@@ -39,7 +40,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 			ctx, cancel := context.WithCancel(t.Context())
 			workers := &daemonWorkerGroup{}
 			root := filepath.Join(home, "backups-"+retain)
-			require.NoError(t, os.MkdirAll(filepath.Join(root, "012345abcdef"), 0o700))
+			require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(root, "012345abcdef")))
 			backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
 			err = backups.Apply(config.BackupConfig{Dir: root, Interval: "24h", Retain: retain})
 			require.NoError(t, err)
@@ -94,7 +95,7 @@ func TestDaemonSettingsReportsBackupFailure(t *testing.T) {
 		status, err := settings.Status(t.Context())
 		require.NoError(t, err)
 		require.NotEmpty(t, status.Backup.Error)
-		require.NoError(t, os.MkdirAll(filepath.Join(cfg.Dir, "012345abcdef"), 0o700))
+		require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(cfg.Dir, "012345abcdef")))
 		time.Sleep(time.Hour)
 		synctest.Wait()
 		status, err = settings.Status(t.Context())
@@ -125,8 +126,8 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 			return len(files)
 		}
 		first, second := filepath.Join(home, "first"), filepath.Join(home, "second")
-		require.NoError(t, os.MkdirAll(filepath.Join(first, "012345abcdef"), 0o700))
-		require.NoError(t, os.MkdirAll(filepath.Join(second, "012345abcdef"), 0o700))
+		require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(first, "012345abcdef")))
+		require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(second, "012345abcdef")))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: first, Interval: "1h", Retain: "5"}))
 		synctest.Wait()

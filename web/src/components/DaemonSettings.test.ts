@@ -70,7 +70,9 @@ describe('DaemonSettings', () => {
 
   test('keeps a disabled backup policy saved', async () => {
     vi.useFakeTimers()
-    const server = daemon(settings({ backup: { dir: '/srv/backups', interval: '24h', retain: '5' } }))
+    const server = daemon(
+      settings({ backup: { dir: '/srv/backups', interval: '24h', retain: '5' } }),
+    )
     render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
     await settle()
     const save = screen.getByRole('button', { name: 'Save' })

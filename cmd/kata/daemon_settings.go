@@ -25,6 +25,7 @@ import (
 // config.toml and applies them to the running daemon.
 type daemonSettings struct {
 	mu                sync.Mutex
+	zoneMu            sync.RWMutex
 	config            config.DaemonConfig
 	storageID         string
 	zone              atomic.Pointer[string]
@@ -81,6 +82,10 @@ func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, backupChanged bool
 		return err
 	}
 	zoneChanged := cfg.Timezone != s.config.Timezone
+	if zoneChanged {
+		s.zoneMu.Lock()
+		defer s.zoneMu.Unlock()
+	}
 	if s.recurrences != nil && zoneChanged {
 		if err := s.recurrences(cfg.Timezone); err != nil {
 			return errors.Join(err, s.backups(s.config.Backup))

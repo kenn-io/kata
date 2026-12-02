@@ -20,7 +20,7 @@ type dueNotificationSource struct {
 
 // PlanDueNotification returns an ordinary issue metadata patch. An empty map
 // means the issue's current inbox state already matches its planning dates.
-// A linked recurrence supplies the scheduled zone and deadline fallback.
+// A linked recurrence supplies the scheduled zone.
 func PlanDueNotification(
 	current jsontext.Value,
 	owner string,

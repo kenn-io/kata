@@ -61,12 +61,8 @@ func ScheduleFieldDue(raw, field string, now time.Time, defaultTimezone, recurre
 	if err != nil {
 		return "", false, false, err
 	}
-	if recurrenceTimezone != "" {
-		if field == "scheduled_on" {
-			values.Timezone = recurrenceTimezone
-		} else {
-			defaultTimezone = recurrenceTimezone
-		}
+	if recurrenceTimezone != "" && field == "scheduled_on" {
+		values.Timezone = recurrenceTimezone
 	}
 	value := values.ScheduledOn
 	if field == "deadline_on" {
@@ -98,12 +94,8 @@ func ScheduleFieldInstant(raw, field, defaultTimezone, recurrenceTimezone string
 	if err != nil {
 		return
 	}
-	if recurrenceTimezone != "" {
-		if field == "scheduled_on" {
-			values.Timezone = recurrenceTimezone
-		} else {
-			defaultTimezone = recurrenceTimezone
-		}
+	if recurrenceTimezone != "" && field == "scheduled_on" {
+		values.Timezone = recurrenceTimezone
 	}
 	input := values.ScheduledOn
 	if field == "deadline_on" {
@@ -203,12 +195,8 @@ func CalendarDate(raw, field string, displayTimezone *string, defaultTimezone, r
 	if err != nil {
 		return "", false, err
 	}
-	if recurrenceTimezone != "" {
-		if field == "scheduled_on" {
-			issueTimezone = recurrenceTimezone
-		} else {
-			defaultTimezone = recurrenceTimezone
-		}
+	if recurrenceTimezone != "" && field == "scheduled_on" {
+		issueTimezone = recurrenceTimezone
 	}
 	if value == nil {
 		return "", false, nil

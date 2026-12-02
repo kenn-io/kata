@@ -20,7 +20,7 @@ func TestRecurrencePlanningTimezonePrecedence(t *testing.T) {
 	assert.Equal(t, "America/Los_Angeles", zone)
 	_, zone, _, _, err = ScheduleFieldInstant(`{"deadline_on":"2026-05-20"}`, "deadline_on", "UTC", "Europe/Paris")
 	require.NoError(t, err)
-	assert.Equal(t, "Europe/Paris", zone)
+	assert.Equal(t, "UTC", zone)
 }
 
 func TestScheduleDateCarriesItsTimezone(t *testing.T) {

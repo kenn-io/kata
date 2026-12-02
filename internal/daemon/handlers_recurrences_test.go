@@ -878,6 +878,53 @@ func TestCreateRecurrenceDefaultTimezone(t *testing.T) {
 	}
 }
 
+type blockedRecurrenceStore struct {
+	db.Storage
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (s *blockedRecurrenceStore) CreateRecurrence(ctx context.Context, in db.CreateRecurrenceIn) (db.Recurrence, db.Event, error) {
+	close(s.entered)
+	<-s.release
+	return s.Storage.CreateRecurrence(ctx, in)
+}
+
+func TestRecurrenceCreateCoordinatesDefaultChange(t *testing.T) {
+	var mu sync.RWMutex
+	var blocked *blockedRecurrenceStore
+	zone := "UTC"
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *daemon.ServerConfig) {
+		blocked = &blockedRecurrenceStore{Storage: cfg.DB, entered: make(chan struct{}), release: make(chan struct{})}
+		cfg.DB = blocked
+		cfg.TimezoneMu = &mu
+		cfg.LiveDefaultTimezone = func() string { return zone }
+	})
+	p := seedProject(t, env, "example-project")
+	result := make(chan *http.Response, 1)
+	go func() {
+		result <- doPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","template":{"title":"review"}}`)
+	}()
+	<-blocked.entered
+	if mu.TryLock() {
+		mu.Unlock()
+		t.Error("default change could overlap the recurrence commit")
+	}
+	close(blocked.release)
+	resp := <-result
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	_ = readClose(t, resp)
+	mu.Lock()
+	_, err := env.DB.RecomputeInheritedRecurrences(t.Context(), "America/New_York", true)
+	zone = "America/New_York"
+	mu.Unlock()
+	require.NoError(t, err)
+	recs, err := env.DB.ListRecurrencesByProject(t.Context(), p.ID)
+	require.NoError(t, err)
+	require.Len(t, recs, 1)
+	assert.Equal(t, zone, recs[0].Timezone)
+}
+
 func TestRecurrenceFollowsChangedDefaultTimezone(t *testing.T) {
 	initial := "America/New_York"
 	var zone atomic.Pointer[string]

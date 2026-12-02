@@ -32,7 +32,6 @@ docker run --name kata --restart unless-stopped \
   -e KATA_LISTEN=0.0.0.0:7777 \
   -e KATA_TRUST_PRIVATE_NETWORK=1 \
   -e KATA_WEB_PUBLIC_ORIGIN=http://127.0.0.1:7777 \
-  -e KATA_BACKUP_DIR=/data/backups \
   'ghcr.io/kenn-io/kata:<version>'
 ```
 
@@ -108,9 +107,9 @@ credential. The inbound MCP token is a separate secret; see the
 
 ## Preserve backups
 
-Setting `KATA_BACKUP_DIR=/data/backups` enables daily full JSONL snapshots. Kata
-takes the first snapshot when none exists or the latest one is due. Use `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` for positive
-duration overrides, or a count for retention. Copy snapshots off the volume to
+Set the backup folder to `/data/backups` in Settings to enable daily full JSONL snapshots. Settings creates the database's owner-only subdirectory. Kata
+takes the first snapshot when none exists or the latest one is due. Set the
+interval and retention in Settings. Copy snapshots off the volume to
 protect against volume loss. JSONL does not preserve mounted secrets,
 `config.toml`, or `/data/auth-token`; keep those separately. See
 [backup and restore](backup-restore.md#scheduled-backups).
