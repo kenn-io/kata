@@ -511,6 +511,36 @@ describe('IssueBoard moves', () => {
     expect(within(column('Open')).queryByRole('button', { name: 'Clear filters' })).toBeNull()
   })
 
+  it('retries a refused completion against the issue as the board now shows it', async () => {
+    const onCompleteIssue = vi.fn(async () => false)
+    const view = render(IssueBoard, { props: baseProps({ onCompleteIssue }) })
+
+    await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
+      target: { value: 'Finished the parser and its tests; the suite passes.' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledOnce())
+
+    // The refusal refreshed the board: an agent had changed the issue.
+    await view.rerender({
+      issues: baseProps().issues.map((issue) =>
+        issue.uid === doing.uid ? { ...issue, revision: issue.revision + 1 } : issue,
+      ),
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledTimes(2))
+    expect(onCompleteIssue.mock.calls[1]![0]).toMatchObject({
+      uid: doing.uid,
+      revision: doing.revision + 1,
+    })
+  })
+
   it('drops open forms when the app fences drafts after a lost session', async () => {
     const onAskIssue = vi.fn(async () => true)
     const onAddCard = vi.fn(async () => true)

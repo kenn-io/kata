@@ -369,7 +369,9 @@
   }
 
   async function complete(request: KataTaskCloseRequest): Promise<boolean> {
-    const issue = completing
+    // After a refused close the board refreshes, so a retry closes the issue
+    // as the board now shows it, not the revision the form opened with.
+    const issue = completing ? (issuesByUID.get(completing.uid) ?? completing) : null
     if (!issue) return false
     markOwnChange(issue.uid)
     pending.set(issue.uid, 'done')

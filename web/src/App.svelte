@@ -1089,11 +1089,13 @@
     issue: KataTaskSummary,
     request: KataTaskCloseRequest,
   ): Promise<boolean> {
+    // Close only the issue the board showed, like every other board move. The
+    // daemon requires the close retry protocol whenever If-Match is sent.
     return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
       closeIssueRequest(
         { projectId: issue.project_id, ref: issue.uid },
-        context.body({ ...request }, requestActor),
-        { headers: { 'X-Kata-Surface': 'web' } },
+        context.body({ ...request, retry_protocol: 'close-v1' }, requestActor),
+        { headers: { 'X-Kata-Surface': 'web', 'If-Match': `"rev-${issue.revision}"` } },
       ),
     )
   }
