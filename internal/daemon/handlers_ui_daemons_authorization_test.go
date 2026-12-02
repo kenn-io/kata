@@ -496,6 +496,29 @@ func TestWebDaemonGatewayChecksTargetAuthorityBeforeMutation(t *testing.T) {
 	}
 }
 
+func TestWebDaemonGatewayRejectsRecurrenceWritesToPreviousContract(t *testing.T) {
+	var mutationCalls int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/instance" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"web_ui_contract_version":"2","web_ui_capabilities":{"writable":true,"actor_policy":"request"}}`)
+			return
+		}
+		mutationCalls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+	handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
+		Name: "example-remote", URL: upstream.URL, AllowInsecure: true,
+	})
+	issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+	require.NoError(t, err)
+	response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodPost,
+		"/api/v1/projects/7/recurrences", bytes.NewBufferString(`{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-05-15","fallback_timezone":"UTC","template":{"title":"Review"}}`), "")
+	assert.Equal(t, http.StatusBadGateway, response.Code, response.Body.String())
+	assert.Zero(t, mutationCalls)
+}
+
 func TestWebDaemonGatewayCannotProxyTUIBypassToLoopbackTarget(t *testing.T) {
 	targetStore := openAuthTestDB(t)
 	project, err := targetStore.CreateProject(t.Context(), "example-workspace")
