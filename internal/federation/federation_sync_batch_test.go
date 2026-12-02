@@ -65,8 +65,13 @@ func TestFederationPushIngestBatchGrowth(t *testing.T) {
 		return result
 	}
 	var timingRatios []float64
-	for range 3 {
-		small, large := measure(250), measure(1000)
+	for i := range 3 {
+		var small, large testing.BenchmarkResult
+		if i%2 == 0 {
+			small, large = measure(250), measure(1000)
+		} else {
+			large, small = measure(1000), measure(250)
+		}
 		if large.AllocedBytesPerOp() >= 6*small.AllocedBytesPerOp() {
 			t.Errorf("250 events: %d bytes; 1000 events: %d bytes", small.AllocedBytesPerOp(), large.AllocedBytesPerOp())
 		}
