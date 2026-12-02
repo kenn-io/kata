@@ -7,10 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/kata/internal/federationsigning"
@@ -419,8 +420,7 @@ type replicationBody struct {
 
 func (b replicationBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	var netErr net.Error
-	if b.ctx.Err() == nil && (errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &netErr) || http2StreamError(err)) {
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) && b.ctx.Err() == nil {
 		return n, fmt.Errorf("%w: %w", errIncompleteHubResponse, err)
 	}
 	return n, err
@@ -428,8 +428,17 @@ func (b replicationBody) Read(p []byte) (int, error) {
 
 func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
-	resp, err := d.client.Do(req.WithContext(ctx)) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
+	var sent atomic.Bool
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		if info.Err == nil {
+			sent.Store(true)
+		}
+	}}
+	resp, err := d.client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace))) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
 	if err != nil {
+		if sent.Load() && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("%w: %w", errIncompleteHubResponse, err)
+		}
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

@@ -713,6 +713,9 @@ func TestHeldPollReportsFirstFailure(t *testing.T) {
 
 func TestHeldPollFailureDoesNotBlockSync(t *testing.T) {
 	h := newHubSpokeHarness(t, false)
+	grant, err := h.hubDB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: h.spokeDB.InstanceUID(), ProjectID: &h.hubProject.ID, Capabilities: "pull,push", Actor: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(h.spokeProject.UID, config.FederationCredential{HubURL: h.url, HubProjectID: h.hubProject.ID, Token: grant.Token, Capabilities: "pull,push", Actor: "worker"}))
 	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
 	require.NoError(t, err)
 	binding.PushEnabled = true
