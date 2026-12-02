@@ -2874,23 +2874,35 @@ func TestFederationConfigReconcilerMaintainsIndependentBackoffAndQuietsSuccess(t
 	t.Run("long retry hint", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			clock := newManualClock(time.Now())
-			factory := newScriptedHubFactory(clock, map[string][]error{
-				"hub-a": {&federation.HubError{Kind: federation.ErrHubUnavailable, RetryAfter: 2 * time.Hour}, nil},
+			calls := 0
+			r := federation.NewReconciler(federation.ReconcilerConfig{
+				Store: openReconcileStore(t), Credentials: newFakeCredentialStore(),
+				Targets: []federation.Target{schedulerTarget("hub-a")}, Clock: clock, Logger: ioDiscardLogger(),
+				HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) {
+					calls++
+					hub := newFakeHub()
+					if calls == 1 {
+						hub.resolveProjectErr = &federation.HubError{Kind: federation.ErrHubUnavailable, RetryAfter: 2 * time.Hour}
+					}
+					return hub, nil
+				},
 			})
-			r := newTestReconciler(t, clock, factory, ioDiscardLogger(), schedulerTarget("hub-a"))
+			r.SetJitterForTest(func(time.Duration) time.Duration { return 0 })
 			ctx, cancel := context.WithCancel(t.Context())
 			done := runReconciler(ctx, t, r)
 			defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-			waitForFactoryCalls(t, factory, 1)
+			synctest.Wait()
+			require.Equal(t, 1, calls)
 			clock.Advance(time.Hour)
 			synctest.Wait()
-			assert.Len(t, factory.snapshotCalls(), 1)
+			assert.Equal(t, 1, calls)
 			assert.Equal(t, 1, r.Health().Pending)
 			clock.Advance(time.Hour - time.Second)
 			synctest.Wait()
-			assert.Len(t, factory.snapshotCalls(), 1)
+			assert.Equal(t, 1, calls)
 			clock.Advance(time.Second)
-			waitForFactoryCalls(t, factory, 2)
+			synctest.Wait()
+			assert.Equal(t, 2, calls)
 			waitForReconciled(t, r, 1)
 		})
 	})

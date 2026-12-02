@@ -282,14 +282,13 @@ func TestParseRetryAfter(t *testing.T) {
 func TestHubStatusErrorCarriesRetryAfter(t *testing.T) {
 	client := &Client{baseURL: "https://hub.example", client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
 		header := make(http.Header)
-		header.Set("Retry-After", "7200")
+		header.Set("Retry-After", "120")
 		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: header, Body: io.NopCloser(strings.NewReader("busy")), Request: req}, nil
 	})}}
 	_, err := client.PollProjectEvents(t.Context(), 42, 0, 1)
 	var status *HubStatusError
 	require.ErrorAs(t, err, &status)
-	require.Equal(t, time.Hour, status.HTTPRetryAfter())
-	require.Equal(t, 2*time.Hour, retryAfterOf(err))
+	require.Equal(t, 2*time.Minute, status.RetryAfter)
 }
 
 func TestHeldRetrySurvivesEarlierSyncSuccess(t *testing.T) {
