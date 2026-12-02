@@ -2572,9 +2572,6 @@ func retryPendingClaimsOnceWithFence(
 	}
 	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
 	for _, req := range pending {
-		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
-			return nil
-		}
 		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 			continue
 		}
@@ -2613,10 +2610,6 @@ func retryPendingClaimsOnceWithFence(
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 				return err
 			}
-			var statusErr *HubStatusError
-			if errors.As(err, &statusErr) && err == statusErr && hubUnavailable(statusErr.StatusCode) {
-				break
-			}
 			errs = append(errs, err)
 			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
 				// Leave the remaining claims queued for the next turn.
@@ -2639,21 +2632,8 @@ func retryPendingClaimsOnceWithFence(
 const pendingClaimWaitingPrefix = "waiting for hub: "
 const pendingClaimWaitLimit = 7 * 24 * time.Hour
 
-func pendingClaimRetryDelay(message string) time.Duration {
-	for _, prefix := range []string{pendingClaimWaitingPrefix, db.PendingClaimAcceptedPrefix + ": "} {
-		if rest, ok := strings.CutPrefix(message, prefix+"retry after "); ok {
-			if value, _, found := strings.Cut(rest, ": "); found {
-				if delay, err := time.ParseDuration(value); err == nil {
-					return delay
-				}
-			}
-		}
-	}
-	return 0
-}
-
 func pendingClaimAccepted(req db.PendingClaimRequest) bool {
-	return req.LastError != nil && strings.HasPrefix(*req.LastError, db.PendingClaimAcceptedPrefix)
+	return req.AcceptedUpstream
 }
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
@@ -2741,23 +2721,14 @@ func retryPendingClaim(
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
 		}
-		unavailable := isStatus && hubUnavailable(statusErr.StatusCode)
-		if unavailable && statusErr.RetryAfter > 0 {
-			prefix += "retry after " + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": "
+		if errors.Is(err, context.Canceled) {
+			return err
 		}
-		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {
-			// Keep the hub's answer so a throttled claim still ends the
-			// turn and its Retry-After still counts.
-			return errors.Join(err, markErr)
-		}
-		if unavailable {
-			return statusErr
-		}
-		return err
+		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now)
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {
-		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now)
+		return store.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now)
 	}
 	if resp.Granted && lease != nil {
 		resolved := issueClaimFromAPI(lease)

@@ -466,6 +466,9 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	require.Len(t, issueListed, 1)
 	assert.Equal(t, timedPending.RequestUID, issueListed[0].RequestUID)
 	attemptAt := now.Add(4 * time.Minute)
+	if err := store.MarkPendingClaimAccepted(ctx, timedPending.RequestUID, "pending upstream", attemptAt); err != nil {
+		return err
+	}
 	if err := store.MarkPendingClaimAttempt(ctx, timedPending.RequestUID, "hub unavailable", attemptAt); err != nil {
 		return err
 	}
@@ -478,6 +481,7 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	assert.Equal(t, attemptAt, *issueListed[0].LastAttemptAt)
 	require.NotNil(t, issueListed[0].LastError)
 	assert.Equal(t, "hub unavailable", *issueListed[0].LastError)
+	assert.True(t, issueListed[0].AcceptedUpstream)
 	if err := store.RejectPendingClaim(ctx, timedPending.RequestUID, "busy", now.Add(5*time.Minute)); err != nil {
 		return err
 	}
@@ -667,6 +671,7 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	require.NotNil(t, pendingExports[0].ResolvedAt)
 	assert.Equal(t, timedPending.RequestUID, pendingExports[1].RequestUID)
 	require.NotNil(t, pendingExports[1].RejectedAt)
+	assert.True(t, pendingExports[1].AcceptedUpstream)
 	withDeleted := db.ExportFilter{ProjectID: &project.ID, IncludeDeleted: true}
 	pendingExports, err = collectExport(store.ExportPendingClaimRequests(ctx, withDeleted))
 	if err != nil {

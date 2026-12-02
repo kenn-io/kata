@@ -15,7 +15,7 @@ import (
 
 const pendingClaimSelect = `SELECT id, request_uid, project_id, issue_id, issue_uid,
        holder, holder_instance_uid, client_kind, claim_kind, ttl_seconds,
-       purpose, requested_at, last_attempt_at, last_error, rejected_at, resolved_at
+       purpose, requested_at, last_attempt_at, last_error, rejected_at, resolved_at, accepted_upstream
   FROM pending_claim_requests`
 
 // EnqueuePendingClaim stores or returns an unresolved offline claim request.
@@ -195,6 +195,15 @@ func (s *Store) listPendingClaimRequests(ctx context.Context, query string, args
 
 // MarkPendingClaimAttempt records a retry attempt and its latest error.
 func (s *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastError string, nowInput time.Time) error {
+	return s.markPendingClaimAttempt(ctx, requestUID, lastError, nowInput, false)
+}
+
+// MarkPendingClaimAccepted records that the hub accepted a pending request.
+func (s *Store) MarkPendingClaimAccepted(ctx context.Context, requestUID, lastError string, nowInput time.Time) error {
+	return s.markPendingClaimAttempt(ctx, requestUID, lastError, nowInput, true)
+}
+
+func (s *Store) markPendingClaimAttempt(ctx context.Context, requestUID, lastError string, nowInput time.Time, accepted bool) error {
 	requestUID = strings.TrimSpace(requestUID)
 	if requestUID == "" {
 		return db.ErrNotFound
@@ -202,8 +211,8 @@ func (s *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastErr
 	stamp := storedTime(db.ClaimNow(nowInput))
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE pending_claim_requests
-SET last_attempt_at=$1, last_error=$2
-WHERE request_uid=$3 AND rejected_at IS NULL AND resolved_at IS NULL`, stamp, lastError, requestUID)
+SET last_attempt_at=$1, last_error=$2, accepted_upstream=accepted_upstream OR $3
+WHERE request_uid=$4 AND rejected_at IS NULL AND resolved_at IS NULL`, stamp, lastError, accepted, requestUID)
 		if err != nil {
 			return mapSQLError(err, nil)
 		}
@@ -457,7 +466,7 @@ func scanPendingClaimRequest(row rowScanner) (db.PendingClaimRequest, error) {
 		&pending.IssueUID, &pending.Holder, &pending.HolderInstanceUID, &pending.ClientKind,
 		&pending.ClaimKind, &ttlSeconds, &pending.Purpose,
 		(*storedTime)(&pending.RequestedAt), &lastAttemptAt,
-		&lastError, &rejectedAt, &resolvedAt)
+		&lastError, &rejectedAt, &resolvedAt, &pending.AcceptedUpstream)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.PendingClaimRequest{}, db.ErrNotFound
 	}

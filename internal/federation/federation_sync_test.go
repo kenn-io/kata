@@ -3808,11 +3808,7 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 			for _, code := range codes {
 				status = code
 				err = retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil)
-				if code == http.StatusServiceUnavailable {
-					require.True(t, hubAskedToWait(err))
-				} else {
-					require.NoError(t, err)
-				}
+				require.NoError(t, err)
 				requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 				require.NoError(t, err)
 				if !tc.remaining {
@@ -3891,7 +3887,20 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		require.NotNil(t, queued[0].LastError)
 		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, *queued[0].LastError, time.Now().Add(-16*time.Minute)))
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 1, *calls)
+		assert.Equal(t, 2, *calls)
+	})
+
+	t.Run("waiting claim does not delay a new claim", func(t *testing.T) {
+		spoke, project, binding, pending, creds, calls := setup(t, http.StatusServiceUnavailable, "1800")
+		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+		queued, err := spoke.DB.ListPendingClaimRequests(t.Context(), project.ID, 0)
+		require.NoError(t, err)
+		require.Len(t, queued, 1)
+		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, *queued[0].LastError, time.Now().Add(-16*time.Minute)))
+		_, err = spoke.DB.EnqueuePendingClaim(t.Context(), pendingClaimParams(spoke.DB, project.ID, pending.IssueUID, "new-client"))
+		require.NoError(t, err)
+		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+		assert.Equal(t, 3, *calls)
 	})
 }
 
@@ -3906,7 +3915,7 @@ func TestPendingClaimRetryDueRequestBeyondFirstPage(t *testing.T) {
 		pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 		require.NoError(t, err)
 		if i < federationPollLimit {
-			require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now))
+			require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now))
 		}
 	}
 	calls := 0
@@ -4041,7 +4050,7 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		params.Now = time.Now().Add(-9 * 24 * time.Hour)
 		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 		require.NoError(t, err)
-		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
+		require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
 
 		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 

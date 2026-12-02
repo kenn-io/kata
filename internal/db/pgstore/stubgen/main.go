@@ -76,23 +76,23 @@ var alreadyImplemented = map[string]bool{
 	"PrepareSetupFinished":  true, // setup_finished.go
 	"CompleteSetupFinished": true, // setup_finished.go
 
-	"ClaimScreenView":     true, // store.go
-	"ReleaseScreenView":   true, // store.go
-	"ObserveCronRun":      true,
-	"IssuePlanningDates":  true,
-	"CronRun":             true,
-	"ListCronRuns":        true,
-	"ReadFederation":      true, // federation_read.go
-	"PutCronJob":          true,
-	"PutCronWorkflow":     true,
-	"CronJob":             true,
-	"CronWorkflow":        true,
+	"ClaimScreenView":      true, // store.go
+	"ReleaseScreenView":    true, // store.go
+	"ObserveCronRun":       true,
+	"IssuePlanningDates":   true,
+	"CronRun":              true,
+	"ListCronRuns":         true,
+	"ReadFederation":       true, // federation_read.go
+	"PutCronJob":           true,
+	"PutCronWorkflow":      true,
+	"CronJob":              true,
+	"CronWorkflow":         true,
 	"CronWorkflowMetadata": true,
-	"ListCronJobs":        true,
-	"ListCronWorkflows":   true,
-	"ExportCronJobs":      true,
-	"ExportCronWorkflows": true,
-	"ExportCronRuns":      true,
+	"ListCronJobs":         true,
+	"ListCronWorkflows":    true,
+	"ExportCronJobs":       true,
+	"ExportCronWorkflows":  true,
+	"ExportCronRuns":       true,
 
 	"AcceptRelayDeliveries":    true, // native relay storage
 	"AckRelayDeliveries":       true, // native relay storage
@@ -332,6 +332,7 @@ var alreadyImplemented = map[string]bool{
 	"MaxFederationBaselineEventID":         true, // events.go
 	"MaxLocalOriginEventID":                true, // events.go
 	"MarkClaimStatusRefreshError":          true, // claims_pending.go
+	"MarkPendingClaimAccepted":             true, // claims_pending.go
 	"MarkPendingClaimAttempt":              true, // claims_pending.go
 	"MaterializeNext":                      true, // recurrences.go
 	"MergeProjects":                        true, // project_merge.go

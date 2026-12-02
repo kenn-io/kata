@@ -52,19 +52,18 @@ func (s *mapCredentialStore) DeleteFederationCredential(_ context.Context, proje
 
 // spokeFleet is one spoke daemon bound to many projects on one hub.
 type spokeFleet struct {
-	store         *sqlitestore.Store
-	credentials   *mapCredentialStore
-	projects      []db.Project
-	requests      atomic.Int64
-	pushes        atomic.Int64
-	claimRequests atomic.Int64
-	missingClaims atomic.Bool
+	store       *sqlitestore.Store
+	credentials *mapCredentialStore
+	projects    []db.Project
+	requests    atomic.Int64
+	pushes      atomic.Int64
 	// refuse makes the hub answer 403 for a project UID; otherwise it
 	// accepts pushes and returns an empty poll.
 	refuse sync.Map
 	// claimStatus makes the hub answer every claim request with this status.
 	claimStatus     int
 	claimRetryAfter string
+	claimDisconnect bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	failureMode  atomic.Int32
@@ -115,6 +114,13 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		}
 		if strings.Contains(r.URL.Path, "/lease/") {
 			fleet.claimRequests.Add(1)
+			if fleet.claimDisconnect {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+				return
+			}
 			if fleet.claimStatus != 0 {
 				delay := fleet.claimRetryAfter
 				if delay == "" {
@@ -442,7 +448,7 @@ func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
 	require.NoError(t, err)
 	claim, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
 	require.NoError(t, err)
-	require.NoError(t, fleet.store.MarkPendingClaimAttempt(ctx, claim.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+	require.NoError(t, fleet.store.MarkPendingClaimAccepted(ctx, claim.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
 	var observedErr error
 	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
 	fleet.pass(ctx, newSyncRetries(noJitter))
@@ -455,6 +461,31 @@ func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
 	require.NotNil(t, status.LastPullSuccessAt)
 	require.Nil(t, status.LastErrorAt)
 	require.NoError(t, observedErr)
+}
+
+func TestAcceptedClaimDisconnectKeepsPullSuccessful(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.claimDisconnect = true
+	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
+	require.NoError(t, err)
+	claim, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+	require.NoError(t, err)
+	require.NoError(t, fleet.store.MarkPendingClaimAccepted(ctx, claim.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+	var observedErr error
+	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
+	fleet.pass(ctx, newSyncRetries(noJitter))
+	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastPullSuccessAt)
+	require.Nil(t, status.LastErrorAt)
+	require.NoError(t, observedErr)
+	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	require.True(t, pendingClaimAccepted(queued[0]))
 }
 
 func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
@@ -472,7 +503,7 @@ func TestClaimRetryAfterKeepsPullsMoving(t *testing.T) {
 	}
 	retries := newSyncRetries(noJitter)
 	fleet.pass(ctx, retries)
-	require.EqualValues(t, 1, fleet.claimRequests.Load())
+	require.EqualValues(t, 2, fleet.claimRequests.Load())
 	state, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, state.LastPullSuccessAt)
@@ -489,9 +520,7 @@ func (failingClaimAttemptStore) MarkPendingClaimAttempt(context.Context, string,
 	return errors.New("disk full")
 }
 
-// A throttled claim still ends the claim loop when the spoke cannot record
-// the attempt, and the error keeps both the hub's answer and the local
-// failure.
+// A failed attempt write reports the storage error while other claims run.
 func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 1)
@@ -507,11 +536,8 @@ func TestThrottledClaimSurvivesAFailedAttemptWrite(t *testing.T) {
 	binding, err := fleet.store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	err = retryPendingClaimsOnceWithFence(ctx, failingClaimAttemptStore{fleet.store}, binding, fleet.credentials.credentials[project.UID], fleet.runner.clientOpts(), nil)
-	require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
-	require.True(t, hubAskedToWait(err), "the hub's 503 survives: %v", err)
+	require.Equal(t, int64(2), fleet.requests.Load())
 	require.ErrorContains(t, err, "disk full")
-	_, _, retryAfter := classifySyncRetry(err)
-	require.Equal(t, 2*time.Minute, retryAfter)
 }
 
 // failingCredentialStore cannot read any credential.

@@ -531,6 +531,15 @@ func (d *Store) ListPendingClaimRequestsForIssue(
 
 // MarkPendingClaimAttempt records a retry attempt and latest retry error.
 func (d *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time) error {
+	return d.markPendingClaimAttempt(ctx, requestUID, lastError, now, false)
+}
+
+// MarkPendingClaimAccepted records that the hub accepted a pending request.
+func (d *Store) MarkPendingClaimAccepted(ctx context.Context, requestUID, lastError string, now time.Time) error {
+	return d.markPendingClaimAttempt(ctx, requestUID, lastError, now, true)
+}
+
+func (d *Store) markPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time, accepted bool) error {
 	requestUID = strings.TrimSpace(requestUID)
 	if requestUID == "" {
 		return db.ErrNotFound
@@ -539,9 +548,9 @@ func (d *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastErr
 	return d.withImmediateClaimTx(ctx, func(conn *sql.Conn) error {
 		res, err := conn.ExecContext(ctx, `
 			UPDATE pending_claim_requests
-			   SET last_attempt_at = ?, last_error = ?
+			   SET last_attempt_at = ?, last_error = ?, accepted_upstream = accepted_upstream OR ?
 			 WHERE request_uid = ? AND rejected_at IS NULL AND resolved_at IS NULL`,
-			stamp, lastError, requestUID)
+			stamp, lastError, accepted, requestUID)
 		if err != nil {
 			return fmt.Errorf("mark pending claim attempt: %w", err)
 		}
@@ -1793,7 +1802,7 @@ func claimByIDTx(ctx context.Context, tx claimStore, id int64) (db.IssueClaim, e
 
 const pendingClaimRequestSelect = `SELECT id, request_uid, project_id, issue_id, issue_uid,
        holder, holder_instance_uid, client_kind, claim_kind, ttl_seconds, purpose, requested_at,
-       last_attempt_at, last_error, rejected_at, resolved_at
+	       last_attempt_at, last_error, rejected_at, resolved_at, accepted_upstream
   FROM pending_claim_requests`
 
 func pendingClaimRequestByIDTx(ctx context.Context, tx claimStore, id int64) (db.PendingClaimRequest, error) {
@@ -1981,7 +1990,7 @@ func scanPendingClaimRequest(r rowScanner) (db.PendingClaimRequest, error) {
 	)
 	err := r.Scan(&p.ID, &p.RequestUID, &p.ProjectID, &p.IssueID, &p.IssueUID,
 		&p.Holder, &p.HolderInstanceUID, &p.ClientKind, &p.ClaimKind, &ttlSeconds,
-		&p.Purpose, &p.RequestedAt, &lastAttemptAt, &lastError, &rejectedAt, &resolvedAt)
+		&p.Purpose, &p.RequestedAt, &lastAttemptAt, &lastError, &rejectedAt, &resolvedAt, &p.AcceptedUpstream)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.PendingClaimRequest{}, db.ErrNotFound
 	}
