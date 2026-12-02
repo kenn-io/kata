@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"strconv"
@@ -169,7 +170,10 @@ func resolveWebEndpoint(
 	var listener net.Listener
 	if options.Config.PublicOrigin == "" {
 		if preferred := PreferredRestartAddress(address, options.ReuseAddr); preferred != "" {
-			listener, _ = listen("tcp", preferred)
+			listener, err = listen("tcp", preferred)
+			if err != nil {
+				slog.Warn("could not reuse browser address after restart", "address", preferred, "error", err)
+			}
 		}
 	}
 	if listener == nil {

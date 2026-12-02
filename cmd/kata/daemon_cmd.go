@@ -1433,7 +1433,10 @@ func runDaemonProcess(
 			if preferred := daemon.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
 				preferredEndpoint := endpoint
 				preferredEndpoint.Address = preferred
-				listener, _ = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+				if err != nil {
+					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
+				}
 			}
 		}
 		if listener == nil {
