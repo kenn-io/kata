@@ -330,7 +330,7 @@
           {#if status.last_successful_sync_at || status.credential_status || status.embedding}
             <dl class="sync-facts">
               {#if status.last_successful_sync_at}
-                <dt>Last sync</dt>
+                <dt>{status.relay ? 'Inbound through' : 'Last sync'}</dt>
                 <dd>
                   <time
                     datetime={status.last_successful_sync_at}
