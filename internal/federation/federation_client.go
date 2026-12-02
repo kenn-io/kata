@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -365,6 +366,19 @@ func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, bat
 	}
 	err = decodeReplicationResponse(response.HTTPResponse, response.Body, &accepted)
 	return accepted, err
+}
+
+// relayArtifactPullLimit bounds the full encoded download URL, including the hub path.
+func (c *Client) relayArtifactPullLimit(projectID, epoch int64) int {
+	query := url.Values{"stream": {db.RelayStreamArtifact}, "epoch": {strconv.FormatInt(epoch, 10)}}
+	base := fmt.Sprintf("%s/api/v1/projects/%d/federation/relay?", c.baseURL, projectID)
+	for count := 1; count <= relayArtifactPullLimit; count++ {
+		query.Add("artifact_digest", strings.Repeat("a", 64))
+		if len(base)+len(query.Encode()) > 2048 {
+			return max(1, count-1)
+		}
+	}
+	return relayArtifactPullLimit
 }
 
 // DownloadRelayArtifacts requests complete misses from the same origin-pinned
