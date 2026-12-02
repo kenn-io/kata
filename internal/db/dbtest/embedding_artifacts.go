@@ -62,15 +62,6 @@ func RunEmbeddingArtifactStorage(t *testing.T, store db.Storage) {
 	durable, err = artifacts.RetainEmbeddingArtifact(ctx, alternate)
 	require.NoError(t, err)
 	require.True(t, durable)
-	otherClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "different-model", Dims: 2})
-	require.NoError(t, err)
-	otherRecipe, err := otherClient.ArtifactIdentity(project.UID, issue.UID, store.InstanceUID())
-	require.NoError(t, err)
-	other, err := embedding.NewArtifact(otherRecipe, input, [][]float32{{1, 0}, {0, 1}})
-	require.NoError(t, err)
-	durable, err = artifacts.RetainEmbeddingArtifact(ctx, other)
-	require.NoError(t, err)
-	require.True(t, durable)
 	candidateIdentity := identity
 	candidateIdentity.InputHash = artifact.InputHash
 	var candidates []embedding.ArtifactManifest

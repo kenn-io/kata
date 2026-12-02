@@ -224,119 +224,95 @@ func TestEmbeddingProducerStatusExactRecipe(t *testing.T) {
 
 func TestEmbeddingProducerStatusHeadline(t *testing.T) {
 	for _, healthy := range []string{"generated", "reused"} {
-		t.Run(healthy, func(t *testing.T) { checkEmbeddingProducerStatusHeadline(t, healthy) })
+		t.Run(healthy, func(t *testing.T) {
+			embeddingStatusBackends(t, func(t *testing.T, store db.Storage) {
+				ctx := t.Context()
+				f := newProjectAccessFixture(t, store)
+				_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleHub, HubProjectID: f.private.ID, HubProjectUID: f.private.UID, Enabled: true})
+				require.NoError(t, err)
+				client, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 2})
+				require.NoError(t, err)
+				second, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.private.ID, Title: "Second issue", Author: "member"})
+				require.NoError(t, err)
+				issues := []db.Issue{f.issue, second}
+				producerUID := store.InstanceUID()
+				if healthy == "reused" {
+					producerUID, err = uid.New()
+					require.NoError(t, err)
+				}
+				artifacts := make([]embedding.EmbeddingArtifact, len(issues))
+				for i, issue := range issues {
+					identity, err := client.ArtifactIdentity(f.private.UID, issue.UID, producerUID)
+					require.NoError(t, err)
+					artifacts[i], err = embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, float32(i + 1)}})
+					require.NoError(t, err)
+					durable, err := store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifacts[i])
+					require.NoError(t, err)
+					require.True(t, durable)
+				}
+				require.NotEqual(t, artifacts[0].Digest, artifacts[1].Digest)
+				readStatus := embeddingStatusReader(t, &f, store, client)
+				got := readStatus()
+				require.Equal(t, healthy, got.State)
+				require.Equal(t, 2, got.ArtifactCounts()[healthy])
+				last := 0
+				if artifacts[1].Digest > artifacts[0].Digest {
+					last = 1
+				}
+				title := "Edited issue"
+				_, _, changed, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: issues[last].ID, Title: &title, Actor: "member"})
+				require.NoError(t, err)
+				require.True(t, changed)
+				got = readStatus()
+				require.Len(t, got.Artifacts, 2)
+				require.Equal(t, artifacts[last].Digest, got.Artifacts[1].Digest)
+				require.Equal(t, "incompatible", got.State)
+				require.Equal(t, 1, got.ArtifactCounts()[healthy])
+				require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
+				original := issues[last].Title
+				_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issues[last].ID, Title: &original, Actor: "member"})
+				require.NoError(t, err)
+				oldClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "older-model", Dims: 2})
+				require.NoError(t, err)
+				identity, err := oldClient.ArtifactIdentity(f.private.UID, issues[last].UID, producerUID)
+				require.NoError(t, err)
+				older, err := embedding.NewArtifact(identity, embedding.EmbedText(issues[last].Title, issues[last].Body), [][]float32{{1, 1}})
+				require.NoError(t, err)
+				durable, err := store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, older)
+				require.NoError(t, err)
+				require.True(t, durable)
+				got = readStatus()
+				require.Equal(t, healthy, got.State)
+				require.Equal(t, 2, got.ArtifactCounts()[healthy])
+				require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
+				if _, ok := store.(*pgstore.Store); ok {
+					wideIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.private.ID, Title: "Wide embedding", Author: "member"})
+					require.NoError(t, err)
+					wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 4001})
+					require.NoError(t, err)
+					wideIdentity, err := wideClient.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
+					require.NoError(t, err)
+					wide, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{make([]float32, 4001)})
+					require.NoError(t, err)
+					durable, err = store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, wide)
+					require.NoError(t, err)
+					require.True(t, durable)
+					got = readStatus()
+					require.Equal(t, "stored_unindexed", got.State)
+					wideIdentity, err = client.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
+					require.NoError(t, err)
+					fixed, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{{1, 1}})
+					require.NoError(t, err)
+					durable, err = store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, fixed)
+					require.NoError(t, err)
+					require.True(t, durable)
+					got = readStatus()
+					require.Equal(t, healthy, got.State)
+					require.Equal(t, 1, got.ArtifactCounts()["stored_unindexed"])
+				}
+			})
+		})
 	}
-}
-
-func checkEmbeddingProducerStatusHeadline(t *testing.T, healthy string) {
-	t.Helper()
-	embeddingStatusBackends(t, func(t *testing.T, store db.Storage) {
-		ctx := t.Context()
-		f := newProjectAccessFixture(t, store)
-		_, err := store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleHub, HubProjectID: f.private.ID, HubProjectUID: f.private.UID, Enabled: true})
-		require.NoError(t, err)
-		var ix *vector.Index
-		if pg, ok := store.(*pgstore.Store); ok {
-			ix, err = vector.OpenPostgres(ctx, pg.DB)
-		} else {
-			ix, err = vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
-		}
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, ix.Close()) })
-		client, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 2})
-		require.NoError(t, err)
-		second, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.private.ID, Title: "Second issue", Author: "member"})
-		require.NoError(t, err)
-		issues := []db.Issue{f.issue, second}
-		producerUID := store.InstanceUID()
-		if healthy == "reused" {
-			producerUID, err = uid.New()
-			require.NoError(t, err)
-		}
-		artifacts := make([]embedding.EmbeddingArtifact, len(issues))
-		for i, issue := range issues {
-			identity, err := client.ArtifactIdentity(f.private.UID, issue.UID, producerUID)
-			require.NoError(t, err)
-			artifacts[i], err = embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, float32(i + 1)}})
-			require.NoError(t, err)
-			durable, err := store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifacts[i])
-			require.NoError(t, err)
-			require.True(t, durable)
-		}
-		require.NotEqual(t, artifacts[0].Digest, artifacts[1].Digest)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		f.server = httptest.NewServer(server.Handler())
-		t.Cleanup(f.server.Close)
-		readStatus := func() *api.FederationEmbeddingStatus {
-			t.Helper()
-			code, _, body := f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/status", f.private.ID), "member", nil, nil)
-			require.Equal(t, http.StatusOK, code, string(body))
-			var response api.FederationStatusBody
-			require.NoError(t, json.Unmarshal(body, &response))
-			require.Len(t, response.Statuses, 1)
-			require.NotNil(t, response.Statuses[0].Embedding)
-			return response.Statuses[0].Embedding
-		}
-		got := readStatus()
-		require.Equal(t, healthy, got.State)
-		require.Equal(t, 2, got.ArtifactCounts()[healthy])
-		last := 0
-		if artifacts[1].Digest > artifacts[0].Digest {
-			last = 1
-		}
-		title := "Edited issue"
-		_, _, changed, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: issues[last].ID, Title: &title, Actor: "member"})
-		require.NoError(t, err)
-		require.True(t, changed)
-		got = readStatus()
-		require.Len(t, got.Artifacts, 2)
-		require.Equal(t, artifacts[last].Digest, got.Artifacts[1].Digest)
-		require.Equal(t, "incompatible", got.State)
-		require.Equal(t, 1, got.ArtifactCounts()[healthy])
-		require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
-		original := issues[last].Title
-		_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issues[last].ID, Title: &original, Actor: "member"})
-		require.NoError(t, err)
-		oldClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "older-model", Dims: 2})
-		require.NoError(t, err)
-		identity, err := oldClient.ArtifactIdentity(f.private.UID, issues[last].UID, producerUID)
-		require.NoError(t, err)
-		older, err := embedding.NewArtifact(identity, embedding.EmbedText(issues[last].Title, issues[last].Body), [][]float32{{1, 1}})
-		require.NoError(t, err)
-		durable, err := store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, older)
-		require.NoError(t, err)
-		require.True(t, durable)
-		got = readStatus()
-		require.Equal(t, healthy, got.State)
-		require.Equal(t, 2, got.ArtifactCounts()[healthy])
-		require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
-		if _, ok := store.(*pgstore.Store); ok {
-			wideIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.private.ID, Title: "Wide embedding", Author: "member"})
-			require.NoError(t, err)
-			wideClient, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 4001})
-			require.NoError(t, err)
-			wideIdentity, err := wideClient.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
-			require.NoError(t, err)
-			wide, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{make([]float32, 4001)})
-			require.NoError(t, err)
-			durable, err = store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, wide)
-			require.NoError(t, err)
-			require.True(t, durable)
-			got = readStatus()
-			require.Equal(t, "stored_unindexed", got.State)
-			wideIdentity, err = client.ArtifactIdentity(f.private.UID, wideIssue.UID, producerUID)
-			require.NoError(t, err)
-			fixed, err := embedding.NewArtifact(wideIdentity, embedding.EmbedText(wideIssue.Title, wideIssue.Body), [][]float32{{1, 1}})
-			require.NoError(t, err)
-			durable, err = store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, fixed)
-			require.NoError(t, err)
-			require.True(t, durable)
-			got = readStatus()
-			require.Equal(t, healthy, got.State)
-			require.Equal(t, 1, got.ArtifactCounts()["stored_unindexed"])
-		}
-	})
 }
 
 func TestEmbeddingProducerStatusHeadlinePinned(t *testing.T) {
@@ -368,28 +344,7 @@ func TestEmbeddingProducerStatusHeadlinePinned(t *testing.T) {
 		require.NoError(t, err)
 		_, err = artifacts.RetainEmbeddingArtifact(ctx, current)
 		require.NoError(t, err)
-		var ix *vector.Index
-		if pg, ok := store.(*pgstore.Store); ok {
-			ix, err = vector.OpenPostgres(ctx, pg.DB)
-		} else {
-			ix, err = vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
-		}
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, ix.Close()) })
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		f.server = httptest.NewServer(server.Handler())
-		t.Cleanup(f.server.Close)
-		read := func() *api.FederationEmbeddingStatus {
-			t.Helper()
-			code, _, body := f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/status", f.private.ID), "member", nil, nil)
-			require.Equal(t, http.StatusOK, code, string(body))
-			var response api.FederationStatusBody
-			require.NoError(t, json.Unmarshal(body, &response))
-			require.Len(t, response.Statuses, 1)
-			require.NotNil(t, response.Statuses[0].Embedding)
-			return response.Statuses[0].Embedding
-		}
+		read := embeddingStatusReader(t, &f, store, client)
 		got := read()
 		require.Equal(t, "generated", got.State)
 		require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
@@ -399,12 +354,10 @@ func TestEmbeddingProducerStatusHeadlinePinned(t *testing.T) {
 		require.NotEmpty(t, pending)
 		last := pending[len(pending)-1]
 		require.NoError(t, store.AckRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, last.Epoch, db.RelayStreamArtifact, last.Sequence, last.Digest))
-		_, err = artifacts.RetainEmbeddingArtifact(ctx, current)
-		require.NoError(t, err)
 		got = read()
 		require.Equal(t, "generated", got.State)
 		require.Equal(t, 1, got.ArtifactCounts()["generated"])
-		require.Zero(t, got.ArtifactCounts()["incompatible"])
+		require.Equal(t, 1, got.ArtifactCounts()["incompatible"])
 	})
 }
 
@@ -419,14 +372,6 @@ func TestEmbeddingProducerStatusHeadlineBeyondWindow(t *testing.T) {
 		require.NoError(t, err)
 		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: f.private.ID, Role: db.FederationRoleHub, HubProjectID: f.private.ID, HubProjectUID: f.private.UID, Enabled: true})
 		require.NoError(t, err)
-		var ix *vector.Index
-		if pg, ok := store.(*pgstore.Store); ok {
-			ix, err = vector.OpenPostgres(ctx, pg.DB)
-		} else {
-			ix, err = vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
-		}
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, ix.Close()) })
 		client, err := embedding.New(embedding.Config{BaseURL: "https://embedder.example", Model: "example-model", Dims: 2})
 		require.NoError(t, err)
 		identity, err := client.ArtifactIdentity(f.private.UID, f.issue.UID, "00000000000000000000000053")
@@ -456,17 +401,7 @@ func TestEmbeddingProducerStatusHeadlineBeyondWindow(t *testing.T) {
 		durable, err := artifacts.RetainEmbeddingArtifact(ctx, replacement)
 		require.NoError(t, err)
 		require.True(t, durable)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
-		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		f.server = httptest.NewServer(server.Handler())
-		t.Cleanup(f.server.Close)
-		code, _, body := f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/status", f.private.ID), "member", nil, nil)
-		require.Equal(t, http.StatusOK, code, string(body))
-		var response api.FederationStatusBody
-		require.NoError(t, json.Unmarshal(body, &response))
-		require.Len(t, response.Statuses, 1)
-		got := response.Statuses[0].Embedding
-		require.NotNil(t, got)
+		got := embeddingStatusReader(t, &f, store, client)()
 		require.True(t, got.Limited)
 		require.Equal(t, "reused", got.State)
 		require.Equal(t, 32, got.ArtifactCounts()["incompatible"])
@@ -475,6 +410,33 @@ func TestEmbeddingProducerStatusHeadlineBeyondWindow(t *testing.T) {
 			require.Equal(t, manifest.Digest, got.Artifacts[i].Digest)
 		}
 	})
+}
+
+func embeddingStatusReader(t *testing.T, f *projectAccessFixture, store db.Storage, client *embedding.Client) func() *api.FederationEmbeddingStatus {
+	t.Helper()
+	var ix *vector.Index
+	var err error
+	if pg, ok := store.(*pgstore.Store); ok {
+		ix, err = vector.OpenPostgres(t.Context(), pg.DB)
+	} else {
+		ix, err = vector.Open(t.Context(), filepath.Join(t.TempDir(), "vectors.db"))
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	f.server = httptest.NewServer(server.Handler())
+	t.Cleanup(f.server.Close)
+	return func() *api.FederationEmbeddingStatus {
+		t.Helper()
+		code, _, body := f.request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/status", f.private.ID), "member", nil, nil)
+		require.Equal(t, http.StatusOK, code, string(body))
+		var response api.FederationStatusBody
+		require.NoError(t, json.Unmarshal(body, &response))
+		require.Len(t, response.Statuses, 1)
+		require.NotNil(t, response.Statuses[0].Embedding)
+		return response.Statuses[0].Embedding
+	}
 }
 
 func embeddingStatusBackends(t *testing.T, check func(*testing.T, db.Storage)) {

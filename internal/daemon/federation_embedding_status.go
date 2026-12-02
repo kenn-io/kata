@@ -81,42 +81,32 @@ func federationEmbeddingStatus(ctx context.Context, cfg ServerConfig, project db
 		}
 	}
 	inputHashes := make(map[string]string)
-	healthy := make(map[string]string)
+	healthy := make(map[string]bool)
 	firstHealthy := ""
 	for _, manifest := range manifests {
-		inputHash, found := inputHashes[manifest.IssueUID]
-		if !found {
-			issue, err := cfg.DB.IssueByUID(ctx, manifest.IssueUID, db.IncludeDeletedNo)
-			if errors.Is(err, db.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			if issue.ProjectID != project.ID {
-				continue
-			}
-			inputHash = embedding.ArtifactInputHash(embedding.EmbedText(issue.Title, issue.Body))
-			inputHashes[manifest.IssueUID] = inputHash
+		issue, err := cfg.DB.IssueByUID(ctx, manifest.IssueUID, db.IncludeDeletedNo)
+		if errors.Is(err, db.ErrNotFound) {
+			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		if issue.ProjectID != project.ID {
+			continue
+		}
+		inputHash := embedding.ArtifactInputHash(embedding.EmbedText(issue.Title, issue.Body))
+		inputHashes[manifest.IssueUID] = inputHash
 		artifact := classifyEmbeddingArtifact(cfg, localRecipe, inputHash, manifest)
 		status.Artifacts = append(status.Artifacts, artifact)
 		if artifact.State == "generated" || artifact.State == "reused" {
-			if healthy[artifact.IssueUID] == "" {
-				healthy[artifact.IssueUID] = artifact.State
-			}
+			healthy[artifact.IssueUID] = true
 			if firstHealthy == "" {
 				firstHealthy = artifact.State
 			}
 		}
 	}
-	if status.Limited && localRecipe != nil && cfg.VectorIndex != nil {
-		checked := make(map[string]bool)
-		for _, artifact := range status.Artifacts {
-			if healthy[artifact.IssueUID] != "" || checked[artifact.IssueUID] {
-				continue
-			}
-			checked[artifact.IssueUID] = true
+	for _, artifact := range status.Artifacts {
+		if !healthy[artifact.IssueUID] && status.Limited && localRecipe != nil && cfg.VectorIndex != nil {
 			identity := *localRecipe
 			identity.ProjectUID, identity.IssueUID, identity.InputHash = project.UID, artifact.IssueUID, inputHashes[artifact.IssueUID]
 			for candidate, err := range artifacts.EmbeddingArtifactCandidates(ctx, identity) {
@@ -125,7 +115,7 @@ func federationEmbeddingStatus(ctx context.Context, cfg ServerConfig, project db
 				}
 				state := classifyEmbeddingArtifact(cfg, localRecipe, identity.InputHash, candidate).State
 				if state == "generated" || state == "reused" {
-					healthy[artifact.IssueUID] = state
+					healthy[artifact.IssueUID] = true
 					if firstHealthy == "" {
 						firstHealthy = state
 					}
@@ -133,9 +123,7 @@ func federationEmbeddingStatus(ctx context.Context, cfg ServerConfig, project db
 				}
 			}
 		}
-	}
-	for _, artifact := range status.Artifacts {
-		if healthy[artifact.IssueUID] == "" {
+		if !healthy[artifact.IssueUID] {
 			status.State = artifact.State
 			return status, nil
 		}
