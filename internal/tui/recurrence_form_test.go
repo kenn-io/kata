@@ -421,7 +421,7 @@ func TestRecurrenceSaveUpdatesUndo(t *testing.T) {
 			h.refreshDetail()
 			require.Len(t, h.m.undoHistory.entries, 1)
 			if noop {
-				h.startBehindTheTUI("FREQ=WEEKLY;BYDAY=MO", "2026-11-09", "Europe/Paris")
+				h.startBehindTheTUI("FREQ=WEEKLY;BYDAY=MO", "2026-11-09", "")
 			}
 			h.open()
 			if noop {
