@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -138,8 +139,10 @@ func TestRelayPullQuarantineKeepsPushing(t *testing.T) {
 			leafIssue, _, err := leaf.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: leaf.project.ID, Title: "Leaf work", Author: leaf.account})
 			require.NoError(t, err)
 			syncRelayMatrixNode(t, leaf)
-			err = federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential)
+			remaining, pushed, err := federation.SyncRelayTurnForTest(t.Context(), relay.store, binding, relay.credential)
 			require.ErrorIs(t, err, db.ErrFederationPullQuarantined)
+			require.False(t, remaining)
+			require.True(t, pushed)
 			for _, issue := range []db.Issue{relayIssue, leafIssue} {
 				got, err := root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
@@ -148,6 +151,14 @@ func TestRelayPullQuarantineKeepsPushing(t *testing.T) {
 			stillActive, err := relay.store.ActiveFederationQuarantinesByProject(t.Context(), relay.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, active, stillActive)
+			code, raw := relayMatrixRequest(t, relay, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/status", relay.project.ID), "bootstrap-test-token", nil)
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var body api.FederationStatusBody
+			require.NoError(t, json.Unmarshal(raw, &body))
+			require.Len(t, body.Statuses, 1)
+			require.Len(t, body.Statuses[0].ActiveQuarantines, 1)
+			require.Equal(t, active[0].ID, body.Statuses[0].ActiveQuarantines[0].ID)
+			require.Equal(t, string(db.FederationQuarantineDirectionPull), body.Statuses[0].ActiveQuarantines[0].Direction)
 			retained, err := root.store.PendingRelayDeliveries(t.Context(), binding.RelayConfig.BindingUID, db.RelayStreamEvent, 100)
 			require.NoError(t, err)
 			require.Equal(t, pending, retained)
@@ -289,8 +300,9 @@ func TestRelayPullQuarantineBlocksReset(t *testing.T) {
 			require.NoError(t, err)
 			issue, _, err := relay.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Unsent work", Author: relay.account})
 			require.NoError(t, err)
-			err = federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential)
+			_, pushed, err := federation.SyncRelayTurnForTest(t.Context(), relay.store, binding, relay.credential)
 			require.ErrorIs(t, err, db.ErrFederationPullQuarantined)
+			require.False(t, pushed, "a reset blocked before push does not report a push")
 			current, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, binding.RelayConfig.ResetEpoch, current.RelayConfig.ResetEpoch)

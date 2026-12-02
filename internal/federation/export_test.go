@@ -1,6 +1,17 @@
 package federation
 
-import "time"
+import (
+	"context"
+	"time"
+
+	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
+)
+
+func SyncRelayTurnForTest(ctx context.Context, store db.Storage, binding db.FederationBinding, creds config.FederationCredential) (bool, bool, error) {
+	return syncFederationOnceWithFence(ctx, store, binding, creds, true, clientOptsWithDefault(clientpkg.Opts{}), nil, nil, nil)
+}
 
 // SetRelaySyncTurnBudgetForTest lowers the batches one relay sync turn moves
 // per stream and the deliveries per batch, so a small project exceeds a turn.

@@ -25,7 +25,7 @@ var relaySyncTurnBatches = 8
 var relaySyncBatchLimit = federationPollLimit
 
 // relaySyncTurn records pending work and a pull quarantine held during the turn.
-type relaySyncTurn struct{ remaining, heldPull bool }
+type relaySyncTurn struct{ remaining, heldPull, pushed bool }
 
 // spent records one processed nonempty batch and reports whether the loop's
 // turn budget is used up. Delivery counts, manifest bytes and vector bytes all
@@ -174,6 +174,7 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 	if err := syncRelayPushEvents(ctx, store, binding, remoteProjectID, client, validateLease, turn); err != nil {
 		return err
 	}
+	turn.pushed = !turn.remaining
 	if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 		return err
 	}
