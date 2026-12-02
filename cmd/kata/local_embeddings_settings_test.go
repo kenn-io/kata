@@ -329,8 +329,8 @@ func TestLocalEmbeddingsTurnOnUnwritableConfig(t *testing.T) {
 		}
 		return "http://localhost:1234/v1", nil
 	}
-	require.NoError(t, os.Chmod(home, 0o500))
-	t.Cleanup(func() { require.NoError(t, os.Chmod(home, 0o700)) })
+	require.NoError(t, os.Chmod(home, 0o500))                       //nolint:gosec // G302: make the test-owned home unwritable.
+	t.Cleanup(func() { require.NoError(t, os.Chmod(home, 0o700)) }) //nolint:gosec // G302: restore access for cleanup.
 	probe := filepath.Join(home, "write-probe")
 	if err := os.WriteFile(probe, nil, 0o600); err == nil {
 		require.NoError(t, os.Remove(probe))
