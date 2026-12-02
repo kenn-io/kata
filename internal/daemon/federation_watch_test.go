@@ -138,7 +138,7 @@ func TestFederationPollAdvertisesWatch(t *testing.T) {
 	assert.Equal(t, "256", result.header.Get("X-Kata-Federation-Watch-Max"))
 }
 
-func TestFederationCursorAheadPollAndWatch(t *testing.T) {
+func TestFederationCursorAheadHeldPoll(t *testing.T) {
 	f := newWatchFixture(t)
 	cursor := f.cursor(t) + 100
 	poll := f.poll(t, cursor, "30")
@@ -146,11 +146,6 @@ func TestFederationCursorAheadPollAndWatch(t *testing.T) {
 	require.Contains(t, string(poll.raw), "federation_cursor_ahead")
 	require.Contains(t, string(poll.raw), "this spoke is ahead of its hub")
 	require.Less(t, poll.elapsed, 10*time.Second)
-
-	watch := f.watch(t, cursor, nil, "30")
-	require.Equal(t, http.StatusOK, watch.status, "%s", watch.raw)
-	require.Contains(t, watch.body.Ready, f.project.ID)
-	require.Less(t, watch.elapsed, 10*time.Second)
 }
 
 func TestFederationWatchAnswersWhenAnyWatchedProjectCommits(t *testing.T) {

@@ -738,6 +738,10 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		return strings.Join(fitFederationLines(body, m.height), "\n")
 	}
 	row := rows[cursor]
+	if row.LastError != nil {
+		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
+		body = append(body, "")
+	}
 	if row.Embedding != nil {
 		body = append(body, federationEmbeddingLines(row.Embedding, m.width)...)
 		body = append(body, "")
@@ -779,7 +783,9 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
 		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
 	)
-	body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
+	if row.LastError == nil {
+		body = append(body, "last error: -")
+	}
 	body = append(body,
 		"",
 		renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help"),
