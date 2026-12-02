@@ -63,16 +63,17 @@ func ValidateRecurrenceTemplatePatch(title string, saved jsontext.Value, supplie
 	return validateRecurrenceTemplateMetadataObject(object)
 }
 
-// ComposeRecurrenceIssueMetadata stamps the occurrence's civil date and
-// authoritative IANA timezone before validating the resulting issue metadata.
+// ComposeRecurrenceIssueMetadata stamps the occurrence's civil date and, for
+// explicit recurrences, its IANA timezone before validating issue metadata.
 // The order preserves compatibility with templates written by older versions:
 // obsolete values in these two generated fields cannot block materialization.
 func ComposeRecurrenceIssueMetadata(
 	templateMetadata jsontext.Value,
 	occurrenceKey string,
 	timezone string,
+	inherited bool,
 ) (jsontext.Value, error) {
-	return composeRecurrenceIssueMetadata(templateMetadata, occurrenceKey, timezone, true)
+	return composeRecurrenceIssueMetadata(templateMetadata, occurrenceKey, timezone, inherited, true)
 }
 
 // ComposeExistingRecurrenceIssueMetadata updates recurrence fields on an
@@ -81,14 +82,16 @@ func ComposeExistingRecurrenceIssueMetadata(
 	issueMetadata jsontext.Value,
 	occurrenceKey string,
 	timezone string,
+	inherited bool,
 ) (jsontext.Value, error) {
-	return composeRecurrenceIssueMetadata(issueMetadata, occurrenceKey, timezone, false)
+	return composeRecurrenceIssueMetadata(issueMetadata, occurrenceKey, timezone, inherited, false)
 }
 
 func composeRecurrenceIssueMetadata(
 	metadataValue jsontext.Value,
 	occurrenceKey string,
 	timezone string,
+	inherited bool,
 	template bool,
 ) (jsontext.Value, error) {
 	object, err := decodeRecurrenceTemplateMetadata(metadataValue)
@@ -99,12 +102,18 @@ func composeRecurrenceIssueMetadata(
 	if err != nil {
 		return nil, fmt.Errorf("marshal recurrence scheduled_on: %w", err)
 	}
-	timezoneValue, err := json.Marshal(timezone)
-	if err != nil {
-		return nil, fmt.Errorf("marshal recurrence timezone: %w", err)
-	}
 	object["scheduled_on"] = scheduledOn
-	object["timezone"] = timezoneValue
+	if inherited {
+		if template {
+			delete(object, "timezone")
+		}
+	} else {
+		timezoneValue, err := json.Marshal(timezone)
+		if err != nil {
+			return nil, fmt.Errorf("marshal recurrence timezone: %w", err)
+		}
+		object["timezone"] = timezoneValue
+	}
 	// An existing issue keeps its stored attention. A new occurrence omits
 	// unsupported attention inherited from a legacy template, whose saved
 	// metadata stays unchanged.

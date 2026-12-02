@@ -218,7 +218,7 @@ func (d *Store) createRecurrenceForIssue(
 		return out, fmt.Errorf("walk after initial occurrence: %w", err)
 	}
 	updatedMetadata, err := db.ComposeExistingRecurrenceIssueMetadata(
-		jsontext.Value(metadataJSON), *requireFirst, rec.Timezone,
+		jsontext.Value(metadataJSON), *requireFirst, rec.Timezone, rec.FallbackTimezone != nil,
 	)
 	if err != nil {
 		return out, fmt.Errorf("compose initial recurrence issue metadata: %w", err)
@@ -632,8 +632,7 @@ func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezo
 		}
 		defer func() { _ = tx.Rollback() }()
 		changed, err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
-			`UPDATE recurrences SET next_occurrence_key = ?1, timezone = ?2, revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?3 AND (next_occurrence_key IS DISTINCT FROM ?1 OR timezone IS DISTINCT FROM ?2)`,
-			`UPDATE issues SET metadata = ?, revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE uid = ?`)
+			`UPDATE recurrences SET next_occurrence_key = ?1, timezone = ?2, revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?3 AND (next_occurrence_key IS DISTINCT FROM ?1 OR timezone IS DISTINCT FROM ?2)`)
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -808,7 +807,7 @@ func (d *Store) materializeNextTx(
 	nextKey := *next
 
 	issueMetadata, err := db.ComposeRecurrenceIssueMetadata(
-		jsontext.Value(r.TemplateMetadata), nextKey, r.Timezone,
+		jsontext.Value(r.TemplateMetadata), nextKey, r.Timezone, r.FallbackTimezone != nil,
 	)
 	if err != nil {
 		return out, fmt.Errorf("compose recurrence issue metadata: %w", err)

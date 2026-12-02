@@ -30,8 +30,7 @@ type recurrenceDiffEntry struct {
 func (s *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) error {
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		changed, err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
-			`UPDATE recurrences SET next_occurrence_key = $1, timezone = $2, revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE id = $3 AND (next_occurrence_key IS DISTINCT FROM $1 OR timezone IS DISTINCT FROM $2)`,
-			`UPDATE issues SET metadata = $1, revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE uid = $2`)
+			`UPDATE recurrences SET next_occurrence_key = $1, timezone = $2, revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE id = $3 AND (next_occurrence_key IS DISTINCT FROM $1 OR timezone IS DISTINCT FROM $2)`)
 		if err != nil || !changed {
 			return err
 		}
@@ -233,7 +232,7 @@ func (s *Store) CreateRecurrenceForIssue(
 			return fmt.Errorf("walk after initial occurrence: %w", err)
 		}
 		updatedMetadata, err := db.ComposeExistingRecurrenceIssueMetadata(
-			jsontext.Value(issue.Metadata), *firstOccurrence, create.Timezone,
+			jsontext.Value(issue.Metadata), *firstOccurrence, create.Timezone, create.FallbackTimezone != nil,
 		)
 		if err != nil {
 			return fmt.Errorf("compose initial recurrence issue metadata: %w", err)
@@ -603,7 +602,7 @@ func (s *Store) materializeOccurrenceTx(
 	actor string,
 ) (db.MaterializeNextOut, error) {
 	issueMetadata, err := db.ComposeRecurrenceIssueMetadata(
-		jsontext.Value(current.TemplateMetadata), occurrenceKey, current.Timezone,
+		jsontext.Value(current.TemplateMetadata), occurrenceKey, current.Timezone, current.FallbackTimezone != nil,
 	)
 	if err != nil {
 		return db.MaterializeNextOut{}, fmt.Errorf("compose recurrence issue metadata: %w", err)

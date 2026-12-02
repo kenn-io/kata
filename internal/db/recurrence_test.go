@@ -25,6 +25,7 @@ func TestComposeRecurrenceIssueMetadataStampsScheduleTimezone(t *testing.T) {
 		jsontext.Value(`{"kind":"weekly","timezone":"Not/AZone","scheduled_on":"not-a-date"}`),
 		"2026-05-18",
 		"America/New_York",
+		false,
 	)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
@@ -34,18 +35,28 @@ func TestComposeRecurrenceIssueMetadataStampsScheduleTimezone(t *testing.T) {
 	}`, string(value))
 }
 
+func TestComposeInheritedRecurrenceIssueMetadata(t *testing.T) {
+	created, err := ComposeRecurrenceIssueMetadata(jsontext.Value(`{"timezone":"UTC"}`), "2026-05-18", "UTC", true)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"scheduled_on":"2026-05-18"}`, string(created))
+	attached, err := ComposeExistingRecurrenceIssueMetadata(jsontext.Value(`{"timezone":"Asia/Tokyo"}`), "2026-05-18", "UTC", true)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"scheduled_on":"2026-05-18","timezone":"Asia/Tokyo"}`, string(attached))
+}
+
 func TestComposeRecurrenceIssueMetadataDefensivelyRejectsInvalidReservedValue(t *testing.T) {
 	_, err := ComposeRecurrenceIssueMetadata(
 		jsontext.Value(`{"deadline_on":"not-a-date"}`),
 		"2026-05-18",
 		"America/New_York",
+		false,
 	)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidRecurrence)
 }
 
 func TestComposeRecurrenceMetadataPreservesLegacyAttention(t *testing.T) {
-	value, err := ComposeRecurrenceIssueMetadata(jsontext.Value(`{"work.attention":"stuck"}`), "2026-11-23", "UTC")
+	value, err := ComposeRecurrenceIssueMetadata(jsontext.Value(`{"work.attention":"stuck"}`), "2026-11-23", "UTC", false)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"work.attention":"stuck","scheduled_on":"2026-11-23","timezone":"UTC"}`, string(value))
 }
