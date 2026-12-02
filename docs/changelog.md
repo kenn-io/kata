@@ -9,8 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Use Kata MCP tools with clients that reject periods in tool names, including Antigravity. Tool names now use underscores, such as `kata_search`; update scripts, saved instructions, and client allowlists or blocklists that name tools. Run `kata init --with-agents --agent-mode=mcp` again in each workspace to refresh its managed instructions.
-
+- Use Kata MCP tools with clients that reject periods in tool names, including
+  Antigravity. Tool names now use underscores, such as `kata_search`; update
+  scripts, saved instructions, and client allowlists or blocklists that name
+  tools. Run `kata init --with-agents --agent-mode=mcp` again in each workspace
+  to refresh its managed instructions.
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,

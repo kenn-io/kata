@@ -340,8 +340,9 @@ Stop only when `complete` is `true`.
 
 ## Find tools for a task
 
-In Kata 0.23.0 and later, you can call `kata_search_tools` to find an
-operation without knowing which section owns it. For example:
+Tool discovery is available starting in Kata 0.23.0. In Kata 0.23.0 and
+0.24.0, call `kata.search_tools`; the next release uses `kata_search_tools`.
+It finds an operation without knowing which section owns it. For example:
 
 ```json
 {"query":"add a comment to an issue","limit":3}
@@ -376,8 +377,10 @@ permission to invoke it.
 
 ## Progressive tool catalog
 
-At startup, the catalog exposes read-only section loaders, `kata_skills`, and
-(in Kata 0.23.0 and later) `kata_search_tools`. Call the loader you need, then
+At startup, the catalog exposes read-only section loaders and `kata_skills`.
+Starting in Kata 0.23.0, it also exposes `kata_search_tools`. Kata 0.23.0 and
+0.24.0 use the dotted names `kata.skills` and `kata.search_tools`. Call the
+loader you need, then
 refresh the tool list when the server sends the standard
 `notifications/tools/list_changed` notification. That keeps only the detailed
 typed tools for your current task in the model context instead of loading
