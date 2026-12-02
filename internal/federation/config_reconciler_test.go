@@ -1989,34 +1989,7 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 }
 
 func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := openReconcileStore(t)
-		project := createMatchingBoundProject(t, store)
-		credentials := newFakeCredentialStore()
-		credentials.credentials[project.UID] = managedCredential()
-		catalog := testCatalog()
-		catalog.Token = ""
-		catalog.TokenEnv = "KATA_TEST_MISSING_CATALOG_TOKEN"
-		t.Setenv(catalog.TokenEnv, "")
-		factoryCalls := 0
-		r := federation.NewReconciler(federation.ReconcilerConfig{
-			Store: store, Credentials: credentials,
-			Targets: []federation.Target{{Catalog: catalog, Mapping: testMapping()}},
-			HubFactory: func(ctx context.Context, catalog config.CatalogDaemonConfig) (federation.Hub, error) {
-				factoryCalls++
-				return federation.NewHubClient(ctx, catalog)
-			},
-		})
-		ctx, cancel := context.WithCancel(t.Context())
-		done := runReconciler(ctx, t, r)
-		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-		waitForReconciled(t, r, 1)
-		assert.Zero(t, factoryCalls)
-	})
-}
-
-func TestFederationConfigReconcilerChangedMappingTakesFullPath(t *testing.T) {
-	for _, field := range []string{"actor", "hub project"} {
+	for _, field := range []string{"unchanged", "actor", "hub project"} {
 		t.Run(field, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := openReconcileStore(t)
@@ -2024,25 +1997,39 @@ func TestFederationConfigReconcilerChangedMappingTakesFullPath(t *testing.T) {
 				credentials := newFakeCredentialStore()
 				credentials.credentials[project.UID] = managedCredential()
 				mapping := testMapping()
-				if field == "actor" {
+				catalog := testCatalog()
+				switch field {
+				case "unchanged":
+					catalog.Token = ""
+					catalog.TokenEnv = "KATA_TEST_MISSING_CATALOG_TOKEN"
+					t.Setenv(catalog.TokenEnv, "")
+				case "actor":
 					mapping.Actor = "another-actor"
-				} else {
+				case "hub project":
 					mapping.HubProject = "another-project"
 				}
 				factoryCalls := 0
 				r := federation.NewReconciler(federation.ReconcilerConfig{
 					Store: store, Credentials: credentials,
-					Targets: []federation.Target{{Catalog: testCatalog(), Mapping: mapping}},
-					HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) {
+					Targets: []federation.Target{{Catalog: catalog, Mapping: mapping}},
+					HubFactory: func(ctx context.Context, catalog config.CatalogDaemonConfig) (federation.Hub, error) {
 						factoryCalls++
+						if field == "unchanged" {
+							return federation.NewHubClient(ctx, catalog)
+						}
 						return newFakeHub(), nil
 					},
 				})
 				ctx, cancel := context.WithCancel(t.Context())
 				done := runReconciler(ctx, t, r)
 				defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-				waitForReconciled(t, r, 0)
-				assert.Equal(t, 1, factoryCalls)
+				if field == "unchanged" {
+					waitForReconciled(t, r, 1)
+					assert.Zero(t, factoryCalls)
+				} else {
+					waitForReconciled(t, r, 0)
+					assert.Equal(t, 1, factoryCalls)
+				}
 			})
 		})
 	}
@@ -2826,85 +2813,86 @@ func TestFederationConfigReconcilerDeliversExactCreatedProjectEvent(t *testing.T
 }
 
 func TestFederationConfigReconcilerMaintainsIndependentBackoffAndQuietsSuccess(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		clock := newManualClock(time.Date(2026, 7, 23, 1, 30, 0, 0, time.UTC))
-		factory := newScriptedHubFactory(clock, map[string][]error{
-			"hub-a": {
-				federation.ErrHubUnavailable,
-				federation.ErrHubUnavailable,
-				nil,
-			},
-			"hub-b": {
-				federation.ErrHubUnavailable,
-				nil,
-			},
+	t.Run("independent backoff", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newManualClock(time.Date(2026, 7, 23, 1, 30, 0, 0, time.UTC))
+			factory := newScriptedHubFactory(clock, map[string][]error{
+				"hub-a": {
+					federation.ErrHubUnavailable,
+					federation.ErrHubUnavailable,
+					nil,
+				},
+				"hub-b": {
+					federation.ErrHubUnavailable,
+					nil,
+				},
+			})
+			reconciler := newTestReconciler(t, clock, factory, ioDiscardLogger(),
+				schedulerTarget("hub-a"), schedulerTarget("hub-b"))
+			ctx, cancel := context.WithCancel(t.Context())
+			done := runReconciler(ctx, t, reconciler)
+			defer func() {
+				cancel()
+				require.ErrorIs(t, <-done, context.Canceled)
+			}()
+
+			waitForFactoryCalls(t, factory, 2)
+			synctest.Wait()
+			require.Len(t, clock.snapshotDurations(), 1)
+			clock.Advance(time.Second)
+			waitForFactoryCalls(t, factory, 4)
+			synctest.Wait()
+			require.Len(t, clock.snapshotDurations(), 2)
+			clock.Advance(2 * time.Second)
+			waitForFactoryCalls(t, factory, 5)
+			waitForReconciled(t, reconciler, 2)
+
+			calls := factory.snapshotCalls()
+			require.Len(t, calls, 5)
+			assert.Equal(t,
+				[]string{"hub-a", "hub-b", "hub-a", "hub-b", "hub-a"},
+				[]string{calls[0].name, calls[1].name, calls[2].name, calls[3].name, calls[4].name})
+			assert.True(t, calls[0].at.Equal(clock.start))
+			assert.True(t, calls[1].at.Equal(clock.start))
+			assert.True(t, calls[2].at.Equal(clock.start.Add(time.Second)))
+			assert.True(t, calls[3].at.Equal(clock.start.Add(time.Second)))
+			assert.True(t, calls[4].at.Equal(clock.start.Add(3*time.Second)))
+
+			health := reconciler.Health()
+			assert.Equal(t, federation.Health{
+				Configured:    2,
+				Reconciled:    2,
+				LastAttemptAt: new(clock.start.Add(3 * time.Second)),
+				LastSuccessAt: new(clock.start.Add(3 * time.Second)),
+			}, health)
+
+			clock.Advance(24 * time.Hour)
+			synctest.Wait()
+			assert.Len(t, factory.snapshotCalls(), 5)
 		})
-		reconciler := newTestReconciler(t, clock, factory, ioDiscardLogger(),
-			schedulerTarget("hub-a"), schedulerTarget("hub-b"))
-		ctx, cancel := context.WithCancel(t.Context())
-		done := runReconciler(ctx, t, reconciler)
-		defer func() {
-			cancel()
-			require.ErrorIs(t, <-done, context.Canceled)
-		}()
-
-		waitForFactoryCalls(t, factory, 2)
-		synctest.Wait()
-		require.Len(t, clock.snapshotDurations(), 1)
-		clock.Advance(time.Second)
-		waitForFactoryCalls(t, factory, 4)
-		synctest.Wait()
-		require.Len(t, clock.snapshotDurations(), 2)
-		clock.Advance(2 * time.Second)
-		waitForFactoryCalls(t, factory, 5)
-		waitForReconciled(t, reconciler, 2)
-
-		calls := factory.snapshotCalls()
-		require.Len(t, calls, 5)
-		assert.Equal(t,
-			[]string{"hub-a", "hub-b", "hub-a", "hub-b", "hub-a"},
-			[]string{calls[0].name, calls[1].name, calls[2].name, calls[3].name, calls[4].name})
-		assert.True(t, calls[0].at.Equal(clock.start))
-		assert.True(t, calls[1].at.Equal(clock.start))
-		assert.True(t, calls[2].at.Equal(clock.start.Add(time.Second)))
-		assert.True(t, calls[3].at.Equal(clock.start.Add(time.Second)))
-		assert.True(t, calls[4].at.Equal(clock.start.Add(3*time.Second)))
-
-		health := reconciler.Health()
-		assert.Equal(t, federation.Health{
-			Configured:    2,
-			Reconciled:    2,
-			LastAttemptAt: new(clock.start.Add(3 * time.Second)),
-			LastSuccessAt: new(clock.start.Add(3 * time.Second)),
-		}, health)
-
-		clock.Advance(24 * time.Hour)
-		synctest.Wait()
-		assert.Len(t, factory.snapshotCalls(), 5)
 	})
-}
-
-func TestFederationConfigReconcilerHonorsLongRetryAfter(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		clock := newManualClock(time.Now())
-		factory := newScriptedHubFactory(clock, map[string][]error{
-			"hub-a": {&federation.HubError{Kind: federation.ErrHubUnavailable, RetryAfter: 2 * time.Hour}, nil},
+	t.Run("long retry hint", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newManualClock(time.Now())
+			factory := newScriptedHubFactory(clock, map[string][]error{
+				"hub-a": {&federation.HubError{Kind: federation.ErrHubUnavailable, RetryAfter: 2 * time.Hour}, nil},
+			})
+			r := newTestReconciler(t, clock, factory, ioDiscardLogger(), schedulerTarget("hub-a"))
+			ctx, cancel := context.WithCancel(t.Context())
+			done := runReconciler(ctx, t, r)
+			defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
+			waitForFactoryCalls(t, factory, 1)
+			clock.Advance(time.Hour)
+			synctest.Wait()
+			assert.Len(t, factory.snapshotCalls(), 1)
+			assert.Equal(t, 1, r.Health().Pending)
+			clock.Advance(time.Hour - time.Second)
+			synctest.Wait()
+			assert.Len(t, factory.snapshotCalls(), 1)
+			clock.Advance(time.Second)
+			waitForFactoryCalls(t, factory, 2)
+			waitForReconciled(t, r, 1)
 		})
-		r := newTestReconciler(t, clock, factory, ioDiscardLogger(), schedulerTarget("hub-a"))
-		ctx, cancel := context.WithCancel(t.Context())
-		done := runReconciler(ctx, t, r)
-		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-		waitForFactoryCalls(t, factory, 1)
-		clock.Advance(time.Hour)
-		synctest.Wait()
-		assert.Len(t, factory.snapshotCalls(), 1)
-		assert.Equal(t, 1, r.Health().Pending)
-		clock.Advance(time.Hour - time.Second)
-		synctest.Wait()
-		assert.Len(t, factory.snapshotCalls(), 1)
-		clock.Advance(time.Second)
-		waitForFactoryCalls(t, factory, 2)
-		waitForReconciled(t, r, 1)
 	})
 }
 

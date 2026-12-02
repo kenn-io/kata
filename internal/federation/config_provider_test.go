@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -443,26 +442,6 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 			assert.Equal(t, pending.Credential.Provider.RequestID, saved.Credential.Provider.RequestID)
 			assert.True(t, pending.Credential.Token == saved.Credential.Token, "retry must preserve the candidate")
 			assert.Equal(t, pending.Credential.Signing, saved.Credential.Signing, "attachment retains the signing selection")
-			factoryCalls := 0
-			reconciler := federation.NewReconciler(federation.ReconcilerConfig{
-				Store: store, Credentials: credentials,
-				Targets: []federation.Target{{Catalog: catalog, Mapping: mapping}},
-				HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) {
-					factoryCalls++
-					return hub, nil
-				},
-			})
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				done := make(chan error, 1)
-				go func() { done <- reconciler.Run(ctx) }()
-				synctest.Wait()
-				require.Equal(t, 1, reconciler.Health().Reconciled)
-				cancel()
-				require.ErrorIs(t, <-done, context.Canceled)
-			})
-			assert.Zero(t, factoryCalls, "provider mappings must not construct an admin client")
 			assert.Zero(t, hub.resolveCalls)
 			assert.Zero(t, hub.ensureCalls)
 			assert.Empty(t, hub.enrollmentCalls)
@@ -577,8 +556,13 @@ func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
 			executable, err := os.Executable()
 			require.NoError(t, err)
 			clock := newManualClock(time.Now())
+			var factoryCalls atomic.Int32
 			r := federation.NewReconciler(federation.ReconcilerConfig{
 				Store: store, Credentials: credentials, Clock: clock,
+				HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) {
+					factoryCalls.Add(1)
+					return newFakeHub(), nil
+				},
 				Targets: []federation.Target{{
 					Catalog: config.CatalogDaemonConfig{Name: "team-hub", URL: "https://hub.example/tasks"},
 					Mapping: config.FederationProjectConfig{
@@ -610,6 +594,7 @@ func TestReconcilerRetriesWaitingProviderDecisions(t *testing.T) {
 			require.True(t, found)
 			assert.Equal(t, saved.Credential.Provider.RequestID, retried.Credential.Provider.RequestID)
 			assert.True(t, saved.Credential.Token == retried.Credential.Token)
+			assert.Zero(t, factoryCalls.Load(), "provider mappings must not construct an admin client")
 		})
 	}
 }

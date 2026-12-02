@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -674,6 +675,9 @@ func TestHubClientHTTPStatusCategories(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.status == http.StatusTooManyRequests {
+					w.Header().Set("Retry-After", "7200")
+				}
 				w.WriteHeader(tt.status)
 			}))
 			t.Cleanup(server.Close)
@@ -691,6 +695,9 @@ func TestHubClientHTTPStatusCategories(t *testing.T) {
 			var hubErr *federation.HubError
 			require.True(t, errors.As(err, &hubErr))
 			assert.Equal(t, tt.status, hubErr.StatusCode)
+			if tt.status == http.StatusTooManyRequests {
+				assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
+			}
 		})
 	}
 }
