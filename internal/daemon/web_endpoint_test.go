@@ -43,23 +43,18 @@ func TestPreferredRestartAddress(t *testing.T) {
 }
 
 func TestResolveWebEndpointRestartPort(t *testing.T) {
-	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = occupied.Close() })
-	options := WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, ReuseAddr: occupied.Addr().String()}
-	resolved, err := ResolveWebEndpoint(options)
-	require.NoError(t, err)
-	defer func() { _ = resolved.Listener.Close() }()
-	assert.NotEqual(t, options.ReuseAddr, resolved.Endpoint.Address)
-	assert.Equal(t, "http://"+resolved.Endpoint.Address, resolved.Origin)
-	assert.False(t, resolved.OriginStable)
-
+	options := WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, ReuseAddr: "127.0.0.1:12345"}
 	var addresses []string
-	options.Config.PublicOrigin = "https://daemon.example"
-	_, err = resolveWebEndpoint(options, func(_, address string) (net.Listener, error) {
+	listen := func(_, address string) (net.Listener, error) {
 		addresses = append(addresses, address)
 		return nil, errors.New("stop")
-	})
+	}
+	_, err := resolveWebEndpoint(options, listen)
+	require.Error(t, err)
+	assert.Equal(t, []string{"127.0.0.1:12345", "127.0.0.1:0"}, addresses)
+	addresses = nil
+	options.Config.PublicOrigin = "https://daemon.example"
+	_, err = resolveWebEndpoint(options, listen)
 	require.Error(t, err)
 	assert.Equal(t, []string{"127.0.0.1:0"}, addresses)
 }

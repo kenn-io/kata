@@ -279,27 +279,26 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	require.Equal(t, original, got, "a page loaded while search was off cannot switch a provider saved later")
 }
 
-func TestLocalEmbeddingsTurnOnHidesCLIInstructions(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", "http://example.test")
-	var run func(context.Context)
-	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
-	require.NoError(t, setup.TurnOn(t.Context()))
-	run(t.Context())
-	require.Equal(t, "failed", setup.job.State)
-	require.Equal(t, "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search.", setup.job.Error)
-}
-
-func TestLocalEmbeddingsTurnOnInvalidSearchConfig(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	home := setupKataEnv(t)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\nbase_url = 'https://example.com'\n"), 0o600))
-	var run func(context.Context)
-	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
-	require.NoError(t, setup.TurnOn(t.Context()))
-	run(t.Context())
-	require.Equal(t, "failed", setup.job.State)
-	require.Equal(t, "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first.", setup.job.Error)
+func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
+	for _, tc := range []struct{ name, baseURL, config, want string }{
+		{"provider override", "http://example.test", "", "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
+		{"invalid config", "", "[search.embeddings]\nbase_url = 'https://example.com'\n", "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			home := setupKataEnv(t)
+			t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", tc.baseURL)
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			var run func(context.Context)
+			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+			require.NoError(t, setup.TurnOn(t.Context()))
+			run(t.Context())
+			require.Equal(t, "failed", setup.job.State)
+			require.Equal(t, tc.want, setup.job.Error)
+		})
+	}
 }
 
 func TestSharedChoiceDaemonStartup(t *testing.T) {

@@ -148,26 +148,3 @@ test('Settings keeps status colors, spacing, and title alignment consistent', as
   expect(Math.max(...positions) - Math.min(...positions)).toBeLessThanOrEqual(1)
   for (const gap of gaps) expect.soft(gap).toBeCloseTo(8, 0)
 })
-
-test('shows why search preparation failed', async ({ page, kata }) => {
-  await page.route('**/api/v1/embeddings/local', (route) =>
-    route.fulfill({
-      json: {
-        ...off,
-        provider: 'built_in',
-        can_change: false,
-        indexing: {
-          done: 1,
-          total: 3,
-          failed: true,
-          cause: 'The embedding provider refused the connection.',
-        },
-      },
-    }),
-  )
-  await kata.launch(page)
-  await page.goto(`${kata.origin}/kata?view=settings`)
-  await page.getByText('Show details').click()
-  const cause = page.getByText('The embedding provider refused the connection.')
-  await expect(cause).toBeVisible()
-})

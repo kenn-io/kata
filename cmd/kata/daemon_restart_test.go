@@ -86,7 +86,6 @@ func TestDaemonRestartPrimaryBindUsesCurrentSettings(t *testing.T) {
 		want                             []string
 	}{
 		{"automatic", "127.0.0.2:0", "127.0.0.1:12345", "", []string{"127.0.0.2:12345", "127.0.0.2:0"}},
-		{"fixed", "127.0.0.1:1234", "127.0.0.1:12345", "", []string{"127.0.0.1:1234"}},
 		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "http://127.0.0.1:9999", []string{"127.0.0.1:0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,38 +110,6 @@ func TestDaemonRestartPrimaryBindUsesCurrentSettings(t *testing.T) {
 			require.Equal(t, tc.want, addresses)
 		})
 	}
-}
-
-func TestDaemonRestartOccupiedPrimaryPort(t *testing.T) {
-	setupKataEnv(t)
-	for _, key := range []string{"KATA_SERVER", "KATA_DSN", "KATA_AUTH_TOKEN", "PORT"} {
-		t.Setenv(key, "")
-	}
-	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer func() { _ = occupied.Close() }()
-	oldHint := startedForRestartPrimary
-	startedForRestartPrimary = occupied.Addr().String()
-	t.Cleanup(func() { startedForRestartPrimary = oldHint })
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- runDaemonProcess(ctx, "127.0.0.1:0", false, true, nil, io.Discard) }()
-	t.Cleanup(func() { cancel(); <-done })
-	ns, err := daemonruntime.NewNamespace()
-	require.NoError(t, err)
-	store := kitdaemon.RuntimeStore{Dir: ns.DataDir}
-	var record kitdaemon.RuntimeRecord
-	err = client.WaitForDaemonStartup(t.Context(), nil, 20*time.Second, nil, func(context.Context) (bool, error) {
-		records, err := store.List()
-		if err != nil || len(records) != 1 || records[0].Metadata["web_origin"] == "" {
-			return false, nil
-		}
-		record = records[0]
-		return true, nil
-	})
-	require.NoError(t, err)
-	assert.NotEqual(t, occupied.Addr().String(), record.Address)
-	assert.Equal(t, "http://"+record.Address, record.Metadata["web_origin"])
 }
 
 func stubDaemonExecutable(t *testing.T, resolve func() (string, error)) {

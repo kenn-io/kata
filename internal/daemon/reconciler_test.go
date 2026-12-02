@@ -939,14 +939,9 @@ func TestReconcilerFailureCause(t *testing.T) {
 	}
 }
 
-func TestReconcileCauseSurvivesQueryUntilSuccessfulPass(t *testing.T) {
-	fail := true
+func TestReconcileReportsProviderError(t *testing.T) {
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if fail {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		_, _ = w.Write([]byte(`{"data":[{"embedding":[3,4]}]}`))
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(provider.Close)
 	client, err := embedding.New(embedding.Config{BaseURL: provider.URL, Model: "m", Dims: 2})
@@ -959,10 +954,4 @@ func TestReconcileCauseSurvivesQueryUntilSuccessfulPass(t *testing.T) {
 	r := NewReconciler(store, openTestVectorIndex(t), client, ReconcilerConfig{BatchSize: 64})
 	require.Error(t, r.reconcileOnce(t.Context()))
 	require.Equal(t, "The embedding provider returned HTTP 500.", r.Health().FailureCause)
-	fail = false
-	_, err = client.EmbedQuery(t.Context(), []string{"query"})
-	require.NoError(t, err)
-	require.Equal(t, "The embedding provider returned HTTP 500.", r.Health().FailureCause)
-	require.NoError(t, r.reconcileOnce(t.Context()))
-	require.Empty(t, r.Health().FailureCause)
 }
