@@ -48,7 +48,6 @@
   const requestFailure = "Couldn't turn on search by meaning. Try again."
 
   let status = $state<LocalEmbeddingsStatus>()
-  let detailsOpen = $state(false)
   let loading = $state(true)
   let posting = $state(false)
   let restartRequestPending = false
@@ -294,37 +293,27 @@
             message={setupDetails ? "Couldn't turn on search by meaning." : failure}
           />
           {#if setupDetails}
-            <Disclosure
-              variant="plain"
-              title={detailsOpen ? 'Hide details' : 'Show details'}
-              bind:open={detailsOpen}
-            >
+            <Disclosure variant="plain" title="Show details">
               <p class="settings-note">{setupDetails}</p>
             </Disclosure>
           {/if}
         {:else if restartPending && unreachable && !remoteHost}
-          <p class="settings-note restart-note" role="status">
+          <p class="settings-note" role="status">
             If this page doesn't come back, open Kata again.
           </p>
         {/if}
         {#if indexingFailed}
-          <div class="indexing-failure">
-            <Notice variant="inline" live tone="warning" icon={warningIcon}>
-              Couldn't prepare some tasks. Kata keeps trying.
-            </Notice>
-            {#if status?.indexing?.cause}
-              <Disclosure
-                variant="plain"
-                title={detailsOpen ? 'Hide details' : 'Show details'}
-                bind:open={detailsOpen}
-              >
-                <p class="settings-note">{status.indexing.cause}</p>
-                {#if waiting > 0}
-                  <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
-                {/if}
-              </Disclosure>
-            {/if}
-          </div>
+          <Notice variant="inline" live tone="warning" icon={warningIcon}>
+            Couldn't prepare some tasks. Kata keeps trying.
+          </Notice>
+          {#if status?.indexing?.cause}
+            <Disclosure variant="plain" title="Show details">
+              <p class="settings-note">{status.indexing.cause}</p>
+              {#if waiting > 0}
+                <p class="settings-note">{waiting} {waiting === 1 ? 'task' : 'tasks'} waiting</p>
+              {/if}
+            </Disclosure>
+          {/if}
         {/if}
       </div>
     {:else if loading}
@@ -393,34 +382,6 @@
     margin-top: var(--space-2);
   }
 
-  .restart-note {
-    color: var(--text-muted);
-  }
-
-  .indexing-failure {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .indexing-failure :global(.kit-disclosure) {
-    margin-top: var(--space-2);
-  }
-
-  .indexing-failure :global(.kit-disclosure__summary) {
-    padding-top: var(--space-3);
-    padding-left: var(--space-4);
-    gap: var(--space-2);
-  }
-
-  .indexing-failure :global(.kit-disclosure--plain > .kit-disclosure__content) {
-    padding-left: calc(var(--space-4) + 14px + var(--space-2));
-  }
-
-  .indexing-failure
-    :global(.kit-disclosure[open] > .kit-disclosure__summary .kit-disclosure__chevron) {
-    transform: rotate(-90deg);
-  }
-
   /* An error sits apart from the details above it, but no farther below a
      bare title than any other detail. */
   .row-actions:has(
@@ -428,13 +389,7 @@
       :global(.kit-search-by-meaning__progress),
       :global(.kit-search-by-meaning__line)
     )
-    + :global(.kit-notice),
-  .row-actions:has(
-      :global(.kit-search-by-meaning__warning),
-      :global(.kit-search-by-meaning__progress),
-      :global(.kit-search-by-meaning__line)
-    )
-    + .indexing-failure {
+    + :global(.kit-notice) {
     margin-top: var(--space-2);
   }
 </style>
