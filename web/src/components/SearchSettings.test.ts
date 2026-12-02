@@ -248,7 +248,10 @@ describe('SearchSettings', () => {
 
   test.each([
     [undefined, "Couldn't reconnect. Open Kata again."],
-    ['daemon.example', "Couldn't reach daemon.example yet. Kata keeps trying."],
+    [
+      'daemon.example',
+      "Couldn't reach daemon.example. Find the server's current address and open Kata again. Ask your administrator if needed.",
+    ],
   ])('gives host=%s recovery guidance', async (remoteHost, message) => {
     vi.useFakeTimers()
     let recovery: 'offline' | 'progress' | 'on' = 'offline'
