@@ -281,31 +281,23 @@ func checkAPITokensAndSystemProject(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-func checkActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
-	ctx := t.Context()
-	project, err := d.CreateProject(ctx, "active-repeat-project")
-	require.NoError(t, err)
-	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "tester"})
-	require.NoError(t, err)
-	fallback := "UTC"
-	_, err = d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: issue.ID, Recurrence: db.CreateRecurrenceIn{
-		ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
-		Template: db.RecurrenceTemplate{Title: "Review"},
-	}})
-	require.NoError(t, err)
-	updated, err := d.IssueByID(ctx, issue.ID)
-	require.NoError(t, err)
-	require.Contains(t, string(updated.Metadata), `"scheduled_on":"2026-05-11"`)
-	require.NotContains(t, string(updated.Metadata), `"timezone"`)
-	return nil
-}
-
 func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	project, err := d.CreateProject(ctx, "inherited-recurrence-project")
 	require.NoError(t, err)
 	fallback := "UTC"
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "tester"})
+	require.NoError(t, err)
+	_, err = d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: issue.ID, Recurrence: db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Review"},
+	}})
+	require.NoError(t, err)
+	attached, err := d.IssueByID(ctx, issue.ID)
+	require.NoError(t, err)
+	require.Contains(t, string(attached.Metadata), `"scheduled_on":"2026-05-11"`)
+	require.NotContains(t, string(attached.Metadata), `"timezone"`)
 	rec, _, err := d.CreateRecurrence(ctx, db.CreateRecurrenceIn{
 		ProjectID: project.ID, Actor: "tester",
 		Rule: "FREQ=DAILY;UNTIL=20260518T030000Z", DTStart: "2026-05-18", Timezone: "UTC", FallbackTimezone: &fallback,

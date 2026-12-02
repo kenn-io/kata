@@ -66,54 +66,40 @@ describe('DaemonSettings', () => {
     await settle()
     expect(screen.getByRole('button', { name: 'Time zone: UTC' })).not.toBeNull()
     expect(server.fetcher).toHaveBeenCalledTimes(calls)
-    cleanup()
-    let release: ((response: Response) => void) | undefined
-    let refreshCalls = 0
-    const fetcher = vi.fn<typeof fetch>(async () => {
-      if (++refreshCalls === 1) return Response.json(settings())
-      return new Promise<Response>((resolve) => {
-        release = resolve
-      })
-    })
-    render(DaemonSettings, { props: { part: 'backups', postFetch: fetcher } })
-    await settle()
-    window.dispatchEvent(new Event('focus'))
-    await settle()
-    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/draft' } })
-    release!(
-      Response.json(settings({ backup: { dir: '/srv/remote', interval: '24h', retain: '5' } })),
-    )
-    await settle()
-    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/draft')
   })
 
-  test('keeps saved backup settings when an earlier refresh finishes later', async () => {
-    vi.useFakeTimers()
-    const old = settings({ backup: { dir: '/srv/old', interval: '24h', retain: '5' } })
-    const updated = settings({ backup: { dir: '/srv/new', interval: '24h', retain: '7' } })
-    let release: ((response: Response) => void) | undefined
-    let reads = 0
-    const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
-      if (init?.method === 'PUT') return Response.json(updated)
-      if (++reads === 1) return Response.json(old)
-      return new Promise<Response>((resolve) => {
-        release = resolve
+  test.each([false, true])(
+    'keeps backup edits when an earlier refresh finishes later (save: %s)',
+    async (save) => {
+      vi.useFakeTimers()
+      const old = settings({ backup: { dir: '/srv/old', interval: '24h', retain: '5' } })
+      const updated = settings({ backup: { dir: '/srv/new', interval: '24h', retain: '7' } })
+      let release: ((response: Response) => void) | undefined
+      let reads = 0
+      const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
+        if (init?.method === 'PUT') return Response.json(updated)
+        if (++reads === 1) return Response.json(old)
+        return new Promise<Response>((resolve) => {
+          release = resolve
+        })
       })
-    })
-    render(DaemonSettings, { props: { part: 'backups', postFetch: fetcher } })
-    await settle()
-    window.dispatchEvent(new Event('focus'))
-    await settle()
-    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/new' } })
-    await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await settle()
-    release!(Response.json(old))
-    await settle()
-    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/new')
-    expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
-    expect(screen.getByRole('status').textContent).toBe('Saved')
-  })
+      render(DaemonSettings, { props: { part: 'backups', postFetch: fetcher } })
+      await settle()
+      window.dispatchEvent(new Event('focus'))
+      await settle()
+      await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/new' } })
+      await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
+      if (save) {
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+        await settle()
+      }
+      release!(Response.json(old))
+      await settle()
+      expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/new')
+      expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
+      if (save) expect(screen.getByRole('status').textContent).toBe('Saved')
+    },
+  )
 
   test.each([
     ['set', '', 'Not set', 'Europe/Paris'],
