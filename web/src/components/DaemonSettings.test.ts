@@ -58,39 +58,30 @@ describe('DaemonSettings', () => {
     vi.useRealTimers()
   })
 
-  test('saves a time zone and shows it at once', async () => {
+  test.each([
+    ['set', '', 'Not set', 'Europe/Paris'],
+    ['clear', 'Europe/Paris', 'Europe/Paris', ''],
+  ])('%s a time zone', async (_name, initial, label, zone) => {
     vi.useFakeTimers()
-    const server = daemon(settings())
-    render(DaemonSettings, {
-      props: { part: 'general', postFetch: server.fetcher },
-    })
-    await settle()
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Not set' }))
-    await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
-      target: { value: 'Europe/Paris' },
-    })
-    await fireEvent.mouseDown(screen.getByRole('option', { name: /Europe\/Paris/ }))
-    await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await settle()
-
-    expect(server.puts).toEqual([{ timezone: 'Europe/Paris' }])
-    expect(screen.getByRole('button', { name: 'Time zone: Europe/Paris' })).not.toBeNull()
-    expect(screen.getByRole('status').textContent).toBe('Saved')
-  })
-
-  test('clears a configured time zone', async () => {
-    vi.useFakeTimers()
-    const server = daemon(settings({ timezone: 'Europe/Paris' }))
+    const server = daemon(settings({ timezone: initial }))
     render(DaemonSettings, { props: { part: 'general', postFetch: server.fetcher } })
     await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Europe/Paris' }))
-    await fireEvent.mouseDown(screen.getByRole('option', { name: 'Not set' }))
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: `Time zone: ${label}` }))
+    if (zone) {
+      await fireEvent.input(screen.getByRole('combobox', { name: 'Time zone' }), {
+        target: { value: zone },
+      })
+      await fireEvent.mouseDown(screen.getByRole('option', { name: /Europe\/Paris/ }))
+    } else {
+      await fireEvent.mouseDown(screen.getByRole('option', { name: 'Not set' }))
+    }
+    await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
-    expect(server.puts).toEqual([{ timezone: '' }])
+    expect(server.puts).toEqual([{ timezone: zone }])
+    expect(screen.getByRole('button', { name: `Time zone: ${zone || 'Not set'}` })).not.toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Saved')
   })
 
   test.each([

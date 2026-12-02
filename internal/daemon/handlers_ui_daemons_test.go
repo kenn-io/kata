@@ -408,11 +408,7 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 		{name: "purge", path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			method := http.MethodPost
-			if test.name == "daemon settings save" {
-				method = http.MethodPut
-			}
-			request, err := http.NewRequestWithContext(t.Context(), method,
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 				server.URL+"/api/v1/ui/proxy"+test.path, strings.NewReader(test.body))
 			require.NoError(t, err)
 			request.Header.Set("X-Kata-Web-Daemon", "example-remote")

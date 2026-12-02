@@ -26,6 +26,7 @@ type recurrenceDiffEntry struct {
 	To   jsontext.Value `json:"to"`
 }
 
+// RecomputeInheritedRecurrences updates the next occurrence for inherited time zones.
 func (s *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) error {
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		return db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone, `UPDATE recurrences SET next_occurrence_key = $1 WHERE id = $2`)

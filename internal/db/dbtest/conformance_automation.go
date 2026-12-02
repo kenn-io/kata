@@ -281,6 +281,35 @@ func checkAPITokensAndSystemProject(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := d.CreateProject(ctx, "inherited-recurrence-project")
+	require.NoError(t, err)
+	fallback := "UTC"
+	rec, _, err := d.CreateRecurrence(ctx, db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "tester",
+		Rule: "FREQ=DAILY;UNTIL=20260518T030000Z", DTStart: "2026-05-18", Timezone: "UTC", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Review"},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, rec.NextOccurrenceKey)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
+	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	require.Nil(t, updated.NextOccurrenceKey)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, ""))
+	updated, err = d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	require.Equal(t, "2026-05-18", *updated.NextOccurrenceKey)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
+	explicit := "UTC"
+	patched, err := d.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: rec.ID, IfMatchRev: rec.Revision, Actor: "tester", Update: db.RecurrenceUpdate{Timezone: &explicit, ClearFallbackTimezone: true}})
+	require.NoError(t, err)
+	require.Equal(t, "2026-05-18", *patched.Recurrence.NextOccurrenceKey)
+	return nil
+}
+
 func checkRecurrences(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()

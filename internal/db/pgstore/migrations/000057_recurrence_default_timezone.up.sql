@@ -1,1 +1,1 @@
-ALTER TABLE recurrences ADD COLUMN fallback_timezone TEXT;
+ALTER TABLE recurrences ADD COLUMN IF NOT EXISTS fallback_timezone TEXT;

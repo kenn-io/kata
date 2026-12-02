@@ -569,14 +569,17 @@ describe('RecurrenceEditor — edit diff', () => {
     })
   })
 
-  test('an inherited time zone stays selected when editing another field', async () => {
+  test.each([
+    ['inherited', { fallback_timezone: 'Asia/Tokyo' }, 'System default'],
+    ['explicit unlisted', { timezone: 'Asia/Kolkata' }, 'Asia/Kolkata'],
+  ])('%s time zone stays selected when editing another field', async (_name, zone, label) => {
     const onPatch = vi.fn().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
         mode: {
           kind: 'edit',
-          recurrence: { ...sample, fallback_timezone: 'Asia/Tokyo' },
+          recurrence: { ...sample, ...zone },
           etag: '"rev-1"',
         },
         actor: 'user-a',
@@ -585,29 +588,7 @@ describe('RecurrenceEditor — edit diff', () => {
         onPatch,
       },
     })
-    expectDropdown('Timezone', 'System default')
-    await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'New title' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onPatch.mock.calls[0]![1]).toEqual({ actor: 'user-a', template: { title: 'New title' } })
-  })
-
-  test('an explicit unlisted time zone stays shown and kept', async () => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
-    render(RecurrenceEditorDialog, {
-      props: {
-        open: true,
-        mode: {
-          kind: 'edit',
-          recurrence: { ...sample, timezone: 'Asia/Kolkata' },
-          etag: '"rev-1"',
-        },
-        actor: 'user-a',
-        onClose: vi.fn(),
-        onCreate: vi.fn(),
-        onPatch,
-      },
-    })
-    expectDropdown('Timezone', 'Asia/Kolkata')
+    expectDropdown('Timezone', label)
     await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'New title' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(onPatch.mock.calls[0]![1]).toEqual({ actor: 'user-a', template: { title: 'New title' } })

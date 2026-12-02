@@ -110,7 +110,9 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		synctest.Wait()
 		require.Equal(t, 1, count(first), "changing retention does not take another immediate backup")
 
-		require.Error(t, backups.Apply(config.BackupConfig{Interval: "1h"}))
+		blocked := filepath.Join(home, "regular-file")
+		require.NoError(t, os.WriteFile(blocked, []byte("file"), 0o600))
+		require.Error(t, backups.Apply(config.BackupConfig{Dir: filepath.Join(blocked, "backups"), Interval: "1h"}))
 		time.Sleep(time.Hour)
 		synctest.Wait()
 		require.Equal(t, 2, count(first), "the existing schedule survives a failed apply")

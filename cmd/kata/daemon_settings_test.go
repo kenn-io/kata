@@ -36,6 +36,8 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 		applied = append(applied, cfg)
 		return nil
 	})
+	var zones []string
+	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
 	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
 
 	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "48h", Keep: &keep}})
@@ -53,21 +55,11 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, api.DaemonBackupSettings{}, status.Backup, "a blank folder turns backups off")
 	require.Equal(t, config.BackupConfig{}, applied[len(applied)-1])
-}
-
-func TestDaemonSettingsRecomputesInheritedRecurrences(t *testing.T) {
-	settingsHome(t, "timezone = 'UTC'\n")
-	settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC"}, "0123456789ab", func(config.BackupConfig) error { return nil })
-	var zones []string
-	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
-	zone := "Europe/Paris"
-	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
-	require.NoError(t, err)
-	require.Equal(t, []string{"Europe/Paris"}, zones)
+	require.Equal(t, []string{"America/New_York"}, zones)
 	zone = ""
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
 	require.NoError(t, err)
-	require.Equal(t, []string{"Europe/Paris", ""}, zones)
+	require.Equal(t, []string{"America/New_York", ""}, zones)
 }
 
 func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {

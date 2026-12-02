@@ -37,16 +37,4 @@ func TestRecurrenceDefaultTimezoneMigration(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	require.Equal(t, db.CurrentSchemaVersion(), version)
-	fallback := "UTC"
-	inherited, _, err := upgraded.CreateRecurrence(ctx, db.CreateRecurrenceIn{ProjectID: project.ID, Actor: "tester", Rule: "FREQ=DAILY;UNTIL=20260518T030000Z", DTStart: "2026-05-18", Timezone: "UTC", FallbackTimezone: &fallback, Template: db.RecurrenceTemplate{Title: "Inherited"}})
-	require.NoError(t, err)
-	require.NoError(t, upgraded.RecomputeInheritedRecurrences(ctx, "America/New_York"))
-	inherited, err = upgraded.GetRecurrenceByID(ctx, inherited.ID)
-	require.NoError(t, err)
-	require.Nil(t, inherited.NextOccurrenceKey)
-	require.Equal(t, "UTC", *inherited.FallbackTimezone)
-	require.NoError(t, upgraded.RecomputeInheritedRecurrences(ctx, ""))
-	inherited, err = upgraded.GetRecurrenceByID(ctx, inherited.ID)
-	require.NoError(t, err)
-	require.Equal(t, "2026-05-18", *inherited.NextOccurrenceKey)
 }

@@ -19,11 +19,14 @@ import (
 func dropNativeCronSchema(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	dropEventMoveHistoryIndex(ctx, t, admin, schema)
+	// Released v30 and earlier schemas had no recurrence fallback column.
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.recurrences DROP COLUMN IF EXISTS fallback_timezone`, schema)) // #nosec G201 -- schema is a fixed test identifier
+	require.NoError(t, err)
 	for _, table := range []string{"cron_runs", "cron_jobs", "cron_workflows"} {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS %s.%s`, schema, table))
 		require.NoError(t, err)
 	}
-	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_project_cron`, schema))
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_project_cron`, schema))
 	require.NoError(t, err)
 }
 

@@ -624,6 +624,7 @@ type scanner interface {
 	Scan(dest ...any) error
 }
 
+// RecomputeInheritedRecurrences updates the next occurrence for inherited time zones.
 func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) error {
 	_, err := retryWrite1(ctx, d, func() (struct{}, error) {
 		tx, err := d.BeginTx(ctx, nil)
