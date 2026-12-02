@@ -171,7 +171,7 @@ func TestCronCLIHistoryDaemonCompatibility(t *testing.T) {
 	var historyCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
-			_, _ = io.WriteString(w, `{"api_schema_version":"0.75.0"}`)
+			_, _ = io.WriteString(w, `{"api_schema_version":"0.81.0"}`)
 			return
 		}
 		switch r.URL.Path {
@@ -188,7 +188,7 @@ func TestCronCLIHistoryDaemonCompatibility(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	_, _, err := executeCronCLI(t, server.URL, nil, "job", "history", cronCLIUID(t))
-	require.ErrorContains(t, err, "0.76.0")
+	require.ErrorContains(t, err, "0.82.0")
 	require.Zero(t, historyCalls.Load())
 }
 

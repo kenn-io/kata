@@ -56,6 +56,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Operate cron across a company hub, personal hubs and multiple adapter
   runtimes with the [team operations guide](operations/cron-teams.md).
 - Inspect locally retained cron job and workflow versions with the CLI or HTTP API, and compare adjacent versions with the CLI.
+- Inspect retained cron job history through MCP, with optional diffs between versions.
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's

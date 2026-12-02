@@ -16,7 +16,11 @@ import (
 // (info.version). It tracks the HTTP API contract, not the build version, so
 // the committed schema artifact stays stable across builds and is bumped
 // deliberately when the wire contract changes.
+<<<<<<< HEAD
 const APISchemaVersion = "0.85.0"
+=======
+const APISchemaVersion = "0.82.0"
+>>>>>>> 639d334a (fix(api): rebase cron history contract onto main)
 
 // OpenAPIDocument builds the daemon's complete OpenAPI model by wiring every
 // route through NewServer with a zero ServerConfig. It binds no listener and
