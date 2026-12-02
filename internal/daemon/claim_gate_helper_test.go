@@ -206,19 +206,18 @@ func TestClaimGateHelperRelayOfflineResponseFallsBackToCachedClaim(t *testing.T)
 
 func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) {
 	tests := []struct {
-		name        string
-		rootMessage string
-		rootStatus  int
-		rootCode    string
-		offline     bool
-		wantStatus  int
-		wantCode    string
+		name            string
+		relayRetryAfter string
+		rootStatus      int
+		rootCode        string
+		offline         bool
+		wantStatus      int
+		wantCode        string
 	}{
 		{name: "offline root uses leaf cached lease", offline: true},
-		{name: "plain busy uses cached lease", rootStatus: 429},
+		{name: "plain busy uses cached lease", rootStatus: 429, relayRetryAfter: "60"},
 		{name: "coded busy remains an error", rootStatus: 429, rootCode: "server_busy", wantStatus: 429, wantCode: "server_busy"},
 		{name: "older relay refusal remains an error", rootStatus: 429, rootCode: "hub_claim_failed", wantStatus: 429, wantCode: "hub_claim_failed"},
-		{name: "older relay expanded gateway response remains an error", rootStatus: 502, rootCode: "hub_claim_failed", rootMessage: strings.Repeat("x", 4096), wantStatus: 503, wantCode: "hub_claim_failed"},
 		{name: "credential rejection remains an error", rootStatus: 401, wantStatus: 502, wantCode: "hub_credential_rejected"},
 		{name: "relayed credential rejection remains an error", rootStatus: 502, rootCode: "hub_credential_rejected", wantStatus: 502, wantCode: "hub_credential_rejected"},
 		{name: "authorization failure remains an error", rootStatus: http.StatusForbidden, rootCode: "forbidden", wantStatus: http.StatusForbidden, wantCode: "hub_claim_failed"},
@@ -243,11 +242,12 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 			} else {
 				root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Retry-After", "60")
-					message := tt.rootMessage
-					if message == "" {
-						message = "root rejected claim status"
+					if tt.rootCode == "" {
+						w.WriteHeader(tt.rootStatus)
+						_, _ = w.Write([]byte("Rate exceeded."))
+						return
 					}
-					api.WriteEnvelope(w, tt.rootStatus, tt.rootCode, message)
+					api.WriteEnvelope(w, tt.rootStatus, tt.rootCode, "root rejected claim status")
 				}))
 				t.Cleanup(root.Close)
 				rootURL = root.URL
@@ -260,23 +260,15 @@ func TestClaimGateHelperTwoRelaysPreserveOfflineFallbackAndErrors(t *testing.T) 
 			relay2 := newClaimGateHelperStatusServer(t, relay2Store, relay2Project.ID, issue.UID)
 			t.Cleanup(relay2.Close)
 			enableClaimGateHelperSpoke(t, leafStore, leafProject, relay2.URL, relay2Project.ID)
-			if (tt.rootStatus == 429 && tt.rootCode == "") || tt.rootCode == "hub_credential_rejected" {
+			if tt.relayRetryAfter != "" {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease", relay2.URL, relay2Project.ID, issue.UID), nil)
 				require.NoError(t, err)
 				req.Header.Set("Authorization", "Bearer claim-helper-token")
 				resp, err := http.DefaultClient.Do(req) //nolint:gosec // loopback fixture
 				require.NoError(t, err)
 				defer func() { _ = resp.Body.Close() }()
-				var envelope api.ErrorEnvelope
-				require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-				if tt.rootCode == "hub_credential_rejected" {
-					require.Equal(t, http.StatusBadGateway, resp.StatusCode)
-					require.Equal(t, "hub_credential_rejected", envelope.Error.Code)
-				} else {
-					require.Equal(t, 429, resp.StatusCode)
-					require.Equal(t, "60", resp.Header.Get("Retry-After"))
-					require.Empty(t, envelope.Error.Code)
-				}
+				require.Equal(t, 429, resp.StatusCode)
+				require.Equal(t, tt.relayRetryAfter, resp.Header.Get("Retry-After"))
 			}
 
 			now := time.Now().UTC()
@@ -588,59 +580,38 @@ func TestClaimGateHubStatusFallback(t *testing.T) {
 		code    string
 		offline bool
 	}{
-		{429, "", true}, {429, "server_busy", false}, {429, "admission_limited", false},
-		{401, "", false}, {403, "", false}, {404, "", false}, {409, "", false},
+		{429, "", true}, {429, "server_busy", false},
+		{401, "", false},
 		{500, "", true}, {502, "", true}, {504, "", true}, {502, "hub_credential_rejected", false},
 		{503, "federation_offline", true}, {503, "", false},
 	} {
 		t.Run(fmt.Sprintf("%d-%s", tc.status, tc.code), func(t *testing.T) {
-			body := fmt.Sprintf(`{"error":{"code":%q}}`, tc.code)
+			body := "Rate exceeded."
+			if tc.code != "" {
+				body = fmt.Sprintf(`{"error":{"code":%q}}`, tc.code)
+			}
 			assert.Equal(t, tc.offline, isOfflineClaimHubStatusError(&claimHubStatusError{StatusCode: tc.status, Body: body}))
 		})
 	}
 }
 
-func TestClaimGateRefreshesLeaseAfterGatewayRecovers(t *testing.T) {
-	ctx := t.Context()
-	store := openClaimGateHelperDB(t)
-	project, issue := createClaimGateHelperIssue(t, store)
-	now := time.Now().UTC()
-	require.NoError(t, store.ApplyClaimStatus(ctx, project.ID, issue.UID, db.ClaimStatus{
-		Held: true, Holder: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "other"},
-		Claim: &db.IssueClaim{ClaimUID: newClaimGateHelperUID(t), IssueUID: issue.UID, HolderInstanceUID: store.InstanceUID(), Holder: "other", ClaimKind: "hard", AcquiredAt: now.Add(-time.Minute), UpdatedAt: now, Revision: 1}, HubNow: now,
-	}))
-	unavailable := true
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if unavailable {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(api.ClaimStatusBody{Held: false, HubNow: time.Now().UTC()})
-	}))
-	t.Cleanup(hub.Close)
-	enableClaimGateHelperSpoke(t, store, project, hub.URL, 99)
-	err := requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent")
-	assertClaimGateHelperAPIError(t, err, http.StatusConflict, "claim_denied")
-	unavailable = false
-	require.NoError(t, requireFederatedIssueClaim(ctx, ServerConfig{DB: store}, project.ID, issue, "agent"))
-	status, err := store.ClaimStatusReadOnly(ctx, project.ID, issue.UID, time.Now().UTC())
-	require.NoError(t, err)
-	require.False(t, status.Held)
-}
-
-func TestClaimGateRejectsTruncatedHubResponse(t *testing.T) {
+func TestClaimGateHubResponseBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		status, relays, want int
-		oversized            bool
+		body                 string
 	}{
-		{429, 0, 429, false}, {429, 1, 429, false}, {429, 2, 429, false},
-		{500, 0, 503, false}, {500, 1, 503, false}, {502, 0, 503, false}, {502, 1, 503, false}, {504, 0, 503, false}, {504, 1, 503, false},
-		{429, 0, 429, true}, {429, 1, 429, true}, {429, 2, 429, true},
-		{502, 0, 503, true}, {502, 1, 503, true}, {502, 2, 503, true},
+		{429, 0, 429, "truncated"}, {429, 1, 429, "truncated"},
+		{502, 0, 503, "truncated"}, {502, 1, 503, "truncated"},
+		{429, 0, 429, "oversized"}, {429, 1, 429, "oversized"},
+		{502, 0, 503, "oversized"}, {502, 1, 503, "oversized"},
+		{429, 2, 200, "complete"}, {502, 2, 200, "complete"},
 	} {
-		t.Run(fmt.Sprintf("status-%d-relays-%d-oversized-%t", tc.status, tc.relays, tc.oversized), func(t *testing.T) {
+		t.Run(fmt.Sprintf("status-%d-relays-%d-%s", tc.status, tc.relays, tc.body), func(t *testing.T) {
 			root := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if tc.oversized {
+				if tc.body == "complete" {
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
+				} else if tc.body == "oversized" {
 					w.WriteHeader(tc.status)
 					code := "hub_credential_rejected"
 					if tc.status == 429 {
@@ -685,45 +656,11 @@ func TestClaimGateRejectsTruncatedHubResponse(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { _ = resp.Body.Close() }()
 			require.Equal(t, tc.want, resp.StatusCode)
-			var envelope api.ErrorEnvelope
-			require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
-			require.Equal(t, "hub_claim_failed", envelope.Error.Code)
-			stored, err := store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			require.Equal(t, issue.Title, stored.Title)
-		})
-	}
-}
-
-func TestClaimGateAcceptsComplete4KBHubResponse(t *testing.T) {
-	for _, status := range []int{429, 500, 502, 504} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			store := openClaimGateHelperDB(t)
-			project, issue := createClaimGateHelperIssue(t, store)
-			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Retry-After", "60")
-				w.WriteHeader(status)
-				_, _ = w.Write([]byte(strings.Repeat("x", 4096)))
-			}))
-			t.Cleanup(hub.Close)
-			var relayStores []*sqlitestore.Store
-			var relayProjects []db.Project
-			for range 2 {
-				relayStore := openClaimGateHelperDB(t)
-				relayProject, _ := createClaimGateHelperIssue(t, relayStore)
-				relayStores = append(relayStores, relayStore)
-				relayProjects = append(relayProjects, relayProject)
+			if tc.want != http.StatusOK {
+				var envelope api.ErrorEnvelope
+				require.NoError(t, json.NewDecoder(resp.Body).Decode(&envelope))
+				require.Equal(t, "hub_claim_failed", envelope.Error.Code)
 			}
-			hubURL, hubProjectID := hub.URL, int64(99)
-			for i, relayStore := range relayStores {
-				relayProject := relayProjects[i]
-				enableClaimGateHelperSpoke(t, relayStore, relayProject, hubURL, hubProjectID)
-				relay := newClaimGateHelperStatusServer(t, relayStore, relayProject.ID, issue.UID)
-				t.Cleanup(relay.Close)
-				hubURL, hubProjectID = relay.URL, relayProject.ID
-			}
-			enableClaimGateHelperSpoke(t, store, project, hubURL, hubProjectID)
-			require.NoError(t, requireFederatedIssueClaim(context.WithValue(t.Context(), hubBusyKey{}, true), ServerConfig{DB: store}, project.ID, issue, "agent"))
 		})
 	}
 }

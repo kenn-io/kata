@@ -821,7 +821,7 @@ func claimForwardError(err error) error {
 			return failure
 		}
 		if statusErr.StatusCode == http.StatusServiceUnavailable && hubStatusErrorCode(statusErr) == "federation_offline" {
-			return api.NewError(http.StatusServiceUnavailable, "federation_offline", http.StatusText(statusErr.StatusCode), "", nil)
+			return api.NewError(http.StatusServiceUnavailable, "federation_offline", statusErr.Error(), "", nil)
 		}
 		if statusErr.StatusCode == http.StatusInternalServerError || statusErr.StatusCode == http.StatusBadGateway || statusErr.StatusCode == http.StatusGatewayTimeout {
 			return api.NewError(statusErr.StatusCode, "hub_claim_failed", http.StatusText(statusErr.StatusCode), "", nil)
