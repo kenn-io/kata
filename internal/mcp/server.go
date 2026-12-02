@@ -167,15 +167,15 @@ func New(options Options) (*sdkmcp.Server, error) {
 }
 
 func publicToolName(name string) string {
-	if strings.HasPrefix(name, "kata.") {
-		return "kata_" + strings.TrimPrefix(name, "kata.")
+	if suffix, ok := strings.CutPrefix(name, "kata."); ok {
+		return "kata_" + suffix
 	}
 	return name
 }
 
 func internalToolName(name string) string {
-	if strings.HasPrefix(name, "kata_") {
-		return "kata." + strings.TrimPrefix(name, "kata_")
+	if suffix, ok := strings.CutPrefix(name, "kata_"); ok {
+		return "kata." + suffix
 	}
 	return name
 }

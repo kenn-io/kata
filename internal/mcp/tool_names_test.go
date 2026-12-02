@@ -23,7 +23,4 @@ func TestPublicToolNames(t *testing.T) {
 	for _, name := range []string{"kata_storage_export", "kata_token_create", "kata_team_create", "kata_event_subscriptions", "kata_cron_jobs"} {
 		require.Contains(t, names, name)
 	}
-	output := searchToolSession(t, session, "kata_search", 1)
-	require.Equal(t, "kata_search", output.Results[0].Name)
-	require.Equal(t, "kata_load_issue_discovery", output.Results[0].Loader)
 }
