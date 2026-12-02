@@ -120,13 +120,17 @@ type localEmbeddingsRun struct {
 	keepProvider bool
 }
 
+type searchConfigError struct{ error }
+
+func (e searchConfigError) Unwrap() error { return e.error }
+
 func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string, error) {
 	if strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) != "" {
 		return "", errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
 	}
 	current, err := config.ReadSearchConfig()
 	if err != nil {
-		return "", fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)
+		return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
 	}
 	if run.keepProvider && current.Embeddings.Enabled() && !current.Embeddings.UsesLocal() {
 		// A provider saved since the caller last looked takes effect on restart.
@@ -295,7 +299,7 @@ func prepareLocalEmbeddingsConfig(ctx context.Context, current config.Embeddings
 	}
 	prepared.next, err = config.ParseSearchConfig(prepared.proposed)
 	if err != nil {
-		return prepared, fmt.Errorf("cannot enable built-in embeddings; check KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)
+		return prepared, searchConfigError{fmt.Errorf("cannot enable built-in embeddings; check KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
 	}
 	prepared.index, err = localEmbeddingsIndex(current, prepared.next.Embeddings)
 	return prepared, err
@@ -619,6 +623,10 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			})
 		}
 		if err != nil {
+			var configErr searchConfigError
+			if errors.As(err, &configErr) {
+				failure = "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."
+			}
 			s.mu.Lock()
 			s.job.State, s.job.Error = "failed", failure
 			s.mu.Unlock()

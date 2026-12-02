@@ -290,6 +290,18 @@ func TestLocalEmbeddingsTurnOnHidesCLIInstructions(t *testing.T) {
 	require.Equal(t, "Couldn't turn on search by meaning. Try again.", setup.job.Error)
 }
 
+func TestLocalEmbeddingsTurnOnInvalidSearchConfig(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\nbase_url = 'https://example.com'\n"), 0o600))
+	var run func(context.Context)
+	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	run(t.Context())
+	require.Equal(t, "failed", setup.job.State)
+	require.Equal(t, "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first.", setup.job.Error)
+}
+
 func TestSharedChoiceDaemonStartup(t *testing.T) {
 	for _, scenario := range []string{"vector path directory", "preflight", "enabled"} {
 		t.Run(scenario, func(t *testing.T) {
