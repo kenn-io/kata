@@ -69,6 +69,7 @@ func TestScheduleRetriesUnavailableDirectory(t *testing.T) {
 	go func() { s.Run(ctx, clock, func(err error) { errs <- err }); close(done) }()
 	require.Error(t, receive(t, errs))
 	require.NoError(t, os.Remove(root))
+	require.NoError(t, os.Mkdir(root, 0o700))
 	clock.advance(t, time.Hour)
 	receive(t, exports)
 	cancel()
