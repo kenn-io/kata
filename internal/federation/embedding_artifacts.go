@@ -6,11 +6,8 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// relayArtifactBatchLimit is the manifest offers one push batch carries.
+// relayArtifactBatchLimit is the maximum manifest offers in an artifact batch.
 const relayArtifactBatchLimit = 32
-
-// Limit pull offers so the digest download URL stays below common proxy limits.
-const relayArtifactPullLimit = 16
 
 // Artifact exchange follows both directions of ordinary content delivery.
 // Staging can leave this independent stream pending until a later content sync.

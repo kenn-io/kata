@@ -29,66 +29,79 @@ type artifactWire struct {
 
 func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRecoveryRoot(t, backend)
-			replica := newRelayMatrixNode(t, backend, "replica-member")
-			handler := root.http.Config.Handler
-			prefix := "/" + strings.Repeat("p", 900)
-			var maxURI atomic.Int32
-			var refusedDigests atomic.Int32
-			maxURI.Store(2048)
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if len(r.URL.RequestURI()) > int(maxURI.Load()) {
-					refusedDigests.Store(int32(len(r.URL.Query()["artifact_digest"])))
-					http.Error(w, "URI too long", http.StatusRequestURITooLong)
-					return
+		for _, prefixLength := range []int{0, 900} {
+			t.Run(fmt.Sprintf("%s/prefix-%d", backend, prefixLength), func(t *testing.T) {
+				ctx := t.Context()
+				root := newRecoveryRoot(t, backend)
+				replica := newRelayMatrixNode(t, backend, "replica-member")
+				handler := root.http.Config.Handler
+				prefix := ""
+				if prefixLength > 0 {
+					prefix = "/" + strings.Repeat("p", prefixLength)
 				}
-				r.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
-				handler.ServeHTTP(w, r)
-			}))
-			t.Cleanup(proxy.Close)
-			proxy.URL += prefix
-			root.http = proxy
-			enrollRelayMatrixReplica(t, root, replica, "replica", true)
-			syncRelayMatrixNode(t, replica)
-			retain := func(i int) embedding.EmbeddingArtifact {
-				issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: fmt.Sprintf("Search item %d", i), Author: root.account})
+				var maxURI atomic.Int32
+				var refusedDigests atomic.Int32
+				var largestDownload atomic.Int32
+				maxURI.Store(2048)
+				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					digests := int32(len(r.URL.Query()["artifact_digest"]))
+					if len("http://")+len(r.Host)+len(r.URL.RequestURI()) > int(maxURI.Load()) {
+						refusedDigests.Store(int32(len(r.URL.Query()["artifact_digest"])))
+						http.Error(w, "URI too long", http.StatusRequestURITooLong)
+						return
+					}
+					if digests > largestDownload.Load() {
+						largestDownload.Store(digests)
+					}
+					r.URL.Path = strings.TrimPrefix(r.URL.Path, prefix)
+					handler.ServeHTTP(w, r)
+				}))
+				t.Cleanup(proxy.Close)
+				proxy.URL += prefix
+				root.http = proxy
+				enrollRelayMatrixReplica(t, root, replica, "replica", true)
+				syncRelayMatrixNode(t, replica)
+				retain := func(i int) embedding.EmbeddingArtifact {
+					issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: fmt.Sprintf("Search item %d", i), Author: root.account})
+					require.NoError(t, err)
+					artifact := relayBackupArtifact(t, root, issue)
+					durable, err := root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+					require.NoError(t, err)
+					require.True(t, durable)
+					return artifact
+				}
+				var artifacts []embedding.EmbeddingArtifact
+				for i := range 32 {
+					artifacts = append(artifacts, retain(i))
+				}
+				binding, err := replica.store.FederationBindingByProject(ctx, replica.project.ID)
 				require.NoError(t, err)
-				artifact := relayBackupArtifact(t, root, issue)
-				durable, err := root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+				pending, err := root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
 				require.NoError(t, err)
-				require.True(t, durable)
-				return artifact
-			}
-			var artifacts []embedding.EmbeddingArtifact
-			for i := range 32 {
-				artifacts = append(artifacts, retain(i))
-			}
-			binding, err := replica.store.FederationBindingByProject(ctx, replica.project.ID)
-			require.NoError(t, err)
-			pending, err := root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
-			require.NoError(t, err)
-			require.Len(t, pending, 32)
-			syncRelayMatrixNode(t, replica)
-			pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
-			require.NoError(t, err)
-			require.Empty(t, pending)
-			artifacts = append(artifacts, retain(32))
-			syncRelayMatrixNode(t, replica)
-			for _, artifact := range artifacts {
-				stored, err := replica.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
+				require.Len(t, pending, 32)
+				syncRelayMatrixNode(t, replica)
+				pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
 				require.NoError(t, err)
-				require.Equal(t, artifact, stored)
-			}
-			retain(33)
-			maxURI.Store(int32(len(prefix) + 100))
-			err = federation.SyncFederationOnce(ctx, replica.store, binding, replica.credential)
-			var status *federation.HubStatusError
-			require.ErrorAs(t, err, &status)
-			require.Equal(t, http.StatusRequestURITooLong, status.StatusCode)
-			require.Equal(t, int32(1), refusedDigests.Load())
-		})
+				require.Empty(t, pending)
+				if prefixLength == 0 {
+					require.Greater(t, largestDownload.Load(), int32(16))
+				}
+				artifacts = append(artifacts, retain(32))
+				syncRelayMatrixNode(t, replica)
+				for _, artifact := range artifacts {
+					stored, err := replica.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
+					require.NoError(t, err)
+					require.Equal(t, artifact, stored)
+				}
+				retain(33)
+				maxURI.Store(int32(len(proxy.URL) + 100))
+				err = federation.SyncFederationOnce(ctx, replica.store, binding, replica.credential)
+				var status *federation.HubStatusError
+				require.ErrorAs(t, err, &status)
+				require.Equal(t, http.StatusRequestURITooLong, status.StatusCode)
+				require.Equal(t, int32(1), refusedDigests.Load())
+			})
+		}
 	}
 }
 

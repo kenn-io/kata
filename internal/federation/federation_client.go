@@ -372,13 +372,13 @@ func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, bat
 func (c *Client) relayArtifactPullLimit(projectID, epoch int64) int {
 	query := url.Values{"stream": {db.RelayStreamArtifact}, "epoch": {strconv.FormatInt(epoch, 10)}}
 	base := fmt.Sprintf("%s/api/v1/projects/%d/federation/relay?", c.baseURL, projectID)
-	for count := 1; count <= relayArtifactPullLimit; count++ {
+	for count := 1; count <= relayArtifactBatchLimit; count++ {
 		query.Add("artifact_digest", strings.Repeat("a", 64))
 		if len(base)+len(query.Encode()) > 2048 {
 			return max(1, count-1)
 		}
 	}
-	return relayArtifactPullLimit
+	return relayArtifactBatchLimit
 }
 
 // DownloadRelayArtifacts requests complete misses from the same origin-pinned
