@@ -1662,6 +1662,7 @@ func runDaemonProcess(
 	stopCleanup := installStopWatcher(ns.DBHash, shutdownTrigger.Call)
 	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
+	settings.backupError = backups.Error
 	var recurrenceReset int64
 	settings.recurrences = func(zone string) error {
 		var err error

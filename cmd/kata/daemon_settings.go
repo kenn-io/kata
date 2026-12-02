@@ -29,6 +29,7 @@ type daemonSettings struct {
 	storageID         string
 	zone              atomic.Pointer[string]
 	backups           func(config.BackupConfig) error
+	backupError       func() string
 	recurrences       func(string) error
 	notifyRecurrences func()
 }
@@ -53,7 +54,11 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 	if b.Dir != "" && b.Interval == "" {
 		b.Interval = "24h"
 	}
-	return api.DaemonSettings{Timezone: s.config.Timezone, Backup: api.DaemonBackupSettings{Dir: b.Dir, Interval: b.Interval, Retain: b.Retain}, BackupLocked: s.backupLocked()}
+	status := api.DaemonSettings{Timezone: s.config.Timezone, Backup: api.DaemonBackupSettings{Dir: b.Dir, Interval: b.Interval, Retain: b.Retain}, BackupLocked: s.backupLocked()}
+	if s.backupError != nil {
+		status.Backup.Error = s.backupError()
+	}
+	return status
 }
 
 func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, backupChanged bool) error {

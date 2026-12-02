@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 
 	"go.kenn.io/kata/internal/backup"
 	"go.kenn.io/kata/internal/config"
@@ -23,10 +24,18 @@ type daemonBackups struct {
 	logger    *log.Logger
 	idle      daemon.IdleForegroundAdmission
 
-	mu      sync.Mutex
-	current config.BackupConfig
-	stop    func()
-	lease   *daemon.IdleLease
+	mu        sync.Mutex
+	current   config.BackupConfig
+	stop      func()
+	lease     *daemon.IdleLease
+	lastError atomic.Pointer[string]
+}
+
+func (b *daemonBackups) Error() string {
+	if message := b.lastError.Load(); message != nil {
+		return *message
+	}
+	return ""
 }
 
 // Apply starts the schedule cfg describes in place of the running one. It
@@ -48,7 +57,11 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 		schedule, err = backup.New(backup.Settings{
 			Dir: cfg.Dir, StorageID: b.storageID, Interval: interval, Retain: retain, Keep: keep,
 			Export: func(ctx context.Context, path string) error {
-				return writeExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
+				err := writeExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
+				if err == nil {
+					b.lastError.Store(nil)
+				}
+				return err
 			},
 		})
 		if err != nil {
@@ -60,6 +73,7 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 		b.stop = nil
 	}
 	b.current = cfg
+	b.lastError.Store(nil)
 	if schedule == nil {
 		b.lease.Release()
 		b.lease = nil
@@ -72,7 +86,11 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 	done := make(chan struct{})
 	if !b.workers.Go(func() {
 		defer close(done)
-		schedule.Run(ctx, backup.SystemClock{}, func(err error) { b.logger.Printf("scheduled backup: %v", err) })
+		schedule.Run(ctx, backup.SystemClock{}, func(err error) {
+			message := err.Error()
+			b.lastError.Store(&message)
+			b.logger.Printf("scheduled backup: %v", err)
+		})
 	}) {
 		cancel()
 		return errors.New("daemon is shutting down before backup scheduling")

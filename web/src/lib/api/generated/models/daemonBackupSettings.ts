@@ -4,6 +4,7 @@
 
 export interface DaemonBackupSettings {
   dir: string
+  error?: string
   interval: string
   retain: string
   [key: string]: unknown

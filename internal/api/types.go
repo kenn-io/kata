@@ -1930,6 +1930,7 @@ type DaemonBackupSettings struct {
 	Dir      string `json:"dir"`
 	Interval string `json:"interval"`
 	Retain   string `json:"retain"`
+	Error    string `json:"error,omitempty"`
 }
 
 // DaemonSettingsInput carries the settings to save and apply.

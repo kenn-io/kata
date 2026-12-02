@@ -1591,6 +1591,8 @@ components:
       properties:
         dir:
           type: string
+        error:
+          type: string
         interval:
           type: string
         retain:

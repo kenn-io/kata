@@ -108,8 +108,8 @@ credential. The inbound MCP token is a separate secret; see the
 
 ## Preserve backups
 
-Setting `KATA_BACKUP_DIR=/data/backups` enables immediate and daily full JSONL
-snapshots. Use `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` for positive
+Setting `KATA_BACKUP_DIR=/data/backups` enables daily full JSONL snapshots. Kata
+takes the first snapshot when none exists or the latest one is due. Use `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` for positive
 duration overrides, or a count for retention. Copy snapshots off the volume to
 protect against volume loss. JSONL does not preserve mounted secrets,
 `config.toml`, or `/data/auth-token`; keep those separately. See

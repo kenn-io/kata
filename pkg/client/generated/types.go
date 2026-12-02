@@ -1985,9 +1985,10 @@ func (d DaemonBackupInput) Validate() error {
 }
 
 type DaemonBackupSettings struct {
-	Dir      string `json:"dir" validate:"required"`
-	Interval string `json:"interval" validate:"required"`
-	Retain   string `json:"retain" validate:"required"`
+	Dir       string  `json:"dir" validate:"required"`
+	ErrorData *string `json:"error,omitempty"`
+	Interval  string  `json:"interval" validate:"required"`
+	Retain    string  `json:"retain" validate:"required"`
 }
 
 func (d DaemonBackupSettings) Validate() error {

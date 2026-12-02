@@ -39,6 +39,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 			ctx, cancel := context.WithCancel(t.Context())
 			workers := &daemonWorkerGroup{}
 			root := filepath.Join(home, "backups-"+retain)
+			require.NoError(t, os.Mkdir(root, 0o700))
 			backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
 			err = backups.Apply(config.BackupConfig{Dir: root, Interval: "24h", Retain: retain})
 			require.NoError(t, err)
@@ -77,6 +78,33 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 	})
 }
 
+func TestDaemonSettingsReportsBackupFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		home := deploymentHome(t)
+		store := openKataTestDB(t, filepath.Join(home, "source.db"))
+		defer func() { _ = store.Close() }()
+		ctx, cancel := context.WithCancel(t.Context())
+		workers := &daemonWorkerGroup{}
+		backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
+		cfg := config.BackupConfig{Dir: filepath.Join(home, "missing"), Interval: "1h", Retain: "3"}
+		settings := newDaemonSettings(config.DaemonConfig{Backup: cfg}, backups.storageID, backups.Apply)
+		settings.backupError = backups.Error
+		require.NoError(t, backups.Apply(cfg))
+		synctest.Wait()
+		status, err := settings.Status(t.Context())
+		require.NoError(t, err)
+		require.NotEmpty(t, status.Backup.Error)
+		require.NoError(t, os.Mkdir(cfg.Dir, 0o700))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		status, err = settings.Status(t.Context())
+		require.NoError(t, err)
+		require.Empty(t, status.Backup.Error)
+		cancel()
+		require.True(t, workers.Wait(t.Context()))
+	})
+}
+
 // Applying a new schedule replaces the running one, and turning backups off
 // lets an auto-started daemon go idle again.
 func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
@@ -97,6 +125,8 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 			return len(files)
 		}
 		first, second := filepath.Join(home, "first"), filepath.Join(home, "second")
+		require.NoError(t, os.Mkdir(first, 0o700))
+		require.NoError(t, os.Mkdir(second, 0o700))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: first, Interval: "1h", Retain: "5"}))
 		synctest.Wait()
@@ -108,18 +138,15 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		require.Equal(t, 1, count(first), "an unchanged schedule keeps running without a new backup")
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: first, Interval: "1h", Retain: "6"}))
 		synctest.Wait()
-		require.Equal(t, 2, count(first), "changing retention takes a backup immediately")
+		require.Equal(t, 1, count(first), "changing retention keeps the existing interval")
 
-		blocked := filepath.Join(home, "regular-file")
-		require.NoError(t, os.WriteFile(blocked, []byte("file"), 0o600))
-		require.Error(t, backups.Apply(config.BackupConfig{Dir: filepath.Join(blocked, "backups"), Interval: "1h"}))
 		time.Sleep(time.Hour)
 		synctest.Wait()
-		require.Equal(t, 3, count(first), "the existing schedule survives a failed apply")
+		require.Equal(t, 2, count(first))
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: second, Interval: "1h", Retain: "5"}))
 		time.Sleep(2*time.Hour + time.Minute)
 		synctest.Wait()
-		require.Equal(t, 3, count(first), "the replaced schedule stopped")
+		require.Equal(t, 2, count(first), "the replaced schedule stopped")
 		require.Equal(t, 3, count(second))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{}))
