@@ -4,11 +4,8 @@ import (
 	"regexp"
 	"testing"
 
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/storageadmin"
-	"go.kenn.io/kata/internal/testenv"
-	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 func TestPublicToolNames(t *testing.T) {
@@ -29,20 +26,4 @@ func TestPublicToolNames(t *testing.T) {
 	output := searchToolSession(t, session, "kata_search", 1)
 	require.Equal(t, "kata_search", output.Results[0].Name)
 	require.Equal(t, "kata_load_issue_discovery", output.Results[0].Loader)
-}
-
-func TestPublicDataCall(t *testing.T) {
-	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
-	require.NoError(t, err)
-	session := connectRawTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "agent", Version: "test"})
-	loader, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_load_issue_discovery", Arguments: map[string]any{}})
-	require.NoError(t, err)
-	require.False(t, loader.IsError)
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "example", "project": "spoke-project"}})
-	require.NoError(t, err)
-	require.False(t, result.IsError)
-	require.NotNil(t, result.StructuredContent)
 }

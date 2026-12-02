@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Use Kata MCP tools with clients that reject periods in tool names, including Antigravity. Tool names now use underscores, such as `kata_search`; update scripts, saved instructions, and client allowlists or blocklists that name tools. Run `kata init --with-agents --agent-mode=mcp` again in each workspace to refresh its managed instructions.
+
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,
@@ -35,7 +37,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
   history in the API, `kata tui` and the web UI shows who deleted it, when and
-  why. `POST .../actions/delete` and the MCP `kata.delete` tool already
+  why. `POST .../actions/delete` and the MCP `kata_delete` tool already
   accepted a `reason`, and a daemon on API 0.73.0 or newer now keeps it;
   `kata delete --reason` refuses to delete through an older daemon.
 - Find an issue in `kata tui` by what it is about: press `/` in a project, then
