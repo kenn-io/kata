@@ -253,6 +253,34 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 	}
 }
 
+func TestHTTP2ResetBacksOff(t *testing.T) {
+	for _, afterHeaders := range []bool{false, true} {
+		t.Run(fmt.Sprintf("afterHeaders=%t", afterHeaders), func(t *testing.T) {
+			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if afterHeaders {
+					_, _ = w.Write([]byte(`{"events":`))
+					w.(http.Flusher).Flush()
+				}
+				panic(http.ErrAbortHandler)
+			}))
+			hub.EnableHTTP2 = true
+			hub.StartTLS()
+			t.Cleanup(hub.Close)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
+			require.NoError(t, err)
+			resp, err := (replicationDoer{client: hub.Client()}).Do(t.Context(), req)
+			if err == nil {
+				defer resp.Body.Close()
+				_, err = io.ReadAll(resp.Body)
+			}
+			require.Error(t, err)
+			reason, status, _ := classifySyncRetry(err)
+			require.Equal(t, syncRetryUnavailable, reason, "%T: %v", err, err)
+			require.Zero(t, status)
+		})
+	}
+}
+
 func TestSyncRetryResets(t *testing.T) {
 	binding := db.FederationBinding{ProjectID: 1, HubURL: "https://hub.example", HubProjectID: 42, Enabled: true}
 	credential := config.FederationCredential{HubURL: "https://hub.example", HubProjectID: 42, Token: "token"}

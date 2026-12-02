@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
+	"golang.org/x/net/http2"
 )
 
 // A refused credential needs a change somewhere before a retry can pass: a new
@@ -515,7 +516,12 @@ func noAnswer(err error) bool {
 	}
 	var urlErr *url.Error
 	var netErr net.Error
-	return errors.As(err, &urlErr) && !errors.Is(urlErr, context.Canceled) && (errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) || errors.Is(urlErr.Err, io.ErrUnexpectedEOF))
+	return errors.As(err, &urlErr) && !errors.Is(urlErr, context.Canceled) && (errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) || errors.Is(urlErr.Err, io.ErrUnexpectedEOF) || http2StreamError(urlErr.Err))
+}
+
+func http2StreamError(err error) bool {
+	var streamErr http2.StreamError
+	return errors.As(err, &streamErr)
 }
 
 // hubAskedToWait reports whether a failed request needs unavailable backoff.
