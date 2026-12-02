@@ -110,9 +110,9 @@ credential. The inbound MCP token is a separate secret; see the
 
 Setting `KATA_BACKUP_DIR=/data/backups` enables immediate and daily full JSONL
 snapshots. Use `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` for positive
-duration overrides. Copy snapshots off the volume to protect against volume
-loss. JSONL does not preserve mounted secrets, `config.toml`, or
-`/data/auth-token`; keep those separately. See
+duration overrides, or a count for retention. Copy snapshots off the volume to
+protect against volume loss. JSONL does not preserve mounted secrets,
+`config.toml`, or `/data/auth-token`; keep those separately. See
 [backup and restore](backup-restore.md#scheduled-backups).
 
 To upgrade the container, replace the image. Release publication and any app

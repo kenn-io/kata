@@ -43,43 +43,8 @@ func upsertImportMappingWithExternalRootAccess(
 	p db.ImportMappingParams,
 	allowExternalRootUpdate bool,
 ) (db.ImportMapping, error) {
-	if err := validateBindingScopedCommentMapping(ctx, e, p); err != nil {
+	if err := validateImportMappingAccess(ctx, e, p, allowExternalRootUpdate); err != nil {
 		return db.ImportMapping{}, err
-	}
-	if p.ObjectType == "issue" {
-		var boundIssueID int64
-		err := e.QueryRowContext(ctx, `SELECT b.issue_id
-  FROM external_root_bindings b
-  JOIN import_mappings m ON m.id = b.root_mapping_id
- WHERE m.source = ? AND m.external_id = ? AND m.object_type = ? AND m.project_id = ?
- LIMIT 1`, p.Source, p.ExternalID, p.ObjectType, p.ProjectID).Scan(&boundIssueID)
-		if err == nil && (p.IssueID == nil || boundIssueID != *p.IssueID) {
-			return db.ImportMapping{}, fmt.Errorf("%w: external root mapping cannot be retargeted", db.ErrExternalRootAlreadyBound)
-		}
-		if err == nil && (p.CommentID != nil || p.LinkID != nil || p.Label != nil) {
-			return db.ImportMapping{}, fmt.Errorf("%w: external root mapping target must be its bound issue", db.ErrExternalRootValidation)
-		}
-		if err == nil && !allowExternalRootUpdate {
-			return db.ImportMapping{}, fmt.Errorf("%w: external root mapping can only be updated by its connector", db.ErrExternalRootAlreadyBound)
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return db.ImportMapping{}, fmt.Errorf("check external root mapping target: %w", err)
-		}
-		if p.IssueID != nil {
-			var bindingID int64
-			err = e.QueryRowContext(ctx, `SELECT b.id
-  FROM issue_sync_bindings s
-  JOIN external_root_bindings b
-    ON b.project_id = s.project_id AND b.issue_id = ? AND b.active = 1
- WHERE s.project_id = ? AND s.source_key = ?
- LIMIT 1`, *p.IssueID, p.ProjectID, p.Source).Scan(&bindingID)
-			if err == nil {
-				return db.ImportMapping{}, db.ErrExternalRootIssueSyncConflict
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return db.ImportMapping{}, fmt.Errorf("check import mapping external root ownership: %w", err)
-			}
-		}
 	}
 	_, err := e.ExecContext(ctx, `INSERT INTO import_mappings(
 		source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at
@@ -100,6 +65,48 @@ func upsertImportMappingWithExternalRootAccess(
 		return db.ImportMapping{}, fmt.Errorf("upsert import mapping: %w", err)
 	}
 	return importMappingBySource(ctx, e, p.ProjectID, p.Source, p.ObjectType, p.ExternalID)
+}
+
+func validateImportMappingAccess(ctx context.Context, e execQuerier, p db.ImportMappingParams, allowExternalRootUpdate bool) error {
+	if err := validateBindingScopedCommentMapping(ctx, e, p); err != nil {
+		return err
+	}
+	if p.ObjectType == "issue" {
+		var boundIssueID int64
+		err := e.QueryRowContext(ctx, `SELECT b.issue_id
+  FROM external_root_bindings b
+  JOIN import_mappings m ON m.id = b.root_mapping_id
+ WHERE m.source = ? AND m.external_id = ? AND m.object_type = ? AND m.project_id = ?
+ LIMIT 1`, p.Source, p.ExternalID, p.ObjectType, p.ProjectID).Scan(&boundIssueID)
+		if err == nil && (p.IssueID == nil || boundIssueID != *p.IssueID) {
+			return fmt.Errorf("%w: external root mapping cannot be retargeted", db.ErrExternalRootAlreadyBound)
+		}
+		if err == nil && (p.CommentID != nil || p.LinkID != nil || p.Label != nil) {
+			return fmt.Errorf("%w: external root mapping target must be its bound issue", db.ErrExternalRootValidation)
+		}
+		if err == nil && !allowExternalRootUpdate {
+			return fmt.Errorf("%w: external root mapping can only be updated by its connector", db.ErrExternalRootAlreadyBound)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check external root mapping target: %w", err)
+		}
+		if p.IssueID != nil {
+			var bindingID int64
+			err = e.QueryRowContext(ctx, `SELECT b.id
+  FROM issue_sync_bindings s
+  JOIN external_root_bindings b
+    ON b.project_id = s.project_id AND b.issue_id = ? AND b.active = 1
+ WHERE s.project_id = ? AND s.source_key = ?
+ LIMIT 1`, *p.IssueID, p.ProjectID, p.Source).Scan(&bindingID)
+			if err == nil {
+				return db.ErrExternalRootIssueSyncConflict
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("check import mapping external root ownership: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func validateBindingScopedCommentMapping(ctx context.Context, e execQuerier, p db.ImportMappingParams) error {

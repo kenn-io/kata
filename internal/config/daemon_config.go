@@ -571,7 +571,7 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 		return nil, err
 	}
 	cfg.Backup.Dir = strings.TrimSpace(cfg.Backup.Dir)
-	if _, _, err := cfg.Backup.Durations(); err != nil {
+	if _, _, _, err := cfg.Backup.Durations(); err != nil {
 		return nil, err
 	}
 	if _, err := cfg.MCPEvents.MaxTTLDuration(); err != nil {

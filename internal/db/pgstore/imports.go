@@ -328,6 +328,18 @@ func (s *Store) importIssue(
 		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (params.ReconcileLabelsForUnchanged != nil && !observedPresentation)) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
+	updateMapping := func(issueID int64) error {
+		mappingParams := db.ImportMappingParams{
+			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
+			ProjectID: params.ProjectID, IssueID: &issueID, SourceUpdatedAt: &sourceUpdatedAt,
+		}
+		if mapping.IssueID != nil && *mapping.IssueID == issueID && mapping.CommentID == nil && mapping.LinkID == nil && mapping.Label == nil &&
+			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
+			return validateImportMappingAccessTx(ctx, tx, mappingParams, false)
+		}
+		_, err := upsertImportMappingTx(ctx, tx, mappingParams)
+		return err
+	}
 	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
 		if err != nil {
@@ -340,10 +352,7 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt,
-		}); err != nil {
+		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &event, nil
@@ -360,10 +369,7 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &healed.ID, SourceUpdatedAt: &sourceUpdatedAt,
-		}); err != nil {
+		if err := updateMapping(healed.ID); err != nil {
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
@@ -373,18 +379,12 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt,
-		}); err != nil {
+		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
-	if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-		Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-		ProjectID: params.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &sourceUpdatedAt,
-	}); err != nil {
+	if err := updateMapping(existing.ID); err != nil {
 		return nil, nil, err
 	}
 	return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, nil, nil

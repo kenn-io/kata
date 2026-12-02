@@ -54,26 +54,50 @@ func forwardedHubBusy(err error) error {
 	return nil
 }
 
+type syncHTTPStatusError interface {
+	HTTPStatus() int
+	HTTPBody() string
+	HTTPRetryAfter() time.Duration
+}
+
 func syncHubBusy(err error, hubURL string) error {
-	var status interface {
-		HTTPStatus() int
-		HTTPBody() string
-		HTTPRetryAfter() time.Duration
-	}
-	if !errors.As(err, &status) || status.HTTPStatus() != http.StatusTooManyRequests {
+	hub, parseErr := url.Parse(hubURL)
+	if parseErr != nil {
 		return nil
 	}
-	hub, err := url.Parse(hubURL)
-	if err != nil {
-		return nil
+	var message string
+	var retryAfter time.Duration
+	var found bool
+	var walk func(error)
+	walk = func(current error) {
+		if current == nil {
+			return
+		}
+		if status, ok := current.(syncHTTPStatusError); ok && status.HTTPStatus() == http.StatusTooManyRequests { //nolint:errorlint // The walk visits every wrapped and joined error itself.
+			if busyMessage, _, busy := api.BusyRefusal([]byte(status.HTTPBody()), hub.Hostname()); busy {
+				if !found {
+					message = busyMessage
+					found = true
+				}
+				retryAfter = max(retryAfter, status.HTTPRetryAfter())
+			}
+		}
+		switch wrapped := current.(type) { //nolint:errorlint // The walk visits every wrapped and joined error itself.
+		case interface{ Unwrap() []error }:
+			for _, inner := range wrapped.Unwrap() {
+				walk(inner)
+			}
+		case interface{ Unwrap() error }:
+			walk(wrapped.Unwrap())
+		}
 	}
-	message, _, busy := api.BusyRefusal([]byte(status.HTTPBody()), hub.Hostname())
-	if !busy {
+	walk(err)
+	if !found {
 		return nil
 	}
 	failure := api.NewError(http.StatusTooManyRequests, api.CodeServerBusy, message, "", nil)
-	if status.HTTPRetryAfter() > 0 {
-		seconds := (status.HTTPRetryAfter() + time.Second - 1) / time.Second
+	if retryAfter > 0 {
+		seconds := (retryAfter + time.Second - 1) / time.Second
 		return huma.ErrorWithHeaders(failure, http.Header{"Retry-After": []string{strconv.FormatInt(int64(seconds), 10)}})
 	}
 	return failure

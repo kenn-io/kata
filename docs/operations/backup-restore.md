@@ -187,7 +187,8 @@ signing secrets.
 To run scheduled backups, start an explicit foreground daemon service with
 `KATA_BACKUP_DIR=/data/backups`. It takes an immediate full JSONL snapshot and
 another every `24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to
-positive Go durations such as `6h` and `720h`. Retention defaults to `720h`, or
+positive Go durations such as `6h` and `720h`. Retention can instead be a count
+of newest backups, including the new one. Retention defaults to `720h`, or
 30 days. You can configure the same settings in `config.toml`:
 
 ```toml
@@ -195,6 +196,7 @@ positive Go durations such as `6h` and `720h`. Retention defaults to `720h`, or
 dir = "/data/backups"
 interval = "24h"
 retain = "720h"
+# retain = "7"
 ```
 
 Environment settings override the matching config keys. Without `dir`, the

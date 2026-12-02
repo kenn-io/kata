@@ -272,12 +272,19 @@ func pushDirectSpoke(
 		retryBatchSize := 0
 		singleRunRetry := false
 		scanCursor := binding.PushCursorEventID
+		through := db.FederationPushThrough(ctx)
+		baselineOpen := false
+		stoppedEarly := false
 		hasRefused := false
 		var refusedEvents []api.FederationIngestRefusedEvent
 		refusedDeps := db.NewFederationRefusedDependencies()
 		refusedComments := newSpokeRefusedCommentChecker(store, client.baseURL)
 	pushLoop:
 		for {
+			if through > 0 && scanCursor >= through && !baselineOpen {
+				stoppedEarly = true
+				break
+			}
 			if q, err := store.ActiveFederationQuarantine(ctx, binding.ProjectID, db.FederationQuarantineDirectionPush); err == nil {
 				quarantinedEvents, eventErr := store.EventsByUIDs(ctx, binding.ProjectID, q.EventUIDs)
 				if eventErr != nil {
@@ -323,6 +330,10 @@ func pushDirectSpoke(
 				continue pushLoop
 			}
 			for len(pending) > 0 {
+				if through > 0 && scanCursor >= through && !baselineOpen {
+					stoppedEarly = true
+					break pushLoop
+				}
 				submittable := pending
 				var deferred []db.Event
 				if hasRefused {
@@ -341,12 +352,13 @@ func pushDirectSpoke(
 				}
 				segment := federationContiguousBaselinePrefix(submittable)
 				batchInput := federationRetryBatchInput(segment, binding.Actor, retryBatchSize, singleRunRetry)
-				batch, adoptionBaseline, adoptionBaselineEndEventID, err := nextFederationPushIngestBatch(batchInput)
+				batch, adoptionBaseline, adoptionBaselineEndEventID, err := federationPushIngestBatch(segment, batchInput, through)
 				if err != nil {
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
-				if shape := federationPushAdoptionBaselineShape(segment); len(batchInput) < len(segment) && shape.valid && shape.hasSnapshot {
-					adoptionBaseline, adoptionBaselineEndEventID = api.FederationAdoptionBaselineOpen, segment[len(segment)-1].ID
+				if len(batch) == 0 {
+					stoppedEarly = true
+					break pushLoop
 				}
 				sourceTokens, err := federationMoveSourceTokens(ctx, store, credentials, *binding, client.baseURL, batch, opts)
 				if err != nil {
@@ -397,6 +409,7 @@ func pushDirectSpoke(
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
+				baselineOpen = adoptionBaseline == api.FederationAdoptionBaselineOpen
 				lastSubmittedEventID := batch[len(batch)-1].ID
 				if len(ack.RefusedEvents) > 0 || hasRefused {
 					if adoptionBaseline != "" {
@@ -509,6 +522,9 @@ func pushDirectSpoke(
 			return recordFederationSyncError(ctx, store, binding.ProjectID,
 				federationPartialNotEnrolledError(hubProjectID, refusedEvents))
 		}
+		if stoppedEarly {
+			return nil
+		}
 		if err := store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return err
 		}
@@ -533,14 +549,16 @@ func CredentialHTTPClient(ctx context.Context, credential config.FederationCrede
 }
 
 // DirectSpokePushPending returns the daemon hook that drains a direct spoke's
-// pending events to its hub with the stored credential.
-func DirectSpokePushPending(store db.Storage) func(context.Context, db.FederationBinding, config.FederationCredential) error {
+// pending events to its hub with the stored credential. Supplemental proofs and
+// move sources use the given credential store, or the default one.
+func DirectSpokePushPending(store db.Storage, onPulledEvents func(int64, []db.Event), credentialStores ...config.FederationCredentialStore) func(context.Context, db.FederationBinding, config.FederationCredential) error {
+	credentials := config.FederationCredentialStore(config.DefaultFederationCredentialStore())
+	if len(credentialStores) > 0 && credentialStores[0] != nil {
+		credentials = credentialStores[0]
+	}
 	return func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-		client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
-		if err != nil {
-			return err
-		}
-		return PushDirectSpoke(ctx, store, binding, credential.HubProjectID, client)
+		push := directPush{store: store, onPulled: onPulledEvents, credentials: credentials, active: map[int64]bool{}}
+		return push.push(db.WithoutIssueRegistries(db.WithAuthorizedProjects(ctx, nil)), &binding, credential)
 	}
 }
 
@@ -828,12 +846,10 @@ func pullDirectSpoke(
 			// insertion may have committed before an interrupted materialization.
 			// Ordinary reconciled local issue echoes already have their projection.
 			var err error
-			if incremental, ok := store.(interface {
-				MaterializeFederatedEvents(context.Context, int64, []string) error
-			}); ok && !fullMaterialization {
-				err = incremental.MaterializeFederatedEvents(applyCtx, binding.ProjectID, materializeUIDs)
-			} else {
+			if fullMaterialization {
 				err = store.MaterializeFederatedProject(applyCtx, binding.ProjectID)
+			} else {
+				err = db.MaterializeFederatedEvents(applyCtx, store, binding.ProjectID, materializeUIDs)
 			}
 			if err != nil {
 				return err
@@ -1045,6 +1061,26 @@ func nextFederationPushIngestBatch(events []db.Event) ([]db.Event, string, int64
 		}
 	}
 	return events, "", 0, nil
+}
+
+// federationPushIngestBatch shapes one ingest batch from a pending segment. A
+// bounded push ends an ordinary batch at its target. An adoption baseline keeps
+// its whole segment and end marker, so the cut never reclassifies it.
+func federationPushIngestBatch(segment, input []db.Event, through int64) ([]db.Event, string, int64, error) {
+	batch, baseline, endEventID, err := nextFederationPushIngestBatch(input)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if shape := federationPushAdoptionBaselineShape(segment); shape.valid && shape.hasSnapshot {
+		if len(input) < len(segment) {
+			baseline, endEventID = api.FederationAdoptionBaselineOpen, segment[len(segment)-1].ID
+		}
+		return batch, baseline, endEventID, nil
+	}
+	if i := slices.IndexFunc(batch, func(event db.Event) bool { return event.ID > through }); through > 0 && i >= 0 {
+		batch = batch[:i]
+	}
+	return batch, baseline, endEventID, nil
 }
 
 // federationRetryBatchInput narrows a page after a refusal so one retry never
