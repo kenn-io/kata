@@ -65,6 +65,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
+  let setupDetails = $derived(job?.state === 'failed' ? job.error : undefined)
   let restarting = $derived(job?.state === 'restart')
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
@@ -290,17 +291,15 @@
             live
             tone="error"
             icon={errorIcon}
-            message={job?.state === 'failed' && failure !== requestFailure
-              ? "Couldn't turn on search by meaning."
-              : failure}
+            message={setupDetails ? "Couldn't turn on search by meaning." : failure}
           />
-          {#if job?.state === 'failed' && failure !== requestFailure}
+          {#if setupDetails}
             <Disclosure
               variant="plain"
               title={detailsOpen ? 'Hide details' : 'Show details'}
               bind:open={detailsOpen}
             >
-              <p class="settings-note">{failure}</p>
+              <p class="settings-note">{setupDetails}</p>
             </Disclosure>
           {/if}
         {:else if restartPending && unreachable && !remoteHost}
