@@ -65,6 +65,7 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	const original = "# config\ntimezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n"
 	zero := 0
+	folder := t.TempDir()
 	for _, tc := range []struct {
 		name     string
 		zone     string
@@ -76,10 +77,10 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
 		{name: "local zone", zone: "Local", field: "timezone"},
 		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}, field: "backup.dir"},
-		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "invalid"}, field: "backup.interval"},
-		{name: "keep below one", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "24h", Keep: &zero}, field: "backup.keep"},
+		{name: "bad interval", backup: &api.DaemonBackupInput{Dir: folder, Interval: "invalid"}, field: "backup.interval"},
+		{name: "keep below one", backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h", Keep: &zero}, field: "backup.keep"},
 		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
-		{name: "apply failure", backup: &api.DaemonBackupInput{Dir: "/example", Interval: "24h"}, applyErr: true, field: "backup.dir"},
+		{name: "apply failure", backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}, applyErr: true, field: "backup.dir"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, path := settingsHome(t, original)
