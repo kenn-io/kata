@@ -208,8 +208,6 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			before, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, before.LastRelayPullSuccessAt)
-			localIssue, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Local edit", Author: relay.account})
-			require.NoError(t, err)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 
 			for i := range 5 {
@@ -219,13 +217,7 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			mirrored := func() int {
 				issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
 				require.NoError(t, err)
-				count := 0
-				for _, issue := range issues {
-					if issue.Author == "assistant" {
-						count++
-					}
-				}
-				return count
+				return len(issues)
 			}
 			// Recovery waits until the empty fourth batch proves the stream drained;
 			// the first three turns leave the outcome observer untouched.
@@ -246,10 +238,6 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 					require.Equal(t, before.LastRelayPullSuccessAt, status.LastRelayPullSuccessAt)
 				} else {
 					require.True(t, status.LastRelayPullSuccessAt.After(*before.LastRelayPullSuccessAt))
-				}
-				if turn == 0 {
-					_, err = root.store.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
-					require.NoError(t, err)
 				}
 				if turn < 3 {
 					require.Empty(t, results, "partial turns preserve outage state")

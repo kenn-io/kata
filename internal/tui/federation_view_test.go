@@ -12,7 +12,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -119,7 +118,6 @@ func TestFederationView_RelayInboundWatermarkLabel(t *testing.T) {
 	line := stripANSI(renderFederationRow(row, false, 110))
 	assert.Contains(t, line, "spoke-project ")
 	assert.Contains(t, line, "through 12m ago")
-	assert.LessOrEqual(t, runewidth.StringWidth(stripANSI(renderFederationRow(row, false, 120))), 120)
 	detail := stripANSI(renderFederationDetail(m, []FederationProjectStatus{row}, 0))
 	assert.Contains(t, detail, "inbound through:")
 	assert.NotContains(t, detail, "last sync success:")

@@ -74,7 +74,7 @@ func TestFederationStatusOmitsRelayCapacityForSpokes(t *testing.T) {
 func TestFederationStatusSyncPresentation(t *testing.T) {
 	at := time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC)
 	push := at.Add(time.Minute)
-	sync := at.Add(-time.Minute)
+	sync := at.Add(2 * time.Minute)
 	pull := at.Add(-2 * time.Minute)
 	for _, tc := range []struct {
 		name  string
@@ -99,7 +99,7 @@ func TestFederationStatusSyncPresentation(t *testing.T) {
 			cmd.SetOut(&agent)
 			require.NoError(t, printFederationStatusAgent(cmd, body))
 			if tc.relay {
-				require.Contains(t, agent.String(), "last_sync=2026-05-23T12:01:00Z last_error=")
+				require.Contains(t, agent.String(), "last_sync=2026-05-23T12:02:00Z last_error=")
 				require.Contains(t, agent.String(), "recent_violations=0 inbound_through=2026-05-23T12:00:00Z last_push_success=2026-05-23T12:01:00Z")
 			} else {
 				require.Contains(t, agent.String(), "last_sync=2026-05-23T12:00:00Z")
