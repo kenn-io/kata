@@ -299,6 +299,10 @@ func checkActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
 		if override {
 			_, err = d.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"Asia/Tokyo"`)}})
 			require.NoError(t, err)
+			require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "Asia/Tokyo"))
+			intermediate, err := d.IssueByID(ctx, issue.ID)
+			require.NoError(t, err)
+			require.Contains(t, string(intermediate.Metadata), `"timezone":"Asia/Tokyo"`)
 		}
 		before, err := d.IssueByID(ctx, issue.ID)
 		require.NoError(t, err)
@@ -310,8 +314,8 @@ func checkActiveIssueFollowsDefault(t *testing.T, d db.Storage) error {
 			require.Contains(t, string(after.Metadata), `"timezone":"Asia/Tokyo"`)
 			require.Equal(t, before.Revision, after.Revision)
 		} else {
-			require.Contains(t, string(after.Metadata), `"timezone":"Europe/Paris"`)
-			require.Equal(t, before.Revision+1, after.Revision)
+			require.NotContains(t, string(after.Metadata), `"timezone"`)
+			require.Equal(t, before.Revision, after.Revision)
 		}
 	}
 	return nil

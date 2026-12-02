@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -166,6 +167,39 @@ func TestUISnapshotETagFastPath(t *testing.T) {
 	require.Empty(t, body)
 	require.Equal(t, 1, store.cursorReads)
 	require.Zero(t, store.snapshotReads, "matching ETag must not build the projection")
+}
+
+func TestUISnapshotETagInvalidatedByDefaultTimezoneRoundTrip(t *testing.T) {
+	dbh := openTestDB(t)
+	ctx := t.Context()
+	project, err := dbh.db.CreateProject(ctx, "recurrence-project")
+	require.NoError(t, err)
+	issue, _, err := dbh.db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "tester"})
+	require.NoError(t, err)
+	fallback := "UTC"
+	created, err := dbh.db.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: issue.ID, Recurrence: db.CreateRecurrenceIn{
+		ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Review"},
+	}})
+	require.NoError(t, err)
+	_, err = dbh.db.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-05-14"`)}})
+	require.NoError(t, err)
+	ts := newUISnapshotServer(t, dbh.db, true)
+	query := url.Values{"view": {"all-open"}, "selected_issue_uid": {issue.UID}}
+	first, firstBody := getUISnapshot(t, ts, query, "")
+	require.Equal(t, http.StatusOK, first.StatusCode, string(firstBody))
+	require.NotEmpty(t, first.Header.Get("ETag"))
+	before, err := dbh.db.GetRecurrenceByID(ctx, created.Recurrence.ID)
+	require.NoError(t, err)
+	require.NoError(t, dbh.db.RecomputeInheritedRecurrences(ctx, "Asia/Tokyo"))
+	require.NoError(t, dbh.db.RecomputeInheritedRecurrences(ctx, "UTC"))
+	after, err := dbh.db.GetRecurrenceByID(ctx, created.Recurrence.ID)
+	require.NoError(t, err)
+	require.Greater(t, after.Revision, before.Revision)
+	second, secondBody := getUISnapshot(t, ts, query, first.Header.Get("ETag"))
+	require.Equal(t, http.StatusOK, second.StatusCode, string(secondBody))
+	require.NotEqual(t, first.Header.Get("ETag"), second.Header.Get("ETag"))
+	require.NotEqual(t, string(firstBody), string(secondBody))
 }
 
 func TestUISnapshotWithoutLimitRequestsCompleteAuthority(t *testing.T) {
