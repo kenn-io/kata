@@ -47,17 +47,13 @@ func TestFederationPushIngestBatchEndsOrdinaryBatchAtTarget(t *testing.T) {
 	}
 }
 
-func federationPushBatchTestEvents(n int) []db.Event {
-	events := make([]db.Event, n)
-	for i := range events {
-		events[i] = db.Event{ID: int64(i + 1), Type: "issue.created", Payload: `{}`}
-	}
-	return events
-}
-
 func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
+	projectUID, issueUID := mustTestUID(t), mustTestUID(t)
 	allocated := func(n int) int64 {
-		events := federationPushBatchTestEvents(n)
+		events := make([]db.Event, n)
+		for i := range events {
+			events[i] = syncTestEvent(t, int64(i+1), projectUID, "spoke-project", &issueUID, "issue.created", `{"title":"example","status":"open"}`)
+		}
 		result := testing.Benchmark(func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				_, _, _, err := nextFederationPushIngestBatch(events)
@@ -70,21 +66,6 @@ func TestFederationPushIngestBatchAllocationGrowth(t *testing.T) {
 	}
 	small, large := allocated(250), allocated(1000)
 	require.Less(t, large, 6*small, "250 events: %d bytes; 1000 events: %d bytes", small, large)
-}
-
-func BenchmarkFederationPushIngestBatch(b *testing.B) {
-	for _, n := range []int{250, 500, 1000} {
-		b.Run(strconv.Itoa(n), func(b *testing.B) {
-			events := federationPushBatchTestEvents(n)
-			b.ResetTimer()
-			for i := 0; i < b.N; i++ {
-				_, _, _, err := nextFederationPushIngestBatch(events)
-				if err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	}
 }
 
 func TestFederationPushIngestBatchSizeBoundaries(t *testing.T) {
@@ -116,10 +97,4 @@ func TestFederationPushIngestBatchSizeBoundaries(t *testing.T) {
 			require.Len(t, batch, 1)
 		})
 	}
-}
-
-func TestFederationPushIngestBatchRejectsSingleOversizedBaseline(t *testing.T) {
-	event := db.Event{ID: 1, Type: "issue.snapshot", Payload: `{"text":"` + strings.Repeat("x", maxFederationHubIngestBodyBytes) + `"}`}
-	_, _, _, err := nextFederationPushIngestBatch([]db.Event{event})
-	require.ErrorIs(t, err, ErrFederationAdoptionBaselineTooLarge)
 }

@@ -3024,19 +3024,24 @@ func TestSyncFederationOnceConsumesAdoptionMarkerForEmptyProject(t *testing.T) {
 func TestNextFederationPushIngestBatchRejectsOversizedAdoptionSnapshotBaseline(t *testing.T) {
 	projectUID := mustTestUID(t)
 	issueUID := mustTestUID(t)
-	events := []db.Event{
-		syncTestEvent(t, 1, projectUID, "spoke-project", nil, "project.metadata_updated",
-			`{"diff":{"area":{"from":null,"to":"docs"}}}`),
-		syncTestEvent(t, 2, projectUID, "spoke-project", &issueUID, "issue.snapshot",
-			`{"uid":"`+issueUID+`","short_id":"`+shortIDForSyncTest(issueUID)+`","title":"huge","body":"`+
-				strings.Repeat("x", 64<<20)+
-				`","author":"historical-author","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`),
+	payload := `{"uid":"` + issueUID + `","short_id":"` + shortIDForSyncTest(issueUID) + `","title":"huge","body":"` +
+		strings.Repeat("x", 64<<20) +
+		`","author":"historical-author","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`
+	for _, prefix := range []bool{false, true} {
+		name := "single"
+		if prefix {
+			name = "after metadata"
+		}
+		t.Run(name, func(t *testing.T) {
+			var events []db.Event
+			if prefix {
+				events = append(events, syncTestEvent(t, 1, projectUID, "spoke-project", nil, "project.metadata_updated", `{"diff":{"area":{"from":null,"to":"docs"}}}`))
+			}
+			events = append(events, syncTestEvent(t, int64(len(events)+1), projectUID, "spoke-project", &issueUID, "issue.snapshot", payload))
+			_, _, _, err := nextFederationPushIngestBatch(events)
+			require.ErrorIs(t, err, ErrFederationAdoptionBaselineTooLarge)
+		})
 	}
-
-	_, _, _, err := nextFederationPushIngestBatch(events)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "adoption snapshot baseline")
 }
 
 func TestNextFederationPushIngestBatchMarksSingleSnapshotBaselineComplete(t *testing.T) {
