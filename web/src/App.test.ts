@@ -1469,7 +1469,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/daemons') return Response.json(roster)
         if (target.pathname === '/api/v1/ui/session/proxy') {
           attempts += 1
