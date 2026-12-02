@@ -100,7 +100,7 @@ func (s *Store) CreateComment(ctx context.Context, params db.CreateCommentParams
 			var id int64
 			var uid string
 			relatedArgs := []any{}
-			replyTargetPredicate := db.CommentUIDLookupPredicate("c.uid", params.ReplyToUID, &relatedArgs, dollarPlaceholder, db.CommentDisplayPostgres)
+			replyTargetPredicate := db.CommentUIDHandleLookupPredicate("c.uid", params.ReplyToUID, &relatedArgs, dollarPlaceholder, db.CommentDisplayPostgres)
 			projectPlaceholder := dollarPlaceholder(len(relatedArgs) + 1)
 			relatedArgs = append(relatedArgs, project.ID)
 			err := tx.QueryRowContext(ctx, `SELECT i.id,i.uid FROM comments c JOIN issues i ON i.id=c.issue_id WHERE `+replyTargetPredicate+` AND i.project_id=`+projectPlaceholder, relatedArgs...).Scan(&id, &uid)
