@@ -29,7 +29,18 @@ type recurrenceDiffEntry struct {
 // RecomputeInheritedRecurrences updates the next occurrence for inherited time zones.
 func (s *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string) error {
 	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		return db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone, `UPDATE recurrences SET next_occurrence_key = $1, timezone = $2, revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE id = $3 AND (next_occurrence_key IS DISTINCT FROM $1 OR timezone IS DISTINCT FROM $2)`)
+		changed, err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone, `UPDATE recurrences SET next_occurrence_key = $1, timezone = $2, revision = revision + 1, updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') WHERE id = $3 AND (next_occurrence_key IS DISTINCT FROM $1 OR timezone IS DISTINCT FROM $2)`)
+		if err != nil || !changed {
+			return err
+		}
+		if err := lockEventSequenceTx(ctx, tx); err != nil {
+			return err
+		}
+		cursor, err := s.reserveIdentityValue(ctx, tx, "events", "id")
+		if err != nil {
+			return err
+		}
+		return db.RecordRecurrenceUIResetTx(ctx, tx, cursor)
 	})
 }
 
