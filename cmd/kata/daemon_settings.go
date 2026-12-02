@@ -146,7 +146,7 @@ func (s *daemonSettings) validate(input api.DaemonSettingsInput) error {
 	if !filepath.IsAbs(b.Dir) {
 		return settingsValidationError("backup.dir", "backup folder must be absolute")
 	}
-	if !slices.Contains([]string{"", "1h", "6h", "12h", "24h", "168h"}, b.Interval) {
+	if b.Interval != s.config.Backup.Interval && !slices.Contains([]string{"", "1h", "6h", "12h", "24h", "168h"}, b.Interval) {
 		return settingsValidationError("backup.interval", "choose 1h, 6h, 12h, 24h, or 168h")
 	}
 	if b.Keep != nil && *b.Keep < 1 {
