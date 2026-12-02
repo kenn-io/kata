@@ -62,13 +62,10 @@ type spokeFleet struct {
 	// refuse makes the hub answer 403 for a project UID; otherwise it
 	// accepts pushes and returns an empty poll.
 	refuse sync.Map
-	// throttleClaims makes the hub answer 503 to every claim request.
-	throttleClaims  atomic.Bool
-	claimRetryAfter string
-	claimStatus     int
-	claimDrop       bool
-	missingClaimUID string
-	pullUnavailable bool
+	// claimStatus makes the hub answer every claim request with this status.
+	claimStatus   int
+	claimDrop     bool
+	claimRequests atomic.Int64
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	failureMode  atomic.Int32
@@ -126,29 +123,11 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 				}
 				return
 			}
-			if fleet.missingClaims.Load() || (fleet.missingClaimUID != "" && strings.Contains(r.URL.Path, fleet.missingClaimUID)) {
-				http.Error(w, "missing", http.StatusNotFound)
-				return
-			}
 			if fleet.claimStatus != 0 {
 				w.Header().Set("Retry-After", "120")
 				w.WriteHeader(fleet.claimStatus)
 				return
 			}
-		}
-		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
-			retryAfter := fleet.claimRetryAfter
-			if retryAfter == "" {
-				retryAfter = "120"
-			}
-			w.Header().Set("Retry-After", retryAfter)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		if fleet.pullUnavailable && r.Method == http.MethodGet {
-			w.Header().Set("Retry-After", "120")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
 		}
 		if _, refused := fleet.refuse.Load(projectsByHubID[hubProjectID]); refused {
 			w.Header().Set("Content-Type", "application/json")
