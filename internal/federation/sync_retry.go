@@ -78,9 +78,9 @@ type hubProbe struct {
 // it. probeID and probeUntil reserve a single recovery probe once nextAttemptAt
 // passes, independently of the cooldown version.
 type hubRetry struct {
-	version        uint64
-	delay          time.Duration
-	nextAttemptAt  time.Time
+	version       uint64
+	delay         time.Duration
+	nextAttemptAt time.Time
 	// requestedUntil gates automatic writes only for an explicit hub hint.
 	requestedUntil time.Time
 	probeID        uint64
