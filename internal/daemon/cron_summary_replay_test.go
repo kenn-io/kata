@@ -24,6 +24,8 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			available, calls := true, 0
 			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+				// Spokes record fresh runs only after opting in to local execution.
+				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 					return &http.Client{Transport: daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 						calls++
@@ -120,6 +122,8 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 	var inject func()
 	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+		// Spokes record fresh runs only after opting in to local execution.
+		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 			return &http.Client{Transport: daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 				if inject != nil {
@@ -155,6 +159,8 @@ func TestCronSummaryForwardingPreservesSharedHubClient(t *testing.T) {
 	marker := errors.New("original redirect policy")
 	var shared *http.Client
 	f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+		// Spokes record fresh runs only after opting in to local execution.
+		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		var err error
 		shared, err = cfg.FederationHubClient(t.Context(), f.credential)
 		require.NoError(t, err)
@@ -174,6 +180,8 @@ func (s summaryFinalizationStore) ObserveCronRun(context.Context, db.ObserveCron
 func TestCronSummaryFinalizationFailureDoesNotAdmit(t *testing.T) {
 	calls := 0
 	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+		// Spokes record fresh runs only after opting in to local execution.
+		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.DB = summaryFinalizationStore{cfg.DB}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 			calls++
@@ -216,6 +224,8 @@ func TestCronSummaryAdmissionBindingReadFailure(t *testing.T) {
 			calls := 0
 			var wrapped *summaryBindingReadFailureStore
 			f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+				// Spokes record fresh runs only after opting in to local execution.
+				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				wrapped = &summaryBindingReadFailureStore{Storage: cfg.DB, failure: tc.failure}
 				cfg.DB = wrapped
 				cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {

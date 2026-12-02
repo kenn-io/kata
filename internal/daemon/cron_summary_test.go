@@ -65,6 +65,8 @@ func TestCronSummarySpokeAdmission(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
 			f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
+				// Spokes record fresh runs only after opting in to local execution.
+				cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 				if mode == "credential-mismatch" {
 					cred := f.credential
 					cred.HubURL = "https://other.daemon.example"
@@ -139,6 +141,8 @@ func TestCronSummarySpokeAdmission(t *testing.T) {
 func TestCronSummaryAdmissionRechecksSupportAndReleasesCoordination(t *testing.T) {
 	support, calls := true, 0
 	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+		// Spokes record fresh runs only after opting in to local execution.
+		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 			return &http.Client{Transport: daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
@@ -178,6 +182,8 @@ func TestCronSummaryAdmissionRechecksSupportAndReleasesCoordination(t *testing.T
 func TestCronSummaryAdmissionBusyRequestsRetry(t *testing.T) {
 	calls := 0
 	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+		// Spokes record fresh runs only after opting in to local execution.
+		cfg.CronExecution = config.CronConfig{ReplicaExecute: "all"}
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 			return &http.Client{Transport: daemon.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
