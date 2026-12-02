@@ -649,7 +649,7 @@ func (s *Service) ResolveFieldConflict(
 	if err != nil {
 		return resolved, events, err
 	}
-	kataValue, err := readCanonicalKataField(codec, issue, mapping)
+	kataValue, err := readCanonicalKataField(ctx, s.store, codec, issue, mapping)
 	if err != nil {
 		return resolved, events, ErrFieldConflictChanged
 	}
@@ -723,7 +723,7 @@ func (s *Service) ResolveFieldConflict(
 	if err != nil {
 		return resolved, events, err
 	}
-	kataReadback, err := readCanonicalKataField(codec, projected, mapping)
+	kataReadback, err := readCanonicalKataField(ctx, s.store, codec, projected, mapping)
 	if err != nil {
 		return resolved, events, ErrFieldConflictChanged
 	}
