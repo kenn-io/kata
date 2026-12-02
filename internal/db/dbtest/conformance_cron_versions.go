@@ -201,3 +201,47 @@ func checkCronDefinitionVersionsCorruptionMerge(t *testing.T, store db.Storage) 
 
 	return nil
 }
+
+// Contract: retained history stays readable when no current row exists, as
+// when the winning workflow document is null or an unsupported version that
+// neither store can represent. Project and kind isolation still apply, and an
+// identifier with no retained events is not found.
+func checkCronDefinitionVersionsWithoutCurrentRow(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "git status"}}}
+	created, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "Standalone workflow", Actor: "worker", Definition: definition})
+	require.NoError(t, err)
+	updated, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: created.UID, Name: "Renamed workflow", Actor: "editor", Definition: definition, ExpectedEventUID: created.DefinitionEventUID})
+	require.NoError(t, err)
+	// Fixture SQL removes only the materialized row; the events stay retained.
+	q := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	_, err = q.ExecContext(ctx, `DELETE FROM cron_workflows WHERE project_id=$1 AND uid=$2`, project.ID, created.UID)
+	require.NoError(t, err)
+	page, err := store.ListCronWorkflowVersions(ctx, db.CronVersionList{ProjectID: project.ID, UID: created.UID})
+	require.NoError(t, err)
+	require.Len(t, page.Versions, 2)
+	require.Equal(t, updated.DefinitionEventUID, page.Versions[0].EventUID)
+	require.Equal(t, created.DefinitionEventUID, page.Versions[1].EventUID)
+	for _, version := range page.Versions {
+		require.False(t, version.Current, "no row means no current version")
+	}
+	first, err := store.ListCronWorkflowVersions(ctx, db.CronVersionList{ProjectID: project.ID, UID: created.UID, Limit: 1})
+	require.NoError(t, err)
+	require.Equal(t, page.Versions[:1], first.Versions)
+	require.Equal(t, updated.DefinitionEventUID, first.NextBeforeEventUID)
+	_, err = store.ListCronJobVersions(ctx, db.CronVersionList{ProjectID: project.ID, UID: created.UID})
+	require.ErrorIs(t, err, db.ErrNotFound)
+	_, err = store.ListCronWorkflowVersions(ctx, db.CronVersionList{ProjectID: other.ID, UID: created.UID})
+	require.ErrorIs(t, err, db.ErrNotFound)
+	unknown, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.ListCronWorkflowVersions(ctx, db.CronVersionList{ProjectID: project.ID, UID: unknown})
+	require.ErrorIs(t, err, db.ErrNotFound)
+	return nil
+}
