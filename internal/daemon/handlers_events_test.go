@@ -617,6 +617,18 @@ func TestSSE_HandshakeWritesConnectedComment(t *testing.T) {
 	assert.Contains(t, string(buf), ": connected")
 }
 
+func TestSSE_SettingsChangeReachesConnectedClient(t *testing.T) {
+	env := testenv.New(t)
+	resp := openSSE(t, env, "", nil)
+	defer func() { _ = resp.Body.Close() }()
+	framer := newSSEFramer(resp.Body)
+	env.Broadcaster.Broadcast(daemon.StreamMsg{Kind: daemon.StreamKindSettingsChanged, Timezone: "Europe/Paris"})
+	frame, ok := framer.Next(t, 2*time.Second)
+	require.True(t, ok)
+	assert.Equal(t, "daemon.settings_changed", frame.event)
+	assert.JSONEq(t, `{"timezone":"Europe/Paris"}`, frame.data)
+}
+
 func TestSSE_DrainEmitsExistingEventsInOrder(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "github.com/test/a", "a")

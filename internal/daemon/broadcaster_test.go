@@ -57,6 +57,19 @@ func TestBroadcaster_ResetFansToAllMatchingFilters(t *testing.T) {
 	}
 }
 
+func TestBroadcaster_SettingsChangeReachesEveryProject(t *testing.T) {
+	b := daemon.NewEventBroadcaster()
+	a := b.Subscribe(daemon.SubFilter{ProjectID: 1})
+	other := b.Subscribe(daemon.SubFilter{Projects: map[int64]string{2: "other"}})
+	defer a.Unsub()
+	defer other.Unsub()
+	b.Broadcast(daemon.StreamMsg{Kind: daemon.StreamKindSettingsChanged, Timezone: "Europe/Paris"})
+	for _, ch := range []<-chan daemon.StreamMsg{a.Ch, other.Ch} {
+		got := receiveMsg(t, ch, time.Second, "settings subscriber")
+		assert.Equal(t, "Europe/Paris", got.Timezone)
+	}
+}
+
 func TestBroadcaster_OverflowDisconnectsSlowSubscriberOnly(t *testing.T) {
 	b := daemon.NewEventBroadcaster()
 	slow := b.Subscribe(daemon.SubFilter{})

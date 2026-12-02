@@ -1406,6 +1406,51 @@ describe('AppShell', () => {
     })
   })
 
+  test('keeps local daemon settings drafts until the daemon or sign-in changes', async () => {
+    setGeneratedFetch(async () => new Response('', { status: 503 }))
+    const current = snapshot()
+    current.capabilities.daemon_settings = true
+    const postFetch = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        timezone: '',
+        backup: { dir: '/srv/kata-backups', interval: '24h', retain: '5' },
+        backup_locked: false,
+      }),
+    )
+    const props = {
+      route: settingsRoute('backups'),
+      snapshot: current,
+      loading: false,
+      ...mutationProps(),
+      searchSettingsPostFetch: postFetch,
+      daemonSettingsSelected: true,
+      canAdministerDaemon: true,
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props })
+    const folder = await screen.findByLabelText('Folder')
+    await fireEvent.input(folder, { target: { value: '/srv/kata-copies' } })
+
+    await view.rerender({ ...props, canAdministerDaemon: false, stale: true, reconnecting: true })
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
+
+    await view.rerender(props)
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
+    expect(postFetch).toHaveBeenCalledTimes(1)
+
+    await view.rerender({ ...props, draftFenceGeneration: 1 })
+    await waitFor(() =>
+      expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-backups'),
+    )
+
+    await view.rerender({ ...props, draftFenceGeneration: 1, daemonSettingsSelected: false })
+    expect(screen.queryByLabelText('Folder')).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Backups' })).toBeNull()
+  })
+
   test('shows task creation errors on Settings', () => {
     render(AppShell, {
       props: {

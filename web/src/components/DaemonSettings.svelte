@@ -32,9 +32,13 @@
      * switcher's proxy, which refuses both.
      */
     postFetch: typeof fetch
+    /** False while the page's daemon authority is away; edits stay and saves wait. */
+    authorized?: boolean
+    /** Runs after the daemon applies a new time zone. */
+    onSaved?: () => void
   }
 
-  let { part, postFetch }: Props = $props()
+  let { part, postFetch, authorized = true, onSaved }: Props = $props()
 
   const requestTimeoutMs = 10_000
   const intervals: SelectDropdownOption[] = [
@@ -73,7 +77,9 @@
   )
   let next = $derived(settings ? proposed(settings) : undefined)
   let dirty = $derived(!!settings && !!next && !matches(settings, next))
-  let canSave = $derived(dirty && !disabled && (part === 'general' || !enabled || keepValid))
+  let canSave = $derived(
+    dirty && !disabled && authorized && (part === 'general' || !enabled || keepValid),
+  )
   let keepNote = $derived(
     enabled && !locked && keep === null && retainCount === undefined
       ? `Blank keeps backups for ${age(settings?.backup.retain || '720h')}.`
@@ -204,8 +210,10 @@
     saving = false
     if (signal.aborted) return
     if (response?.status === 200) {
+      const moved = response.data.timezone !== settings.timezone
       adopt(response.data)
       saved = true
+      if (moved) onSaved?.()
       return
     }
     const failure = response?.data as

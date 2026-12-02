@@ -54,6 +54,7 @@ type View struct {
 	RRule             string  `json:"rrule"`
 	DTStart           string  `json:"dtstart"`
 	Timezone          string  `json:"timezone"`
+	Inherits          bool    `json:"-"`
 	NextOccurrenceKey *string `json:"next_occurrence_key"`
 	Revision          int64   `json:"revision"`
 }
@@ -214,7 +215,7 @@ func List(ctx context.Context, api *generated.Client, projectID int64) ([]View, 
 	for _, rec := range response.JSON200.Recurrences {
 		rows = append(rows, View{
 			ID: rec.ID, UID: rec.UID, RRule: rec.Rrule, DTStart: rec.Dtstart,
-			Timezone: rec.Timezone, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
+			Timezone: rec.Timezone, Inherits: rec.FallbackTimezone != nil, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
 		})
 	}
 	return rows, nil
@@ -267,7 +268,7 @@ func Change(ctx context.Context, api *generated.Client, projectID int64, current
 	response, callErr := api.PatchRecurrenceWithResponse(ctx, &generated.PatchRecurrenceRequestOptions{
 		PathParams: &generated.PatchRecurrencePath{ProjectID: projectID, RecurrenceUID: current.UID},
 		Header:     &generated.PatchRecurrenceHeaders{IfMatch: &tag},
-		Body:       &generated.PatchRecurrenceBody{Actor: &terms.Actor, Rrule: &terms.Rule, Dtstart: &terms.Start, Timezone: &terms.Zone},
+		Body:       &generated.PatchRecurrenceBody{Actor: &terms.Actor, Rrule: &terms.Rule, Dtstart: &terms.Start, Timezone: optionalZone(terms.Zone)},
 	})
 	if response == nil {
 		return false, callErr

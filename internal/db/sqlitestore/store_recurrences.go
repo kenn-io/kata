@@ -632,7 +632,7 @@ func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezo
 			return struct{}{}, err
 		}
 		defer func() { _ = tx.Rollback() }()
-		if err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone, `UPDATE recurrences SET next_occurrence_key = ? WHERE id = ?`); err != nil {
+		if err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone, `UPDATE recurrences SET next_occurrence_key = ?, timezone = ? WHERE id = ?`); err != nil {
 			return struct{}{}, err
 		}
 		return struct{}{}, tx.Commit()

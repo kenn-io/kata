@@ -318,11 +318,33 @@
     )
   }
 
+  // The page's own daemon stays selected while its authority refreshes or
+  // reconnects; canAdministerDaemon gates saves.
+  function daemonSettingsSelected(): boolean {
+    return (
+      authority?.snapshot !== undefined &&
+      !authority.authenticationRequired &&
+      (!activeDaemonID ||
+        daemonInfos.find((daemon) => daemon.id === activeDaemonID)?.local === true)
+    )
+  }
+
+  // A new default time zone moves planning dates and repeat progress, which an
+  // ETag revalidation would keep.
+  function daemonSettingsChanged(): void {
+    recurrenceRevision++
+    invalidations.refreshAll()
+  }
+
   let recurrenceRevision = $state(0)
   const invalidations = new InvalidationController((full) => refreshSnapshot(full))
   const stream = new EventStreamController({
     connect: (cursor, signal, onOpen) => openEventStream(browserFetch, cursor, signal, onOpen),
     onFrame: (frame) => {
+      if (frame.event === 'daemon.settings_changed') {
+        daemonSettingsChanged()
+        return
+      }
       if (frame.event.startsWith('recurrence.')) recurrenceRevision++
       invalidations.frame(frame)
     },
@@ -1546,6 +1568,8 @@
         onAccessMutation={(draft, mutate) => runMutation({ draft }, mutate, accessMutations)}
         onRefreshCredentials={refreshCredentials}
         canAdministerDaemon={canAdministerDaemon()}
+        daemonSettingsSelected={daemonSettingsSelected()}
+        onDaemonSettingsSaved={daemonSettingsChanged}
         onSelectDaemon={(id) => void switchDaemon(id)}
         onOpenDaemon={() => void refreshDaemonRoster()}
         onPreferencesChange={updatePreferences}

@@ -62,6 +62,21 @@ func TestCloseDoneUsesCurrentDefaultForInheritedRecurrence(t *testing.T) {
 	require.Contains(t, metadata, `"timezone":"Europe/Paris"`)
 }
 
+func TestRecomputeInheritedRecurrenceWithMissingLastIssue(t *testing.T) {
+	fallback := "UTC"
+	d, ctx, _, rec := setupRecurrence(t, db.CreateRecurrenceIn{
+		Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
+		Template: db.RecurrenceTemplate{Title: "Review"},
+	})
+	_, err := d.ExecContext(ctx, `UPDATE recurrences SET last_materialized_uid = ?, next_occurrence_key = ? WHERE id = ?`, "missing", "2026-05-25", rec.ID)
+	require.NoError(t, err)
+	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "Europe/Paris"))
+	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
+	require.NoError(t, err)
+	require.Equal(t, "2026-05-25", *updated.NextOccurrenceKey)
+	require.Equal(t, "Europe/Paris", updated.Timezone)
+}
+
 func TestCloseDone_DisallowsRecurrenceEffectsAtomically(t *testing.T) {
 	t.Parallel()
 	d, ctx, p, rec := setupRecurrence(t, db.CreateRecurrenceIn{

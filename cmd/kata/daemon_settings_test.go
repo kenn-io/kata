@@ -38,6 +38,8 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	})
 	var zones []string
 	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
+	var notices []string
+	settings.zoneChanged = func(zone string) { notices = append(notices, zone) }
 	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
 
 	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder, Interval: "48h", Keep: &keep}})
@@ -60,6 +62,7 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
 	require.NoError(t, err)
 	require.Equal(t, []string{"America/New_York", ""}, zones)
+	require.Equal(t, zones, notices)
 }
 
 func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
@@ -138,6 +141,8 @@ func TestDaemonSettingsReloadAppliesConfigFile(t *testing.T) {
 		applied = cfg
 		return nil
 	})
+	var notices []string
+	settings.zoneChanged = func(zone string) { notices = append(notices, zone) }
 	folder := filepath.Join(home, "backups")
 	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ndir = '"+filepath.ToSlash(folder)+"'\n"), 0o600))
 
@@ -148,6 +153,7 @@ func TestDaemonSettingsReloadAppliesConfigFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("timezone = 'No/Such_Zone'\n"), 0o600))
 	require.Error(t, settings.Reload())
 	require.Equal(t, "Asia/Tokyo", settings.Timezone(), "a bad file keeps the applied values")
+	require.Equal(t, []string{"Asia/Tokyo"}, notices)
 }
 
 func TestDaemonSettingsRewritePreservesConfig(t *testing.T) {
@@ -191,6 +197,7 @@ func TestDaemonSettingsRewriteSetsValues(t *testing.T) {
 		{"empty file", "", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
 		{"keeps age retention", "[backup]\ndir = '/old'\nretain = '720h'\n[web]\nlisten = '127.0.0.1:0'\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}},
 		{"keeps inline age retention", "backup = { dir = '/old', interval = '48h', retain = '8760h' }\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "8760h"}},
+		{"keeps dotted age retention", "backup.retain = '720h'\n", nil, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "720h"}},
 		{"no trailing newline", "[web]\nlisten = '127.0.0.1:0'", &keep, config.BackupConfig{Dir: "/new", Interval: "6h", Retain: "4"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

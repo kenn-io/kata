@@ -126,6 +126,9 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 		if err != nil {
 			return err
 		}
+		if current != nil && current.Inherits && opts.Timezone == "" {
+			zone = ""
+		}
 		terms = recurrenceclient.Terms{Rule: opts.Rule, Start: args[1], Zone: zone, FallbackZone: localTimeZoneName(), Actor: actor}
 	}
 	action := repeatStarted

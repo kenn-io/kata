@@ -298,10 +298,12 @@ func checkRecomputeInheritedRecurrences(t *testing.T, d db.Storage) error {
 	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
 	require.NoError(t, err)
 	require.Nil(t, updated.NextOccurrenceKey)
+	require.Equal(t, "America/New_York", updated.Timezone)
 	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, ""))
 	updated, err = d.GetRecurrenceByID(ctx, rec.ID)
 	require.NoError(t, err)
 	require.Equal(t, "2026-05-18", *updated.NextOccurrenceKey)
+	require.Equal(t, "UTC", updated.Timezone)
 	require.NoError(t, d.RecomputeInheritedRecurrences(ctx, "America/New_York"))
 	explicit := "UTC"
 	patched, err := d.PatchRecurrence(ctx, db.PatchRecurrenceIn{RecurrenceID: rec.ID, IfMatchRev: rec.Revision, Actor: "tester", Update: db.RecurrenceUpdate{Timezone: &explicit, ClearFallbackTimezone: true}})

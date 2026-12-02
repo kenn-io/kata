@@ -95,6 +95,9 @@
     credentialError?: string | undefined
     searchSettingsPostFetch?: typeof fetch | undefined
     canAdministerDaemon?: boolean | undefined
+    /** The page's own daemon is selected and signed in, even while its authority refreshes. */
+    daemonSettingsSelected?: boolean | undefined
+    onDaemonSettingsSaved?: (() => void) | undefined
     onPreferencesChange?: ((preferences: Preferences) => void) | undefined
     onSelectDaemon?: ((id: string) => void) | undefined
     onOpenDaemon?: (() => void) | undefined
@@ -172,6 +175,8 @@
     credentialError = undefined,
     searchSettingsPostFetch = fetch,
     canAdministerDaemon = false,
+    daemonSettingsSelected = false,
+    onDaemonSettingsSaved = () => {},
     onPreferencesChange = () => {},
     onSelectDaemon = () => {},
     onOpenDaemon = () => {},
@@ -298,8 +303,10 @@
       (!activeDaemonID || activeConnection?.local === true),
   )
   let credentialAuditAvailable = $derived(snapshot.capabilities.token_audit_read === true)
+  // Settings stay through a brief loss of authority so drafts survive; saves
+  // wait for canAdministerDaemon.
   let daemonSettingsAvailable = $derived(
-    canAdministerDaemon && snapshot.capabilities.daemon_settings === true,
+    daemonSettingsSelected && snapshot.capabilities.daemon_settings === true,
   )
   // An unavailable section falls back to General without reading its data.
   let settingsSection = $derived.by<SettingsSectionID>(() => {
@@ -911,12 +918,26 @@
         >
           {#snippet general()}
             {#if daemonSettingsAvailable}
-              <DaemonSettings part="general" postFetch={searchSettingsPostFetch} />
+              {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+                <DaemonSettings
+                  part="general"
+                  postFetch={searchSettingsPostFetch}
+                  authorized={canAdministerDaemon}
+                  onSaved={onDaemonSettingsSaved}
+                />
+              {/key}
             {/if}
           {/snippet}
           {#snippet backups()}
             {#if daemonSettingsAvailable}
-              <DaemonSettings part="backups" postFetch={searchSettingsPostFetch} />
+              {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+                <DaemonSettings
+                  part="backups"
+                  postFetch={searchSettingsPostFetch}
+                  authorized={canAdministerDaemon}
+                  onSaved={onDaemonSettingsSaved}
+                />
+              {/key}
             {/if}
           {/snippet}
           {#snippet search()}

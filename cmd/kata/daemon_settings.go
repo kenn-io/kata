@@ -30,6 +30,7 @@ type daemonSettings struct {
 	zone        atomic.Pointer[string]
 	backups     func(config.BackupConfig) error
 	recurrences func(string) error
+	zoneChanged func(string)
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -57,16 +58,17 @@ func (s *daemonSettings) statusLocked() api.DaemonSettings {
 
 // Reload applies config.toml as it is now; `kata daemon reload` calls it.
 func (s *daemonSettings) Reload() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	cfg, err := config.ReadDaemonConfig()
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.applyLocked(*cfg)
 }
 
 func (s *daemonSettings) applyLocked(cfg config.DaemonConfig) error {
+	changed := cfg.Timezone != s.config.Timezone
 	if err := s.backups(cfg.Backup); err != nil {
 		return err
 	}
@@ -77,6 +79,9 @@ func (s *daemonSettings) applyLocked(cfg config.DaemonConfig) error {
 	}
 	s.config.Timezone, s.config.Backup = cfg.Timezone, cfg.Backup
 	s.zone.Store(&cfg.Timezone)
+	if changed && s.zoneChanged != nil {
+		s.zoneChanged(cfg.Timezone)
+	}
 	return nil
 }
 
@@ -182,10 +187,7 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 	hasBOM := bytes.HasPrefix(data, bom)
 	data = bytes.TrimPrefix(data, bom)
 	b := input.Backup
-	backupKeys := []string{"dir", "interval"}
-	if b != nil && (b.Dir == "" || b.Keep != nil) {
-		backupKeys = append(backupKeys, "retain")
-	}
+	backupKeys := []string{"dir", "interval", "retain"}
 	var lines bytes.Buffer
 	var target []string
 	if b != nil && b.Dir != "" {
@@ -200,13 +202,8 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 			if err := toml.Unmarshal(data, &current); err != nil {
 				return nil, err
 			}
-			parser := unstable.Parser{}
-			parser.Reset(data)
-			for parser.NextExpression() {
-				node := parser.Expression()
-				if node.Kind == unstable.KeyValue && slices.Equal(localTOMLKey(node), []string{"backup"}) && node.Value().Kind == unstable.InlineTable && current.Backup.Retain != "" {
-					fmt.Fprintf(&lines, "retain = %s\n", strconv.Quote(current.Backup.Retain))
-				}
+			if current.Backup.Retain != "" {
+				fmt.Fprintf(&lines, "retain = %s\n", strconv.Quote(current.Backup.Retain))
 			}
 		}
 	}

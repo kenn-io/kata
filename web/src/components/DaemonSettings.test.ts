@@ -120,6 +120,64 @@ describe('DaemonSettings', () => {
     },
   )
 
+  test('keeps the draft and holds the save while authority is away', async () => {
+    vi.useFakeTimers()
+    const server = daemon(
+      settings({ backup: { dir: '/srv/kata-backups', interval: '24h', retain: '5' } }),
+    )
+    const view = render(DaemonSettings, {
+      props: { part: 'backups', postFetch: server.fetcher, authorized: true },
+    })
+    await settle()
+    await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '9' } })
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toHaveProperty('disabled', false)
+
+    await view.rerender({ part: 'backups', postFetch: server.fetcher, authorized: false })
+    expect(save).toHaveProperty('disabled', true)
+    await fireEvent.input(screen.getByLabelText('Folder'), {
+      target: { value: '/srv/kata-copies' },
+    })
+
+    await view.rerender({ part: 'backups', postFetch: server.fetcher, authorized: true })
+    await settle()
+    expect(server.fetcher).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
+    expect(screen.getByLabelText('Keep')).toHaveProperty('value', '9')
+    await fireEvent.click(save)
+    await settle()
+    expect(server.puts).toEqual([{ backup: { dir: '/srv/kata-copies', interval: '24h', keep: 9 } }])
+  })
+
+  test('reports a saved time zone change and nothing else', async () => {
+    vi.useFakeTimers()
+    const onSaved = vi.fn()
+    const server = daemon(settings())
+    render(DaemonSettings, { props: { part: 'general', postFetch: server.fetcher, onSaved } })
+    await settle()
+    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Not set' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /^UTC/ }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    expect(onSaved).toHaveBeenCalledTimes(1)
+
+    cleanup()
+    const refused = vi.fn()
+    render(DaemonSettings, {
+      props: {
+        part: 'general',
+        postFetch: refusing('unknown time zone', 'timezone'),
+        onSaved: refused,
+      },
+    })
+    await settle()
+    await fireEvent.click(screen.getByRole('button', { name: 'Time zone: Not set' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /^UTC/ }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+    expect(refused).not.toHaveBeenCalled()
+  })
+
   test('a blank folder turns backups off', async () => {
     vi.useFakeTimers()
     const server = daemon(

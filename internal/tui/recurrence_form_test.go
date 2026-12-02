@@ -194,6 +194,18 @@ func TestRecurrenceFormStartsAndChangesARecurrence(t *testing.T) {
 	assert.Equal(t, "FREQ=DAILY", changed[0].RRule)
 }
 
+func TestRecurrenceFormChangeKeepsInheritedTimezone(t *testing.T) {
+	h := newRecurrenceHarness(t, viewDetail)
+	h.startBehindTheTUI("FREQ=WEEKLY", "2026-11-16", "")
+	require.True(t, h.rows()[0].Inherits)
+	h.open()
+	_, _, zone := h.values()
+	require.Empty(t, zone)
+	h.fill("FREQ=DAILY", "2026-11-16", "")
+	h.save()
+	require.True(t, h.rows()[0].Inherits)
+}
+
 func TestRecurrenceFormBlankRuleStops(t *testing.T) {
 	h := newRecurrenceHarness(t, viewDetail)
 	h.startBehindTheTUI("FREQ=WEEKLY", "2026-11-09", "Europe/Paris")

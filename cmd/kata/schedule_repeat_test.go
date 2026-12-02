@@ -22,11 +22,26 @@ import (
 
 type recurrenceRow struct {
 	recurrenceView
+	FallbackTimezone *string  `json:"fallback_timezone"`
 	TemplateTitle    string   `json:"template_title"`
 	TemplateBody     string   `json:"template_body"`
 	TemplateOwner    *string  `json:"template_owner"`
 	TemplatePriority *int64   `json:"template_priority"`
 	TemplateLabels   []string `json:"template_labels"`
+}
+
+func TestScheduleRepeatChangeKeepsInheritedTimezone(t *testing.T) {
+	isolateCallerZone(t)
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "inherited repeat")
+	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY")
+	before := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, before, 1)
+	require.NotNil(t, before[0].FallbackTimezone)
+	runCLI(t, env, dir, "schedule", ref, "2026-11-09", "--repeat", "FREQ=DAILY")
+	after := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, after, 1)
+	require.Equal(t, before[0].FallbackTimezone, after[0].FallbackTimezone)
 }
 
 func TestScheduleRepeatPriorityLabelRecovery(t *testing.T) {

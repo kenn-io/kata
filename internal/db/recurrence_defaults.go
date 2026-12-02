@@ -4,13 +4,12 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"fmt"
 )
 
 // RecomputeInheritedRecurrencesTx recalculates inherited cursors atomically.
-// updateSQL takes a cursor and recurrence ID in that order.
+// updateSQL takes a cursor, effective zone and recurrence ID in that order.
 func RecomputeInheritedRecurrencesTx(ctx context.Context, tx *sql.Tx, defaultTimezone, updateSQL string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.rrule, r.dtstart, r.fallback_timezone, r.last_materialized_uid, i.occurrence_key
+	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.rrule, r.dtstart, r.fallback_timezone, r.last_materialized_uid, i.occurrence_key, r.next_occurrence_key
 FROM recurrences r LEFT JOIN issues i ON i.uid = r.last_materialized_uid AND i.recurrence_id = r.id
 WHERE r.fallback_timezone IS NOT NULL AND r.deleted_at IS NULL`)
 	if err != nil {
@@ -19,26 +18,26 @@ WHERE r.fallback_timezone IS NOT NULL AND r.deleted_at IS NULL`)
 	type cursor struct {
 		id   int64
 		next *string
+		zone string
 	}
 	var cursors []cursor
 	for rows.Next() {
 		var id int64
 		var rule, start, fallback string
-		var lastUID, last *string
-		if err := rows.Scan(&id, &rule, &start, &fallback, &lastUID, &last); err != nil {
+		var lastUID, last, next *string
+		if err := rows.Scan(&id, &rule, &start, &fallback, &lastUID, &last, &next); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		if lastUID != nil && last == nil {
-			_ = rows.Close()
-			return fmt.Errorf("recurrence %d: last materialized issue is missing", id)
+		zone := cmp.Or(defaultTimezone, fallback, "UTC")
+		if lastUID == nil || last != nil {
+			next, err = RecomputeRecurrenceCursor(rule, start, zone, last)
+			if err != nil {
+				_ = rows.Close()
+				return err
+			}
 		}
-		next, err := RecomputeRecurrenceCursor(rule, start, cmp.Or(defaultTimezone, fallback, "UTC"), last)
-		if err != nil {
-			_ = rows.Close()
-			return err
-		}
-		cursors = append(cursors, cursor{id, next})
+		cursors = append(cursors, cursor{id, next, zone})
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -48,7 +47,7 @@ WHERE r.fallback_timezone IS NOT NULL AND r.deleted_at IS NULL`)
 		return err
 	}
 	for _, cursor := range cursors {
-		if _, err := tx.ExecContext(ctx, updateSQL, cursor.next, cursor.id); err != nil {
+		if _, err := tx.ExecContext(ctx, updateSQL, cursor.next, cursor.zone, cursor.id); err != nil {
 			return err
 		}
 	}
