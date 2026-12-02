@@ -9,6 +9,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Author cron jobs with version-matched decision rules from `kata cron guide`
+  or `kata.skills {"name":"cron"}`. The shared guide covers job kinds, known
+  identifiers, agent and model selection, staggered schedules, delivery checks
+  and reporting the next occurrence. See the
+  [authoring guide](guide/cron-authoring.md).
+
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,

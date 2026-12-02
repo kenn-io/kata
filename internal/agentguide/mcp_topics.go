@@ -1,5 +1,28 @@
 package agentguide
 
+const mcpScope = "The connection fixes actor and project scope. Read its server instructions for the actual identity and allowed projects. In multi-project scope, use project#ref for existing issues; create requires project. Pass project only when the tool schema permits it. Call the section loader, then refresh the tool list for its typed schemas. Examples use placeholder projects and refs; replace them with returned values.\n\n" + MCPCommentRules
+
+// MCPCronSteps follows the shared cron authoring page in the MCP cron guide.
+// It maps that page's CLI steps to native tools; the page owns the advice.
+const MCPCronSteps = "## Follow these steps through MCP\n\n" + mcpScope + `
+Call kata.load_cron first. Use these tools for the commands above:
+
+- kata cron capabilities: ` + "`kata.cron_capabilities`" + `.
+- kata cron job list, show: ` + "`kata.cron_jobs`, `kata.cron_job`" + `.
+- kata cron job create: call ` + "`kata.cron_new_uid`" + ` once, retain the uid,
+  then ` + "`kata.cron_job_create`" + ` with the full definition. Resolve the parent
+  issue to its full UID in definition.issue.parent_uid. The typed creation
+  flags are CLI only.
+- kata cron job update, delete, restore: ` + "`kata.cron_job_update`, `kata.cron_job_delete`, `kata.cron_job_restore`" + `
+  with the current expected_event_uid.
+- kata cron workflow list, show, create: ` + "`kata.cron_workflows`, `kata.cron_workflow`, `kata.cron_workflow_create`" + `.
+- kata cron run list, show: ` + "`kata.cron_runs`, `kata.cron_run`" + `; job_uid filters runs.
+- kata search, kata show, kata inbox: ` + "`kata.search`, `kata.show`, `kata.inbox`" + `
+  after their section loaders.
+- kata tui has no MCP tool; report the next occurrence as unavailable unless
+  another reliable preview exists.
+`
+
 // MCPGuide returns fixed, native tool guidance. It is independent of local
 // files and the server's actor/project binding; that authority stays on the
 // connection and is never copied into persistent instructions.
@@ -7,7 +30,7 @@ func MCPGuide(name string) (string, bool) {
 	call := func(tool, args string) string {
 		return "\n```json\n{\"tool\":\"" + tool + "\",\"arguments\":" + args + "}\n```\n"
 	}
-	const scope = "The connection fixes actor and project scope. Read its server instructions for the actual identity and allowed projects. In multi-project scope, use project#ref for existing issues; create requires project. Pass project only when the tool schema permits it. Call the section loader, then refresh the tool list for its typed schemas. Examples use placeholder projects and refs; replace them with returned values.\n\n" + MCPCommentRules
+	const scope = mcpScope
 	const refresh = "\nRefresh the tool list before calling the newly loaded tools.\n"
 	switch name {
 	case "workflow":
