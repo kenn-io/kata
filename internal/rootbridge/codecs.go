@@ -74,9 +74,6 @@ func (c scheduleCodec) ReadKata(issue db.Issue) (connector.FieldValue, error) {
 		return connector.FieldValue{}, fmt.Errorf("decode %s: %w", c.key, err)
 	}
 	defaultTimezone := c.defaultTimezone()
-	if c.recurrenceTimezone != "" {
-		defaultTimezone = c.recurrenceTimezone
-	}
 	field, err := kataScheduleFieldValue(value, values, defaultTimezone)
 	if err != nil {
 		return connector.FieldValue{}, fmt.Errorf("decode %s: %w", c.key, err)

@@ -211,10 +211,9 @@ retain = "720h"
 
 Environment settings override the matching config keys. Without `dir`,
 scheduling is disabled and the interval and retention can remain configured.
-An invalid duration stops startup. For hand-written configuration, create the
-owner-only storage subdirectory before starting backups; Settings creates it
-when you save the folder. Find its name in the `storage_id` field of
-`kata daemon diagnose --json`.
+An invalid duration stops startup. Each daemon creates its owner-only storage
+subdirectory the first time it uses a destination. If that subdirectory later
+disappears, the daemon reports an error until it is restored.
 
 Kata exports all projects, including soft-deleted rows, through the same
 consistent snapshot exporter as `kata export`. Exports run serially, and each

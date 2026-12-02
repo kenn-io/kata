@@ -27,6 +27,7 @@ type Settings struct {
 	Interval, Retain time.Duration
 	Keep             int
 	Export           func(context.Context, string) error
+	Prepare          func() error
 }
 
 // Clock permits interval and retention tests without waiting in real time.
@@ -62,6 +63,11 @@ func New(settings Settings) (*Schedule, error) {
 // Run waits until the latest backup is due, then waits an interval after each attempt.
 // Failed exports leave earlier backups intact and retry on the next interval.
 func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
+	if s.settings.Prepare != nil {
+		if err := s.settings.Prepare(); err != nil {
+			report(err)
+		}
+	}
 	if delay := s.initialDelay(clock.Now()); delay > 0 {
 		select {
 		case <-ctx.Done():
@@ -107,7 +113,11 @@ func (s *Schedule) initialDelay(now time.Time) time.Duration {
 }
 
 func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
-	if err := safefileio.ValidatePrivateDir(s.dir); err != nil {
+	prepare := s.settings.Prepare
+	if prepare == nil {
+		prepare = func() error { return safefileio.ValidatePrivateDir(s.dir) }
+	}
+	if err := prepare(); err != nil {
 		return fmt.Errorf("backup directory: %w", err)
 	}
 	var suffix [3]byte

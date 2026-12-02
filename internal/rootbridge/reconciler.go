@@ -683,7 +683,7 @@ func readCanonicalKataField(
 	issue db.Issue,
 	mapping db.ExternalFieldMapping,
 ) (connector.FieldValue, error) {
-	if schedule, ok := codec.(scheduleCodec); ok && issue.RecurrenceID != nil {
+	if schedule, ok := codec.(scheduleCodec); ok && schedule.key == "scheduled_on" && issue.RecurrenceID != nil {
 		values, err := metadataObject(issue.Metadata)
 		if err != nil {
 			return connector.FieldValue{}, err

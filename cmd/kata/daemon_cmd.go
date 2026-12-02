@@ -1660,10 +1660,9 @@ func runDaemonProcess(
 	startDaemonTelemetryHeartbeat(ctx, workers, store, telemetryReporter)
 	startSetupFinished(ctx, workers, store, telemetryReporter)
 	stopCleanup := installStopWatcher(ns.DBHash, shutdownTrigger.Call)
-	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
+	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, runtimeDir: ns.DataDir, logger: daemonLog, idle: idleAdmission}
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
 	settings.backupError = backups.Error
-	settings.preparePeers = func(dir string, create bool) error { return preparePeerBackups(startup.KataHome, dir, create) }
 	settings.notifyPeers = func() {
 		if err := reloadPeerDaemons(startup.KataHome); err != nil {
 			daemonLog.Printf("reload other daemons: %v", err)
@@ -2020,6 +2019,10 @@ func runDaemonProcess(
 				return err
 			}
 			runtimeFile = path
+			workers.Start()
+			if err := settings.Reload(); err != nil {
+				daemonLog.Printf("settings reload: %v", err)
+			}
 			if federationIngressAddress != "" {
 				_, _ = fmt.Fprintf(diagnostics, "federation ingress listening at %s\n", federationIngressAddress)
 			}
@@ -2030,7 +2033,6 @@ func runDaemonProcess(
 			if listen != "" {
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
-			workers.Start()
 			return nil
 		})
 	}

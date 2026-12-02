@@ -28,8 +28,6 @@ func TestVanillaDeploymentEnvironmentOnly(t *testing.T) {
 	}
 	bin := buildKataBinary(t)
 	home, workspace := t.TempDir(), t.TempDir()
-	storageID := config.StorageHash(filepath.Join(home, "kata.db"), "")
-	require.NoError(t, os.MkdirAll(filepath.Join(home, "backups", storageID), 0o700))
 	port := freeTCPPort(t)
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	env, err := config.LocalProfileEnvironment(config.LocalProfileConfig{Home: home}, false)

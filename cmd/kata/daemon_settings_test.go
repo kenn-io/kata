@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 	_ "time/tzdata"
 
 	"github.com/BurntSushi/toml"
@@ -282,4 +284,54 @@ func TestDaemonSettingsReloadsPeer(t *testing.T) {
 	require.Equal(t, zone, peer.Timezone())
 	require.Equal(t, dir, applied.Dir)
 	require.Equal(t, "6h", applied.Interval)
+}
+
+func TestDaemonSettingsConcurrentSaves(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprint(fail), func(t *testing.T) {
+			_, _ = settingsHome(t, "timezone = 'UTC'\n")
+			initial, err := config.ReadDaemonConfig()
+			require.NoError(t, err)
+			entered, release := make(chan struct{}), make(chan struct{})
+			a := newDaemonSettings(*initial, "0123456789ab", func(config.BackupConfig) error { return nil })
+			a.recurrences = func(string) error {
+				close(entered)
+				<-release
+				if fail {
+					return errors.New("apply failed")
+				}
+				return nil
+			}
+			b := newDaemonSettings(*initial, "0123456789ab", func(config.BackupConfig) error { return nil })
+			first, second := make(chan error, 1), make(chan error, 1)
+			zone := "Europe/Paris"
+			go func() { _, err := a.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone}); first <- err }()
+			<-entered
+			go func() {
+				_, err := b.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Interval: "1h"}})
+				second <- err
+			}()
+			select {
+			case err := <-second:
+				t.Fatalf("second save finished before first: %v", err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			close(release)
+			err = <-first
+			if fail {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoError(t, <-second)
+			cfg, err := config.ReadDaemonConfig()
+			require.NoError(t, err)
+			require.Equal(t, "1h", cfg.Backup.Interval)
+			if fail {
+				require.Equal(t, "UTC", cfg.Timezone)
+			} else {
+				require.Equal(t, zone, cfg.Timezone)
+			}
+		})
+	}
 }

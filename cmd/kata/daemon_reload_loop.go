@@ -53,12 +53,6 @@ func reloadPeerDaemons(home string) error {
 	})
 }
 
-func preparePeerBackups(home, dir string, create bool) error {
-	return visitPeerDaemons(home, func(ns *daemonruntime.Namespace, _ kitdaemon.RuntimeRecord) error {
-		return checkBackupFolder(filepath.Join(dir, ns.DBHash), create)
-	})
-}
-
 // reloadable is the small surface runReloadLoop needs from the
 // dispatcher. Defined as an interface so tests can inject recorders
 // without spinning up a real dispatcher + worker pool.

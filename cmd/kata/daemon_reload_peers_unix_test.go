@@ -64,7 +64,6 @@ func TestDaemonSettingsSignalPeer(t *testing.T) {
 	require.NoError(t, err)
 	s := newDaemonSettings(*cfg, "012345abcdef", func(config.BackupConfig) error { return nil })
 	s.notifyPeers = func() { require.NoError(t, reloadPeerDaemons(kataHome)) }
-	s.preparePeers = func(dir string, create bool) error { return preparePeerBackups(kataHome, dir, create) }
 	zone := "Europe/Paris"
 	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: t.TempDir(), Interval: "6h"}})
 	require.NoError(t, err)
