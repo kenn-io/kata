@@ -47,43 +47,8 @@ func upsertImportMappingTxWithExternalRootAccess(
 	params db.ImportMappingParams,
 	allowExternalRootUpdate bool,
 ) (db.ImportMapping, error) {
-	if err := validateBindingScopedCommentMappingTx(ctx, query, params); err != nil {
+	if err := validateImportMappingAccessTx(ctx, query, params, allowExternalRootUpdate); err != nil {
 		return db.ImportMapping{}, err
-	}
-	if params.ObjectType == "issue" {
-		var boundIssueID int64
-		err := query.QueryRowContext(ctx, `SELECT b.issue_id
-  FROM external_root_bindings b
-  JOIN import_mappings m ON m.id = b.root_mapping_id
- WHERE m.source = $1 AND m.external_id = $2 AND m.object_type = $3 AND m.project_id = $4
- LIMIT 1`, params.Source, params.ExternalID, params.ObjectType, params.ProjectID).Scan(&boundIssueID)
-		if err == nil && (params.IssueID == nil || boundIssueID != *params.IssueID) {
-			return db.ImportMapping{}, fmt.Errorf("%w: external root mapping cannot be retargeted", db.ErrExternalRootAlreadyBound)
-		}
-		if err == nil && (params.CommentID != nil || params.LinkID != nil || params.Label != nil) {
-			return db.ImportMapping{}, fmt.Errorf("%w: external root mapping target must be its bound issue", db.ErrExternalRootValidation)
-		}
-		if err == nil && !allowExternalRootUpdate {
-			return db.ImportMapping{}, fmt.Errorf("%w: external root mapping can only be updated by its connector", db.ErrExternalRootAlreadyBound)
-		}
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return db.ImportMapping{}, mapSQLError(err, nil)
-		}
-		if params.IssueID != nil {
-			var bindingID int64
-			err = query.QueryRowContext(ctx, `SELECT b.id
-  FROM issue_sync_bindings s
-  JOIN external_root_bindings b
-    ON b.project_id = s.project_id AND b.issue_id = $1 AND b.active = 1
- WHERE s.project_id = $2 AND s.source_key = $3
- LIMIT 1`, *params.IssueID, params.ProjectID, params.Source).Scan(&bindingID)
-			if err == nil {
-				return db.ImportMapping{}, db.ErrExternalRootIssueSyncConflict
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return db.ImportMapping{}, mapSQLError(err, nil)
-			}
-		}
 	}
 	var sourceUpdatedAt any
 	if params.SourceUpdatedAt != nil {
@@ -109,6 +74,48 @@ RETURNING id, source, external_id, object_type, project_id,
 		params.Source, params.ExternalID, params.ObjectType, params.ProjectID,
 		params.IssueID, params.CommentID, params.LinkID, params.Label, sourceUpdatedAt))
 	return mapping, mapSQLError(err, nil)
+}
+
+func validateImportMappingAccessTx(ctx context.Context, query rowQueryer, params db.ImportMappingParams, allowExternalRootUpdate bool) error {
+	if err := validateBindingScopedCommentMappingTx(ctx, query, params); err != nil {
+		return err
+	}
+	if params.ObjectType == "issue" {
+		var boundIssueID int64
+		err := query.QueryRowContext(ctx, `SELECT b.issue_id
+  FROM external_root_bindings b
+  JOIN import_mappings m ON m.id = b.root_mapping_id
+ WHERE m.source = $1 AND m.external_id = $2 AND m.object_type = $3 AND m.project_id = $4
+ LIMIT 1`, params.Source, params.ExternalID, params.ObjectType, params.ProjectID).Scan(&boundIssueID)
+		if err == nil && (params.IssueID == nil || boundIssueID != *params.IssueID) {
+			return fmt.Errorf("%w: external root mapping cannot be retargeted", db.ErrExternalRootAlreadyBound)
+		}
+		if err == nil && (params.CommentID != nil || params.LinkID != nil || params.Label != nil) {
+			return fmt.Errorf("%w: external root mapping target must be its bound issue", db.ErrExternalRootValidation)
+		}
+		if err == nil && !allowExternalRootUpdate {
+			return fmt.Errorf("%w: external root mapping can only be updated by its connector", db.ErrExternalRootAlreadyBound)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return mapSQLError(err, nil)
+		}
+		if params.IssueID != nil {
+			var bindingID int64
+			err = query.QueryRowContext(ctx, `SELECT b.id
+  FROM issue_sync_bindings s
+  JOIN external_root_bindings b
+    ON b.project_id = s.project_id AND b.issue_id = $1 AND b.active = 1
+ WHERE s.project_id = $2 AND s.source_key = $3
+ LIMIT 1`, *params.IssueID, params.ProjectID, params.Source).Scan(&bindingID)
+			if err == nil {
+				return db.ErrExternalRootIssueSyncConflict
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return mapSQLError(err, nil)
+			}
+		}
+	}
+	return nil
 }
 
 func validateBindingScopedCommentMappingTx(

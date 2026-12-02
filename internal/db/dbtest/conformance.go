@@ -39,8 +39,9 @@ type Backend struct {
 	ArtifactStagingExpiry          func(ctx context.Context, store db.Storage, projectUID, digest string) (*string, error)
 	// InstallRelayAckRowCounter counts every federation_relay_outbox row that an
 	// acknowledgement UPDATE matches from installation until remove runs.
-	InstallRelayAckRowCounter func(ctx context.Context, store db.Storage) (count func(context.Context) (int64, error), remove func() error, err error)
-	ExpectedFailures          map[string]error
+	InstallRelayAckRowCounter         func(ctx context.Context, store db.Storage) (count func(context.Context) (int64, error), remove func() error, err error)
+	InstallImportMappingUpdateCounter func(ctx context.Context, store db.Storage) (count func(context.Context, string) (int64, error), remove func() error, err error)
+	ExpectedFailures                  map[string]error
 	// Parallel is how many scenarios may hold a store at once. Zero or one
 	// runs them one at a time. Each scenario uses its own database, so the
 	// limit protects shared resources such as a server's connection slots.
@@ -56,7 +57,7 @@ type scenario struct {
 
 var storageScenarios = []scenario{
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
-	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "ListCronWorkflows", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
+	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "CronWorkflowMetadata", "ListCronWorkflows", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
 	{name: "argv retained materialization", methods: []string{"CreateProject"}, runWithBackend: checkArgvCompatRetainedMaterialization},
 	{name: "argv pull null workflow shape", methods: []string{"CreateProject", "EnableProjectFederation", "PutCronWorkflow", "ReadFederation"}, run: checkArgvCompatPullNullShape},
 	{name: "argv compatibility remote rollback", methods: []string{"CreateProject", "EnableProjectFederation", "UpsertFederationBinding", "FederationBindingByProject", "EventsByUIDs", "MaxEventID", "InsertRemoteEvents", "IngestFederationEvents"}, run: checkArgvCompatRemoteRollback},
@@ -346,6 +347,8 @@ var storageScenarios = []scenario{
 		return nil
 	}},
 
+	{name: "external import mapping target repair", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "ImportReplay"}, runWithBackend: checkImportMappingTargetRepair},
+	{name: "external import unchanged mapping", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "LabelsByIssue"}, runWithBackend: checkImportUnchangedMapping},
 	{name: "external import derived status", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "EditIssue"}, run: checkImportDerivedStatus},
 	{name: "external import status expiry after mode switch", methods: []string{"ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusCloseClearsAssignmentExpiry},
 	{name: "external import status observation acknowledgement", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReopenIssue"}, run: checkImportStatusObservationAcknowledgement},
@@ -1098,6 +1101,11 @@ var storageScenarios = []scenario{
 	{name: "federation rejoin local events", run: checkFederationRejoinLocalEvents, methods: []string{"FederationKeptIssue", "HasKeptFederationEvents", "KeepFederationEventLocal", "KeepFederationDependentLocal"}},
 	{name: "federation rejoin move gate", run: checkFederationRejoinMoveGate},
 	{name: "federation rejoin comment reply", methods: []string{"KeepFederationCommentDependentLocal"}, run: checkFederationRejoinCommentReply},
+	{
+		name:    "federation materializing event",
+		methods: []string{"CreateProject", "CreateIssue", "UpsertFederationBinding", "MoveIssueProject", "PendingFederationPushEvents", "EventsAfter", "IsFederationEventAcknowledged", "AcknowledgeFederationPushEvents"},
+		run:     checkFederationMaterializingEvent,
+	},
 	{
 		name:    "federation push snapshot runs",
 		methods: []string{"CreateProject", "CreateIssue", "InsertRemoteEvent", "PendingFederationPushEvents"},

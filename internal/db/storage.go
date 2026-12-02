@@ -24,6 +24,7 @@ type Storage interface {
 	PutCronWorkflow(context.Context, PutCronWorkflow) (CronWorkflow, Event, error)
 	CronJob(context.Context, int64, string) (CronJob, error)
 	CronWorkflow(context.Context, int64, string) (CronWorkflow, error)
+	CronWorkflowMetadata(context.Context, int64, string) (CronDefinition, error)
 	ListCronJobs(context.Context, CronList) ([]CronJob, error)
 	ListRecurringCronJobs(context.Context, string, int) ([]RecurringCronCandidate, error)
 	DispatchRecurringCron(context.Context, DispatchRecurringCronIn) (DispatchRecurringCronOut, error)

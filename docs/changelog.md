@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-11-30
+last_edited: 2026-12-01
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -30,6 +30,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   (you can turn this off), cards show their comment count, and the most
   discussed card leads among cards of the same priority. See
   [Work on a board](guide/web-ui.md#work-on-a-board).
+- Members can now choose which company cron jobs their own adapters execute.
+  Spoke and relay daemons default to `none`; operators who execute jobs locally
+  must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,
+  and restart before resuming local adapter execution. Capabilities advertise
+  the local policy, and new excluded run observations return
+  `403 cron_execution_not_enabled`. Adapters must admit a
+  fresh run before launch; existing-run updates and replicated ingest continue.
+  `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
+  See the [adapter contract](reference/cron.md#adapter-responsibilities).
+
 - Choose common cron schedules from the `kata tui` job form's Preset field.
   The Jobs list shows readable schedule labels, and the detail keeps the raw
   expression. Custom drafts survive cycling through presets; the time zone

@@ -46,6 +46,8 @@ import (
 // through). Hooks is optional and defaults to hooks.NewNoop() when nil so
 // mutation handlers can fan out events unconditionally.
 type ServerConfig struct {
+	// CronExecution is daemon-local replica execution policy.
+	CronExecution             config.CronConfig
 	EmbeddingProjectAllowed   func(context.Context, string) (bool, error)
 	FederationSigning         *federationsigning.Verifier
 	FederationSigningRequired bool

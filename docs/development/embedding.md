@@ -825,6 +825,24 @@ preparation from runtime serving. The standalone
 [PostgreSQL operator ceremony](../operations/postgres.md) describes the same
 role, migration, TLS, and rollback requirements.
 
+Multi-replica deployments sharing a bounded PostgreSQL instance can cap
+per-service pools through `PostgresConfig`:
+
+- `MaxOpenConns`: primary pool ceiling (zero uses `25`; serving services
+  reserve primary connections for the serving lease and federation runner
+  lease, so non-zero values must be at least `3`, or at least `4` when
+  `Config.Embeddings` is enabled for the semantic-search reconciler lease).
+- `MaxIdleConns`: primary idle connection ceiling (zero uses
+  `min(5, effective MaxOpenConns)`; values above the effective `MaxOpenConns`
+  are rejected).
+- `FederationLockMaxOpenConns`: federation advisory-lock coordinator pool and
+  slot ceiling (zero uses `25`).
+- `IdempotencyMaxOpenConns`: idempotency coordinator pool ceiling (zero uses
+  `4`).
+
+The event-clock and poll-wake coordinator pools stay fixed at two connections
+each.
+
 ## Service-scoped credentials
 
 GitHub sync credentials are supplied through `Config.GitHubSync`. Federation

@@ -149,8 +149,9 @@ hlc_physical_ms,hlc_counter,content_hash
 			}
 			return &expiry.String, nil
 		},
-		InstallRelayAckRowCounter: installRelayAckRowCounter,
-		ExpectedFailures:          pgstore.ExpectedConformanceFailures(),
+		InstallRelayAckRowCounter:         installRelayAckRowCounter,
+		InstallImportMappingUpdateCounter: installImportMappingUpdateCounter,
+		ExpectedFailures:                  pgstore.ExpectedConformanceFailures(),
 	})
 }
 
@@ -227,4 +228,39 @@ func backdateCommentCreated(ctx context.Context, store db.Storage, commentID int
 		`UPDATE comments SET created_at=$1 WHERE id=$2`,
 		createdAt.UTC(), commentID)
 	return err
+}
+
+func installImportMappingUpdateCounter(ctx context.Context, store db.Storage) (func(context.Context, string) (int64, error), func() error, error) {
+	sqlStore := store.(*pgstore.Store)
+	for _, stmt := range []string{
+		`CREATE TABLE import_mapping_update_counts (object_type TEXT NOT NULL)`,
+		`CREATE FUNCTION count_import_mapping_updates() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO import_mapping_update_counts(object_type) VALUES(NEW.object_type);
+            RETURN NULL;
+        END $$`,
+		`CREATE TRIGGER count_import_mapping_updates AFTER UPDATE ON import_mappings FOR EACH ROW EXECUTE FUNCTION count_import_mapping_updates()`,
+	} {
+		if _, err := sqlStore.ExecContext(ctx, stmt); err != nil {
+			return nil, nil, err
+		}
+	}
+	count := func(ctx context.Context, objectType string) (int64, error) {
+		var n int64
+		err := sqlStore.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_mapping_update_counts WHERE object_type = $1`, objectType).Scan(&n)
+		return n, err
+	}
+	remove := func() error {
+		for _, stmt := range []string{
+			`DROP TRIGGER IF EXISTS count_import_mapping_updates ON import_mappings`,
+			`DROP FUNCTION IF EXISTS count_import_mapping_updates()`,
+			`DROP TABLE IF EXISTS import_mapping_update_counts`,
+		} {
+			if _, err := sqlStore.ExecContext(context.Background(), stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return count, remove, nil
 }

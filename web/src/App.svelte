@@ -169,7 +169,18 @@
     | undefined
   let pendingComment: { identity: string; key: string } | undefined
   let automaticSessionAttempted: 'loopback' | 'proxy' | undefined
-  let advertisedAuthentication: 'loopback' | 'login' | 'proxy' | 'unavailable' | undefined
+  let advertisedAuthentication = $state<
+    'loopback' | 'login' | 'proxy' | 'unavailable' | undefined
+  >()
+  let localSignInRefused = $state(false)
+  const launchHelp = $derived(
+    advertisedAuthentication === 'proxy' ||
+      (advertisedAuthentication === 'loopback' && !localSignInRefused)
+      ? 'retry'
+      : advertisedAuthentication === 'loopback'
+        ? 'host'
+        : 'unavailable',
+  )
   let preferences = $state(loadPreferences())
   // How many closed issues the board's Done column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
@@ -1224,6 +1235,7 @@
     authentication: 'loopback' | 'proxy',
   ): Promise<boolean> {
     automaticSessionAttempted = authentication
+    localSignInRefused = false
     try {
       const session =
         authentication === 'proxy'
@@ -1241,11 +1253,17 @@
         if (!accepted && snapshots.state.authenticationRequired) requireAuthentication()
         return accepted
       }
+      localSignInRefused = authentication === 'loopback'
     } catch {
       // Fall through to ordinary anonymous/login authority discovery.
     }
     authenticationRecoveryPending = false
     return startAuthority()
+  }
+
+  function signIn(): void {
+    automaticSessionAttempted = undefined
+    requireAuthentication()
   }
 
   async function startAuthority(): Promise<boolean> {
@@ -1367,6 +1385,7 @@
     if (restored.kind === 'route-error') return
 
     daemonSwitching = true
+    localSignInRefused = false
     daemonError = undefined
     scheduler.stop()
     stream.stop()
@@ -1584,7 +1603,7 @@
           />
         {/if}
       </StatusPage>
-    {:else if authority?.error && !authority.loading}
+    {:else if authority?.error && !authority.loading && !authority.authenticationRequired}
       <StatusPage
         alert
         tone="danger"
@@ -1621,7 +1640,7 @@
     />
   {:else}
     {#if mode === 'launch'}
-      <LaunchHint issueRef={undefined} />
+      <LaunchHint help={launchHelp} onSignIn={signIn} />
     {:else if mode === 'login'}
       <LoginView {returnPath} onLogin={login} />
     {/if}

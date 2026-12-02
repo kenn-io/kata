@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-11-29
+last_edited: 2026-12-01
 ---
 
 # Configuration
@@ -238,7 +238,7 @@ object as the parsed event stream.
 | `KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS` | Overrides `[search.embeddings].request_dimensions`. Accepts `true` or `false` (also `1`/`0`); any other value stops startup. |
 | `KATA_BACKUP_DIR` | Destination for [scheduled full JSONL backups](../operations/backup-restore.md#scheduled-backups); overrides `[backup].dir`. |
 | `KATA_BACKUP_INTERVAL` | Overrides `[backup].interval`. Positive duration; defaults to `24h` when a backup directory is configured. |
-| `KATA_BACKUP_RETAIN` | Overrides `[backup].retain`. Positive duration; defaults to `720h`. |
+| `KATA_BACKUP_RETAIN` | Overrides `[backup].retain`. Positive duration or count; defaults to `720h`. |
 | `KATA_TRUST_PRIVATE_NETWORK` | Set to `1` to permit trusted plaintext bearer use on private non-loopback HTTP. Without it (or `allow_insecure`), a plaintext non-loopback target fails when the client is built, before any request is sent. |
 | `KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES` | Set to `1` to permit tokenless writes and event streams on a literal private-IP daemon bind. |
 | `KATA_ALLOW_IDENTITY_CONNECTOR_ADMINISTRATION` | Set to `1` to let database-backed identity tokens administer connectors and external-root bridges. Off by default. |
@@ -1578,3 +1578,33 @@ header.
 
 `KATA_DOCBANK_URL`, `KATA_DOCBANK_API_KEY_FILE`, `KATA_DOCBANK_FOLDER`, and
 `KATA_DOCBANK_TRUST_PRIVATE_NETWORK` override their corresponding file settings.
+
+## Replica cron execution
+
+On unreleased main, choose which company execute jobs and workflows local
+adapters may run on a spoke or relay. Set these daemon-local keys in
+`<KATA_HOME>/config.toml`, then run `kata daemon restart`:
+
+```toml
+[cron]
+replica_execute = "none"
+
+[[cron.project]]
+name = "company-project"
+execute = "owned"
+```
+
+`replica_execute` defaults to `none`; both mode fields accept `none`, `owned`
+or `all`. `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
+Each override needs a unique, valid local project name and an explicit
+`execute` mode. Names match exactly as stored, including leading or trailing
+spaces. Unknown names warn at startup and may match a later join. Overrides
+follow current names, including rename and name reuse. Local/hub projects
+always use `all` and warn about ineffective overrides. Neither the policy nor
+its capability advertisement replicates.
+
+Embedded hosts supply `kata.Config.CronExecution` using
+`kata.CronExecutionConfig` and `kata.CronExecutionProjectConfig`, rather than
+reading process config files. The zero value selects the same replica default.
+See the [cron adapter contract](cron.md#adapter-responsibilities) for exact
+ownership, admission, and upgrade behavior.

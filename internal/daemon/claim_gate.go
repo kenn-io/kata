@@ -252,33 +252,8 @@ func pendingPushMayMaterializeIssue(
 	if err != nil || kept {
 		return kept, err
 	}
-	afterID := binding.PushCursorEventID
-	for {
-		events, err := store.PendingFederationPushEvents(ctx, binding.ProjectID, store.InstanceUID(), afterID, 1000)
-		if err != nil {
-			return false, err
-		}
-		if len(events) == 0 {
-			return false, nil
-		}
-		for _, ev := range events {
-			if pushEventMaterializesIssue(ev, issueUID) {
-				return true, nil
-			}
-		}
-		nextAfterID := events[len(events)-1].ID
-		if nextAfterID <= afterID {
-			return false, nil
-		}
-		afterID = nextAfterID
-	}
-}
-
-func pushEventMaterializesIssue(ev db.Event, issueUID string) bool {
-	if ev.Type != "issue.created" && ev.Type != "issue.snapshot" && ev.Type != "issue.moved" {
-		return false
-	}
-	return ev.IssueUID != nil && *ev.IssueUID == issueUID
+	id, err := db.PendingFederationMaterializingEventID(ctx, store, binding.ProjectID, binding.PushCursorEventID, issueUID)
+	return id > 0, err
 }
 
 func isOfflineClaimRefreshError(err error) bool {
