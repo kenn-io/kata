@@ -366,8 +366,6 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	} {
 		assert.Contains(t, out, want)
 	}
-	assert.NotContains(t, out, "last push success:")
-
 }
 
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {

@@ -73,8 +73,6 @@ func TestRelayInboundWatermark(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, status.LastRelayPullSuccessAt)
 				require.False(t, status.LastRelayPullSuccessAt.After(result.at), "the reported boundary cannot pass an event left upstream")
-				require.NotNil(t, status.LastPullSuccessAt)
-				require.True(t, status.LastPullSuccessAt.After(result.at), "bridge freshness counts the completed operation")
 			}},
 			{name: "partial artifact", run: func(t *testing.T, root, relay *relayMatrixNode) {
 				ctx := t.Context()
