@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
@@ -158,6 +159,60 @@ func TestRelayPullQuarantineKeepsPushing(t *testing.T) {
 			count, _, err = relay.store.PendingFederationPushStats(t.Context(), relay.project.ID, relay.store.InstanceUID(), binding.PushCursorEventID)
 			require.NoError(t, err)
 			require.Zero(t, count)
+		})
+	}
+}
+
+func TestRelayPullQuarantineDrainsBudgetedPushes(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-alias", true)
+			syncRelayMatrixNode(t, relay)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			_, err = relay.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
+			require.NoError(t, err)
+			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+			createIssues := func(prefix string) []db.Issue {
+				var issues []db.Issue
+				for i := range 5 {
+					issue, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: fmt.Sprintf("%s %d", prefix, i), Author: relay.account})
+					require.NoError(t, err)
+					issues = append(issues, issue)
+				}
+				return issues
+			}
+			onDemand := createIssues("On demand")
+			oneTurn := &federation.Runner{DB: relay.store, Credentials: relay.credentials}
+			require.NoError(t, oneTurn.RunOnce(ctx))
+			status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, status.LastError)
+			require.Contains(t, *status.LastError, db.ErrFederationPullQuarantined.Error())
+			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+			require.ErrorIs(t, err, db.ErrFederationPullQuarantined)
+			for _, issue := range onDemand {
+				_, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			}
+			queued := createIssues("Runner")
+			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Hour}
+			runCtx, cancel := context.WithCancel(ctx)
+			done := make(chan error, 1)
+			go func() { done <- runner.Run(runCtx) }()
+			t.Cleanup(func() { cancel(); <-done })
+			//nolint:kennlint // sleeptest: The runner drives real HTTP relay hops.
+			require.Eventually(t, func() bool {
+				_, err := root.store.IssueByUID(ctx, queued[len(queued)-1].UID, db.IncludeDeletedNo)
+				return err == nil
+			}, 20*time.Second, 20*time.Millisecond)
+			active, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Len(t, active, 1)
+			require.Equal(t, db.FederationQuarantineDirectionPull, active[0].Direction)
 		})
 	}
 }

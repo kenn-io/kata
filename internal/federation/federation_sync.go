@@ -246,6 +246,13 @@ func syncFederationOnceWithFence(
 				return false, false, leaseErr
 			}
 			err = recordRelayUpstreamRejection(ctx, store, binding, err)
+			// Keep the held pull visible while the caller drains outbound turns.
+			if turn.remaining && err == db.ErrFederationPullQuarantined {
+				if recordErr := store.RecordFederationSyncError(ctx, binding.ProjectID, err, time.Now().UTC()); recordErr != nil {
+					return false, false, errors.Join(err, recordErr)
+				}
+				return true, true, nil
+			}
 			return false, false, recordFederationSyncError(ctx, store, binding.ProjectID, err)
 		}
 		return turn.remaining, true, nil
@@ -2478,7 +2485,7 @@ func (r *Runner) runSpoke(
 		errs = append(errs, err)
 	}
 	pullCtx := hubPullRetriesFromContext(ctx)
-	if len(errs) == 0 && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
+	if len(errs) == 0 && !remaining && (pullCtx == nil || !pullCtx.pullSkipped.Load()) {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return false, false, identity, err
 		}
