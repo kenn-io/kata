@@ -448,8 +448,7 @@ func (d *Store) patchRecurrence(ctx context.Context, in db.PatchRecurrenceIn) (d
 	_, ruleChanged := diff["rrule"]
 	_, dtstartChanged := diff["dtstart"]
 	_, timezoneChanged := diff["timezone"]
-	_, fallbackChanged := diff["fallback_timezone"]
-	if ruleChanged || dtstartChanged || timezoneChanged || fallbackChanged {
+	if ruleChanged || dtstartChanged || timezoneChanged {
 		nextRule := cur.RRule
 		if in.Update.Rule != nil {
 			nextRule = *in.Update.Rule

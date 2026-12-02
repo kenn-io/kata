@@ -296,10 +296,6 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			}
 			update.FallbackTimezone = &fallback
 		}
-		if in.Body.Timezone == nil && in.Body.FallbackTimezone == nil && rec.FallbackTimezone != nil && (update.Rule != nil || update.DTStart != nil) {
-			timezone := cmp.Or(cfg.defaultTimezone(), *rec.FallbackTimezone, "UTC")
-			update.Timezone = &timezone
-		}
 		if in.Body.Template != nil {
 			if rev != rec.Revision {
 				return nil, api.NewError(412, "revision_conflict", fmt.Sprintf("recurrence revision is %d", rec.Revision), "", nil)

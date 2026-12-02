@@ -246,6 +246,7 @@ func TestSSE_ReconnectSendsLastEventID(t *testing.T) {
 			close(done)
 		}()
 
+		// Wait for the first event to arrive.
 		for {
 			if _, ok := drainOne(t, ch).(eventReceivedMsg); ok {
 				break

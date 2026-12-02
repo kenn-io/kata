@@ -421,8 +421,7 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 		_, ruleChanged := diff["rrule"]
 		_, dtstartChanged := diff["dtstart"]
 		_, timezoneChanged := diff["timezone"]
-		_, fallbackChanged := diff["fallback_timezone"]
-		if ruleChanged || dtstartChanged || timezoneChanged || fallbackChanged {
+		if ruleChanged || dtstartChanged || timezoneChanged {
 			var lastOccurrenceKey *string
 			if current.LastMaterializedUID != nil {
 				var key string
