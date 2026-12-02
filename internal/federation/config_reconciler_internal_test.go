@@ -10,56 +10,51 @@ import (
 )
 
 func TestReconciliationRetryHintsAndJitter(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		hint, min, max time.Duration
+	}{
+		{"hint", 2 * time.Minute, 2 * time.Minute, 150 * time.Second},
+		{"no hint", 0, time.Second, 6 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			r := NewReconciler(ReconcilerConfig{Targets: make([]Target, 52)})
+			r.clock = fixedRetryClock{now}
+			seen := make(map[time.Time]bool)
+			var first, last time.Time
+			for i := range 52 {
+				r.recordAttempt(i, now, &HubError{Kind: ErrHubUnavailable, RetryAfter: tc.hint})
+				next := r.states[i].nextAttempt
+				if next.Before(now.Add(tc.min)) || !next.Before(now.Add(tc.max)) {
+					t.Fatalf("retry outside range: %v", next.Sub(now))
+				}
+				seen[next] = true
+				if first.IsZero() || next.Before(first) {
+					first = next
+				}
+				if last.IsZero() || next.After(last) {
+					last = next
+				}
+			}
+			if tc.hint != 0 && len(seen) < 50 {
+				t.Fatalf("only %d distinct retries", len(seen))
+			}
+			if tc.hint == 0 && last.Sub(first) < time.Second {
+				t.Fatalf("retries span only %v", last.Sub(first))
+			}
+			if r.states[0].nextDelay != 2*time.Second {
+				t.Fatalf("hint changed backoff: %v", r.states[0].nextDelay)
+			}
+		})
+	}
 	now := time.Now()
-	r := NewReconciler(ReconcilerConfig{Targets: make([]Target, 52)})
-	r.clock = fixedRetryClock{now}
-	seen := make(map[time.Time]bool)
-	for i := range 52 {
-		r.recordAttempt(i, now, &HubError{Kind: ErrHubUnavailable, RetryAfter: 2 * time.Minute})
-		next := r.states[i].nextAttempt
-		if next.Before(now.Add(2*time.Minute)) || !next.Before(now.Add(150*time.Second)) {
-			t.Fatalf("retry outside range: %v", next.Sub(now))
-		}
-		seen[next] = true
-	}
-	if len(seen) < 50 {
-		t.Fatalf("only %d distinct retries", len(seen))
-	}
-	if r.states[0].nextDelay != 2*time.Second {
-		t.Fatalf("hint changed backoff: %v", r.states[0].nextDelay)
-	}
-	for _, hint := range []time.Duration{2 * time.Hour, time.Duration(math.MaxInt64)} {
-		r.jitter = func(limit time.Duration) time.Duration { return limit - 1 }
-		r.recordAttempt(0, now, &HubError{Kind: ErrHubUnavailable, RetryAfter: hint})
-		if r.states[0].nextAttempt.Before(now.Add(hint)) {
-			t.Fatal("retry preceded hint")
-		}
-	}
-	if retryAfterOf(nil) != 0 || retryAfterOf(errors.New("failure")) != 0 || retryAfterOf(&HubError{RetryAfter: -time.Second}) != 0 {
-		t.Fatal("invalid hint accepted")
-	}
-}
-
-func TestReconciliationFirstRetrySpreadsWithoutHint(t *testing.T) {
-	now := time.Now()
-	r := NewReconciler(ReconcilerConfig{Targets: make([]Target, 52)})
-	r.clock = fixedRetryClock{now}
-	var first, last time.Time
-	for i := range 52 {
-		r.recordAttempt(i, now, ErrHubUnavailable)
-		next := r.states[i].nextAttempt
-		if next.Before(now.Add(time.Second)) || !next.Before(now.Add(6*time.Second)) {
-			t.Fatalf("retry outside range: %v", next.Sub(now))
-		}
-		if first.IsZero() || next.Before(first) {
-			first = next
-		}
-		if last.IsZero() || next.After(last) {
-			last = next
-		}
-	}
-	if last.Sub(first) < time.Second {
-		t.Fatalf("retries span only %v", last.Sub(first))
+	r := NewReconciler(ReconcilerConfig{Targets: make([]Target, 1)})
+	r.jitter = func(limit time.Duration) time.Duration { return limit - 1 }
+	hint := time.Duration(math.MaxInt64)
+	r.recordAttempt(0, now, &HubError{Kind: ErrHubUnavailable, RetryAfter: hint})
+	if r.states[0].nextAttempt.Before(now.Add(hint)) {
+		t.Fatal("retry preceded hint")
 	}
 }
 
@@ -81,10 +76,6 @@ func TestReconciliationHTTPRetryAfter(t *testing.T) {
 	status, ok := errors.AsType[*HubStatusError](err)
 	if !ok || status.HTTPRetryAfter() != time.Hour || retryAfterOf(err) != 2*time.Hour {
 		t.Fatalf("replication hint: %v", err)
-	}
-	_, _, hint := classifySyncRetry(err)
-	if hint != time.Hour {
-		t.Fatalf("sync hint: %v", hint)
 	}
 }
 

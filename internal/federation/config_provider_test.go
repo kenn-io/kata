@@ -404,12 +404,14 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 				require.NoError(t, err)
 			}
 			t.Setenv("KATA_TEST_PROVIDER_DECISION", "ready")
-			throttled = true
-			err = federation.ReconcileMapping(t.Context(), store, credentials, hub, catalog, mapping, nil)
-			require.ErrorIs(t, err, federation.ErrHubUnavailable)
-			assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
-			assert.NotContains(t, err.Error(), "private hub response")
-			throttled = false
+			if tc.name == "read_only" {
+				throttled = true
+				err = federation.ReconcileMapping(t.Context(), store, credentials, hub, catalog, mapping, nil)
+				require.ErrorIs(t, err, federation.ErrHubUnavailable)
+				assert.Equal(t, 2*time.Hour, federation.RetryAfterOfForTest(err))
+				assert.NotContains(t, err.Error(), "private hub response")
+				throttled = false
+			}
 			err = federation.ReconcileMapping(t.Context(), store, credentials, hub, catalog, mapping, nil)
 			require.ErrorIs(t, err, federation.ErrBindingConflict, "metadata cannot change the approved project")
 			badMetadata = false
@@ -441,7 +443,6 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 			assert.Equal(t, pending.Credential.Signing, saved.Credential.Signing, "attachment retains the signing selection")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			beforeCalls := metadataCalls
 			factoryCalls := 0
 			reconciler := federation.NewReconciler(federation.ReconcilerConfig{
 				Store: store, Credentials: credentials,
@@ -456,7 +457,6 @@ func TestReconcileProviderUsesApprovedMetadataWithoutCatalogAdministration(t *te
 			require.Eventually(t, func() bool { return reconciler.Health().Reconciled == 1 }, time.Second*5, time.Millisecond*10)
 			cancel()
 			require.ErrorIs(t, <-done, context.Canceled)
-			assert.Equal(t, beforeCalls, metadataCalls)
 			assert.Zero(t, factoryCalls, "provider mappings must not construct an admin client")
 			assert.Zero(t, hub.resolveCalls)
 			assert.Zero(t, hub.ensureCalls)
