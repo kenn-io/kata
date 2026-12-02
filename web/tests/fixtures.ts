@@ -1,10 +1,11 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
+import { promisify } from 'node:util'
 
 import { expect, test as base, type APIResponse, type Page } from '@playwright/test'
 
@@ -56,6 +57,7 @@ export interface KataFixture {
     input: Record<string, unknown> & { title: string },
   ): Promise<SeededIssue>
   restart(): Promise<void>
+  restartInPlace(): Promise<void>
   restartReadonly(): Promise<void>
   restartIdentity(enabled?: boolean): Promise<void>
   prepareSyncDiagnostic(): Promise<void>
@@ -71,7 +73,11 @@ interface RunningFixture {
 
 const daemonStderr = new WeakMap<ChildProcess, string>()
 
-export const test = base.extend<{ kata: KataFixture; diagnosticKata: KataFixture }>({
+export const test = base.extend<{
+  kata: KataFixture
+  diagnosticKata: KataFixture
+  automaticKata: KataFixture
+}>({
   kata: [
     async ({ browserName, page }, use) => {
       void browserName
@@ -99,11 +105,26 @@ export const test = base.extend<{ kata: KataFixture; diagnosticKata: KataFixture
       await running.stop()
     }
   },
+  automaticKata: [
+    async ({ page }, use) => {
+      const running = await startProductionFixture(true)
+      try {
+        await use(running.fixture)
+      } finally {
+        try {
+          await page.unrouteAll({ behavior: 'wait' })
+        } finally {
+          await running.stop()
+        }
+      }
+    },
+    { scope: 'test', timeout: 120_000 },
+  ],
 })
 
 export { expect }
 
-async function startProductionFixture(): Promise<RunningFixture> {
+async function startProductionFixture(automaticPort = false): Promise<RunningFixture> {
   const binary = process.env.KATA_WEB_E2E_BINARY
   if (!binary) throw new Error('shared browser test daemon binary is unavailable')
   const root = await mkdtemp(join(tmpdir(), 'kata-web-browser-e2e-'))
@@ -186,14 +207,15 @@ token = "example-remote-token"
 allow_insecure = true
 
 [web]
-listen = "127.0.0.1:${port}"
+listen = "127.0.0.1:${automaticPort ? 0 : port}"
 `,
       { mode: 0o600 },
     )
     const daemon = startDaemon(binary, workspace, environment)
     try {
-      await waitForPing(origin, daemon)
-      return { daemon, origin }
+      const actualOrigin = automaticPort ? await waitForAnyRuntimeOrigin(home) : origin
+      await waitForPing(actualOrigin, daemon)
+      return { daemon, origin: actualOrigin }
     } catch (error) {
       await stopDaemon(daemon)
       throw error
@@ -349,6 +371,9 @@ listen = "127.0.0.1:${port}"
       daemon = startDaemon(binary, workspace, environment)
       await waitForPing(origin, daemon)
     },
+    async restartInPlace() {
+      await promisify(execFile)(binary, ['daemon', 'restart'], { cwd: workspace, env: environment })
+    },
     async restartIdentity(enabled = true) {
       await stopDaemon(daemon)
       const configPath = join(home, 'config.toml')
@@ -374,10 +399,27 @@ listen = "127.0.0.1:${port}"
   return {
     fixture,
     async stop() {
+      if (automaticPort) run(binary, ['daemon', 'stop'], workspace, environment)
       await Promise.all([stopDaemon(daemon), stopDaemon(remoteDaemon)])
       await rm(root, { recursive: true, force: true })
     },
   }
+}
+
+async function waitForAnyRuntimeOrigin(home: string): Promise<string> {
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    for (const path of await runtimeRecords(home)) {
+      try {
+        const record = JSON.parse(await readFile(path, 'utf8')) as RuntimeRecord
+        if (record.metadata?.web_origin) return record.metadata.web_origin
+      } catch {
+        // Runtime publication may still be in progress.
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  throw new Error('Kata browser runtime record did not become ready')
 }
 
 function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): string {
