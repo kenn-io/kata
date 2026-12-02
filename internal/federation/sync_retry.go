@@ -515,7 +515,7 @@ func noAnswer(err error) bool {
 	}
 	var urlErr *url.Error
 	var netErr net.Error
-	return errors.As(err, &urlErr) && urlErr != nil && !errors.Is(urlErr, context.Canceled) && (errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) || errors.Is(urlErr.Err, io.ErrUnexpectedEOF))
+	return errors.As(err, &urlErr) && !errors.Is(urlErr, context.Canceled) && (errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) || errors.Is(urlErr.Err, io.ErrUnexpectedEOF))
 }
 
 // hubAskedToWait reports whether a failed request needs unavailable backoff.
