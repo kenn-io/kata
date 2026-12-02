@@ -62,6 +62,8 @@ var ErrFederationResetBlockedByPendingPush = db.ErrFederationResetBlockedByPendi
 // requires explicit operator action before push can continue.
 var ErrFederationPushQuarantined = db.ErrFederationPushQuarantined
 
+var errFederationPushAwaitsHubUpgrade = errors.New("pending edits wait for the hub to upgrade")
+
 // ErrFederationResetBlockedByQuarantine reports that reset is blocked by an
 // unresolved poisoned federation batch.
 var ErrFederationResetBlockedByQuarantine = db.ErrFederationResetBlockedByQuarantine
@@ -406,6 +408,10 @@ func pushDirectSpoke(
 						if qErr := recordFederationPushQuarantine(ctx, store, binding.ProjectID, batch, err); qErr != nil {
 							return recordFederationSyncError(ctx, store, binding.ProjectID, errors.Join(err, qErr))
 						}
+						err = fmt.Errorf("%w: %w", ErrFederationPushQuarantined, err)
+					}
+					if statusErr != nil && isFederationSchemaRefusal(statusErr) {
+						err = fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
@@ -581,12 +587,11 @@ func syncDirectSpoke(
 		// below, which a held poll does not replace, and the next push.
 		err := pushDirectSpoke(ctx, store, &binding, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
 		if awaited = errors.Is(err, db.ErrFederationPushAwaitsPull); err != nil && !awaited {
-			if !isFederationProjectNotEnrolledError(err) {
+			if !isFederationHeldPush(err) {
 				return false, err
 			}
-			// The hub moved an issue this push touches into a project the
-			// spoke has not joined. Pull anyway, so hub work keeps arriving
-			// and the move parks the issue. The refusal is still returned.
+			// Keep pulling hub work while this push waits for operator action,
+			// a hub upgrade, or a move into an unjoined project.
 			pushErr = err
 		}
 	}
@@ -596,6 +601,10 @@ func syncDirectSpoke(
 		err = errors.Join(pushErr, err)
 	}
 	return pushed, err
+}
+
+func isFederationHeldPush(err error) bool {
+	return isFederationProjectNotEnrolledError(err) || errors.Is(err, ErrFederationPushQuarantined) || errors.Is(err, errFederationPushAwaitsHubUpgrade)
 }
 
 // pullDirectSpoke pulls one ordinary spoke binding after its push. pushErr is
@@ -1280,10 +1289,14 @@ func isPoisonedFederationPushError(err error) bool {
 	if !errors.As(err, &statusErr) {
 		return false
 	}
-	if federationHubErrorCode(statusErr.Body) == "unsupported_federation_schema" {
+	if isFederationSchemaRefusal(statusErr) {
 		return false
 	}
 	return statusErr.StatusCode == http.StatusBadRequest || statusErr.StatusCode == http.StatusConflict
+}
+
+func isFederationSchemaRefusal(err *HubStatusError) bool {
+	return federationHubErrorCode(err.Body) == "unsupported_federation_schema"
 }
 
 func isFederationProjectNotEnrolledError(err error) bool {

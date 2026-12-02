@@ -243,7 +243,7 @@ func (c *Client) IngestProjectEventsWithOptions(
 			return api.FederationIngestEventsBody{}, err
 		}
 		if err := db.RequireEventFeatures(supported, requiredFeatures); err != nil {
-			return api.FederationIngestEventsBody{}, err
+			return api.FederationIngestEventsBody{}, fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
 		}
 	}
 	data, err := json.Marshal(api.FederationIngestEventsRequestBody{

@@ -691,7 +691,7 @@ func TestSyncFederationOncePushPoisonLeavesCursorUnchanged(t *testing.T) {
 		Enabled:              true,
 	})
 	require.NoError(t, err)
-	_, localEvent, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
+	localIssue, localEvent, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID,
 		Title:     "pending local",
 		Author:    "tester",
@@ -704,7 +704,8 @@ func TestSyncFederationOncePushPoisonLeavesCursorUnchanged(t *testing.T) {
 			http.Error(w, "poison batch", http.StatusConflict)
 		case "/api/v1/projects/42/federation/events":
 			polled = true
-			http.NotFound(w, r)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"reset_required":true}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -717,11 +718,20 @@ func TestSyncFederationOncePushPoisonLeavesCursorUnchanged(t *testing.T) {
 		Token:        "token",
 	})
 
-	require.Error(t, err)
-	require.False(t, polled, "poison push must stop before pull")
+	require.ErrorIs(t, err, ErrFederationResetBlockedByQuarantine)
+	require.True(t, polled, "a quarantined push still pulls")
+	status, err := spoke.DB.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	require.Contains(t, *status.LastError, ErrFederationResetBlockedByQuarantine.Error())
+	unchanged, err := spoke.DB.IssueByUID(ctx, localIssue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	assert.Equal(t, localIssue.Title, unchanged.Title)
 	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), binding.PushCursorEventID)
+	assert.Equal(t, int64(49), binding.PullCursorEventID)
+	assert.Equal(t, int64(50), binding.ReplayHorizonEventID)
 	pending, err := spoke.DB.PendingFederationPushEvents(ctx, project.ID, spoke.DB.InstanceUID(), 0, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
@@ -904,52 +914,6 @@ func TestSyncFederationOnceUnsupportedSchemaDoesNotQuarantine(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, localEvent.ID, pending[0].ID)
-}
-
-func TestSyncFederationOnceActiveQuarantineStopsPushBeforeNetwork(t *testing.T) {
-	ctx := t.Context()
-	spoke := testenv.New(t)
-	project, err := spoke.DB.CreateProject(ctx, "hub")
-	require.NoError(t, err)
-	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID:            project.ID,
-		Role:                 db.FederationRoleSpoke,
-		HubURL:               "http://127.0.0.1:1",
-		HubProjectID:         42,
-		HubProjectUID:        project.UID,
-		ReplayHorizonEventID: 50,
-		PullCursorEventID:    49,
-		PushEnabled:          true,
-		Actor:                "tester",
-		PushCursorEventID:    0,
-		Enabled:              true,
-	})
-	require.NoError(t, err)
-	_, err = spoke.DB.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{
-		ProjectID:    project.ID,
-		Direction:    db.FederationQuarantineDirectionPush,
-		FirstEventID: 1,
-		LastEventID:  2,
-		EventUIDs:    []string{"event-1"},
-		Error:        "poison",
-		CreatedAt:    time.Now().UTC(),
-	})
-	require.NoError(t, err)
-	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(hub.Close)
-
-	err = SyncFederationOnce(ctx, spoke.DB, binding, config.FederationCredential{
-		HubURL:       hub.URL,
-		HubProjectID: 42,
-		Token:        "token",
-	})
-
-	require.ErrorIs(t, err, ErrFederationPushQuarantined)
-	assert.Equal(t, 0, requests)
 }
 
 func TestSyncFederationOnceAutoRetriesLegacySchemaSkewQuarantine(t *testing.T) {
@@ -1164,7 +1128,7 @@ func TestAutoRetryFederationQuarantineRequiresExactFormerPeerMessage(t *testing.
 	}
 }
 
-func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforeNetwork(t *testing.T) {
+func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforePush(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
 	project, err := spoke.DB.CreateProject(ctx, "spoke-project")
@@ -1206,8 +1170,10 @@ func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforeNe
 	})
 	require.NoError(t, err)
 	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests++
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			requests++
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(hub.Close)
@@ -1224,7 +1190,7 @@ func TestSyncFederationOnceNonLinkSecondaryReferenceQuarantineStillStopsBeforeNe
 	require.NoError(t, err)
 }
 
-func TestSyncFederationOnceUnknownPrimaryQuarantineStillStopsBeforeNetwork(t *testing.T) {
+func TestSyncFederationOnceUnknownPrimaryQuarantineStillStopsBeforePush(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
 	project, err := spoke.DB.CreateProject(ctx, "spoke-project")
@@ -1262,8 +1228,10 @@ func TestSyncFederationOnceUnknownPrimaryQuarantineStillStopsBeforeNetwork(t *te
 	})
 	require.NoError(t, err)
 	requests := 0
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests++
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events:ingest") {
+			requests++
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(hub.Close)
@@ -4790,7 +4758,8 @@ func TestSyncFederationOnceReplyPushToOlderHubDoesNotQuarantine(t *testing.T) {
 		HubURL: hub.URL, HubProjectID: 42, Token: "token",
 	})
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
+	require.ErrorContains(t, err, "schema_version")
 	assert.Equal(t, 1, requests)
 	_, err = spoke.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
 	assert.ErrorIs(t, err, db.ErrNotFound)
