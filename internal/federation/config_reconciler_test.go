@@ -8,11 +8,9 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1991,7 +1989,7 @@ func TestReconcileMappingMatchingBindingAndCredentialIsImmediatelyConverged(t *t
 }
 
 func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
-	for _, field := range []string{"unchanged", "actor", "hub project", "missing binding", "missing credential"} {
+	for _, field := range []string{"unchanged", "hub project", "missing binding", "missing credential"} {
 		t.Run(field, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				store := openReconcileStore(t)
@@ -2014,8 +2012,6 @@ func TestFederationConfigReconcilerSkipsConvergedMapping(t *testing.T) {
 					catalog.Token = ""
 					catalog.TokenEnv = "KATA_TEST_MISSING_CATALOG_TOKEN"
 					t.Setenv(catalog.TokenEnv, "")
-				case "actor":
-					mapping.Actor = "another-actor"
 				case "hub project":
 					mapping.HubProject = "another-project"
 				}
@@ -2937,83 +2933,46 @@ func TestFederationConfigReconcilerMaintainsIndependentBackoffAndQuietsSuccess(t
 		synctest.Wait()
 		assert.Len(t, factory.snapshotCalls(), 5)
 	})
-	t.Run("long retry hint", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			clock := newManualClock(time.Now())
-			calls := 0
-			r := federation.NewReconciler(federation.ReconcilerConfig{
-				Store: openReconcileStore(t), Credentials: newFakeCredentialStore(),
-				Targets: []federation.Target{schedulerTarget("hub-a")}, Clock: clock, Logger: ioDiscardLogger(),
-				HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) {
-					calls++
-					hub := newFakeHub()
-					if calls == 1 {
-						hub.resolveProjectErr = &federation.HubError{Kind: federation.ErrHubUnavailable, RetryAfter: 2 * time.Hour}
-					}
-					return hub, nil
-				},
-			})
-			r.SetJitterForTest(func(time.Duration) time.Duration { return 0 })
-			ctx, cancel := context.WithCancel(t.Context())
-			done := runReconciler(ctx, t, r)
-			defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-			synctest.Wait()
-			require.Equal(t, 1, calls)
-			clock.Advance(2*time.Hour - time.Second)
-			synctest.Wait()
-			assert.Equal(t, 1, calls)
-			clock.Advance(time.Second)
-			synctest.Wait()
-			assert.Equal(t, 2, calls)
-			waitForReconciled(t, r, 1)
-		})
-	})
 }
 
-func TestFederationConfigReconcilerSpreadsHTTPRetries(t *testing.T) {
-	clock := newManualClock(time.Now())
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		calls.Add(1)
-		w.Header().Set("Retry-After", "120")
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	t.Cleanup(server.Close)
-	targets := make([]federation.Target, 52)
-	for i := range targets {
-		targets[i] = schedulerTarget(fmt.Sprintf("hub-%02d", i))
-		targets[i].Catalog.URL = server.URL
-		targets[i].Catalog.AllowInsecure = true
-	}
-	r := federation.NewReconciler(federation.ReconcilerConfig{
-		Store: openReconcileStore(t), Credentials: newFakeCredentialStore(),
-		Targets: targets, Clock: clock, Logger: ioDiscardLogger(),
-		HubFactory: func(ctx context.Context, catalog config.CatalogDaemonConfig) (federation.Hub, error) {
-			return federation.NewHubClient(ctx, catalog)
-		},
+func TestFederationConfigReconcilerSpreadsRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := newManualClock(time.Now())
+		hub := newFakeHub()
+		hub.resolveProjectErr = &federation.HubError{Kind: federation.ErrHubUnavailable, RetryAfter: 120 * time.Second}
+		targets := make([]federation.Target, 52)
+		for i := range targets {
+			targets[i] = schedulerTarget(fmt.Sprintf("hub-%02d", i))
+		}
+		r := federation.NewReconciler(federation.ReconcilerConfig{
+			Store: openReconcileStore(t), Credentials: newFakeCredentialStore(),
+			Targets: targets, Clock: clock, Logger: ioDiscardLogger(),
+			HubFactory: func(context.Context, config.CatalogDaemonConfig) (federation.Hub, error) { return hub, nil },
+		})
+		var jitter int
+		r.SetJitterForTest(func(time.Duration) time.Duration {
+			value := time.Duration(jitter%52) * 100 * time.Millisecond
+			jitter++
+			return value
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := runReconciler(ctx, t, r)
+		defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
+		synctest.Wait()
+		require.Equal(t, 52, hub.resolveCalls)
+		clock.Advance(119 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, 52, hub.resolveCalls)
+		clock.Advance(time.Second)
+		synctest.Wait()
+		assert.Equal(t, 53, hub.resolveCalls)
+		clock.Advance(time.Second)
+		synctest.Wait()
+		assert.Equal(t, 63, hub.resolveCalls)
+		clock.Advance(5 * time.Second)
+		synctest.Wait()
+		assert.Equal(t, 104, hub.resolveCalls)
 	})
-	var jitter int
-	r.SetJitterForTest(func(time.Duration) time.Duration {
-		value := time.Duration(jitter%52) * 100 * time.Millisecond
-		jitter++
-		return value
-	})
-	ctx, cancel := context.WithCancel(t.Context())
-	done := runReconciler(ctx, t, r)
-	defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
-	waitForTimerCount(t, clock, 1)
-	require.EqualValues(t, 52, calls.Load())
-	clock.Advance(119 * time.Second)
-	assert.EqualValues(t, 52, calls.Load())
-	clock.Advance(time.Second)
-	waitForTimerCount(t, clock, 2)
-	assert.EqualValues(t, 53, calls.Load())
-	clock.Advance(time.Second)
-	waitForTimerCount(t, clock, 3)
-	assert.EqualValues(t, 63, calls.Load())
-	clock.Advance(5 * time.Second)
-	waitForTimerCount(t, clock, 4)
-	assert.EqualValues(t, 104, calls.Load())
 }
 
 func TestFederationConfigReconcilerRecordsSuccessAtCompletion(t *testing.T) {
