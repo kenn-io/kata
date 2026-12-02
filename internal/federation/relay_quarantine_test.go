@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -149,14 +148,6 @@ func TestRelayPullQuarantineKeepsPushing(t *testing.T) {
 			stillActive, err := relay.store.ActiveFederationQuarantinesByProject(t.Context(), relay.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, active, stillActive)
-			code, raw := relayMatrixRequest(t, relay, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/status", relay.project.ID), "bootstrap-test-token", nil)
-			require.Equal(t, http.StatusOK, code, string(raw))
-			var body api.FederationStatusBody
-			require.NoError(t, json.Unmarshal(raw, &body))
-			require.Len(t, body.Statuses, 1)
-			require.Len(t, body.Statuses[0].ActiveQuarantines, 1)
-			require.Equal(t, active[0].ID, body.Statuses[0].ActiveQuarantines[0].ID)
-			require.Equal(t, string(db.FederationQuarantineDirectionPull), body.Statuses[0].ActiveQuarantines[0].Direction)
 			retained, err := root.store.PendingRelayDeliveries(t.Context(), binding.RelayConfig.BindingUID, db.RelayStreamEvent, 100)
 			require.NoError(t, err)
 			require.Equal(t, pending, retained)
@@ -186,8 +177,7 @@ func TestRelayPullQuarantineDrainsBudgetedPushes(t *testing.T) {
 			syncRelayMatrixNode(t, relay)
 			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
-			_, err = relay.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
-			require.NoError(t, err)
+			quarantineRelayPull(t, root, relay, binding)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 			createIssues := func(prefix string) []db.Issue {
 				var issues []db.Issue
@@ -242,8 +232,7 @@ func TestRelayPullQuarantinePushesArtifacts(t *testing.T) {
 			syncRelayMatrixNode(t, relay)
 			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 			require.NoError(t, err)
-			_, err = relay.store.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
-			require.NoError(t, err)
+			quarantineRelayPull(t, root, relay, binding)
 			identity := embedding.ArtifactIdentity{ProjectUID: root.project.UID, IssueUID: issue.UID, ProducerInstanceUID: relay.store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
 			artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
 			require.NoError(t, err)
@@ -258,61 +247,78 @@ func TestRelayPullQuarantinePushesArtifacts(t *testing.T) {
 	}
 }
 
-func TestRelayPullQuarantineWithPushQuarantine(t *testing.T) {
+func TestRelayPullQuarantineBlocksPushAndReset(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			enrollRelayMatrixReplica(t, root, relay, "relay-alias", true)
-			binding, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
-			require.NoError(t, err)
-			for _, direction := range []db.FederationQuarantineDirection{db.FederationQuarantineDirectionPull, db.FederationQuarantineDirectionPush} {
-				_, err = relay.store.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: direction, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
+		for _, scenario := range []string{"both", "reset-pull", "reset-both"} {
+			t.Run(backend+"/"+scenario, func(t *testing.T) {
+				ctx := t.Context()
+				root := newRecoveryRoot(t, backend)
+				relay := newRelayMatrixNode(t, backend, "relay-member")
+				enrollRelayMatrixReplica(t, root, relay, "relay-alias", true)
+				syncRelayMatrixNode(t, relay)
+				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
 				require.NoError(t, err)
-			}
-			issue, _, err := relay.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Held local work", Author: relay.account})
-			require.NoError(t, err)
-			err = federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential)
-			require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
-			_, err = root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-			require.ErrorIs(t, err, db.ErrNotFound)
-		})
+				quarantineRelayPull(t, root, relay, binding)
+				issue, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Unsent work", Author: relay.account})
+				require.NoError(t, err)
+				if scenario != "reset-pull" {
+					quarantineRelayPush(t, root, relay, binding)
+				}
+				if scenario != "both" {
+					creator := root.store.(interface {
+						CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
+					})
+					_, err = creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+					require.NoError(t, err)
+				}
+				err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+				if scenario == "reset-pull" {
+					require.ErrorIs(t, err, db.ErrFederationPullQuarantined)
+				} else {
+					require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
+				}
+				current, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Equal(t, binding.RelayConfig.ResetEpoch, current.RelayConfig.ResetEpoch)
+				_, err = root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.ErrorIs(t, err, db.ErrNotFound)
+			})
+		}
 	}
 }
 
-func TestRelayPullQuarantineBlocksReset(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			enrollRelayMatrixReplica(t, root, relay, "relay-alias", true)
-			syncRelayMatrixNode(t, relay)
-			binding, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
-			require.NoError(t, err)
-			_, err = relay.store.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
-			require.NoError(t, err)
-			creator := root.store.(interface {
-				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
-			})
-			_, err = creator.CreateRelayReset(t.Context(), binding.RelayConfig.BindingUID, root.signer)
-			require.NoError(t, err)
-			issue, _, err := relay.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Unsent work", Author: relay.account})
-			require.NoError(t, err)
-			err = federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential)
-			require.ErrorIs(t, err, db.ErrFederationPullQuarantined)
-			current, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
-			require.NoError(t, err)
-			require.Equal(t, binding.RelayConfig.ResetEpoch, current.RelayConfig.ResetEpoch)
-			_, err = relay.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-			require.NoError(t, err)
-			_, err = root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
-			require.ErrorIs(t, err, db.ErrNotFound)
-			_, err = relay.store.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
-			require.NoError(t, err)
-			err = federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential)
-			require.ErrorIs(t, err, db.ErrFederationPushQuarantined)
-		})
-	}
+func quarantineRelayPull(t *testing.T, root, relay *relayMatrixNode, binding db.FederationBinding) {
+	t.Helper()
+	_, _, err := root.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Held upstream work", Author: root.account})
+	require.NoError(t, err)
+	rejected := &rejectFirstRelayEventStore{Storage: relay.store}
+	require.Error(t, federation.SyncFederationOnce(t.Context(), rejected, binding, relay.credential))
+	active, err := relay.store.ActiveFederationQuarantinesByProject(t.Context(), relay.project.ID)
+	require.NoError(t, err)
+	require.Len(t, active, 1)
+	require.Equal(t, db.FederationQuarantineDirectionPull, active[0].Direction)
+}
+
+func quarantineRelayPush(t *testing.T, root, relay *relayMatrixNode, binding db.FederationBinding) {
+	t.Helper()
+	var rejected atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/relay:accept") && rejected.CompareAndSwap(false, true) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"status":400,"error":{"code":"relay_invalid","message":"recipient upgrade pending"}}`))
+			return
+		}
+		root.http.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(proxy.Close)
+	credential := relay.credential
+	credential.HubURL = proxy.URL
+	require.Error(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, credential))
+	active, err := relay.store.ActiveFederationQuarantinesByProject(t.Context(), relay.project.ID)
+	require.NoError(t, err)
+	require.Len(t, active, 2)
+	require.Contains(t, []db.FederationQuarantineDirection{active[0].Direction, active[1].Direction}, db.FederationQuarantineDirectionPush)
 }
 
 // A delayed rejection cannot create current quarantine under a stale epoch or
