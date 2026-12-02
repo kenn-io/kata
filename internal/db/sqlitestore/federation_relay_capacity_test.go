@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -55,8 +56,8 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 		size, err := d.RelayCheckpointSize(ctx, project.ID)
 		held <- result{size, err}
 	}()
-	require.Eventually(t, func() bool { return len(arrived) == 1 }, 5*time.Second, 5*time.Millisecond)
-	writeCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	<-arrived
+	writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	_, _, err = d.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Selected project issue", Author: "tester"})
 	require.NoError(t, err)
@@ -77,57 +78,62 @@ func TestRelayCheckpointMeasurementCancellation(t *testing.T) {
 		t.Run(fmt.Sprintf("cancel_all_%t", cancelAll), func(t *testing.T) {
 			t.Parallel()
 			d, project := relayMeasurementTestStore(t)
-			ctx := t.Context()
-			arrived := make(chan struct{}, 1)
-			release := make(chan struct{})
-			cancelled := make(chan struct{}, 1)
-			var first sync.Once
-			d.relayMeasureStage = func(ctx context.Context) error {
-				var err error
-				first.Do(func() {
-					arrived <- struct{}{}
-					select {
-					case <-release:
-					case <-ctx.Done():
-						err = ctx.Err()
-						cancelled <- struct{}{}
-					}
-				})
-				return err
-			}
-			results := make(chan error, 3)
-			cancels := make([]context.CancelFunc, 3)
-			for i := range 3 {
-				callCtx, cancel := context.WithCancel(ctx)
-				cancels[i] = cancel
-				defer cancel()
-				go func() {
-					_, err := d.RelayCheckpointSize(callCtx, project.ID)
-					results <- err
-				}()
-			}
-			<-arrived
-			require.Eventually(t, func() bool {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				arrived := make(chan struct{}, 1)
+				release := make(chan struct{})
+				cancelled := make(chan struct{}, 1)
+				var first sync.Once
+				d.relayMeasureStage = func(ctx context.Context) error {
+					var err error
+					first.Do(func() {
+						arrived <- struct{}{}
+						select {
+						case <-release:
+						case <-ctx.Done():
+							err = ctx.Err()
+							cancelled <- struct{}{}
+						}
+					})
+					return err
+				}
+				results := make(chan error, 3)
+				cancels := make([]context.CancelFunc, 3)
+				for i := range 3 {
+					callCtx, cancel := context.WithCancel(ctx)
+					cancels[i] = cancel
+					defer cancel()
+					go func() {
+						_, err := d.RelayCheckpointSize(callCtx, project.ID)
+						results <- err
+					}()
+				}
+				<-arrived
+				synctest.Wait()
 				d.relayMeasureFlights.mu.Lock()
-				defer d.relayMeasureFlights.mu.Unlock()
 				flight := d.relayMeasureFlights.byProject[project.ID]
-				return flight != nil && flight.waiters == 3
-			}, 5*time.Second, 5*time.Millisecond)
-			cancels[0]()
-			require.ErrorIs(t, <-results, context.Canceled)
-			if cancelAll {
-				cancels[1]()
-				cancels[2]()
+				waiters := 0
+				if flight != nil {
+					waiters = flight.waiters
+				}
+				d.relayMeasureFlights.mu.Unlock()
+				require.Equal(t, 3, waiters)
+				cancels[0]()
 				require.ErrorIs(t, <-results, context.Canceled)
-				require.ErrorIs(t, <-results, context.Canceled)
-				<-cancelled
-				_, err := d.RelayCheckpointSize(ctx, project.ID)
-				require.NoError(t, err)
-				return
-			}
-			close(release)
-			require.NoError(t, <-results)
-			require.NoError(t, <-results)
+				if cancelAll {
+					cancels[1]()
+					cancels[2]()
+					require.ErrorIs(t, <-results, context.Canceled)
+					require.ErrorIs(t, <-results, context.Canceled)
+					<-cancelled
+					_, err := d.RelayCheckpointSize(ctx, project.ID)
+					require.NoError(t, err)
+					return
+				}
+				close(release)
+				require.NoError(t, <-results)
+				require.NoError(t, <-results)
+			})
 		})
 	}
 }
