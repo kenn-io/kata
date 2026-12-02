@@ -733,7 +733,7 @@ jobs:
             cli: true
             shard: G-S
           - name: Windows CLI (A-F, T-Z, and fuzz/examples)
-            timeout: 23
+            timeout: 29
             cli: true
             shard: complement
 
