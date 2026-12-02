@@ -2644,7 +2644,7 @@ func pendingClaimRetryDelay(message string) time.Duration {
 		if rest, ok := strings.CutPrefix(message, prefix+"retry after "); ok {
 			if value, _, found := strings.Cut(rest, ": "); found {
 				if delay, err := time.ParseDuration(value); err == nil {
-					return min(delay, maxHonoredRetryAfter)
+					return delay
 				}
 			}
 		}
@@ -2728,7 +2728,8 @@ func retryPendingClaim(
 		prefix = db.PendingClaimAcceptedPrefix + ": "
 	}
 	if err != nil {
-		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
+		statusErr, isStatus := errors.AsType[*HubStatusError](err)
+		if isStatus {
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
 			if waiting {
 				if !accepted && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
@@ -2740,13 +2741,16 @@ func retryPendingClaim(
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
 		}
-		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
+		unavailable := isStatus && hubUnavailable(statusErr.StatusCode)
+		if unavailable && statusErr.RetryAfter > 0 {
 			prefix += "retry after " + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": "
 		}
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, prefix+err.Error(), now); markErr != nil {
+			// Keep the hub's answer so a throttled claim still ends the
+			// turn and its Retry-After still counts.
 			return errors.Join(err, markErr)
 		}
-		if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) {
+		if unavailable {
 			return statusErr
 		}
 		return err
