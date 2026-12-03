@@ -195,27 +195,22 @@ func TestSyncRetryClassification(t *testing.T) {
 
 func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		http2 bool
+		name          string
+		beforeHeaders bool
 	}{
-		{name: "short body"},
-		{name: "HTTP2 reset before headers", http2: true},
+		{name: "HTTP2 reset after headers"},
+		{name: "HTTP2 reset before headers", beforeHeaders: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tc.http2 {
-					panic(http.ErrAbortHandler)
+				if !tc.beforeHeaders {
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
 				}
-				w.Header().Set("Content-Length", "10")
-				_, _ = w.Write([]byte("short"))
-				w.(http.Flusher).Flush()
+				panic(http.ErrAbortHandler)
 			}))
-			if tc.http2 {
-				hub.EnableHTTP2 = true
-				hub.StartTLS()
-			} else {
-				hub.Start()
-			}
+			hub.EnableHTTP2 = true
+			hub.StartTLS()
 			t.Cleanup(hub.Close)
 			client := hub.Client()
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
