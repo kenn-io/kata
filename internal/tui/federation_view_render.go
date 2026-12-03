@@ -810,7 +810,9 @@ func renderNarrowFederationDetail(m Model, row FederationProjectStatus) string {
 	} {
 		body = append(body, termtext.Wrap(line, m.width)...)
 	}
-	body = append(body, truncate(renderAuxiliaryFooter(m, "[esc] back [r] [q] quit [?] help"), m.width))
+	for _, line := range strings.Split(renderAuxiliaryFooter(m, "[esc] back  [r] refresh\n[q] quit  [?] help"), "\n") {
+		body = append(body, truncate(line, m.width))
+	}
 	return strings.Join(fitFederationLines(body, m.height), "\n")
 }
 

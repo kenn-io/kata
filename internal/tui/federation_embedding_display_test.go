@@ -76,8 +76,8 @@ func TestFederationDetailRecoveryAtNarrowWidth(t *testing.T) {
 	}
 	require.Contains(t, strings.ReplaceAll(page, "\n", ""), status.HubURL)
 	require.Contains(t, flat, "hub's history. If the hub was restored")
-	require.Contains(t, page, "[q] quit")
-	require.Contains(t, page, "[?] help")
+	require.Contains(t, page, "[esc] back  [r] refresh")
+	require.Contains(t, page, "[q] quit  [?] help")
 	lines := strings.Split(page, "\n")
 	require.LessOrEqual(t, len(lines), model.height)
 	for _, line := range lines {
