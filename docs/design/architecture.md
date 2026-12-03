@@ -186,10 +186,11 @@ changes must preserve these boundaries:
   and session credentials cannot cross origins.
 - **Capabilities follow the browser principal.** An owner-local direct session
   becomes a local-web principal that may perform ordinary attributed UI writes
-  through the explicit SPA route allowlist, but may not administer tokens,
-  federation, integrations, purge data, or initialize projects through
-  daemon-owner filesystem paths or aliases. Configured logins retain their token
-  principal; in identity mode the bootstrap principal remains non-writable. A
+  through the explicit SPA route allowlist. It may initialize a project with an
+  absolute daemon-owner filesystem path, but cannot use aliases, replacement, or
+  reassignment, administer tokens, federation, or integrations, or purge data.
+  Configured logins retain their token principal; in identity mode the bootstrap
+  principal remains non-writable. A
   browser `401` clears tab-local credentials and fences accepted snapshots and
   drafts from further writes. A direct loopback tab attempts one transparent
   local-session renewal; authenticated deployments return to explicit token
