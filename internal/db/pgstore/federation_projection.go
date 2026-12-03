@@ -1445,6 +1445,9 @@ WHERE NOT EXISTS (
 )
 AND NOT EXISTS (
   SELECT 1 FROM pending_claim_requests r WHERE r.issue_id=candidate.id AND r.rejected_at IS NULL AND r.resolved_at IS NULL
+)
+AND NOT EXISTS (
+  SELECT 1 FROM issue_claims c WHERE c.issue_id=candidate.id
 )`, candidates)
 	if err != nil {
 		return mapSQLError(err, nil)

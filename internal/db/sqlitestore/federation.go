@@ -3479,6 +3479,12 @@ func deleteUnreferencedFederatedIssues(ctx context.Context, tx *sql.Tx, candidat
 		if refs > 0 {
 			continue
 		}
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_claims WHERE issue_id = ?`, id).Scan(&refs); err != nil {
+			return fmt.Errorf("count claims for federated issue %s: %w", uid, err)
+		}
+		if refs > 0 {
+			continue
+		}
 		var project db.Project
 		if err := tx.QueryRowContext(ctx, `SELECT p.id,p.uid,p.name FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.id=?`, id).Scan(&project.ID, &project.UID, &project.Name); err != nil {
 			return err

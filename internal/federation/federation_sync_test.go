@@ -3788,6 +3788,48 @@ func TestPendingClaimRetryPrunesMissingIssueAfterExpiry(t *testing.T) {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
+func TestPendingClaimMixedGrantAndDenialDuringResetKeepsGrantedIssue(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, err := spoke.DB.CreateProject(ctx, "mixed-claims")
+	require.NoError(t, err)
+	granted, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "granted claim", Author: "tester"})
+	require.NoError(t, err)
+	denied, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "denied claim", Author: "tester"})
+	require.NoError(t, err)
+	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:1",
+		HubProjectID: 42, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true,
+	})
+	require.NoError(t, err)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, granted.ShortID, "client"))
+	require.NoError(t, err)
+	_, err = spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, denied.ShortID, "client"))
+	require.NoError(t, err)
+	require.NoError(t, spoke.DB.ResetFederatedProject(ctx, project.ID, 1, 0))
+	now := time.Now().UTC()
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, denied.UID) {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{
+			Granted: true,
+			Claim: &api.IssueClaimOut{ClaimUID: mustTestUID(t), ProjectID: 42, IssueUID: granted.UID,
+				Holder: pending.Holder, HolderInstanceUID: pending.HolderInstanceUID, ClientKind: pending.ClientKind,
+				ClaimKind: pending.ClaimKind, AcquiredAt: now, Revision: 1, UpdatedAt: now},
+		}))
+	}))
+	t.Cleanup(hub.Close)
+	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+	require.NoError(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+	status, err := spoke.DB.ClaimStatusReadOnly(ctx, project.ID, granted.ShortID, now)
+	require.NoError(t, err)
+	assert.True(t, status.Held)
+	_, err = spoke.DB.IssueByUID(ctx, denied.UID, db.IncludeDeletedYes)
+	assert.ErrorIs(t, err, db.ErrNotFound)
+}
+
 func TestPendingClaimTerminalRejectionPrunesMissingIssue(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

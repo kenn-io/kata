@@ -1461,9 +1461,13 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	if err != nil {
 		return err
 	}
-	issue, issueEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "reset projection", Author: "worker",
 	})
+	if err != nil {
+		return err
+	}
+	grantedIssue, issueEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "granted claim", Author: "worker"})
 	if err != nil {
 		return err
 	}
@@ -1482,6 +1486,12 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 		return err
 	}
 	principal := db.ClaimPrincipal{HolderInstanceUID: firstInstance, Holder: "holder", ClientKind: "agent"}
+	grantedPending, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+		ProjectID: project.ID, IssueRef: grantedIssue.UID, Principal: principal, ClaimKind: "hard",
+	})
+	if err != nil {
+		return err
+	}
 	if _, err := store.AcquireClaim(ctx, db.AcquireClaimParams{
 		ProjectID: project.ID, IssueRef: issue.UID, Principal: principal, ClaimKind: "hard",
 	}); err != nil {
@@ -1539,7 +1549,19 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	if err != nil {
 		return err
 	}
-	assert.EqualValues(t, 1, pendingCount)
+	assert.EqualValues(t, 2, pendingCount)
+	claimUID, err := uid.New()
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if err := store.ResolvePendingClaim(ctx, grantedPending.RequestUID, db.IssueClaim{
+		ClaimUID: claimUID, IssueUID: grantedIssue.UID, Holder: principal.Holder,
+		HolderInstanceUID: principal.HolderInstanceUID, ClientKind: principal.ClientKind,
+		ClaimKind: "hard", AcquiredAt: now, UpdatedAt: now, Revision: 1,
+	}); err != nil {
+		return err
+	}
 	requests, err := store.ListPendingClaimRequests(ctx, project.ID, 0)
 	if err != nil {
 		return err
@@ -1563,6 +1585,11 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	}
 	_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 	assert.ErrorIs(t, err, db.ErrNotFound)
+	status, err := store.ClaimStatusReadOnly(ctx, project.ID, grantedIssue.UID, now)
+	if err != nil {
+		return err
+	}
+	assert.True(t, status.Held)
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	if err != nil {
 		return err
