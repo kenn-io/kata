@@ -3841,6 +3841,31 @@ func TestStaleClaimSweepWaitsForDrainAdmission(t *testing.T) {
 	require.EqualValues(t, 1, count)
 }
 
+func TestTargetedSweepOnlySelectedSpoke(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	selected, selectedIssue, _ := createPendingClaimRetrySpoke(t, spoke.DB, "selected-spoke")
+	other, otherIssue, _ := createPendingClaimRetrySpoke(t, spoke.DB, "other-spoke")
+	for _, item := range []struct {
+		project db.Project
+		issue   db.Issue
+	}{{selected, selectedIssue}, {other, otherIssue}} {
+		params := pendingClaimParams(spoke.DB, item.project.ID, item.issue.UID, "client")
+		params.Now = time.Now().Add(-25 * time.Hour)
+		_, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+		require.NoError(t, err)
+	}
+	runner := &Runner{DB: spoke.DB, Credentials: newMoveCredentialStore()}
+	_, _, _, err := runner.runOnce(ctx, nil, map[int64]bool{selected.ID: true}, nil)
+	require.Error(t, err)
+	selectedCount, err := spoke.DB.CountPendingClaims(ctx, selected.ID)
+	require.NoError(t, err)
+	require.Zero(t, selectedCount)
+	otherCount, err := spoke.DB.CountPendingClaims(ctx, other.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, otherCount)
+}
+
 func TestStaleClaimSweepAdvancesPastLiveClaims(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
@@ -4268,7 +4293,7 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		spoke := testenv.New(t)
 		project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-pacing")
 		params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
-		params.Now = time.Now().Add(-24 * time.Hour)
+		params.Now = time.Now().Add(-time.Hour)
 		pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 		require.NoError(t, err)
 		calls := new(int)

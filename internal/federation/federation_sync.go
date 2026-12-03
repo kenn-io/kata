@@ -2064,6 +2064,9 @@ func (r *Runner) runOnce(
 	// creation, so the refused turn runs again after the others.
 	var awaiting []*awaitingMoveSource
 	for _, spoke := range spokes {
+		if len(only) > 0 && !only[spoke.binding.ProjectID] {
+			continue
+		}
 		var drain *activity.Lease
 		if r.DrainAdmission != nil {
 			var admitted bool
@@ -2093,8 +2096,7 @@ func (r *Runner) runOnce(
 			errs = append(errs, err)
 		}
 		started := retries.version(spoke.binding.ProjectID)
-		if (len(only) > 0 && !only[spoke.binding.ProjectID]) ||
-			r.retryBlocked(ctx, retries, spoke, credentialStore) {
+		if r.retryBlocked(ctx, retries, spoke, credentialStore) {
 			continue
 		}
 		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started)
