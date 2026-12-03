@@ -18,6 +18,14 @@ func reserveAttributionUIResetTx(ctx context.Context, tx db.Transaction, project
 	return err
 }
 
+func reserveFederationResetTx(ctx context.Context, tx db.Transaction, projectID int64) error {
+	var uid string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=?`, projectID).Scan(&uid); err != nil {
+		return err
+	}
+	return reserveAttributionUIResetTx(ctx, tx, uid)
+}
+
 func (d *Store) attributionUIResetAfter(ctx context.Context, afterID, projectID int64) (int64, error) {
 	args := []any{afterID}
 	query := `SELECT COALESCE(MAX(CAST(m.value AS BIGINT)),0) FROM meta m JOIN projects p ON m.key='attribution_ui_reset.'||p.uid WHERE CAST(m.value AS BIGINT)>?`

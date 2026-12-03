@@ -123,12 +123,21 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 	require.NoError(t, err)
 	require.Empty(t, poll().Events)
 	beforeReset := cursor
+	ui := writer.(db.UIStore)
+	before, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", ProjectUID: replica.UID})
+	require.NoError(t, err)
+	require.Len(t, before.Issues, 1)
 	if extraIssues == 0 {
 		err = writer.ResetFederatedProject(ctx, replica.ID, 0, 0)
 	} else {
 		err = writer.ResetFederatedProjectIfNoPendingPush(ctx, replica.ID, 0, 0, writer.InstanceUID(), beforeReset)
 	}
 	require.NoError(t, err)
+	after, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", ProjectUID: replica.UID, ReuseAuthorityCursor: &before.Cursor})
+	require.NoError(t, err)
+	require.Greater(t, after.Cursor, before.Cursor)
+	require.False(t, after.AuthorityReused)
+	require.Empty(t, after.Issues)
 	require.Empty(t, poll().Events)
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, AfterID: cursor + 100, Limit: 1000})
 	require.ErrorIs(t, err, db.ErrFederationCursorAhead)

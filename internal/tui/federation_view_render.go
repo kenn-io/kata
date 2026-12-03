@@ -7,11 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/api"
 	hubfederation "go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kit/tui/termtext"
@@ -726,239 +723,77 @@ func federationFooter(row FederationProjectStatus, width int) string {
 	return truncate(text, width)
 }
 
-const federationRestoreGuideURL = "https://katatracker.com/docs/operations/backup-restore/"
-
 func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int) string {
+	body := []string{
+		titleStyle.Render("kata / federation"),
+		subtleStyle.Render(federationHeaderLine(m)),
+		subtleStyle.Render(federationSelectedProjectLine(m)),
+		"",
+	}
 	if cursor < 0 || cursor >= len(rows) {
-		body := []string{
-			titleStyle.Render("kata / federation"),
-			subtleStyle.Render(federationHeaderLine(m)),
-			subtleStyle.Render(federationSelectedProjectLine(m)),
-			"",
-			subtleStyle.Render("no federation selected"),
-		}
+		body = append(body, subtleStyle.Render("no federation selected"))
 		if m.modal != modalNone {
 			body = append(body, "", renderAuxiliaryFooter(m, ""))
 		}
 		return strings.Join(fitFederationLines(body, m.height), "\n")
 	}
-	body, footer := federationDetailContent(m, rows[cursor])
-	return renderFederationDetailWindow(body, footer, m.height, m.federation.detailScroll)
-}
-
-// federationDetailScrollLimit is the last scroll offset that still fills the
-// body rows left between the header and the footer.
-func federationDetailScrollLimit(m Model) int {
-	rows := federationSpokeStatuses(m.federation.statuses)
-	cursor := clampFederationCursor(m.federation.cursor, rows)
-	if m.height <= 0 || cursor < 0 || cursor >= len(rows) {
-		return 0
+	row := rows[cursor]
+	if row.LastError != nil {
+		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(1, m.width))...)
+		body = append(body, "")
 	}
-	body, footer := federationDetailContent(m, rows[cursor])
-	return max(0, len(body)-(m.height-len(footer)-1))
-}
-
-func federationDetailContent(m Model, row FederationProjectStatus) (body, footer []string) {
-	narrow := m.width > 0 && m.width < 80
-	body = []string{titleStyle.Render("kata / federation")}
-	if !narrow {
-		body = append(body, subtleStyle.Render(truncate(federationHeaderLine(m), m.width)), subtleStyle.Render(truncate(federationSelectedProjectLine(m), m.width)), "")
+	if row.Embedding != nil {
+		body = append(body, federationEmbeddingLines(row.Embedding, m.width)...)
+		body = append(body, "")
 	}
-	add := func(lines ...string) {
-		for _, line := range lines {
-			body = append(body, federationFieldLines(line, m.width)...)
-		}
-	}
-	for _, line := range termtext.Wrap(sanitizeForLine(row.ProjectName), m.width) {
-		body = append(body, titleStyle.Render(line))
-	}
-	add("hub URL: "+sanitizeForLine(row.HubURL), "credential: "+sanitizeForLine(emptyDash(row.CredentialStatus)))
-	body = append(body, federationErrorLines(row, m.width, narrow)...)
-	body = append(body, "")
-	add(
-		fmt.Sprintf("pending push: %d", row.PendingPushCount),
-		fmt.Sprintf("pending claims: %d", row.PendingClaimCount),
-		fmt.Sprintf("live claims: %d", row.LiveClaimCount),
-		fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount),
-	)
-	for _, quarantine := range row.ActiveQuarantines {
-		add(fmt.Sprintf("quarantine #%d: %s events %d-%d at %s: %s", quarantine.ID, sanitizeForLine(quarantine.Direction), quarantine.FirstEventID, quarantine.LastEventID, quarantine.CreatedAt.UTC().Format("2006-01-02 15:04:05Z"), sanitizeForLine(quarantine.Error)))
-	}
-	add(
-		"reset blocker: "+sanitizeForLine(emptyDash(row.ResetBlocker)),
-		fmt.Sprintf("claim violations: %d unresolved, %d recent", row.UnresolvedViolationCount, row.RecentViolationCount),
-		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
-		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
-		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
-		"",
-		fmt.Sprintf("pull cursor: %d", row.PullCursorEventID),
-		fmt.Sprintf("push cursor: %d", row.PushCursorEventID),
-		fmt.Sprintf("pending push high water: %d", row.PendingPushHighWaterEventID),
+	body = append(body,
+		titleStyle.Render(sanitizeForLine(row.ProjectName)),
+		"hub URL: "+sanitizeForLine(row.HubURL),
 		fmt.Sprintf("hub project ID: %d", row.HubProjectID),
 		"hub project UID: "+sanitizeForLine(emptyDash(row.HubProjectUID)),
 		"actor: "+sanitizeForLine(emptyDash(row.BoundActor)),
 		"capabilities: "+sanitizeForLine(hubfederation.DisplayCapabilities(row.Capabilities)),
 		fmt.Sprintf("push enabled: %t", row.PushEnabled),
+		"credential: "+sanitizeForLine(emptyDash(row.CredentialStatus)),
 		fmt.Sprintf("allow_insecure: %t", row.AllowInsecure),
+		"",
+		fmt.Sprintf("pull cursor: %d", row.PullCursorEventID),
+		fmt.Sprintf("push cursor: %d", row.PushCursorEventID),
+		fmt.Sprintf("pending push: %d", row.PendingPushCount),
+		fmt.Sprintf("pending push high water: %d", row.PendingPushHighWaterEventID),
+		fmt.Sprintf("pending claims: %d", row.PendingClaimCount),
+		fmt.Sprintf("live claims: %d", row.LiveClaimCount),
+		fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount),
 	)
-	if row.Embedding != nil {
-		body = append(body, "")
-		body = append(body, federationEmbeddingLines(row.Embedding, m.width)...)
+	for _, quarantine := range row.ActiveQuarantines {
+		body = append(body, fmt.Sprintf(
+			"quarantine #%d: %s events %d-%d at %s: %s",
+			quarantine.ID,
+			sanitizeForLine(quarantine.Direction),
+			quarantine.FirstEventID,
+			quarantine.LastEventID,
+			quarantine.CreatedAt.UTC().Format("2006-01-02 15:04:05Z"),
+			sanitizeForLine(quarantine.Error),
+		))
 	}
-	if narrow {
-		return body, strings.Split(renderAuxiliaryFooter(m, "[↑↓] scroll  [esc] back\n[r] refresh  [q] quit  [?] help"), "\n")
-	}
-	return body, []string{renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help  [↑↓] scroll")}
-}
-
-// federationErrorLines wraps the last error under its label. Wide views hang
-// continuation lines under the error text; narrow views wrap at the edge.
-func federationErrorLines(row FederationProjectStatus, width int, narrow bool) []string {
-	paragraphs, guide := federationErrorParagraphs(row)
-	indent, wrapWidth := "            ", max(width-12, 1)
-	if narrow {
-		indent, wrapWidth = "", width
-	}
-	var lines []string
-	for i, paragraph := range paragraphs {
-		if i > 0 {
-			lines = append(lines, "")
-		}
-		wrapped := termtext.Wrap(paragraph, wrapWidth)
-		if narrow && i == 0 {
-			wrapped = termtext.Wrap("last error: "+paragraph, wrapWidth)
-		}
-		for j, line := range wrapped {
-			prefix := indent
-			if i == 0 && j == 0 && !narrow {
-				prefix = "last error: "
-			}
-			lines = append(lines, errorStyle.Render(prefix+line))
-		}
-	}
-	if guide {
-		lines = append(lines, "", indent+ansi.SetHyperlink(federationRestoreGuideURL)+errorStyle.Underline(true).Render("Restore guide")+ansi.ResetHyperlink())
-	}
-	return lines
-}
-
-// federationErrorParagraphs splits a restored-hub refusal into its message and
-// one paragraph per recovery case. It reports whether to link the restore
-// guide; the link target is fixed so hub text never reaches the terminal as a
-// hyperlink.
-func federationErrorParagraphs(row FederationProjectStatus) ([]string, bool) {
+	body = append(body,
+		"reset blocker: "+sanitizeForLine(emptyDash(row.ResetBlocker)),
+		fmt.Sprintf("claim violations: %d unresolved, %d recent", row.UnresolvedViolationCount, row.RecentViolationCount),
+		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
+		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
+		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
+	)
 	if row.LastError == nil {
-		return []string{"-"}, false
+		body = append(body, "last error: "+formatOptionalError(row))
 	}
-	paragraphs := []string{*row.LastError}
-	guide := false
-	if hubError, ok := hubfederation.ParseFederationHubError(*row.LastError); ok && hubError.Code == "federation_cursor_ahead" {
-		paragraphs[0] = hubError.Message
-		if prefix, _, hasPrefix := strings.Cut(*row.LastError, "\n"); hasPrefix {
-			paragraphs[0] = strings.TrimSuffix(prefix, ":") + ": " + hubError.Message
-		}
-		advice, _, hasGuide := strings.Cut(hubError.Hint, "Restore guide:")
-		guide = hasGuide
-		for paragraph := range strings.SplitSeq(strings.ReplaceAll(advice, ". If ", ".\nIf "), "\n") {
-			if paragraph = strings.TrimSpace(paragraph); paragraph != "" {
-				paragraphs = append(paragraphs, paragraph)
-			}
-		}
-	}
-	for i := range paragraphs {
-		paragraphs[i] = sanitizeForLine(paragraphs[i])
-	}
-	if row.LastErrorAt != nil {
-		paragraphs[0] = row.LastErrorAt.UTC().Format("2006-01-02 15:04:05Z") + ": " + paragraphs[0]
-	}
-	return paragraphs, guide
-}
-
-func renderFederationDetailWindow(body, footer []string, height, offset int) string {
-	if height <= 0 || len(body)+1+len(footer) <= height {
-		return strings.Join(append(append(body, ""), footer...), "\n")
-	}
-	if len(footer) >= height {
-		return strings.Join(footer[len(footer)-height:], "\n")
-	}
-	budget := height - len(footer) - 1
-	start := min(max(0, offset), len(body)-budget)
-	var visible []string
-	if body != nil {
-		visible = append(visible, body[start:start+budget]...)
-	}
-	marker := ""
-	if start+budget < len(body) {
-		marker = subtleStyle.Render("...")
-	}
-	return strings.Join(append(append(visible, marker), footer...), "\n")
+	body = append(body, "", renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help"))
+	return strings.Join(fitFederationLines(body, m.height), "\n")
 }
 
 func federationEmbeddingLines(status *api.FederationEmbeddingStatus, width int) []string {
 	var lines []string
 	for _, field := range status.DisplayFields() {
-		lines = append(lines, federationFieldLines(sanitizeForLine(field), width)...)
-	}
-	return lines
-}
-
-// federationFieldLines wraps a "label: value" field between words and hangs
-// continuation lines under the value. When a value word is too wide to sit
-// beside the label, continuation lines indent two cells instead, so a word
-// such as stored_unindexed=0 never splits.
-func federationFieldLines(field string, width int) []string {
-	if width <= 0 || runewidth.StringWidth(field) <= width {
-		return []string{field}
-	}
-	indent := 2
-	if label, value, ok := strings.Cut(field, ": "); ok {
-		indent = runewidth.StringWidth(label) + 2
-		for word := range strings.FieldsSeq(value) {
-			if runewidth.StringWidth(word) > width-indent {
-				indent = 2
-				break
-			}
-		}
-	}
-	if indent >= width {
-		indent = 0
-	}
-	var lines []string
-	line := ""
-	capacity := func() int {
-		if len(lines) == 0 {
-			return width
-		}
-		return width - indent
-	}
-	flush := func() {
-		if len(lines) > 0 {
-			line = strings.Repeat(" ", indent) + line
-		}
-		lines = append(lines, line)
-		line = ""
-	}
-	for word := range strings.FieldsSeq(field) {
-		if line != "" && runewidth.StringWidth(line)+1+runewidth.StringWidth(word) <= capacity() {
-			line += " " + word
-			continue
-		}
-		if line != "" {
-			flush()
-		}
-		for runewidth.StringWidth(word) > capacity() {
-			head := runewidth.Truncate(word, capacity(), "")
-			if head == "" {
-				_, size := utf8.DecodeRuneInString(word)
-				head = word[:size]
-			}
-			line, word = head, word[len(head):]
-			flush()
-		}
-		line = word
-	}
-	if line != "" {
-		flush()
+		lines = append(lines, wrapBody(sanitizeForLine(field), max(1, width))...)
 	}
 	return lines
 }
@@ -1000,4 +835,14 @@ func formatOptionalTime(t *time.Time) string {
 		return "-"
 	}
 	return t.UTC().Format("2006-01-02 15:04:05Z")
+}
+
+func formatOptionalError(row FederationProjectStatus) string {
+	if row.LastError == nil {
+		return "-"
+	}
+	if row.LastErrorAt == nil {
+		return sanitizeForLine(*row.LastError)
+	}
+	return row.LastErrorAt.UTC().Format("2006-01-02 15:04:05Z") + " " + sanitizeForLine(*row.LastError)
 }

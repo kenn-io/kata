@@ -100,7 +100,6 @@ func TestFederationView_EnterOpensSelectedStatusDetail(t *testing.T) {
 
 	require.Nil(t, cmd)
 	assert.Equal(t, federationModeDetail, out.federation.mode)
-	out.height = 0
 	rendered := stripANSI(renderFederation(out))
 	assert.Contains(t, rendered, "hub project UID")
 	assert.Contains(t, rendered, "pull cursor")

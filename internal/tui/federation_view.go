@@ -149,7 +149,6 @@ type federationState struct {
 	instance            InstanceInfo
 	statuses            []FederationProjectStatus
 	cursor              int
-	detailScroll        int
 	loading             bool
 	err                 error
 	gen                 uint64
@@ -417,7 +416,6 @@ func (m Model) routeFederationViewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.federation.mode = federationModeDetail
-		m.federation.detailScroll = 0
 		return m, nil
 	}
 	return m, nil
@@ -427,19 +425,6 @@ func (m Model) routeFederationDetailKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "backspace":
 		m.federation.mode = federationModeList
-		m.federation.detailScroll = 0
-		return m, nil
-	case "up", "down":
-		if m.height <= 0 {
-			return m, nil
-		}
-		limit := federationDetailScrollLimit(m)
-		m.federation.detailScroll = min(m.federation.detailScroll, limit)
-		if msg.String() == "up" {
-			m.federation.detailScroll = max(0, m.federation.detailScroll-1)
-		} else {
-			m.federation.detailScroll = min(limit, m.federation.detailScroll+1)
-		}
 		return m, nil
 	case "r":
 		m.federation.loading = true
