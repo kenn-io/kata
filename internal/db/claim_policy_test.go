@@ -2,9 +2,31 @@ package db
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestPendingClaimExpired(t *testing.T) {
+	now := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	ttl := int64(300)
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		age     time.Duration
+		expired bool
+	}{
+		{"hard at limit", "hard", 24 * time.Hour, false},
+		{"hard beyond limit", "hard", 24*time.Hour + time.Second, true},
+		{"timed before limit", "timed", 4 * time.Minute, false},
+		{"timed at limit", "timed", 5 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pending := PendingClaimRequest{ClaimKind: tc.kind, TTLSeconds: &ttl, RequestedAt: now.Add(-tc.age)}
+			assert.Equal(t, tc.expired, PendingClaimExpired(pending, now))
+		})
+	}
+}
 
 func TestSameClaimGateHolderPreservesLegacyClientKindCompatibility(t *testing.T) {
 	claim := IssueClaim{Holder: "worker", HolderInstanceUID: "instance", ClientKind: "old-cli"}

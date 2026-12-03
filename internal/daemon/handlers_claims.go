@@ -345,6 +345,7 @@ func handleClaimAcquire(
 				TTL:       ttlDuration(body.TTLSeconds),
 				Purpose:   strings.TrimSpace(body.Purpose),
 				Now:       time.Now().UTC(),
+				QueuedAge: time.Duration(min(max(body.QueuedAgeSeconds, 0), int64(24*60*60+1))) * time.Second,
 			})
 			if enqueueErr != nil {
 				return api.ClaimActionResponseBody{}, claimAPIError(enqueueErr)

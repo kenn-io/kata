@@ -375,6 +375,9 @@ components:
           type: string
         purpose:
           type: string
+        queued_age_seconds:
+          format: int64
+          type: integer
         reason:
           type: string
         ttl_seconds:

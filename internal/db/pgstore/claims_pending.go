@@ -44,8 +44,14 @@ func (s *Store) EnqueuePendingClaim(ctx context.Context, input db.PendingClaimPa
 		}
 		existing, err := activePendingClaimRequestTx(ctx, tx, issue.UID, input.Principal, true)
 		if err == nil {
-			output = existing
-			return nil
+			if !db.PendingClaimExpired(existing, now) {
+				output = existing
+				return nil
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE pending_claim_requests SET rejected_at=$1, last_attempt_at=$1, last_error=$2 WHERE request_uid=$3`, storedTime(now), "set aside: waited past limit", existing.RequestUID); err != nil {
+				return mapSQLError(err, nil)
+			}
+			err = db.ErrNotFound
 		}
 		if !errors.Is(err, db.ErrNotFound) {
 			return err
@@ -63,7 +69,7 @@ ON CONFLICT (issue_uid, holder_instance_uid, holder, client_kind)
   WHERE rejected_at IS NULL AND resolved_at IS NULL
 DO NOTHING RETURNING id`, requestUID, issue.ProjectID, issue.ID, issue.UID,
 			input.Principal.Holder, input.Principal.HolderInstanceUID, input.Principal.ClientKind,
-			input.ClaimKind, ttlSeconds, input.Purpose, storedTime(now)).Scan(&id)
+			input.ClaimKind, ttlSeconds, input.Purpose, storedTime(now.Add(-input.QueuedAge))).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			output, err = activePendingClaimRequestTx(ctx, tx, issue.UID, input.Principal, true)
 			return err

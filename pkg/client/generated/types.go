@@ -363,6 +363,7 @@ type ClaimActionBody struct {
 	ClientKind           *string        `json:"client_kind,omitempty"`
 	Holder               *string        `json:"holder,omitempty"`
 	Purpose              *string        `json:"purpose,omitempty"`
+	QueuedAgeSeconds     *int64         `json:"queued_age_seconds,omitempty"`
 	Reason               *string        `json:"reason,omitempty"`
 	TTLSeconds           *int64         `json:"ttl_seconds,omitempty"`
 	AdditionalProperties map[string]any `json:"-"`
@@ -422,6 +423,12 @@ func (c *ClaimActionBody) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "purpose")
 	}
+	if raw, found := object["queued_age_seconds"]; found {
+		if err := json.Unmarshal(raw, &c.QueuedAgeSeconds); err != nil {
+			return fmt.Errorf("error reading 'queued_age_seconds': %w", err)
+		}
+		delete(object, "queued_age_seconds")
+	}
 	if raw, found := object["reason"]; found {
 		if err := json.Unmarshal(raw, &c.Reason); err != nil {
 			return fmt.Errorf("error reading 'reason': %w", err)
@@ -480,6 +487,12 @@ func (c ClaimActionBody) MarshalJSON() ([]byte, error) {
 		object["purpose"], err = json.Marshal(c.Purpose)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'purpose': %w", err)
+		}
+	}
+	if c.QueuedAgeSeconds != nil {
+		object["queued_age_seconds"], err = json.Marshal(c.QueuedAgeSeconds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'queued_age_seconds': %w", err)
 		}
 	}
 	if c.Reason != nil {

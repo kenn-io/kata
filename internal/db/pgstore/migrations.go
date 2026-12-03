@@ -98,6 +98,9 @@ var issueMetadataIndexMigrationSQL string
 //go:embed migrations/000057_claim_acceptance.up.sql
 var claimAcceptanceMigrationSQL string
 
+//go:embed migrations/000058_pending_claim_set_aside.up.sql
+var pendingClaimSetAsideMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -166,6 +169,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 54, ToVersion: 55, Name: "000055_federation_local_event_fence.up.sql", SQL: federationLocalEventFenceMigrationSQL},
 	{FromVersion: 55, ToVersion: 56, Name: "000056_issue_metadata_index.up.sql", SQL: issueMetadataIndexMigrationSQL},
 	{FromVersion: 56, ToVersion: 57, Name: "000057_claim_acceptance.up.sql", SQL: claimAcceptanceMigrationSQL},
+	{FromVersion: 57, ToVersion: 58, Name: "000058_pending_claim_set_aside.up.sql", SQL: pendingClaimSetAsideMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

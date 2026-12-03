@@ -63,6 +63,12 @@ and cannot migrate. Preserve those properties in every future migration.
 See [PostgreSQL operations](../operations/postgres.md) for the production
 upgrade ceremony and role grants.
 
+## Schema 58: set aside queued claims
+
+Schema 58 sets aside requests pending at upgrade so a request whose earlier
+relay wait was unrecorded cannot create a late grant. Active requesters can ask
+again. Run `kata storage postgres migrate` with schema-owner credentials.
+
 ## Schema 57: accepted federation claims
 
 Schema 57 records accepted claims separately and prevents older binaries from

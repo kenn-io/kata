@@ -2061,6 +2061,9 @@ func (r *Runner) runOnce(
 	// creation, so the refused turn runs again after the others.
 	var awaiting []*awaitingMoveSource
 	for _, spoke := range spokes {
+		if err := setAsideStalePendingClaims(ctx, r.DB, spoke.binding.ProjectID, validateLease); err != nil {
+			errs = append(errs, err)
+		}
 		started := retries.version(spoke.binding.ProjectID)
 		if (len(only) > 0 && !only[spoke.binding.ProjectID]) ||
 			r.retryBlocked(ctx, retries, spoke, credentialStore) {
@@ -2133,6 +2136,37 @@ func (r *Runner) runOnce(
 		}
 	}
 	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+}
+
+func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID int64, validateLease func(context.Context) error) (err error) {
+	pending, err := store.ListPendingClaimRequests(ctx, projectID, federationPollLimit)
+	if err != nil {
+		return err
+	}
+	rejected := false
+	defer func() {
+		if rejected {
+			if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+				err = errors.Join(err, leaseErr)
+				return
+			}
+			err = errors.Join(err, store.MaterializeFederatedProject(ctx, projectID))
+		}
+	}()
+	now := time.Now().UTC()
+	for _, request := range pending {
+		if !db.PendingClaimExpired(request, now) {
+			continue
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if err := store.RejectPendingClaim(ctx, request.RequestUID, "set aside: waited past limit", now); err != nil {
+			return err
+		}
+		rejected = true
+	}
+	return nil
 }
 
 // retryBlocked reports whether a retry schedule holds the spoke back from this
@@ -2707,6 +2741,13 @@ func retryPendingClaim(
 	pending db.PendingClaimRequest,
 	validateLease func(context.Context) error,
 ) (bool, error) {
+	now := time.Now().UTC()
+	if db.PendingClaimExpired(pending, now) {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return false, err
+		}
+		return rejectPendingClaim(ctx, store, pending.RequestUID, "set aside: waited past limit", now)
+	}
 	incoming := db.ClaimPrincipal{
 		HolderInstanceUID: pending.HolderInstanceUID,
 		Holder:            pending.Holder,
@@ -2722,10 +2763,11 @@ func retryPendingClaim(
 	remapToIncoming := binding.Role == db.FederationRoleSpoke && binding.RelayConfig != nil &&
 		incoming.HolderInstanceUID != store.InstanceUID()
 	req := ClaimRequest{
-		Holder:     upstream.Holder,
-		ClientKind: upstream.ClientKind,
-		ClaimKind:  pending.ClaimKind,
-		Purpose:    pending.Purpose,
+		Holder:           upstream.Holder,
+		ClientKind:       upstream.ClientKind,
+		ClaimKind:        pending.ClaimKind,
+		Purpose:          pending.Purpose,
+		QueuedAgeSeconds: int64(max(0, now.Sub(pending.RequestedAt)) / time.Second),
 	}
 	if pending.TTLSeconds != nil {
 		req.TTLSeconds = *pending.TTLSeconds
@@ -2737,7 +2779,7 @@ func retryPendingClaim(
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return false, leaseErr
 	}
-	now := time.Now().UTC()
+	now = time.Now().UTC()
 	if err != nil {
 		message := err.Error()
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {

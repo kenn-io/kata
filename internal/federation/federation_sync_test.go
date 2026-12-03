@@ -3649,11 +3649,11 @@ func TestPendingClaimRetryResolvesAfterHubReconnectWithFreshTimedTTL(t *testing.
 		ClaimKind: "timed",
 		TTL:       5 * time.Minute,
 		Purpose:   "edit",
-		Now:       time.Now().UTC().Add(-8 * 24 * time.Hour),
+		Now:       time.Now().UTC().Add(-2 * time.Minute),
 	})
 	require.NoError(t, err)
 
-	// The issue must reach the hub before the eight-day-old claim is retried.
+	// The issue must reach the hub before the claim is retried.
 	retryStart := time.Now().UTC()
 	err = (&Runner{DB: spoke.DB}).RunOnce(ctx)
 	require.NoError(t, err)
@@ -3723,6 +3723,64 @@ func TestPendingClaimRetryResolvesClaimOnlyResponseFromOlderHub(t *testing.T) {
 	assert.Equal(t, "legacy-client", status.Claim.Holder)
 }
 
+func TestPendingClaimRetrySetsAsideExpiredRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind string
+		age  time.Duration
+	}{
+		{"hard", "hard", 25 * time.Hour},
+		{"timed", "timed", 6 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			spoke := testenv.New(t)
+			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "expired-claim")
+			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+			params.ClaimKind = tc.kind
+			params.TTL = 5 * time.Minute
+			params.Now = time.Now().Add(-tc.age)
+			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+			require.NoError(t, err)
+			called := false
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			t.Cleanup(hub.Close)
+			client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
+			require.NoError(t, err)
+			_, err = retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil)
+			require.NoError(t, err)
+			assert.False(t, called)
+			requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+			require.NoError(t, err)
+			require.Empty(t, requests)
+		})
+	}
+}
+
+func TestRunnerSetsAsideExpiredClaimBeforeCredentialGate(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, _ := createPendingClaimRetrySpoke(t, spoke.DB, "claim-expiry-gate")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+	params.Now = time.Now().Add(-25 * time.Hour)
+	_, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	require.NoError(t, spoke.DB.ResetFederatedProject(ctx, project.ID, 1, 0))
+	runner := &Runner{DB: spoke.DB, Credentials: newMoveCredentialStore()}
+	require.Error(t, runner.RunOnce(ctx))
+	requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Empty(t, requests)
+	count, err := spoke.DB.CountPendingClaims(ctx, project.ID)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	_, err = spoke.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
 func TestPendingClaimRetryHubAnswers(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -3764,7 +3822,7 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 			} else {
 				require.Empty(t, requests)
 				if tc.status == http.StatusForbidden {
-					assertPendingRejectedWithError(t, spoke.DB, pending.RequestUID, "waited 7 days")
+					assertPendingRejectedWithError(t, spoke.DB, pending.RequestUID, "set aside: waited past limit")
 				}
 			}
 		})
@@ -3961,7 +4019,7 @@ func TestAcceptedClaimRetainsIssueDuringRefusal(t *testing.T) {
 			spoke := testenv.New(t)
 			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "accepted-claim")
 			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
-			params.Now = time.Now().Add(-8 * 24 * time.Hour)
+			params.Now = time.Now().Add(-time.Hour)
 			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 			require.NoError(t, err)
 			require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
@@ -4015,7 +4073,7 @@ func TestPendingClaimRetryRecovery(t *testing.T) {
 			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-recovery")
 			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "worker")
 			if tc.old {
-				params.Now = time.Now().Add(-8 * 24 * time.Hour)
+				params.Now = time.Now().Add(-time.Hour)
 			}
 			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 			require.NoError(t, err)
@@ -4073,7 +4131,7 @@ func TestFederationRunnerRunOnceKeepsClaimRetryErrorWhenPullSucceeds(t *testing.
 	t.Setenv("KATA_HOME", spoke.Home)
 	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-refusal")
 	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
-	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	params.Now = time.Now().Add(-time.Hour)
 	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 	require.NoError(t, err)
 	require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))

@@ -678,14 +678,15 @@ type ClaimActionRequest struct {
 // holder_instance_uid is intentionally absent; the daemon derives it from the
 // resolved local or federation principal.
 type ClaimActionBody struct {
-	_          struct{} `json:"-" additionalProperties:"true"`
-	Holder     string   `json:"holder,omitempty"`
-	ClientKind string   `json:"client_kind,omitempty"`
-	ClaimKind  string   `json:"claim_kind,omitempty"`
-	TTLSeconds int64    `json:"ttl_seconds,omitempty,omitzero"`
-	Purpose    string   `json:"purpose,omitempty"`
-	Reason     string   `json:"reason,omitempty"`
-	Actor      string   `json:"actor,omitempty"`
+	_                struct{} `json:"-" additionalProperties:"true"`
+	Holder           string   `json:"holder,omitempty"`
+	ClientKind       string   `json:"client_kind,omitempty"`
+	ClaimKind        string   `json:"claim_kind,omitempty"`
+	TTLSeconds       int64    `json:"ttl_seconds,omitempty,omitzero"`
+	QueuedAgeSeconds int64    `json:"queued_age_seconds,omitempty,omitzero"`
+	Purpose          string   `json:"purpose,omitempty"`
+	Reason           string   `json:"reason,omitempty"`
+	Actor            string   `json:"actor,omitempty"`
 }
 
 // ClaimStatusRequest reads the currently live claim for one issue.
