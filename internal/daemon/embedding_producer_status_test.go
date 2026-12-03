@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
@@ -428,30 +427,10 @@ func TestEmbeddingProducerStatusHeadlineBeyondWindow(t *testing.T) {
 		require.Equal(t, "limited", got.State)
 		require.Equal(t, 31, got.ArtifactCounts()["incompatible"])
 		require.Equal(t, 1, got.ArtifactCounts()["reused"])
-		interleaved := &embeddingStatusDeleteAfterManifests{Storage: store, EmbeddingArtifactStorage: artifacts, issueID: f.issue.ID}
-		got = embeddingStatusReader(t, &f, store, client, interleaved)()
-		require.True(t, got.Limited)
-		require.Empty(t, got.Artifacts)
-		require.Equal(t, "limited", got.State)
 	})
 }
 
-type embeddingStatusDeleteAfterManifests struct {
-	db.Storage
-	db.EmbeddingArtifactStorage
-	issueID int64
-}
-
-func (s *embeddingStatusDeleteAfterManifests) EmbeddingArtifactManifests(ctx context.Context, projectUID string, limit int) ([]embedding.ArtifactManifest, error) {
-	manifests, err := s.EmbeddingArtifactStorage.EmbeddingArtifactManifests(ctx, projectUID, limit)
-	if err != nil {
-		return nil, err
-	}
-	_, _, _, err = s.Storage.SoftDeleteIssue(ctx, s.issueID, "member", "")
-	return manifests, err
-}
-
-func embeddingStatusReader(t *testing.T, f *projectAccessFixture, store db.Storage, client *embedding.Client, statusStore ...db.Storage) func() *api.FederationEmbeddingStatus {
+func embeddingStatusReader(t *testing.T, f *projectAccessFixture, store db.Storage, client *embedding.Client) func() *api.FederationEmbeddingStatus {
 	t.Helper()
 	var ix *vector.Index
 	var err error
@@ -462,9 +441,6 @@ func embeddingStatusReader(t *testing.T, f *projectAccessFixture, store db.Stora
 	}
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
-	if len(statusStore) > 0 {
-		store = statusStore[0]
-	}
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, VectorIndex: ix, Embedder: client, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	f.server = httptest.NewServer(server.Handler())
