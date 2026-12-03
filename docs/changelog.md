@@ -7,6 +7,10 @@ last_edited: 2026-12-01
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
+## Unreleased
+
+- Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
+
 ## 0.25.0
 <small>2026-12-02</small>
 

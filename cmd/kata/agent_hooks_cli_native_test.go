@@ -349,3 +349,248 @@ func TestAgentHooksCLIStatusRejectsUnsupportedConfigFlag(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestAgentHookDryRunDoesNotPublish(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	workspace := t.TempDir()
+	resetFlags(t)
+	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--local", "--workspace", workspace, "--attention", "--dry", "--json")
+	require.NoError(t, err)
+	require.Contains(t, out, `"dry_run":true`)
+	require.Contains(t, out, `"action":"create"`)
+	_, err = os.Stat(filepath.Join(workspace, ".codex"))
+	require.True(t, os.IsNotExist(err))
+	_, err = os.Stat(filepath.Join(home, ".codex", "hooks.json"))
+	require.True(t, os.IsNotExist(err))
+}
+
+func TestAgentHookDryRunMatchesApply(t *testing.T) {
+	for _, target := range []string{"codex", "pi"} {
+		t.Run(target, func(t *testing.T) {
+			home := isolateAgentHookHomes(t)
+			t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi-runtime"))
+			workspace := t.TempDir()
+			for _, verb := range []string{"install", "uninstall"} {
+				args := []string{"agent-hook", verb, target, "--attention", "--workspace", workspace, "--json"}
+				if verb == "install" {
+					args = append(args, "--executable", os.Args[0])
+				}
+				resetFlags(t)
+				preview, _, err := executeAgentHook(t, strings.NewReader(""), append(args, "--dry")...)
+				require.NoError(t, err)
+				var dry struct {
+					DryRun  bool                `json:"dry_run"`
+					Results []agentHookMutation `json:"results"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(preview), &dry))
+				require.True(t, dry.DryRun)
+				require.Len(t, dry.Results, 1)
+				require.True(t, dry.Results[0].Changed)
+				require.NotEmpty(t, dry.Results[0].Changes)
+				resetFlags(t)
+				applied, _, err := executeAgentHook(t, strings.NewReader(""), args...)
+				require.NoError(t, err)
+				var real struct {
+					Results []agentHookMutation `json:"results"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(applied), &real))
+				require.Equal(t, dry.Results[0].Changed, real.Results[0].Changed)
+				require.Equal(t, dry.Results[0].State, real.Results[0].State)
+				require.Nil(t, real.Results[0].Changes)
+				predicted := dry.Results[0].After
+				resetFlags(t)
+				again, _, err := executeAgentHook(t, strings.NewReader(""), append(args, "--dry")...)
+				require.NoError(t, err)
+				require.NoError(t, json.Unmarshal([]byte(again), &dry))
+				require.False(t, dry.Results[0].Changed)
+				require.Equal(t, predicted, dry.Results[0].Before)
+			}
+		})
+	}
+}
+
+func TestAgentHookDryRunValidatesAndDoesNotPrompt(t *testing.T) {
+	isolateAgentHookHomes(t)
+	workspace := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.Symlink(outside, filepath.Join(workspace, ".codex")))
+	resetFlags(t)
+	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--local", "--workspace", workspace, "--dry")
+	require.ErrorContains(t, err, "outside project root")
+	entries, err := os.ReadDir(outside)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+func TestAgentHookDryRunMuseConsent(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	input := strings.NewReader("y\n")
+	out, diagnostic, err := runMuseSetup(t, true, input, "muse", "--dry", "--executable", os.Args[0])
+	require.NoError(t, err)
+	require.Empty(t, diagnostic)
+	require.Equal(t, 2, input.Len())
+	require.Contains(t, out, "partial")
+	require.Contains(t, out, "--managed-attention")
+	_, err = os.Stat(filepath.Join(home, ".config", "muse"))
+	require.True(t, os.IsNotExist(err))
+	out, diagnostic, err = runMuseSetup(t, true, unreadableHookInput{}, "muse", "--managed-attention", "--dry", "--executable", os.Args[0])
+	require.NoError(t, err)
+	require.Empty(t, diagnostic)
+	require.Contains(t, out, "managed_hooks_env_vars")
+	require.Contains(t, out, "KATA_AUTH_TOKEN")
+	require.Contains(t, out, "create "+filepath.Join(home, ".config", "muse", "settings.json"))
+	require.Contains(t, out, "create "+filepath.Join(home, ".config", "muse", "kata-managed-hooks.json"))
+	_, err = os.Stat(filepath.Join(home, ".config", "muse"))
+	require.True(t, os.IsNotExist(err))
+}
+
+func TestAgentHookDryRunDuplicateDestinations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new", "config")
+	plan := nativeAgentHookPlan{Changes: []nativeAgentHookChange{{Path: path}, {Path: path}}}
+	_, _, err := prepareNativeAgentHookPlan(plan)
+	require.ErrorContains(t, err, "duplicate native hook artifact")
+	require.NoDirExists(t, filepath.Dir(path))
+}
+
+func TestAgentHookDryRunOpenCodeProbe(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	_, marker := installOpenCodeVersionFixture(t, "printf '2.0.0\\n'")
+	resetFlags(t)
+	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "opencode", "--dry", "--executable", os.Args[0], "--json")
+	require.NoError(t, err)
+	require.Contains(t, out, `"api":"v2"`)
+	before, err := os.ReadFile(marker) //nolint:gosec // G304: synthetic probe marker.
+	require.NoError(t, err)
+	require.Contains(t, string(before), "probe")
+	require.NoDirExists(t, filepath.Join(home, ".config", "opencode"))
+	resetFlags(t)
+	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "opencode", "--dry", "--api", "v1", "--executable", os.Args[0])
+	require.Error(t, err)
+	before, err = os.ReadFile(marker) //nolint:gosec // G304: synthetic probe marker.
+	require.NoError(t, err)
+	resetFlags(t)
+	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "opencode", "--dry")
+	require.NoError(t, err)
+	after, err := os.ReadFile(marker) //nolint:gosec // G304: synthetic probe marker.
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
+func TestAgentHookDryRunOutputModes(t *testing.T) {
+	isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	for _, mode := range []string{"human", "agent"} {
+		resetFlags(t)
+		args := []string{"agent-hook", "install", "codex", "--local", "--workspace", dir, "--dry"}
+		if mode == "agent" {
+			args = append(args, "--agent")
+		}
+		out, _, err := executeAgentHook(t, strings.NewReader(""), args...)
+		require.NoError(t, err)
+		if mode == "agent" {
+			require.Contains(t, out, "dry_run=true")
+			require.Contains(t, out, "change=create path=")
+		} else {
+			require.Contains(t, out, "would install")
+		}
+	}
+}
+
+func TestAgentHookDryRunHumanListsFileActions(t *testing.T) {
+	isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	resetFlags(t)
+	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "codex", "--local", "--workspace", dir, "--dry")
+	require.NoError(t, err)
+	require.Contains(t, out, "create "+filepath.Join(dir, ".codex", "hooks.json"))
+}
+
+func TestAgentHookDryRunMuseWarningOnlyForPolicyChange(t *testing.T) {
+	isolateAgentHookHomes(t)
+	_, _, err := runMuseSetup(t, false, unreadableHookInput{}, "muse", "--managed-attention", "--executable", os.Args[0])
+	require.NoError(t, err)
+	out, _, err := runMuseSetup(t, false, unreadableHookInput{}, "muse", "--managed-attention", "--dry", "--executable", os.Args[0])
+	require.NoError(t, err)
+	require.NotContains(t, out, "Would configure the user-wide")
+}
+
+func TestAgentHookDryRunMusePartialIsProspective(t *testing.T) {
+	isolateAgentHookHomes(t)
+	out, _, err := runMuseSetup(t, true, unreadableHookInput{}, "muse", "--dry", "--executable", os.Args[0])
+	require.NoError(t, err)
+	require.Contains(t, out, "would configure contract")
+	require.NotContains(t, out, "contract configured;")
+}
+
+func TestAgentHookDryRunTextProfile(t *testing.T) {
+	isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	for _, mode := range []string{"human", "agent"} {
+		for _, attention := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/attention=%t", mode, attention), func(t *testing.T) {
+				resetFlags(t)
+				args := []string{"agent-hook", "install", "codex", "--local", "--workspace", dir, "--dry"}
+				if mode == "agent" {
+					args = append(args, "--agent")
+				}
+				if !attention {
+					args = append(args, "--contract-only")
+				}
+				out, _, err := executeAgentHook(t, strings.NewReader(""), args...)
+				require.NoError(t, err)
+				for _, expected := range []string{"scope=project", "selected_contract=true", fmt.Sprintf("selected_attention=%t", attention), "before_contract=false", "before_attention_start=false", "before_attention_end=false", "after_contract=true", fmt.Sprintf("after_attention_start=%t", attention), fmt.Sprintf("after_attention_end=%t", attention)} {
+					require.Contains(t, out, expected)
+				}
+			})
+		}
+	}
+}
+
+func TestAgentHookDryRunTextProfileOpenCodeAPI(t *testing.T) {
+	isolateAgentHookHomes(t)
+	installOpenCodeVersionFixture(t, "printf '2.0.0\\n'")
+	for _, mode := range []string{"human", "agent"} {
+		resetFlags(t)
+		args := []string{"agent-hook", "install", "opencode", "--dry", "--executable", os.Args[0]}
+		if mode == "agent" {
+			args = append(args, "--agent")
+		}
+		out, _, err := executeAgentHook(t, strings.NewReader(""), args...)
+		require.NoError(t, err)
+		require.Contains(t, out, "api=v2")
+	}
+}
+
+func TestAgentHookDryRunOpenCodePartialRemovalWithoutRegistration(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installOpenCodeVersionFixture(t, "printf '2.0.0\\n'")
+	resetFlags(t)
+	_, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "install", "opencode", "--attention", "--executable", os.Args[0])
+	require.NoError(t, err)
+	cfg := filepath.Join(home, ".config", "opencode", "opencode.json")
+	require.NoError(t, os.WriteFile(cfg, []byte("{}\n"), 0600))
+	resetFlags(t)
+	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "opencode", "--contract-only", "--dry", "--json")
+	require.NoError(t, err)
+	var report struct {
+		Results []agentHookMutation `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.Len(t, report.Results, 1)
+	require.False(t, report.Results[0].Before.AttentionStart)
+	require.False(t, report.Results[0].After.AttentionStart)
+	resetFlags(t)
+	_, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "opencode", "--contract-only")
+	require.NoError(t, err)
+	resetFlags(t)
+	out, _, err = executeAgentHook(t, strings.NewReader(""), "agent-hook", "status", "opencode", "--json")
+	require.NoError(t, err)
+	var status struct {
+		Harnesses []struct {
+			Configured agentHookConfigured `json:"configured"`
+		} `json:"harnesses"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &status))
+	require.Len(t, status.Harnesses, 1)
+	require.False(t, status.Harnesses[0].Configured.AttentionStart)
+}

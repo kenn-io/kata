@@ -406,6 +406,20 @@ kata agent-hook uninstall codex
 kata agent-hook uninstall --all
 ```
 
+Pass `--dry` to preview install or uninstall without
+writing files or prompting. JSON reports each planned path and action without
+printing config contents. Install previews still run the bounded `opencode
+--version` probe when OpenCode is selected. A preview cannot guarantee later
+writability or protect against subsequent edits. JSON output has an `action`, a
+`dry_run` boolean, and `results`. Each preview result has `changes`, an array
+of `{path, action}` objects whose action is `create`, `update`, `remove`, or
+`unchanged`. Paths may include existing files; config contents are never shown.
+Preview results also report `scope`, the `selected` contract and attention
+components, and `before` and `after` configured coverage when inspected.
+OpenCode previews include the detected `api` when available. Human and agent
+output show the same profile. Non-preview results omit `changes`. Muse attention previews require
+`--managed-attention` to include its user-wide forwarding policy change.
+
 User scope is the default; pass `--local` or `--scope project` to target the
 workspace instead. A bare `install` discovers configured native agents, and
 `--all` follows the same rule. Dedicated provider configuration directories
