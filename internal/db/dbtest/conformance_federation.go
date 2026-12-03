@@ -1487,11 +1487,15 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	}); err != nil {
 		return err
 	}
-	if _, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+	pending, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 		ProjectID: project.ID, IssueRef: issue.UID,
 		Principal: db.ClaimPrincipal{HolderInstanceUID: secondInstance, Holder: "waiting", ClientKind: "cli"},
 		ClaimKind: "hard",
-	}); err != nil {
+	})
+	if err != nil {
+		return err
+	}
+	if err := store.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().UTC()); err != nil {
 		return err
 	}
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
@@ -1520,8 +1524,9 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 		store.InstanceUID(), issueEvent.ID); err != nil {
 		return fmt.Errorf("reset acknowledged projection: %w", err)
 	}
-	_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	if _, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes); err != nil {
+		return fmt.Errorf("reset removed pending claim issue: %w", err)
+	}
 	if _, err := store.IssueByUID(ctx, otherIssue.UID, db.IncludeDeletedYes); err != nil {
 		return fmt.Errorf("reset removed other project issue: %w", err)
 	}
@@ -1534,7 +1539,30 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	if err != nil {
 		return err
 	}
-	assert.Zero(t, pendingCount)
+	assert.EqualValues(t, 1, pendingCount)
+	requests, err := store.ListPendingClaimRequests(ctx, project.ID, 0)
+	if err != nil {
+		return err
+	}
+	require.Len(t, requests, 1)
+	assert.True(t, requests[0].AcceptedUpstream)
+	if err := store.MaterializeFederatedProject(ctx, project.ID); err != nil {
+		return err
+	}
+	requests, err = store.ListPendingClaimRequests(ctx, project.ID, 0)
+	if err != nil {
+		return err
+	}
+	require.Len(t, requests, 1)
+	assert.True(t, requests[0].AcceptedUpstream)
+	if err := store.RejectPendingClaim(ctx, pending.RequestUID, "denied", time.Now().UTC()); err != nil {
+		return err
+	}
+	if err := store.MaterializeFederatedProject(ctx, project.ID); err != nil {
+		return err
+	}
+	_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+	assert.ErrorIs(t, err, db.ErrNotFound)
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	if err != nil {
 		return err

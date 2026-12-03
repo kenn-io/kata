@@ -156,18 +156,19 @@ func clearFederatedProjectionTx(ctx context.Context, tx *sql.Tx, projectID int64
 		}
 	}
 
+	// Delete terminal requests first so the remaining rows protect their issues.
 	statements := []struct {
 		query string
 		args  []any
 	}{
-		{`DELETE FROM pending_claim_requests WHERE project_id=$1`, []any{projectID}},
+		{`DELETE FROM pending_claim_requests WHERE project_id=$1 AND (resolved_at IS NOT NULL OR rejected_at IS NOT NULL)`, []any{projectID}},
 		{`DELETE FROM issue_claims WHERE project_id=$1`, []any{projectID}},
 		{`DELETE FROM issue_labels WHERE issue_id IN (SELECT id FROM issues WHERE project_id=$1)`, []any{projectID}},
 		{`DELETE FROM comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id=$1)`, []any{projectID}},
 		{`DELETE FROM links
 WHERE from_issue_id IN (SELECT id FROM issues WHERE project_id=$1)
    OR to_issue_id IN (SELECT id FROM issues WHERE project_id=$1)`, []any{projectID}},
-		{`DELETE FROM issues WHERE project_id=$1`, []any{projectID}},
+		{`DELETE FROM issues WHERE project_id=$1 AND NOT EXISTS (SELECT 1 FROM pending_claim_requests r WHERE r.issue_id=issues.id)`, []any{projectID}},
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement.query, statement.args...); err != nil {

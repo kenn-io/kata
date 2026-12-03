@@ -2719,7 +2719,10 @@ func retryPendingClaim(
 			otherRefusal := statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 && statusErr.StatusCode != http.StatusForbidden && statusErr.StatusCode != http.StatusConflict && statusErr.StatusCode != http.StatusTooManyRequests && !waiting
 			waiting = waiting || otherRefusal
 			if waiting && !pending.AcceptedUpstream && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
-				return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
+				if err := store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now); err != nil {
+					return err
+				}
+				return store.MaterializeFederatedProject(ctx, binding.ProjectID)
 			}
 			if !waiting && (statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict) {
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)

@@ -738,7 +738,7 @@ func TestResetFederatedProjectIfNoPendingPushAllowsAckedLocalEvents(t *testing.T
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
-func TestResetFederatedProjectClearsClaimProjectionState(t *testing.T) {
+func TestResetFederatedProjectPreservesPendingClaims(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
 	other, err := d.CreateProject(ctx, "other")
@@ -760,15 +760,15 @@ func TestResetFederatedProjectClearsClaimProjectionState(t *testing.T) {
 	err = d.ResetFederatedProject(ctx, p.ID, 20, 19)
 
 	require.NoError(t, err)
-	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 0)
+	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 1)
 	assertClaimProjectionCounts(ctx, t, d, other.ID, 1, 1)
 	_, err = d.IssueByUID(ctx, targetIssue.UID, db.IncludeDeletedYes)
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	require.NoError(t, err)
 	_, err = d.IssueByUID(ctx, otherIssue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 }
 
-func TestResetFederatedProjectIfNoPendingPushClearsClaimProjectionState(t *testing.T) {
+func TestResetFederatedProjectIfNoPendingPushPreservesPendingClaims(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
 	other, err := d.CreateProject(ctx, "other")
@@ -799,10 +799,10 @@ func TestResetFederatedProjectIfNoPendingPushClearsClaimProjectionState(t *testi
 	err = d.ResetFederatedProjectIfNoPendingPush(ctx, p.ID, 20, 19, d.InstanceUID(), evt.ID)
 
 	require.NoError(t, err)
-	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 0)
+	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 1)
 	assertClaimProjectionCounts(ctx, t, d, other.ID, 1, 1)
 	_, err = d.IssueByUID(ctx, targetIssue.UID, db.IncludeDeletedYes)
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	require.NoError(t, err)
 	_, err = d.IssueByUID(ctx, otherIssue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 }
