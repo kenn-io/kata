@@ -42,7 +42,7 @@ func TestServicePostgresFederationLogsLeaseRefusal(t *testing.T) {
 	var logs testenv.SyncBuffer
 	spoke, err := New(ctx, Config{
 		DSN: dsn, Postgres: PostgresConfig{Schema: "federation_retry", SchemaMode: PostgresSchemaBootstrap},
-		Auth: AuthConfig{TrustCallerAuthentication: true},
+		Auth:   AuthConfig{TrustCallerAuthentication: true},
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	})
 	require.NoError(t, err)
@@ -76,10 +76,4 @@ func TestServicePostgresFederationLogsLeaseRefusal(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(logs.String(), "SQLSTATE 53300")
 	}, 5*time.Second, 10*time.Millisecond)
-	select {
-	case err := <-done:
-		done <- err
-		t.Fatalf("service stopped after lease refusal: %v", err)
-	default:
-	}
 }

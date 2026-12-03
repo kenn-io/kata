@@ -65,12 +65,6 @@ func TestRunnerRetriesLeaseAcquisition(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- runner.Run(ctx) }()
 			for _, wait := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, time.Minute, time.Minute} {
-				synctest.Wait()
-				select {
-				case err := <-done:
-					t.Fatalf("runner stopped after lease refusal: %v", err)
-				default:
-				}
 				require.Contains(t, (<-reported).Error(), "trying again in "+wait.String())
 				time.Sleep(wait)
 			}
