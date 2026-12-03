@@ -212,15 +212,28 @@ func rewriteSettingsTOML(data []byte, input api.DaemonSettingsInput) ([]byte, er
 			}
 		}
 	}
-	rewritten, inserted, err := rewriteTOMLKeys(data, target, lines.Bytes(), func(path []string, _ *unstable.Node) bool {
+	unknownInline := false
+	rewritten, inserted, err := rewriteTOMLKeys(data, target, lines.Bytes(), func(path []string, node *unstable.Node) bool {
 		if input.Timezone != nil && slices.Equal(path, []string{"timezone"}) {
 			return true
 		}
 		// An inline backup table goes whole; the lines below replace it.
+		if b != nil && slices.Equal(path, []string{"backup"}) && node.Value().Kind == unstable.InlineTable {
+			children := node.Value().Children()
+			for children.Next() {
+				key := localTOMLKey(children.Node())
+				if len(key) != 1 || !slices.Contains(backupKeys, key[0]) {
+					unknownInline = true
+				}
+			}
+		}
 		return b != nil && (slices.Equal(path, []string{"backup"}) || len(path) == 2 && path[0] == "backup" && slices.Contains(backupKeys, path[1]))
 	})
 	if err != nil {
 		return nil, err
+	}
+	if unknownInline {
+		return nil, settingsValidationError("backup", "inline backup settings contain unknown fields")
 	}
 	var out bytes.Buffer
 	if hasBOM {

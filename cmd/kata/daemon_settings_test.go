@@ -163,6 +163,25 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	}
 }
 
+func TestDaemonSettingsRefusesUnknownInlineBackupFields(t *testing.T) {
+	const original = "backup = { dir = '/old', interval = '1h', future = true }\n"
+	_, path := settingsHome(t, original)
+	applied := false
+	settings := newDaemonSettings(config.DaemonConfig{Backup: config.BackupConfig{Dir: "/old", Interval: "1h"}}, "0123456789ab", func(config.BackupConfig) error {
+		applied = true
+		return nil
+	})
+	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
+	var validation *api.APIError
+	require.ErrorAs(t, err, &validation)
+	require.Equal(t, 422, validation.Status)
+	require.Equal(t, "backup", validation.Data["field"])
+	data, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	require.Equal(t, original, string(data))
+	require.False(t, applied)
+}
+
 func TestDaemonSettingsRewrite(t *testing.T) {
 	zone, empty, keep := "Europe/Paris", "", 4
 	clearSettings := api.DaemonSettingsInput{Timezone: &empty, Backup: &api.DaemonBackupInput{}}
