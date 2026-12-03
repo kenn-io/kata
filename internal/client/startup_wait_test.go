@@ -397,6 +397,7 @@ type fakePostgresMigrationInspector struct {
 	version      int
 	current      int
 	validateOnly bool
+	peekErr      error
 	locked       func(context.Context) (bool, error)
 	probeCalls   atomic.Int32
 }
@@ -406,7 +407,7 @@ func (f *fakePostgresMigrationInspector) ReadProfileIdentity(context.Context, co
 }
 
 func (f *fakePostgresMigrationInspector) PeekCurrentSchema(context.Context) (int, bool, error) {
-	return f.version, f.validateOnly, nil
+	return f.version, f.validateOnly, f.peekErr
 }
 
 func (f *fakePostgresMigrationInspector) CurrentSchemaVersion() int {
@@ -499,39 +500,50 @@ func TestWaitForDaemonStartupWaitsForPostgresMigrationLockAfterChildExits(t *tes
 }
 
 func TestAutoStartDoesNotExtendWaitForPostgresValidateModeWithHeldLock(t *testing.T) {
-	home := setupKataEnv(t)
-	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
-	inspector := &fakePostgresMigrationInspector{
-		version:      50,
-		current:      56,
-		validateOnly: true,
-		locked: func(ctx context.Context) (bool, error) {
-			if ctx.Err() != nil {
-				return false, ctx.Err()
+	for _, tc := range []struct {
+		name    string
+		peekErr error
+	}{
+		{name: "readable_meta"},
+		{name: "unreadable_meta", peekErr: errors.New("permission denied for table meta")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := setupKataEnv(t)
+			t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+			inspector := &fakePostgresMigrationInspector{
+				version:      50,
+				current:      56,
+				validateOnly: true,
+				peekErr:      tc.peekErr,
+				locked: func(ctx context.Context) (bool, error) {
+					if ctx.Err() != nil {
+						return false, ctx.Err()
+					}
+					return true, nil
+				},
 			}
-			return true, nil
-		},
-	}
-	previous := storageInspector
-	UseStorageInspector(inspector)
-	t.Cleanup(func() { UseStorageInspector(previous) })
+			previous := storageInspector
+			UseStorageInspector(inspector)
+			t.Cleanup(func() { UseStorageInspector(previous) })
 
-	originalStart, originalDiscover := startDetachedDaemonForEnsure, discoverDaemonForAutoStart
-	t.Cleanup(func() { startDetachedDaemonForEnsure, discoverDaemonForAutoStart = originalStart, originalDiscover })
-	startDetachedDaemonForEnsure = func(_ context.Context, opts kitdaemon.StartDetachedOptions) error {
-		if opts.Exited != nil {
-			opts.Exited(errors.New("validate mode schema mismatch"))
-		}
-		return nil
-	}
-	discoverDaemonForAutoStart = func(context.Context, string) (ensureDiscovery, error) { return ensureDiscovery{}, nil }
+			originalStart, originalDiscover := startDetachedDaemonForEnsure, discoverDaemonForAutoStart
+			t.Cleanup(func() { startDetachedDaemonForEnsure, discoverDaemonForAutoStart = originalStart, originalDiscover })
+			startDetachedDaemonForEnsure = func(_ context.Context, opts kitdaemon.StartDetachedOptions) error {
+				if opts.Exited != nil {
+					opts.Exited(errors.New("validate mode schema mismatch"))
+				}
+				return nil
+			}
+			discoverDaemonForAutoStart = func(context.Context, string) (ensureDiscovery, error) { return ensureDiscovery{}, nil }
 
-	synctest.Test(t, func(t *testing.T) {
-		started := time.Now()
-		_, err := autoStart(t.Context(), home)
-		require.ErrorContains(t, err, "validate mode schema mismatch")
-		require.Equal(t, daemonChildExitGrace, time.Since(started))
-	})
+			synctest.Test(t, func(t *testing.T) {
+				started := time.Now()
+				_, err := autoStart(t.Context(), home)
+				require.ErrorContains(t, err, "validate mode schema mismatch")
+				require.Equal(t, daemonChildExitGrace, time.Since(started))
+			})
+		})
+	}
 }
 
 func TestAutoStartWaitsForPostgresBootstrapMigrationLockWithLiveChild(t *testing.T) {

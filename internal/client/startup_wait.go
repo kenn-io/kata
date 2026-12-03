@@ -185,7 +185,7 @@ func storageMigrationPending(ctx context.Context) bool {
 		probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
 		defer cancel()
 		version, validateOnly, err := inspector.PeekCurrentSchema(probeCtx)
-		if err == nil && validateOnly {
+		if validateOnly {
 			return false
 		}
 		if locked, lockErr := inspector.PostgresMigrationLocked(probeCtx); lockErr == nil && locked {
@@ -252,7 +252,7 @@ func newMigrationLockProbe() func(context.Context) bool {
 		probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
 		locked, probeErr := inspector.PostgresMigrationLocked(probeCtx)
 		if probeErr == nil && locked && !checkedValidateMode {
-			if _, validateOnly, peekErr := inspector.PeekCurrentSchema(probeCtx); peekErr == nil {
+			if _, validateOnly, peekErr := inspector.PeekCurrentSchema(probeCtx); peekErr == nil || validateOnly {
 				checkedValidateMode = true
 				isValidateOnly = validateOnly
 			}

@@ -98,18 +98,15 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 		walked = append(walked, walkedFile{path: path, key: key, isGroup: isGroup, size: info.Size()})
 		return nil
 	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		p.mu.Lock()
-		p.completedDuringSeed = nil
-		p.removedDuringSeed = nil
-		p.mu.Unlock()
-		return fmt.Errorf("seed pruner: %w", err)
-	}
 	p.mu.Lock()
 	completed := p.completedDuringSeed
 	removed := p.removedDuringSeed
 	p.completedDuringSeed = nil
 	p.removedDuringSeed = nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p.mu.Unlock()
+		return fmt.Errorf("seed pruner: %w", err)
+	}
 
 	var total int64
 	for _, f := range walked {
@@ -230,31 +227,23 @@ func (p *pruner) removeStreamLocked(key groupKey, path string) {
 	if path == "" {
 		return
 	}
+	op := "stat"
 	st, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			if p.removedDuringSeed != nil {
-				p.removedDuringSeed[path] = struct{}{}
-			}
-		} else {
-			p.daemonLog.Printf("hooks: prune stat %s: %v", path, err)
-		}
+	if err == nil {
+		op = "remove"
+		err = os.Remove(path)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p.daemonLog.Printf("hooks: prune %s %s: %v", op, path, err)
 		return
 	}
-	if err := os.Remove(path); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			if p.removedDuringSeed != nil {
-				p.removedDuringSeed[path] = struct{}{}
-			}
-		} else {
-			p.daemonLog.Printf("hooks: prune remove %s: %v", path, err)
-		}
-		return
-	}
-	p.total -= st.Size()
 	if p.removedDuringSeed != nil {
 		p.removedDuringSeed[path] = struct{}{}
 	}
+	if err != nil {
+		return
+	}
+	p.total -= st.Size()
 	if p.completedDuringSeed != nil {
 		if remaining, ok := p.completedDuringSeed[key]; ok {
 			p.completedDuringSeed[key] = max(0, remaining-st.Size())
