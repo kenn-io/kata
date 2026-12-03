@@ -68,6 +68,7 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	waiting, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: plain.ShortID, Principal: principal, ClaimKind: "hard"})
 	require.NoError(t, err)
 	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
+	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, "refresh failed", time.Now()))
 	require.NoError(t, store.MarkPendingClaimAttempt(ctx, waiting.RequestUID, "hub /api/v1/projects/1/issues/example/lease/actions/acquire returned 503: unavailable", time.Now()))
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
@@ -87,7 +88,7 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	require.NoError(t, err)
 	require.Len(t, claims, 2)
 	for _, claim := range claims {
-		assert.Equal(t, claim.RequestUID == accepted.RequestUID, claim.AcceptedUpstream)
+		assert.True(t, claim.AcceptedUpstream)
 	}
 	issues, err := upgraded.ListAllIssues(ctx, db.ListAllIssuesParams{
 		CreatedFirst: true,

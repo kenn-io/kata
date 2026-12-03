@@ -2716,6 +2716,8 @@ func retryPendingClaim(
 		message := err.Error()
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
+			otherRefusal := statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 && statusErr.StatusCode != http.StatusForbidden && statusErr.StatusCode != http.StatusConflict && statusErr.StatusCode != http.StatusTooManyRequests && !waiting
+			waiting = waiting || otherRefusal
 			if waiting && !pending.AcceptedUpstream && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
 				return store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
 			}
@@ -2730,6 +2732,9 @@ func retryPendingClaim(
 					return errors.Join(statusErr, markErr)
 				}
 				return statusErr
+			}
+			if otherRefusal {
+				return errors.Join(statusErr, store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now))
 			}
 		}
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {

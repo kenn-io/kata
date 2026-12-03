@@ -3734,6 +3734,9 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, old: true},
 		{name: "unknown issue", status: 404, remaining: true},
 		{name: "unknown issue after seven days", status: 404, old: true},
+		{name: "bad request after seven days", status: 400, old: true},
+		{name: "gone after seven days", status: 410, old: true},
+		{name: "unprocessable after seven days", status: 422, old: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -3834,6 +3837,29 @@ func TestPendingClaimRetryRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPendingClaimUnexpectedRefusalRemainsVisible(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-refusal")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
+	params.Now = time.Now().Add(-8 * 24 * time.Hour)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+	}))
+	t.Cleanup(hub.Close)
+	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+	require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+	queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, queued, 1)
+	status := requireFederationSyncStatus(t, spoke.DB, project.ID)
+	require.NotNil(t, status.LastError)
+	assert.Contains(t, *status.LastError, "400")
 }
 
 func TestPendingClaimRetryPacing(t *testing.T) {

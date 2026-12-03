@@ -85,6 +85,7 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	pending, err := d.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
 	require.NoError(t, err)
 	require.NoError(t, d.MarkPendingClaimAttempt(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
+	require.NoError(t, d.MarkPendingClaimAttempt(ctx, pending.RequestUID, "refresh failed", time.Now()))
 	waiting, err := d.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "other", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
 	require.NoError(t, err)
 	require.NoError(t, d.MarkPendingClaimAttempt(ctx, waiting.RequestUID, "hub /api/v1/projects/1/issues/example/lease/actions/acquire returned 503: unavailable", time.Now()))
@@ -104,7 +105,7 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, requests, 2)
 	for _, claim := range requests {
-		require.Equal(t, claim.RequestUID == pending.RequestUID, claim.AcceptedUpstream)
+		require.True(t, claim.AcceptedUpstream)
 	}
 }
 

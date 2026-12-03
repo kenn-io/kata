@@ -513,6 +513,9 @@ func toImportRecord(env Envelope, exportVersion int, localInstanceUID string, pr
 		if err := normalizePendingClaimRequestTimes(&rec); err != nil {
 			return nil, err
 		}
+		if exportVersion < 57 && rec.LastAttemptAt != nil && rec.RejectedAt == nil && rec.ResolvedAt == nil {
+			rec.AcceptedUpstream = true
+		}
 		return &rec, nil
 	case KindCronJob:
 		var rec db.CronJobExport
