@@ -70,9 +70,10 @@ func TestFederationRunnerLeaseReportsStandby(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("standby did not retry the held lock")
 	}
-	cancel()
+	require.NoError(t, pool.Close())
 	got := <-result
-	assert.ErrorIs(t, got.err, context.Canceled)
+	require.Error(t, got.err)
+	assert.Contains(t, got.err.Error(), "sql: database is closed")
 	assert.True(t, got.waited, "the store must report the completed standby check")
 }
 

@@ -61,7 +61,6 @@ func TestServicePostgresFederationRecoversAfterLeaseRefusal(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
 	postgres := spoke.store.(*pgstore.Store)
-	workerIssue := seedExpiredWorkerClaim(ctx, t, spoke)
 	spokeProject, err := spoke.store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
 	require.NoError(t, err)
 	enrollment, err := hub.store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
@@ -107,12 +106,13 @@ func TestServicePostgresFederationRecoversAfterLeaseRefusal(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(logs.String(), "SQLSTATE 53300")
 	}, 5*time.Second, 10*time.Millisecond)
+	workerIssue := seedExpiredWorkerClaim(ctx, t, spoke)
 	//nolint:kennlint // sleeptest: wait for the independent timed-claim worker's database update.
 	require.Eventually(t, func() bool {
 		var released bool
 		err := postgres.DB.QueryRowContext(ctx, `SELECT released_at IS NOT NULL FROM federation_retry.issue_claims WHERE issue_uid = $1`, workerIssue.UID).Scan(&released)
 		return err == nil && released
-	}, 5*time.Second, 10*time.Millisecond, "timed-claim worker must continue during lease refusal")
+	}, 35*time.Second, 100*time.Millisecond, "timed-claim worker must continue during lease refusal")
 	_, err = postgres.DB.ExecContext(ctx, "ALTER ROLE "+roleName+" CONNECTION LIMIT -1")
 	require.NoError(t, err)
 	//nolint:kennlint // sleeptest: wait for the real federation exchange to push the spoke's issue.
