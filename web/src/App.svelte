@@ -795,11 +795,20 @@
     projectID: number,
     input: KataCreateRecurrenceInput,
   ): Promise<void> {
+    const issue = selectedIssue()
+    const issueZone =
+      issue?.project_id === projectID && issue.short_id === input.initialIssueRef
+        ? issue.metadata?.timezone
+        : undefined
     const body: CreateRecurrenceRequestBody = {
       initial_issue_ref: input.initialIssueRef,
       rrule: input.rrule,
       dtstart: input.dtstart,
-      timezone: input.timezone ?? (await resolveRecurrenceTimezone(input.fallbackTimezone)),
+      timezone:
+        input.timezone ??
+        (typeof issueZone === 'string' && issueZone.trim()
+          ? issueZone.trim()
+          : await resolveRecurrenceTimezone(input.fallbackTimezone)),
       template: recurrenceTemplate(input.template),
     }
     const accepted = await runMutation({ draft: input }, (context) =>

@@ -65,6 +65,34 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.Empty(t, cfg.Timezone)
 }
 
+func TestDaemonSettingsSaveLeavesOtherFileEditsPending(t *testing.T) {
+	_, path := settingsHome(t, "timezone = 'UTC'\n[backup]\ndir = '/running'\ninterval = '1h'\n")
+	initial, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	var applied []config.BackupConfig
+	settings := newDaemonSettings(*initial, "0123456789ab", func(cfg config.BackupConfig) error {
+		applied = append(applied, cfg)
+		return nil
+	})
+	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ndir = '/pending'\ninterval = '6h'\n"), 0o600))
+	zone := "Europe/Paris"
+	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
+	require.NoError(t, err)
+	require.Equal(t, "/running", status.Backup.Dir)
+	require.Empty(t, applied)
+
+	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
+	require.NoError(t, err)
+	require.Equal(t, zone, status.Timezone)
+	require.Empty(t, status.Backup.Dir)
+
+	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ninterval = '6h'\n"), 0o600))
+	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Interval: "1h"}})
+	require.NoError(t, err)
+	require.Equal(t, zone, status.Timezone)
+	require.Equal(t, zone, settings.Timezone())
+}
+
 func TestDaemonSettingsSaveBackupIntervals(t *testing.T) {
 	for _, tc := range []struct {
 		name, current, interval string

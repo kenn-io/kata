@@ -3555,10 +3555,16 @@ describe('App', () => {
     ['create without a daemon default', 'create', '', false, ''],
     ['create with a daemon default', 'create', 'Europe/Paris', false, 'Europe/Paris'],
     ['create with Local', 'create', 'Local', false, ''],
+    ['create with task timezone', 'create', 'Asia/Tokyo', false, 'America/New_York'],
     ['edit with a daemon default', 'edit', 'Europe/Paris', false, 'Europe/Paris'],
     ['failed lookup', 'create', '', true, ''],
   ])('resolves the daemon default on %s', async (_name, action, daemonZone, failed, expected) => {
     const accepted = recurrenceDeletionSetup()
+    if (_name === 'create with task timezone')
+      accepted.selected.issue.metadata = {
+        ...accepted.selected.issue.metadata,
+        timezone: 'America/New_York',
+      }
     let body: Record<string, unknown> | undefined
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = requestOf(input, init)
