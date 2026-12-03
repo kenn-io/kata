@@ -2599,7 +2599,7 @@ func retryPendingClaimsOnceWithFence(
 				return err
 			}
 			errs = append(errs, err)
-			if hubAskedToWait(err) {
+			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
 				// Leave the remaining claims queued for the next turn.
 				break
 			}

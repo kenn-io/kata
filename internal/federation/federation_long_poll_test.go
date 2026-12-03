@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -520,6 +521,35 @@ func TestHeldPollDoesNotFollowRedirect(t *testing.T) {
 	_, _, err = client.pollProjectEvents(t.Context(), 1, "", 0, 1, time.Second)
 	require.Error(t, err)
 	require.Zero(t, redirected.Load())
+}
+
+func TestHeldPollUnavailableRecordsRetry(t *testing.T) {
+	for _, status := range []int{0, 500, 502, 504} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			h := newHubSpokeHarness(t, false)
+			h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+				if isHeldPoll(r) {
+					if status == 0 {
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err == nil {
+							_ = conn.Close()
+						}
+					} else {
+						w.WriteHeader(status)
+					}
+					return
+				}
+				hub.ServeHTTP(w, r)
+			})
+			retries := NewSyncRetries()
+			h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Second, Retries: retries})
+			//nolint:kennlint // sleeptest: the held poll runs over HTTP.
+			require.Eventually(t, func() bool {
+				retry, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+				return ok && retry.Reason == syncRetryUnavailable && retry.HTTPStatus == status
+			}, 5*time.Second, 20*time.Millisecond)
+		})
+	}
 }
 
 func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {

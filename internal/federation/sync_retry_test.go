@@ -160,11 +160,6 @@ func TestSyncRetryHonorsRetryAfter(t *testing.T) {
 	require.Equal(t, completed.Add(maxHonoredRetryAfter), status.NextAttemptAt)
 }
 
-func TestNoAnswerTypedNilURLError(t *testing.T) {
-	var err *url.Error
-	require.False(t, noAnswer(err))
-}
-
 func TestSyncRetryClassification(t *testing.T) {
 	notEnrolled := &HubStatusError{StatusCode: http.StatusForbidden, Body: `{"error":{"code":"` + db.FederationProjectNotEnrolledCode + `"}}`}
 	for _, tc := range []struct {

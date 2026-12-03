@@ -95,6 +95,9 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		}
 		switch fleet.failureMode.Load() {
 		case 1:
+			if strings.Contains(r.URL.Path, "/lease/") {
+				w.Header().Set("Retry-After", "120")
+			}
 			http.Error(w, "hub failure", http.StatusInternalServerError)
 			return
 		case 2:
@@ -180,18 +183,20 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 				fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the stalled hub must exceed the client timeout.
 			}
 			retries := newSyncRetries(noJitter)
-			fleet.pass(t.Context(), retries)
-			status, ok := retries.FederationSyncRetry(project.ID)
-			require.True(t, ok)
-			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
-			before := fleet.requests.Load()
-			fleet.now = status.NextAttemptAt.Add(-time.Second)
-			fleet.pass(t.Context(), retries)
-			require.Equal(t, before, fleet.requests.Load())
-			fleet.now = status.NextAttemptAt
+			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
+				fleet.pass(t.Context(), retries)
+				status, ok := retries.FederationSyncRetry(project.ID)
+				require.True(t, ok)
+				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
+				before := fleet.requests.Load()
+				fleet.now = status.NextAttemptAt.Add(-time.Second)
+				fleet.pass(t.Context(), retries)
+				require.Equal(t, before, fleet.requests.Load())
+				fleet.now = status.NextAttemptAt
+			}
 			fleet.failureMode.Store(0)
 			fleet.pass(t.Context(), retries)
-			_, ok = retries.FederationSyncRetry(project.ID)
+			_, ok := retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
 		})
 	}
@@ -421,6 +426,35 @@ func TestThrottledClaimEndsTheTurn(t *testing.T) {
 	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2, "both claims stay queued")
+}
+
+func TestUnavailableClaimStopsBatchButPulls(t *testing.T) {
+	for _, mode := range []int32{1, 2} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			ctx := t.Context()
+			fleet := newSpokeFleet(t, 1)
+			project := fleet.projects[0]
+			fleet.refuse.Delete(project.UID)
+			for i := range 2 {
+				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claim %d", i), Author: "worker"})
+				require.NoError(t, err)
+				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+				require.NoError(t, err)
+			}
+			fleet.beforeAnswer = func() {
+				if fleet.requests.Load() == 1 {
+					fleet.failureMode.Store(mode)
+				} else {
+					fleet.failureMode.Store(0)
+				}
+			}
+			fleet.pass(ctx, newSyncRetries(noJitter))
+			pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
+			require.NoError(t, err)
+			require.Len(t, pending, 2)
+			require.Equal(t, int64(3), fleet.requests.Load(), "one claim followed by push and pull")
+		})
+	}
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.
