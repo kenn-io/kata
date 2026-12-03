@@ -3891,27 +3891,24 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		name      string
 		status    int
 		body      string
-		old       bool
-		remaining bool
+		wantError bool
 	}{
-		{name: "credential refusal", status: 401, old: true},
-		{name: "invalid credential", status: 403, body: authInvalidBody, old: true},
-		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, old: true},
-		{name: "unknown issue", status: 404, remaining: true},
-		{name: "unknown issue after seven days", status: 404, old: true},
-		{name: "bad request after seven days", status: 400, old: true},
+		{name: "credential refusal", status: 401},
+		{name: "invalid credential", status: 403, body: authInvalidBody},
+		{name: "relay credential refusal", status: 502, body: `{"error":{"code":"hub_credential_rejected","message":"credential refused"}}`, wantError: true},
+		{name: "unknown issue", status: 404},
+		{name: "bad request", status: 400, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			spoke := testenv.New(t)
 			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-retry")
 			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
-			if tc.old {
-				params.Now = time.Now().Add(-8 * 24 * time.Hour)
-			}
 			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 			require.NoError(t, err)
+			var called atomic.Bool
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				called.Store(true)
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
@@ -3919,17 +3916,15 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 			client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
 			require.NoError(t, err)
 			_, err = retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil)
-			require.NoError(t, err)
+			if tc.wantError {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.True(t, called.Load())
 			requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 			require.NoError(t, err)
-			if tc.remaining {
-				require.Len(t, requests, 1)
-			} else {
-				require.Empty(t, requests)
-				if tc.status == http.StatusForbidden {
-					assertPendingRejectedWithError(t, spoke.DB, pending.RequestUID, "set aside: waited past limit")
-				}
-			}
+			require.Len(t, requests, 1)
 		})
 	}
 }
