@@ -109,20 +109,17 @@ func TemplateFromShow(showBody []byte) (Template, error) {
 // ETag is the If-Match value for a revision.
 func ETag(revision int64) string { return fmt.Sprintf(`"rev-%d"`, revision) }
 
-// Errors ResolveZone returns when no usable zone exists.
-var (
-	ErrLocalZone = errors.New(`"Local" is not an IANA zone`)
-	ErrNoZone    = errors.New("no timezone known for this recurrence")
-)
+// ErrLocalZone reports a zone that depends on the caller host.
+var ErrLocalZone = errors.New(`"Local" is not an IANA zone`)
 
 // ResolveZone picks the zone for a recurrence: the caller's explicit zone,
 // then the zone the recurrence already has, then the issue's timezone
-// metadata, then the caller's own zone. A change must not fall back to the
-// issue's metadata before the recurrence's zone: the PATCH leaves the issue's
+// metadata, then the daemon default, the caller's zone, and UTC. A change
+// must not fall back to the issue's metadata before the recurrence's zone: the PATCH leaves the issue's
 // metadata alone, so it goes stale after the first change. "Local" is never a
 // zone the daemon can resolve the same way on every host, so it is never
 // returned.
-func ResolveZone(explicit, recurrenceZone, issueZone string, localZone func() string) (string, error) {
+func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZone func() string) (string, error) {
 	for _, zone := range []string{strings.TrimSpace(explicit), recurrenceZone, issueZone} {
 		if zone == "" {
 			continue
@@ -132,10 +129,13 @@ func ResolveZone(explicit, recurrenceZone, issueZone string, localZone func() st
 		}
 		return zone, nil
 	}
+	if zone := strings.TrimSpace(daemonZone); zone != "" && zone != "Local" {
+		return zone, nil
+	}
 	if zone := localZone(); zone != "" {
 		return zone, nil
 	}
-	return "", ErrNoZone
+	return "UTC", nil
 }
 
 // DefaultLocaltimePath is the system zone link.
@@ -295,4 +295,16 @@ func Stop(ctx context.Context, api *generated.Client, projectID int64, current V
 		return callErr
 	}
 	return statusErr(response.StatusCode, response.Body, response.HTTPResponse, callErr)
+}
+
+// DaemonZone returns the saved zone when the daemon advertises one.
+func DaemonZone(ctx context.Context, api *generated.Client) (string, error) {
+	health, err := api.Health(ctx)
+	if err != nil {
+		return "", err
+	}
+	if health.DefaultTimezone != nil {
+		return *health.DefaultTimezone, nil
+	}
+	return "", nil
 }

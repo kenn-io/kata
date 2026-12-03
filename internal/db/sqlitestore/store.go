@@ -49,6 +49,9 @@ type Store struct {
 	idempotencyLocks             *idempotencyLockSet
 	rotationStage                func(context.Context) error
 	uiReadStage                  func(context.Context) error
+	relayMeasureStage            func(context.Context) error
+	relayMeasureTurn             *writeQueue
+	relayMeasureFlights          *relayMeasureFlights
 	uiProjectStatsRead           func()
 	uiLinkDetailRead             func()
 	externalRootNow              func() time.Time
@@ -118,7 +121,7 @@ func Open(ctx context.Context, path string, opts ...db.OpenOption) (*Store, erro
 		_ = sdb.Close()
 		return nil, fmt.Errorf("configure %s: %w", path, err)
 	}
-	d := &Store{DB: sdb, path: path, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache(), relayCheckpointCapacityBytes: cfg.RelayCheckpointCapacity}
+	d := &Store{DB: sdb, path: path, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache(), relayCheckpointCapacityBytes: cfg.RelayCheckpointCapacity, relayMeasureTurn: newWriteQueue(), relayMeasureFlights: &relayMeasureFlights{}}
 	d.readQ = sdb
 	if err := d.bootstrap(ctx); err != nil {
 		_ = sdb.Close()
@@ -324,7 +327,7 @@ func openReadOnly(ctx context.Context, path string, busyTimeout time.Duration) (
 		_ = sdb.Close()
 		return nil, fmt.Errorf("ping read-only %s: %w", path, err)
 	}
-	s := &Store{DB: sdb, path: path, readOnly: true, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache()}
+	s := &Store{DB: sdb, path: path, readOnly: true, idempotencyLocks: newIdempotencyLockSet(), relayHistoryCache: newRelayHistoryValidationCache(), relayMeasureTurn: newWriteQueue(), relayMeasureFlights: &relayMeasureFlights{}}
 	s.readQ = sdb
 	return s, nil
 }

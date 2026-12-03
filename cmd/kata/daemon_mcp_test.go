@@ -214,7 +214,7 @@ all_projects = true
 				defer func() { _ = session.Close() }()
 				assertMCPHTTPPublicIcon(t, httpClient, endpoint, tt.host, session.InitializeResult().ServerInfo)
 				if tt.checkMountPolicy {
-					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.load_tokens"})
+					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_load_tokens"})
 					require.NoError(t, err)
 					require.False(t, loaded.IsError)
 					section := loaded.StructuredContent.(map[string]any)
@@ -224,13 +224,13 @@ all_projects = true
 				tools, err := session.ListTools(callCtx, nil)
 				require.NoError(t, err)
 				if tt.startup != "" {
-					require.True(t, slices.ContainsFunc(tools.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == "kata.create" }))
+					require.True(t, slices.ContainsFunc(tools.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == "kata_create" }))
 				}
 				if tt.checkMountPolicy {
-					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.load_issue_mutation"})
+					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_load_issue_mutation"})
 					require.NoError(t, err)
 					require.False(t, loaded.IsError)
-					created, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.create", Arguments: map[string]any{
+					created, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
 						"project": "example-project", "title": "Gateway issue", "idempotency_key": "gateway-issue",
 					}})
 					require.NoError(t, err)
@@ -320,11 +320,11 @@ func TestDaemonMCPSelfCallsBypassHTTPProxy(t *testing.T) {
 			session, err := newMCPHTTPTestClient().Connect(ctx, newAuthenticatedMCPHTTPTestTransport(gateway.URL+"/mcp"), nil)
 			require.NoError(t, err)
 			defer func() { _ = session.Close() }()
-			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.load_projects"})
+			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_load_projects"})
 			require.NoError(t, err)
 			require.False(t, loaded.IsError, "%v", loaded.Content)
 			before := daemonCalls.Load()
-			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.projects", Arguments: map[string]any{}})
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_projects", Arguments: map[string]any{}})
 			require.NoError(t, err)
 			require.Zero(t, proxyCalls.Load(), "self-call reached proxy")
 			require.False(t, result.IsError, "%v", result.Content)
@@ -384,10 +384,10 @@ func TestDaemonMCPProjectScope(t *testing.T) {
 			session, err := newMCPHTTPTestClient().Connect(ctx, newAuthenticatedMCPHTTPTestTransport(gateway.URL+"/mcp"), nil)
 			require.NoError(t, err)
 			defer func() { _ = session.Close() }()
-			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.load_projects"})
+			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_load_projects"})
 			require.NoError(t, err)
 			require.False(t, loaded.IsError, "%v", loaded.Content)
-			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.projects"})
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_projects"})
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 			var names []string

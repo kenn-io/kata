@@ -263,7 +263,10 @@ export interface KataCreateRecurrenceInput {
   initialIssueRef: string
   rrule: string
   dtstart: string
-  timezone: string
+  /** Omitted for System default, so the daemon's default zone applies. */
+  timezone?: string | undefined
+  /** This browser's zone, used when the daemon has no default. */
+  fallbackTimezone?: string | undefined
   template: KataRecurrenceTemplateInput
 }
 
@@ -283,6 +286,8 @@ export interface KataPatchRecurrenceInput {
   rrule?: string | undefined
   dtstart?: string | undefined
   timezone?: string | undefined
+  /** Sent without timezone to move to the daemon's default zone; this browser's applies when it has none. */
+  fallbackTimezone?: string | undefined
   template?: KataRecurrenceTemplateUpdateInput | undefined
 }
 

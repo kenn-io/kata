@@ -15,7 +15,12 @@
     onThemeChange: (theme: 'light' | 'dark' | 'system') => void
     credentialsAvailable: boolean
     accessAvailable: boolean
+    /** Shows the Backups tab; pass when this session can administer the daemon. */
+    backupsAvailable?: boolean
     onSelect: (section: SettingsSectionID) => void
+    /** Rows after Theme in General, such as the time zone. */
+    general?: Snippet
+    backups?: Snippet
     search: Snippet
     credentials: Snippet
     access: Snippet
@@ -27,7 +32,10 @@
     onThemeChange,
     credentialsAvailable,
     accessAvailable,
+    backupsAvailable = false,
     onSelect,
+    general,
+    backups,
     search,
     credentials,
     access,
@@ -40,8 +48,9 @@
   })
 
   let tabs = $derived<TabItem[]>([
-    { id: 'appearance', label: 'Appearance' },
+    { id: 'appearance', label: 'General' },
     { id: 'search', label: 'Search by meaning' },
+    ...(backupsAvailable && backups ? [{ id: 'backups', label: 'Backups' }] : []),
     ...(credentialsAvailable ? [{ id: 'credentials', label: 'Credentials' }] : []),
     ...(accessAvailable ? [{ id: 'access', label: 'Teams and visibility' }] : []),
   ])
@@ -74,7 +83,7 @@
       activation="manual"
       bind:listElement={tabList}
       tabAttributes={(item, selected) => ({
-        // Appearance can be selected as a fallback while the URL still names an unavailable section.
+        // General can be selected as a fallback while the URL still names an unavailable section.
         // Tabs skips selection callbacks for the selected tab, so clicking it must update the URL.
         onclick: selected ? () => onSelect(item.id as SettingsSectionID) : undefined,
         onfocus: (event) =>
@@ -84,7 +93,7 @@
       {#snippet children(id)}
         <div class="settings-content">
           {#if id === 'appearance'}
-            <SettingsSection title="Appearance">
+            <SettingsSection title="General">
               <div class="settings-row">
                 <span>Theme</span>
                 <SegmentedControl
@@ -98,7 +107,10 @@
                   onchange={(value) => onThemeChange(value as 'light' | 'dark' | 'system')}
                 />
               </div>
+              {@render general?.()}
             </SettingsSection>
+          {:else if id === 'backups'}
+            {@render backups?.()}
           {:else if id === 'search'}
             {@render search()}
           {:else if id === 'credentials'}
@@ -192,7 +204,7 @@
   }
 
   /* A settings row: a 160px label column with its control right after it. */
-  .settings-row {
+  .settings-view :global(.settings-row) {
     display: grid;
     grid-template-columns: minmax(min-content, var(--layout-settings-label-w)) auto;
     justify-content: start;

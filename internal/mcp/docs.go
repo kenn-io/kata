@@ -30,7 +30,7 @@ type SearchDocsInput struct {
 
 // DocMatch is one ranked documentation section.
 type DocMatch struct {
-	ID       string `json:"id" jsonschema:"Pass to kata.read_doc to read the full section"`
+	ID       string `json:"id" jsonschema:"Pass to kata_read_doc to read the full section"`
 	Document string `json:"document"`
 	Heading  string `json:"heading"`
 	URL      string `json:"url"`
@@ -45,7 +45,7 @@ type SearchDocsOutput struct {
 
 // ReadDocInput selects one documentation section.
 type ReadDocInput struct {
-	ID string `json:"id" jsonschema:"Section id returned by kata.search_docs"`
+	ID string `json:"id" jsonschema:"Section id returned by kata_search_docs"`
 }
 
 // ReadDocOutput is one full documentation section in Markdown.
@@ -69,7 +69,7 @@ var docSections = sync.OnceValues(func() ([]docSection, error) {
 func registerDocsTools(server *sdkmcp.Server, handlers toolHandlers) {
 	read := toolHints(true, false, false)
 	addTool(server, "kata.search_docs", "Search docs", "Search Kata's user documentation by keyword and return matching sections with short excerpts.", read, handlers.searchDocs)
-	addTool(server, "kata.read_doc", "Read doc section", "Read one documentation section in Markdown by the id kata.search_docs returned.", read, handlers.readDoc)
+	addTool(server, "kata.read_doc", "Read doc section", "Read one documentation section in Markdown by the id kata_search_docs returned.", read, handlers.readDoc)
 }
 
 func (toolHandlers) searchDocs(_ context.Context, _ *sdkmcp.CallToolRequest, input SearchDocsInput) (*sdkmcp.CallToolResult, SearchDocsOutput, error) {
@@ -138,7 +138,7 @@ func (toolHandlers) readDoc(_ context.Context, _ *sdkmcp.CallToolRequest, input 
 			}, nil
 		}
 	}
-	return nil, ReadDocOutput{}, errors.New("unknown documentation section; use an id returned by kata.search_docs")
+	return nil, ReadDocOutput{}, errors.New("unknown documentation section; use an id returned by kata_search_docs")
 }
 
 func docTerms(query string) []string {

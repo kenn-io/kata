@@ -207,7 +207,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return reuse, nil
 		}
 		// A successful create from before this rule must remain retryable.
-		if err := rejectPriorityLabels(in.Body.Labels, "kata create --priority N or kata.create with priority"); err != nil {
+		if err := rejectPriorityLabels(in.Body.Labels, "kata create --priority N or kata_create with priority"); err != nil {
 			return nil, err
 		}
 
@@ -347,7 +347,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			page.Total = &count
 		}
-		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.DefaultTimezone, in.ProjectID, issues)
+		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), in.ProjectID, issues)
 		out := &api.ListIssuesResponse{}
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
@@ -454,7 +454,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			page.Total = &count
 		}
 
-		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.DefaultTimezone, issues)
+		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), issues)
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
 		}
@@ -1085,7 +1085,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	// storage v16), so hydrate each child against its OWN project rather than
 	// the parent's — otherwise a cross-project child gets the parent's project
 	// prefix in qualified_id and its labels resolved against the wrong project.
-	childOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.DefaultTimezone, children)
+	childOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), children)
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
@@ -1094,7 +1094,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 		labelNames = append(labelNames, label.Label)
 	}
 	out := &api.ShowIssueResponse{}
-	scheduledOnDate, deadlineOnDate, err := newPlanningDateResolver(cfg.DB, cfg.DefaultTimezone).resolve(ctx, issue)
+	scheduledOnDate, deadlineOnDate, err := newPlanningDateResolver(cfg.DB, cfg.defaultTimezone()).resolve(ctx, issue)
 	if err != nil {
 		return nil, internalAPIError(err)
 	}

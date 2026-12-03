@@ -32,6 +32,24 @@ type MapConnectorFieldResponse = ExternalFieldMappingOut
 
 type MapConnectorFieldErrorResponse = ErrorEnvelope
 
+type GetDaemonSettingsResponse = DaemonSettings
+
+type GetDaemonSettingsErrorResponse = ErrorEnvelope
+
+type GetDaemonSettingsErrorResponseJSON = ErrorEnvelope
+
+type GetDaemonSettingsErrorResponseJSON500 = ErrorEnvelope
+
+type SaveDaemonSettingsResponse = DaemonSettings
+
+type SaveDaemonSettingsErrorResponse = ErrorEnvelope
+
+type SaveDaemonSettingsErrorResponseJSON = ErrorEnvelope
+
+type SaveDaemonSettingsErrorResponseJSON422 = ErrorEnvelope
+
+type SaveDaemonSettingsErrorResponseJSON500 = ErrorEnvelope
+
 type DigestGlobalResponse = DigestResponseBody
 
 type DigestGlobalErrorResponse = ErrorEnvelope
@@ -729,6 +747,27 @@ type MapConnectorFieldResp struct {
 	StatusCode   int
 	JSON200      *MapConnectorFieldResponse
 	JSONDefault  *MapConnectorFieldErrorResponse
+}
+
+type GetDaemonSettingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetDaemonSettingsResponse
+	JSON403      *GetDaemonSettingsErrorResponse
+	JSON404      *GetDaemonSettingsErrorResponseJSON
+	JSON500      *GetDaemonSettingsErrorResponseJSON500
+}
+
+type SaveDaemonSettingsResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SaveDaemonSettingsResponse
+	JSON403      *SaveDaemonSettingsErrorResponse
+	JSON404      *SaveDaemonSettingsErrorResponseJSON
+	JSON422      *SaveDaemonSettingsErrorResponseJSON422
+	JSON500      *SaveDaemonSettingsErrorResponseJSON500
 }
 
 type DigestGlobalResp struct {

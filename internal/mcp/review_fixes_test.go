@@ -1050,7 +1050,7 @@ func TestEditReportsCommittedMutationWhenLinkChangeScopingFails(t *testing.T) {
 }
 
 func TestEditRelationshipTargetSurvivesScopedProjectNameReuse(t *testing.T) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	sourceProject, err := store.CreateProject(t.Context(), "source-project")
@@ -1103,7 +1103,7 @@ func TestEditRelationshipTargetSurvivesScopedProjectNameReuse(t *testing.T) {
 		Client: client, Scope: scope, Actor: "example-agent", Version: "test-version",
 	})
 
-	callWorkflowTool(t, session, "kata.edit", map[string]any{
+	callWorkflowTool(t, session, "kata_edit", map[string]any{
 		"ref": sourceProject.Name + "#" + source.ShortID,
 		"add_blocks": []any{
 			targetProject.Name + "#" + target.ShortID,

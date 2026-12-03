@@ -29,6 +29,9 @@ func TestQuickstart_ExternalAgentOnboardingFormats(t *testing.T) {
 			}
 			assert.Contains(t, instructions, "kata federation identity")
 			assert.Contains(t, instructions, "hub administrator")
+			if format != "agent" {
+				assert.Contains(t, instructions, "kata_comment and kata_create")
+			}
 			assert.Contains(t, instructions, "Keep the selected daemon pointed at the spoke")
 			assert.Contains(t, instructions, "https://katatracker.com/docs/operations/federation/")
 			assert.Contains(t, instructions, "https://katatracker.com/docs/guide/semantic-search/")

@@ -109,7 +109,7 @@ test('Settings tabs stay above the section at desktop and mobile widths', async 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 800 })
     const tabs = page.getByRole('tablist', { name: 'Settings' })
-    const heading = page.getByRole('heading', { name: 'Appearance' })
+    const heading = page.getByRole('heading', { name: 'General' })
     const tabsBounds = (await tabs.boundingBox())!
     const headingBounds = (await heading.boundingBox())!
     expect(tabsBounds.y + tabsBounds.height).toBeLessThanOrEqual(headingBounds.y)
@@ -118,7 +118,7 @@ test('Settings tabs stay above the section at desktop and mobile widths', async 
         parseFloat(getComputedStyle(list).getPropertyValue('--layout-header-h')),
       )
       expect(tabsBounds.height).toBeCloseTo(headerHeight, 0)
-      const selected = page.getByRole('tab', { name: 'Appearance' })
+      const selected = page.getByRole('tab', { name: 'General' })
       const indicatorBottom = await selected.evaluate(
         (tab) =>
           tab.getBoundingClientRect().bottom -
@@ -127,7 +127,7 @@ test('Settings tabs stay above the section at desktop and mobile widths', async 
       expect(indicatorBottom).toBeCloseTo(tabsBounds.y + tabsBounds.height - 1, 0)
     }
     const labelBounds = (await tabs.locator('.kit-tabs__label').first().boundingBox())!
-    const underline = await page.getByRole('tab', { name: 'Appearance' }).evaluate((tab) => {
+    const underline = await page.getByRole('tab', { name: 'General' }).evaluate((tab) => {
       const bounds = tab.getBoundingClientRect()
       const style = getComputedStyle(tab, '::after')
       return {
@@ -162,7 +162,7 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   expect(strip.x + strip.width).toBeCloseTo(view.x + view.width, 0)
   expect(tab.x).toBeGreaterThanOrEqual(strip.x + 15)
   expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
-  const first = page.getByRole('tab', { name: 'Appearance' })
+  const first = page.getByRole('tab', { name: 'General' })
   const last = page.getByRole('tab', { name: 'Teams and visibility' })
   await first.click()
   await expect(page).toHaveURL(/view=settings&section=appearance/)
@@ -184,7 +184,7 @@ test('Settings selection updates keep keyboard focus in view', async ({ page, ka
   await page.setViewportSize({ width: 390, height: 800 })
   await kata.launch(page)
   await kata.loginOwner(page, '/kata?view=settings&section=access')
-  const first = page.getByRole('tab', { name: 'Appearance' })
+  const first = page.getByRole('tab', { name: 'General' })
   const last = page.getByRole('tab', { name: 'Teams and visibility' })
   await expect(last).toHaveAttribute('aria-selected', 'true')
 
@@ -205,7 +205,7 @@ test('Settings selection updates keep keyboard focus in view', async ({ page, ka
   expect(focused.x + focused.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
 })
 
-test('Appearance changes the sidebar color', async ({ page, kata }) => {
+test('General changes the sidebar color', async ({ page, kata }) => {
   await page.emulateMedia({ colorScheme: 'dark' })
   await kata.launch(page)
 
@@ -213,7 +213,7 @@ test('Appearance changes the sidebar color', async ({ page, kata }) => {
     page.locator('.kata-sidebar').evaluate((element) => getComputedStyle(element).backgroundColor)
   const darkColor = await sidebarColor()
   await page.getByRole('button', { name: 'Settings' }).click()
-  await page.getByRole('tab', { name: /^Appearance/ }).click()
+  await page.getByRole('tab', { name: /^General/ }).click()
   await page.getByRole('radio', { name: 'Light', exact: true }).click()
   await expect.poll(sidebarColor).not.toBe(darkColor)
 })

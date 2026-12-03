@@ -475,6 +475,8 @@ func requireBrowserSession(manager *WebSessionManager, policy ListenerPolicy, ne
 
 func webLocalSPARequestAllowed(r *http.Request) bool {
 	switch r.URL.Path {
+	case "/api/v1/daemon/settings":
+		return r.Method == http.MethodGet || r.Method == http.MethodPut
 	case "/api/v1/embeddings/local":
 		return r.Method == http.MethodGet || r.Method == http.MethodPost
 	case "/api/v1/embeddings/local/restart":

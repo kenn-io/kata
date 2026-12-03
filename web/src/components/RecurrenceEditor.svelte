@@ -78,7 +78,7 @@
     { value: '5', label: '5th' },
     { value: '-1', label: 'Last' },
   ]
-  const timezoneOptions = [
+  const listedTimezones = [
     { value: 'System default', label: 'System default' },
     { value: 'UTC', label: 'UTC' },
     { value: 'America/Chicago', label: 'America/Chicago' },
@@ -88,6 +88,12 @@
     { value: 'Europe/Berlin', label: 'Europe/Berlin' },
     { value: 'Asia/Tokyo', label: 'Asia/Tokyo' },
   ]
+  // A zone chosen elsewhere stays shown as itself, not as System default.
+  let timezoneOptions = $derived(
+    listedTimezones.some((option) => option.value === timezone)
+      ? listedTimezones
+      : [...listedTimezones, { value: timezone, label: timezone }],
+  )
   const priorityOptions = [
     { value: '', label: '(none)' },
     { value: '0', label: 'P0' },
@@ -310,7 +316,10 @@
           initialIssueRef: mode.initialIssueRef,
           rrule: activeRrule,
           dtstart,
-          timezone: resolvedTimezone(),
+          // System default lets the daemon's default zone apply, then this browser's.
+          ...(timezone === 'System default'
+            ? { fallbackTimezone: resolvedTimezone() }
+            : { timezone }),
           template,
         })
         onSaved()
@@ -327,8 +336,8 @@
     const templateDiff = templateChanges(rec, template)
     if (templateDiff) patch.template = templateDiff
 
-    const newTz = resolvedTimezone()
-    if (newTz !== rec.timezone) patch.timezone = newTz
+    if (timezone === 'System default') patch.fallbackTimezone = resolvedTimezone()
+    else if (timezone !== rec.timezone) patch.timezone = timezone
     if (dtstart !== rec.dtstart) patch.dtstart = dtstart
 
     if (mode_ === 'advanced') {
@@ -431,7 +440,7 @@
       return false
     }
     if (templateChanges(rec, template)) return true
-    if (resolvedTimezone() !== rec.timezone) return true
+    if (timezone !== rec.timezone) return true
     if (dtstart !== rec.dtstart) return true
     if (mode_ === 'advanced') return advancedText !== rec.rrule
     const originalParse = parseRRule(rec.rrule)

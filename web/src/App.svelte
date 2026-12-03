@@ -27,6 +27,7 @@
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
     initProject,
+    health,
     listTokens,
     moveIssue as moveIssueRequest,
     patchIssueMetadata,
@@ -316,6 +317,22 @@
       (!activeDaemonID ||
         daemonInfos.find((daemon) => daemon.id === activeDaemonID)?.local === true)
     )
+  }
+
+  // The page's own daemon stays selected while its authority refreshes or
+  // reconnects; canAdministerDaemon gates saves.
+  function daemonSettingsSelected(): boolean {
+    return (
+      authority?.snapshot !== undefined &&
+      !authority.authenticationRequired &&
+      (!activeDaemonID ||
+        daemonInfos.find((daemon) => daemon.id === activeDaemonID)?.local === true)
+    )
+  }
+
+  // A new default time zone moves planning dates.
+  function daemonSettingsChanged(): void {
+    invalidations.refreshAll()
   }
 
   let recurrenceRevision = $state(0)
@@ -778,11 +795,20 @@
     projectID: number,
     input: KataCreateRecurrenceInput,
   ): Promise<void> {
+    const issue = selectedIssue()
+    const issueZone =
+      issue?.project_id === projectID && issue.short_id === input.initialIssueRef
+        ? issue.metadata?.timezone
+        : undefined
     const body: CreateRecurrenceRequestBody = {
       initial_issue_ref: input.initialIssueRef,
       rrule: input.rrule,
       dtstart: input.dtstart,
-      timezone: input.timezone,
+      timezone:
+        input.timezone ??
+        (typeof issueZone === 'string' && issueZone.trim()
+          ? issueZone.trim()
+          : await resolveRecurrenceTimezone(input.fallbackTimezone)),
       template: recurrenceTemplate(input.template),
     }
     const accepted = await runMutation({ draft: input }, (context) =>
@@ -804,6 +830,8 @@
     if (input.rrule !== undefined) body.rrule = input.rrule
     if (input.dtstart !== undefined) body.dtstart = input.dtstart
     if (input.timezone !== undefined) body.timezone = input.timezone
+    if (input.fallbackTimezone !== undefined)
+      body.timezone = await resolveRecurrenceTimezone(input.fallbackTimezone)
     if (input.template !== undefined) body.template = recurrenceTemplateUpdate(input.template)
     const accepted = await runMutation({ draft: input, revision: etag }, (context) =>
       patchRecurrenceRequest(
@@ -823,6 +851,15 @@
       })
     }
     throw new Error(mutationMessage(mutationState) ?? 'Could not update recurrence.')
+  }
+
+  async function resolveRecurrenceTimezone(localZone?: string): Promise<string> {
+    const daemonID = activeDaemonID
+    const response = await health()
+    if (daemonID !== activeDaemonID) throw new Error('Daemon changed while saving.')
+    if (response.status !== 200) throw new Error('Could not load the daemon timezone.')
+    const zone = response.data.default_timezone
+    return zone && zone !== 'Local' ? zone : localZone || 'UTC'
   }
 
   async function deleteRecurrence(recurrence: KataRecurrence): Promise<void> {
@@ -1547,6 +1584,8 @@
         ) => runMutation({ draft }, mutate, accessMutations)}
         onRefreshCredentials={refreshCredentials}
         canAdministerDaemon={canAdministerDaemon()}
+        daemonSettingsSelected={daemonSettingsSelected()}
+        onDaemonSettingsSaved={daemonSettingsChanged}
         onSelectDaemon={(id: string) => void switchDaemon(id)}
         onOpenDaemon={() => void refreshDaemonRoster()}
         onPreferencesChange={updatePreferences}

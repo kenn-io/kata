@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -436,10 +437,16 @@ func TestDelegatedWebDaemonPolicyPreservesIdentitySourceAttribution(t *testing.T
 func TestWebDaemonGatewayChecksTargetAuthorityBeforeMutation(t *testing.T) {
 	for _, test := range []struct {
 		name         string
+		contract     string
 		capabilities api.UICapabilities
 		want         int
 		wantMutation int
 	}{
+		{
+			name: "previous contract", contract: "2",
+			capabilities: api.UICapabilities{Writable: true, Updates: "poll", ActorPolicy: "request"},
+			want:         http.StatusBadGateway,
+		},
 		{
 			name: "read only target",
 			capabilities: api.UICapabilities{
@@ -470,7 +477,7 @@ func TestWebDaemonGatewayChecksTargetAuthorityBeforeMutation(t *testing.T) {
 					capabilityReads++
 					w.Header().Set("Content-Type", "application/json")
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"web_ui_contract_version": api.UISnapshotContractVersion,
+						"web_ui_contract_version": cmp.Or(test.contract, api.UISnapshotContractVersion),
 						"web_ui_capabilities":     test.capabilities,
 					})
 					return

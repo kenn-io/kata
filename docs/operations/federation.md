@@ -292,7 +292,9 @@ replica exists, and it never returns tokens. This status check does not contact
 the hub: `connected` reflects the configured connection and last recorded
 outcome, while `offline`, `paused`, and `revoked` describe observed local
 state. `revoked` records an upstream `401`, `403`, or `404` other than a
-recognized signature failure, and it can clear after access returns. Explicit
+recognized signature failure, and it can clear after access returns. An
+artifact-only `404` leaves the grant intact; the next handshake or content
+request detects a refused grant. Explicit
 enrollment revocation, such as running `kata federation revoke <id>` on the
 hub, is permanent and requires a new enrollment.
 
@@ -945,6 +947,11 @@ of up to 32 retained artifact identities:
 - `stored_unindexed` means the complete artifact stays portable, but this
   daemon cannot index it, including PostgreSQL recipes above 4000 dimensions.
 - `limited` indicates the window may omit older artifacts.
+
+The headline reports a problem when an issue in the window has no healthy
+retained embedding. A healthy sibling can clear that problem even when it is
+outside the window. Counts describe the sampled artifacts, including older
+copies; issues absent from the window are not checked.
 
 Status omits vector bytes and provider credentials, and it requires the same
 current project access as other federation reads.
