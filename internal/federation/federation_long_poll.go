@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"net/http"
 	"net/http/httptrace"
 	"strconv"
 	"sync"
@@ -528,7 +527,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			continue
 		case err != nil:
 			p.clearHeld(poll)
-			if hubErr, ok := errors.AsType[*HubStatusError](err); ok && hubErr.StatusCode == http.StatusConflict && federationHubErrorCode(hubErr.Body) == "federation_cursor_ahead" {
+			if hubErr, ok := errors.AsType[*HubStatusError](err); ok && federationHubErrorCode(hubErr.Body) == "federation_cursor_ahead" {
 				p.signal(projectID)
 			}
 			var sleep time.Duration
