@@ -947,8 +947,8 @@ of up to 32 retained artifact identities:
 - `stored_unindexed` means the complete artifact stays portable, but this
   daemon cannot index it, including PostgreSQL recipes above 4000 dimensions.
 - `limited` means the window is full and may omit older artifacts. The headline
-  uses it instead of `generated` or `reused` when no checked issue lacks a
-  healthy copy. Issues outside the window may still have problems.
+  uses it when no checked issue has a problem, including when no sampled issues
+  remain to check. Issues outside the window may still have problems.
 
 The headline reports a problem when an issue in the window has no healthy
 retained embedding. A healthy sibling can clear that problem even when it is
