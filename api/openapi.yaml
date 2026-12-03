@@ -3308,6 +3308,8 @@ components:
           description: Cursor for the route project.
           format: int64
           type: integer
+        after_uid:
+          type: string
         projects:
           description: Other projects to watch, each with its own cursor and enrollment token.
           items:
@@ -3322,6 +3324,8 @@ components:
         after_id:
           format: int64
           type: integer
+        after_uid:
+          type: string
         project_id:
           format: int64
           type: integer
@@ -5453,6 +5457,8 @@ components:
         next_after_id:
           format: int64
           type: integer
+        next_after_uid:
+          type: string
         reset_after_id:
           format: int64
           type: integer
@@ -10478,6 +10484,11 @@ paths:
           schema:
             format: int64
             type: integer
+        - explode: false
+          in: query
+          name: after_uid
+          schema:
+            type: string
         - description: Read retained history only for an issue currently owned by this project, independently of the project cursor.
           explode: false
           in: query

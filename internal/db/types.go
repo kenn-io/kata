@@ -140,6 +140,7 @@ type FederationBinding struct {
 	HubProjectUID        string
 	ReplayHorizonEventID int64
 	PullCursorEventID    int64
+	PullCursorEventUID   string
 	PushEnabled          bool
 	PushCursorEventID    int64
 	Actor                string

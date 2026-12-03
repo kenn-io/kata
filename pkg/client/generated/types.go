@@ -3472,7 +3472,8 @@ func (f FederationWatchEventsBody) Validate() error {
 
 type FederationWatchEventsRequestBody struct {
 	// AfterID Cursor for the route project.
-	AfterID int64 `json:"after_id"`
+	AfterID  int64   `json:"after_id"`
+	AfterUID *string `json:"after_uid,omitempty"`
 
 	// Projects Other projects to watch, each with its own cursor and enrollment token.
 	Projects []FederationWatchProject `json:"projects,omitempty"`
@@ -3494,8 +3495,9 @@ func (f FederationWatchEventsRequestBody) Validate() error {
 }
 
 type FederationWatchProject struct {
-	AfterID   int64 `json:"after_id"`
-	ProjectID int64 `json:"project_id"`
+	AfterID   int64   `json:"after_id"`
+	AfterUID  *string `json:"after_uid,omitempty"`
+	ProjectID int64   `json:"project_id"`
 
 	// Token Federation enrollment token that authorizes pulls from this project. Transport-only; the hub checks it like a route bearer and never stores it.
 	Token string `json:"token" validate:"required"`
@@ -5719,6 +5721,7 @@ type PollEventsBody struct {
 	EffectiveCloseEventUID *string         `json:"effective_close_event_uid,omitempty"`
 	Events                 []EventEnvelope `json:"events" validate:"required"`
 	NextAfterID            int64           `json:"next_after_id"`
+	NextAfterUID           *string         `json:"next_after_uid,omitempty"`
 	ResetAfterID           *int64          `json:"reset_after_id,omitempty"`
 	ResetRequired          bool            `json:"reset_required"`
 }

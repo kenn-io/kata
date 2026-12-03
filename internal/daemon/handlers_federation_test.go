@@ -674,7 +674,7 @@ func TestFederationReplicaSetupRejoinWithNewReplayHorizonPreservesExistingBindin
 	var first api.CreateFederationReplicaResponseBody
 	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, env.DB.AdvanceFederationPullCursor(t.Context(), first.Project.ID, 11))
+	require.NoError(t, env.DB.AdvanceFederationPullCursor(t.Context(), first.Project.ID, 11, ""))
 
 	body["replay_horizon_event_id"] = int64(12)
 	body["token"] = "second-token"
@@ -1095,7 +1095,7 @@ func TestFederationReplicaSetupPushRetryPreservesHigherCursors(t *testing.T) {
 	var first api.CreateFederationReplicaResponseBody
 	resp := envDoJSON(t, env, http.MethodPost, "/api/v1/federation/replicas", body, &first)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.NoError(t, env.DB.AdvanceFederationPullCursor(t.Context(), first.Project.ID, 99))
+	require.NoError(t, env.DB.AdvanceFederationPullCursor(t.Context(), first.Project.ID, 99, ""))
 	require.NoError(t, env.DB.AdvanceFederationPushCursor(t.Context(), first.Project.ID, 0))
 	res, err := env.DB.ExecContext(t.Context(), `
 		INSERT INTO events(

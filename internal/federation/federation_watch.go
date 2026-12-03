@@ -133,6 +133,7 @@ type watchMember struct {
 	projectID    int64
 	hubProjectID int64
 	cursor       int64
+	anchor       string
 	token        string
 	client       *Client
 	wait         time.Duration
@@ -391,7 +392,7 @@ func (g *hubWatchGroup) start(ctx context.Context, members map[*watchMember]bool
 		}
 		hubProjects[member.hubProjectID] = true
 		flight.members[member] = true
-		others = append(others, generated.FederationWatchProject{ProjectID: member.hubProjectID, AfterID: member.cursor, Token: member.token})
+		others = append(others, generated.FederationWatchProject{ProjectID: member.hubProjectID, AfterID: member.cursor, AfterUID: optionalUID(member.anchor), Token: member.token})
 		wait = min(wait, member.wait)
 	}
 	effectiveWait := wait
@@ -413,7 +414,7 @@ func (g *hubWatchGroup) start(ctx context.Context, members map[*watchMember]bool
 	flight.started = time.Now()
 	g.polls.watchers.Go(func() {
 		defer cancel()
-		body, advertised, err := lead.client.watchProjectEvents(requestCtx, lead.hubProjectID, lead.cursor, others, effectiveWait)
+		body, advertised, err := lead.client.watchProjectEvents(requestCtx, lead.hubProjectID, lead.cursor, lead.anchor, others, effectiveWait)
 		answer := watchAnswer{flight: flight, advertised: advertised, err: err, ready: map[int64]bool{}, unwatched: map[int64]bool{}}
 		for _, id := range body.Ready {
 			answer.ready[id] = true
@@ -585,9 +586,9 @@ func watchRefusal(err error) (routeRefused, leadDenied bool) {
 
 // heldPollResult holds one binding's own poll, as a spoke does at a hub that
 // takes no watches.
-func (p *hubLongPolls) heldPollResult(ctx context.Context, client *Client, hubProjectID, cursor int64, wait time.Duration) heldResult {
+func (p *hubLongPolls) heldPollResult(ctx context.Context, client *Client, hubProjectID, cursor int64, anchor string, wait time.Duration) heldResult {
 	started := time.Now()
-	body, advertised, err := client.pollProjectEvents(ctx, hubProjectID, "", cursor, 1, wait)
+	body, advertised, err := client.pollProjectEvents(ctx, hubProjectID, "", cursor, anchor, 1, wait)
 	if err != nil {
 		return heldResult{err: err}
 	}

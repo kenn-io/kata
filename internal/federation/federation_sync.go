@@ -680,7 +680,7 @@ func pullDirectSpoke(
 	// still sent this one.
 	slog.DebugContext(ctx, "federation pass polls the hub",
 		"project_id", binding.ProjectID, "cursor", binding.PullCursorEventID, "reason", pollReason)
-	body, advertised, err := client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, federationPollLimit, 0)
+	body, advertised, err := client.pollProjectEvents(ctx, hubProjectID, "", binding.PullCursorEventID, binding.PullCursorEventUID, federationPollLimit, 0)
 	if err != nil {
 		return recordPullError(err)
 	}
@@ -883,7 +883,7 @@ func pullDirectSpoke(
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		return store.AdvanceFederationPullCursor(ctx, binding.ProjectID, body.NextAfterID)
+		return store.AdvanceFederationPullCursor(ctx, binding.ProjectID, body.NextAfterID, body.NextAfterUID)
 	}); err != nil {
 		return recordPullError(err)
 	}

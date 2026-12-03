@@ -123,7 +123,7 @@ func TestFederationBindingUpsertRoundTrip(t *testing.T) {
 	assert.Equal(t, "bound-actor", got.Actor)
 	assert.True(t, got.Enabled)
 
-	require.NoError(t, d.AdvanceFederationPullCursor(ctx, p.ID, 11))
+	require.NoError(t, d.AdvanceFederationPullCursor(ctx, p.ID, 11, ""))
 	got, err = d.FederationBindingByProject(ctx, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(11), got.PullCursorEventID)

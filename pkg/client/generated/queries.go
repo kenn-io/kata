@@ -246,7 +246,8 @@ func (f FederatedDocbankContentQuery) Validate() error {
 }
 
 type PollFederationProjectEventsQuery struct {
-	AfterID *int64 `json:"after_id,omitempty"`
+	AfterID  *int64  `json:"after_id,omitempty"`
+	AfterUID *string `json:"after_uid,omitempty"`
 
 	// IssueUID Read retained history only for an issue currently owned by this project, independently of the project cursor.
 	IssueUID *string `json:"issue_uid,omitempty"`

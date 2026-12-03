@@ -397,6 +397,10 @@ var storageScenarios = []scenario{
 		checkFederatedReadPages(t, store, backend)
 		return nil
 	}},
+	{name: "federated pull anchor", methods: []string{"ReadFederation", "CreateComment"}, run: func(t *testing.T, store db.Storage) error {
+		checkFederatedPullAnchor(t, store)
+		return nil
+	}},
 	{name: "federated quiet poll feed", methods: []string{"ReadFederation", "MoveIssueProject", "PurgeIssue"}, runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		checkFederatedQuietPollFeed(t, store, backend)
 		return nil

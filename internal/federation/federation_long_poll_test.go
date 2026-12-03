@@ -87,7 +87,7 @@ func TestFederationRunnerSkipsIntervalPullsWhenItsCursorPassedTheHeldPoll(t *tes
 	require.Equal(t, int64(1), h.pollsWithWait.Load(), "the spoke did not hold one poll at the hub")
 	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
 	require.NoError(t, err)
-	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+1))
+	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+1, ""))
 
 	before := h.pollsWithoutWait.Load()
 	awaitPasses(10)
@@ -441,7 +441,7 @@ func TestHeldPollReportsRestoredHub(t *testing.T) {
 	before := h.lastPullSuccess(t)
 	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
 	require.NoError(t, err)
-	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+100))
+	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+100, ""))
 
 	//nolint:kennlint // sleeptest: the runner reports a held poll over real HTTP.
 	require.Eventually(t, func() bool {
@@ -449,6 +449,28 @@ func TestHeldPollReportsRestoredHub(t *testing.T) {
 		return err == nil && status.LastError != nil && strings.Contains(*status.LastError, "this project last synced with newer data than the server currently has")
 	}, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, before, h.lastPullSuccess(t))
+}
+
+func TestHeldPollReportsReplacedHistory(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	h.holdSeconds.Store(1)
+	h.startRunner(t, time.Hour)
+	h.waitForFirstPull(t)
+	//nolint:kennlint // sleeptest: wait for the first held HTTP poll.
+	require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 }, 10*time.Second, 20*time.Millisecond)
+	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID, "replaced"))
+
+	//nolint:kennlint // sleeptest: the runner reports a held poll over real HTTP.
+	require.Eventually(t, func() bool {
+		status, err := h.spokeDB.FederationSyncStatusByProject(t.Context(), h.spokeProject.ID)
+		return err == nil && status.LastError != nil && strings.Contains(*status.LastError, "hub history this spoke already read has been replaced")
+	}, 5*time.Second, 20*time.Millisecond)
+	status, err := h.spokeDB.FederationSyncStatusByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastErrorAt)
+	assert.False(t, h.lastPullSuccess(t).After(*status.LastErrorAt))
 }
 
 // A pass that keeps failing before its pull leaves the hub's page unread. The
@@ -517,7 +539,7 @@ func TestHeldPollDoesNotFollowRedirect(t *testing.T) {
 	t.Cleanup(server.Close)
 	client, err := NewClient(t.Context(), server.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
 	require.NoError(t, err)
-	_, _, err = client.pollProjectEvents(t.Context(), 1, "", 0, 1, time.Second)
+	_, _, err = client.pollProjectEvents(t.Context(), 1, "", 0, "", 1, time.Second)
 	require.Error(t, err)
 	require.Zero(t, redirected.Load())
 }

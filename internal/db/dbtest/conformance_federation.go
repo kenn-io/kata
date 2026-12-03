@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -259,10 +260,10 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	assert.Equal(t, []int64{hub.ID, spoke.ID, peer.ID, incompatible.ID},
 		[]int64{bindings[0].ProjectID, bindings[1].ProjectID, bindings[2].ProjectID, bindings[3].ProjectID})
 
-	if err := store.AdvanceFederationPullCursor(ctx, spoke.ID, 20); err != nil {
+	if err := store.AdvanceFederationPullCursor(ctx, spoke.ID, 20, "event-at-20"); err != nil {
 		return err
 	}
-	if err := store.AdvanceFederationPullCursor(ctx, spoke.ID, 15); err != nil {
+	if err := store.AdvanceFederationPullCursor(ctx, spoke.ID, 15, ""); err != nil {
 		return err
 	}
 	if err := store.AdvanceFederationPushCursor(ctx, spoke.ID, 30); err != nil {
@@ -276,9 +277,14 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 		return err
 	}
 	assert.Equal(t, int64(20), spokeBinding.PullCursorEventID)
+	assert.Equal(t, "event-at-20", spokeBinding.PullCursorEventUID)
+	require.NoError(t, store.AdvanceFederationPullCursor(ctx, spoke.ID, 20, ""))
+	spokeBinding, err = store.FederationBindingByProject(ctx, spoke.ID)
+	require.NoError(t, err)
+	assert.Empty(t, spokeBinding.PullCursorEventUID)
 	assert.Equal(t, int64(40), spokeBinding.PushCursorEventID)
 	assert.True(t, spokeBinding.PushEnabled)
-	assert.ErrorIs(t, store.AdvanceFederationPullCursor(ctx, standalone.ID, 1), db.ErrNotFound)
+	assert.ErrorIs(t, store.AdvanceFederationPullCursor(ctx, standalone.ID, 1, ""), db.ErrNotFound)
 
 	pullStarted := time.Date(2026, 7, 16, 13, 0, 0, 0, time.UTC)
 	pullSuccess := pullStarted.Add(time.Minute)
@@ -1515,6 +1521,7 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	}
 	assert.Equal(t, int64(9), binding.ReplayHorizonEventID)
 	assert.Equal(t, int64(8), binding.PullCursorEventID)
+	require.NoError(t, store.AdvanceFederationPullCursor(ctx, project.ID, 8, "old-anchor"))
 
 	if err := store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 20, 19,
 		store.InstanceUID(), issueEvent.ID); err != nil {
@@ -1546,6 +1553,7 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	}
 	assert.Equal(t, int64(20), binding.ReplayHorizonEventID)
 	assert.Equal(t, int64(19), binding.PullCursorEventID)
+	assert.Empty(t, binding.PullCursorEventUID)
 
 	externalProject, err := store.CreateProject(ctx, "federation-reset-external-history")
 	if err != nil {
@@ -1947,12 +1955,23 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 	}); err != nil {
 		return err
 	}
+	binding, err = store.FederationBindingByProject(ctx, spoke.ID)
+	if err != nil {
+		return err
+	}
+	require.NoError(t, store.AdvanceFederationPullCursor(ctx, spoke.ID, binding.PullCursorEventID, "leave-anchor"))
 	left, err = store.LeaveFederationReplica(ctx, spoke.ID)
 	if err != nil {
 		return err
 	}
 	assert.Equal(t, db.FederationRoleSpoke, left.Role)
 	assert.Equal(t, spoke.UID, left.ProjectUID)
+	query := store.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
+	var anchorExists bool
+	require.NoError(t, query.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, db.FederationPullAnchorPrefix+spoke.UID).Scan(&anchorExists))
+	assert.False(t, anchorExists)
 	_, err = store.FederationBindingByProject(ctx, spoke.ID)
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	claimCount, err := store.CountLiveClaims(ctx, spoke.ID)

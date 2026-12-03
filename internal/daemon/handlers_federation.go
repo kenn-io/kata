@@ -996,7 +996,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		holdUntil := time.Now().Add(wait)
 		read := func(readCtx context.Context) (db.FederationReadResult, error) {
-			result, err := cfg.DB.ReadFederation(readCtx, db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, AfterID: in.AfterID, IssueUID: in.IssueUID, Limit: limit})
+			result, err := cfg.DB.ReadFederation(readCtx, db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, AfterID: in.AfterID, AfterUID: in.AfterUID, IssueUID: in.IssueUID, Limit: limit})
 			if err != nil {
 				return result, federationFeatureError(err)
 			}
@@ -1034,7 +1034,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		return &api.FederationPollEventsResponse{
 			EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures,
 			PollWaitMax: int(federationPollWaitMax / time.Second), WatchMax: federationWatchAdvertised(cfg),
-			Body: api.PollEventsBody{Events: toEnvelopes(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
+			Body: api.PollEventsBody{Events: toEnvelopes(result.Events), NextAfterID: result.NextAfterID, NextAfterUID: result.NextAfterUID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
 		}, nil
 	})
 
@@ -1901,6 +1901,9 @@ func issueSyncFederationConflict() error {
 }
 
 func federationFeatureError(err error) error {
+	if errors.Is(err, db.ErrFederationHistoryReplaced) {
+		return api.NewError(http.StatusConflict, "federation_history_replaced", err.Error(), "Leave and rejoin this project after a hub restore. See https://katatracker.com/docs/operations/backup-restore/", nil)
+	}
 	if errors.Is(err, db.ErrFederationCursorAhead) {
 		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/", nil)
 	}

@@ -692,7 +692,7 @@ func TestRebindFederationReplicaPreservesCursorAdvancementDuringPreflight(t *tes
 			ProjectID:  project.ID,
 			HubCatalog: config.CatalogDaemonConfig{Name: "primary-hub", URL: rebindTargetURL},
 			FetchMetadata: func(ctx context.Context, _ string, _ string, _ int64) (api.ProjectFederationBody, error) {
-				require.NoError(t, store.AdvanceFederationPullCursor(ctx, project.ID, 25))
+				require.NoError(t, store.AdvanceFederationPullCursor(ctx, project.ID, 25, ""))
 				require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, 26))
 				return api.ProjectFederationBody{ProjectID: 42, ProjectUID: project.UID}, nil
 			},

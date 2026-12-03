@@ -99,7 +99,8 @@ type PollEventsGlobalRequest struct {
 type PollEventsBody struct {
 	ResetRequired          bool            `json:"reset_required"`
 	ResetAfterID           int64           `json:"reset_after_id,omitzero"`
-	Events                 []EventEnvelope `json:"events"`        // always non-nil; empty array on no rows
+	Events                 []EventEnvelope `json:"events"` // always non-nil; empty array on no rows
+	NextAfterUID           string          `json:"next_after_uid,omitempty"`
 	NextAfterID            int64           `json:"next_after_id"` // = max events.id in response, or after_id if empty
 	EffectiveCloseEventUID string          `json:"effective_close_event_uid,omitempty"`
 }

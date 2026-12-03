@@ -681,6 +681,9 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	if err != nil {
 		return db.LeaveFederationResult{}, err
 	}
+	if err := db.ClearFederationPullAnchor(ctx, tx, uid); err != nil {
+		return db.LeaveFederationResult{}, err
+	}
 	if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("clear former project identity dependencies: %w", err)
 	}
@@ -761,9 +764,14 @@ func (d *Store) effectiveLocalEventActorTx(
 
 // AdvanceFederationPullCursor records the highest hub events.id consumed by a
 // spoke binding.
-func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
+func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64, nextUID string) error {
 	return d.RetryTransient(ctx, func() error {
-		res, err := d.ExecContext(ctx, `
+		tx, err := d.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		res, err := tx.ExecContext(ctx, `
 			UPDATE federation_bindings
 			   SET pull_cursor_event_id = MAX(pull_cursor_event_id, ?),
 			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
@@ -780,7 +788,10 @@ func (d *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 		if n == 0 {
 			return db.ErrNotFound
 		}
-		return nil
+		if err := db.SaveFederationPullAnchor(ctx, tx, projectID, nextCursor, nextUID); err != nil {
+			return err
+		}
+		return tx.Commit()
 	})
 }
 
@@ -1784,7 +1795,7 @@ func ensureFederatedMoveAllowedTx(ctx context.Context, q sqlReader, projectIDs .
 
 const federationBindingSelect = `SELECT project_id, role, hub_url, hub_project_id, hub_project_uid,
        replay_horizon_event_id, pull_cursor_event_id, push_enabled, push_cursor_event_id,
-       bound_actor, allow_insecure, enabled, created_at, updated_at, last_sync_at, relay_config
+       bound_actor, allow_insecure, enabled, created_at, updated_at, last_sync_at, relay_config, COALESCE((SELECT value FROM meta WHERE key='` + db.FederationPullAnchorPrefix + `' || (SELECT uid FROM projects WHERE id=federation_bindings.project_id)),'')
   FROM federation_bindings`
 
 func federationBindingByProject(ctx context.Context, q sqlReader, projectID int64) (db.FederationBinding, error) {
@@ -1801,11 +1812,13 @@ func scanFederationBinding(r rowScanner) (db.FederationBinding, error) {
 		allowInsecure int
 		lastSyncAt    sql.NullTime
 		relayConfig   *string
+		anchor        string
 	)
 	err := r.Scan(&b.ProjectID, &role, &b.HubURL, &b.HubProjectID, &b.HubProjectUID,
 		&b.ReplayHorizonEventID, &b.PullCursorEventID, &pushEnabled,
-		&b.PushCursorEventID, &b.Actor, &allowInsecure, &enabled, &b.CreatedAt, &b.UpdatedAt, &lastSyncAt, &relayConfig)
+		&b.PushCursorEventID, &b.Actor, &allowInsecure, &enabled, &b.CreatedAt, &b.UpdatedAt, &lastSyncAt, &relayConfig, &anchor)
 	if err == nil {
+		b.PullCursorEventUID = db.FederationPullAnchor(anchor, b.PullCursorEventID)
 		b.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
 		if err != nil {
 			return db.FederationBinding{}, err

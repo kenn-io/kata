@@ -26,6 +26,7 @@ func TestFederationClientPollProjectEvents(t *testing.T) {
 		gotAuth = r.Header.Get("Authorization")
 		assert.Equal(t, "/api/v1/projects/42/federation/events", r.URL.Path)
 		assert.Equal(t, "1251852", r.URL.Query().Get("after_id"))
+		assert.False(t, r.URL.Query().Has("after_uid"))
 		assert.Equal(t, "2", r.URL.Query().Get("limit"))
 		require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{
 			Events: []api.EventEnvelope{
