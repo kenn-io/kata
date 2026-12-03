@@ -96,6 +96,7 @@ type CloseIssueParams struct {
 	ExpectedProjectID      int64
 	Reason                 string
 	Actor                  string
+	ActorSubject           string
 	Message                string
 	Evidence               []Evidence
 	Transcript             *transcript.Transcript

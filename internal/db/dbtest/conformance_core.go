@@ -476,6 +476,9 @@ func checkIdempotency(t *testing.T, store db.Storage) error {
 	assert.True(t, changed)
 	assert.Equal(t, "closed", closed.Status)
 	require.NotEmpty(t, closeEvents)
+	var closePayload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(closeEvents[0].Payload), &closePayload))
+	assert.NotContains(t, closePayload, "actor_subject")
 	closeMatch, err := store.LookupIssueMutationIdempotency(
 		ctx, project.ID, "issue.closed", "close-request-1", since)
 	if err != nil {

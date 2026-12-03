@@ -215,13 +215,17 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		var evt *db.Event
 		var events []db.Event
 		var changed bool
+		var actorSubject string
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
+			actorSubject = principal.Subject
+		}
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
 			evt = nil
 			events = nil
 			updated, events, changed, err = cfg.DB.CloseIssueGuarded(ctx, db.CloseIssueParams{
 				IssueID: issue.ID, ExpectedProjectID: issue.ProjectID,
-				Reason: in.Body.Reason, Actor: actor,
+				Reason: in.Body.Reason, Actor: actor, ActorSubject: actorSubject,
 				Message: in.Body.Message, Evidence: dbEvidence, IfMatchRev: ifMatchRev,
 				Transcript:     recordedTranscript,
 				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
