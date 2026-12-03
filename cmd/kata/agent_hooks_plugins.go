@@ -247,6 +247,7 @@ func planPluginAgentHooks(opts nativeAgentHookOptions, agent string, remove bool
 		}
 	}
 	active := meta.Contract || meta.Attention
+	registered := true
 	if agent == "amp" {
 		changes, warning, e := planAmpAgentHookScopeIndex(opts, meta, file, remove)
 		if e != nil {
@@ -316,6 +317,7 @@ func planPluginAgentHooks(opts nativeAgentHookOptions, agent string, remove bool
 			if e != nil {
 				return plan, fmt.Errorf("preserving OpenCode config %q: %w", cfg, e)
 			}
+			registered = present || (active && !remove)
 			if exists && !present {
 				plan.CurrentContract = false
 				plan.CurrentAttentionStart = false
@@ -349,8 +351,9 @@ func planPluginAgentHooks(opts nativeAgentHookOptions, agent string, remove bool
 			plan.Changes = append(plan.Changes, nativeAgentHookChange{Path: manifestPath, Original: manifest, OriginalExists: true, Remove: true})
 		}
 	}
-	plan.Contract = meta.Contract
-	plan.AttentionStart = meta.Attention
+	configured := registered && (!remove || exists)
+	plan.Contract = configured && meta.Contract
+	plan.AttentionStart = configured && meta.Attention
 	if !exists && remove {
 		if len(plan.Changes) > 0 {
 			plan.Changes = append(plan.Changes, nativeAgentHookChange{Path: file, OriginalExists: false, Remove: true})

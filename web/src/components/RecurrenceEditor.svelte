@@ -11,10 +11,10 @@
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
     KataRecurrence,
-    KataRecurrenceTemplateInput,
     KataRecurrenceTemplateUpdateInput,
   } from '../lib/kata/types'
   import DatePicker from './DatePicker.svelte'
+  import type { RecurrenceEditorMode } from './recurrenceEditorMode'
   import {
     WEEKDAYS,
     WEEKDAY_LABEL,
@@ -29,17 +29,8 @@
     type ParseResult,
   } from '../lib/recurrence/rrule'
 
-  type Mode =
-    | {
-        kind: 'create'
-        projectID: number
-        initialIssueRef: string
-        prefill?: Omit<KataRecurrenceTemplateInput, 'metadata'> | undefined
-      }
-    | { kind: 'edit'; recurrence: KataRecurrence; etag: string }
-
   interface Props {
-    mode: Mode
+    mode: RecurrenceEditorMode
     actor: string
     onCreate: (projectID: number, input: KataCreateRecurrenceInput) => Promise<void>
     onPatch: (
@@ -87,7 +78,7 @@
     { value: '5', label: '5th' },
     { value: '-1', label: 'Last' },
   ]
-  const timezoneOptions = [
+  const listedTimezones = [
     { value: 'System default', label: 'System default' },
     { value: 'UTC', label: 'UTC' },
     { value: 'America/Chicago', label: 'America/Chicago' },
@@ -97,6 +88,12 @@
     { value: 'Europe/Berlin', label: 'Europe/Berlin' },
     { value: 'Asia/Tokyo', label: 'Asia/Tokyo' },
   ]
+  // A zone chosen elsewhere stays shown as itself, not as System default.
+  let timezoneOptions = $derived(
+    listedTimezones.some((option) => option.value === timezone)
+      ? listedTimezones
+      : [...listedTimezones, { value: timezone, label: timezone }],
+  )
   const priorityOptions = [
     { value: '', label: '(none)' },
     { value: '0', label: 'P0' },
@@ -319,7 +316,10 @@
           initialIssueRef: mode.initialIssueRef,
           rrule: activeRrule,
           dtstart,
-          timezone: resolvedTimezone(),
+          // System default lets the daemon's default zone apply, then this browser's.
+          ...(timezone === 'System default'
+            ? { fallbackTimezone: resolvedTimezone() }
+            : { timezone }),
           template,
         })
         onSaved()
@@ -336,8 +336,8 @@
     const templateDiff = templateChanges(rec, template)
     if (templateDiff) patch.template = templateDiff
 
-    const newTz = resolvedTimezone()
-    if (newTz !== rec.timezone) patch.timezone = newTz
+    if (timezone === 'System default') patch.fallbackTimezone = resolvedTimezone()
+    else if (timezone !== rec.timezone) patch.timezone = timezone
     if (dtstart !== rec.dtstart) patch.dtstart = dtstart
 
     if (mode_ === 'advanced') {
@@ -440,7 +440,7 @@
       return false
     }
     if (templateChanges(rec, template)) return true
-    if (resolvedTimezone() !== rec.timezone) return true
+    if (timezone !== rec.timezone) return true
     if (dtstart !== rec.dtstart) return true
     if (mode_ === 'advanced') return advancedText !== rec.rrule
     const originalParse = parseRRule(rec.rrule)
@@ -498,11 +498,14 @@
   function templatePayload() {
     let metadata: Record<string, unknown> | undefined
     if (metadataText.trim() !== '') {
+      let parsed: unknown
       try {
-        metadata = JSON.parse(metadataText)
+        parsed = JSON.parse(metadataText)
       } catch {
         throw new Error('Metadata must be valid JSON')
       }
+      if (!isJSONObject(parsed)) throw new Error('Metadata must be a JSON object')
+      metadata = parsed
     }
     const labels = labelsText
       .split(',')
@@ -516,6 +519,10 @@
       labels: labels.length > 0 ? labels : undefined,
       metadata,
     }
+  }
+
+  function isJSONObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
   }
 
   function initialBaselineRecurrence(): KataRecurrence | null {
@@ -731,7 +738,7 @@
     <DatePicker
       ariaLabel="Start date"
       value={dtstart}
-      onchange={(value) => {
+      onchange={(value: string) => {
         dtstart = value
       }}
     />
@@ -757,7 +764,7 @@
         <DatePicker
           ariaLabel="End date"
           value={endDate}
-          onchange={(value) => {
+          onchange={(value: string) => {
             endDate = value
           }}
         />

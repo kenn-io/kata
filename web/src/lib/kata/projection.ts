@@ -579,10 +579,14 @@ function normalizeClosedReason(value: string | undefined): KataTaskSummary['clos
 
 function immutableCopy<T>(value: T): Immutable<T> {
   if (Array.isArray(value)) {
-    return Object.freeze(value.map((item) => immutableCopy(item))) as Immutable<T>
+    const items: readonly unknown[] = value
+    return Object.freeze(items.map((item) => immutableCopy(item))) as Immutable<T>
   }
   if (typeof value === 'object' && value !== null) {
-    const entries = Object.entries(value).map(([key, item]) => [key, immutableCopy(item)])
+    const entries = Object.entries(value).map(([key, item]: [string, unknown]) => [
+      key,
+      immutableCopy(item),
+    ])
     return Object.freeze(Object.fromEntries(entries)) as Immutable<T>
   }
   return value as Immutable<T>

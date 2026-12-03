@@ -97,6 +97,12 @@ Two details make this correct rather than merely plausible:
   invalidate a client following another. The cross-project stream omits the
   predicate and sees every boundary.
 
+Saving daemon settings with a timezone also sends `sync.reset_required` to active
+streams, including project-filtered streams, so clients refresh dates computed
+with the default timezone. The frame keeps each stream's last cursor and closes
+the stream. This notification is transient: it creates no purge boundary and is
+neither replayed on reconnect nor returned by polling.
+
 ## Polling and streaming stay in parity
 
 The non-streaming event endpoints apply the identical purge-invalidation rule.

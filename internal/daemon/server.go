@@ -65,9 +65,12 @@ type ServerConfig struct {
 	// DefaultTimezone applies to civil schedules without an issue-level
 	// timezone. Empty preserves the UTC default.
 	DefaultTimezone string
-	StartedAt       time.Time
-	Endpoint        *kitdaemon.Endpoint
-	Broadcaster     *EventBroadcaster
+	// LiveDefaultTimezone, when set, replaces DefaultTimezone with the value
+	// the daemon applies now, so a saved setting takes effect without a restart.
+	LiveDefaultTimezone func() string
+	StartedAt           time.Time
+	Endpoint            *kitdaemon.Endpoint
+	Broadcaster         *EventBroadcaster
 	// MCPEvents serves the /api/v1/mcp-events routes. Nil means Events is not
 	// running in this process; MCPEventsDisabledReason then says why, and the
 	// routes report it. Ordinary daemon operation is unaffected either way.
@@ -196,6 +199,7 @@ type ServerConfig struct {
 	// the health response omits the embeddings block entirely.
 	ReconcilerHealth func() ReconcilerHealth
 	LocalEmbeddings  LocalEmbeddings
+	DaemonSettings   DaemonSettings
 
 	// FederationConfigHealth snapshots declarative federation convergence for
 	// /health. Nil means no mappings are configured, so the block is omitted.
@@ -762,6 +766,7 @@ func isMutation(method string) bool {
 func registerRoutes(humaAPI huma.API, mux *http.ServeMux, cfg ServerConfig) {
 	registerHealth(humaAPI, cfg)
 	registerLocalEmbeddingsHandlers(humaAPI, cfg)
+	registerDaemonSettingsHandlers(humaAPI, cfg)
 	registerDoctorHandlers(humaAPI, cfg)
 	registerInstanceHandlers(humaAPI, cfg)
 	registerTokenHandlers(humaAPI, cfg)
@@ -882,4 +887,12 @@ func validateActor(actor string) error {
 		return api.NewError(400, "validation", "actor is required", "", nil)
 	}
 	return nil
+}
+
+// defaultTimezone is the default time zone to apply to one request.
+func (c ServerConfig) defaultTimezone() string {
+	if c.LiveDefaultTimezone != nil {
+		return c.LiveDefaultTimezone()
+	}
+	return c.DefaultTimezone
 }

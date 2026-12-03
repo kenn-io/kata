@@ -220,6 +220,7 @@ func planMuseAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHo
 		plan.CurrentAttentionStart = managedPlan.CurrentAttentionStart && configuredManaged && forwarding
 		plan.CurrentAttentionEnd = managedPlan.CurrentAttentionEnd && configuredManaged && forwarding
 		if !remove && opts.ManagedAttention {
+			plan.MusePolicyChanged = !forwarding
 			seen := map[string]bool{}
 			for _, name := range allowlist {
 				seen[strings.ToLower(name)] = true

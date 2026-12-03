@@ -406,6 +406,20 @@ kata agent-hook uninstall codex
 kata agent-hook uninstall --all
 ```
 
+Pass `--dry` to preview install or uninstall without
+writing files or prompting. JSON reports each planned path and action without
+printing config contents. Install previews still run the bounded `opencode
+--version` probe when OpenCode is selected. A preview cannot guarantee later
+writability or protect against subsequent edits. JSON output has an `action`, a
+`dry_run` boolean, and `results`. Each preview result has `changes`, an array
+of `{path, action}` objects whose action is `create`, `update`, `remove`, or
+`unchanged`. Paths may include existing files; config contents are never shown.
+Preview results also report `scope`, the `selected` contract and attention
+components, and `before` and `after` configured coverage when inspected.
+OpenCode previews include the detected `api` when available. Human and agent
+output show the same profile. Non-preview results omit `changes`. Muse attention previews require
+`--managed-attention` to include its user-wide forwarding policy change.
+
 User scope is the default; pass `--local` or `--scope project` to target the
 workspace instead. A bare `install` discovers configured native agents, and
 `--all` follows the same rule. Dedicated provider configuration directories
@@ -1403,10 +1417,10 @@ recurrence's current rule.
 Kata sends the rule as written; the daemon is the only validator, and the CLI
 prints its error. Kata picks the timezone from `--timezone` first. If you omit
 it, Kata falls back to the recurrence's own zone when changing an existing
-recurrence, then the issue's `timezone` metadata, and then your own IANA zone
-(`TZ`, then the zone named by the `/etc/localtime` link; a `TZ` that is set but
-empty means UTC). If none of those are available, pass `--timezone`; `Local` is
-never sent. `--if-match` checks the issue revision before anything is written.
+recurrence, then the issue's `timezone` metadata, then the daemon's default
+timezone, then your own IANA zone (`TZ`, then the zone named by the
+`/etc/localtime` link; a `TZ` that is set but empty means UTC), and then UTC.
+`Local` is never sent. `--if-match` checks the issue revision before anything is written.
 When starting a recurrence on daemon API 0.36.0 or newer, the daemon checks
 `--if-match` again inside the transaction that attaches the issue, so a
 competing write in between fails with a revision conflict instead of being
@@ -2561,9 +2575,10 @@ only validator, and its error appears in the form with your input kept. To stop
 an existing recurrence while keeping its occurrences, clear **Rule** and save. A
 blank rule cannot start a recurrence. **Start** requires a date when starting or
 changing: `YYYY-MM-DD`, `today`, `tomorrow`, `+Nd`, or `+Nw`. **Zone** starts as
-the recurrence's zone, then falls back to the issue's `timezone` metadata, and
-otherwise uses your own IANA zone from `TZ` and then the `/etc/localtime` link.
-It is never `Local`. Starting a recurrence rewrites the issue's `scheduled_on` to
+the recurrence's zone, then falls back to the issue's `timezone` metadata. Leave
+it blank to use the daemon's default timezone, or else your own IANA zone from
+`TZ` and then the `/etc/localtime` link. It is never `Local`.
+Starting a recurrence rewrites the issue's `scheduled_on` to
 the first occurrence.
 
 Press `Ctrl+o` to save and `Esc` to cancel. A change or stop is guarded by

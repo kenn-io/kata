@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import type { Page } from '@playwright/test'
 
+import { isRecord } from '../src/test/fetch'
 import { expect, test, type BrowserCredentials, type KataFixture } from './fixtures'
 
 async function enableSync(page: Page, kata: KataFixture, actor: string): Promise<void> {
@@ -65,7 +66,9 @@ test('project readers see sync diagnostics with bounded embedding summaries at n
   expect((await kata.request(page, local, 'GET', statusPath)).ok()).toBe(true)
   await page.evaluate(
     () =>
-      new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
   )
   await expect(
     page.getByRole('button', {
@@ -100,8 +103,11 @@ test('project readers see sync diagnostics with bounded embedding summaries at n
   // paid-call counts and PG authorization are proved in their backend suites.
   await page.route(`**${statusPath}*`, async (route) => {
     const response = await route.fetch()
-    const data = await response.json()
-    data.statuses[0].embedding = {
+    const data: unknown = await response.json()
+    const statuses = isRecord(data) ? data.statuses : undefined
+    const status: unknown = Array.isArray(statuses) ? statuses[0] : undefined
+    if (!isRecord(status)) throw new Error('federation status response has no project status')
+    status.embedding = {
       state: 'reused',
       artifact_limit: 32,
       limited: true,
@@ -125,7 +131,10 @@ test('project readers see sync diagnostics with bounded embedding summaries at n
     await test.step(`Run the ${label} diagnostic`, async (step) => {
       if (shell === 'pwsh') {
         const probe = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'])
-        step.skip(probe.error?.code === 'ENOENT', 'PowerShell is not installed')
+        step.skip(
+          probe.error !== undefined && 'code' in probe.error && probe.error.code === 'ENOENT',
+          'PowerShell is not installed',
+        )
         if (probe.error) throw probe.error
         expect(probe.status).toBe(0)
       }

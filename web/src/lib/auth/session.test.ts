@@ -9,6 +9,7 @@ import {
   openTrustedProxySession,
   selectAuthenticationMode,
 } from './session'
+import { requestURL } from '../../test/fetch'
 
 describe('browser session bootstrap', () => {
   beforeEach(() => {
@@ -18,7 +19,7 @@ describe('browser session bootstrap', () => {
 
   it('bootstraps a direct local tab without a launch fragment', async () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(String(input)).toBe('/api/v1/ui/session/local')
+      expect(requestURL(input)).toBe('/api/v1/ui/session/local')
       expect(init?.credentials).toBe('same-origin')
       expect(init?.redirect).toBe('error')
       expect(init?.body).toBe(JSON.stringify({ return_path: '/kata' }))
@@ -57,7 +58,7 @@ describe('browser session bootstrap', () => {
 
   it('exchanges a trusted proxy principal for a browser session', async () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(String(input)).toBe('/api/v1/ui/session/proxy')
+      expect(requestURL(input)).toBe('/api/v1/ui/session/proxy')
       expect(init?.credentials).toBe('same-origin')
       expect(init?.redirect).toBe('error')
       return new Response(
