@@ -45,8 +45,10 @@ func TestBroadcaster_ResetFansToAllMatchingFilters(t *testing.T) {
 	b := daemon.NewEventBroadcaster()
 	all := b.Subscribe(daemon.SubFilter{})
 	a := b.Subscribe(daemon.SubFilter{ProjectID: 1})
+	projects := b.Subscribe(daemon.SubFilter{Projects: map[int64]string{2: "project"}})
 	defer all.Unsub()
 	defer a.Unsub()
+	defer projects.Unsub()
 
 	b.Broadcast(daemon.NewResetMsg(1, 999))
 
@@ -54,6 +56,12 @@ func TestBroadcaster_ResetFansToAllMatchingFilters(t *testing.T) {
 		got := receiveMsg(t, ch, time.Second, "reset subscriber")
 		assert.Equalf(t, daemon.StreamKindReset, got.Kind, "subscriber %d", i)
 		assert.Equalf(t, int64(999), got.ResetID, "subscriber %d", i)
+	}
+	b.Broadcast(daemon.NewResetMsg(0, 0))
+	for i, ch := range []<-chan daemon.StreamMsg{all.Ch, a.Ch, projects.Ch} {
+		got := receiveMsg(t, ch, time.Second, "global reset subscriber")
+		assert.Equalf(t, daemon.StreamKindReset, got.Kind, "subscriber %d", i)
+		assert.Zero(t, got.ResetID)
 	}
 }
 

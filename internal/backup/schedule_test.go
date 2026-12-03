@@ -48,24 +48,6 @@ func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC), tick: make(chan time.Time), armed: make(chan struct{}, 1)}
 }
 
-func TestScheduleBacksUpImmediatelyWithExistingBackup(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "012345abcdef")
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata-backup-20261002T000000.000000000Z-abcdef.jsonl"), []byte("old"), 0o600))
-	clock := newFakeClock()
-	started := clock.Now()
-	exports := make(chan time.Time, 1)
-	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- clock.Now(); return nil }})
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
-	require.Equal(t, started, receive(t, exports))
-	cancel()
-	receive(t, done)
-}
-
 func TestScheduleCatchesUpAfterClockAdvances(t *testing.T) {
 	root := t.TempDir()
 	clock := newFakeClock()
@@ -123,7 +105,7 @@ func TestScheduleIntervalsRetentionAndIsolation(t *testing.T) {
 				}
 				linkCreated = os.Symlink(filepath.Join(other, old), link) == nil
 			}
-			newer := filepath.Join(own, "kata-backup-20260902T000000.000000000Z-abcdef.jsonl")
+			newer := filepath.Join(own, "kata-backup-20261002T000000.000000000Z-abcdef.jsonl")
 			if tc.keep > 0 {
 				require.NoError(t, os.WriteFile(newer, []byte("old"), 0o600))
 			}

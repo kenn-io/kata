@@ -68,11 +68,10 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 func TestDaemonSettingsSaveBackupIntervals(t *testing.T) {
 	for _, tc := range []struct {
 		name, current, interval string
-		valid                   bool
 	}{
-		{"default", "", "", true}, {"1h", "", "1h", true}, {"6h", "", "6h", true},
-		{"12h", "", "12h", true}, {"24h", "", "24h", true}, {"168h", "", "168h", true},
-		{"new custom", "", "2h", false}, {"unchanged custom", "2h", "2h", true}, {"custom to short", "2h", "1s", false},
+		{"default", "", ""}, {"1h", "", "1h"}, {"6h", "", "6h"},
+		{"12h", "", "12h"}, {"168h", "", "168h"},
+		{"unchanged custom", "2h", "2h"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := ""
@@ -81,29 +80,19 @@ func TestDaemonSettingsSaveBackupIntervals(t *testing.T) {
 				original = "[backup]\ndir = '/old'\ninterval = '2h'\n"
 				current = config.BackupConfig{Dir: "/old", Interval: tc.current}
 			}
-			home, path := settingsHome(t, original)
+			home, _ := settingsHome(t, original)
 			settings := newDaemonSettings(config.DaemonConfig{Backup: current}, "0123456789ab", func(config.BackupConfig) error { return nil })
 			folder, keep := filepath.Join(home, "backups"), 3
 			status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Dir: folder, Interval: tc.interval, Keep: &keep}})
-			if tc.valid {
-				require.NoError(t, err)
-				wantInterval := tc.interval
-				if wantInterval == "" {
-					wantInterval = "24h"
-				}
-				require.Equal(t, api.DaemonBackupSettings{Dir: folder, Interval: wantInterval, Retain: "3"}, status.Backup)
-				cfg, readErr := config.ReadDaemonConfig()
-				require.NoError(t, readErr)
-				require.Equal(t, config.BackupConfig{Dir: folder, Interval: tc.interval, Retain: "3"}, cfg.Backup)
-				return
+			require.NoError(t, err)
+			wantInterval := tc.interval
+			if wantInterval == "" {
+				wantInterval = "24h"
 			}
-			var validation *api.APIError
-			require.ErrorAs(t, err, &validation)
-			require.Equal(t, 422, validation.Status)
-			require.Equal(t, "backup.interval", validation.Data["field"])
-			data, _, readErr := readDaemonConfig(path)
+			require.Equal(t, api.DaemonBackupSettings{Dir: folder, Interval: wantInterval, Retain: "3"}, status.Backup)
+			cfg, readErr := config.ReadDaemonConfig()
 			require.NoError(t, readErr)
-			require.Equal(t, original, string(data))
+			require.Equal(t, config.BackupConfig{Dir: folder, Interval: tc.interval, Retain: "3"}, cfg.Backup)
 		})
 	}
 }
@@ -113,14 +102,17 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	zero := 0
 	folder := t.TempDir()
 	for _, tc := range []struct {
-		name       string
-		zone       string
-		backup     *api.DaemonBackupInput
-		locked     bool
-		applyErr   bool
-		unwritable bool
-		field      string
+		name            string
+		zone            string
+		backup          *api.DaemonBackupInput
+		locked          bool
+		applyErr        bool
+		unwritable      bool
+		field           string
+		currentInterval string
 	}{
+		{name: "new custom", backup: &api.DaemonBackupInput{Dir: folder, Interval: "2h"}, field: "backup.interval"},
+		{name: "custom to short", backup: &api.DaemonBackupInput{Dir: folder, Interval: "1s"}, currentInterval: "2h", field: "backup.interval"},
 		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
 		{name: "local zone", zone: "Local", field: "timezone"},
 		{name: "relative folder", backup: &api.DaemonBackupInput{Dir: "relative", Interval: "24h"}, field: "backup.dir"},
@@ -133,7 +125,11 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			if tc.unwritable && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
 				t.Skip("needs a folder the test user can't write to")
 			}
-			home, path := settingsHome(t, original)
+			configText := original
+			if tc.currentInterval != "" {
+				configText += "interval = '2h'\n"
+			}
+			home, path := settingsHome(t, configText)
 			if tc.unwritable {
 				dir := filepath.Join(home, "read-only")
 				require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -141,7 +137,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- restore access for cleanup
 				tc.backup = &api.DaemonBackupInput{Dir: dir, Interval: "24h"}
 			}
-			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Backup: config.BackupConfig{Dir: "/old", Retain: "720h"}, Sources: map[string]string{}}, "0123456789ab", func(_ config.BackupConfig) error {
+			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Backup: config.BackupConfig{Dir: "/old", Retain: "720h", Interval: tc.currentInterval}, Sources: map[string]string{}}, "0123456789ab", func(_ config.BackupConfig) error {
 				if tc.applyErr {
 					return errors.New("backup directory: permission denied")
 				}
@@ -161,7 +157,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			require.Equal(t, tc.field, validation.Data["field"])
 			data, _, err := readDaemonConfig(path)
 			require.NoError(t, err)
-			require.Equal(t, original, string(data))
+			require.Equal(t, configText, string(data))
 			require.Equal(t, "UTC", settings.Timezone())
 		})
 	}

@@ -3552,76 +3552,28 @@ describe('App', () => {
   )
 
   it.each([
-    ['', ''],
-    ['Europe/Paris', 'Europe/Paris'],
-    ['Local', ''],
-  ])('sends the daemon default on create (%s)', async (daemonZone, expected) => {
+    ['create without a daemon default', 'create', '', false, ''],
+    ['create with a daemon default', 'create', 'Europe/Paris', false, 'Europe/Paris'],
+    ['create with Local', 'create', 'Local', false, ''],
+    ['edit with a daemon default', 'edit', 'Europe/Paris', false, 'Europe/Paris'],
+    ['failed lookup', 'create', '', true, ''],
+  ])('resolves the daemon default on %s', async (_name, action, daemonZone, failed, expected) => {
     const accepted = recurrenceDeletionSetup()
     let body: Record<string, unknown> | undefined
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = requestOf(input, init)
-        const path = new URL(request.url).pathname
-        if (path.endsWith('/health')) return Response.json({ default_timezone: daemonZone })
-        if (request.method === 'POST' && path.endsWith('/recurrences')) {
-          body = (await request.json()) as Record<string, unknown>
-          return Response.json({}, { status: 201 })
-        }
-        if (path.endsWith('/recurrences'))
-          return Response.json({ recurrences: accepted.selected.recurrences })
-        return new Response(JSON.stringify(accepted), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
-        })
-      }),
-    )
-    render(App)
-    await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(body).toBeDefined())
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-    expect(body).toMatchObject({ timezone: expected || zone })
-  })
-
-  it('sends the daemon default on edit', async () => {
-    const daemonZone = 'Europe/Paris'
-    const accepted = recurrenceDeletionSetup()
-    let patch: Record<string, unknown> | undefined
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = requestOf(input, init)
-        const path = new URL(request.url).pathname
-        if (path.endsWith('/health')) return Response.json({ default_timezone: daemonZone })
-        if (request.method === 'PATCH') {
-          patch = (await request.json()) as Record<string, unknown>
-          return Response.json({})
-        }
-        if (path.endsWith('/recurrences'))
-          return Response.json({ recurrences: accepted.selected.recurrences })
-        return new Response(JSON.stringify(accepted), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
-        })
-      }),
-    )
-    render(App)
-    await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-    await fireEvent.click(screen.getByRole('combobox', { name: /^Timezone:/ }))
-    await fireEvent.click(screen.getByRole('option', { name: 'System default' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(patch).toBeDefined())
-    expect(patch).toMatchObject({ timezone: daemonZone })
-  })
-
-  it('does not create a recurrence when the daemon timezone lookup fails', async () => {
-    const accepted = recurrenceDeletionSetup()
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = requestOf(input, init)
       const path = new URL(request.url).pathname
-      if (path.endsWith('/health')) return Response.json({}, { status: 500 })
+      if (path.endsWith('/health'))
+        return Response.json(daemonZone ? { default_timezone: daemonZone } : {}, {
+          status: failed ? 500 : 200,
+        })
+      if (
+        (request.method === 'POST' || request.method === 'PATCH') &&
+        path.includes('/recurrences')
+      ) {
+        body = (await request.json()) as Record<string, unknown>
+        return Response.json({}, { status: request.method === 'POST' ? 201 : 200 })
+      }
       if (path.endsWith('/recurrences'))
         return Response.json({ recurrences: accepted.selected.recurrences })
       return new Response(JSON.stringify(accepted), {
@@ -3631,17 +3583,24 @@ describe('App', () => {
     })
     vi.stubGlobal('fetch', fetcher)
     render(App)
-    await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
+    if (action === 'edit') {
+      await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
+      await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+      await fireEvent.click(screen.getByRole('combobox', { name: /^Timezone:/ }))
+      await fireEvent.click(screen.getByRole('option', { name: 'System default' }))
+    } else {
+      await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
+    }
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await screen.findByText(/timezone/i, { selector: '[role="alert"]' })
-    expect(
-      fetcher.mock.calls
-        .map(([input, init]) => requestOf(input, init))
-        .some(
-          (request) =>
-            request.method === 'POST' && new URL(request.url).pathname.endsWith('/recurrences'),
-        ),
-    ).toBe(false)
+    if (failed) {
+      await screen.findByText(/timezone/i, { selector: '[role="alert"]' })
+      expect(body).toBeUndefined()
+    } else {
+      await waitFor(() => expect(body).toBeDefined())
+      expect(body).toMatchObject({
+        timezone: expected || Intl.DateTimeFormat().resolvedOptions().timeZone,
+      })
+    }
   })
 
   it('omits a client actor from temporary claims in identity mode', async () => {

@@ -130,11 +130,12 @@ describe('DaemonSettings', () => {
   })
 
   test.each([
-    ['24h', 'Every day', '168h'],
-    ['48h', '48h', '48h'],
+    ['24h', 'Every day', '168h', false],
+    ['48h', '48h', '48h', false],
+    ['6h', 'Every 6 hours', '', true],
   ])(
-    'saves a backup folder with a count and keeps an age rule until a number is set: %s',
-    async (interval, label, savedInterval) => {
+    'shows the age rule and saves the backup policy: %s',
+    async (interval, label, savedInterval, disable) => {
       vi.useFakeTimers()
       const server = daemon(
         settings({ backup: { dir: '/srv/kata-backups', interval, retain: '720h' } }),
@@ -142,52 +143,41 @@ describe('DaemonSettings', () => {
       const onSaved = vi.fn()
       render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher, onSaved } })
       await settle()
-
       expect(screen.getByText('Blank keeps backups for 30 days.')).not.toBeNull()
       const save = screen.getByRole('button', { name: 'Save' })
       expect(save).toHaveProperty('disabled', true)
-
-      const intervalControl = screen.getByRole('combobox', { name: `How often: ${label}` })
-      if (interval === '24h') {
-        await fireEvent.click(intervalControl)
-        await fireEvent.click(screen.getByRole('option', { name: 'Every week' }))
+      if (disable) {
+        await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '' } })
+        expect(screen.getByLabelText('Keep')).toHaveProperty('disabled', true)
+      } else {
+        const intervalControl = screen.getByRole('combobox', { name: `How often: ${label}` })
+        if (interval === '24h') {
+          await fireEvent.click(intervalControl)
+          await fireEvent.click(screen.getByRole('option', { name: 'Every week' }))
+        }
+        await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
+        expect(screen.queryByText(/Blank keeps/)).toBeNull()
       }
-      await fireEvent.input(screen.getByLabelText('Keep'), { target: { value: '7' } })
-      expect(screen.queryByText(/Blank keeps/)).toBeNull()
-
       await fireEvent.click(save)
       await settle()
       expect(server.puts).toEqual([
-        { backup: { dir: '/srv/kata-backups', interval: savedInterval, keep: 7 } },
+        {
+          backup: disable
+            ? { dir: '', interval: '' }
+            : { dir: '/srv/kata-backups', interval: savedInterval, keep: 7 },
+        },
       ])
-      expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
+      if (!disable) expect(screen.getByLabelText('Keep')).toHaveProperty('value', '7')
       expect(screen.getByRole('status').textContent).toBe('Saved')
       expect(save).toHaveProperty('disabled', true)
+      if (disable) {
+        window.dispatchEvent(new Event('focus'))
+        await settle()
+        expect(save).toHaveProperty('disabled', true)
+      }
       expect(onSaved).not.toHaveBeenCalled()
     },
   )
-
-  test('keeps a disabled backup policy saved', async () => {
-    vi.useFakeTimers()
-    const server = daemon(
-      settings({ backup: { dir: '/srv/kata-backups', interval: '6h', retain: '720h' } }),
-    )
-    const onSaved = vi.fn()
-    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher, onSaved } })
-    await settle()
-    const save = screen.getByRole('button', { name: 'Save' })
-    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '' } })
-    expect(screen.getByLabelText('Keep')).toHaveProperty('disabled', true)
-    await fireEvent.click(save)
-    await settle()
-    expect(server.puts).toEqual([{ backup: { dir: '', interval: '' } }])
-    expect(screen.getByRole('status').textContent).toBe('Saved')
-    expect(save).toHaveProperty('disabled', true)
-    window.dispatchEvent(new Event('focus'))
-    await settle()
-    expect(save).toHaveProperty('disabled', true)
-    expect(onSaved).not.toHaveBeenCalled()
-  })
 
   test('keeps the draft and holds the save while authority is away', async () => {
     vi.useFakeTimers()
@@ -233,7 +223,7 @@ describe('DaemonSettings', () => {
   })
 
   test.each([
-    [400, 'backup folder must be absolute', 'backup.dir'],
+    [422, 'backup folder must be absolute', 'backup.dir'],
     [500, 'apply failed', undefined],
   ])('reports a save failure %s and keeps the draft', async (status, message, field) => {
     vi.useFakeTimers()

@@ -78,41 +78,6 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 	})
 }
 
-func TestDaemonSettingsReportsBackupFailure(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		home := deploymentHome(t)
-		store := openKataTestDB(t, filepath.Join(home, "source.db"))
-		defer func() { _ = store.Close() }()
-		ctx, cancel := context.WithCancel(t.Context())
-		workers := &daemonWorkerGroup{}
-		backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
-		cfg := config.BackupConfig{Dir: filepath.Join(home, "backups"), Interval: "1h", Retain: "3"}
-		settings := newDaemonSettings(config.DaemonConfig{Backup: cfg}, backups.storageID, backups.Apply)
-		settings.backupError = backups.Error
-		require.NoError(t, backups.Apply(cfg))
-		synctest.Wait()
-		dest := filepath.Join(cfg.Dir, backups.storageID)
-		files, err := filepath.Glob(filepath.Join(dest, "*.jsonl"))
-		require.NoError(t, err)
-		require.Len(t, files, 1)
-		require.NoError(t, os.Remove(files[0]))
-		require.NoError(t, os.Remove(dest))
-		time.Sleep(time.Hour)
-		synctest.Wait()
-		status, err := settings.Status(t.Context())
-		require.NoError(t, err)
-		require.NotEmpty(t, status.Backup.Error)
-		require.NoError(t, safefileio.EnsurePrivateDir(dest))
-		time.Sleep(time.Hour)
-		synctest.Wait()
-		status, err = settings.Status(t.Context())
-		require.NoError(t, err)
-		require.Empty(t, status.Backup.Error)
-		cancel()
-		require.True(t, workers.Wait(t.Context()))
-	})
-}
-
 // Applying a new schedule replaces the running one, and turning backups off
 // lets an auto-started daemon go idle again.
 func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
@@ -149,10 +114,30 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		time.Sleep(time.Hour)
 		synctest.Wait()
 		require.Equal(t, 3, count(first))
+		settings := newDaemonSettings(config.DaemonConfig{}, backups.storageID, backups.Apply)
+		settings.backupError = backups.Error
+		dest := filepath.Join(first, backups.storageID)
+		files, err := filepath.Glob(filepath.Join(dest, "*.jsonl"))
+		require.NoError(t, err)
+		for _, file := range files {
+			require.NoError(t, os.Remove(file))
+		}
+		require.NoError(t, os.Remove(dest))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		status, err := settings.Status(t.Context())
+		require.NoError(t, err)
+		require.NotEmpty(t, status.Backup.Error)
+		require.NoError(t, safefileio.EnsurePrivateDir(dest))
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		status, err = settings.Status(t.Context())
+		require.NoError(t, err)
+		require.Empty(t, status.Backup.Error)
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: second, Interval: "1h", Retain: "5"}))
 		time.Sleep(2*time.Hour + time.Minute)
 		synctest.Wait()
-		require.Equal(t, 3, count(first), "the replaced schedule stopped")
+		require.Equal(t, 1, count(first), "the replaced schedule stopped")
 		require.Equal(t, 3, count(second))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{}))
