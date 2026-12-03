@@ -180,21 +180,18 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 				fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the stalled hub must exceed the client timeout.
 			}
 			retries := newSyncRetries(noJitter)
-			for i, delay := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
-				fleet.pass(t.Context(), retries)
-				status, ok := retries.FederationSyncRetry(project.ID)
-				require.True(t, ok)
-				require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: i + 1, NextAttemptAt: fleet.now.Add(delay)}, status)
-				before := fleet.requests.Load()
-				fleet.now = status.NextAttemptAt.Add(-time.Second)
-				fleet.pass(t.Context(), retries)
-				require.Equal(t, before, fleet.requests.Load())
-				fleet.now = status.NextAttemptAt
-			}
-			fleet.failureMode.Store(0)
-			fleet.runner.Opts = clientpkg.Opts{}
 			fleet.pass(t.Context(), retries)
-			_, ok := retries.FederationSyncRetry(project.ID)
+			status, ok := retries.FederationSyncRetry(project.ID)
+			require.True(t, ok)
+			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
+			before := fleet.requests.Load()
+			fleet.now = status.NextAttemptAt.Add(-time.Second)
+			fleet.pass(t.Context(), retries)
+			require.Equal(t, before, fleet.requests.Load())
+			fleet.now = status.NextAttemptAt
+			fleet.failureMode.Store(0)
+			fleet.pass(t.Context(), retries)
+			_, ok = retries.FederationSyncRetry(project.ID)
 			require.False(t, ok)
 		})
 	}

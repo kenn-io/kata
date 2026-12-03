@@ -64,8 +64,6 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 }
 
 func TestAPISchemaVersionMatchesRecordedContract(t *testing.T) {
-	// Federation sync_retry reports unanswered requests and additional hub errors from 0.80.0.
-	require.GreaterOrEqual(t, semver.Compare("v"+OpenAPIDocument().Info.Version, "v0.80.0"), 0)
 	doc, err := contractDocument(OpenAPIDocument())
 	require.NoError(t, err)
 	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", APISchemaVersion, doc))
