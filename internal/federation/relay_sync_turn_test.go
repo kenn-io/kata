@@ -301,7 +301,9 @@ func (failingRelayClaimAttemptStore) MarkPendingClaimAttempt(context.Context, st
 	return errors.New("claim attempt write failed")
 }
 
-// A failed claim attempt leaves a relay waiting after a budgeted sync turn.
+// A spoke whose claim retry fails while its relay sync turn uses up the
+// budget reports the failure and waits for the interval, even though the turn
+// itself left deliveries pending.
 func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
@@ -359,12 +361,12 @@ func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 				t.Fatal("the failed claim retry was not reported")
 			}
 			requireRunnerWaitsForInterval(t, wake, debouncing)
-			require.EqualValues(t, 1, metadata.Load(), "the failed claim retry waits for the interval")
+			require.EqualValues(t, 1, metadata.Load(), "a turn with a failed claim retry is not repeated before the interval")
 			cancel()
 			require.ErrorIs(t, <-done, context.Canceled)
 			issues, err = relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
 			require.NoError(t, err)
-			require.Len(t, issues, 3, "the sync turn left backlog for the next interval")
+			require.Len(t, issues, 3, "the sync turn ran and stopped at its budget with work remaining")
 		})
 	}
 }

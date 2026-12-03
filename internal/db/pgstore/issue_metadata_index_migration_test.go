@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -59,8 +60,15 @@ func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
 		Metadata: map[string]jsontext.Value{"work.attention": jsontext.Value(`"stuck"`)},
 	})
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Plain", Author: "worker"})
+	plain, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Plain", Author: "worker"})
 	require.NoError(t, err)
+	principal := db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "worker", ClientKind: "agent"}
+	accepted, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: flagged.ShortID, Principal: principal, ClaimKind: "hard"})
+	require.NoError(t, err)
+	waiting, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: plain.ShortID, Principal: principal, ClaimKind: "hard"})
+	require.NoError(t, err)
+	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
+	require.NoError(t, store.MarkPendingClaimAttempt(ctx, waiting.RequestUID, "hub unavailable", time.Now()))
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -75,6 +83,12 @@ func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, db.CurrentSchemaVersion(), version)
+	claims, err := upgraded.ListPendingClaimRequests(ctx, project.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, claims, 2)
+	for _, claim := range claims {
+		assert.Equal(t, claim.RequestUID == accepted.RequestUID, claim.AcceptedUpstream)
+	}
 	issues, err := upgraded.ListAllIssues(ctx, db.ListAllIssuesParams{
 		CreatedFirst: true,
 		Meta:         []db.MetaFilter{{Key: "work.attention"}},

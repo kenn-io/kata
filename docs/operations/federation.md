@@ -770,9 +770,8 @@ subtracts up to a quarter at random so spokes spread out their retries. A
 `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
 capped at one hour. When a turn gets several hints, the longest one counts, even
 when a refusal in the same turn sets the reason. A success clears the
-schedule. A wait never
-shortens the sync interval, and a wake from a local write does not bring a
-waiting project forward. A refused move of one pushed issue,
+schedule. A wait never shortens the sync interval, and a wake from a local write
+does not bring a waiting project forward. A refused move of one pushed issue,
 `403 federation_project_not_enrolled`, does not count as a refused credential.
 
 Queued lease requests retry at most once every 15 minutes after a credential

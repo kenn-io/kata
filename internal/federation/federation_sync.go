@@ -2619,10 +2619,6 @@ func retryPendingClaimsOnceWithFence(
 				break
 			}
 			errs = append(errs, err)
-			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
-				// Leave the remaining claims queued for the next turn.
-				break
-			}
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

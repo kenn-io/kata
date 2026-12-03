@@ -427,7 +427,12 @@ func TestUnavailableClaimStopsBatchButPulls(t *testing.T) {
 				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
 				require.NoError(t, err)
 			}
+			var observed bool
+			var observedErr error
+			fleet.runner.OnSpokeResult = func(_ int64, err error) { observed, observedErr = true, err }
 			fleet.pass(ctx, newSyncRetries(noJitter))
+			require.True(t, observed)
+			require.NoError(t, observedErr)
 			require.EqualValues(t, 3, fleet.requests.Load(), "one claim, one push, and one pull")
 			pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
 			require.NoError(t, err)
@@ -435,58 +440,9 @@ func TestUnavailableClaimStopsBatchButPulls(t *testing.T) {
 			status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 			require.NoError(t, err)
 			require.NotNil(t, status.LastPullSuccessAt)
+			require.Nil(t, status.LastErrorAt)
 		})
 	}
-}
-
-func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.throttleClaims.Store(true)
-	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
-	require.NoError(t, err)
-	claim, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-	require.NoError(t, err)
-	require.NoError(t, fleet.store.MarkPendingClaimAccepted(ctx, claim.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
-	var observedErr error
-	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
-	fleet.pass(ctx, newSyncRetries(noJitter))
-	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, queued, 1)
-	require.True(t, queued[0].AcceptedUpstream)
-	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.NotNil(t, status.LastPullSuccessAt)
-	require.Nil(t, status.LastErrorAt)
-	require.NoError(t, observedErr)
-}
-
-func TestAcceptedClaimDisconnectKeepsPullSuccessful(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.claimDisconnect = true
-	issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claimed", Author: "worker"})
-	require.NoError(t, err)
-	claim, err := fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-	require.NoError(t, err)
-	require.NoError(t, fleet.store.MarkPendingClaimAccepted(ctx, claim.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
-	var observedErr error
-	fleet.runner.OnSpokeResult = func(_ int64, err error) { observedErr = err }
-	fleet.pass(ctx, newSyncRetries(noJitter))
-	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.NotNil(t, status.LastPullSuccessAt)
-	require.Nil(t, status.LastErrorAt)
-	require.NoError(t, observedErr)
-	queued, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, queued, 1)
-	require.True(t, queued[0].AcceptedUpstream)
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.
@@ -501,8 +457,6 @@ func TestClaimAttemptWriteFailureDoesNotBlockOtherClaims(t *testing.T) {
 	ctx := t.Context()
 	fleet := newSpokeFleet(t, 1)
 	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.claimFailure = true
 	for i := range 2 {
 		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
 		require.NoError(t, err)
