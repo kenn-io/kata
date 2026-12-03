@@ -1,10 +1,16 @@
 import type { Request } from '@playwright/test'
 
+import { isRecord } from '../src/test/fetch'
 import { expect, test } from './fixtures'
 
 test.use({ trace: 'off' })
 
 const telemetryPath = '/api/v1/ui/telemetry'
+
+function telemetryEvent(request: Request): unknown {
+  const body: unknown = request.postDataJSON()
+  return isRecord(body) ? body.event : undefined
+}
 
 test('the web UI reports app_opened once per UTC day to the serving daemon', async ({
   page,
@@ -15,7 +21,7 @@ test('the web UI reports app_opened once per UTC day to the serving daemon', asy
     if (
       request.method() === 'POST' &&
       new URL(request.url()).pathname === telemetryPath &&
-      request.postDataJSON().event === 'app_opened'
+      telemetryEvent(request) === 'app_opened'
     ) {
       requests.push(request)
     }
@@ -23,7 +29,7 @@ test('the web UI reports app_opened once per UTC day to the serving daemon', asy
   const isTelemetry = (response: { url(): string; request(): Request }) =>
     new URL(response.url()).pathname === telemetryPath &&
     response.request().method() === 'POST' &&
-    response.request().postDataJSON().event === 'app_opened'
+    telemetryEvent(response.request()) === 'app_opened'
   await page.clock.install({ time: Date.now() })
 
   const firstResponse = page.waitForResponse(isTelemetry)

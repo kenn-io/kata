@@ -148,21 +148,21 @@ func TestDaemonMCPIdentityRequests(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { _ = active.Close() }()
 		}
-		created, err := active.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.create", Arguments: map[string]any{
+		created, err := active.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
 			"project": project.Name, "title": actor + " issue", "idempotency_key": actor + "-issue",
 		}})
 		require.NoError(t, err)
 		require.False(t, created.IsError, "%v", created.Content)
 		issue := created.StructuredContent.(map[string]any)["issue"].(map[string]any)
 		require.Equal(t, actor, issue["author"])
-		listed, err := active.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{"project": project.Name}})
+		listed, err := active.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"project": project.Name}})
 		require.NoError(t, err)
 		require.False(t, listed.IsError, "%v", listed.Content)
-		outside, err := active.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{"project": "other-project"}})
+		outside, err := active.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"project": "other-project"}})
 		require.NoError(t, err)
 		require.True(t, outside.IsError)
 	}
-	spoofed, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.create", Arguments: map[string]any{
+	spoofed, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
 		"project": project.Name, "title": "Spoofed issue", "actor": "argument-impostor", "idempotency_key": "spoofed-issue",
 	}})
 	require.NoError(t, err)
@@ -205,11 +205,11 @@ func TestDaemonMCPIdentityRequests(t *testing.T) {
 		ref     string
 		allowed bool
 	}{{project.Name + "#" + root.ShortID, true}, {project.Name + "#" + hidden.ShortID, false}} {
-		shown, err := scoped.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.show", Arguments: map[string]any{"ref": tc.ref}})
+		shown, err := scoped.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_show", Arguments: map[string]any{"ref": tc.ref}})
 		require.NoError(t, err)
 		require.Equal(t, !tc.allowed, shown.IsError, "%#v", shown.Content)
 	}
-	denied, err := scoped.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.create", Arguments: map[string]any{
+	denied, err := scoped.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
 		"project": project.Name, "title": "Outside subtree", "idempotency_key": "outside-subtree",
 	}})
 	require.NoError(t, err)
@@ -303,7 +303,7 @@ func TestDaemonMCPIdentitySessionsAndRequestsReleaseDaemonConnections(t *testing
 		})
 		session, err := newMCPHTTPTestClient().Connect(callCtx, transport, &sdkmcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 		require.NoError(t, err)
-		listed, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{"project": project.Name}})
+		listed, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"project": project.Name}})
 		require.NoError(t, err)
 		require.False(t, listed.IsError, "%v", listed.Content)
 		require.Positive(t, open.Load(), "the session's tool call reaches the daemon")
@@ -311,7 +311,7 @@ func TestDaemonMCPIdentitySessionsAndRequestsReleaseDaemonConnections(t *testing
 	}
 	for range 4 {
 		before := issueReads.Load()
-		status, listed := mcpRPCWithBearer(t, gateway.URL+"/mcp", "member-one-token", "tools/call", map[string]any{"name": "kata.list", "arguments": map[string]any{"project": project.Name}})
+		status, listed := mcpRPCWithBearer(t, gateway.URL+"/mcp", "member-one-token", "tools/call", map[string]any{"name": "kata_list", "arguments": map[string]any{"project": project.Name}})
 		require.Equal(t, http.StatusOK, status)
 		require.NotContains(t, listed, "error", "%v", listed)
 		require.NotEqual(t, true, listed["result"].(map[string]any)["isError"])
@@ -368,13 +368,13 @@ func TestDaemonMCPIdentityModernDrainsActivityAfterResponse(t *testing.T) {
 		require.NoError(t, err)
 		callCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		request := httptest.NewRequestWithContext(callCtx, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kata.projects","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
+		request := httptest.NewRequestWithContext(callCtx, http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kata_projects","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`))
 		request.Header.Set("Authorization", "Bearer member-token")
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Accept", "application/json, text/event-stream")
 		request.Header.Set("Mcp-Protocol-Version", currentMCPProtocolVersion)
 		request.Header.Set("Mcp-Method", "tools/call")
-		request.Header.Set("Mcp-Name", "kata.projects")
+		request.Header.Set("Mcp-Name", "kata_projects")
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
 		cancel() // net/http cancels the request context when ServeHTTP returns.

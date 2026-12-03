@@ -191,12 +191,12 @@ func TestDaemonMCPEventsAdmission(t *testing.T) {
 			start := func(bearer string, session *sdkmcp.ClientSession) {
 				wg.Go(func() {
 					if session != nil {
-						result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.projects", Arguments: map[string]any{}})
+						result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_projects", Arguments: map[string]any{}})
 						if assert.NoError(t, err) {
 							assert.False(t, result.IsError, "%v", result.Content)
 						}
 					} else {
-						raw := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kata.projects","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"` + currentMCPProtocolVersion + `","io.modelcontextprotocol/clientCapabilities":{}}}}`
+						raw := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kata_projects","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"` + currentMCPProtocolVersion + `","io.modelcontextprotocol/clientCapabilities":{}}}}`
 						request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(raw))
 						if !assert.NoError(t, err) {
 							return
@@ -206,7 +206,7 @@ func TestDaemonMCPEventsAdmission(t *testing.T) {
 						request.Header.Set("Accept", "application/json, text/event-stream")
 						request.Header.Set("Mcp-Protocol-Version", currentMCPProtocolVersion)
 						request.Header.Set("Mcp-Method", "tools/call")
-						request.Header.Set("Mcp-Name", "kata.projects")
+						request.Header.Set("Mcp-Name", "kata_projects")
 						response, err := http.DefaultClient.Do(request)
 						if !assert.NoError(t, err) {
 							return
@@ -305,11 +305,11 @@ func TestDaemonMCPIdentityModernLoadedSections(t *testing.T) {
 	env, _ := mountedEventsFixture(t, true, false)
 	endpoint := mountEventsEndpoint(t, env, true, nil, nil)
 	for range 2 {
-		_, loaded := mcpRPC(t, endpoint, "tools/call", map[string]any{"name": "kata.load_issue_mutation", "arguments": map[string]any{}})
+		_, loaded := mcpRPC(t, endpoint, "tools/call", map[string]any{"name": "kata_load_issue_mutation", "arguments": map[string]any{}})
 		require.NotContains(t, loaded, "error", "%v", loaded)
 		require.Equal(t, true, loaded["result"].(map[string]any)["structuredContent"].(map[string]any)["loaded"])
 	}
-	_, created := mcpRPC(t, endpoint, "tools/call", map[string]any{"name": "kata.create", "arguments": map[string]any{"project": "spoke-project", "title": "Modern fixture issue", "idempotency_key": "modern-section-regression"}})
+	_, created := mcpRPC(t, endpoint, "tools/call", map[string]any{"name": "kata_create", "arguments": map[string]any{"project": "spoke-project", "title": "Modern fixture issue", "idempotency_key": "modern-section-regression"}})
 	require.NotContains(t, created, "error", "%v", created)
 	result := created["result"].(map[string]any)
 	require.NotEqual(t, true, result["isError"], "%v", result)
@@ -322,7 +322,7 @@ func TestDaemonMCPIdentityModernLoadedSections(t *testing.T) {
 		require.NotContains(t, listed, "error", "%v", listed)
 		found := false
 		for _, tool := range listed["result"].(map[string]any)["tools"].([]any) {
-			found = found || tool.(map[string]any)["name"] == "kata.create"
+			found = found || tool.(map[string]any)["name"] == "kata_create"
 		}
 		require.Equal(t, caller.loaded, found, caller.bearer)
 	}
@@ -332,7 +332,7 @@ func TestDaemonMCPIdentityModernLoadedSections(t *testing.T) {
 	listed, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	for _, tool := range listed.Tools {
-		require.NotEqual(t, "kata.create", tool.Name)
+		require.NotEqual(t, "kata_create", tool.Name)
 	}
 }
 

@@ -41,6 +41,7 @@ type HealthResponse struct {
 		DBPath           string                  `json:"db_path,omitempty"`
 		SchemaVersion    int                     `json:"schema_version"`
 		APISchemaVersion string                  `json:"api_schema_version,omitempty"`
+		DefaultTimezone  string                  `json:"default_timezone,omitempty"`
 		Version          string                  `json:"version"`
 		Uptime           string                  `json:"uptime"`
 		StartedAt        time.Time               `json:"started_at"`
@@ -1916,3 +1917,31 @@ type LocalEmbeddingsIndexing struct {
 
 // LocalEmbeddingsResponse carries the daemon-wide setup status.
 type LocalEmbeddingsResponse struct{ Body LocalEmbeddingsStatus }
+
+// DaemonSettings reports the effective daemon defaults and backup schedule.
+type DaemonSettings struct {
+	Timezone     string               `json:"timezone"`
+	Backup       DaemonBackupSettings `json:"backup"`
+	BackupLocked bool                 `json:"backup_locked"`
+}
+
+// DaemonBackupSettings reports the effective backup schedule.
+type DaemonBackupSettings struct {
+	Dir      string `json:"dir"`
+	Interval string `json:"interval"`
+	Retain   string `json:"retain"`
+	Error    string `json:"error,omitempty"`
+}
+
+// DaemonSettingsInput carries the settings to save and apply.
+type DaemonSettingsInput struct {
+	Timezone *string            `json:"timezone,omitempty"`
+	Backup   *DaemonBackupInput `json:"backup,omitempty"`
+}
+
+// DaemonBackupInput carries the backup schedule to save.
+type DaemonBackupInput struct {
+	Dir      string `json:"dir"`
+	Interval string `json:"interval"`
+	Keep     *int   `json:"keep,omitempty"`
+}

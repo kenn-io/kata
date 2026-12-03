@@ -508,7 +508,7 @@
           onquery={trackOwnerQuery}
           onselect={updateOwner}
         >
-          {#snippet icon(option)}
+          {#snippet icon(option: TypeaheadOption)}
             {#if option.name}<Avatar name={option.name} size={16} decorative />{/if}
           {/snippet}
           {#snippet trigger({ attachment })}
@@ -559,7 +559,7 @@
           onEscape={() => {
             activeProperty = null
           }}
-          onchange={(value) => void patchScheduled(value)}
+          onchange={(value: string) => void patchScheduled(value)}
         />
       {:else}<button
           type="button"
@@ -584,7 +584,7 @@
           onEscape={() => {
             activeProperty = null
           }}
-          onchange={(value) => void patchDue(value)}
+          onchange={(value: string) => void patchDue(value)}
         />
       {:else}<button
           type="button"

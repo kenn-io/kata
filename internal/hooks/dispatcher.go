@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -53,6 +54,9 @@ type Dispatcher struct {
 	cfg                      Config
 	queue                    chan queuedHookJob
 	done                     chan struct{}
+	stopSeed                 chan struct{}
+	seedMu                   sync.Mutex
+	seeded                   bool
 	waited                   chan struct{} // closed when wg.Wait returns; shared by all Shutdown callers
 	stopped                  atomic.Bool
 	producerDrain            atomic.Bool
@@ -91,9 +95,9 @@ func (noopSink) Enqueue(_ db.Event) {}
 func NewNoop() Sink { return noopSink{} }
 
 // New constructs a Dispatcher. It MkdirAll's the hook root + output
-// directories under deps.KataHome, seeds the prune running total via
-// WalkDir, opens the runs.jsonl file for append, and starts the worker
-// pool.
+// directories under deps.KataHome, opens the runs.jsonl file for append,
+// and starts the worker pool. Callers drive SeedPruner once ready to walk
+// pre-existing hook output files without blocking startup.
 func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 	deps = applyDispatcherDefaults(deps)
 	root := filepath.Join(deps.KataHome, "hooks", deps.DBHash)
@@ -107,15 +111,12 @@ func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 		return nil, fmt.Errorf("open runs.jsonl: %w", err)
 	}
 	pr := newPruner(outputDir, loaded.Config.OutputDiskCap, deps.DaemonLog)
-	if err := pr.Seed(); err != nil {
-		_ = app.Close()
-		return nil, fmt.Errorf("seed pruner: %w", err)
-	}
 	d := &Dispatcher{
 		deps:      deps,
 		cfg:       loaded.Config,
 		queue:     make(chan queuedHookJob, loaded.Config.QueueCap),
 		done:      make(chan struct{}),
+		stopSeed:  make(chan struct{}),
 		waited:    make(chan struct{}),
 		appender:  app,
 		pruner:    pr,
@@ -129,6 +130,35 @@ func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 		go d.worker()
 	}
 	return d, nil
+}
+
+// SeedPruner walks the hook output directory to initialize disk-cap accounting.
+// It is a no-op after a walk succeeds; a canceled or failed walk can be retried
+// by calling SeedPruner again.
+func (d *Dispatcher) SeedPruner(ctx context.Context) {
+	d.seedMu.Lock()
+	defer d.seedMu.Unlock()
+	if d.seeded {
+		return
+	}
+	seedCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-d.stopSeed:
+			cancel()
+		case <-done:
+		}
+	}()
+	if err := d.pruner.SeedContext(seedCtx); err != nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			d.deps.DaemonLog.Printf("hooks: %v", err)
+		}
+		return
+	}
+	d.seeded = true
 }
 
 // isGroupActive is the predicate the pruner consults to skip
@@ -310,6 +340,7 @@ func (d *Dispatcher) Reload(loaded LoadedConfig) {
 // spuriously returns nil while workers are still running.
 func (d *Dispatcher) Shutdown(ctx context.Context) error {
 	if d.stopped.CompareAndSwap(false, true) {
+		close(d.stopSeed)
 		d.enqueueMu.Lock()
 		close(d.queue)
 		d.enqueueMu.Unlock()
@@ -468,13 +499,17 @@ func (d *Dispatcher) runDeps() runDeps {
 		Comment:     d.deps.CommentResolver,
 		Alias:       d.deps.AliasResolver,
 		AppendRun: func(r runRecord) {
-			// Drop the active marker BEFORE asking the pruner whether to
-			// sweep so MaybeSweep can prune the just-finished group too.
+			// Record runs.jsonl while the group stays active, then clear the
+			// active marker under pruner.mu inside AddRun so SeedContext cannot
+			// walk the files and finish before AddRun accounts for them, while
+			// MaybeSweep still sees the finished group as eligible for pruning.
 			// The deferred cleanup in runOne acts as a safety net for panic
 			// paths that bypass AppendRun.
-			d.active.Delete(groupKey{eventID: r.EventID, hookIndex: r.HookIndex})
+			key := groupKey{eventID: r.EventID, hookIndex: r.HookIndex}
 			d.appender.Append(r)
-			d.pruner.AddRun(r.StdoutBytes, r.StderrBytes)
+			d.pruner.AddRun(key, r.StdoutBytes, r.StderrBytes, func() {
+				d.active.Delete(key)
+			})
 		},
 		LogWorkingDirMissing: d.maybeLogWorkingDirMissing,
 	}

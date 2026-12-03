@@ -10,7 +10,7 @@ export async function* openEventStream(
   fetcher: typeof fetch,
   cursor: number,
   signal?: AbortSignal,
-  onOpen?: (() => void) | undefined,
+  onOpen?: () => void,
 ): AsyncGenerator<EventFrame> {
   const headers = new Headers({ Accept: 'text/event-stream' })
   if (cursor > 0) headers.set('Last-Event-ID', String(cursor))

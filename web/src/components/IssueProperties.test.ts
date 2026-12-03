@@ -185,7 +185,7 @@ describe('IssueProperties', () => {
     await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'urgent' } })
     await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
 
-    expect((screen.getByLabelText('New label') as HTMLInputElement).value).toBe('urgent')
+    expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe('urgent')
   })
 
   it('resets a label draft after authentication authority changes', async () => {
@@ -291,7 +291,7 @@ describe('IssueProperties', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
     await fireEvent.input(screen.getByLabelText('New label'), { target: { value: 'urgent' } })
     await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
-    expect((screen.getByLabelText('New label') as HTMLInputElement).value).toBe('urgent')
+    expect(screen.getByLabelText<HTMLInputElement>('New label').value).toBe('urgent')
 
     await view.rerender({ draftResetGeneration: 4 })
     expect(screen.queryByLabelText('New label')).toBeNull()
@@ -420,12 +420,12 @@ describe('IssueProperties', () => {
     })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
-    const ownerInput = screen.getByRole('combobox', { name: 'Owner' }) as HTMLInputElement
+    const ownerInput = screen.getByRole<HTMLInputElement>('combobox', { name: 'Owner' })
     await fireEvent.input(ownerInput, { target: { value: 'agent:new' } })
     await fireEvent.keyDown(ownerInput, { key: 'Enter' })
 
     expect(screen.getByRole('combobox', { name: 'Owner' })).toBeTruthy()
-    expect((screen.getByRole('combobox', { name: 'Owner' }) as HTMLInputElement).value).toBe(
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Owner' }).value).toBe(
       'agent:new',
     )
   })
@@ -435,13 +435,13 @@ describe('IssueProperties', () => {
     const view = renderProperties({ onRemoveLabel })
 
     await view.rerender({ actionsDisabled: true })
-    expect(
-      (screen.getByRole('button', { name: 'Owner: user-a' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Owner: user-a' }).disabled).toBe(
+      true,
+    )
 
     await view.rerender({ actionsDisabled: false })
     await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
-    const ownerInput = screen.getByRole('combobox', { name: 'Owner' }) as HTMLInputElement
+    const ownerInput = screen.getByRole<HTMLInputElement>('combobox', { name: 'Owner' })
     await fireEvent.input(ownerInput, { target: { value: 'agent:new' } })
     await view.rerender({ actionsDisabled: true })
     expect(ownerInput.disabled).toBe(false)
@@ -451,7 +451,7 @@ describe('IssueProperties', () => {
     await fireEvent.keyDown(ownerInput, { key: 'Escape' })
     await fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled' }))
     await view.rerender({ actionsDisabled: true })
-    expect((screen.getByRole('button', { name: /Scheduled:/ }) as HTMLButtonElement).disabled).toBe(
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Scheduled:/ }).disabled).toBe(
       true,
     )
 
@@ -459,13 +459,13 @@ describe('IssueProperties', () => {
     await fireEvent.keyDown(screen.getByRole('button', { name: /Scheduled:/ }), { key: 'Escape' })
     await fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
     await view.rerender({ actionsDisabled: true })
-    expect(
-      (screen.getByRole('button', { name: /^Priority: / }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /^Priority: / }).disabled).toBe(
+      true,
+    )
 
-    const removeLabel = screen.getByRole('button', {
+    const removeLabel = screen.getByRole<HTMLButtonElement>('button', {
       name: 'Remove label review',
-    }) as HTMLButtonElement
+    })
     expect(removeLabel.disabled).toBe(true)
     await fireEvent.click(removeLabel)
     expect(onRemoveLabel).not.toHaveBeenCalled()
@@ -477,7 +477,7 @@ describe('IssueProperties', () => {
     const view = renderProperties({ draftResetGeneration: 0, onAssignOwner })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
-    const ownerInput = screen.getByRole('combobox', { name: 'Owner' }) as HTMLInputElement
+    const ownerInput = screen.getByRole<HTMLInputElement>('combobox', { name: 'Owner' })
     await fireEvent.input(ownerInput, { target: { value: 'agent:first' } })
     await fireEvent.keyDown(ownerInput, { key: 'Enter' })
     await view.rerender({ actionsDisabled: true })
@@ -491,7 +491,7 @@ describe('IssueProperties', () => {
       issue: makeIssue({ owner: 'agent:first' }),
     })
 
-    expect((screen.getByRole('combobox', { name: 'Owner' }) as HTMLInputElement).value).toBe(
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Owner' }).value).toBe(
       'agent:newer',
     )
   })
@@ -504,7 +504,7 @@ describe('IssueProperties', () => {
     })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Owner: user-a' }))
-    const ownerInput = screen.getByRole('combobox', { name: 'Owner' }) as HTMLInputElement
+    const ownerInput = screen.getByRole<HTMLInputElement>('combobox', { name: 'Owner' })
     await fireEvent.input(ownerInput, { target: { value: 'agent:first' } })
     await fireEvent.keyDown(ownerInput, { key: 'Enter' })
     await view.rerender({ actionsDisabled: true })
@@ -517,7 +517,7 @@ describe('IssueProperties', () => {
       issue: makeIssue({ owner: 'agent:first' }),
     })
 
-    expect((screen.getByRole('combobox', { name: 'Owner' }) as HTMLInputElement).value).toBe('')
+    expect(screen.getByRole<HTMLInputElement>('combobox', { name: 'Owner' }).value).toBe('')
   })
 
   it.each([

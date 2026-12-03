@@ -133,6 +133,9 @@ func clearRelayProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 }
 
 func clearFederatedProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string) error {
+	if err := reserveFederationResetTx(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if err := db.ClearFederatedMovedIssueHistory(ctx, tx, projectID, originInstanceUID, true); err != nil {
 		return err
 	}

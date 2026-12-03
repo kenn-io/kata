@@ -24,6 +24,13 @@ type StorageInspector interface {
 	// CurrentSchemaVersion is the schema version a daemon started by this
 	// program serves.
 	CurrentSchemaVersion() int
+	// PostgresMigrationLocked reports whether another process currently holds
+	// PostgreSQL's schema migration advisory lock for the current home's
+	// storage. Non-PostgreSQL storage returns false.
+	PostgresMigrationLocked(ctx context.Context) (bool, error)
+	// ProfilePostgresMigrationLocked reports whether another process currently
+	// holds PostgreSQL's schema migration advisory lock for profile's storage.
+	ProfilePostgresMigrationLocked(ctx context.Context, profile config.LocalProfileConfig) (bool, error)
 }
 
 var storageInspector StorageInspector

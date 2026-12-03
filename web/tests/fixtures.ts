@@ -106,6 +106,20 @@ export const test = base.extend<{
 
 export { expect }
 
+export async function storedCredentials(page: Page): Promise<BrowserCredentials> {
+  const credentials = await page.evaluate(() => {
+    const value = sessionStorage.getItem('kata.web.session.v1')
+    if (!value) return null
+    const parsed = JSON.parse(value) as { session?: unknown; csrf?: unknown }
+    return {
+      session: typeof parsed.session === 'string' ? parsed.session : '',
+      csrf: typeof parsed.csrf === 'string' ? parsed.csrf : '',
+    }
+  })
+  if (!credentials?.session || !credentials.csrf) throw new Error('browser session was not stored')
+  return credentials
+}
+
 async function startProductionFixture(): Promise<RunningFixture> {
   const binary = process.env.KATA_WEB_E2E_BINARY
   if (!binary) throw new Error('shared browser test daemon binary is unavailable')
@@ -116,7 +130,7 @@ async function startProductionFixture(): Promise<RunningFixture> {
   const remoteWorkspace = join(root, 'remote-workspace')
   await Promise.all([mkdir(home), mkdir(workspace), mkdir(remoteHome), mkdir(remoteWorkspace)])
 
-  const environment = {
+  const environment: NodeJS.ProcessEnv = {
     ...createDevChildEnvironment(process.env, {
       home,
       workspace,
@@ -284,18 +298,7 @@ listen = "127.0.0.1:${port}"
     async launch(page, route = '/kata?view=all-open') {
       await page.goto(`${origin}${route}`)
       await expect(page.getByRole('region', { name: 'Kata workspace' })).toBeVisible()
-      const credentials = await page.evaluate(() => {
-        const value = sessionStorage.getItem('kata.web.session.v1')
-        if (!value) return null
-        const parsed = JSON.parse(value) as { session?: unknown; csrf?: unknown }
-        return {
-          session: typeof parsed.session === 'string' ? parsed.session : '',
-          csrf: typeof parsed.csrf === 'string' ? parsed.csrf : '',
-        }
-      })
-      if (!credentials?.session || !credentials.csrf)
-        throw new Error('browser session was not stored')
-      return credentials
+      return storedCredentials(page)
     },
     async loginOwner(page, route) {
       const login = await page.request.post(`${origin}/api/v1/ui/session/login`, {

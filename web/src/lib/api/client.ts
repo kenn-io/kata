@@ -75,7 +75,7 @@ export async function orvalFetch<T>(
   const response = result.response
   onResponse?.(response)
   const body = 'body' in result ? result.body : await readRawResponseBody(response)
-  const data =
+  const data: unknown =
     typeof body === 'string' && response.headers.get('Content-Type')?.includes('json')
       ? JSON.parse(body)
       : body

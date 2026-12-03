@@ -22,29 +22,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/testenv"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
 
-// safeBuffer is a bytes.Buffer guarded by a mutex. os/exec writes the
-// child's stderr from a background goroutine, while the test reads
-// String() for failure messages — concurrent access without locking
-// trips the race detector.
-type safeBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *safeBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *safeBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
+type safeBuffer = testenv.SyncBuffer
 
 // TestE2E_Hooks_IssueCreatedTriggersHook spawns a real `kata daemon`
 // subprocess, drops a hooks.toml that runs a tiny shell script writing

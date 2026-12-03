@@ -12,6 +12,7 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
 import App from './App.svelte'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
 import { preferencesStorageKey } from './lib/state/preferences'
+import { isRecord, jsonRecord, requestJSON, requestURL } from './test/fetch'
 
 describe('App', () => {
   beforeEach(() => {
@@ -520,7 +521,7 @@ describe('App', () => {
               : new Request(new URL(String(input), window.location.origin), init)
           const target = new URL(request.url)
           if (target.pathname === '/api/v1/ui/telemetry') {
-            const body = await request.clone().json()
+            const body = await jsonRecord(request.clone())
             if (body.event === 'app_opened') opened = true
             if (body.event === 'search_empty') events.push(body)
             return telemetryAccepted()
@@ -574,7 +575,7 @@ describe('App', () => {
         'kata.web.session.v1',
         JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
       )
-      const telemetry: { event: string }[] = []
+      const telemetry: Record<string, unknown>[] = []
       let opened = false
       vi.stubGlobal(
         'fetch',
@@ -582,7 +583,7 @@ describe('App', () => {
           const request = requestOf(input, init)
           const target = new URL(request.url)
           if (target.pathname === '/api/v1/ui/telemetry') {
-            const body = await request.json()
+            const body = await jsonRecord(request)
             telemetry.push(body)
             if (body.event === 'app_opened') opened = true
             return Response.json({ status: disabled ? 'disabled' : 'queued' }, { status: 202 })
@@ -733,7 +734,7 @@ describe('App', () => {
       )
       expect(uploadURL!.searchParams.get('name')).toBe('screen.png')
       expect(uploadInit?.body).toBe(file)
-      const edit = screen.getByRole('button', { name: 'Edit title' }) as HTMLButtonElement
+      const edit = screen.getByRole<HTMLButtonElement>('button', { name: 'Edit title' })
       expect(edit.disabled).toBe(true)
       if (outcome === 'saved')
         finish(
@@ -1176,7 +1177,7 @@ describe('App', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async (input: RequestInfo | URL) => {
-          const target = new URL(String(input), window.location.origin)
+          const target = new URL(requestURL(input), window.location.origin)
           if (target.pathname === '/api/v1/ui/daemons') {
             reads++
             return reads <= (exhausted ? 4 : 1)
@@ -1213,7 +1214,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        if (new URL(String(input), window.location.origin).pathname === '/api/v1/ui/daemons')
+        if (new URL(requestURL(input), window.location.origin).pathname === '/api/v1/ui/daemons')
           reads++
         return new Response('', { status: 503 })
       }),
@@ -1234,7 +1235,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/daemons') return Response.json({ daemons: [] })
         if (target.pathname === '/api/v1/ui/snapshot') {
           snapshotReads += 1
@@ -1273,7 +1274,8 @@ describe('App', () => {
       {
         get(target, property) {
           if (property === 'status') queueMicrotask(() => queueMicrotask(markRosterClassified))
-          return Reflect.get(target, property, target)
+          const value: unknown = Reflect.get(target, property, target)
+          return value
         },
       },
     )
@@ -1284,7 +1286,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         paths.push(target.pathname)
         if (target.pathname === '/api/v1/ui/session/local') {
           return new Response('', { status: 404 })
@@ -1332,7 +1334,8 @@ describe('App', () => {
       {
         get(target, property) {
           if (property === 'status') queueMicrotask(() => queueMicrotask(markRosterClassified))
-          return Reflect.get(target, property, target)
+          const value: unknown = Reflect.get(target, property, target)
+          return value
         },
       },
     )
@@ -1343,7 +1346,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/session/local') {
           return new Response('', { status: 404 })
         }
@@ -1388,7 +1391,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/daemons') {
           markRosterRequested()
           return rosterResponse
@@ -1424,7 +1427,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         paths.push(target.pathname)
         if (target.pathname === '/api/v1/ui/session/local') {
           return new Response('', { status: 404 })
@@ -1466,7 +1469,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/daemons') return Response.json(roster)
         if (target.pathname === '/api/v1/ui/session/proxy') {
           attempts += 1
@@ -1536,7 +1539,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/daemons') return Response.json(daemonRoster())
         if (target.pathname.endsWith('/api/v1/ui/references')) {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
@@ -1608,7 +1611,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/daemons') return Response.json(daemonRoster())
         if (target.pathname === '/api/v1/ui/session/local') {
           return new Response(
@@ -1957,7 +1960,7 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const target = new URL(String(input), window.location.origin)
+        const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
         paths.push(target.pathname)
         if (target.pathname === '/api/v1/ui/daemons') return roster
@@ -1987,7 +1990,7 @@ describe('App', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async (input: RequestInfo | URL) => {
-          const target = new URL(String(input), window.location.origin)
+          const target = new URL(requestURL(input), window.location.origin)
           if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
           snapshotReads++
           if (snapshotReads <= (exhausted ? 4 : 1)) return new Response('', { status: 503 })
@@ -2165,7 +2168,7 @@ describe('App', () => {
         window.location.origin,
       )
       if (target.pathname === '/api/v1/ui/session/login') {
-        expect(JSON.parse(String(init?.body))).toEqual({
+        expect(requestJSON(init?.body)).toEqual({
           token: 'example-token',
           return_path: '/kata?view=today',
         })
@@ -2334,7 +2337,7 @@ describe('App', () => {
         }),
       )
       render(App)
-      await screen.findByRole('heading', { name: 'Appearance' })
+      await screen.findByRole('heading', { name: 'General' })
       await waitFor(() => expect(window.location.search).toBe('?view=settings&section=appearance'))
     },
   )
@@ -2745,7 +2748,7 @@ describe('App', () => {
             : new Request(new URL(String(input), window.location.origin), init)
         const path = new URL(request.url).pathname
         if (path === '/api/v1/ui/telemetry') {
-          const event = (await request.clone().json()).event
+          const event = (await jsonRecord(request.clone())).event
           if (event === 'app_opened' || event === 'session_ended') telemetry.push(request)
           return telemetryAccepted()
         }
@@ -3122,7 +3125,7 @@ describe('App', () => {
         release!()
         await waitFor(() =>
           expect(
-            (screen.getByRole('textbox', { name: 'Quick capture' }) as HTMLInputElement).disabled,
+            screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).disabled,
           ).toBe(false),
         )
       }
@@ -3283,6 +3286,49 @@ describe('App', () => {
     releaseSnapshot!()
   })
 
+  it('refreshes the snapshot when daemon settings are saved', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const live = snapshot()
+    const current = { ...live, capabilities: { ...live.capabilities, daemon_settings: true } }
+    const requests: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (path === '/api/v1/ui/references') return Response.json({ statuses: [] })
+        if (path === '/api/v1/daemon/settings') {
+          const timezone = request.method === 'PUT' ? 'Europe/Paris' : ''
+          return Response.json({
+            timezone,
+            backup: { dir: '', interval: '', retain: '' },
+            backup_locked: false,
+          })
+        }
+        if (path === '/api/v1/ui/snapshot') {
+          requests.push(request)
+          if (request.headers.has('If-None-Match')) return new Response(null, { status: 304 })
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await screen.findByRole('region', { name: 'Kata workspace' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Time zone: Not set' }))
+    await fireEvent.mouseDown(screen.getByRole('option', { name: /Europe\/Paris/ }))
+    const before = requests.length
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(requests.length).toBeGreaterThan(before))
+    expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
+  })
+
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
@@ -3364,7 +3410,7 @@ describe('App', () => {
 
     expect(document.documentElement.classList.contains('dark')).toBe(true)
     await fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Appearance' }))
+    await fireEvent.click(await screen.findByRole('tab', { name: 'General' }))
     await fireEvent.click(await screen.findByRole('radio', { name: 'System' }))
     expect(JSON.parse(localStorage.getItem(preferencesStorageKey) ?? '{}')).toEqual(
       expect.objectContaining({ theme: 'system', splitDirection: 'horizontal', splitSize: 520 }),
@@ -3508,6 +3554,70 @@ describe('App', () => {
     },
   )
 
+  it.each([
+    ['create without a daemon default', 'create', '', false, '', ''],
+    ['create with a daemon default', 'create', 'Europe/Paris', false, '', 'Europe/Paris'],
+    ['create with Local', 'create', 'Local', false, '', ''],
+    [
+      'create with task timezone',
+      'create',
+      'Asia/Tokyo',
+      false,
+      'America/New_York',
+      'America/New_York',
+    ],
+    ['edit with a daemon default', 'edit', 'Europe/Paris', false, '', 'Europe/Paris'],
+    ['failed lookup', 'create', '', true, '', ''],
+  ])(
+    'resolves the daemon default on %s',
+    async (_name, action, daemonZone, failed, taskZone, expected) => {
+      const accepted = recurrenceDeletionSetup()
+      accepted.selected.issue.metadata = { ...accepted.selected.issue.metadata, timezone: taskZone }
+      let body: Record<string, unknown> | undefined
+      const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path.endsWith('/health'))
+          return Response.json(daemonZone ? { default_timezone: daemonZone } : {}, {
+            status: failed ? 500 : 200,
+          })
+        if (
+          (request.method === 'POST' || request.method === 'PATCH') &&
+          path.includes('/recurrences')
+        ) {
+          body = await jsonRecord(request)
+          return Response.json({}, { status: request.method === 'POST' ? 201 : 200 })
+        }
+        if (path.endsWith('/recurrences'))
+          return Response.json({ recurrences: accepted.selected.recurrences })
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
+        })
+      })
+      vi.stubGlobal('fetch', fetcher)
+      render(App)
+      if (action === 'edit') {
+        await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+        await fireEvent.click(screen.getByRole('combobox', { name: /^Timezone:/ }))
+        await fireEvent.click(screen.getByRole('option', { name: 'System default' }))
+      } else {
+        await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
+      }
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      if (failed) {
+        await screen.findByText(/timezone/i, { selector: '[role="alert"]' })
+        expect(body).toBeUndefined()
+      } else {
+        await waitFor(() => expect(body).toBeDefined())
+        expect(body).toMatchObject({
+          timezone: expected || Intl.DateTimeFormat().resolvedOptions().timeZone,
+        })
+      }
+    },
+  )
+
   it('omits a client actor from temporary claims in identity mode', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
     sessionStorage.setItem(
@@ -3606,7 +3716,7 @@ describe('App', () => {
     await fireEvent.input(editor, { target: { value: 'Retry-safe comment' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
     await waitFor(() => expect(commentRequests).toHaveLength(1))
-    const addComment = screen.getByRole('button', { name: 'Add comment' }) as HTMLButtonElement
+    const addComment = screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
     await waitFor(() => expect(addComment.disabled).toBe(false))
     await fireEvent.click(addComment)
     await waitFor(() => expect(commentRequests).toHaveLength(2))
@@ -3689,7 +3799,7 @@ describe('App', () => {
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
     await waitFor(() => expect(requests).toHaveLength(1))
-    const send = screen.getByRole('button', { name: 'Add comment' }) as HTMLButtonElement
+    const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' })
     await waitFor(() => expect(send.disabled).toBe(false))
     await fireEvent.click(send)
     await waitFor(() => expect(requests).toHaveLength(2))
@@ -3777,7 +3887,7 @@ describe('App', () => {
 
     await waitFor(() => expect(commentRejected).toBe(true))
     await waitFor(() =>
-      expect((screen.getByRole('textbox', { name: 'Comment' }) as HTMLTextAreaElement).value).toBe(
+      expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(
         'Keep this draft',
       ),
     )
@@ -3792,9 +3902,9 @@ describe('App', () => {
       ).toBeNull(),
     )
     await waitFor(() =>
-      expect(
-        (screen.getByRole('button', { name: 'Add comment' }) as HTMLButtonElement).disabled,
-      ).toBe(true),
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+        true,
+      ),
     )
   })
 
@@ -4378,7 +4488,8 @@ describe('App', () => {
             return new Response('', { status: 503 })
           }
           if (path === telemetryPath) {
-            if ((await request.clone().json()).event === 'screen_viewed') telemetry.push(request)
+            if ((await jsonRecord(request.clone())).event === 'screen_viewed')
+              telemetry.push(request)
             return telemetryAccepted()
           }
           if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
@@ -4415,7 +4526,8 @@ describe('App', () => {
           const path = new URL(request.url).pathname
           if (path === telemetryPath) {
             telemetry.push(request)
-            if ((await request.clone().json()).properties?.screen === 'today') {
+            const { properties } = await jsonRecord(request.clone())
+            if (isRecord(properties) && properties.screen === 'today') {
               return Response.json({ status: 'disabled' }, { status: 202 })
             }
             return telemetryAccepted()
@@ -4458,7 +4570,7 @@ describe('App', () => {
           const request = requestOf(input, init)
           const path = new URL(request.url).pathname
           if (path === telemetryPath) {
-            const event = (await request.clone().json()).event
+            const event = (await jsonRecord(request.clone())).event
             if (event === 'app_opened' || event === 'session_ended') telemetry.push(request)
             return telemetryAccepted()
           }
@@ -4531,7 +4643,7 @@ describe('App', () => {
           const request = requestOf(input, init)
           const path = new URL(request.url).pathname
           if (path === telemetryPath) {
-            const event = (await request.clone().json()).event
+            const event = (await jsonRecord(request.clone())).event
             if (event === 'app_opened' || event === 'session_ended') telemetry.push(request)
           }
           if (path === '/api/v1/ui/session/local') {
@@ -4590,10 +4702,11 @@ describe('App', () => {
             return authentication
           }
           if (path === telemetryPath) {
-            const event = await request.clone().json()
+            const event = await jsonRecord(request.clone())
             if (event.event === 'session_ended') visits.push(request)
             if (
-              event.properties?.screen === 'today' &&
+              isRecord(event.properties) &&
+              event.properties.screen === 'today' &&
               request.headers.get('X-Kata-Web-Session') === 'tab-session'
             ) {
               return Response.json(
@@ -4652,7 +4765,7 @@ describe('App', () => {
           const request = requestOf(input, init)
           const path = new URL(request.url).pathname
           if (path === telemetryPath) {
-            if ((await request.clone().json()).event === 'app_opened') telemetry.push(request)
+            if ((await jsonRecord(request.clone())).event === 'app_opened') telemetry.push(request)
             return telemetryAccepted()
           }
           if (path === '/api/v1/events/stream') {
@@ -4722,7 +4835,7 @@ describe('App', () => {
             const request = requestOf(input, init)
             const path = new URL(request.url).pathname
             if (path === '/api/v1/ui/telemetry') {
-              const body = await request.clone().json()
+              const body = await jsonRecord(request.clone())
               if (body.event === 'error_shown') shownErrors.push(body)
               return telemetryAccepted()
             }

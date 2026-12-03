@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-11-27
+last_edited: 2026-12-03
 ---
 
 # Backup and restore
@@ -184,12 +184,22 @@ signing secrets.
 
 ## Scheduled backups
 
-To run scheduled backups, start an explicit foreground daemon service with
-`KATA_BACKUP_DIR=/data/backups`. It takes an immediate full JSONL snapshot and
-another every `24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to
-positive Go durations such as `6h` and `720h`. Retention can instead be a count
-of newest backups, including the new one. Retention defaults to `720h`, or
-30 days. You can configure the same settings in `config.toml`:
+In Settings, open Backups to choose a folder, how often backups run, and how
+many to keep. Save applies the schedule at once; the window stays open. Leave
+the folder blank to turn scheduled backups off while keeping the interval and
+retention policy.
+When the service environment sets the backup variables below, these controls
+are read-only. Run `kata daemon restart` after editing `config.toml` by hand.
+With backups enabled, an auto-started daemon stays up between backups; disabling
+backups releases it to shut down when idle.
+
+Set `KATA_BACKUP_DIR=/data/backups` to configure scheduled backups through the
+environment. The daemon takes a full JSONL snapshot shortly after startup (or
+right away when you save a new schedule in Settings), then takes another every
+`24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to positive Go
+durations such as `6h` and `720h`. Retention can instead be a count of newest
+backups, including the new one. Retention defaults to `720h`, or 30 days. You
+can configure the same settings in `config.toml`:
 
 ```toml
 [backup]
@@ -199,9 +209,9 @@ retain = "720h"
 # retain = "7"
 ```
 
-Environment settings override the matching config keys. Without `dir`, the
-section must be empty and scheduling is disabled. A partially configured
-schedule or an invalid duration stops startup.
+Environment settings override the matching config keys. Without `dir`,
+scheduling is disabled and the interval and retention can remain configured.
+An invalid duration stops startup. Each daemon creates its owner-only storage subdirectory when its schedule starts.
 
 Kata exports all projects, including soft-deleted rows, through the same
 consistent snapshot exporter as `kata export`. Exports run serially, and each
@@ -209,9 +219,9 @@ file is published atomically with mode `0600` in an owner-only subdirectory
 named for the database's storage identity. Retention uses the UTC timestamp in
 Kata's backup filenames and removes only old regular backup files in that
 subdirectory, leaving unrelated files, symlinks, and other databases'
-subdirectories untouched. If an export fails, Kata keeps earlier backups, logs
-the error, and retries at the next interval. During shutdown, Kata cancels and
-joins the worker before closing storage.
+subdirectories untouched. If a backup fails, Kata keeps earlier backups, shows
+the error in Settings, logs it, and retries at the next interval. During
+shutdown, Kata cancels and joins the worker before closing storage.
 
 JSONL backups hold database state, including database-managed tokens, but they
 do not include `config.toml`, mounted secrets, or the generated `auth-token`
@@ -287,6 +297,12 @@ schema upgrades. JSONL is your portable logical backup, while a managed
 snapshot or `pg_dump` archive is your exact-version rollback artifact. For the
 split-role upgrade and restore ordering, see
 [PostgreSQL operations](postgres.md).
+
+### Reconnect spokes after restoring a hub
+
+After restoring a hub, [leave and rejoin](federation.md#rejoining-after-a-leave) every direct spoke with fresh enrollment authority, even if it shows no error. A spoke whose cursor is ahead of the restored hub reports `federation_cursor_ahead` until the hub catches up. The same error appears while a hub finishes replaying an interrupted replica reset from an older release; there, let the hub complete a successful sync, then retry. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore without reporting an error. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
+
+The hub may refuse an edit to a task the restore removed with `references unknown issue`, before or after rejoining. This quarantines the push and holds later edits. Run `kata federation quarantine list`, then `kata federation quarantine show <id>` to inspect the batch. To resume later edits, run `kata federation quarantine skip <id> --confirm "SKIP FEDERATION BATCH <id>" --reason "..."`. Skipping drops the whole batch from the hub, including unrelated edits in it; those edits remain on the spoke.
 
 ## Make an independent copy of a federated hub
 

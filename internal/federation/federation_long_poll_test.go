@@ -12,7 +12,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -24,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestFederationRunnerAppliesHubEventsBeforeItsNextInterval(t *testing.T) {
@@ -111,14 +111,7 @@ func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) 
 // debugLog collects the default logger's records, debug level included,
 // written from the runner's goroutines.
 type debugLog struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (l *debugLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.buf.Write(p)
+	testenv.SyncBuffer
 }
 
 // captureDebugLog sends the default logger to a debugLog at debug level until
@@ -147,10 +140,8 @@ type hubPoll struct {
 // hubPolls returns, in order, the plain polls that passes logged.
 func (l *debugLog) hubPolls(t *testing.T) []hubPoll {
 	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	var polls []hubPoll
-	for line := range bytes.Lines(l.buf.Bytes()) {
+	for line := range bytes.Lines([]byte(l.String())) {
 		var record struct {
 			Level     string `json:"level"`
 			Msg       string `json:"msg"`
@@ -438,6 +429,26 @@ func TestAnsweredHeldPollRecordsAPullSuccess(t *testing.T) {
 	//nolint:kennlint // sleeptest: the hub answers a one-second hold over real HTTP.
 	require.Eventually(t, func() bool { return h.lastPullSuccess(t).After(before) },
 		10*time.Second, 20*time.Millisecond, "an answered held poll did not record its pull")
+}
+
+func TestHeldPollReportsRestoredHub(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	h.holdSeconds.Store(1)
+	h.startRunner(t, time.Hour)
+	h.waitForFirstPull(t)
+	//nolint:kennlint // sleeptest: wait for the first held HTTP poll.
+	require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 }, 10*time.Second, 20*time.Millisecond)
+	before := h.lastPullSuccess(t)
+	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+100))
+
+	//nolint:kennlint // sleeptest: the runner reports a held poll over real HTTP.
+	require.Eventually(t, func() bool {
+		status, err := h.spokeDB.FederationSyncStatusByProject(t.Context(), h.spokeProject.ID)
+		return err == nil && status.LastError != nil && strings.Contains(*status.LastError, "this project last synced with newer data than the server currently has")
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, before, h.lastPullSuccess(t))
 }
 
 // A pass that keeps failing before its pull leaves the hub's page unread. The

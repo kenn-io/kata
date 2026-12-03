@@ -130,7 +130,7 @@ describe('CredentialAudit', () => {
 
     await view.rerender({ loading: true })
     expect(
-      (screen.getByRole('button', { name: 'Refresh credentials' }) as HTMLButtonElement).disabled,
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh credentials' }).disabled,
     ).toBe(true)
     expect(screen.getByRole('status').textContent).toContain('Refreshing credentials')
 

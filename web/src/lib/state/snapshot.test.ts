@@ -407,7 +407,7 @@ describe('createUISnapshotRequest', () => {
     expect(response).toEqual({
       status: 200,
       etag: '"snapshot"',
-      snapshot: expect.objectContaining({ cursor: 9 }),
+      snapshot: expect.objectContaining({ cursor: 9 }) as unknown,
     })
   })
 

@@ -245,7 +245,7 @@ func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, next
 
 // AcknowledgeFederationPush advances the push cursor. When the hub named
 // adoption snapshots it did not store, the same transaction deletes them and
-// rebuilds the project, so an interruption leaves either the whole batch to
+// reconciles their issues, so an interruption leaves either the whole batch to
 // push again or the finished progress, and the home never shows rows built
 // from a snapshot it no longer holds.
 func (s *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCursor int64, supersededEventUIDs []string) error {
@@ -257,28 +257,33 @@ func (s *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			return db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, s.InstanceUID())
 		})
 	}
-	return s.materializeFederatedProjectAfter(ctx, projectID, func(ctx context.Context, tx *sql.Tx) error {
-		deleted, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, s.instanceUID, supersededEventUIDs)
+	original := ctx
+	runCtx := withProjectAccessFence(original, true)
+	var resets *db.FederationMoveResetCapture
+	err := s.withSerializableTx(runCtx, func(tx *sql.Tx) error {
+		var applyCtx context.Context
+		applyCtx, resets = db.WithFederationMoveResetCapture(runCtx)
+		ack, err := db.AcknowledgeSupersededFederationSnapshots(applyCtx, tx, projectID, s.instanceUID, supersededEventUIDs)
 		if err != nil {
 			return err
 		}
-		if err := updateFederationCursor(ctx, tx, projectID, nextCursor, true); err != nil {
+		if err := updateFederationCursor(applyCtx, tx, projectID, nextCursor, true); err != nil {
 			return err
 		}
-		if err := db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, s.InstanceUID()); err != nil {
+		if err := db.FoldFederationAcknowledgedEvents(applyCtx, tx, projectID, s.InstanceUID()); err != nil {
 			return err
 		}
-		if deleted == 0 {
+		if ack.Deleted == 0 {
 			return nil
 		}
 		// The rebuild that follows changes visible rows without a new event of
 		// its own. A reset event moves every reader's cursor past the state
 		// built from the deleted snapshots.
 		var projectUID, projectName string
-		if err := tx.QueryRowContext(ctx, `SELECT uid, name FROM projects WHERE id=$1`, projectID).Scan(&projectUID, &projectName); err != nil {
+		if err := tx.QueryRowContext(applyCtx, `SELECT uid, name FROM projects WHERE id=$1`, projectID).Scan(&projectUID, &projectName); err != nil {
 			return fmt.Errorf("read project for federation push acknowledgement: %w", err)
 		}
-		reset, err := s.insertEventTx(ctx, tx, eventInsert{
+		reset, err := s.insertEventTx(applyCtx, tx, eventInsert{
 			ProjectID: projectID, ProjectUID: projectUID, ProjectName: projectName,
 			Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
 		})
@@ -287,8 +292,33 @@ func (s *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 		}
 		// Open stream clients learn of the reset from the caller after commit,
 		// and from the stored cursor on their next heartbeat.
-		return db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID)
+		if err := db.RecordFederationProjectUIReset(applyCtx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
+			return err
+		}
+		if ack.FullScope || len(ack.IssueUIDs) == 0 {
+			if err := s.materializeFederatedProjectTx(applyCtx, tx, projectID, true, nil, nil); err != nil {
+				return err
+			}
+		} else {
+			if err := s.materializeFederatedProjectScopedTx(applyCtx, tx, projectID, federatedMaterializeOptions{
+				issueScope:     ack.IssueUIDs,
+				reconcileLinks: true,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := db.RecordFederationCurrentProjectResets(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx), func(project db.Project) (int64, error) {
+			event, err := s.insertEventTx(applyCtx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true})
+			return event.ID, err
+		}); err != nil {
+			return err
+		}
+		return db.RecordMCPEventsRematch(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx))
 	})
+	if err == nil && resets != nil {
+		db.CommitFederationMoveResets(original, resets.Resets)
+	}
+	return err
 }
 
 // AcknowledgeFederationPushEvents records accepted local-origin events out of

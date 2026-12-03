@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,92 @@ type artifactWire struct {
 	method            string
 	request, response []byte
 	digests           []string
+}
+
+func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			replica := newRelayMatrixNode(t, backend, "replica-member")
+			handler := root.http.Config.Handler
+			var maxURI atomic.Int64
+			var refusedDigests atomic.Int64
+			var failSecond atomic.Bool
+			var downloads atomic.Int32
+			maxURI.Store(2048)
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				digests := int64(len(r.URL.Query()["artifact_digest"]))
+				if digests > 0 && failSecond.Load() && downloads.Add(1) == 2 {
+					http.Error(w, "download failed", http.StatusBadGateway)
+					return
+				}
+				if len("http://")+len(r.Host)+len(r.URL.RequestURI()) > int(maxURI.Load()) {
+					if digests > 0 {
+						refusedDigests.Store(digests)
+					}
+					http.Error(w, "URI too long", http.StatusRequestURITooLong)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			root.http = proxy
+			enrollRelayMatrixReplica(t, root, replica, "replica", true)
+			syncRelayMatrixNode(t, replica)
+			retain := func(i int) embedding.EmbeddingArtifact {
+				issue, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: fmt.Sprintf("Search item %d", i), Author: root.account})
+				require.NoError(t, err)
+				artifact := relayBackupArtifact(t, root, issue)
+				durable, err := root.store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
+				require.NoError(t, err)
+				require.True(t, durable)
+				return artifact
+			}
+			var artifacts []embedding.EmbeddingArtifact
+			for i := range 32 {
+				artifacts = append(artifacts, retain(i))
+			}
+			binding, err := replica.store.FederationBindingByProject(ctx, replica.project.ID)
+			require.NoError(t, err)
+			pending, err := root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			require.NoError(t, err)
+			require.Len(t, pending, 32)
+			failSecond.Store(true)
+			require.Error(t, federation.SyncFederationOnce(ctx, replica.store, binding, replica.credential))
+			failSecond.Store(false)
+			pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			require.NoError(t, err)
+			require.Equal(t, 16, len(pending))
+			syncRelayMatrixNode(t, replica)
+			pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			require.NoError(t, err)
+			require.Empty(t, pending)
+			artifacts = append(artifacts, retain(32))
+			syncRelayMatrixNode(t, replica)
+			for _, artifact := range artifacts {
+				stored, err := replica.store.(db.EmbeddingArtifactStorage).StoredEmbeddingArtifact(ctx, root.project.UID, artifact.Digest)
+				require.NoError(t, err)
+				require.Equal(t, artifact, stored)
+			}
+			for i := 33; i < 37; i++ {
+				retain(i)
+			}
+			maxURI.Store(int64(len(proxy.URL) + 100))
+			err = federation.SyncFederationOnce(ctx, replica.store, binding, replica.credential)
+			var status *federation.HubStatusError
+			require.ErrorAs(t, err, &status)
+			require.Equal(t, http.StatusRequestURITooLong, status.StatusCode)
+			syncStatus, err := replica.store.FederationSyncStatusByProject(ctx, replica.project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, syncStatus.LastError)
+			require.Contains(t, *syncStatus.LastError, "414: URI too long")
+			require.Positive(t, refusedDigests.Load())
+			pending, err = root.store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			require.NoError(t, err)
+			require.Len(t, pending, 4)
+		})
+	}
 }
 
 // R7/A6: a lost reply after committing complete misses resumes with a manifest

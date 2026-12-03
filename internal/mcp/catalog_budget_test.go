@@ -107,7 +107,7 @@ func TestToolCatalogBudgetFailsOneByteOver(t *testing.T) {
 	require.GreaterOrEqual(t, padding, 0)
 	over := catalog(padding + 1)
 	report := catalogOverBudget(over, firstCatalogBudget)
-	require.Contains(t, report, fixture.loader)
+	require.Contains(t, report, publicToolName(fixture.loader))
 	largest := 0
 	for _, tool := range over.Tools {
 		largest = max(largest, catalogJSONSize(tool))

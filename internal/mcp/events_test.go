@@ -286,9 +286,9 @@ func TestEventSubscriptionsToolReadsTheDaemonStatusRoute(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	assert.Contains(t, names, "kata.event_subscriptions")
+	assert.Contains(t, names, "kata_event_subscriptions")
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.event_subscriptions", Arguments: map[string]any{}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_event_subscriptions", Arguments: map[string]any{}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, mustJSON(t, result))
 	output := result.StructuredContent.(map[string]any)
@@ -350,7 +350,7 @@ func TestEventSubscriptionsDisplayFilterFollowsTheForwarderScope(t *testing.T) {
 			_, _ = w.Write([]byte(body))
 		}
 		session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "example-agent", Version: "test", Events: true})
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.event_subscriptions", Arguments: map[string]any{}})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_event_subscriptions", Arguments: map[string]any{}})
 		require.NoError(t, err)
 		require.False(t, result.IsError, mustJSON(t, result))
 		var out []string

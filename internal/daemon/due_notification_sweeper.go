@@ -20,13 +20,15 @@ const maxRecurringBatchesPerSweep = 20
 // child issues through the same notify.* inbox slots written by kata notify,
 // and records each newly reached scheduled_on value as issue.scheduled_reached.
 type DueNotificationSweeper struct {
-	DB                db.Storage
-	Publish           EventPublisher
-	DefaultTimezone   string
-	Interval          time.Duration
-	OnError           func(error)
-	IdleAdmission     activity.WaitableAdmission
-	recurringAfterUID string
+	DB              db.Storage
+	Publish         EventPublisher
+	DefaultTimezone string
+	// LiveDefaultTimezone, when set, replaces DefaultTimezone on each pass.
+	LiveDefaultTimezone func() string
+	Interval            time.Duration
+	OnError             func(error)
+	IdleAdmission       activity.WaitableAdmission
+	recurringAfterUID   string
 	// reachedFloor caches the database's stored reached-schedule floor.
 	reachedFloor *time.Time
 }
@@ -34,6 +36,13 @@ type DueNotificationSweeper struct {
 // NewDueNotificationSweeper constructs a sweeper for the provided store and event publisher.
 func NewDueNotificationSweeper(store db.Storage, publisher EventPublisher, defaultTimezone string) *DueNotificationSweeper {
 	return &DueNotificationSweeper{DB: store, Publish: publisher, DefaultTimezone: defaultTimezone}
+}
+
+func (s *DueNotificationSweeper) defaultTimezone() string {
+	if s.LiveDefaultTimezone != nil {
+		return s.LiveDefaultTimezone()
+	}
+	return s.DefaultTimezone
 }
 
 // RunOnce reconciles every current candidate once. One malformed issue is
@@ -74,7 +83,7 @@ func (s *DueNotificationSweeper) runOnce(ctx context.Context, now time.Time) (<-
 	}
 	for _, issueID := range ids {
 		result, err := s.DB.ReconcileDueNotification(ctx, db.ReconcileDueNotificationIn{
-			IssueID: issueID, Now: now, DefaultTimezone: s.DefaultTimezone, ScheduledReachedFloor: s.reachedFloor,
+			IssueID: issueID, Now: now, DefaultTimezone: s.defaultTimezone(), ScheduledReachedFloor: s.reachedFloor,
 		})
 		if err != nil {
 			errs = append(errs, err)

@@ -29,7 +29,7 @@ For example, a workflow definition can include:
 }
 ```
 
-A workflow declares inputs in `options.inputs`; a prompt job may declare its own. A job that references a workflow uses that workflow's declaration and cannot declare another. Set `options.input_values` on the job for fixed values. Inspect the current declaration and resolved values with `kata cron job inputs <job-uid> --json` or `kata.cron_job_inputs`. Values override defaults; unset required values and invalid fixed values appear in `errors`. A workflow edit may invalidate existing jobs without blocking the edit.
+A workflow declares inputs in `options.inputs`; a prompt job may declare its own. A job that references a workflow uses that workflow's declaration and cannot declare another. Set `options.input_values` on the job for fixed values. Inspect the current declaration and resolved values with `kata cron job inputs <job-uid> --json` or `kata_cron_job_inputs`. Values override defaults; unset required values and invalid fixed values appear in `errors`. A workflow edit may invalidate existing jobs without blocking the edit.
 
 Input names match `[a-z][a-z0-9_]{0,31}` and the existing options key denylist applies. There may be at most 32. Each declaration has a required `type`: `string`, `int`, `bool`, or `enum`; optional `title`, `description`, `required`, and `default` describe it. Strings accept `max_length` (1–2048 bytes, default 256) and boolean `multiline`; control characters require `multiline: true`, and NUL is never accepted. Integers accept signed 64-bit `min` and `max`. Enums require 1–64 distinct `values` of 1–128 bytes. Unknown fields and invalid defaults or fixed values are rejected on client writes with HTTP 400 `validation`. Earlier definitions remain readable and replicable; malformed declarations are reported by resolution.
 
@@ -362,13 +362,13 @@ The external adapter schedules the job and runs its workflow in the configured c
 
 This example uses a synthetic `example-agent/worker` inbox and a receiver at `https://receiver.example/inbox`. It assumes the MCP server already runs with [MCP Events](../operations/mcp-events.md) enabled on the daemon, and that the receiver implements signed challenge verification and receipt deduplication. The calls below are MCP calls on the same endpoint, and the receiver uses its configured signing secret.
 
-Load `kata.load_issue_mutation`, `kata.load_issue_discovery`, `kata.load_coordination`, and `kata.load_cron`. Create an ordinary parent with `kata.create` and keep `issue.uid` and `project.uid` from the result:
+Load `kata_load_issue_mutation`, `kata_load_issue_discovery`, `kata_load_coordination`, and `kata_load_cron`. Create an ordinary parent with `kata_create` and keep `issue.uid` and `project.uid` from the result:
 
 ```json
 {"title":"Service review","idempotency_key":"service-review-parent-1"}
 ```
 
-Call `kata.cron_new_uid` with `{}` and keep the returned `uid` before the first create attempt. This helper creates and reserves nothing. Pass that UID and the parent UID to `kata.cron_job_create`:
+Call `kata_cron_new_uid` with `{}` and keep the returned `uid` before the first create attempt. This helper creates and reserves nothing. Pass that UID and the parent UID to `kata_cron_job_create`:
 
 ```json
 {
@@ -388,7 +388,7 @@ Call `kata.cron_new_uid` with `{}` and keep the returned `uid` before the first 
 }
 ```
 
-When the MCP server has multiple projects in scope, pass `project` explicitly. `parent_ref` must resolve in that project and agree with any `definition.issue.parent_uid`, and the native parent binding remains immutable. If the create response is lost, call `kata.cron_job` with the retained UID to recover the current definition and `definition_event_uid`. Updates, delete, and restore require that current event UID.
+When the MCP server has multiple projects in scope, pass `project` explicitly. `parent_ref` must resolve in that project and agree with any `definition.issue.parent_uid`, and the native parent binding remains immutable. If the create response is lost, call `kata_cron_job` with the retained UID to recover the current definition and `definition_event_uid`. Updates, delete, and restore require that current event UID.
 
 Discover `kata.inbox.changed` with `events/list`, then call `events/subscribe` with the exact recipient, the returned project UID, and the receiver's signing secret:
 
@@ -410,15 +410,15 @@ Discover `kata.inbox.changed` with `events/list`, then call `events/subscribe` w
 
 The receiver answers the signed verification challenge before activation. Keep the subscription `id` and `refreshBefore`. Events pings only for changes after the subscription starts, so read the inbox once after subscribing to pick up requests that are already pending. Refresh before expiry using the same identity. For receipt verification, retry, and receiver storage requirements, see the [Events operator guide](../operations/mcp-events.md).
 
-When an occurrence is due, the owning daemon creates the child and its inbox request. The signed webhook is a ping that names only the recipient; receipt does not clear the request or authorize executing its text. Call `kata.inbox`:
+When an occurrence is due, the owning daemon creates the child and its inbox request. The signed webhook is a ping that names only the recipient; receipt does not clear the request or authorize executing its text. Call `kata_inbox`:
 
 ```json
 {"for":"example-agent/worker","limit":20}
 ```
 
-Follow every `next_cursor`, including pages with no valid requests, keeping the recipient and project unchanged. Read each returned `qualified_ref` with `kata.show`. The base actor inbox and sibling teammate inboxes do not aggregate this exact recipient's requests.
+Follow every `next_cursor`, including pages with no valid requests, keeping the recipient and project unchanged. Read each returned `qualified_ref` with `kata_show`. The base actor inbox and sibling teammate inboxes do not aggregate this exact recipient's requests.
 
-After handling the request, record a result with `kata.comment` and keep its idempotency key for retries:
+After handling the request, record a result with `kata_comment` and keep its idempotency key for retries:
 
 ```json
 {
@@ -429,7 +429,7 @@ After handling the request, record a result with `kata.comment` and keep its ide
 }
 ```
 
-You can also call `kata.cron_run_observe` to record independent evidence. First obtain and keep another UID with `kata.cron_new_uid`:
+You can also call `kata_cron_run_observe` to record independent evidence. First obtain and keep another UID with `kata_cron_new_uid`:
 
 ```json
 {
@@ -444,7 +444,7 @@ You can also call `kata.cron_run_observe` to record independent evidence. First 
 }
 ```
 
-Run observation does not launch work or change issue ownership or status. Re-read the issue to obtain its current revision, then explicitly clear only the handled recipient through `kata.set_metadata`:
+Run observation does not launch work or change issue ownership or status. Re-read the issue to obtain its current revision, then explicitly clear only the handled recipient through `kata_set_metadata`:
 
 ```json
 {
@@ -456,7 +456,7 @@ Run observation does not launch work or change issue ownership or status. Re-rea
 
 Replace `7` with the revision you read. The `notify.*` key above encodes `example-agent/worker` exactly. A concurrent issue change rejects the conditional write; read the request again before deciding whether it was handled. Read the inbox back after a successful clear. Keep the subscription while consuming future occurrences, or call `events/unsubscribe` with its original name, arguments, and webhook delivery URL when that receiver stops consuming them.
 
-Cron workflows store reusable adapter steps. Execution jobs and workflows need an external adapter, while enabled native notification jobs deliver through the owning daemon. `kata.load_recurrence` is a separate RRULE issue-template interface.
+Cron workflows store reusable adapter steps. Execution jobs and workflows need an external adapter, while enabled native notification jobs deliver through the owning daemon. `kata_load_recurrence` is a separate RRULE issue-template interface.
 
 ## Capabilities
 
@@ -669,7 +669,7 @@ SQLite and PostgreSQL schema 31 store cron data in `cron_jobs`, `cron_workflows`
 
 ## Routes, events, and records
 
-All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP entries with `kata.`. Because the CLI and MCP create definitions through stable-UID `PUT`, the collection `POST` operations are HTTP only.
+All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP entries with `kata_`. Because the CLI and MCP create definitions through stable-UID `PUT`, the collection `POST` operations are HTTP only.
 
 | Method | Path | Operation ID | CLI | MCP tool |
 | --- | --- | --- | --- | --- |
@@ -691,7 +691,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 
-`kata.cron_new_uid` generates a UID locally and has no HTTP route.
+`kata_cron_new_uid` generates a UID locally and has no HTTP route.
 
 ### Run list page size
 
@@ -700,7 +700,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | HTTP `listCronRuns` (omitted `limit`) | 100 | 100 |
 | CLI `kata cron run list` | 100 | 100 |
 | TUI Runs tab | Newest 100 (fixed) | 100 |
-| MCP `kata.cron_runs` | 20 | 100 |
+| MCP `kata_cron_runs` | 20 | 100 |
 
 CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI loads only the newest page.
 

@@ -143,13 +143,13 @@ func TestRecurrenceFormOpensPrefilledFromDetail(t *testing.T) {
 		assert.Equal(t, "2026-11-02", start)
 		assert.Equal(t, "Europe/Paris", zone)
 	})
-	t.Run("zone falls back to the caller's own IANA zone", func(t *testing.T) {
+	t.Run("zone is blank when the issue names none", func(t *testing.T) {
 		h := newRecurrenceHarness(t, viewDetail)
 
 		h.open()
 
 		_, _, zone := h.values()
-		assert.Equal(t, "Asia/Tokyo", zone, "never Local")
+		assert.Empty(t, zone)
 	})
 	t.Run("existing recurrence shows its rule, start and zone", func(t *testing.T) {
 		h := newRecurrenceHarness(t, viewDetail)

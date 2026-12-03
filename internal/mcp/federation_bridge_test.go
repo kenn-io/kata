@@ -50,15 +50,15 @@ func TestFederationBridgeToolsMCP(t *testing.T) {
 		}
 	})
 	session := connectRawTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "local-member", Version: "test"})
-	callAdministrationTool(t, session, "kata.load_federation", map[string]any{})
+	callAdministrationTool(t, session, "kata_load_federation", map[string]any{})
 	for _, tc := range []struct {
 		name string
 		args map[string]any
 		want string
 	}{
-		{"kata.federation_bridge_connect", map[string]any{"project": "shared-replica", "hub_catalog": "example-hub", "hub_project": "shared-project", "preflight": true}, "bidirectional"},
-		{"kata.federation_bridge_status", map[string]any{"project": "shared-replica"}, "enrollment_pending"},
-		{"kata.federation_bridge_disconnect", map[string]any{"project": "shared-replica", "preflight": true}, "ready"},
+		{"kata_federation_bridge_connect", map[string]any{"project": "shared-replica", "hub_catalog": "example-hub", "hub_project": "shared-project", "preflight": true}, "bidirectional"},
+		{"kata_federation_bridge_status", map[string]any{"project": "shared-replica"}, "enrollment_pending"},
+		{"kata_federation_bridge_disconnect", map[string]any{"project": "shared-replica", "preflight": true}, "ready"},
 	} {
 		out := callAdministrationTool(t, session, tc.name, tc.args)
 		raw, err := json.Marshal(out)
@@ -69,7 +69,7 @@ func TestFederationBridgeToolsMCP(t *testing.T) {
 	require.Equal(t, 3, calls)
 	wantServeDownstream = true
 	wantSigningKeyID = "bridge-key"
-	callAdministrationTool(t, session, "kata.federation_bridge_connect", map[string]any{"project": "shared-replica", "hub_catalog": "example-hub", "hub_project": "shared-project", "preflight": true, "serve_downstream": true, "signing_key_id": "bridge-key", "signing_key_env": "KATA_BRIDGE_SIGNING_KEY"})
+	callAdministrationTool(t, session, "kata_federation_bridge_connect", map[string]any{"project": "shared-replica", "hub_catalog": "example-hub", "hub_project": "shared-project", "preflight": true, "serve_downstream": true, "signing_key_id": "bridge-key", "signing_key_env": "KATA_BRIDGE_SIGNING_KEY"})
 	require.Equal(t, 4, calls)
 }
 
@@ -80,10 +80,10 @@ func TestFederationBridgeToolsRejectBoundScopeMCP(t *testing.T) {
 	scope, err := NewBoundScope(ProjectIdentity{ID: 7, Name: "shared-replica"})
 	require.NoError(t, err)
 	session := connectRawTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "local-member", Version: "test"})
-	callAdministrationTool(t, session, "kata.load_federation", map[string]any{})
-	for _, name := range []string{"kata.federation_bridge_connect", "kata.federation_bridge_status", "kata.federation_bridge_disconnect"} {
+	callAdministrationTool(t, session, "kata_load_federation", map[string]any{})
+	for _, name := range []string{"kata_federation_bridge_connect", "kata_federation_bridge_status", "kata_federation_bridge_disconnect"} {
 		args := map[string]any{"project": "shared-replica"}
-		if name == "kata.federation_bridge_connect" {
+		if name == "kata_federation_bridge_connect" {
 			args["hub_catalog"] = "example-hub"
 			args["hub_project"] = "shared-project"
 		}
@@ -104,8 +104,8 @@ func TestFederationBridgeDisconnectLocalOnlyMCP(t *testing.T) {
 		writeJSON(w, map[string]any{"project_name": "shared-replica", "project_uid": "00000000000000000000000003", "status": "disconnected", "local_only": true, "warning": "the hub grant was not revoked"})
 	})
 	session := connectRawTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "local-member", Version: "test"})
-	callAdministrationTool(t, session, "kata.load_federation", map[string]any{})
-	out := callAdministrationTool(t, session, "kata.federation_bridge_disconnect", map[string]any{"project": "shared-replica", "local_only": true})
+	callAdministrationTool(t, session, "kata_load_federation", map[string]any{})
+	out := callAdministrationTool(t, session, "kata_federation_bridge_disconnect", map[string]any{"project": "shared-replica", "local_only": true})
 	require.Equal(t, true, body["local_only"])
 	raw, err := json.Marshal(out)
 	require.NoError(t, err)

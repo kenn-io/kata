@@ -26,19 +26,21 @@ type federationRunnerLeaseState struct {
 // AcquireFederationRunnerLease elects one federation runner for this
 // PostgreSQL database/schema pair. The advisory lock is session-scoped and is
 // held across each runner's complete poll/apply/cursor cycle.
-func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error, error) {
+// The boolean reports whether another runner held the lock during this call.
+func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error, bool, error) {
 	lockName := "kata:federation:runner:" + s.schema
+	standby := false
 	for {
 		conn, err := s.Conn(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, standby, ctx.Err()
 			}
 			if !isFederationRunnerLeaseRetryable(err) {
-				return nil, fmt.Errorf("reserve postgres federation runner lease connection: %w", mapSQLError(err, nil))
+				return nil, standby, fmt.Errorf("reserve postgres federation runner lease connection: %w", mapSQLError(err, nil))
 			}
 			if waitErr := waitForFederationRunnerLeaseRetry(ctx); waitErr != nil {
-				return nil, waitErr
+				return nil, standby, waitErr
 			}
 			continue
 		}
@@ -51,20 +53,21 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 		if err != nil {
 			_ = conn.Close()
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, standby, ctx.Err()
 			}
 			if !isFederationRunnerLeaseRetryable(err) {
-				return nil, fmt.Errorf("try postgres federation runner lease: %w", mapSQLError(err, nil))
+				return nil, standby, fmt.Errorf("try postgres federation runner lease: %w", mapSQLError(err, nil))
 			}
 			if waitErr := waitForFederationRunnerLeaseRetry(ctx); waitErr != nil {
-				return nil, waitErr
+				return nil, standby, waitErr
 			}
 			continue
 		}
 		if !acquired {
+			standby = true
 			_ = conn.Close()
 			if waitErr := waitForFederationRunnerLeaseRetry(ctx); waitErr != nil {
-				return nil, waitErr
+				return nil, standby, waitErr
 			}
 			continue
 		}
@@ -73,7 +76,7 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 		if s.federationLease.conn != nil {
 			s.federationLease.mu.Unlock()
 			_ = conn.Close()
-			return nil, errors.New("postgres federation runner lease already held by this store")
+			return nil, standby, errors.New("postgres federation runner lease already held by this store")
 		}
 		s.federationLease.conn = conn
 		s.federationLease.mu.Unlock()
@@ -98,7 +101,7 @@ func (s *Store) AcquireFederationRunnerLease(ctx context.Context) (func() error,
 				}
 			})
 			return releaseErr
-		}, nil
+		}, standby, nil
 	}
 }
 

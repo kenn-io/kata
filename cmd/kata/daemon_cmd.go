@@ -1660,6 +1660,12 @@ func runDaemonProcess(
 		defer func() { _ = signingVerifier.Close() }()
 	}
 
+	// Defer background workers (reconciler, telemetry, signal loops, polling,
+	// sync, sweepers, hook pruner seeding, and backups) until onReady publishes
+	// the listener so their initial work does not contend with building the HTTP
+	// server or answering /api/v1/ping, and never starts on a failed startup.
+	workers.Hold()
+	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
 	publisher := daemon.NewEventPublisher(broadcaster, disp)
 	embedder, vectorIndex, reconcilerHealth, embeddingWake, err := startEmbeddingReconciler(
@@ -1678,10 +1684,17 @@ func runDaemonProcess(
 		}
 	}()
 
-	captureDaemonStartedTelemetry(ctx, store, telemetryReporter)
+	if telemetryReporter != nil && telemetryReporter.Enabled() {
+		workers.Go(func() {
+			captureDaemonStartedTelemetry(ctx, store, telemetryReporter)
+		})
+	}
 	startDaemonTelemetryHeartbeat(ctx, workers, store, telemetryReporter)
 	startSetupFinished(ctx, workers, store, telemetryReporter)
 	stopCleanup := installStopWatcher(ns.DBHash, shutdownTrigger.Call)
+	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
+	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
+	settings.backupError = backups.Error
 	// installReloadSource is platform-specific: SIGHUP delivery on Unix,
 	// a named reload event pumped onto the channel on Windows. See
 	// daemon_signaling_{unix,windows}.go.
@@ -1701,10 +1714,6 @@ func runDaemonProcess(
 			restart.watch(ctx, restartSignals, idleAdmission, func() error { return restart.accept(ctx, ns.DataDir, rec) }, daemonLog, shutdownTrigger.Call)
 		})
 	}
-	// Defer periodic polling, sync, and sweeper workers until onReady publishes
-	// the listener so their initial database queries do not contend with
-	// building the HTTP server or answering /api/v1/ping.
-	workers.Hold()
 	syncOutcome := daemon.NewSyncOutcomeObserver(telemetryReporter)
 	federationRetries := federation.NewSyncRetries()
 	federationWakes := startFederationRunner(
@@ -1712,7 +1721,7 @@ func runDaemonProcess(
 	)
 	federationWake := federationWakes.WakeAll
 	startDueNotificationSweeper(
-		ctx, workers, waitableDrainAdmission, store, publisher, dcfg.Timezone, daemonLog,
+		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog,
 	)
 	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
 	federationConfigHealth := startFederationConfigReconciler(
@@ -1766,7 +1775,7 @@ func runDaemonProcess(
 
 	externalRootReconciler := rootbridge.NewReconciler(store, externalRootRegistry, rootbridge.ReconcilerConfig{
 		RetryAt:         rootbridge.ExternalRootRetryAt(nil),
-		DefaultTimezone: dcfg.Timezone,
+		DefaultTimezone: settings.Timezone,
 	})
 	externalRootEventSinkFrom := func(event db.Event, fork activity.Admission) {
 		broadcaster.Broadcast(daemon.StreamMsg{Kind: "event", Event: &event, ProjectID: event.ProjectID})
@@ -1784,7 +1793,7 @@ func runDaemonProcess(
 			return result.Events, err
 		},
 		externalRootEventSink,
-		dcfg.Timezone,
+		settings.Timezone,
 	)
 	externalRootRunner := &rootbridge.Runner{
 		Store: store, Reconciler: externalRootReconciler,
@@ -1858,12 +1867,13 @@ func runDaemonProcess(
 	srv := daemon.NewServer(daemon.ServerConfig{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
+		DaemonSettings:            settings,
 		MCPHandler:                mcpHandler,
 		FederationSigning:         signingVerifier,
 		FederationSigningRequired: dcfg.Federation.Signing.Required,
 		DB:                        store,
 		RootSigning:               rootSigning,
-		DefaultTimezone:           dcfg.Timezone,
+		LiveDefaultTimezone:       settings.Timezone,
 		StartedAt:                 time.Now().UTC(),
 		Endpoint:                  &endpoint,
 		Hooks:                     disp,
@@ -1967,7 +1977,7 @@ func runDaemonProcess(
 	}()
 
 	mainPolicy := daemon.ListenerPolicy{Kind: daemon.ListenerSocket}
-	if err := startDaemonBackups(ctx, workers, store, dcfg.Backup, ns.DBHash, daemonLog); err != nil {
+	if err := backups.Start(dcfg.Backup); err != nil {
 		return err
 	}
 	bindings := []daemon.ListenerBinding{{Listener: listener, Policy: mainPolicy}}
@@ -2054,10 +2064,11 @@ func startDueNotificationSweeper(
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	publisher daemon.EventPublisher,
-	defaultTimezone string,
+	defaultTimezone func() string,
 	daemonLog *log.Logger,
 ) {
-	sweeper := daemon.NewDueNotificationSweeper(store, publisher, defaultTimezone)
+	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
+	sweeper.LiveDefaultTimezone = defaultTimezone
 	sweeper.IdleAdmission = drainAdmission
 	sweeper.OnError = func(err error) {
 		daemonLog.Printf("due notification sweeper: %v", err)

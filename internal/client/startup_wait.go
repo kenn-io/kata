@@ -15,14 +15,20 @@ import (
 	"go.kenn.io/kata/internal/linkpath"
 )
 
-const daemonChildExitGrace = 5 * time.Second
+const (
+	daemonChildExitGrace                 = 5 * time.Second
+	postgresMigrationProbeInterval       = time.Second
+	postgresMigrationProbeFailureBackoff = 5 * time.Second
+	postgresMigrationProbeTimeout        = 2 * time.Second
+)
 
 // WaitForDaemonStartup waits for readiness, extending the ordinary startup
-// budget while SQLite still needs a cutover. If the child exits first, it
-// checks for a compatible daemon started concurrently: briefly, or for the
-// remaining budget while another daemon holds any of ownerLocks (see
-// daemonruntime.StoreOwnerLockPaths; none skips that check). The detached
-// child owns its lifetime: neither a readiness timeout nor cancellation kills it.
+// budget while storage still needs a SQLite cutover or PostgreSQL migration.
+// If the child exits first, it checks for a compatible daemon started
+// concurrently: briefly, or for the remaining budget while another daemon holds
+// any of ownerLocks (see daemonruntime.StoreOwnerLockPaths; none skips that
+// check). The detached child owns its lifetime: neither a readiness timeout nor
+// cancellation kills it.
 func WaitForDaemonStartup(
 	ctx context.Context, ownerLocks []string, wait time.Duration, exited <-chan error,
 	ready func(context.Context) (bool, error),
@@ -34,7 +40,7 @@ func waitForDaemonStartup(
 	ctx context.Context, ownerLocks []string, wait time.Duration, exited <-chan error,
 	ready func(context.Context) (bool, error), migrationAllowed bool,
 ) error {
-	return waitForDaemonStartupWithProbe(ctx, wait, exited, ready, migrationAllowed, sqliteCutoverLocked,
+	return waitForDaemonStartupWithProbe(ctx, wait, exited, ready, migrationAllowed, newMigrationLockProbe(),
 		func(context.Context) bool { return daemonruntime.StoreOwnerLocked(ownerLocks) })
 }
 
@@ -68,7 +74,6 @@ func waitForDaemonStartupWithProbe(
 		return locked, false
 	}
 	for {
-		observeCutover()
 		ok, err := ready(ctx)
 		if err != nil {
 			return err
@@ -76,6 +81,7 @@ func waitForDaemonStartupWithProbe(
 		if ok {
 			return nil
 		}
+		observeCutover()
 		select {
 		case err := <-exited:
 			if err == nil {
@@ -136,9 +142,9 @@ func waitForDaemonStartupWithProbe(
 				return fmt.Errorf("daemon exited before readiness and no compatible daemon became ready within %s: %w; inspect kata daemon logs", daemonChildExitGrace, exitedBeforeReadiness)
 			}
 			// Without a child exit to observe, an old schema alone cannot tell a
-			// pending cutover from a replacement that failed before taking the lock.
-			if cutoverActive || exited != nil && migrationAllowed && sqliteMigrationPending(ctx) {
-				fmt.Fprintln(os.Stderr, "kata: SQLite migration in progress; waiting for daemon readiness (cancelling stops waiting and leaves the daemon running)")
+			// pending migration from a replacement that failed before taking the lock.
+			if cutoverActive || (exited != nil && migrationAllowed && storageMigrationPending(ctx)) {
+				fmt.Fprintf(os.Stderr, "kata: %s migration in progress; waiting for daemon readiness (cancelling stops waiting and leaves the daemon running)\n", migrationBackendLabel(ctx))
 				deadline.Reset(wait)
 				continue
 			}
@@ -148,14 +154,57 @@ func waitForDaemonStartupWithProbe(
 	}
 }
 
-func sqliteMigrationPending(ctx context.Context) bool {
+func isPostgresDSN(dsn string) bool {
+	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
+}
+
+func dsnBackendLabel(dsn string) string {
+	if isPostgresDSN(dsn) {
+		return "PostgreSQL"
+	}
+	return "SQLite"
+}
+
+func migrationBackendLabel(ctx context.Context) string {
+	if dsn, err := config.KataDSN(ctx); err == nil {
+		return dsnBackendLabel(dsn)
+	}
+	return "SQLite"
+}
+
+func postgresValidateMode(ctx context.Context) bool {
+	pg, err := config.KataPostgresStorageConfig(ctx)
+	return err == nil && pg.IsValidateMode()
+}
+
+func storageMigrationPending(ctx context.Context) bool {
 	dsn, err := config.KataDSN(ctx)
-	if err != nil || strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+	if err != nil {
 		return false
 	}
 	inspector, err := installedStorageInspector()
 	if err != nil {
 		return false
+	}
+	if isPostgresDSN(dsn) {
+		if postgresValidateMode(ctx) {
+			return false
+		}
+		// Probe the advisory lock before reading meta: an active import replay
+		// holds ACCESS EXCLUSIVE on meta and could exhaust a shared timeout.
+		lockCtx, lockCancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
+		locked, lockErr := inspector.PostgresMigrationLocked(lockCtx)
+		lockCancel()
+		if lockErr == nil && locked {
+			return true
+		}
+		peekCtx, peekCancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
+		version, validateOnly, err := inspector.PeekCurrentSchema(peekCtx)
+		peekCancel()
+		if validateOnly {
+			return false
+		}
+		return err == nil && version > 0 && version < inspector.CurrentSchemaVersion()
 	}
 	return sqliteMigrationPendingForPath(ctx, strings.TrimPrefix(dsn, "sqlite://"), inspector)
 }
@@ -180,15 +229,88 @@ func sqliteMigrationPendingForPath(ctx context.Context, path string, inspector S
 	return err == nil && version > 0 && version < inspector.CurrentSchemaVersion()
 }
 
-func sqliteCutoverLocked(ctx context.Context) bool {
+func newMigrationLockProbe() func(context.Context) bool {
+	var (
+		nextProbeAt time.Time
+		lastLocked  bool
+	)
+	return func(ctx context.Context) bool {
+		dsn, err := config.KataDSN(ctx)
+		if err != nil {
+			return false
+		}
+		if !isPostgresDSN(dsn) {
+			return SQLiteCutoverLockedForDSN(dsn)
+		}
+		if postgresValidateMode(ctx) {
+			return false
+		}
+		now := time.Now()
+		if nextProbeAt.IsZero() {
+			// Skip network probes during fast startups; probe once startup
+			// stays unready past one interval.
+			nextProbeAt = now.Add(postgresMigrationProbeInterval)
+			return false
+		}
+		if now.Before(nextProbeAt) {
+			return lastLocked
+		}
+		inspector, err := installedStorageInspector()
+		if err != nil {
+			nextProbeAt = time.Now().Add(postgresMigrationProbeFailureBackoff)
+			return false
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
+		locked, probeErr := inspector.PostgresMigrationLocked(probeCtx)
+		cancel()
+		if probeErr != nil {
+			// Measure backoff after the failed attempt so a slow timeout does
+			// not keep stalling the 50ms readiness ticker.
+			lastLocked = false
+			nextProbeAt = time.Now().Add(postgresMigrationProbeFailureBackoff)
+			return false
+		}
+		lastLocked = locked
+		nextProbeAt = time.Now().Add(postgresMigrationProbeInterval)
+		return lastLocked
+	}
+}
+
+func storageMigrationLocked(ctx context.Context) bool {
 	dsn, err := config.KataDSN(ctx)
-	return err == nil && SQLiteCutoverLockedForDSN(dsn)
+	if err != nil {
+		return false
+	}
+	if isPostgresDSN(dsn) {
+		if postgresValidateMode(ctx) {
+			return false
+		}
+		return probePostgresLock(ctx, StorageInspector.PostgresMigrationLocked)
+	}
+	return SQLiteCutoverLockedForDSN(dsn)
+}
+
+func probePostgresLock(ctx context.Context, check func(StorageInspector, context.Context) (bool, error)) bool {
+	inspector, err := installedStorageInspector()
+	if err != nil {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
+	defer cancel()
+	locked, err := check(inspector, probeCtx)
+	return err == nil && locked
+}
+
+func profilePostgresMigrationLocked(ctx context.Context, profile config.LocalProfileConfig) bool {
+	return probePostgresLock(ctx, func(inspector StorageInspector, probeCtx context.Context) (bool, error) {
+		return inspector.ProfilePostgresMigrationLocked(probeCtx, profile)
+	})
 }
 
 // SQLiteCutoverLockedForDSN reports whether a SQLite cutover holds dsn's
 // import lock. PostgreSQL storage has no such lock.
 func SQLiteCutoverLockedForDSN(dsn string) bool {
-	if dsn == "" || strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+	if dsn == "" || isPostgresDSN(dsn) {
 		return false
 	}
 	for _, name := range linkpath.Chain(strings.TrimPrefix(dsn, "sqlite://")) {

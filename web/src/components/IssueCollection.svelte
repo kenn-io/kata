@@ -267,7 +267,7 @@
   let expanded: Record<string, boolean> = $state({})
   let tableFrame: HTMLDivElement | null = $state(null)
   let tableHeader: HTMLDivElement | null = $state(null)
-  let tableBody: HTMLDivElement | null = $state(null)
+  let tableBody = $state<HTMLDivElement | null>(null)
   let lastResetGeneration = $state<number | null>(null)
   let temporaryRevealChain = $state<readonly KataTaskSummary[]>([])
   let revealOwnedExpansionUIDs = $state<ReadonlySet<string>>(new Set())
@@ -1256,7 +1256,7 @@
               <div class="column-heading">
                 <span class="col col-static">Closed</span>{@render resizeHandle('closed', 'Closed')}
               </div>
-            {:else}
+            {:else if column.kind === 'task'}
               {@const label =
                 KATA_OPTIONAL_TASK_COLUMNS.find((item) => item.id === column.id)?.label ??
                 column.id}

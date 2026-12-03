@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -25,7 +24,6 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -124,10 +122,6 @@ type searchConfigError struct{ error }
 
 func (e searchConfigError) Unwrap() error { return e.error }
 
-type searchConfigWriteError struct{ error }
-
-func (e searchConfigWriteError) Unwrap() error { return e.error }
-
 var errSearchProviderOverride = errors.New("unset KATA_SEARCH_EMBEDDINGS_BASE_URL, then rerun to enable built-in embeddings")
 var errDanglingConfigLink = errors.New("is a symlink to a missing file; create its target or remove the link, then rerun")
 
@@ -184,40 +178,19 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	}
 	applied := false
 	err = run.restart(ctx, func() error {
-		latest, err := os.ReadFile(path) // #nosec G304 -- same config snapshot read before installation
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("read configuration before writing: %w", err)
-		}
-		if (err == nil) != originalExists || !bytes.Equal(latest, original) {
-			return fmt.Errorf("configuration %q changed during setup; rerun the command", path)
-		}
-		if !bytes.Equal(original, proposed) {
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return searchConfigWriteError{err}
-			}
-			if err := atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink()); err != nil {
-				return searchConfigWriteError{err}
-			}
+		if err := writeConfigSnapshot(path, original, originalExists, proposed); err != nil {
+			return err
 		}
 		applied = true
 		return nil
 	})
 	if err != nil {
-		if applied && !bytes.Equal(original, proposed) {
-			latest, readErr := os.ReadFile(path) // #nosec G304 -- compare the snapshot before restoring it
-			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-				return "", errors.Join(err, readErr)
+		if applied {
+			restored, restoreErr := restoreConfigSnapshot(path, original, originalExists, proposed)
+			if restoreErr != nil {
+				return "", errors.Join(err, restoreErr)
 			}
-			if readErr == nil && bytes.Equal(latest, proposed) {
-				var restoreErr error
-				if originalExists {
-					restoreErr = atomicfile.WriteFile(path, original, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink())
-				} else {
-					restoreErr = os.Remove(path)
-				}
-				if restoreErr != nil {
-					return "", errors.Join(err, restoreErr)
-				}
+			if restored {
 				return "", fmt.Errorf("%w; configuration restored", err)
 			}
 		}
@@ -375,72 +348,17 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 		}
 		encoded.WriteString("# " + strings.ReplaceAll(strings.TrimSuffix(saved.String(), "\n"), "\n", "\n# ") + "\n")
 	}
-	type edit struct {
-		start, end int
-		text       []byte
-	}
-	var edits []edit
-	var table []string
-	inserted, rootSearch := false, false
-	parser := unstable.Parser{KeepComments: true}
-	parser.Reset(data)
-	for parser.NextExpression() {
-		node := parser.Expression()
-		if node.Kind == unstable.Table || node.Kind == unstable.ArrayTable {
-			table = localTOMLKey(node)
-			if slices.Equal(table, []string{"search", "embeddings"}) && !inserted {
-				key := node.Key()
-				key.Next()
-				end := int(key.Node().Raw.Offset)
-				if newline := bytes.IndexByte(data[end:], '\n'); newline >= 0 {
-					end += newline + 1
-				} else {
-					end = len(data)
-				}
-				text := bytes.Clone(encoded.Bytes())
-				if end > 0 && data[end-1] != '\n' {
-					text = append([]byte("\n"), text...)
-				}
-				edits = append(edits, edit{end, end, text})
-				inserted = true
-			}
-		}
-		if node.Kind != unstable.KeyValue {
-			continue
-		}
-		path := append(slices.Clone(table), localTOMLKey(node)...)
+	rootSearch := false
+	rewrittenText, inserted, err := rewriteTOMLKeys(data, []string{"search", "embeddings"}, encoded.Bytes(), func(path []string, node *unstable.Node) bool {
 		isRoot := slices.Equal(path, []string{"search"}) && node.Value().Kind == unstable.InlineTable
-		if !isRoot && (len(path) < 2 || path[0] != "search" || path[1] != "embeddings") {
-			continue
-		}
 		rootSearch = rootSearch || isRoot
-		var comments bytes.Buffer
-		localTOMLComments(node.Value(), &comments)
-		start := int(node.Raw.Offset)
-		end := start + int(node.Raw.Length)
-		if trailing := node.Next(); trailing != nil && trailing.Kind == unstable.Comment {
-			commentEnd := int(trailing.Raw.Offset + trailing.Raw.Length)
-			comments.Write(data[end:commentEnd])
-			comments.WriteByte('\n')
-			end = commentEnd
-		}
-		if newline := bytes.IndexByte(data[end:], '\n'); newline >= 0 {
-			end += newline + 1
-		}
-		start = bytes.LastIndexByte(data[:start], '\n') + 1
-		edits = append(edits, edit{start, end, comments.Bytes()})
-	}
-	if err := parser.Error(); err != nil {
-		return nil, fmt.Errorf("parse config text: %w", err)
+		return isRoot || len(path) >= 2 && path[0] == "search" && path[1] == "embeddings"
+	})
+	if err != nil {
+		return nil, err
 	}
 	var result bytes.Buffer
-	position := 0
-	for _, edit := range edits {
-		result.Write(data[position:edit.start])
-		result.Write(edit.text)
-		position = edit.end
-	}
-	result.Write(data[position:])
+	result.Write(rewrittenText)
 	if !inserted {
 		if result.Len() > 0 && result.Bytes()[result.Len()-1] != '\n' {
 			result.WriteByte('\n')
@@ -636,7 +554,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 				failure = "The config.toml link points to a missing file. Create its target or remove the link, then try again."
 			} else if _, ok := errors.AsType[searchConfigError](err); ok {
 				failure = "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."
-			} else if _, ok := errors.AsType[searchConfigWriteError](err); ok {
+			} else if _, ok := errors.AsType[configWriteError](err); ok {
 				failure = "Couldn't save search settings. Check the configuration directory, then try again."
 				if errors.Is(err, os.ErrPermission) {
 					failure = "Couldn't save search settings. Check the configuration directory permissions, then try again."
