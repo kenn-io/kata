@@ -303,7 +303,16 @@ func handleClaimAcquire(
 	}
 	incomingPrincipal := principal
 	principal = boundSpokeClaimPrincipal(binding, incomingPrincipal, cfg.DB.InstanceUID())
+	expired := func() bool {
+		return queuedAge > 0 && db.PendingClaimExpired(db.PendingClaimRequest{
+			ClaimKind: claimKindOrDefault(body.ClaimKind), TTLSeconds: &body.TTLSeconds,
+			RequestedAt: started.Add(-queuedAge),
+		}, time.Now())
+	}
 	if binding.Role == db.FederationRoleHub {
+		if expired() {
+			return api.ClaimActionResponseBody{}, api.NewError(http.StatusConflict, "claim_request_stale", "queued claim expired", "", nil)
+		}
 		result, err := cfg.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 			ProjectID: projectID,
 			IssueRef:  ref,
@@ -331,6 +340,9 @@ func handleClaimAcquire(
 	remote, cred, err := claimForwardClient(ctx, cfg, binding)
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
+	}
+	if expired() {
+		return api.ClaimActionResponseBody{}, api.NewError(http.StatusConflict, "claim_request_stale", "queued claim expired", "", nil)
 	}
 	pendingPrincipal := principal
 	if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {

@@ -1463,3 +1463,30 @@ func fastFailClaimHubURL(t *testing.T) string {
 func claimStatusPath(projectID int64, ref string) string {
 	return issuePathRef(projectID, ref, "lease")
 }
+
+func TestExpiredQueuedClaimIsNotGrantedOrForwarded(t *testing.T) {
+	for _, target := range []string{"hub", "spoke"} {
+		t.Run(target, func(t *testing.T) {
+			hub, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+			hubURL := hub.URL
+			if target == "spoke" {
+				hubURL = fastFailClaimHubURL(t)
+				setClaimBindingHubURL(t, spoke, spokeProject.ID, hubURL)
+			}
+			require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{
+				HubURL: hubURL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim",
+			}))
+			env, projectID := hub, hubProject.ID
+			if target == "spoke" {
+				env, projectID = spoke, spokeProject.ID
+			}
+			resp := claimPost(t, env, projectID, issue.ShortID, "claim", map[string]any{
+				"holder": "agent", "client_kind": "cli", "claim_kind": "timed", "ttl_seconds": 300, "queued_age_seconds": 360,
+			}, nil, nil)
+			require.Equal(t, http.StatusConflict, resp.StatusCode)
+			status, err := hub.DB.ClaimStatusReadOnly(t.Context(), hubProject.ID, issue.UID, time.Now().UTC())
+			require.NoError(t, err)
+			assert.False(t, status.Held)
+		})
+	}
+}
