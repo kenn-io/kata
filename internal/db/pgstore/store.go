@@ -220,6 +220,27 @@ func PeekSchemaVersionWithConfig(ctx context.Context, dsn string, pgConfig Confi
 	return s.currentVersion(ctx)
 }
 
+// MigrationLockHeldWithConfig probes PostgreSQL's schema migration advisory
+// lock non-blockingly and reports whether another session holds it.
+func MigrationLockHeldWithConfig(ctx context.Context, dsn string, pgConfig Config) (bool, error) {
+	pgConfig.SchemaMode = SchemaModeValidate
+	if err := pgConfig.Validate(); err != nil {
+		return false, err
+	}
+	s, err := openInternal(ctx, dsn, pgConfig, true, false, true)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = s.Close() }()
+	var acquired bool
+	if err := s.QueryRowContext(ctx,
+		`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1, 0))`,
+		schemaMigrationLockKey).Scan(&acquired); err != nil {
+		return false, fmt.Errorf("probe postgres migration lock: %w", err)
+	}
+	return !acquired, nil
+}
+
 // currentVersion returns 0 when the meta table is absent or schema_version is
 // missing, mirroring sqlitestore's connCurrentVersion contract.
 func (s *Store) currentVersion(ctx context.Context) (int, error) {

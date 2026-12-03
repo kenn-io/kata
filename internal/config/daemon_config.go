@@ -236,6 +236,12 @@ type PostgresStorageConfig struct {
 	AllowInsecure bool   `toml:"allow_insecure"`
 }
 
+// IsValidateMode reports whether the configured PostgreSQL schema mode is
+// validate, which performs no DDL or startup migrations.
+func (c PostgresStorageConfig) IsValidateMode() bool {
+	return strings.TrimSpace(c.Mode) == "validate"
+}
+
 // DefaultGitHubSyncTokenEnv is the environment variable name used for
 // daemon GitHub sync tokens when [github_sync].token_env is omitted.
 const DefaultGitHubSyncTokenEnv = "KATA_GITHUB_TOKEN" // #nosec G101 -- environment variable name, not a credential value.

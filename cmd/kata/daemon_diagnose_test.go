@@ -1018,7 +1018,7 @@ func TestDaemonDiagnoseStorageBusy(t *testing.T) {
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	}
 	_, _, err = executeRootCapture(t, t.Context(), "daemon", "recover")
-	require.ErrorContains(t, err, "wait for the SQLite upgrade or import")
+	require.ErrorContains(t, err, "wait for the storage migration or import")
 	_ = requireCLIError(t, err, ExitDaemonUnavail)
 	require.NoError(t, lock.Close())
 	out, _, err = executeRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
@@ -1075,7 +1075,7 @@ func TestDaemonDiagnoseCurrentHomeStorageBusy(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &result))
 	assert.Equal(t, "storage_busy", result.State)
 	assert.Equal(t, ns.DBHash, result.StorageID)
-	assert.Contains(t, result.NextAction, "wait for the SQLite upgrade or import")
+	assert.Contains(t, result.NextAction, "wait for the storage migration or import")
 	for _, suffix := range []string{"-wal", "-shm"} {
 		_, err = os.Stat(path + suffix)
 		assert.ErrorIs(t, err, os.ErrNotExist)

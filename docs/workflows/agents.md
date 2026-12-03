@@ -172,6 +172,11 @@ Dedicated agent configuration directories count as evidence, while `.github/`
 and `.agents/` alone do not. `--all` uses the same discovery. You can also name
 agents explicitly to select them even before their configuration exists.
 
+Add `--dry` to install or uninstall to preview the
+selected changes without writing or prompting. OpenCode install previews still
+probe `opencode --version`. Muse previews need `--managed-attention` to include
+the user-wide forwarding policy change.
+
 You can install for specific agents, use project scope, or add hooks during
 project initialization:
 

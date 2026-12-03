@@ -206,9 +206,9 @@ describe('normalizeKataUISnapshot', () => {
         source_actor: 'source-agent',
         teammate: 'example-worker',
       }
-      Object.assign(wire.collection![0]!, attribution)
+      Object.assign(wire.collection[0]!, attribution)
       Object.assign(wire.selected!.issue!, attribution)
-      Object.assign(wire.selected!.comments![0]!, attribution)
+      Object.assign(wire.selected!.comments[0]!, attribution)
       const projection = normalizeKataUISnapshot(wire, '2026-08-01T12:30:00.000Z')
       expect(projection.issues[0]).toMatchObject(attribution)
       expect(projection.selected_detail?.issue).toMatchObject(attribution)
@@ -285,7 +285,7 @@ describe('normalizeKataUISnapshot', () => {
         nodes: expect.arrayContaining([
           expect.objectContaining({ uid: 'issue-child', status: 'open' }),
           expect.objectContaining({ uid: 'issue-closed', status: 'closed' }),
-        ]),
+        ]) as unknown,
         edges: expect.arrayContaining([
           {
             from_uid: 'issue-child',
@@ -299,7 +299,7 @@ describe('normalizeKataUISnapshot', () => {
             kind: 'blocks',
             layout: true,
           },
-        ]),
+        ]) as unknown,
         unresolved_refs: [
           {
             uid: 'issue-missing',
@@ -312,7 +312,7 @@ describe('normalizeKataUISnapshot', () => {
     )
     expect(projection.selected_detail).toEqual(
       expect.objectContaining({
-        issue: expect.objectContaining({ uid: 'issue-child', body: 'Selected body' }),
+        issue: expect.objectContaining({ uid: 'issue-child', body: 'Selected body' }) as unknown,
         comments: [expect.objectContaining({ author: 'user-a', body: 'Selected comment' })],
         labels: [expect.objectContaining({ label: 'review' })],
         links: [
@@ -341,7 +341,7 @@ describe('normalizeKataUISnapshot', () => {
 
   test('rejects issue states outside the ported open and closed contract', () => {
     const invalid = snapshot()
-    invalid.collection![0]!.status = 'unknown'
+    invalid.collection[0]!.status = 'unknown'
 
     expect(() => normalizeKataUISnapshot(invalid)).toThrow(
       'Invalid Kata snapshot collection issue status',
@@ -350,8 +350,8 @@ describe('normalizeKataUISnapshot', () => {
 
   test('preserves the server-projected browser date for timed deadlines', () => {
     const source = snapshot()
-    source.collection![0]!.metadata = { deadline_on: '2026-09-01T00:30:00Z' }
-    source.collection![0]!.deadline_on_date = '2026-08-31'
+    source.collection[0]!.metadata = { deadline_on: '2026-09-01T00:30:00Z' }
+    source.collection[0]!.deadline_on_date = '2026-08-31'
 
     const projection = normalizeKataUISnapshot(source)
 
@@ -365,7 +365,7 @@ describe('normalizeKataUISnapshot', () => {
 
   test('preserves selected-link endpoint authority outside the filtered collection', () => {
     const authority = snapshot()
-    authority.collection = authority.collection!.filter((issue) => issue.uid !== 'issue-parent')
+    authority.collection = authority.collection.filter((issue) => issue.uid !== 'issue-parent')
     authority.selected!.links = [
       {
         ...link('issue-child', 'c1', 'open', 'issue-parent', 'p1', 'closed', 'parent'),

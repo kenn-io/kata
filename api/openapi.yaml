@@ -1570,6 +1570,58 @@ components:
         - key
         - kind
       type: object
+    DaemonBackupInput:
+      additionalProperties: false
+      properties:
+        dir:
+          type: string
+        interval:
+          type: string
+        keep:
+          format: int64
+          type: integer
+      required:
+        - dir
+        - interval
+      type: object
+    DaemonBackupSettings:
+      additionalProperties: true
+      properties:
+        dir:
+          type: string
+        error:
+          type: string
+        interval:
+          type: string
+        retain:
+          type: string
+      required:
+        - dir
+        - interval
+        - retain
+      type: object
+    DaemonSettings:
+      additionalProperties: true
+      properties:
+        backup:
+          $ref: "#/components/schemas/DaemonBackupSettings"
+        backup_locked:
+          type: boolean
+        timezone:
+          type: string
+      required:
+        - timezone
+        - backup
+        - backup_locked
+      type: object
+    DaemonSettingsInput:
+      additionalProperties: false
+      properties:
+        backup:
+          $ref: "#/components/schemas/DaemonBackupInput"
+        timezone:
+          type: string
+      type: object
     DestructiveActionRequestBody:
       additionalProperties: false
       properties:
@@ -3340,6 +3392,8 @@ components:
         api_schema_version:
           type: string
         db_path:
+          type: string
+        default_timezone:
           type: string
         docbank:
           $ref: "#/components/schemas/DocbankHealth"
@@ -7501,6 +7555,8 @@ components:
           type: string
         close_requires_evidence:
           type: boolean
+        daemon_settings:
+          type: boolean
         expires_at:
           format: date-time
           type: string
@@ -7965,7 +8021,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.80.0
+  version: 0.81.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -8175,6 +8231,73 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
+  /api/v1/daemon/settings:
+    get:
+      operationId: getDaemonSettings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DaemonSettings"
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Internal Server Error
+    put:
+      operationId: saveDaemonSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DaemonSettingsInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DaemonSettings"
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Internal Server Error
   /api/v1/digest:
     get:
       operationId: digestGlobal

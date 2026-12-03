@@ -892,8 +892,8 @@ func TestNativePluginsOpenCodeMissingEntrypointAttentionAndAuthoredPackage(t *te
 			if removal.CurrentContract || removal.CurrentAttentionStart {
 				t.Fatal("missing entrypoint claimed configured capability")
 			}
-			if removal.Contract || !removal.AttentionStart {
-				t.Fatal("default missing-entry removal lost independent attention")
+			if removal.Contract || removal.AttentionStart {
+				t.Fatal("missing entrypoint must not report configured capabilities")
 			}
 			if _, err = publishNativeAgentHookPlan(removal); err != nil {
 				t.Fatal(err)

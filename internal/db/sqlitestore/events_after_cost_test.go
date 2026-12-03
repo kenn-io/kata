@@ -11,7 +11,8 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-func TestEventsAfter_QuietProjectPageBudget(t *testing.T) {
+func seedQuietProjectEvents(t testing.TB, unrelated int) (*sqlitestore.Store, *sql.DB, db.Project, []int64) {
+	t.Helper()
 	d, path := openTestDBWithPath(t)
 	ctx := t.Context()
 	busy := createProject(ctx, t, d, "busy-project")
@@ -19,9 +20,9 @@ func TestEventsAfter_QuietProjectPageBudget(t *testing.T) {
 	quietCreatedID, err := d.MaxEventID(ctx)
 	require.NoError(t, err)
 	busyIssue, _ := createTesterIssue(ctx, t, d, busy.ID, "Busy issue")
-	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100000)
+	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
  INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT printf('%026d',x),?,?,'busy-project',?,?,'issue.updated','tester',json_object('title',printf('Update %d',x)),1,0,? FROM n`, d.InstanceUID(), busy.ID, busyIssue.ID, busyIssue.UID, strings.Repeat("a", 64))
+ SELECT printf('%026d',x),?,?,'busy-project',?,?,'issue.updated','tester',json_object('title',printf('Update %d',x)),1,0,? FROM n`, unrelated, d.InstanceUID(), busy.ID, busyIssue.ID, busyIssue.UID, strings.Repeat("a", 64))
 	require.NoError(t, err)
 	issue, created := createTesterIssue(ctx, t, d, quiet.ID, "Moving issue")
 	move, err := d.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: quiet.ID, ToProjectID: busy.ID, IfMatchRev: issue.Revision, Actor: "tester"})
@@ -30,10 +31,15 @@ func TestEventsAfter_QuietProjectPageBudget(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	raw.SetMaxOpenConns(1)
-	store := &sqlitestore.Store{DB: raw}
+	return &sqlitestore.Store{DB: raw}, raw, quiet, []int64{quietCreatedID, created.ID, move.EventID}
+}
+
+func TestEventsAfter_QuietProjectPageBudget(t *testing.T) {
+	store, raw, quiet, wantIDs := seedQuietProjectEvents(t, 2_000)
+	ctx := t.Context()
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
-			_, err = raw.ExecContext(ctx, "ANALYZE")
+			_, err := raw.ExecContext(ctx, "ANALYZE")
 			require.NoError(t, err)
 		}
 		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
@@ -47,44 +53,62 @@ func TestEventsAfter_QuietProjectPageBudget(t *testing.T) {
 			for _, event := range events {
 				ids = append(ids, event.ID)
 			}
-			require.Equal(t, []int64{quietCreatedID, created.ID, move.EventID}, ids)
+			require.Equal(t, wantIDs, ids)
 			conn, err = raw.Conn(ctx)
 			require.NoError(t, err)
 			pages := sqlitePageFetches(t, conn, false)
 			require.NoError(t, conn.Close())
-			t.Logf("100k unrelated events: %d page fetches", pages)
+			t.Logf("2k unrelated events: %d page fetches", pages)
 			require.LessOrEqual(t, pages, 64, "project polling must skip unrelated history")
 		})
 	}
 }
 
-// Project polling must bound page work even when many issues left the project.
-func TestEventsAfter_DepartureBacklogPageBudget(t *testing.T) {
+func BenchmarkEventsAfter_QuietProject(b *testing.B) {
+	store, raw, quiet, wantIDs := seedQuietProjectEvents(b, 100_000)
+	ctx := b.Context()
+	_, err := raw.ExecContext(ctx, "ANALYZE")
+	require.NoError(b, err)
+	b.ReportAllocs()
+	for b.Loop() {
+		events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: quiet.ID, Limit: 100})
+		require.NoError(b, err)
+		require.Len(b, events, len(wantIDs))
+	}
+}
+
+func seedDepartureBacklogEvents(t testing.TB, departures int) (*sqlitestore.Store, *sql.DB, db.Project, int64) {
+	t.Helper()
 	d, path := openTestDBWithPath(t)
 	ctx := t.Context()
 	source := createProject(ctx, t, d, "quiet-project")
 	target := createProject(ctx, t, d, "busy-project")
-	_, err := d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000)
+	_, err := d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
  INSERT INTO issues(uid,project_id,short_id,title,author)
- SELECT printf('%026d',10001-x),?,substr(printf('%026d',10001-x),-4),'Moved issue','tester' FROM n`, target.ID)
+ SELECT printf('%026d',?-x),?,substr(printf('%026d',?-x),-4),'Moved issue','tester' FROM n`, departures, departures+1, target.ID, departures+1)
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT printf('%026d',id+10000),?,?,'quiet-project',id,uid,'issue.created','tester',json_object('title',title),1,0,? FROM issues WHERE project_id=? ORDER BY id`, d.InstanceUID(), source.ID, strings.Repeat("a", 64), target.ID)
+ SELECT printf('%026d',id+?),?,?,'quiet-project',id,uid,'issue.created','tester',json_object('title',title),1,0,? FROM issues WHERE project_id=? ORDER BY id`, departures, d.InstanceUID(), source.ID, strings.Repeat("a", 64), target.ID)
 	require.NoError(t, err)
 	base, err := d.MaxEventID(ctx)
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
  SELECT uid,?,?,'busy-project',id,uid,'issue.moved','tester',json_object('issue_uid',uid,'from_project_uid',?,'from_short_id',short_id,'to_project_uid',?,'to_short_id',short_id,'updated_at',updated_at),1,0,? FROM issues WHERE project_id=? ORDER BY id`, d.InstanceUID(), target.ID, source.UID, target.UID, strings.Repeat("a", 64), target.ID)
 	require.NoError(t, err)
-
 	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	raw.SetMaxOpenConns(1)
-	store := &sqlitestore.Store{DB: raw}
+	return &sqlitestore.Store{DB: raw}, raw, source, base
+}
+
+// Project polling must bound page work even when many issues left the project.
+func TestEventsAfter_DepartureBacklogPageBudget(t *testing.T) {
+	store, raw, source, base := seedDepartureBacklogEvents(t, 1_500)
+	ctx := t.Context()
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
-			_, err = raw.ExecContext(ctx, "ANALYZE")
+			_, err := raw.ExecContext(ctx, "ANALYZE")
 			require.NoError(t, err)
 		}
 		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
@@ -92,10 +116,10 @@ func TestEventsAfter_DepartureBacklogPageBudget(t *testing.T) {
 			require.NoError(t, err)
 			sqlitePageFetches(t, conn, true)
 			require.NoError(t, conn.Close())
-			events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: source.ID, AfterID: base, Limit: 100})
+			events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: source.ID, AfterID: base, Limit: 25})
 			require.NoError(t, err)
 			require.NotNil(t, events)
-			require.Len(t, events, 100)
+			require.Len(t, events, 25)
 			for i, event := range events {
 				require.Equal(t, base+int64(i)+1, event.ID)
 			}
@@ -103,9 +127,22 @@ func TestEventsAfter_DepartureBacklogPageBudget(t *testing.T) {
 			require.NoError(t, err)
 			pages := sqlitePageFetches(t, conn, false)
 			require.NoError(t, conn.Close())
-			t.Logf("10k departures: %d page fetches", pages)
-			require.LessOrEqual(t, pages, 512, "project polling must bound departure page work")
+			t.Logf("1.5k departures: %d page fetches", pages)
+			require.LessOrEqual(t, pages, 120, "project polling must bound departure page work")
 		})
+	}
+}
+
+func BenchmarkEventsAfter_DepartureBacklog(b *testing.B) {
+	store, raw, source, base := seedDepartureBacklogEvents(b, 10_000)
+	ctx := b.Context()
+	_, err := raw.ExecContext(ctx, "ANALYZE")
+	require.NoError(b, err)
+	b.ReportAllocs()
+	for b.Loop() {
+		events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: source.ID, AfterID: base, Limit: 100})
+		require.NoError(b, err)
+		require.Len(b, events, 100)
 	}
 }
 

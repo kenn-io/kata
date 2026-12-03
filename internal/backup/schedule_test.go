@@ -17,10 +17,20 @@ type fakeClock struct {
 	now   time.Time
 	tick  chan time.Time
 	armed chan struct{}
+	waits chan time.Duration
 }
 
-func (f *fakeClock) Now() time.Time                       { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
-func (f *fakeClock) After(time.Duration) <-chan time.Time { f.armed <- struct{}{}; return f.tick }
+func (f *fakeClock) Now() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.now }
+func (f *fakeClock) After(d time.Duration) <-chan time.Time {
+	if f.waits != nil {
+		select {
+		case f.waits <- d:
+		default:
+		}
+	}
+	f.armed <- struct{}{}
+	return f.tick
+}
 func (f *fakeClock) advance(t *testing.T, d time.Duration) {
 	t.Helper()
 	select {
@@ -37,6 +47,37 @@ func (f *fakeClock) advance(t *testing.T, d time.Duration) {
 func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC), tick: make(chan time.Time), armed: make(chan struct{}, 1)}
 }
+
+func TestScheduleIntervalWithClockChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		jumps []time.Duration
+	}{
+		{"forward", []time.Duration{24 * time.Hour}},
+		{"backward", []time.Duration{-24*time.Hour + time.Minute, 24*time.Hour - time.Minute}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newFakeClock()
+			clock.waits = make(chan time.Duration, 2)
+			exports := make(chan struct{}, 2)
+			s, err := New(Settings{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: 24 * time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan struct{})
+			go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+			receive(t, exports)
+			require.Equal(t, time.Minute, receive(t, clock.waits))
+			for _, jump := range tc.jumps {
+				clock.advance(t, jump)
+			}
+			receive(t, exports)
+			cancel()
+			receive(t, done)
+		})
+	}
+}
+
 func receive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {
@@ -76,7 +117,7 @@ func TestScheduleIntervalsRetentionAndIsolation(t *testing.T) {
 				}
 				linkCreated = os.Symlink(filepath.Join(other, old), link) == nil
 			}
-			newer := filepath.Join(own, "kata-backup-20260902T000000.000000000Z-abcdef.jsonl")
+			newer := filepath.Join(own, "kata-backup-20261002T000000.000000000Z-abcdef.jsonl")
 			if tc.keep > 0 {
 				require.NoError(t, os.WriteFile(newer, []byte("old"), 0o600))
 			}
@@ -144,11 +185,85 @@ func TestScheduleRejectsInvalidSettings(t *testing.T) {
 		{Dir: t.TempDir(), StorageID: "../outside", Interval: time.Hour, Retain: time.Hour, Export: func(context.Context, string) error { return nil }},
 		{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: 0, Retain: time.Hour, Export: func(context.Context, string) error { return nil }},
 		{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: time.Hour, Retain: 0, Export: func(context.Context, string) error { return nil }},
+		{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: time.Hour, Retain: time.Hour, InitialDelay: -time.Second, Export: func(context.Context, string) error { return nil }},
 		{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: time.Hour, Retain: time.Hour},
 	} {
 		_, err := New(settings)
 		require.Error(t, err)
 	}
+}
+
+func TestScheduleInitialDelayDefersFirstExport(t *testing.T) {
+	root := t.TempDir()
+	exports := make(chan string, 2)
+	schedule, err := New(Settings{
+		Dir:          root,
+		StorageID:    "012345abcdef",
+		Interval:     30 * time.Second,
+		InitialDelay: 5 * time.Second,
+		Retain:       24 * time.Hour,
+		Export: func(_ context.Context, path string) error {
+			require.NoError(t, os.WriteFile(path, []byte("snapshot"), 0o600))
+			exports <- path
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	clock := newFakeClock()
+	clock.waits = make(chan time.Duration, 2)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { schedule.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+
+	// InitialDelay must arm before any export runs.
+	receive(t, clock.armed)
+	require.Equal(t, 5*time.Second, receive(t, clock.waits))
+	select {
+	case path := <-exports:
+		t.Fatalf("unexpected export before InitialDelay elapsed: %s", path)
+	default:
+	}
+
+	// Advance past InitialDelay to trigger the first export, then verify
+	// subsequent waits use Interval.
+	clock.mu.Lock()
+	clock.now = clock.now.Add(5 * time.Second)
+	now := clock.now
+	clock.mu.Unlock()
+	clock.tick <- now
+
+	receive(t, exports)
+	receive(t, clock.armed)
+	require.Equal(t, 30*time.Second, receive(t, clock.waits))
+	cancel()
+	receive(t, done)
+}
+
+func TestScheduleInitialDelayCancellationSkipsExport(t *testing.T) {
+	root := t.TempDir()
+	exported := false
+	schedule, err := New(Settings{
+		Dir:          root,
+		StorageID:    "012345abcdef",
+		Interval:     time.Hour,
+		InitialDelay: 5 * time.Second,
+		Retain:       24 * time.Hour,
+		Export: func(_ context.Context, _ string) error {
+			exported = true
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	clock := newFakeClock()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { schedule.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+
+	receive(t, clock.armed)
+	cancel()
+	receive(t, done)
+	require.False(t, exported)
 }
 
 func TestScheduleExportFailureKeepsOldBackupAndRetries(t *testing.T) {

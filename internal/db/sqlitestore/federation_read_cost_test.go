@@ -13,7 +13,8 @@ import (
 	"go.kenn.io/kit/search/sqlquery"
 )
 
-func TestReadFederationQuietPageBudget(t *testing.T) {
+func seedReadFederationQuiet(t testing.TB, unrelated int) (*sqlitestore.Store, *sql.DB, db.Project, db.Issue, int64, int64) {
+	t.Helper()
 	d, path := openTestDBWithPath(t)
 	ctx := t.Context()
 	project := createProject(ctx, t, d, "quiet-project")
@@ -23,9 +24,9 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 	busy := createProject(ctx, t, d, "busy-project")
 	after, err := d.MaxEventID(ctx)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100000)
+	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
  INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT printf('%026d',x),?,?,'busy-project','project.metadata_updated','tester','{}',1,0,? FROM n`, d.InstanceUID(), busy.ID, strings.Repeat("a", 64))
+ SELECT printf('%026d',x),?,?,'busy-project','project.metadata_updated','tester','{}',1,0,? FROM n`, unrelated, d.InstanceUID(), busy.ID, strings.Repeat("a", 64))
 	require.NoError(t, err)
 	raw, err := sql.Open("sqlite", path)
 	require.NoError(t, err)
@@ -37,10 +38,16 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 	require.NoError(t, err)
 	newest, err := d.MaxEventID(ctx)
 	require.NoError(t, err)
+	return store, raw, project, issue, after, newest
+}
+
+func TestReadFederationQuietPageBudget(t *testing.T) {
+	store, raw, project, issue, after, newest := seedReadFederationQuiet(t, 2_000)
+	ctx := t.Context()
 
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
-			_, err = raw.ExecContext(ctx, "ANALYZE")
+			_, err := raw.ExecContext(ctx, "ANALYZE")
 			require.NoError(t, err)
 		}
 		for _, subject := range []string{"", issue.UID} {
@@ -64,9 +71,26 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 				pages := sqlitePageFetches(t, conn, false)
 				require.NoError(t, conn.Close())
 				t.Logf("%d page fetches for an unchanged poll", pages)
-				require.LessOrEqual(t, pages, 256, "quiet polls must skip unrelated history")
+				require.LessOrEqual(t, pages, 96, "quiet polls must skip unrelated history")
 			})
 		}
+	}
+}
+
+func BenchmarkReadFederationQuiet(b *testing.B) {
+	store, raw, project, issue, after, _ := seedReadFederationQuiet(b, 100_000)
+	ctx := b.Context()
+	_, err := raw.ExecContext(ctx, "ANALYZE")
+	require.NoError(b, err)
+	for _, subject := range []string{"", issue.UID} {
+		b.Run(fmt.Sprintf("issue=%t", subject != ""), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 100, Features: db.SupportedEventFeatures})
+				require.NoError(b, err)
+				require.Empty(b, result.Events)
+			}
+		})
 	}
 }
 
@@ -101,7 +125,7 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 			pages := sqlitePageFetches(t, conn, false)
 			require.NoError(t, conn.Close())
 			t.Logf("%d page fetches", pages)
-			require.LessOrEqual(t, pages, 256, "bulk histories must cost a small multiple of the page size")
+			require.LessOrEqual(t, pages, 64, "bulk histories must cost a small multiple of the page size")
 		})
 	}
 }
@@ -116,7 +140,7 @@ func TestReadFederationSparseCatchupPageBudget(t *testing.T) {
 	foreign, _ := createTesterIssue(ctx, t, d, busy.ID, "Foreign issue")
 	// Keep the issue count above the event gap, so each window finds a few
 	// events and a full page requires many windows, with no empty-window seek.
-	const issueCount, gap, limit = 2000, 300, 300
+	const issueCount, gap, limit = 100, 25, 100
 	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<$1)
  INSERT INTO issues(uid,short_id,project_id,title,author)
  SELECT printf('%026d',x),printf('%06d',x),$2,'Catchup issue','tester' FROM n`, issueCount, project.ID)
@@ -147,7 +171,7 @@ func TestReadFederationSparseCatchupPageBudget(t *testing.T) {
 	for i, event := range events {
 		require.Equal(t, after+int64((i+1)*(gap+1)), event.ID)
 	}
-	// A constant issue-count-wide window needs 46 queries for this history.
+	// A constant issue-count-wide window needs 26 queries for this history.
 	const constantWidthWindows = (limit*(gap+1) + issueCount - 1) / issueCount
 	t.Logf("%d window queries; constant width needs %d", windows, constantWidthWindows)
 	require.LessOrEqual(t, windows, constantWidthWindows/4, "sparse catchup must widen productive windows")

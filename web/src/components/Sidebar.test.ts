@@ -302,7 +302,7 @@ describe('Sidebar', () => {
 
     await view.rerender({ projectCreationBlockedReason: undefined })
     await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    const input = screen.getByRole('textbox', { name: 'New project name' }) as HTMLInputElement
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' })
     await fireEvent.input(input, { target: { value: 'Blocked Project' } })
 
     await view.rerender({ projectCreationBlockedReason: reason })
@@ -318,9 +318,9 @@ describe('Sidebar', () => {
     })
     await view.rerender({ creationIntent: null })
     await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    expect(
-      (screen.getByRole('textbox', { name: 'New project name' }) as HTMLInputElement).value,
-    ).toBe('')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
+      '',
+    )
   })
 
   it('resets a project draft after authentication authority changes', async () => {

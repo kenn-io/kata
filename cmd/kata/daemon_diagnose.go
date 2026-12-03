@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 	"github.com/spf13/cobra"
@@ -187,10 +188,37 @@ func currentHomeStorageInitializing(dsn string, ownerLocks []string) bool {
 	return daemonruntime.StoreOwnerLocked(ownerLocks)
 }
 
+const (
+	sqliteStorageLockMessage         = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
+	postgresDiagnoseLockProbeTimeout = 2 * time.Second
+)
+
+func storageMigrationLockMessage(ctx context.Context, dsn string, profile *config.LocalProfileConfig) (string, bool) {
+	if dsn == "" {
+		return "", false
+	}
+	backend, err := storeopen.BackendForDSN(dsn)
+	if err != nil || backend != storeopen.BackendPostgres {
+		return "", false
+	}
+	var locked bool
+	if profile != nil {
+		locked, err = storageinspect.Inspector{}.ProfilePostgresMigrationLocked(ctx, *profile)
+	} else {
+		locked, err = storeopen.PostgresMigrationLockHeld(ctx, dsn)
+	}
+	if err == nil && locked {
+		return "another kata process holds the PostgreSQL migration lock, usually a daemon upgrading the database", true
+	}
+	return "", false
+}
+
 func diagnoseDaemonSelection(
 	ctx context.Context, expectedProject string, selection client.DaemonSelection,
 ) (daemonDiagnosis, client.DaemonSelection, error) {
-	ctx, cancel := context.WithTimeout(ctx, envHTTPTimeout(defaultHTTPTimeout))
+	caller := ctx
+	budget := envHTTPTimeout(defaultHTTPTimeout)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	var err error
 	result := selectedDaemonDiagnosis(selection, expectedProject)
@@ -203,12 +231,48 @@ func diagnoseDaemonSelection(
 			return result, selection, err
 		}
 	}
+	postgresLockCanAnnotate := func(state string) bool {
+		switch state {
+		case "ready", "wrong_database", "wrong_project", "missing_project":
+			return false
+		case "version_mismatch":
+			if selection.Profile != nil {
+				return !selection.Profile.Config.Storage.Postgres.IsValidateMode()
+			}
+			pg, pgErr := config.KataPostgresStorageConfig(ctx)
+			return pgErr != nil || !pg.IsValidateMode()
+		default:
+			return true
+		}
+	}
 	report := func() daemonDiagnosis {
-		if dsn != "" && result.State != "ready" && client.SQLiteCutoverLockedForDSN(dsn) {
-			result.State = "storage_busy"
-			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
+		if dsn != "" && result.State != "ready" {
+			if client.SQLiteCutoverLockedForDSN(dsn) {
+				result.State = "storage_busy"
+				result.Message = sqliteStorageLockMessage
+			} else if postgresLockCanAnnotate(result.State) {
+				probeCtx := ctx
+				if !errors.Is(caller.Err(), context.Canceled) {
+					// Metadata reads can block on PostgreSQL ACCESS EXCLUSIVE import
+					// locks until ctx expires; probe the advisory lock with a fresh
+					// context capped at min(budget, 2s) so active imports still report
+					// storage_busy without holding diagnosis past a short budget.
+					var probeCancel context.CancelFunc
+					probeCtx, probeCancel = context.WithTimeout(context.WithoutCancel(caller), min(budget, postgresDiagnoseLockProbeTimeout))
+					defer probeCancel()
+				}
+				if msg, locked := storageMigrationLockMessage(probeCtx, dsn, selection.Profile); locked {
+					result.State = "storage_busy"
+					result.Message = msg
+				}
+			}
 		}
 		return withDiagnosisAction(result)
+	}
+	sqliteBusy := func() (daemonDiagnosis, client.DaemonSelection, error) {
+		result.State = "storage_busy"
+		result.Message = sqliteStorageLockMessage
+		return withDiagnosisAction(result), selection, nil
 	}
 	result.Project = strings.TrimSpace(flags.Project)
 	if result.Project == "" {
@@ -222,9 +286,7 @@ func diagnoseDaemonSelection(
 	if selection.Profile != nil {
 		profile := *selection.Profile
 		if client.SQLiteCutoverLockedForDSN(dsn) {
-			result.State = "storage_busy"
-			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
-			return withDiagnosisAction(result), selection, nil
+			return sqliteBusy()
 		}
 		identity, err := client.InspectLocalProfileStorage(ctx, profile)
 		result.ObservedInstanceUID = identity.InstanceUID
@@ -256,9 +318,7 @@ func diagnoseDaemonSelection(
 		}
 		result.StorageID = ns.DBHash
 		if client.SQLiteCutoverLockedForDSN(dsn) {
-			result.State = "storage_busy"
-			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
-			return withDiagnosisAction(result), selection, nil
+			return sqliteBusy()
 		}
 		// Snapshot absence before opening read-only so a starting daemon that
 		// creates the file mid-probe is not reported as unreadable_storage.
@@ -268,6 +328,15 @@ func diagnoseDaemonSelection(
 		if err != nil || store == nil {
 			if err != nil && !absentBeforeOpen && !currentHomeStorageIsAbsent(dsn, err) &&
 				!currentHomeStorageInitializing(dsn, ownerLocks) {
+				if ctx.Err() == nil {
+					if backend, bErr := storeopen.BackendForDSN(dsn); bErr == nil && backend == storeopen.BackendPostgres {
+						if version, peekErr := storeopen.PeekSchemaVersion(ctx, dsn); peekErr == nil && version > 0 && version != db.CurrentSchemaVersion() {
+							result.SchemaVersion = version
+							result.State = "version_mismatch"
+							return report(), selection, nil
+						}
+					}
+				}
 				result.State = "unreadable_storage"
 				result.Message = err.Error()
 				return report(), selection, nil
@@ -552,7 +621,7 @@ func withDiagnosisAction(result daemonDiagnosis) daemonDiagnosis {
 	case "missing_profile_storage":
 		result.NextAction = "restore access to this profile's existing storage; recovery never initializes it"
 	case "storage_busy":
-		result.NextAction = "wait for the SQLite upgrade or import to finish, then rerun kata daemon diagnose"
+		result.NextAction = "wait for the storage migration or import to finish, then rerun kata daemon diagnose"
 	case "unreadable_storage":
 		result.NextAction = "restore access to the current home's existing storage metadata before starting its daemon"
 	case "wrong_database":

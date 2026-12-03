@@ -69,6 +69,121 @@ func cleanupDispatcher(t *testing.T, d *Dispatcher) {
 	require.NoError(t, d.Shutdown(waitCtx))
 }
 
+func TestDispatcher_New_DefersPrunerSeedUntilExplicitCall(t *testing.T) {
+	root := t.TempDir()
+	const dbHash = "deferseed01"
+	outputDir := filepath.Join(root, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	mustWrite(t, filepath.Join(outputDir, "1.0.out"), 120)
+	mustWrite(t, filepath.Join(outputDir, "2.0.out"), 180)
+
+	deps := DispatcherDeps{
+		DBHash:      dbHash,
+		KataHome:    root,
+		DaemonLog:   log.New(&strings.Builder{}, "", 0),
+		Now:         time.Now,
+		GraceWindow: dispatcherTestGraceWindow,
+	}
+	d, err := New(LoadedConfig{Config: defaultConfig()}, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupDispatcher(t, d) })
+
+	require.Zero(t, d.pruner.Total(), "New must not walk outputDir before SeedPruner is called")
+
+	d.SeedPruner(t.Context())
+	require.Equal(t, int64(300), d.pruner.Total(), "SeedPruner must total pre-existing output files")
+}
+
+func TestDispatcher_SeedPruner_RetriesAfterCanceledWalk(t *testing.T) {
+	root := t.TempDir()
+	const dbHash = "retryseed01"
+	outputDir := filepath.Join(root, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	mustWrite(t, filepath.Join(outputDir, "1.0.out"), 120)
+	mustWrite(t, filepath.Join(outputDir, "2.0.out"), 180)
+
+	deps := DispatcherDeps{
+		DBHash:      dbHash,
+		KataHome:    root,
+		DaemonLog:   log.New(&strings.Builder{}, "", 0),
+		Now:         time.Now,
+		GraceWindow: dispatcherTestGraceWindow,
+	}
+	d, err := New(LoadedConfig{Config: defaultConfig()}, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupDispatcher(t, d) })
+
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	d.SeedPruner(canceledCtx)
+	require.Zero(t, d.pruner.Total(), "canceled SeedPruner must not mark seeding complete")
+
+	d.SeedPruner(t.Context())
+	require.Equal(t, int64(300), d.pruner.Total(), "subsequent SeedPruner call must retry and total pre-existing files")
+}
+
+func TestDispatcher_SeedPruner_BlockedAppendDoesNotDoubleCount(t *testing.T) {
+	root := t.TempDir()
+	const dbHash = "blockappend01"
+	outputDir := filepath.Join(root, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	mustWrite(t, filepath.Join(outputDir, "10.0.out"), 50)
+	mustWrite(t, filepath.Join(outputDir, "20.0.out"), 80)
+
+	cfg := defaultConfig()
+	cfg.OutputDiskCap = 150
+	deps := DispatcherDeps{
+		DBHash:      dbHash,
+		KataHome:    root,
+		DaemonLog:   log.New(&strings.Builder{}, "", 0),
+		Now:         time.Now,
+		GraceWindow: dispatcherTestGraceWindow,
+	}
+	d, err := New(LoadedConfig{Config: cfg}, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupDispatcher(t, d) })
+
+	// Mark group 20.0 active and pause inside runsAppender.Append so
+	// SeedPruner runs to completion after AppendRun reaches runs.jsonl
+	// recording and before AddRun executes.
+	key := groupKey{eventID: 20, hookIndex: 0}
+	d.active.Store(key, struct{}{})
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAppend := func() { releaseOnce.Do(func() { close(release) }) }
+	d.appender.onAppend = func() {
+		close(entered)
+		<-release
+	}
+	appendDone := make(chan struct{})
+	t.Cleanup(func() {
+		releaseAppend()
+		<-appendDone
+	})
+	go func() {
+		defer close(appendDone)
+		d.runDeps().AppendRun(runRecord{
+			EventID:     20,
+			HookIndex:   0,
+			StdoutBytes: 80,
+		})
+	}()
+	<-entered
+
+	d.SeedPruner(t.Context())
+	require.Equal(t, int64(50), d.pruner.Total(), "SeedPruner must skip active group 20.0 while Append blocks")
+
+	releaseAppend()
+	<-appendDone
+
+	// 50 + 80 = 130 <= 150: both files must remain and total must match disk.
+	assertRetained(t, filepath.Join(outputDir, "10.0.out"))
+	assertRetained(t, filepath.Join(outputDir, "20.0.out"))
+	require.Equal(t, int64(130), d.pruner.Total())
+	require.False(t, d.isGroupActive(key), "active marker must be cleared after AppendRun finishes")
+}
+
 // newTestHook builds a ResolvedHook that runs the hookprobe binary with the
 // given args and the production event matcher.
 func newTestHook(t *testing.T, event string, args ...string) ResolvedHook {

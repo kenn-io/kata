@@ -9,16 +9,19 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
 import { setGeneratedFetch } from '../lib/api/client'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
-import type { SettingsSection, ShareableFilters } from '../lib/router'
-import { defaultPreferences } from '../lib/state/preferences'
+import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
+import { defaultPreferences, type Preferences } from '../lib/state/preferences'
 import type { UISnapshot } from '../lib/state/snapshot'
 import AppShell from './AppShell.svelte'
+import { requestJSON, requestURL } from '../test/fetch'
+
+type AppRoute = Exclude<KataRoute, { kind: 'route-error' }>
 
 function projectSyncFetch(
   syncFetch: typeof fetch = async () => Response.json({ statuses: [] }),
 ): typeof fetch {
   return (url, init) =>
-    String(url).includes('/recurrences')
+    requestURL(url).includes('/recurrences')
       ? Promise.resolve(Response.json({ recurrences: [] }))
       : syncFetch(url, init)
 }
@@ -972,7 +975,7 @@ describe('AppShell', () => {
   })
 
   test('connects the ported navigation, filters, and collection to canonical routes', async () => {
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     render(AppShell, {
       props: {
         route: {
@@ -1043,7 +1046,7 @@ describe('AppShell', () => {
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     }
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     const props = {
       route,
       snapshot: snapshot(),
@@ -1073,7 +1076,7 @@ describe('AppShell', () => {
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     }
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     const props = {
       route,
       snapshot: current,
@@ -1108,7 +1111,7 @@ describe('AppShell', () => {
   ] as const)(
     'search preserves the %s',
     async (_name, view, projectUID, requestedProjectUID, issueUID, hasRequest, pending) => {
-      const onNavigate = vi.fn()
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
       const requestedView = view ?? 'inbox'
       const filters = {
         status: [],
@@ -1171,7 +1174,7 @@ describe('AppShell', () => {
       onCreateProject: vi.fn(async () => ({ changed: true })),
     }
     const { rerender } = render(AppShell, { props })
-    const input = screen.getByLabelText('Search tasks') as HTMLInputElement
+    const input = screen.getByLabelText<HTMLInputElement>('Search tasks')
     await fireEvent.input(input, { target: { value: 'second ' } })
     await fireEvent.input(input, { target: { value: 'second t' } })
     await rerender({
@@ -1183,7 +1186,7 @@ describe('AppShell', () => {
   })
 
   test('stays in the landing Inbox while selecting, graphing, and narrowing', async () => {
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     const landing = {
       kind: 'kata' as const,
       graph: false,
@@ -1237,12 +1240,12 @@ describe('AppShell', () => {
     render(AppShell, { props: { ...props, canMutate: false, readOnly: true } })
     expect(screen.getByRole('heading', { name: 'Teams' })).not.toBeNull()
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'New team' }) as HTMLButtonElement).disabled).toBe(
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New team' }).disabled).toBe(
         false,
       ),
     )
     await fireEvent.click(screen.getByRole('button', { name: 'New team' }))
-    expect((screen.getByLabelText('New team name') as HTMLInputElement).disabled).toBe(false)
+    expect(screen.getByLabelText<HTMLInputElement>('New team name').disabled).toBe(false)
   })
 
   test('shows Teams and Project visibility as separate sections for an access administrator', () => {
@@ -1272,7 +1275,7 @@ describe('AppShell', () => {
     const calls: { url: string; init: RequestInit | undefined }[] = []
     let created = false
     setGeneratedFetch(async (input, init) => {
-      calls.push({ url: String(input), init })
+      calls.push({ url: requestURL(input), init })
       if (!isTeamsList(input)) return policyResponse('all', [], 1)
       if (init?.method === 'POST') {
         created = true
@@ -1282,13 +1285,18 @@ describe('AppShell', () => {
         teams: created ? [{ uid: 'team-one', name: 'Example team', revision: 1 }] : [],
       })
     })
-    const onAccessMutation = vi.fn(async (_draft, mutate) => {
-      const result = await mutate({ headers: new Headers({ 'X-Test-Authority': 'current' }) })
-      return result.status === 200
-    })
+    const onAccessMutation = vi.fn(
+      async (_draft: unknown, mutate: (context: MutationContext) => Promise<MutationResult>) => {
+        const result = await mutate({
+          headers: new Headers({ 'X-Test-Authority': 'current' }),
+          body: (body) => body,
+        })
+        return result.status === 200
+      },
+    )
     render(AppShell, { props: accessProps(onAccessMutation) })
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'New team' }) as HTMLButtonElement).disabled).toBe(
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New team' }).disabled).toBe(
         false,
       ),
     )
@@ -1297,7 +1305,7 @@ describe('AppShell', () => {
     expect(onAccessMutation).toHaveBeenCalledOnce()
     const write = calls.find((call) => call.init?.method === 'POST')!
     expect(new URL(write.url).pathname).toBe('/api/v1/teams')
-    expect(JSON.parse(String(write.init?.body))).toEqual({ name: 'Example team' })
+    expect(requestJSON(write.init?.body)).toEqual({ name: 'Example team' })
     expect(new Headers(write.init?.headers).get('X-Test-Authority')).toBe('current')
     expect(
       calls.filter((call) => isTeamsList(call.url) && call.init?.method === 'GET').length,
@@ -1316,9 +1324,9 @@ describe('AppShell', () => {
     })
     render(AppShell, { props: accessProps(executeAccessMutation) })
     await vi.advanceTimersByTimeAsync(0)
-    expect(
-      (screen.getByRole('button', { name: 'Refresh teams' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh teams' }).disabled).toBe(
+      true,
+    )
     await vi.advanceTimersByTimeAsync(exhausted ? 7000 : 1000)
     if (exhausted) {
       expect(screen.getByText("Couldn't load teams. Refresh to try again.")).not.toBeNull()
@@ -1335,7 +1343,7 @@ describe('AppShell', () => {
     let members = ['existing-member']
     let deleted = false
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/projects/7/access') return policyResponse('all', [], 1)
       if (init?.method !== 'GET') {
         writes.push({ path, method: init!.method! })
@@ -1356,7 +1364,7 @@ describe('AppShell', () => {
     await openTeam('Example team')
     await screen.findByText('existing-member')
     await fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
-    const account = screen.getByLabelText('Member account') as HTMLInputElement
+    const account = screen.getByLabelText<HTMLInputElement>('Member account')
     await fireEvent.input(account, { target: { value: 'new-member' } })
     await fireEvent.submit(account.form!)
     await screen.findByText('new-member')
@@ -1376,7 +1384,7 @@ describe('AppShell', () => {
     let deletes = 0
     let refreshFailed = false
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/projects/7/access') return policyResponse('all', [], 1)
       if (init?.method === 'DELETE') {
         deletes++
@@ -1400,11 +1408,11 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Refresh teams' }))
     await vi.advanceTimersByTimeAsync(0)
     expect(
-      (screen.getByRole('button', { name: 'Delete Example team' }) as HTMLButtonElement).disabled,
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Delete Example team' }).disabled,
     ).toBe(true)
-    expect(
-      (screen.getByRole('button', { name: 'Remove user-a' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Remove user-a' }).disabled).toBe(
+      true,
+    )
     refreshFailed = false
     await vi.advanceTimersByTimeAsync(1000)
     await fireEvent.click(screen.getByRole('button', { name: 'Delete Example team' }))
@@ -1420,13 +1428,13 @@ describe('AppShell', () => {
     let deleted = false
     let policyReads = 0
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (init?.method === 'DELETE' && path === '/api/v1/teams/team-one') {
         deleted = true
         return Response.json({ changed: true })
       }
       if (init?.method === 'PUT') {
-        writes.push(JSON.parse(String(init.body)))
+        writes.push(requestJSON(init.body))
         return Response.json({ changed: true })
       }
       if (path === '/api/v1/teams')
@@ -1476,7 +1484,7 @@ describe('AppShell', () => {
     const props = accessProps(onAccessMutation)
     const view = render(AppShell, { props })
     await waitFor(() =>
-      expect((screen.getByRole('button', { name: 'New team' }) as HTMLButtonElement).disabled).toBe(
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New team' }).disabled).toBe(
         false,
       ),
     )
@@ -1493,7 +1501,7 @@ describe('AppShell', () => {
     'keeps the %s draft when switching Settings sections',
     async (draft) => {
       setGeneratedFetch(async (input) => {
-        const path = new URL(String(input)).pathname
+        const path = new URL(requestURL(input)).pathname
         if (path === '/api/v1/teams')
           return Response.json({ teams: [{ uid: 'team-one', name: 'Example team', revision: 1 }] })
         if (path === '/api/v1/teams/team-one') return Response.json({ members: [] })
@@ -1518,14 +1526,14 @@ describe('AppShell', () => {
         })
       }
       await view.rerender({ ...props, route: settingsRoute('appearance') })
-      expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
+      expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
       await view.rerender({ ...props, route: settingsRoute('access') })
       if (draft === 'visibility') {
         expect(visibilitySelect().textContent).toContain('Selected teams')
         expect(screen.getByText('Pick a team to save.')).not.toBeNull()
       } else {
         const label = draft === 'team name' ? 'New team name' : 'Member account'
-        expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(
+        expect(screen.getByLabelText<HTMLInputElement>(label).value).toBe(
           draft === 'team name' ? 'Draft team' : 'draft-member',
         )
       }
@@ -1537,7 +1545,7 @@ describe('AppShell', () => {
     let finishPolicy!: (response: Response) => void
     const writes: unknown[] = []
     setGeneratedFetch(async (input, init) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/teams/team-one')
         return new Promise<Response>((resolve) => {
           finishMembers = resolve
@@ -1548,7 +1556,7 @@ describe('AppShell', () => {
         })
       if (path === '/api/v1/teams/team-two') return Response.json({ members: ['second-member'] })
       if (path === '/api/v1/projects/8/access' && init?.method === 'PUT') {
-        writes.push(JSON.parse(String(init?.body)))
+        writes.push(requestJSON(init?.body))
         return policyResponse('teams', ['team-one'], 6)
       }
       if (path === '/api/v1/projects/8/access') return policyResponse('all', [], 5)
@@ -1607,7 +1615,7 @@ describe('AppShell', () => {
 
   test('preserves access selections with disabled controls during a same-authority snapshot refresh', async () => {
     setGeneratedFetch(async (input) => {
-      const path = new URL(String(input)).pathname
+      const path = new URL(requestURL(input)).pathname
       if (path === '/api/v1/projects/7/access') return policyResponse('all', [], 1)
       return Response.json(
         path === '/api/v1/teams'
@@ -1620,7 +1628,7 @@ describe('AppShell', () => {
     await openTeam('Example team')
     await screen.findByText('existing-member')
     await fireEvent.click(screen.getByRole('button', { name: 'Add member' }))
-    const account = () => screen.getByLabelText('Member account') as HTMLInputElement
+    const account = () => screen.getByLabelText<HTMLInputElement>('Member account')
     await fireEvent.input(account(), { target: { value: 'new-member' } })
     expect(account().disabled).toBe(false)
     await view.rerender({ ...props, loading: true, canMutate: false })
@@ -1663,7 +1671,7 @@ describe('AppShell', () => {
   )
 
   test('lists Credentials in Settings only with the advertised capability', async () => {
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     const authorized = snapshot()
     authorized.capabilities.token_audit_read = true
     authorized.capabilities.access_admin = true
@@ -1704,14 +1712,10 @@ describe('AppShell', () => {
     }
     const view = render(AppShell, { props })
     await fireEvent.click(screen.getByRole('tab', { name: 'Teams and visibility' }))
-    expect(screen.getByRole('tab', { name: 'Appearance' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
     await view.rerender({ ...props, stale: true })
-    expect(screen.getByRole('tab', { name: 'Appearance' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
-    expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
   })
 
   test('renders Credentials as a Settings section with the Settings tab selected', () => {
@@ -1758,7 +1762,7 @@ describe('AppShell', () => {
   })
 
   test('opens Settings from the gear for a viewer without access administration', async () => {
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     const member = snapshot()
     member.capabilities.writable = false
     render(AppShell, {
@@ -1846,7 +1850,7 @@ describe('AppShell', () => {
       setGeneratedFetch(async () => new Response('', { status: 503 }))
       const current = snapshot()
       Object.assign(current.capabilities, capabilities)
-      const onNavigate = vi.fn()
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
       render(AppShell, {
         props: {
           route,
@@ -1863,16 +1867,58 @@ describe('AppShell', () => {
     test.each([
       ['credentials', credentialsRoute()],
       ['access', settingsRoute('access')],
-    ])('opens the Appearance address for unavailable %s', async (_label, route) => {
+    ])('opens the General address for unavailable %s', async (_label, route) => {
       const { onNavigate } = renderSettings(route, {
         token_audit_read: false,
         access_admin: false,
       })
-      expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
-      await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }))
+      expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
+      await fireEvent.click(screen.getByRole('tab', { name: 'General' }))
 
       expect(onNavigate).toHaveBeenCalledWith(settingsRoute('appearance'))
     })
+  })
+
+  test('keeps local daemon settings drafts until the daemon or sign-in changes', async () => {
+    setGeneratedFetch(async () => new Response('', { status: 503 }))
+    const current = snapshot()
+    current.capabilities.daemon_settings = true
+    const postFetch = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        timezone: '',
+        backup: { dir: '/srv/kata-backups', interval: '24h', retain: '5' },
+        backup_locked: false,
+      }),
+    )
+    const props = {
+      route: settingsRoute('backups'),
+      snapshot: current,
+      loading: false,
+      ...mutationProps(),
+      searchSettingsPostFetch: postFetch,
+      daemonSettingsSelected: true,
+      canAdministerDaemon: true,
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props })
+    const folder = await screen.findByLabelText('Folder')
+    await fireEvent.input(folder, { target: { value: '/srv/kata-copies' } })
+
+    await view.rerender({ ...props, canAdministerDaemon: false, stale: true, reconnecting: true })
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
+
+    await view.rerender(props)
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
+
+    await view.rerender({ ...props, draftFenceGeneration: 1 })
+    await waitFor(() =>
+      expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-backups'),
+    )
+
+    await view.rerender({ ...props, draftFenceGeneration: 1, daemonSettingsSelected: false })
+    expect(screen.queryByLabelText('Folder')).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Backups' })).toBeNull()
   })
 
   test('shows task creation errors on Settings', () => {
@@ -1897,10 +1943,10 @@ describe('AppShell', () => {
 
   test('drops held keyboard selection when sidebar navigation begins', async () => {
     vi.useFakeTimers()
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     const authority = snapshot()
-    authority.collection!.push({
-      ...authority.collection![0]!,
+    authority.collection.push({
+      ...authority.collection[0]!,
       id: 2,
       uid: '01J00000000000000000000003',
       short_id: 'b2',
@@ -1941,7 +1987,7 @@ describe('AppShell', () => {
 
   test('projects the selected project immediately from complete collection authority', () => {
     const complete = snapshot()
-    complete.catalog!.push({
+    complete.catalog.push({
       project: {
         active: true,
         id: 8,
@@ -1953,7 +1999,7 @@ describe('AppShell', () => {
       },
       stats: { Open: 1, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' },
     })
-    complete.collection!.push({
+    complete.collection.push({
       id: 2,
       uid: '01J00000000000000000000004',
       project_id: 8,
@@ -2054,7 +2100,7 @@ describe('AppShell', () => {
     const selected = snapshot()
     selected.selected = {
       state: 'available',
-      issue: { ...selected.collection![0]!, body: 'Original body', revision: 3 },
+      issue: { ...selected.collection[0]!, body: 'Original body', revision: 3 },
       comments: [],
       labels: [],
       links: [],
@@ -2062,7 +2108,7 @@ describe('AppShell', () => {
       history: [],
     }
     selected.graph = {
-      issues: [...selected.collection!],
+      issues: [...selected.collection],
       links: [],
       edges: [],
       unresolved_refs: [],
@@ -2107,7 +2153,7 @@ describe('AppShell', () => {
     const selected = snapshot()
     selected.selected = {
       state: 'available',
-      issue: { ...selected.collection![0]!, body: 'Original body', revision: 3 },
+      issue: { ...selected.collection[0]!, body: 'Original body', revision: 3 },
       comments: [],
       labels: [],
       links: [],
@@ -2120,14 +2166,14 @@ describe('AppShell', () => {
       title: 'Child issue',
     }
     selected.graph = {
-      issues: [...selected.collection!, child],
+      issues: [...selected.collection, child],
       links: [],
       edges: [
         { from_uid: selected.collection[0]!.uid, to_uid: child.uid, kind: 'parent', layout: true },
       ],
       unresolved_refs: [],
     }
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
 
     render(AppShell, {
       props: {
@@ -2177,7 +2223,7 @@ describe('AppShell', () => {
     const selected = snapshot()
     selected.selected = {
       state: 'available',
-      issue: { ...selected.collection![0]!, body: '', revision: 3 },
+      issue: { ...selected.collection[0]!, body: '', revision: 3 },
       comments: [],
       labels: [],
       links: [],
@@ -2185,12 +2231,12 @@ describe('AppShell', () => {
       history: [],
     }
     selected.graph = {
-      issues: [...selected.collection!],
+      issues: [...selected.collection],
       links: [],
       edges: [],
       unresolved_refs: [],
     }
-    const onPreferencesChange = vi.fn()
+    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
     const view = render(AppShell, {
       props: {
         route: {
@@ -2258,7 +2304,7 @@ describe('AppShell', () => {
     selected.selected = {
       state: 'available',
       issue: {
-        ...selected.collection![0]!,
+        ...selected.collection[0]!,
         body: 'Original body',
         revision: 3,
         content_revision: 7,
@@ -2323,14 +2369,14 @@ describe('AppShell', () => {
     const selected = snapshot()
     selected.selected = {
       state: 'available',
-      issue: { ...selected.collection![0]!, body: '', revision: 3 },
+      issue: { ...selected.collection[0]!, body: '', revision: 3 },
       comments: [],
       labels: [],
       links: [],
       recurrences: [],
       history: [],
     }
-    const onPreferencesChange = vi.fn()
+    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
     const view = render(AppShell, {
       props: {
         route: {
@@ -2387,7 +2433,7 @@ describe('AppShell', () => {
       removeEventListener() {},
     }))
     const current = snapshot()
-    current.catalog![0]!.project.metadata = { role: 'inbox' }
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
     render(AppShell, {
       props: {
         route: {
@@ -2421,9 +2467,9 @@ describe('AppShell', () => {
     'creates a task from %s without navigating away',
     async (view) => {
       const current = snapshot()
-      current.catalog![0]!.project.metadata = { role: 'inbox' }
+      current.catalog[0]!.project.metadata = { role: 'inbox' }
       const onCreateIssue = vi.fn(async () => {})
-      const onNavigate = vi.fn()
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
       render(AppShell, {
         props: {
           route: {
@@ -2458,8 +2504,8 @@ describe('AppShell', () => {
   test('shows a rejected capture error once on Settings', async () => {
     const onCreateIssue = vi.fn().mockRejectedValue(new Error('validation: Action refused'))
     const accepted = snapshot()
-    accepted.catalog![0]!.project.metadata = {
-      ...(accepted.catalog![0]!.project.metadata ?? {}),
+    accepted.catalog[0]!.project.metadata = {
+      ...(accepted.catalog[0]!.project.metadata ?? {}),
       role: 'inbox',
     }
     const view = render(AppShell, {
@@ -2499,7 +2545,7 @@ describe('AppShell', () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
-    const onPreferencesChange = vi.fn()
+    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
     render(AppShell, {
       props: {
         route: {
@@ -2527,7 +2573,7 @@ describe('AppShell', () => {
   })
 
   test('collapsing and expanding the sidebar moves focus to the other toggle', async () => {
-    const onPreferencesChange = vi.fn()
+    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
     const view = render(AppShell, {
       props: {
         route: {
@@ -2758,7 +2804,7 @@ describe('AppShell', () => {
     await waitFor(() => expect(document.title).toBe('Issue · Kata'))
     current.selected = {
       state: 'available',
-      issue: current.collection![0]!,
+      issue: current.collection[0]!,
       comments: [],
       labels: [],
       links: [],
@@ -2889,7 +2935,7 @@ describe('AppShell', () => {
     ]
     scoped.selected = {
       state: 'available',
-      issue: { ...scoped.collection![0]!, body: 'Scoped body', revision: 3, recurrence_id: 1 },
+      issue: { ...scoped.collection[0]!, body: 'Scoped body', revision: 3, recurrence_id: 1 },
       comments: [],
       labels: [],
       links: [],
@@ -2941,7 +2987,7 @@ describe('AppShell', () => {
         })
         .getAttribute('aria-disabled'),
     ).toBe('true')
-    expect((screen.getByRole('button', { name: 'Edit title' }) as HTMLButtonElement).disabled).toBe(
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Edit title' }).disabled).toBe(
       false,
     )
 
@@ -3080,7 +3126,7 @@ function credentialsRoute() {
 }
 
 function isTeamsList(input: RequestInfo | URL): boolean {
-  return new URL(String(input)).pathname === '/api/v1/teams'
+  return new URL(requestURL(input)).pathname === '/api/v1/teams'
 }
 
 function policyResponse(visibility: 'all' | 'teams', teamUIDs: string[], revision: number) {
@@ -3111,13 +3157,13 @@ function teamDetails(name: string): HTMLElement {
 
 async function createTeamNamed(name: string): Promise<void> {
   await fireEvent.click(screen.getByRole('button', { name: 'New team' }))
-  const field = screen.getByLabelText('New team name') as HTMLInputElement
+  const field = screen.getByLabelText<HTMLInputElement>('New team name')
   await fireEvent.input(field, { target: { value: name } })
   await fireEvent.submit(field.form!)
 }
 
 function visibilitySelect(): HTMLButtonElement {
-  return screen.getByRole('combobox', { name: /^Visibility:/ }) as HTMLButtonElement
+  return screen.getByRole<HTMLButtonElement>('combobox', { name: /^Visibility:/ })
 }
 
 async function chooseVisibility(label: 'Everyone' | 'Selected teams'): Promise<void> {
@@ -3156,9 +3202,9 @@ describe('AppShell task selection', () => {
   function twoTaskSnapshot(): UISnapshot {
     const current = snapshot()
     current.collection = [
-      ...current.collection!,
+      ...current.collection,
       {
-        ...current.collection![0]!,
+        ...current.collection[0]!,
         id: 2,
         uid: secondUID,
         short_id: 'a2',
@@ -3189,7 +3235,7 @@ describe('AppShell task selection', () => {
   }
 
   test('shows a clicked task in the same frame, before its snapshot arrives', async () => {
-    const onNavigate = vi.fn()
+    const onNavigate = vi.fn<(route: AppRoute) => void>()
     const props = {
       route: { ...listRoute, issueUID: firstUID },
       snapshot: twoTaskSnapshot(),
@@ -3217,7 +3263,7 @@ describe('AppShell task selection', () => {
     const arrived = twoTaskSnapshot()
     arrived.selected = {
       ...arrived.selected!,
-      issue: { ...arrived.collection![1]!, body: 'Second body' },
+      issue: { ...arrived.collection[1]!, body: 'Second body' },
       comments: [{ ...arrived.selected!.comments[0]!, body: 'Second comment' }],
     }
     await rerender({
@@ -3251,7 +3297,7 @@ describe('AppShell task selection', () => {
   test.each(['authority loss', 'arrival', 'another selection', 'different route'] as const)(
     'handles a pending completion request after %s',
     async (change) => {
-      const onNavigate = vi.fn()
+      const onNavigate = vi.fn<(route: AppRoute) => void>()
       const props = {
         route: { ...listRoute, issueUID: firstUID },
         snapshot: twoTaskSnapshot(),
@@ -3274,7 +3320,7 @@ describe('AppShell task selection', () => {
       const arrived = twoTaskSnapshot()
       arrived.selected = {
         ...arrived.selected!,
-        issue: { ...arrived.collection![1]!, body: 'Second body' },
+        issue: { ...arrived.collection[1]!, body: 'Second body' },
       }
       await rerender({
         route: { ...listRoute, issueUID: secondUID },

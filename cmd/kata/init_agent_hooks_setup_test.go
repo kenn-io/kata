@@ -311,3 +311,20 @@ func TestInitAgentHooksMuseNeverExpandsUserPolicy(t *testing.T) {
 	require.False(t, plan.CurrentAttentionStart)
 	require.False(t, plan.CurrentAttentionEnd)
 }
+
+func TestFormatInitOutputJSONHookShape(t *testing.T) {
+	resetFlags(t)
+	flags.Mode = outputJSON
+	hooks := []agentHookMutation{{Harness: "codex", ConfigPath: "/example/hooks.json", State: "installed", Changed: true, Warnings: []string{}}}
+	output, err := formatInitOutput([]byte(`{"project":{"name":"example-project"},"created":true}`), "example-project", "", true, true, hooks, "")
+	require.NoError(t, err)
+	var result struct {
+		Hooks []map[string]json.RawMessage `json:"agent_hooks"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(output), &result))
+	require.Len(t, result.Hooks, 1)
+	require.Len(t, result.Hooks[0], 6)
+	for _, key := range []string{"harness", "config_path", "state", "changed", "reason", "warnings"} {
+		require.Contains(t, result.Hooks[0], key)
+	}
+}

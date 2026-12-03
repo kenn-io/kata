@@ -98,7 +98,7 @@ describe('canonical Kata routes', () => {
     },
   )
 
-  it.each(['appearance', 'search', 'access'])(
+  it.each(['appearance', 'backups', 'search', 'access'])(
     'preserves the %s settings section address',
     (section) => {
       const route = parseRoute(

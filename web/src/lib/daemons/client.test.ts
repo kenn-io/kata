@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 
 import { AuthenticationRequiredError } from '../auth/session'
 import { createDaemonFetch, fetchWebDaemons } from './client'
+import { requestURL } from '../../test/fetch'
 
 describe('web daemon transport', () => {
   test('pins ordinary API requests to the selected daemon proxy', async () => {
@@ -63,7 +64,7 @@ describe('web daemon transport', () => {
     })
 
     const [input, init] = upstream.mock.calls[0]!
-    expect(new URL(String(input), window.location.origin).pathname).toBe('/api/v1/ui/telemetry')
+    expect(new URL(requestURL(input), window.location.origin).pathname).toBe('/api/v1/ui/telemetry')
     expect(new Headers(init?.headers).get('X-Kata-Web-Daemon')).toBeNull()
   })
 
@@ -74,7 +75,7 @@ describe('web daemon transport', () => {
     await fetcher('/api/v1/tokens')
 
     const [input, init] = upstream.mock.calls[0]!
-    const request = new Request(new URL(String(input), window.location.origin), init)
+    const request = new Request(new URL(requestURL(input), window.location.origin), init)
     expect(new URL(request.url).pathname).toBe('/api/v1/tokens')
     expect(request.headers.has('X-Kata-Web-Daemon')).toBe(false)
   })
@@ -90,7 +91,7 @@ describe('web daemon transport', () => {
     for (const path of paths) await fetcher(path, { method: 'PUT' })
     expect(
       upstream.mock.calls.map(([input, init]) => {
-        const request = new Request(new URL(String(input), window.location.origin), init)
+        const request = new Request(new URL(requestURL(input), window.location.origin), init)
         expect(request.headers.has('X-Kata-Web-Daemon')).toBe(false)
         return new URL(request.url).pathname
       }),
@@ -102,7 +103,7 @@ describe('web daemon transport', () => {
     const fetcher = createDaemonFetch(() => 'example-remote', upstream)
     await fetcher('/api/v1/projects/7/federation/status')
     const [input, init] = upstream.mock.calls[0]!
-    const request = new Request(new URL(String(input), window.location.origin), init)
+    const request = new Request(new URL(requestURL(input), window.location.origin), init)
     expect(new URL(request.url).pathname).toBe('/api/v1/projects/7/federation/status')
     expect(request.headers.has('X-Kata-Web-Daemon')).toBe(false)
   })

@@ -30,6 +30,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   (you can turn this off), cards show their comment count, and the most
   discussed card leads among cards of the same priority. See
   [Work on a board](guide/web-ui.md#work-on-a-board).
+- Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
 
 ## 0.25.0
 <small>2026-12-02</small>

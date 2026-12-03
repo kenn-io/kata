@@ -513,7 +513,7 @@ func TestReadUIReferencesFiltersIssueUIDs(t *testing.T) {
 	require.Equal(t, first.UID, projectReferences.Issues[0].UID)
 }
 
-func openUIStore(t *testing.T) *Store {
+func openUIStore(t testing.TB) *Store {
 	t.Helper()
 	store, err := Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)
@@ -521,7 +521,7 @@ func openUIStore(t *testing.T) *Store {
 	return store
 }
 
-func createUIProject(t *testing.T, store *Store, name string) db.Project {
+func createUIProject(t testing.TB, store *Store, name string) db.Project {
 	t.Helper()
 	project, err := store.CreateProject(t.Context(), name)
 	require.NoError(t, err)

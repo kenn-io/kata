@@ -14,7 +14,7 @@ func TestCronPullRunHistoryPageBudget(t *testing.T) {
 	for _, size := range []int{1, 288} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			var fetches [][2]int
-			for _, count := range []int{1000, 10000} {
+			for _, count := range []int{200, 2_000} {
 				d, p, _ := incrementalTestStore(t)
 				ctx := t.Context()
 				workflow := cronPullWorkflow(t, p, "workflow", 9_000_001_000_000)

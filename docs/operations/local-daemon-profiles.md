@@ -1,7 +1,7 @@
 ---
 title: Local daemon profiles
 description: Keep personal and work spokes separate and recover a stopped spoke without changing its database identity.
-last_edited: 2026-11-20
+last_edited: 2026-12-03
 ---
 
 # Local daemon profiles
@@ -129,7 +129,7 @@ them.
 | `local_unreachable` | Check the process evidence in `message` and follow any recovery guidance in `next_action`. If no process evidence is available, inspect transport and credentials. |
 | `selection_error` | Repair routing with `daemon diagnose`; status retains the current-home process list. |
 | `missing_profile_storage` | Restore access to the profile's existing storage. |
-| `storage_busy` | Wait for the SQLite upgrade or import to finish, then rerun diagnose. |
+| `storage_busy` | Wait for the storage migration or import to finish, then rerun diagnose. |
 | `unreadable_storage` | Use `message` to restore access to the selected storage metadata. |
 | `unhealthy` | The selected daemon answered health but reported `ok=false`; inspect its health report and logs. |
 | `wrong_database` | Check the home and pinned instance UID. |

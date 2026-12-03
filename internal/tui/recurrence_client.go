@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -51,12 +52,16 @@ func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string
 		err = recurrenceclient.Stop(ctx, apiClient, issue.ProjectID, *in.Recurrence, in.Actor)
 	} else {
 		issueZone, _ := issue.Metadata["timezone"].(string)
-		zone, zoneErr := recurrenceclient.ResolveZone(in.Zone, in.Recurrence.Zone(), issueZone, localZone)
-		switch {
-		case errors.Is(zoneErr, recurrenceclient.ErrLocalZone):
+		var daemonZone string
+		if strings.TrimSpace(in.Zone) == "" && in.Recurrence.Zone() == "" && issueZone == "" {
+			daemonZone, err = recurrenceclient.DaemonZone(ctx, apiClient)
+			if err != nil {
+				return nil, &mutationPreflightError{err}
+			}
+		}
+		zone, zoneErr := recurrenceclient.ResolveZone(in.Zone, in.Recurrence.Zone(), issueZone, daemonZone, localZone)
+		if errors.Is(zoneErr, recurrenceclient.ErrLocalZone) {
 			return nil, &mutationPreflightError{errors.New(`"Local" is not an IANA zone; enter a name like Europe/Paris`)}
-		case zoneErr != nil:
-			return nil, &mutationPreflightError{errors.New("no timezone known for this recurrence; enter an IANA zone like Europe/Paris")}
 		}
 		terms := in.Terms
 		terms.Zone = zone
