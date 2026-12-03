@@ -140,7 +140,7 @@ type ForwarderScope struct {
 }
 
 // Payload names only the recipient whose inbox changed. The receiver reads
-// kata.inbox for what changed; the ping carries no issue or project identity.
+// kata_inbox for what changed; the ping carries no issue or project identity.
 type Payload struct {
 	Recipient string `json:"recipient"`
 }
@@ -190,7 +190,7 @@ type SubscriptionStatus struct {
 func definition() Definition {
 	return Definition{
 		Name:        EventName,
-		Description: "The recipient's inbox may have changed: a request addressed to it was added, changed or cleared, or an issue or project change altered which of its requests are visible. One ping can cover several changes and names only the recipient; read kata.inbox for content. The event type does not replay: cursor is always null.",
+		Description: "The recipient's inbox may have changed: a request addressed to it was added, changed or cleared, or an issue or project change altered which of its requests are visible. One ping can cover several changes and names only the recipient; read kata_inbox for content. The event type does not replay: cursor is always null.",
 		Delivery:    []string{"webhook"},
 		InputSchema: map[string]any{
 			"type": "object",

@@ -7,8 +7,7 @@ last_edited: 2026-12-01
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
-## 0.25.0
-<small>2026-12-02</small>
+## Unreleased
 
 - See which tasks are waiting on you in the Web UI. The new **Needs attention**
   view collects open tasks an agent marked `stuck` or `needs-human`, tasks with
@@ -31,6 +30,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   (you can turn this off), cards show their comment count, and the most
   discussed card leads among cards of the same priority. See
   [Work on a board](guide/web-ui.md#work-on-a-board).
+
+## 0.25.0
+<small>2026-12-02</small>
+
+- Use Kata MCP tools with clients that reject periods in tool names, including
+  Antigravity. Tool names now use underscores, such as `kata_search`; update
+  scripts, saved instructions, and client allowlists or blocklists that name
+  tools. In workspaces already using MCP-only instructions, run
+  `kata init --with-agents --agent-mode=mcp` again to refresh them. Assistants
+  without a shell can request `setup` through `kata_skills` and follow the
+  [installation instructions](reference/mcp.md#install-mcp-only-instructions).
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,
@@ -57,7 +67,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's
   history in the API, `kata tui` and the web UI shows who deleted it, when and
-  why. `POST .../actions/delete` and the MCP `kata.delete` tool already
+  why. `POST .../actions/delete` and the MCP `kata_delete` tool already
   accepted a `reason`, and a daemon on API 0.73.0 or newer now keeps it;
   `kata delete --reason` refuses to delete through an older daemon.
 - Find an issue in `kata tui` by what it is about: press `/` in a project, then
@@ -998,7 +1008,7 @@ the [federation procedure](operations/federation.md#compatibility-and-rolling-up
   `kata.load_cron`. Execution jobs and workflows still need an external adapter.
   Read Kata's agent workflow guides through `kata.skills`. See
   [Native cron through MCP](reference/mcp.md#native-cron-through-mcp) and
-  [Agent guides](reference/mcp.md#agent-guides-kataskills).
+  [Agent guides](reference/mcp.md#agent-guides-kata_skills).
 - Name federation spokes on the hub with `kata federation enroll --spoke-name`
   or later with `kata federation enrollments name`. Names appear beside
   enrollment IDs and in hub event history. See

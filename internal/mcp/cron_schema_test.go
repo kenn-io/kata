@@ -38,7 +38,7 @@ func TestCronJobInputsScalarOutputSchema(t *testing.T) {
 	var schema jsonschema.Schema
 	found := false
 	for _, tool := range listed.Tools {
-		if tool.Name == "kata.cron_job_inputs" {
+		if tool.Name == "kata_cron_job_inputs" {
 			data, err := json.Marshal(tool.OutputSchema)
 			require.NoError(t, err)
 			require.NoError(t, json.Unmarshal(data, &schema))

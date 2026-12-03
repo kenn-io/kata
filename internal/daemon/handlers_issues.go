@@ -207,7 +207,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return reuse, nil
 		}
 		// A successful create from before this rule must remain retryable.
-		if err := rejectPriorityLabels(in.Body.Labels, "kata create --priority N or kata.create with priority"); err != nil {
+		if err := rejectPriorityLabels(in.Body.Labels, "kata create --priority N or kata_create with priority"); err != nil {
 			return nil, err
 		}
 

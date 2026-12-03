@@ -157,6 +157,10 @@ func (s failingRetentionStore) EmbeddingArtifactManifests(ctx context.Context, p
 	return s.Storage.(db.EmbeddingArtifactStorage).EmbeddingArtifactManifests(ctx, projectUID, limit)
 }
 
+func (s failingRetentionStore) EmbeddingArtifactCandidates(ctx context.Context, identity embedding.ArtifactIdentity) iter.Seq2[embedding.ArtifactManifest, error] {
+	return s.Storage.(db.EmbeddingArtifactStorage).EmbeddingArtifactCandidates(ctx, identity)
+}
+
 func (s failingRetentionStore) ExportEmbeddingArtifacts(ctx context.Context, filter db.ExportFilter, issueUIDs ...string) iter.Seq2[db.ImportRecord, error] {
 	return s.Storage.(db.EmbeddingArtifactExporter).ExportEmbeddingArtifacts(ctx, filter, issueUIDs...)
 }

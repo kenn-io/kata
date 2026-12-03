@@ -14,7 +14,7 @@ func TestSearchAndReadBundledDocs(t *testing.T) {
 		Actor: "example-agent", Version: "test-version",
 	})
 
-	found := callAdministrationTool(t, session, "kata.search_docs", map[string]any{"query": "progressive tool catalog", "limit": 3})
+	found := callAdministrationTool(t, session, "kata_search_docs", map[string]any{"query": "progressive tool catalog", "limit": 3})
 	matches := found["matches"].([]any)
 	require.NotEmpty(t, matches)
 	first := matches[0].(map[string]any)
@@ -23,19 +23,19 @@ func TestSearchAndReadBundledDocs(t *testing.T) {
 	require.Equal(t, "https://katatracker.com/docs/reference/mcp/#progressive-tool-catalog", first["url"])
 	require.NotContains(t, first["excerpt"], "\n")
 
-	read := callAdministrationTool(t, session, "kata.read_doc", map[string]any{"id": first["id"]})
+	read := callAdministrationTool(t, session, "kata_read_doc", map[string]any{"id": first["id"]})
 	content := read["content"].(string)
 	require.True(t, strings.HasPrefix(content, "## Progressive tool catalog"), content)
-	require.Contains(t, content, "kata.load_docs")
+	require.Contains(t, content, "kata_load_docs")
 	require.NotContains(t, content, "## Scheduling and someday", "a section ends at the next heading")
 
-	page := callAdministrationTool(t, session, "kata.read_doc", map[string]any{"id": "reference/mcp.md"})
+	page := callAdministrationTool(t, session, "kata_read_doc", map[string]any{"id": "reference/mcp.md"})
 	require.Equal(t, "Model Context Protocol server", page["heading"])
 	require.Equal(t, "https://katatracker.com/docs/reference/mcp/", page["url"])
 
-	callToolError(t, session, "kata.read_doc", map[string]any{"id": "design/architecture.md"})
-	callToolError(t, session, "kata.search_docs", map[string]any{"query": "?!"})
-	none := callAdministrationTool(t, session, "kata.search_docs", map[string]any{"query": "zzzz-no-such-word"})
+	callToolError(t, session, "kata_read_doc", map[string]any{"id": "design/architecture.md"})
+	callToolError(t, session, "kata_search_docs", map[string]any{"query": "?!"})
+	none := callAdministrationTool(t, session, "kata_search_docs", map[string]any{"query": "zzzz-no-such-word"})
 	require.Empty(t, none["matches"])
 }
 

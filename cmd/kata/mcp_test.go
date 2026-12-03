@@ -722,8 +722,8 @@ func TestMCPServeSyncOutlivesHandshakeTimeout(t *testing.T) {
 		"io.modelcontextprotocol/protocolVersion":    currentMCPProtocolVersion,
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 	}})
-	send(2, "tools/call", map[string]any{"name": "kata.load_sync", "arguments": map[string]any{}})
-	result := send(3, "tools/call", map[string]any{"name": "kata.sync_once", "arguments": map[string]any{}})
+	send(2, "tools/call", map[string]any{"name": "kata_load_sync", "arguments": map[string]any{}})
+	result := send(3, "tools/call", map[string]any{"name": "kata_sync_once", "arguments": map[string]any{}})
 	require.NotEqual(t, true, result["isError"],
 		"a sync pass whose headers arrive late must not be aborted by a response-header timeout: %v", result)
 	structured := result["structuredContent"].(map[string]any)
@@ -792,10 +792,10 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 		"io.modelcontextprotocol/protocolVersion":    currentMCPProtocolVersion,
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 	}})
-	send(2, "tools/call", map[string]any{"name": "kata.load_activity", "arguments": map[string]any{}})
+	send(2, "tools/call", map[string]any{"name": "kata_load_activity", "arguments": map[string]any{}})
 	started := time.Now()
 	result := send(3, "tools/call", map[string]any{
-		"name":      "kata.events",
+		"name":      "kata_events",
 		"arguments": map[string]any{"mode": "wait", "wait_seconds": 1},
 	})
 	require.GreaterOrEqual(t, time.Since(started), 900*time.Millisecond,
@@ -862,9 +862,9 @@ func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 		"io.modelcontextprotocol/protocolVersion":    currentMCPProtocolVersion,
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 	}})
-	send(2, "tools/call", map[string]any{"name": "kata.load_system", "arguments": map[string]any{}})
+	send(2, "tools/call", map[string]any{"name": "kata_load_system", "arguments": map[string]any{}})
 	started := time.Now()
-	result := send(3, "tools/call", map[string]any{"name": "kata.system", "arguments": map[string]any{}})
+	result := send(3, "tools/call", map[string]any{"name": "kata_system", "arguments": map[string]any{}})
 	require.Less(t, time.Since(started), 500*time.Millisecond,
 		"ordinary daemon requests must use the configured client timeout")
 	require.Equal(t, true, result["isError"], "%v", result)

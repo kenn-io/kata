@@ -39,7 +39,7 @@ func TestMCPListRowsCarryPlanningDates(t *testing.T) {
 	for name, scope := range map[string]*Scope{"bound project": bound, "every project": NewAllScope()} {
 		t.Run(name, func(t *testing.T) {
 			session := connectTestServerWithOptions(t, Options{Client: client, Scope: scope, Actor: "example-agent", Version: "test"})
-			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{}})
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{}})
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%s", mustJSON(t, result))
 			var page struct {

@@ -160,7 +160,7 @@ has no visible project left, the subscription ends with `scope_removed` and send
 a `terminated` notice. A dynamic selection stays active even while its visible
 catalog is empty, and ends only when the principal itself loses authority.
 
-`kata.event_subscriptions` shows only the subscriptions that lie inside a
+`kata_event_subscriptions` shows only the subscriptions that lie inside a
 narrowed forwarder's projects and hides dynamic selections from a narrowed
 forwarder. This filter affects the display only.
 
@@ -352,8 +352,8 @@ lifecycle changes on issues without the recipient's request, comments, and
 activity in projects the owner cannot see send nothing.
 
 A ping carries no identifiers, titles, bodies, comments, or credentials. To read
-the inbox, load `kata.load_coordination`, follow `kata.inbox.next_cursor` until
-it is absent, deduplicate requests by project and issue UID, and use `kata.show`
+the inbox, load `kata_load_coordination`, follow `kata_inbox.next_cursor` until
+it is absent, deduplicate requests by project and issue UID, and use `kata_show`
 for details. See the [native cron MCP example](../reference/cron.md) for
 recurring inbox delivery.
 
@@ -408,7 +408,7 @@ corruption, a secret it cannot decrypt, or unreadable arguments.
 
 ## Check delivery health
 
-Call `kata.event_subscriptions`, loaded through coordination, to list the
+Call `kata_event_subscriptions`, loaded through coordination, to list the
 caller's subscriptions. It reports whether Events is enabled, the reason when it
 is not, and each subscription's ID, state, end reason, failure counts, and
 categorized last error. It never returns callback URLs, signing keys, or

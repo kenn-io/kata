@@ -80,7 +80,7 @@ deadline only and does not control `ready` or `next`.
 
 ### Calendar dates on issue rows
 
-Rows from `kata list --json`, `kata show --json`, and `kata.list` include
+Rows from `kata list --json`, `kata show --json`, and `kata_list` include
 `scheduled_on_date` and `deadline_on_date`, which hold the `scheduled_on` and
 `deadline_on` values as `YYYY-MM-DD` calendar dates. Kata omits a field when
 its key is absent or its stored value cannot be read, so one bad value never
@@ -251,7 +251,7 @@ ANDed together. To apply the same filters across the daemon's active projects
 
 ## Issue creation teammate (`metadata.teammate`)
 
-When `kata create` or `kata.create` resolves a nonempty teammate, it stores
+When `kata create` or `kata_create` resolves a nonempty teammate, it stores
 that string in the new issue's initial `metadata.teammate` to record which
 participant created the issue under the accountable author. The key remains
 ordinary, auditable issue metadata: explicit metadata edits keep their usual
