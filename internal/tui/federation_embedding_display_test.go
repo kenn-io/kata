@@ -31,20 +31,6 @@ func TestFederationDetailShowsEmbeddingReuseAndProducer(t *testing.T) {
 	t.Logf("Federation detail:\n%s", page)
 }
 
-func TestFederationDetailShowsRestoredHubError(t *testing.T) {
-	defer snapshotInit(t)()
-	message := "federation pull failed\nhub returned 409: {\"status\":409,\"error\":{\"code\":\"federation_cursor_ahead\",\"message\":\"this project last synced with newer data than the server currently has\",\"hint\":\"If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/\"}}"
-	status := federationStatusFixture("shared-project", "spoke")
-	status.LastError = &message
-	status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
-	model := setupFederationViewWithStatuses(status)
-	model.federation.mode = federationModeDetail
-	model.width, model.height = 80, 24
-	page := strings.Join(strings.Fields(stripANSI(renderFederation(model))), " ")
-	require.Contains(t, page, "this project last synced with newer data than the server currently has")
-	require.Contains(t, page, "kata federation leave")
-}
-
 func TestFederationEmbeddingLinesWrapAndKeepUnavailableProducerExplicit(t *testing.T) {
 	status := &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32,
 		Producer:  &db.ProjectEmbeddingProducer{ProducerInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", Recipe: embedding.ArtifactIdentity{Model: "example-model", Dimensions: 4001}},

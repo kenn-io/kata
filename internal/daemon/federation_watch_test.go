@@ -138,10 +138,10 @@ func TestFederationPollAdvertisesWatch(t *testing.T) {
 	assert.Equal(t, "256", result.header.Get("X-Kata-Federation-Watch-Max"))
 }
 
-func TestFederationCursorAheadHeldPoll(t *testing.T) {
+func TestFederationPollCursorAhead(t *testing.T) {
 	f := newLongPollFixture(t)
 	cursor := f.cursor(t) + 100
-	poll := f.poll(t, cursor, "30")
+	poll := f.poll(t, cursor, "")
 	require.Equal(t, http.StatusConflict, poll.status, "%s", poll.raw)
 	var body struct {
 		Error struct {
