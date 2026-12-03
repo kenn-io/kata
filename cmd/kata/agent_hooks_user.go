@@ -37,7 +37,7 @@ type agentHookMutation struct {
 	Selected   *agentHookSelection        `json:"selected,omitempty"`
 	Before     *agentHookConfigured       `json:"before,omitempty"`
 	After      *agentHookConfigured       `json:"after,omitempty"`
-	Changes    *[]agentHookMutationChange `json:"changes,omitempty"`
+	Changes    *[]agentHookMutationChange `json:"changes,omitzero"`
 	API        string                     `json:"api,omitempty"`
 	Harness    string                     `json:"harness"`
 	ConfigPath string                     `json:"config_path"`

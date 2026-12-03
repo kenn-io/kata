@@ -496,6 +496,15 @@ func TestAgentHookDryRunOutputModes(t *testing.T) {
 	}
 }
 
+func TestAgentHookDryRunJSONReportsEmptyChanges(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, "pi-runtime"))
+	resetFlags(t)
+	out, _, err := executeAgentHook(t, strings.NewReader(""), "agent-hook", "uninstall", "pi", "--dry", "--json")
+	require.NoError(t, err)
+	require.Contains(t, out, `"changes":[]`)
+}
+
 func TestAgentHookDryRunHumanListsFileActions(t *testing.T) {
 	isolateAgentHookHomes(t)
 	dir := t.TempDir()
