@@ -75,6 +75,8 @@ type RelayResetBackend interface {
 	// above the (epoch, sequence) position, each joined to its event row,
 	// ordered by position and then event UID.
 	RelayPostCheckpointReceipts(ctx context.Context, projectID int64, projectUID string, epoch, sequence int64) ([]RelayRetainedReceiptRow, error)
+	// RelayRetainedInboxEvents lists upstream-delivered events still in local history.
+	RelayRetainedInboxEvents(ctx context.Context, projectID int64, bindingUID string) ([]RelayEventRef, error)
 	// StoredEvent loads one event row by ID.
 	StoredEvent(ctx context.Context, eventID int64) (Event, error)
 

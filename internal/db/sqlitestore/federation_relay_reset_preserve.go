@@ -32,3 +32,20 @@ ORDER BY p.reset_epoch,p.sequence,e.uid`, projectUID, projectID, epoch, epoch, s
 func (b relayResetBackend) StoredEvent(ctx context.Context, eventID int64) (db.Event, error) {
 	return scanEvent(b.tx.QueryRowContext(ctx, eventSelectByID, eventID))
 }
+
+func (b relayResetBackend) RelayRetainedInboxEvents(ctx context.Context, projectID int64, bindingUID string) ([]db.RelayEventRef, error) {
+	rows, err := b.tx.QueryContext(ctx, `SELECT DISTINCT i.source_uid,i.source_hash FROM federation_relay_inbox i JOIN events e ON e.uid=i.source_uid AND e.project_id=? WHERE i.binding_uid=? AND i.stream='events' AND i.accepted=1`, projectID, bindingUID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var refs []db.RelayEventRef
+	for rows.Next() {
+		var ref db.RelayEventRef
+		if err := rows.Scan(&ref.EventUID, &ref.ContentHash); err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, rows.Err()
+}

@@ -11,6 +11,13 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 )
 
+type relayRestoreRecoveryKey struct{}
+
+// WithRelayRestoreRecovery preserves retained history during restore recovery.
+func WithRelayRestoreRecovery(ctx context.Context) context.Context {
+	return context.WithValue(ctx, relayRestoreRecoveryKey{}, true)
+}
+
 // RelayRetainedArtifactRow is one retained, unexpired embedding artifact of a
 // project together with the current title and body of its issue.
 type RelayRetainedArtifactRow struct {
@@ -133,6 +140,18 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	if err != nil {
 		return err
 	}
+	binding, err := p.Backend.RelayBinding(ctx, install.projectID)
+	if err != nil {
+		return err
+	}
+	if binding.RelayConfig == nil {
+		return ErrNotFound
+	}
+	if recovery, _ := ctx.Value(relayRestoreRecoveryKey{}).(bool); recovery && binding.RelayConfig.UpstreamRestored {
+		if err := p.checkRestoreCoverage(ctx, install); err != nil {
+			return err
+		}
+	}
 	snapshotEvents, snapshotReceipts := len(install.events), len(install.provenance.Receipts)
 	install.events, err = p.RetainPostCheckpointEvents(ctx, install.projectID, install.projectUID, historical, install.events, &install.provenance)
 	if err != nil {
@@ -165,13 +184,6 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	if translation.Authority.Epoch <= grant.RelayResetEpoch {
 		return errors.New("stale immediate-hop reset epoch")
 	}
-	binding, err := p.Backend.RelayBinding(ctx, install.projectID)
-	if err != nil {
-		return err
-	}
-	if binding.RelayConfig == nil {
-		return ErrNotFound
-	}
 	if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, rootAccepted); err != nil {
 		return err
 	}
@@ -189,7 +201,46 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	}
 	install.config = *binding.RelayConfig
 	install.config.ResetEpoch = translation.Authority.Epoch
+	install.config.UpstreamRestored = false
 	return p.applyReset(ctx, install)
+}
+
+// checkRestoreCoverage refuses to replace events the restored root has lost.
+func (p RelayResetProtocol) checkRestoreCoverage(ctx context.Context, install relayResetInstall) error {
+	covered := make(map[string]string, len(install.events)+len(install.provenance.Receipts))
+	for _, event := range install.events {
+		covered[event.EventUID] = event.ContentHash
+	}
+	for _, receipt := range install.provenance.Receipts {
+		covered[receipt.EventUID] = receipt.ContentHash
+	}
+	missing := make(map[string]struct{})
+	receipts, err := p.Backend.RelayPostCheckpointReceipts(ctx, install.projectID, install.projectUID, 0, 0)
+	if err != nil {
+		return err
+	}
+	for _, row := range receipts {
+		var receipt AttributionReceipt
+		if err := json.Unmarshal([]byte(row.Receipt), &receipt, json.RejectUnknownMembers(true)); err != nil {
+			return err
+		}
+		if covered[receipt.EventUID] != receipt.ContentHash {
+			missing[receipt.EventUID] = struct{}{}
+		}
+	}
+	refs, err := p.Backend.RelayRetainedInboxEvents(ctx, install.projectID, install.bindingUID)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if covered[ref.EventUID] != ref.ContentHash {
+			missing[ref.EventUID] = struct{}{}
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("root checkpoint lacks %d retained relay events", len(missing))
+	}
+	return nil
 }
 
 // installBlockers refuses an installation while the project holds quarantined

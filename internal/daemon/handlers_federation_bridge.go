@@ -49,7 +49,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if cfg.RootSigning != nil {
 			signer = cfg.RootSigning.Signer()
 		}
-		ctx = db.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
+		ctx = db.WithRelayResetRefreshEpoch(db.WithRelayPeerEventFeatures(ctx, in.EventFeatures), in.Epoch)
 		checkpoint, err := store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
 		if err != nil {
 			return nil, relayTransportError(finishPeerFenceRejection(ctx, err))

@@ -22,6 +22,7 @@ type RelayBindingConfig struct {
 	LocalActor          string   `json:"local_actor"`
 	ServeDownstream     bool     `json:"serve_downstream"`
 	ResetEpoch          int64    `json:"reset_epoch"`
+	UpstreamRestored    bool     `json:"upstream_restored,omitzero"`
 	UpstreamRevoked     bool     `json:"upstream_revoked"`
 }
 

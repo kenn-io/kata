@@ -221,6 +221,8 @@ against volume loss.
 
 ## Restore
 
+After restoring a federation root from an older backup, check relay status for missing history. See [root restore recovery](federation.md#root-restored-from-an-older-backup).
+
 To restore into a fresh SQLite database file, run:
 
 ```sh

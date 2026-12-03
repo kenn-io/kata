@@ -301,6 +301,14 @@ func (o OfferRelayDeliveriesQuery) Validate() error {
 	return errors
 }
 
+type GetRelayResetQuery struct {
+	Epoch *int64 `json:"epoch,omitempty" validate:"omitempty,gte=0"`
+}
+
+func (g GetRelayResetQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
 type SearchFederationProjectQuery struct {
 	Q string `json:"q" validate:"required"`
 

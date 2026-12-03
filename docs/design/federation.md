@@ -186,6 +186,8 @@ for budgets, producer selection and retry behavior.
 
 ### Checkpoint installation
 
+A relay detects a restored root that lost acknowledged event deliveries by comparing the root position with its retained sender cursor. It resends those events and requests a fresh checkpoint. Restore recovery refuses a checkpoint that would discard retained events missing at the root.
+
 A reset replaces replay history with a root-signed checkpoint. The checkpoint
 contains issue and cron state, retained history, creation proofs and artifact
 manifests; vector bytes travel separately. A relay forwards the original root

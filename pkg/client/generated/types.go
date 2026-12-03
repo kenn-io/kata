@@ -6608,6 +6608,7 @@ type RelayBindingConfig struct {
 	ResetEpoch          int64    `json:"reset_epoch"`
 	ServeDownstream     bool     `json:"serve_downstream"`
 	UpstreamInstanceUID string   `json:"upstream_instance_uid" validate:"required"`
+	UpstreamRestored    *bool    `json:"upstream_restored,omitempty"`
 	UpstreamRevoked     bool     `json:"upstream_revoked"`
 }
 

@@ -10,6 +10,13 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+type relayResetRefreshEpochKey struct{}
+
+// WithRelayResetRefreshEpoch requests a new checkpoint after a restored root.
+func WithRelayResetRefreshEpoch(ctx context.Context, epoch int64) context.Context {
+	return context.WithValue(ctx, relayResetRefreshEpochKey{}, epoch)
+}
+
 // RelayCheckpointStateEvent is one current-state record checkpoint creation
 // writes into the project's history at the capture boundary's clock.
 type RelayCheckpointStateEvent struct {
@@ -93,6 +100,10 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		result, refresh, err := p.retainedCheckpoint(ctx, create, cached)
 		if err != nil {
 			return RelayResetCheckpoint{}, err
+		}
+		requested, _ := ctx.Value(relayResetRefreshEpochKey{}).(int64)
+		if requested > 0 && requested == grant.RelayResetEpoch && result.Translation.Authority.Epoch == requested && pin.AuthorityUID == p.InstanceUID {
+			refresh = true
 		}
 		if !refresh {
 			return p.AuthorizeCheckpointDownload(ctx, bindingUID, result)

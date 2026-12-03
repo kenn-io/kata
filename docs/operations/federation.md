@@ -2978,6 +2978,12 @@ A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
 events or an active quarantine. Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
 
+### Root restored from an older backup
+
+When a root hub loses edits it had acknowledged, a relay reports `root hub lost acknowledged relay history; resending` in `kata federation status`. It resends retained events and installs a fresh root checkpoint. If the checkpoint lacks an event retained by the relay, installation stops with a count and keeps that event locally. Restore the missing root history before retrying.
+
+Upgrade the relays to enable detection. A root with an older release may need an upgrade before it can provide a fresh checkpoint. Finish recovery before downgrading a relay. Restores across a reset epoch use the existing reset workflow.
+
 ## Consistency limitations
 
 Federation has expected stale or deferred states:

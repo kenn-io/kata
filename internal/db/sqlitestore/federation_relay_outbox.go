@@ -12,6 +12,78 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 )
 
+// RelayAcknowledgedThrough returns the durable sender cursor for a hop.
+func (d *Store) RelayAcknowledgedThrough(ctx context.Context, bindingUID string, epoch int64, stream string) (int64, error) {
+	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	var through int64
+	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
+		if err != nil {
+			return err
+		}
+		if grant.RelayResetEpoch != epoch {
+			return db.ErrFederationIngestValidation
+		}
+		err = tx.QueryRowContext(ctx, `SELECT acknowledged_through FROM federation_relay_cursors WHERE binding_uid=? AND stream=? AND reset_epoch=?`, bindingUID, stream, epoch).Scan(&through)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return through, err
+}
+
+// RewindRelayDeliveries retains and reoffers acknowledged events lost upstream.
+func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch, through int64) (bool, error) {
+	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	changed := false
+	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
+		if err != nil {
+			return err
+		}
+		if grant.ID != 0 || grant.RelayResetEpoch != epoch || through < 0 {
+			return db.ErrFederationIngestValidation
+		}
+		var acknowledged int64
+		err = tx.QueryRowContext(ctx, `SELECT acknowledged_through FROM federation_relay_cursors WHERE binding_uid=? AND stream=? AND reset_epoch=?`, bindingUID, db.RelayStreamEvent, epoch).Scan(&acknowledged)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if through >= acknowledged {
+			return nil
+		}
+		binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, *grant.ProjectID))
+		if err != nil {
+			return err
+		}
+		if binding.RelayConfig == nil || binding.RelayConfig.BindingUID != bindingUID || binding.RelayConfig.ResetEpoch != epoch {
+			return db.ErrRemoteEventConflict
+		}
+		config := *binding.RelayConfig
+		config.UpstreamRestored = true
+		raw, err := db.EncodeRelayBindingConfig(&config)
+		if err != nil {
+			return err
+		}
+		if err := d.relayReset(tx).Backend.UpdateRelayBindingConfig(ctx, *grant.ProjectID, *raw); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=0 WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>?`, bindingUID, db.RelayStreamEvent, epoch, through); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET acknowledged_through=? WHERE binding_uid=? AND stream=? AND reset_epoch=?`, through, bindingUID, db.RelayStreamEvent, epoch); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	return changed, err
+}
+
 // PendingRelayDeliveries durably marks the selected prefix emitted before the
 // caller can send it. Lost responses replay its retained bytes and identities.
 func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream string, limit int) ([]db.RelayEnvelope, error) {
