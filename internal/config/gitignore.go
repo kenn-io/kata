@@ -7,8 +7,17 @@ import (
 	"strings"
 )
 
-// HasGitignoreEntry reports whether the last non-blank line is the entry.
+// HasGitignoreEntry reports whether the file contains an exact entry.
 func HasGitignoreEntry(data []byte, entry string) bool {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.TrimSpace(line) == entry {
+			return true
+		}
+	}
+	return false
+}
+
+func lastGitignoreEntry(data []byte, entry string) bool {
 	last := ""
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if strings.TrimSpace(line) != "" {
@@ -26,7 +35,7 @@ func EnsureGitignoreEntry(dir, entry string) (bool, error) {
 	existing, err := os.ReadFile(path) //nolint:gosec
 	switch {
 	case err == nil:
-		if HasGitignoreEntry(existing, entry) {
+		if lastGitignoreEntry(existing, entry) {
 			return false, nil
 		}
 		// Preserve trailing-newline convention: if the file ends without
