@@ -738,6 +738,7 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		return strings.Join(fitFederationLines(body, m.height), "\n")
 	}
 	row := rows[cursor]
+	body = append(body, titleStyle.Render(sanitizeForLine(row.ProjectName)))
 	if row.LastError != nil {
 		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
 		body = append(body, "")
@@ -751,25 +752,7 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
 		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
 		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
-	)
-	if row.Embedding != nil {
-		body = append(body, federationEmbeddingLines(row.Embedding, m.width)...)
-		body = append(body, "")
-	}
-	body = append(body,
-		titleStyle.Render(sanitizeForLine(row.ProjectName)),
-		"hub URL: "+sanitizeForLine(row.HubURL),
-		fmt.Sprintf("hub project ID: %d", row.HubProjectID),
-		"hub project UID: "+sanitizeForLine(emptyDash(row.HubProjectUID)),
-		"actor: "+sanitizeForLine(emptyDash(row.BoundActor)),
-		"capabilities: "+sanitizeForLine(hubfederation.DisplayCapabilities(row.Capabilities)),
-		fmt.Sprintf("push enabled: %t", row.PushEnabled),
-		"credential: "+sanitizeForLine(emptyDash(row.CredentialStatus)),
-		fmt.Sprintf("allow_insecure: %t", row.AllowInsecure),
-		"",
 		fmt.Sprintf("pull cursor: %d", row.PullCursorEventID),
-		fmt.Sprintf("push cursor: %d", row.PushCursorEventID),
-		fmt.Sprintf("pending push high water: %d", row.PendingPushHighWaterEventID),
 	)
 	for _, quarantine := range row.ActiveQuarantines {
 		body = append(body, fmt.Sprintf(
@@ -782,6 +765,23 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 			sanitizeForLine(quarantine.Error),
 		))
 	}
+	if row.Embedding != nil {
+		body = append(body, federationEmbeddingLines(row.Embedding, m.width)...)
+		body = append(body, "")
+	}
+	body = append(body,
+		"hub URL: "+sanitizeForLine(row.HubURL),
+		fmt.Sprintf("hub project ID: %d", row.HubProjectID),
+		"hub project UID: "+sanitizeForLine(emptyDash(row.HubProjectUID)),
+		"actor: "+sanitizeForLine(emptyDash(row.BoundActor)),
+		"capabilities: "+sanitizeForLine(hubfederation.DisplayCapabilities(row.Capabilities)),
+		fmt.Sprintf("push enabled: %t", row.PushEnabled),
+		"credential: "+sanitizeForLine(emptyDash(row.CredentialStatus)),
+		fmt.Sprintf("allow_insecure: %t", row.AllowInsecure),
+		"",
+		fmt.Sprintf("push cursor: %d", row.PushCursorEventID),
+		fmt.Sprintf("pending push high water: %d", row.PendingPushHighWaterEventID),
+	)
 	body = append(body,
 		fmt.Sprintf("claim violations: %d unresolved, %d recent", row.UnresolvedViolationCount, row.RecentViolationCount),
 	)
