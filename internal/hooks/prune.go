@@ -227,9 +227,11 @@ func (p *pruner) removeStreamLocked(key groupKey, path string) {
 	if path == "" {
 		return
 	}
+	var size int64
 	op := "stat"
 	st, err := os.Stat(path)
 	if err == nil {
+		size = st.Size()
 		op = "remove"
 		err = os.Remove(path)
 	}
@@ -243,10 +245,10 @@ func (p *pruner) removeStreamLocked(key groupKey, path string) {
 	if err != nil {
 		return
 	}
-	p.total -= st.Size()
+	p.total -= size
 	if p.completedDuringSeed != nil {
 		if remaining, ok := p.completedDuringSeed[key]; ok {
-			p.completedDuringSeed[key] = max(0, remaining-st.Size())
+			p.completedDuringSeed[key] = max(0, remaining-size)
 		}
 	}
 }
