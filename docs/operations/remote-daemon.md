@@ -1,7 +1,7 @@
 ---
 title: Remote daemon
 description: Serve Kata to trusted private-network clients with explicit authentication and transport settings.
-last_edited: 2026-11-20
+last_edited: 2026-12-03
 ---
 
 # Remote daemon
@@ -105,6 +105,13 @@ Bind a client directory or select an existing project for a single command:
 kata init --project example-project
 kata list --project example-project
 ```
+
+Both `kata init` and project resolution are path-free whenever the client can
+derive the project name locally (from `.kata.toml`, `--project`, or a Git
+workspace): the client sends `name` and writes `.kata.toml` itself without the
+daemon statting the client's filesystem. `kata init` falls back to a path-based
+request only when none of those sources is available, so the daemon (or its
+absence) emits the normal validation error.
 
 Ordinary remote commands send API requests directly without a preliminary ping,
 and refused connections still report `daemon_unavailable` (exit code 7).
