@@ -31,17 +31,21 @@ function renderView(active: SettingsSection, backupsAvailable: boolean) {
 describe('SettingsView', () => {
   afterEach(cleanup)
 
-  test('General holds Theme and the rows passed for it', () => {
-    renderView('appearance', false)
+  test.each([
+    ['appearance', false],
+    ['backups', true],
+  ] as const)('renders %s with backups available: %s', (active, backupsAvailable) => {
+    renderView(active, backupsAvailable)
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent?.trim())
-    expect(tabs).toEqual(['General', 'Search by meaning'])
+    expect(tabs).toEqual(
+      backupsAvailable
+        ? ['General', 'Search by meaning', 'Backups']
+        : ['General', 'Search by meaning'],
+    )
     const panel = screen.getByRole('tabpanel')
-    expect(within(panel).getByRole('radiogroup', { name: 'Theme' })).not.toBeNull()
-    expect(within(panel).getByText('Time zone row')).not.toBeNull()
-    cleanup()
-    renderView('backups', true)
-    const backupTabs = screen.getAllByRole('tab').map((tab) => tab.textContent?.trim())
-    expect(backupTabs).toEqual(['General', 'Search by meaning', 'Backups'])
-    expect(within(screen.getByRole('tabpanel')).getByText('Backup rows')).not.toBeNull()
+    if (active === 'appearance') {
+      expect(within(panel).getByRole('radiogroup', { name: 'Theme' })).not.toBeNull()
+      expect(within(panel).getByText('Time zone row')).not.toBeNull()
+    } else expect(within(panel).getByText('Backup rows')).not.toBeNull()
   })
 })

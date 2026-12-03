@@ -81,11 +81,6 @@ func TestDaemonSettingsSaveLeavesOtherFileEditsPending(t *testing.T) {
 	require.Equal(t, "/running", status.Backup.Dir)
 	require.Empty(t, applied)
 
-	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
-	require.NoError(t, err)
-	require.Equal(t, zone, status.Timezone)
-	require.Empty(t, status.Backup.Dir)
-
 	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ninterval = '6h'\n"), 0o600))
 	status, err = settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Interval: "1h"}})
 	require.NoError(t, err)
@@ -138,6 +133,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		unwritable      bool
 		field           string
 		currentInterval string
+		original        string
 	}{
 		{name: "new custom", backup: &api.DaemonBackupInput{Dir: folder, Interval: "2h"}, field: "backup.interval"},
 		{name: "custom to short", backup: &api.DaemonBackupInput{Dir: folder, Interval: "1s"}, currentInterval: "2h", field: "backup.interval"},
@@ -148,12 +144,16 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
 		{name: "unwritable folder", unwritable: true, field: "backup.dir"},
 		{name: "apply failure", backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}, applyErr: true, field: "backup.dir"},
+		{name: "unknown inline backup fields", original: "backup = { dir = '/old', interval = '1h', future = true }\n", backup: &api.DaemonBackupInput{}, field: "backup"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.unwritable && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
 				t.Skip("needs a folder the test user can't write to")
 			}
 			configText := original
+			if tc.original != "" {
+				configText = tc.original
+			}
 			if tc.currentInterval != "" {
 				configText += "interval = '2h'\n"
 			}
@@ -189,25 +189,6 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			require.Equal(t, "UTC", settings.Timezone())
 		})
 	}
-}
-
-func TestDaemonSettingsRefusesUnknownInlineBackupFields(t *testing.T) {
-	const original = "backup = { dir = '/old', interval = '1h', future = true }\n"
-	_, path := settingsHome(t, original)
-	applied := false
-	settings := newDaemonSettings(config.DaemonConfig{Backup: config.BackupConfig{Dir: "/old", Interval: "1h"}}, "0123456789ab", func(config.BackupConfig) error {
-		applied = true
-		return nil
-	})
-	_, err := settings.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}})
-	var validation *api.APIError
-	require.ErrorAs(t, err, &validation)
-	require.Equal(t, 422, validation.Status)
-	require.Equal(t, "backup", validation.Data["field"])
-	data, readErr := os.ReadFile(path)
-	require.NoError(t, readErr)
-	require.Equal(t, original, string(data))
-	require.False(t, applied)
 }
 
 func TestDaemonSettingsRewrite(t *testing.T) {

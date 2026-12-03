@@ -48,39 +48,34 @@ func newFakeClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC), tick: make(chan time.Time), armed: make(chan struct{}, 1)}
 }
 
-func TestScheduleCatchesUpAfterClockAdvances(t *testing.T) {
-	root := t.TempDir()
-	clock := newFakeClock()
-	clock.waits = make(chan time.Duration, 2)
-	exports := make(chan struct{}, 2)
-	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: 24 * time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
-	receive(t, exports)
-	require.Equal(t, time.Minute, receive(t, clock.waits))
-	clock.advance(t, 24*time.Hour)
-	receive(t, exports)
-	cancel()
-	receive(t, done)
-}
-
-func TestScheduleIntervalSurvivesClockSetBack(t *testing.T) {
-	clock := newFakeClock()
-	exports := make(chan struct{}, 2)
-	s, err := New(Settings{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: 24 * time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan struct{})
-	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
-	receive(t, exports)
-	clock.advance(t, -24*time.Hour+time.Minute)
-	clock.advance(t, 24*time.Hour-time.Minute)
-	receive(t, exports)
-	cancel()
-	receive(t, done)
+func TestScheduleIntervalWithClockChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		jumps []time.Duration
+	}{
+		{"forward", []time.Duration{24 * time.Hour}},
+		{"backward", []time.Duration{-24*time.Hour + time.Minute, 24*time.Hour - time.Minute}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newFakeClock()
+			clock.waits = make(chan time.Duration, 2)
+			exports := make(chan struct{}, 2)
+			s, err := New(Settings{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: 24 * time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan struct{})
+			go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+			receive(t, exports)
+			require.Equal(t, time.Minute, receive(t, clock.waits))
+			for _, jump := range tc.jumps {
+				clock.advance(t, jump)
+			}
+			receive(t, exports)
+			cancel()
+			receive(t, done)
+		})
+	}
 }
 
 func receive[T any](t *testing.T, ch <-chan T) T {

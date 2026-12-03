@@ -3552,62 +3552,68 @@ describe('App', () => {
   )
 
   it.each([
-    ['create without a daemon default', 'create', '', false, ''],
-    ['create with a daemon default', 'create', 'Europe/Paris', false, 'Europe/Paris'],
-    ['create with Local', 'create', 'Local', false, ''],
-    ['create with task timezone', 'create', 'Asia/Tokyo', false, 'America/New_York'],
-    ['edit with a daemon default', 'edit', 'Europe/Paris', false, 'Europe/Paris'],
-    ['failed lookup', 'create', '', true, ''],
-  ])('resolves the daemon default on %s', async (_name, action, daemonZone, failed, expected) => {
-    const accepted = recurrenceDeletionSetup()
-    if (_name === 'create with task timezone')
-      accepted.selected.issue.metadata = {
-        ...accepted.selected.issue.metadata,
-        timezone: 'America/New_York',
-      }
-    let body: Record<string, unknown> | undefined
-    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = requestOf(input, init)
-      const path = new URL(request.url).pathname
-      if (path.endsWith('/health'))
-        return Response.json(daemonZone ? { default_timezone: daemonZone } : {}, {
-          status: failed ? 500 : 200,
+    ['create without a daemon default', 'create', '', false, '', ''],
+    ['create with a daemon default', 'create', 'Europe/Paris', false, '', 'Europe/Paris'],
+    ['create with Local', 'create', 'Local', false, '', ''],
+    [
+      'create with task timezone',
+      'create',
+      'Asia/Tokyo',
+      false,
+      'America/New_York',
+      'America/New_York',
+    ],
+    ['edit with a daemon default', 'edit', 'Europe/Paris', false, '', 'Europe/Paris'],
+    ['failed lookup', 'create', '', true, '', ''],
+  ])(
+    'resolves the daemon default on %s',
+    async (_name, action, daemonZone, failed, taskZone, expected) => {
+      const accepted = recurrenceDeletionSetup()
+      accepted.selected.issue.metadata = { ...accepted.selected.issue.metadata, timezone: taskZone }
+      let body: Record<string, unknown> | undefined
+      const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path.endsWith('/health'))
+          return Response.json(daemonZone ? { default_timezone: daemonZone } : {}, {
+            status: failed ? 500 : 200,
+          })
+        if (
+          (request.method === 'POST' || request.method === 'PATCH') &&
+          path.includes('/recurrences')
+        ) {
+          body = (await request.json()) as Record<string, unknown>
+          return Response.json({}, { status: request.method === 'POST' ? 201 : 200 })
+        }
+        if (path.endsWith('/recurrences'))
+          return Response.json({ recurrences: accepted.selected.recurrences })
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
         })
-      if (
-        (request.method === 'POST' || request.method === 'PATCH') &&
-        path.includes('/recurrences')
-      ) {
-        body = (await request.json()) as Record<string, unknown>
-        return Response.json({}, { status: request.method === 'POST' ? 201 : 200 })
+      })
+      vi.stubGlobal('fetch', fetcher)
+      render(App)
+      if (action === 'edit') {
+        await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
+        await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+        await fireEvent.click(screen.getByRole('combobox', { name: /^Timezone:/ }))
+        await fireEvent.click(screen.getByRole('option', { name: 'System default' }))
+      } else {
+        await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
       }
-      if (path.endsWith('/recurrences'))
-        return Response.json({ recurrences: accepted.selected.recurrences })
-      return new Response(JSON.stringify(accepted), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
-      })
-    })
-    vi.stubGlobal('fetch', fetcher)
-    render(App)
-    if (action === 'edit') {
-      await fireEvent.click(await screen.findByRole('button', { name: /1 repeating task/ }))
-      await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-      await fireEvent.click(screen.getByRole('combobox', { name: /^Timezone:/ }))
-      await fireEvent.click(screen.getByRole('option', { name: 'System default' }))
-    } else {
-      await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
-    }
-    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    if (failed) {
-      await screen.findByText(/timezone/i, { selector: '[role="alert"]' })
-      expect(body).toBeUndefined()
-    } else {
-      await waitFor(() => expect(body).toBeDefined())
-      expect(body).toMatchObject({
-        timezone: expected || Intl.DateTimeFormat().resolvedOptions().timeZone,
-      })
-    }
-  })
+      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      if (failed) {
+        await screen.findByText(/timezone/i, { selector: '[role="alert"]' })
+        expect(body).toBeUndefined()
+      } else {
+        await waitFor(() => expect(body).toBeDefined())
+        expect(body).toMatchObject({
+          timezone: expected || Intl.DateTimeFormat().resolvedOptions().timeZone,
+        })
+      }
+    },
+  )
 
   it('omits a client actor from temporary claims in identity mode', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
