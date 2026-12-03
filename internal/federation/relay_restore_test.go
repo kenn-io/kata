@@ -1,0 +1,180 @@
+package federation_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
+)
+
+func TestRelayRootRestoreResendsAcknowledgedEvents(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			first, source, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "First edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			_, err = root.store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			second, secondSource, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Second edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			err = federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential)
+			require.ErrorContains(t, err, "root hub lost")
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, relay)
+			proof, err := relay.store.EntityAttribution(ctx, relay.project.UID, "issue", first.UID)
+			require.NoError(t, err)
+			require.Equal(t, source.UID, proof.EventUID)
+			for _, issue := range []db.Issue{first, second} {
+				got, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Equal(t, issue.UID, got.UID)
+			}
+			counts := map[string]int{source.UID: 0, secondSource.UID: 0}
+			for event, err := range restored.ExportEvents(ctx, db.ExportFilter{ProjectID: &root.project.ID}) {
+				require.NoError(t, err)
+				if _, ok := counts[event.UID]; ok {
+					counts[event.UID]++
+				}
+			}
+			require.Equal(t, 1, counts[source.UID])
+			require.Equal(t, 1, counts[secondSource.UID])
+		})
+	}
+}
+
+func TestRelayRootRestoreResendsForwardedEvents(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			leaf := newRelayMatrixNode(t, backend, "leaf-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			first, _, err := leaf.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: leaf.project.ID, Title: "Forwarded edit", Author: leaf.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, leaf)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			second, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Later edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, relay)
+			for _, issue := range []db.Issue{first, second} {
+				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestRelayRootRestorePreparedCheckpoint(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			creator := root.store.(interface {
+				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
+			})
+			_, err = creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			syncRelayMatrixNode(t, relay)
+			first, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "First edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			second, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Second edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, relay)
+			for _, issue := range []db.Issue{first, second} {
+				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestRelayRootRestoreKeepsQuarantine(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			var reject atomic.Bool
+			upstream := root.http
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if reject.Load() && strings.HasSuffix(r.URL.Path, "/relay:accept") {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"status":400,"error":{"code":"relay_invalid","message":"rejected"}}`))
+					return
+				}
+				upstream.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			root.http = proxy
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			_, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "First edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			held, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Held edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			reject.Store(true)
+			require.Error(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential))
+			active, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Len(t, active, 1)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			reject.Store(false)
+			require.ErrorIs(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), db.ErrFederationPushQuarantined)
+			_, err = restored.IssueByUID(ctx, held.UID, db.IncludeDeletedNo)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
+}
