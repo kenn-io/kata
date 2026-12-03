@@ -589,6 +589,14 @@ describe('IssueBoard moves', () => {
         }) as HTMLTextAreaElement
       ).value,
     ).toBe('Finished the parser and its tests; the suite passes.')
+    // The keyboard shortcut must honour the disabled button too.
+    await fireEvent.keyDown(
+      within(screen.getByRole('dialog', { name: 'Complete task' })).getByRole('textbox', {
+        name: /Completion note/,
+      }),
+      { key: 'Enter', ctrlKey: true },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(onCompleteIssue).toHaveBeenCalledOnce()
   })
 

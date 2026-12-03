@@ -96,7 +96,8 @@
   }
 
   async function completeIssue(): Promise<void> {
-    if (pending || !canComplete()) return
+    // Cmd/Ctrl+Enter reaches here without the button, so honour disabled too.
+    if (pending || disabled || !canComplete()) return
     pending = true
     try {
       await onComplete(closeRequest())
