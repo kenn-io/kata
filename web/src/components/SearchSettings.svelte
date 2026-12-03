@@ -62,7 +62,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
-  let setupDetails = $derived(job?.state === 'failed' ? job.error : undefined)
+  let setupDetails = $derived(job?.state === 'failed' && job.error !== requestFailure ? job.error : undefined)
   let restarting = $derived(job?.state === 'restart')
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)

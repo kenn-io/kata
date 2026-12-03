@@ -444,6 +444,17 @@ describe('SearchSettings', () => {
     }
   })
 
+  test('shows the retry guidance directly when setup has no specific details', async () => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn(async () => Response.json(status({ job: { state: 'failed', downloaded: 0, total: 0, error: "Couldn't turn on search by meaning. Try again." } }))),
+    )
+    renderSettings()
+    await settle()
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't turn on search by meaning. Try again.")
+    expect(screen.queryByText('Show details')).toBeNull()
+  })
+
   test.each([undefined, 'daemon.example'])(
     'keeps shared download wording and retry after failure for host=%s',
     async (remoteHost) => {

@@ -71,10 +71,7 @@ interface RunningFixture {
 
 const daemonStderr = new WeakMap<ChildProcess, string>()
 
-export const test = base.extend<{
-  kata: KataFixture
-  diagnosticKata: KataFixture
-}>({
+export const test = base.extend<{ kata: KataFixture; diagnosticKata: KataFixture }>({
   kata: [
     async ({ browserName, page }, use) => {
       void browserName

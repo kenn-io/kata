@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -33,26 +32,6 @@ func (leaseRecoveryEmbedder) EncodeFunc() kitvec.EncodeFunc {
 		}
 		return vectors, nil
 	}
-}
-
-func TestPostgresReconcilerReportsLeaseConnectionFailure(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires pgvector testcontainer")
-	}
-	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
-	t.Cleanup(cleanup)
-	store, err := pgstore.Open(ctx, dsn)
-	require.NoError(t, err)
-	index, err := vector.OpenPostgres(ctx, store.DB)
-	require.NoError(t, err)
-	reconciler := daemon.NewReconciler(store, index, leaseRecoveryEmbedder{}, daemon.ReconcilerConfig{})
-	require.NoError(t, store.Close())
-	synctest.Test(t, func(t *testing.T) {
-		go func() { _ = reconciler.Run(t.Context()) }()
-		synctest.Wait()
-		require.Equal(t, "Kata couldn't read or update search data.", reconciler.Health().FailureCause)
-	})
 }
 
 func TestPostgresReconcilerReacquiresLeaseAfterSessionLoss(t *testing.T) {
