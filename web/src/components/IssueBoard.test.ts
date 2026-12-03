@@ -557,6 +557,41 @@ describe('IssueBoard moves', () => {
     expect(within(column('Open')).queryByRole('button', { name: 'Clear filters' })).toBeNull()
   })
 
+  it('says when a refused close leaves the task outside the filters, and stops retrying', async () => {
+    const board: { view?: ReturnType<typeof render> } = {}
+    const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => {
+      // Someone reassigned the task; the refreshed, owner-filtered board drops it.
+      await board.view!.rerender({
+        issues: baseProps().issues.filter((issue: KataTaskSummary) => issue.uid !== doing.uid),
+      })
+      return false
+    })
+    board.view = render(IssueBoard, { props: baseProps({ onCompleteIssue }) })
+
+    await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fillCompletion(dialog)
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    const alert = await within(screen.getByRole('dialog', { name: 'Complete task' })).findByRole(
+      'alert',
+    )
+    expect(alert.textContent).toContain('the current filters no longer show it')
+    const complete = await within(screen.getByRole('dialog', { name: 'Complete task' })).findByRole(
+      'button',
+      { name: 'Complete' },
+    )
+    expect(complete.hasAttribute('disabled')).toBe(true)
+    expect(
+      (
+        within(screen.getByRole('dialog', { name: 'Complete task' })).getByRole('textbox', {
+          name: /Completion note/,
+        }) as HTMLTextAreaElement
+      ).value,
+    ).toBe('Finished the parser and its tests; the suite passes.')
+    expect(onCompleteIssue).toHaveBeenCalledOnce()
+  })
+
   it('explains a refused completion inside the form and keeps the draft', async () => {
     const onCompleteIssue = vi.fn(async () => false)
     renderBoard({

@@ -14,6 +14,8 @@
     blockedPreview?: number | undefined
     /** Why the daemon refused the last attempt, shown in the form over the page. */
     error?: string | undefined
+    /** Completing cannot succeed as things stand; the draft stays for reference. */
+    disabled?: boolean | undefined
     onComplete: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
     onCancel: () => void
   }
@@ -24,6 +26,7 @@
     qualifiedId,
     blockedPreview = 0,
     error = undefined,
+    disabled = false,
     onComplete,
     onCancel,
   }: Props = $props()
@@ -255,7 +258,7 @@
       onclick={() => {
         void completeIssue()
       }}
-      disabled={pending || !canComplete()}
+      disabled={pending || disabled || !canComplete()}
     />
   {/snippet}
 </Modal>

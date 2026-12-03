@@ -187,6 +187,9 @@
   let completing = $state<KataTaskSummary | null>(null)
   // Why the daemon refused the last close, shown in the completion form.
   let completeError = $state<string | null>(null)
+  // Set when a refused close leaves the task off the refreshed board, so a
+  // retry could only be refused again.
+  let completeUnavailable = $state(false)
   let menuIssue = $state<KataTaskSummary | null>(null)
   let menuOpen = $state(false)
   let menuAnchor = $state<MenuAnchorPoint | undefined>()
@@ -282,6 +285,7 @@
     if (plan.close) {
       completing = issue
       completeError = null
+      completeUnavailable = false
       return
     }
     await performMove(issue, target, plan)
@@ -350,6 +354,7 @@
     menuIssue = null
     completing = null
     completeError = null
+    completeUnavailable = false
     asking = null
     askMessage = ''
     addingTo = null
@@ -405,12 +410,16 @@
     }
     // The form stays open until the daemon accepts the close, so a refused
     // close keeps the reason, note, and evidence for another try.
-    if (closed) completing = null
     // The app refreshed the board before reporting a refusal.
-    else completing = issuesByUID.get(issue.uid) ?? issue
+    const latest = closed ? undefined : issuesByUID.get(issue.uid)
+    completeUnavailable = !closed && !latest
+    if (closed) completing = null
+    else if (latest) completing = latest
     completeError = closed
       ? null
-      : `Could not complete this task${mutationMessage ? `: ${mutationMessage}` : '.'}`
+      : completeUnavailable
+        ? 'This task changed and the current filters no longer show it. Clear the filters to see it, or cancel.'
+        : `Could not complete this task${mutationMessage ? `: ${mutationMessage}` : '.'}`
     announcement = closed ? `Completed ${issue.title}.` : `Could not complete ${issue.title}.`
     return closed
   }
@@ -1053,10 +1062,12 @@
   title={completing?.title ?? ''}
   qualifiedId={completing?.qualified_id ?? ''}
   error={completeError ?? undefined}
+  disabled={completeUnavailable}
   onComplete={complete}
   onCancel={() => {
     completing = null
     completeError = null
+    completeUnavailable = false
   }}
 />
 
