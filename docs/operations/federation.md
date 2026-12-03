@@ -782,10 +782,10 @@ lease request for up to one hour. A fresh `401`,
 `403 auth_invalid`, `404`, or another client error besides `403`, `409`, or
 `429` can appear in sync status. Kata sets aside a queued hard claim after it
 has waited more than 24 hours, and a timed claim once it has waited its requested
-TTL. Retries and relay handoffs retain the wait. Each Kata sets aside requests
-pending when it upgrades to schema 58; an active requester can ask again.
-Upgrade relays before their spokes: an older relay cannot preserve the wait it
-receives from a spoke. Setting aside a request is local and does not cancel it: a
+TTL. Retries and relay handoffs retain the wait once the queuing spoke and every
+relay on its path run the new version. Upgrade relays first, then spokes. Each
+Kata sets aside requests pending when it upgrades to schema 58; an active
+requester can ask again. Setting aside a request is local and does not cancel it: a
 forwarding hub may still hold a request it accepted before a lost response and
 may later grant it.
 
