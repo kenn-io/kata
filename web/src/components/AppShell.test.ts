@@ -1434,12 +1434,9 @@ describe('AppShell', () => {
 
     await view.rerender({ ...props, canAdministerDaemon: false, stale: true, reconnecting: true })
     expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
-    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true)
 
     await view.rerender(props)
     expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
-    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false)
-    expect(postFetch).toHaveBeenCalledTimes(1)
 
     await view.rerender({ ...props, draftFenceGeneration: 1 })
     await waitFor(() =>

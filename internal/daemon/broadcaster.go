@@ -75,9 +75,6 @@ type SubFilter struct {
 }
 
 func (f SubFilter) matches(msg StreamMsg) bool {
-	if msg.Kind == StreamKindReset && msg.ProjectID == 0 {
-		return true
-	}
 	if f.Projects != nil {
 		if _, watched := f.Projects[msg.ProjectID]; watched {
 			return true

@@ -42,29 +42,18 @@ func TestBroadcaster_BroadcastFansToMatchingFiltersOnly(t *testing.T) {
 }
 
 func TestBroadcaster_ResetFansToAllMatchingFilters(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		projectID int64
-		filters   []daemon.SubFilter
-	}{
-		{"project", 1, []daemon.SubFilter{{}, {ProjectID: 1}}},
-		{"global", 0, []daemon.SubFilter{{ProjectID: 1}, {Projects: map[int64]string{2: "project"}}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := daemon.NewEventBroadcaster()
-			var subscriptions []daemon.Subscription
-			for _, filter := range tc.filters {
-				sub := b.Subscribe(filter)
-				defer sub.Unsub()
-				subscriptions = append(subscriptions, sub)
-			}
-			b.Broadcast(daemon.NewResetMsg(tc.projectID, 999))
-			for _, sub := range subscriptions {
-				got := receiveMsg(t, sub.Ch, time.Second, "reset subscriber")
-				assert.Equal(t, daemon.StreamKindReset, got.Kind)
-				assert.Equal(t, int64(999), got.ResetID)
-			}
-		})
+	b := daemon.NewEventBroadcaster()
+	all := b.Subscribe(daemon.SubFilter{})
+	a := b.Subscribe(daemon.SubFilter{ProjectID: 1})
+	defer all.Unsub()
+	defer a.Unsub()
+
+	b.Broadcast(daemon.NewResetMsg(1, 999))
+
+	for i, ch := range []<-chan daemon.StreamMsg{all.Ch, a.Ch} {
+		got := receiveMsg(t, ch, time.Second, "reset subscriber")
+		assert.Equalf(t, daemon.StreamKindReset, got.Kind, "subscriber %d", i)
+		assert.Equalf(t, int64(999), got.ResetID, "subscriber %d", i)
 	}
 }
 

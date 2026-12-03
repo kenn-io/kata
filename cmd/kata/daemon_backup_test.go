@@ -166,23 +166,3 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		require.True(t, workers.Wait(t.Context()))
 	})
 }
-
-func TestDaemonBackupAcceptsRelativeDirectory(t *testing.T) {
-	home := deploymentHome(t)
-	t.Chdir(home)
-	synctest.Test(t, func(t *testing.T) {
-		store := openKataTestDB(t, filepath.Join(home, "source.db"))
-		defer func() { _ = store.Close() }()
-		ctx, cancel := context.WithCancel(t.Context())
-		workers := &daemonWorkerGroup{}
-		backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
-		require.NoError(t, backups.Apply(config.BackupConfig{Dir: "backups", Interval: "1h", Retain: "3"}))
-		synctest.Wait()
-		require.Empty(t, backups.Error())
-		files, err := filepath.Glob(filepath.Join(home, "backups", backups.storageID, "*.jsonl"))
-		require.NoError(t, err)
-		require.Len(t, files, 1)
-		cancel()
-		require.True(t, workers.Wait(t.Context()))
-	})
-}

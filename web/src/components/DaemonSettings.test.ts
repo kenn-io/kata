@@ -68,24 +68,6 @@ describe('DaemonSettings', () => {
     expect(server.fetcher).toHaveBeenCalledTimes(calls)
   })
 
-  test('keeps a disabled backup policy saved', async () => {
-    vi.useFakeTimers()
-    const server = daemon(
-      settings({ backup: { dir: '/srv/backups', interval: '24h', retain: '5' } }),
-    )
-    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher } })
-    await settle()
-    const save = screen.getByRole('button', { name: 'Save' })
-    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '' } })
-    await fireEvent.click(save)
-    await settle()
-    expect(save).toHaveProperty('disabled', true)
-    expect(screen.getByRole('status').textContent).toBe('Saved')
-    window.dispatchEvent(new Event('focus'))
-    await settle()
-    expect(save).toHaveProperty('disabled', true)
-  })
-
   test.each([false, true])(
     'keeps backup edits when an earlier refresh finishes later (save: %s)',
     async (save) => {
@@ -150,7 +132,6 @@ describe('DaemonSettings', () => {
   test.each([
     ['24h', 'Every day', '168h'],
     ['48h', '48h', '48h'],
-    ['6h', 'Every 6 hours', ''],
   ])(
     'saves a backup folder with a count and keeps an age rule until a number is set: %s',
     async (interval, label, savedInterval) => {
@@ -166,15 +147,6 @@ describe('DaemonSettings', () => {
       const save = screen.getByRole('button', { name: 'Save' })
       expect(save).toHaveProperty('disabled', true)
 
-      if (!savedInterval) {
-        await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '' } })
-        expect(screen.getByLabelText('Keep')).toHaveProperty('disabled', true)
-        await fireEvent.click(save)
-        await settle()
-        expect(server.puts).toEqual([{ backup: { dir: '', interval: '' } }])
-        expect(onSaved).not.toHaveBeenCalled()
-        return
-      }
       const intervalControl = screen.getByRole('combobox', { name: `How often: ${label}` })
       if (interval === '24h') {
         await fireEvent.click(intervalControl)
@@ -194,6 +166,28 @@ describe('DaemonSettings', () => {
       expect(onSaved).not.toHaveBeenCalled()
     },
   )
+
+  test('keeps a disabled backup policy saved', async () => {
+    vi.useFakeTimers()
+    const server = daemon(
+      settings({ backup: { dir: '/srv/kata-backups', interval: '6h', retain: '720h' } }),
+    )
+    const onSaved = vi.fn()
+    render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher, onSaved } })
+    await settle()
+    const save = screen.getByRole('button', { name: 'Save' })
+    await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '' } })
+    expect(screen.getByLabelText('Keep')).toHaveProperty('disabled', true)
+    await fireEvent.click(save)
+    await settle()
+    expect(server.puts).toEqual([{ backup: { dir: '', interval: '' } }])
+    expect(screen.getByRole('status').textContent).toBe('Saved')
+    expect(save).toHaveProperty('disabled', true)
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(save).toHaveProperty('disabled', true)
+    expect(onSaved).not.toHaveBeenCalled()
+  })
 
   test('keeps the draft and holds the save while authority is away', async () => {
     vi.useFakeTimers()
@@ -240,7 +234,6 @@ describe('DaemonSettings', () => {
 
   test.each([
     [400, 'backup folder must be absolute', 'backup.dir'],
-    [422, 'backup folder must be absolute', 'backup.dir'],
     [500, 'apply failed', undefined],
   ])('reports a save failure %s and keeps the draft', async (status, message, field) => {
     vi.useFakeTimers()

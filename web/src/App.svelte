@@ -330,10 +330,9 @@
     )
   }
 
-  // A new default time zone moves planning dates and repeat progress, which an
-  // ETag revalidation would keep.
+  // A new default time zone moves planning dates, which an ETag revalidation
+  // would keep.
   function daemonSettingsChanged(): void {
-    recurrenceRevision++
     invalidations.refreshAll()
   }
 

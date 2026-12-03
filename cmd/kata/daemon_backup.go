@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 
@@ -55,12 +54,8 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 	}
 	var schedule *backup.Schedule
 	if cfg.Dir != "" {
-		dir, err := filepath.Abs(cfg.Dir)
-		if err != nil {
-			return err
-		}
 		schedule, err = backup.New(backup.Settings{
-			Dir: dir, StorageID: b.storageID, Interval: interval, Retain: retain, Keep: keep,
+			Dir: cfg.Dir, StorageID: b.storageID, Interval: interval, Retain: retain, Keep: keep,
 			Export: func(ctx context.Context, path string) error {
 				err := writeExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
 				if err == nil {

@@ -143,7 +143,7 @@ func TestRecurrenceFormOpensPrefilledFromDetail(t *testing.T) {
 		assert.Equal(t, "2026-11-02", start)
 		assert.Equal(t, "Europe/Paris", zone)
 	})
-	t.Run("blank zone uses the daemon default", func(t *testing.T) {
+	t.Run("zone is blank when the issue names none", func(t *testing.T) {
 		h := newRecurrenceHarness(t, viewDetail)
 
 		h.open()

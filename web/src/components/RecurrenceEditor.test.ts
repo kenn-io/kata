@@ -569,33 +569,32 @@ describe('RecurrenceEditor — edit diff', () => {
     })
   })
 
-  test.each([['explicit unlisted', { timezone: 'Asia/Kolkata' }, 'Asia/Kolkata']])(
-    '%s time zone stays selected when editing another field',
-    async (_name, zone, label) => {
-      const onPatch = vi.fn().mockResolvedValue(undefined)
-      render(RecurrenceEditorDialog, {
-        props: {
-          open: true,
-          mode: {
-            kind: 'edit',
-            recurrence: { ...sample, ...zone },
-            etag: '"rev-1"',
-          },
-          actor: 'user-a',
-          onClose: vi.fn(),
-          onCreate: vi.fn(),
-          onPatch,
+  test('explicit unlisted time zone stays selected when editing another field', async () => {
+    const zone = { timezone: 'Asia/Kolkata' }
+    const label = 'Asia/Kolkata'
+    const onPatch = vi.fn().mockResolvedValue(undefined)
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: {
+          kind: 'edit',
+          recurrence: { ...sample, ...zone },
+          etag: '"rev-1"',
         },
-      })
-      expectDropdown('Timezone', label)
-      await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'New title' } })
-      await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-      expect(onPatch.mock.calls[0]![1]).toEqual({
         actor: 'user-a',
-        template: { title: 'New title' },
-      })
-    },
-  )
+        onClose: vi.fn(),
+        onCreate: vi.fn(),
+        onPatch,
+      },
+    })
+    expectDropdown('Timezone', label)
+    await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'New title' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onPatch.mock.calls[0]![1]).toEqual({
+      actor: 'user-a',
+      template: { title: 'New title' },
+    })
+  })
 
   test('schedule-only edit preserves template body whitespace', async () => {
     const onPatch = vi.fn().mockResolvedValue(undefined)

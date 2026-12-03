@@ -3584,10 +3584,8 @@ describe('App', () => {
     expect(body).toMatchObject({ timezone: expected || zone })
   })
 
-  it.each([
-    ['', ''],
-    ['Europe/Paris', 'Europe/Paris'],
-  ])('sends the daemon default on edit (%s)', async (daemonZone, expected) => {
+  it('sends the daemon default on edit', async () => {
+    const daemonZone = 'Europe/Paris'
     const accepted = recurrenceDeletionSetup()
     let patch: Record<string, unknown> | undefined
     vi.stubGlobal(
@@ -3615,8 +3613,7 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('option', { name: 'System default' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(patch).toBeDefined())
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
-    expect(patch).toMatchObject({ timezone: expected || zone })
+    expect(patch).toMatchObject({ timezone: daemonZone })
   })
 
   it('omits a client actor from temporary claims in identity mode', async () => {

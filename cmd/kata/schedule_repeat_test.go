@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -227,14 +228,14 @@ func TestScheduleRepeatJSONOutput(t *testing.T) {
 	assert.Equal(t, "Asia/Tokyo", changedRec.Timezone)
 }
 
-func TestScheduleRepeatDefaultsToUTCWhenNoZoneIsKnown(t *testing.T) {
+func TestScheduleRepeatUsesDaemonDefault(t *testing.T) {
 	isolateCallerZone(t)
-	env, dir, pid := setupCLIWorkspace(t)
+	env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = "Europe/Paris" })
 	ref := createIssue(t, env, pid, "no zone anywhere")
 	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
 	recurrences := listRecurrencesViaHTTP(t, env, pid)
 	require.Len(t, recurrences, 1)
-	assert.Equal(t, "UTC", recurrences[0].Timezone)
+	assert.Equal(t, "Europe/Paris", recurrences[0].Timezone)
 }
 
 func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
@@ -245,10 +246,6 @@ func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
 	_, _, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
 	_ = requireCLIError(t, err, ExitValidation)
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
-	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
-	recurrences := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, recurrences, 1)
-	assert.Equal(t, "UTC", recurrences[0].Timezone)
 }
 
 func TestScheduleRepeatChangesAnExistingRecurrence(t *testing.T) {
