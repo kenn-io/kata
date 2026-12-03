@@ -1676,7 +1676,7 @@ func exportPendingClaimRequests(
 		AcceptedUpstream  bool    `json:"accepted_upstream,omitempty"`
 	}
 	accepted := "0"
-	if sourceSchemaVersion >= 58 {
+	if sourceSchemaVersion >= 57 {
 		accepted = "pending_claim_requests.accepted_upstream"
 	}
 	query := `SELECT pending_claim_requests.id, pending_claim_requests.request_uid,

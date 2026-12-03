@@ -2464,12 +2464,6 @@ func (r *Runner) runSpoke(
 	)
 	opts := r.clientOpts()
 	var errs []error
-	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
-			return false, false, identity, err
-		}
-		errs = append(errs, err)
-	}
 	onPulledEvents := r.OnPulledEvents
 	if r.OnPulledEventsFrom != nil {
 		onPulledEvents = func(projectID int64, events []db.Event) {
@@ -2483,6 +2477,15 @@ func (r *Runner) runSpoke(
 	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
+	}
+	retryReason, _, _ := classifySyncRetry(syncErr)
+	if !remaining && !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
+		if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
+				return false, false, identity, err
+			}
+			errs = append(errs, err)
+		}
 	}
 	if err := syncErr; err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
@@ -2585,9 +2588,6 @@ func retryPendingClaimsOnceWithFence(
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
 	}
-	if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
-		return err
-	}
 	hubURL := creds.HubURL
 	if hubURL == "" {
 		hubURL = binding.HubURL
@@ -2634,7 +2634,7 @@ func retryPendingClaimsOnceWithFence(
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
 	}
-	return store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC())
+	return nil
 }
 
 const pendingClaimWaitLimit = 7 * 24 * time.Hour

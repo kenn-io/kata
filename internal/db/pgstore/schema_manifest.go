@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "aed34f8cba38988af4d41b57353f172a53cad9109d6b84bc6ffc77ae95fc0552"
+	canonicalColumnFingerprint     = "53ce24528206f78bd1d2fc9381fe0fbe4e4431bf941c51b44583d5930c3a1467"
 	canonicalConstraintFingerprint = "21a6429d8b06093928339598c69f71d48d65330c78e3274cbe8bcabc9fd5ed14"
 	canonicalIndexFingerprint      = "c71a6e68fe6090dd53610c47f87e68c6c70a953a2961de1f59f0473af887edfa"
 	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
@@ -48,7 +48,7 @@ var canonicalTableColumns = map[string]string{
 	"federation_bindings":            "project_id,role,hub_url,hub_project_id,hub_project_uid,replay_horizon_event_id,pull_cursor_event_id,push_enabled,push_cursor_event_id,bound_actor,allow_insecure,enabled,created_at,updated_at,last_sync_at,relay_config",
 	"federation_enrollments":         "id,token_hash,spoke_instance_uid,project_id,capabilities,bound_actor,allow_adoption_snapshot_authors,adoption_baseline_open,adoption_baseline_next_source_event_id,adoption_baseline_end_source_event_id,created_at,updated_at,revoked_at,relay_binding_uid,relay_protocol_version,parent_token_id,relay_reset_epoch,relay_serve_downstream",
 	"federation_quarantine":          "id,project_id,direction,first_event_id,last_event_id,event_uids,error,created_at,skipped_at,skipped_by,skip_reason",
-	"federation_sync_status":         "project_id,last_pull_started_at,last_pull_success_at,last_push_started_at,last_push_success_at,last_error_at,last_error,last_reset_at,last_relay_pull_success_at",
+	"federation_sync_status":         "project_id,last_pull_started_at,last_pull_success_at,last_push_started_at,last_push_success_at,last_error_at,last_error,last_reset_at",
 	"import_mappings":                "id,source,external_id,object_type,project_id,issue_id,comment_id,link_id,label,source_updated_at,imported_at,observed_status,observed_status_at,pending_event_uid,remote_locator",
 	"issue_claims":                   "id,claim_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,purpose,claim_kind,acquired_at,expires_at,released_at,release_reason,revision,updated_at",
 	"issue_labels":                   "issue_id,label,author,created_at",

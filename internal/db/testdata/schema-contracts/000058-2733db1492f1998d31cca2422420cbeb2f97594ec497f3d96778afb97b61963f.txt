@@ -1,1 +1,0 @@
-Preserve accepted federation claims across retries.
