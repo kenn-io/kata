@@ -44,10 +44,11 @@ func TestFederationDetailWrapsLastError(t *testing.T) {
 	model.width, model.height = 80, 24
 	page := stripANSI(renderFederation(model))
 	require.Contains(t, page, "last error: ")
-	errorBlock := strings.SplitN(strings.SplitN(page, "last error: ", 2)[1], "\n\n", 2)[0]
+	_, errorBlock, _ := strings.Cut(page, "last error: ")
+	errorBlock, _, _ = strings.Cut(errorBlock, "\n\n")
 	require.Contains(t, errorBlock, "federation push quarantined")
 	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "this spoke is ahead of its hub, which may have been restored from an older backup")
-	for _, line := range strings.Split(errorBlock, "\n") {
+	for line := range strings.SplitSeq(errorBlock, "\n") {
 		require.LessOrEqual(t, runewidth.StringWidth(line), 80)
 	}
 }
