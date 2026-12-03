@@ -33,7 +33,7 @@ func TestFederationDetailShowsEmbeddingReuseAndProducer(t *testing.T) {
 }
 
 func TestFederationDetailWrapsLastError(t *testing.T) {
-	message := "federation push quarantined\nerror executing request: error sending request: hub /api/v1/projects/1/federation/events returned 409: {\"status\":409,\"error\":{\"code\":\"federation_cursor_ahead\",\"message\":\"this spoke is ahead of its hub, which may have been restored from an older backup\",\"hint\":\"See the backup and restore guide to reconnect the spoke\"}}"
+	message := "federation push quarantined\nerror executing request: error sending request: hub /api/v1/projects/1/federation/events returned 409: {\"status\":409,\"error\":{\"code\":\"federation_cursor_ahead\",\"message\":\"this spoke's cursor is ahead of its hub's history\",\"hint\":\"If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.\"}}"
 	status := federationStatusFixture("shared-project", "spoke")
 	status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
 	status.LastError = &message
@@ -52,7 +52,7 @@ func TestFederationDetailWrapsLastError(t *testing.T) {
 	_, errorBlock, _ := strings.Cut(page, "last error: ")
 	errorBlock, _, _ = strings.Cut(errorBlock, "\n\n")
 	require.Contains(t, errorBlock, "federation push quarantined")
-	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "this spoke is ahead of its hub, which may have been restored from an older backup")
+	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "this spoke's cursor is ahead of its hub's history")
 	for line := range strings.SplitSeq(errorBlock, "\n") {
 		require.LessOrEqual(t, runewidth.StringWidth(line), 80)
 	}

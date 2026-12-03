@@ -455,7 +455,7 @@ func TestHeldPollReportsRestoredHub(t *testing.T) {
 	//nolint:kennlint // sleeptest: the runner reports a held poll over real HTTP.
 	require.Eventually(t, func() bool {
 		status, err := h.spokeDB.FederationSyncStatusByProject(t.Context(), h.spokeProject.ID)
-		return err == nil && status.LastError != nil && strings.Contains(*status.LastError, "this spoke is ahead of its hub")
+		return err == nil && status.LastError != nil && strings.Contains(*status.LastError, "this spoke's cursor is ahead of its hub's history")
 	}, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, before, h.lastPullSuccess(t))
 }
