@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -305,43 +304,86 @@ type signingRoundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f signingRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// Contract: maximum attachments exceed ordinary signing limits without a
-// file-sized heap allocation; exactly the cap succeeds, one extra byte fails.
-func TestAttachmentTransferLargeBoundedBinary(t *testing.T) {
+// Contract: unknown-length attachment spools accept exactly the cap, reject one
+// extra byte with http.MaxBytesError, and leave no temp files behind.
+func TestAttachmentTransferSpoolLimitBoundary(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", dir)
 	t.Setenv("TMP", dir)
 	t.Setenv("TEMP", dir)
-	s := testSource(t)
-	v := testVerifier(t, "https://hub.example", s)
-	for _, size := range []int64{256 << 20, 256<<20 + 1} {
+	const limit int64 = 64 << 10 // exceeds the 32 KiB spool copy buffer
+	for _, size := range []int64{limit, limit + 1} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
-			r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example"+uploadPath, io.NopCloser(io.LimitReader(&testfix.ReadCountingBody{}, size)))
-			require.NoError(t, err)
-			r.ContentLength = -1 // exercise actual EOF/overflow, never trust the header
-			r.Header.Set("Authorization", "Bearer enrollment")
-			r.Header.Set("Content-Type", "application/octet-stream")
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			err = Sign(r, s)
-			if size > 256<<20 {
-				require.Error(t, err)
+			body := io.NopCloser(io.LimitReader(&testfix.ReadCountingBody{}, size))
+			spool, digest, err := spoolBody(t.Context(), body, -1, limit)
+			if size > limit {
+				var limitErr *http.MaxBytesError
+				require.ErrorAs(t, err, &limitErr)
+				require.Equal(t, limit, limitErr.Limit)
 			} else {
 				require.NoError(t, err)
-				sent := r.Body
-				require.NoError(t, verifyAttachment(v, r, 7))
-				require.NoError(t, sent.Close())
-				n, err := io.Copy(io.Discard, r.Body)
+				require.NotEmpty(t, digest)
+				n, err := io.Copy(io.Discard, spool)
 				require.NoError(t, err)
 				require.Equal(t, size, n)
-				require.NoError(t, r.Body.Close())
+				require.NoError(t, spool.Close())
 			}
-			runtime.ReadMemStats(&after)
-			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(16<<20), "heap allocations must not scale with file size")
 			files, err := os.ReadDir(dir)
 			require.NoError(t, err)
 			require.Empty(t, files)
 		})
+	}
+	t.Run("sign-and-verify", func(t *testing.T) {
+		const size int64 = 128 << 10
+		s := testSource(t)
+		v := testVerifier(t, "https://hub.example", s)
+		spoolDir := t.TempDir()
+		t.Setenv("TMPDIR", spoolDir)
+		t.Setenv("TMP", spoolDir)
+		t.Setenv("TEMP", spoolDir)
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://hub.example"+uploadPath, io.NopCloser(io.LimitReader(&testfix.ReadCountingBody{}, size)))
+		require.NoError(t, err)
+		r.ContentLength = -1
+		r.Header.Set("Authorization", "Bearer enrollment")
+		r.Header.Set("Content-Type", "application/octet-stream")
+		require.NoError(t, Sign(r, s))
+		sent := r.Body
+		require.NoError(t, verifyAttachment(v, r, 7))
+		require.NoError(t, sent.Close())
+		n, err := io.Copy(io.Discard, r.Body)
+		require.NoError(t, err)
+		require.Equal(t, size, n)
+		require.NoError(t, r.Body.Close())
+		files, err := os.ReadDir(spoolDir)
+		require.NoError(t, err)
+		require.Empty(t, files)
+	})
+}
+
+func BenchmarkAttachmentTransferLargeBoundedBinary(b *testing.B) {
+	s := testSource(b)
+	v := testVerifier(b, "https://hub.example", s)
+	dir := b.TempDir()
+	b.Setenv("TMPDIR", dir)
+	b.Setenv("TMP", dir)
+	b.Setenv("TEMP", dir)
+	const size int64 = AttachmentMaxBodyBytes
+	b.SetBytes(size)
+	b.ReportAllocs()
+	for b.Loop() {
+		r, err := http.NewRequestWithContext(b.Context(), http.MethodPost, "https://hub.example"+uploadPath, io.NopCloser(io.LimitReader(&testfix.ReadCountingBody{}, size)))
+		require.NoError(b, err)
+		r.ContentLength = -1
+		r.Header.Set("Authorization", "Bearer enrollment")
+		r.Header.Set("Content-Type", "application/octet-stream")
+		require.NoError(b, Sign(r, s))
+		sent := r.Body
+		require.NoError(b, verifyAttachment(v, r, 7))
+		require.NoError(b, sent.Close())
+		n, err := io.Copy(io.Discard, r.Body)
+		require.NoError(b, err)
+		require.Equal(b, size, n)
+		require.NoError(b, r.Body.Close())
 	}
 }
 

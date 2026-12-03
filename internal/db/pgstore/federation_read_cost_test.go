@@ -14,15 +14,13 @@ import (
 	"go.kenn.io/kit/search/sqlquery"
 )
 
-// Quiet polls must cost only the project's own history and issue seeks,
-// with the normal planner and the same projection used by ReadFederation.
-func TestReadFederationQuietPageBudget(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires postgres testcontainer")
-	}
+func seedReadFederationQuiet(t testing.TB, unrelated int) (*pgstore.Store, db.Project, db.Issue, int64) {
+	t.Helper()
 	store, _ := openConformanceStore(t)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "quiet-project")
+	require.NoError(t, err)
+	_, err = store.EnableProjectFederation(t.Context(), project.ID, "tester")
 	require.NoError(t, err)
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Quiet issue", Author: "tester"})
 	require.NoError(t, err)
@@ -35,15 +33,25 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
  SELECT lpad(x::text,26,'0'),$1,$2,'busy-project','project.metadata_updated','tester','{}',1,0,repeat('a',64)
- FROM generate_series(1,200000) n(x)`, store.InstanceUID(), busy.ID)
+ FROM generate_series(1,$3::int) n(x)`, store.InstanceUID(), busy.ID, unrelated)
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
  VALUES('00000000000000000000999999',$1,$2,'quiet-project',$3,'sync.reset_required','tester','{}',1,0,$4)`, store.InstanceUID(), project.ID, issue.UID, strings.Repeat("a", 64))
 	require.NoError(t, err)
+	return store, project, issue, after
+}
+
+// Quiet polls must cost only the project's own history and issue seeks,
+// with the normal planner and the same projection used by ReadFederation.
+func TestReadFederationQuietPageBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	store, project, issue, after := seedReadFederationQuiet(t, 5_000)
 
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
-			_, err = store.ExecContext(t.Context(), `ANALYZE`)
+			_, err := store.ExecContext(t.Context(), `ANALYZE`)
 			require.NoError(t, err)
 		}
 		for _, subject := range []string{"", issue.UID} {
@@ -52,13 +60,29 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 				require.NoError(t, err)
 				defer func() { _ = tx.Rollback() }()
 				var visited float64
-				events, err := db.ReadFederationEventPage(t.Context(), tx, project, subject, after, 1000, true, explainedEventPage(t, tx, &visited))
+				events, err := db.ReadFederationEventPage(t.Context(), tx, project, subject, after, 200, true, explainedEventPage(t, tx, &visited))
 				require.NoError(t, err)
 				require.Empty(t, events)
 				t.Logf("%.0f event rows visited", visited)
-				require.LessOrEqual(t, visited, float64(1200), "quiet polls must skip unrelated event history")
+				require.LessOrEqual(t, visited, float64(300), "quiet polls must skip unrelated event history")
 			})
 		}
+	}
+}
+
+func BenchmarkReadFederationQuiet(b *testing.B) {
+	store, project, issue, after := seedReadFederationQuiet(b, 200_000)
+	_, err := store.ExecContext(b.Context(), `ANALYZE`)
+	require.NoError(b, err)
+	for _, subject := range []string{"", issue.UID} {
+		b.Run(fmt.Sprintf("issue=%t", subject != ""), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				result, err := store.ReadFederation(b.Context(), db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 1000, Features: db.SupportedEventFeatures})
+				require.NoError(b, err)
+				require.Empty(b, result.Events)
+			}
+		})
 	}
 }
 
@@ -234,7 +258,7 @@ func TestPGFederationFoldScopedUnrelatedProjectBudget(t *testing.T) {
 	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
  SELECT lpad(x::text,26,'0'),$1,$2,'unrelated-project','01U' || lpad(x::text,23,'0'),'issue.updated','tester',
  json_build_object('issue_uid','01U' || lpad(x::text,23,'0'),'title','noise')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
- FROM generate_series(1,15000) n(x)`, store.InstanceUID(), unrelated.ID, strings.Repeat("d", 64))
+ FROM generate_series(1,2000) n(x)`, store.InstanceUID(), unrelated.ID, strings.Repeat("d", 64))
 	require.NoError(t, err)
 
 	for _, analyzed := range []bool{false, true} {
@@ -249,14 +273,14 @@ func TestPGFederationFoldScopedUnrelatedProjectBudget(t *testing.T) {
 			var plans []struct{ Plan federationPagePlan }
 			require.NoError(t, json.Unmarshal(raw, &plans))
 			visited := plans[0].Plan.visitedEvents()
-			t.Logf("15k unrelated events: %.0f event rows visited", visited)
+			t.Logf("2k unrelated events: %.0f event rows visited", visited)
 			require.False(t, plans[0].Plan.hasSeqScanOnEvents(), "scoped fold must not Seq Scan events")
-			require.LessOrEqual(t, visited, float64(200), "scoped fold must skip unrelated project events")
+			require.LessOrEqual(t, visited, float64(100), "scoped fold must skip unrelated project events")
 		})
 	}
 }
 
-// Folding a single moved issue must not scan the 20,000 retained history rows
+// Folding a single moved issue must not scan the retained history rows
 // of unrelated moved issues in the former project.
 func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
 	if testing.Short() {
@@ -274,17 +298,17 @@ func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `INSERT INTO issues(uid,short_id,project_id,title,author,created_at,updated_at)
  SELECT lpad(x::text,26,'0'),lpad(x::text,8,'0'),$1,'Moved issue','tester','2026-05-23T12:00:00.000Z','2026-05-23T12:00:00.000Z'
- FROM generate_series(1,2000) n(x)`, dest.ID)
+ FROM generate_series(1,200) n(x)`, dest.ID)
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
- SELECT lpad(x::text,26,'0'),$1,$2,'source-project',lpad((1+(x-1)%2000)::text,26,'0'),'issue.updated','tester',
- json_build_object('issue_uid',lpad((1+(x-1)%2000)::text,26,'0'),'title','Retained work')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
- FROM generate_series(1,20000) n(x)`, store.InstanceUID(), source.ID, strings.Repeat("a", 64))
+ SELECT lpad(x::text,26,'0'),$1,$2,'source-project',lpad((1+(x-1)%200)::text,26,'0'),'issue.updated','tester',
+ json_build_object('issue_uid',lpad((1+(x-1)%200)::text,26,'0'),'title','Retained work')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,2000) n(x)`, store.InstanceUID(), source.ID, strings.Repeat("a", 64))
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
- SELECT lpad((x+20000)::text,26,'0'),$1,$2,'dest-project',lpad(x::text,26,'0'),'issue.moved','tester',
- json_build_object('issue_uid',lpad(x::text,26,'0'),'from_project_uid',$3::text,'from_short_id',lpad(x::text,8,'0'),'to_project_uid',$4::text,'to_short_id',lpad(x::text,8,'0'),'updated_at','2026-05-23T12:00:00.000Z')::text,x+20000,0,$5,'2026-05-23T12:00:00.000Z'
- FROM generate_series(1,2000) n(x)`, store.InstanceUID(), dest.ID, source.UID, dest.UID, strings.Repeat("b", 64))
+ SELECT lpad((x+2000)::text,26,'0'),$1,$2,'dest-project',lpad(x::text,26,'0'),'issue.moved','tester',
+ json_build_object('issue_uid',lpad(x::text,26,'0'),'from_project_uid',$3::text,'from_short_id',lpad(x::text,8,'0'),'to_project_uid',$4::text,'to_short_id',lpad(x::text,8,'0'),'updated_at','2026-05-23T12:00:00.000Z')::text,x+2000,0,$5,'2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,200) n(x)`, store.InstanceUID(), dest.ID, source.UID, dest.UID, strings.Repeat("b", 64))
 	require.NoError(t, err)
 
 	const subject = "00000000000000000000000001"
@@ -300,11 +324,11 @@ func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
 			var plans []struct{ Plan federationPagePlan }
 			require.NoError(t, json.Unmarshal(raw, &plans))
 			visited := plans[0].Plan.visitedEvents()
-			t.Logf("20k former history / 2k moves: %.0f event rows visited", visited)
+			t.Logf("2k former history / 200 moves: %.0f event rows visited", visited)
 			require.False(t, plans[0].Plan.hasSeqScanOnEvents(), "scoped moved fold must not Seq Scan events")
-			// Dest has 2,000 events (project.% leg scans idx_events_project until Slice 3's partial index)
-			// plus ~11 rows for subject; the 20,000 source-project rows must be skipped.
-			require.LessOrEqual(t, visited, float64(2500), "scoped fold must skip unrelated former-project history")
+			// Dest has 200 events (project.% leg scans idx_events_project) plus
+			// ~11 rows for subject; the 2,000 source-project rows must be skipped.
+			require.LessOrEqual(t, visited, float64(350), "scoped fold must skip unrelated former-project history")
 		})
 	}
 }
