@@ -2910,6 +2910,7 @@ func TestWebAuthenticationModeAdvertisesOnlyUsableSessionIssuers(t *testing.T) {
 type fakeTelemetryReporter struct {
 	mu          sync.Mutex
 	events      []fakeTelemetryEvent
+	onCapture   func(string)
 	onConfirmed func(context.Context, posthog.Delivery) (posthog.Status, error)
 }
 
@@ -2929,8 +2930,12 @@ func (*fakeTelemetryReporter) SanitizeProperties(string, map[string]any) (map[st
 
 func (f *fakeTelemetryReporter) Capture(event string, properties map[string]any) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.events = append(f.events, fakeTelemetryEvent{event: event, properties: properties})
+	onCapture := f.onCapture
+	f.mu.Unlock()
+	if onCapture != nil {
+		onCapture(event)
+	}
 	return nil
 }
 
@@ -4271,6 +4276,98 @@ func TestDaemonStartsBackgroundWorkersAfterPublishingReadiness(t *testing.T) {
 			require.ErrorIs(t, runErr, context.Canceled)
 		}
 	case <-time.After(3 * time.Second):
+		t.Fatal("daemon did not stop after context cancellation")
+	}
+}
+
+func TestDaemonDefersEmbeddingReconcilerAndTelemetryUntilReady(t *testing.T) {
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+
+	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Deferred startup issue", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	ns, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	runtimePath, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Path(os.Getpid())
+	require.NoError(t, err)
+
+	type workerObservation struct {
+		name           string
+		runtimePresent bool
+	}
+	observed := make(chan workerObservation, 8)
+	record := func(name string) {
+		_, statErr := os.Stat(runtimePath)
+		observed <- workerObservation{name: name, runtimePresent: statErr == nil}
+	}
+
+	var embedCalled atomic.Bool
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if embedCalled.CompareAndSwap(false, true) {
+			record("embedding_reconciler")
+		}
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0]}]}`))
+	}))
+	t.Cleanup(provider.Close)
+	configBody := fmt.Sprintf("[search.embeddings]\nbase_url=%q\nmodel=\"example-model\"\ndims=2\napi_key=\"example-secret\"\n", provider.URL)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(configBody), 0o600))
+
+	reporter := &fakeTelemetryReporter{
+		onCapture: func(event string) {
+			record("telemetry:" + event)
+		},
+		onConfirmed: func(_ context.Context, _ posthog.Delivery) (posthog.Status, error) {
+			record("telemetry:setup_finished")
+			return posthog.StatusDelivered, nil
+		},
+	}
+	originalTelemetry := newTelemetryReporter
+	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return reporter }
+	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false) }()
+
+	want := map[string]bool{
+		"embedding_reconciler":     false,
+		"telemetry:daemon_started": false,
+		"telemetry:daemon_active":  false,
+		"telemetry:setup_finished": false,
+	}
+	deadline := time.After(5 * time.Second)
+	for remaining := len(want); remaining > 0; {
+		select {
+		case obs := <-observed:
+			seen, tracked := want[obs.name]
+			if !tracked || seen {
+				continue
+			}
+			want[obs.name] = true
+			remaining--
+			assert.Truef(t, obs.runtimePresent, "%s ran before runtime readiness file was published", obs.name)
+		case <-deadline:
+			cancel()
+			t.Fatalf("timed out waiting for deferred workers; observed=%v", want)
+		}
+	}
+
+	cancel()
+	select {
+	case runErr := <-done:
+		if runErr != nil {
+			require.ErrorIs(t, runErr, context.Canceled)
+		}
+	case <-time.After(5 * time.Second):
 		t.Fatal("daemon did not stop after context cancellation")
 	}
 }

@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -168,6 +169,44 @@ func TestPrune_ConcurrentSweep_TotalMatchesDisk(t *testing.T) {
 	}
 	if diskBytes > 400 {
 		t.Fatalf("disk bytes %d > cap 400 after sweeps", diskBytes)
+	}
+}
+
+func TestPrune_SeedContext_StopsWhenCanceled(t *testing.T) {
+	dir := t.TempDir()
+	writeHookLogs(t, dir, 1, 0, 100, 50)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	p := newPruner(dir, 1024, log.New(&bytes.Buffer{}, "", 0))
+	if err := p.SeedContext(ctx); err == nil {
+		t.Fatal("expected canceled error from SeedContext")
+	}
+	if got := p.Total(); got != 0 {
+		t.Fatalf("canceled SeedContext mutated total to %d, want 0", got)
+	}
+}
+
+func TestPrune_SeedContext_SweepsWhenRunLandedBeforeSeed(t *testing.T) {
+	dir := t.TempDir()
+	writeHookLogs(t, dir, 10, 0, 100, 0)
+	writeHookLogs(t, dir, 20, 0, 100, 0)
+	p := newPruner(dir, 150, log.New(&bytes.Buffer{}, "", 0))
+
+	// A run finishes before seeding starts; by itself it is under the cap, so
+	// AddRun does not sweep yet. Once SeedContext totals pre-existing files, it
+	// must sweep down to the cap.
+	writeHookLogs(t, dir, 30, 0, 80, 0)
+	p.AddRun(80, 0)
+	assertRetained(t, filepath.Join(dir, "10.0.out"))
+
+	if err := p.SeedContext(t.Context()); err != nil {
+		t.Fatalf("SeedContext: %v", err)
+	}
+	assertPruned(t, filepath.Join(dir, "10.0.out"))
+	assertPruned(t, filepath.Join(dir, "20.0.out"))
+	assertRetained(t, filepath.Join(dir, "30.0.out"))
+	if got := p.Total(); got != 80 {
+		t.Fatalf("total after post-seed sweep = %d, want 80", got)
 	}
 }
 

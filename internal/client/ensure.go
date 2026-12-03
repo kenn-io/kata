@@ -192,7 +192,7 @@ func ensureLocalRunningTarget(ctx context.Context) (RunningDaemon, error) {
 		return RunningDaemon{}, err
 	}
 	if !enabled {
-		return waitForSupervisedDaemon(ctx, configPath, sqliteCutoverLocked, func(ctx context.Context) (ensureDiscovery, error) {
+		return waitForSupervisedDaemon(ctx, configPath, storageMigrationLocked, func(ctx context.Context) (ensureDiscovery, error) {
 			return discoverForEnsure(ctx, ns.DataDir)
 		})
 	}
@@ -279,7 +279,7 @@ func waitForSupervisedDaemon(
 	message := fmt.Errorf("%w; did not become ready (limit %s or the caller's deadline) (%s)", ErrDaemonManagedExternally, daemonStartupWait, configPath)
 	advice := ""
 	if migrating(ctx) {
-		message = fmt.Errorf("%w; a SQLite migration is in progress; retry when it finishes and do not interrupt the daemon (%s)", ErrDaemonManagedExternally, configPath)
+		message = fmt.Errorf("%w; a %s migration is in progress; retry when it finishes and do not interrupt the daemon (%s)", ErrDaemonManagedExternally, migrationBackendLabel(ctx), configPath)
 	} else if !errors.Is(caller.Err(), context.Canceled) {
 		advice = "start or restart it with your service manager"
 	}

@@ -69,6 +69,55 @@ func cleanupDispatcher(t *testing.T, d *Dispatcher) {
 	require.NoError(t, d.Shutdown(waitCtx))
 }
 
+func TestDispatcher_DeferPrunerSeed_SkipsSyncWalkAndSeedsOnDemand(t *testing.T) {
+	root := t.TempDir()
+	const dbHash = "deferseed01"
+	outputDir := filepath.Join(root, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	mustWrite(t, filepath.Join(outputDir, "1.0.out"), 120)
+	mustWrite(t, filepath.Join(outputDir, "2.0.out"), 180)
+
+	deps := DispatcherDeps{
+		DBHash:          dbHash,
+		KataHome:        root,
+		DaemonLog:       log.New(&strings.Builder{}, "", 0),
+		Now:             time.Now,
+		GraceWindow:     dispatcherTestGraceWindow,
+		DeferPrunerSeed: true,
+	}
+	d, err := New(LoadedConfig{Config: defaultConfig()}, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupDispatcher(t, d) })
+
+	require.Zero(t, d.pruner.Total(), "New with DeferPrunerSeed must not synchronously walk outputDir")
+
+	d.SeedPruner(t.Context())
+	require.Equal(t, int64(300), d.pruner.Total(), "SeedPruner must total pre-existing output files")
+}
+
+func TestDispatcher_DefaultNew_SeedsPrunerInBackground(t *testing.T) {
+	root := t.TempDir()
+	const dbHash = "bgseed01"
+	outputDir := filepath.Join(root, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	mustWrite(t, filepath.Join(outputDir, "1.0.out"), 120)
+	mustWrite(t, filepath.Join(outputDir, "2.0.out"), 180)
+
+	deps := DispatcherDeps{
+		DBHash:      dbHash,
+		KataHome:    root,
+		DaemonLog:   log.New(&strings.Builder{}, "", 0),
+		Now:         time.Now,
+		GraceWindow: dispatcherTestGraceWindow,
+	}
+	d, err := New(LoadedConfig{Config: defaultConfig()}, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupDispatcher(t, d) })
+
+	//nolint:kennlint // sleeptest: Background directory walk uses real filesystem I/O.
+	require.Eventually(t, func() bool { return d.pruner.Total() == 300 }, 2*time.Second, 5*time.Millisecond)
+}
+
 // newTestHook builds a ResolvedHook that runs the hookprobe binary with the
 // given args and the production event matcher.
 func newTestHook(t *testing.T, event string, args ...string) ResolvedHook {

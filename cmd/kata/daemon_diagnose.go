@@ -187,6 +187,29 @@ func currentHomeStorageInitializing(dsn string, ownerLocks []string) bool {
 	return daemonruntime.StoreOwnerLocked(ownerLocks)
 }
 
+func storageMigrationLockMessage(ctx context.Context, dsn string, profile *config.LocalProfileConfig) (string, bool) {
+	if dsn == "" {
+		return "", false
+	}
+	if client.SQLiteCutoverLockedForDSN(dsn) {
+		return "another kata process holds the SQLite storage lock, usually a daemon upgrading the database", true
+	}
+	backend, err := storeopen.BackendForDSN(dsn)
+	if err != nil || backend != storeopen.BackendPostgres {
+		return "", false
+	}
+	var locked bool
+	if profile != nil {
+		locked, err = storageinspect.Inspector{}.ProfilePostgresMigrationLocked(ctx, *profile)
+	} else {
+		locked, err = storeopen.PostgresMigrationLockHeld(ctx, dsn)
+	}
+	if err == nil && locked {
+		return "another kata process holds the PostgreSQL migration lock, usually a daemon upgrading the database", true
+	}
+	return "", false
+}
+
 func diagnoseDaemonSelection(
 	ctx context.Context, expectedProject string, selection client.DaemonSelection,
 ) (daemonDiagnosis, client.DaemonSelection, error) {
@@ -204,9 +227,11 @@ func diagnoseDaemonSelection(
 		}
 	}
 	report := func() daemonDiagnosis {
-		if dsn != "" && result.State != "ready" && client.SQLiteCutoverLockedForDSN(dsn) {
-			result.State = "storage_busy"
-			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
+		if dsn != "" && result.State != "ready" {
+			if msg, locked := storageMigrationLockMessage(ctx, dsn, selection.Profile); locked {
+				result.State = "storage_busy"
+				result.Message = msg
+			}
 		}
 		return withDiagnosisAction(result)
 	}
@@ -221,9 +246,9 @@ func diagnoseDaemonSelection(
 	var store db.Storage
 	if selection.Profile != nil {
 		profile := *selection.Profile
-		if client.SQLiteCutoverLockedForDSN(dsn) {
+		if msg, locked := storageMigrationLockMessage(ctx, dsn, selection.Profile); locked {
 			result.State = "storage_busy"
-			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
+			result.Message = msg
 			return withDiagnosisAction(result), selection, nil
 		}
 		identity, err := client.InspectLocalProfileStorage(ctx, profile)
@@ -255,9 +280,9 @@ func diagnoseDaemonSelection(
 			return result, selection, err
 		}
 		result.StorageID = ns.DBHash
-		if client.SQLiteCutoverLockedForDSN(dsn) {
+		if msg, locked := storageMigrationLockMessage(ctx, dsn, nil); locked {
 			result.State = "storage_busy"
-			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
+			result.Message = msg
 			return withDiagnosisAction(result), selection, nil
 		}
 		// Snapshot absence before opening read-only so a starting daemon that

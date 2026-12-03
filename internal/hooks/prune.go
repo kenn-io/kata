@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,11 +16,13 @@ import (
 )
 
 type pruner struct {
-	mu        sync.Mutex
-	dir       string
-	capBytes  int64
-	total     int64
-	daemonLog *log.Logger
+	mu         sync.Mutex
+	dir        string
+	capBytes   int64
+	total      int64
+	runSeq     uint64
+	addedBytes int64
+	daemonLog  *log.Logger
 	// isActive returns true for (event_id, hook_index) pairs that still
 	// have a running worker writing to .out/.err. The dispatcher wires
 	// this to its in-flight registry; tests that don't care can leave
@@ -43,11 +46,28 @@ func (p *pruner) SetActiveCheck(fn func(groupKey) bool) {
 	p.isActive = fn
 }
 
-// Seed walks the output dir once, totaling current bytes. Called at
-// dispatcher startup.
+// Seed walks the output dir once, totaling current bytes.
 func (p *pruner) Seed() error {
+	return p.SeedContext(context.Background())
+}
+
+// SeedContext walks the output dir once, totaling current bytes while honoring
+// cancellation. If hook runs completed before or during the walk and disk usage
+// exceeds the cap, it triggers a sweep once seeding finishes.
+func (p *pruner) SeedContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("seed pruner: %w", err)
+	}
+	p.mu.Lock()
+	startSeq := p.runSeq
+	startAdded := p.addedBytes
+	p.mu.Unlock()
+
 	var sum int64
 	err := filepath.WalkDir(p.dir, func(_ string, d fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err != nil {
 			return err
 		}
@@ -56,6 +76,9 @@ func (p *pruner) Seed() error {
 		}
 		info, err := d.Info()
 		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		sum += info.Size()
@@ -65,8 +88,16 @@ func (p *pruner) Seed() error {
 		return fmt.Errorf("seed pruner: %w", err)
 	}
 	p.mu.Lock()
-	p.total = sum
+	if p.runSeq == startSeq {
+		p.total = sum
+	} else {
+		p.total = sum + (p.addedBytes - startAdded)
+	}
+	shouldSweep := p.runSeq > 0 && p.total > p.capBytes
 	p.mu.Unlock()
+	if shouldSweep {
+		p.MaybeSweep()
+	}
 	return nil
 }
 
@@ -79,8 +110,11 @@ func (p *pruner) Total() int64 {
 // AddRun adds the byte counts produced by one finished run to the
 // running total and, if over cap, triggers MaybeSweep.
 func (p *pruner) AddRun(outBytes, errBytes int64) {
+	delta := outBytes + errBytes
 	p.mu.Lock()
-	p.total += outBytes + errBytes
+	p.runSeq++
+	p.addedBytes += delta
+	p.total += delta
 	over := p.total > p.capBytes
 	p.mu.Unlock()
 	if over {

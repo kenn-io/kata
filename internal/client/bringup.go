@@ -165,7 +165,7 @@ func (s executableStart) local(ctx context.Context, selection DaemonSelection) (
 	if enabled, configPath, err := config.ReadAutostartEnabled(); err != nil {
 		return ResolvedDaemon{}, false, err
 	} else if !enabled {
-		return supervisedDiscovery(ctx, configPath, sqliteCutoverLocked, selection, s.discover.local)
+		return supervisedDiscovery(ctx, configPath, storageMigrationLocked, selection, s.discover.local)
 	}
 	return s.startIfStopped(ctx, selection, s.discover.local, []string{"daemon", "start"})
 }

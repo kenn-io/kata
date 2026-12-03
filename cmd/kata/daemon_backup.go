@@ -4,12 +4,18 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"time"
 
 	"go.kenn.io/kata/internal/backup"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
 )
+
+// daemonBackupInitialDelay staggers the first full-DB JSONL export briefly
+// after workers.Start() so it does not contend with immediate post-startup
+// requests. Short configured intervals cap the delay at the interval itself.
+const daemonBackupInitialDelay = 5 * time.Second
 
 func startDaemonBackups(
 	ctx context.Context, workers *daemonWorkerGroup, store db.Storage,
@@ -23,7 +29,7 @@ func startDaemonBackups(
 		return nil
 	}
 	schedule, err := backup.New(backup.Settings{
-		Dir: cfg.Dir, StorageID: storageID, Interval: interval, Retain: retain, Keep: keep,
+		Dir: cfg.Dir, StorageID: storageID, Interval: interval, InitialDelay: min(interval, daemonBackupInitialDelay), Retain: retain, Keep: keep,
 		Export: func(ctx context.Context, path string) error {
 			return writeExportOutput(ctx, store, path, jsonl.ExportOptions{IncludeDeleted: true})
 		},

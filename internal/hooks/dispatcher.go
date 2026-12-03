@@ -2,6 +2,7 @@ package hooks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -43,6 +44,9 @@ type DispatcherDeps struct {
 	GraceWindow     time.Duration
 	AcquireDrain    AcquireActivity
 	Environment     []string
+	// DeferPrunerSeed skips launching the background output-directory walk from
+	// New so the caller can run SeedPruner after daemon readiness is published.
+	DeferPrunerSeed bool
 }
 
 // Dispatcher is the live hook runtime. BeginProducerDrain is a daemon-lifecycle
@@ -53,6 +57,8 @@ type Dispatcher struct {
 	cfg                      Config
 	queue                    chan queuedHookJob
 	done                     chan struct{}
+	stopSeed                 chan struct{}
+	seedOnce                 sync.Once
 	waited                   chan struct{} // closed when wg.Wait returns; shared by all Shutdown callers
 	stopped                  atomic.Bool
 	producerDrain            atomic.Bool
@@ -91,9 +97,9 @@ func (noopSink) Enqueue(_ db.Event) {}
 func NewNoop() Sink { return noopSink{} }
 
 // New constructs a Dispatcher. It MkdirAll's the hook root + output
-// directories under deps.KataHome, seeds the prune running total via
-// WalkDir, opens the runs.jsonl file for append, and starts the worker
-// pool.
+// directories under deps.KataHome, opens the runs.jsonl file for append,
+// starts the worker pool, and seeds the pruner total asynchronously unless
+// deps.DeferPrunerSeed asks the caller to drive SeedPruner later.
 func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 	deps = applyDispatcherDefaults(deps)
 	root := filepath.Join(deps.KataHome, "hooks", deps.DBHash)
@@ -107,15 +113,12 @@ func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 		return nil, fmt.Errorf("open runs.jsonl: %w", err)
 	}
 	pr := newPruner(outputDir, loaded.Config.OutputDiskCap, deps.DaemonLog)
-	if err := pr.Seed(); err != nil {
-		_ = app.Close()
-		return nil, fmt.Errorf("seed pruner: %w", err)
-	}
 	d := &Dispatcher{
 		deps:      deps,
 		cfg:       loaded.Config,
 		queue:     make(chan queuedHookJob, loaded.Config.QueueCap),
 		done:      make(chan struct{}),
+		stopSeed:  make(chan struct{}),
 		waited:    make(chan struct{}),
 		appender:  app,
 		pruner:    pr,
@@ -124,11 +127,40 @@ func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 	pr.SetActiveCheck(d.isGroupActive)
 	snap := loaded.Snapshot
 	d.snapshot.Store(&snap)
+	if !deps.DeferPrunerSeed {
+		d.wg.Go(func() {
+			seedCtx, cancel := contextFromShutdown(d.stopSeed)
+			defer cancel()
+			d.SeedPruner(seedCtx)
+		})
+	}
 	for i := 0; i < loaded.Config.PoolSize; i++ {
 		d.wg.Add(1)
 		go d.worker()
 	}
 	return d, nil
+}
+
+// SeedPruner walks the hook output directory once to initialize disk-cap
+// accounting. Cancellation of ctx or Dispatcher.Shutdown aborts the walk.
+func (d *Dispatcher) SeedPruner(ctx context.Context) {
+	d.seedOnce.Do(func() {
+		seedCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-d.stopSeed:
+				cancel()
+			case <-done:
+			}
+		}()
+		if err := d.pruner.SeedContext(seedCtx); err != nil &&
+			!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			d.deps.DaemonLog.Printf("hooks: %v", err)
+		}
+	})
 }
 
 // isGroupActive is the predicate the pruner consults to skip
@@ -310,6 +342,7 @@ func (d *Dispatcher) Reload(loaded LoadedConfig) {
 // spuriously returns nil while workers are still running.
 func (d *Dispatcher) Shutdown(ctx context.Context) error {
 	if d.stopped.CompareAndSwap(false, true) {
+		close(d.stopSeed)
 		d.enqueueMu.Lock()
 		close(d.queue)
 		d.enqueueMu.Unlock()
