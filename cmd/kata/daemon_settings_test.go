@@ -142,7 +142,7 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- restore access for cleanup
 				tc.backup = &api.DaemonBackupInput{Dir: dir, Interval: "24h"}
 			}
-			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Backup: config.BackupConfig{Dir: "/old", Retain: "720h"}, Sources: map[string]string{}}, "0123456789ab", func(cfg config.BackupConfig) error {
+			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Backup: config.BackupConfig{Dir: "/old", Retain: "720h"}, Sources: map[string]string{}}, "0123456789ab", func(_ config.BackupConfig) error {
 				if tc.applyErr {
 					return errors.New("backup directory: permission denied")
 				}
