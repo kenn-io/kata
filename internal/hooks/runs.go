@@ -15,12 +15,13 @@ import (
 // runRecord, writes it as a single line, and rotates if the file size
 // crosses the threshold.
 type runsAppender struct {
-	mu      sync.Mutex
-	path    string
-	maxSize int64
-	keep    int
-	file    *os.File
-	size    int64
+	mu       sync.Mutex
+	path     string
+	maxSize  int64
+	keep     int
+	file     *os.File
+	size     int64
+	onAppend func() // test hook invoked inside Append before writing
 }
 
 func newRunsAppender(path string, maxSize int64, keep int) (*runsAppender, error) {
@@ -60,6 +61,9 @@ func (a *runsAppender) Append(r runRecord) {
 		return
 	}
 	line = append(line, '\n')
+	if a.onAppend != nil {
+		a.onAppend()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.file == nil {

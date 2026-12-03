@@ -115,12 +115,24 @@ func TestDispatcher_SeedPruner_BlockedAppendDoesNotDoubleCount(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { cleanupDispatcher(t, d) })
 
-	// Mark group 20.0 active and hold appender.mu so AppendRun blocks in
-	// runs.jsonl recording while SeedPruner finishes its entire walk.
+	// Mark group 20.0 active and pause inside runsAppender.Append so
+	// SeedPruner runs to completion after AppendRun reaches runs.jsonl
+	// recording and before AddRun executes.
 	key := groupKey{eventID: 20, hookIndex: 0}
 	d.active.Store(key, struct{}{})
-	d.appender.mu.Lock()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAppend := func() { releaseOnce.Do(func() { close(release) }) }
+	d.appender.onAppend = func() {
+		close(entered)
+		<-release
+	}
 	appendDone := make(chan struct{})
+	t.Cleanup(func() {
+		releaseAppend()
+		<-appendDone
+	})
 	go func() {
 		defer close(appendDone)
 		d.runDeps().AppendRun(runRecord{
@@ -129,11 +141,12 @@ func TestDispatcher_SeedPruner_BlockedAppendDoesNotDoubleCount(t *testing.T) {
 			StdoutBytes: 80,
 		})
 	}()
+	<-entered
 
 	d.SeedPruner(t.Context())
 	require.Equal(t, int64(50), d.pruner.Total(), "SeedPruner must skip active group 20.0 while Append blocks")
 
-	d.appender.mu.Unlock()
+	releaseAppend()
 	<-appendDone
 
 	// 50 + 80 = 130 <= 150: both files must remain and total must match disk.
