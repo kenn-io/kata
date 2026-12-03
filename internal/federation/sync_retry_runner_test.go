@@ -412,28 +412,31 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 }
 
 func TestUnavailableClaimStopsBatchButPulls(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.beforeAnswer = func() {
-		if fleet.requests.Load() == 1 {
-			fleet.failureMode.Store(1)
-		} else {
-			fleet.failureMode.Store(0)
-		}
+	for _, mode := range []string{"500", "503", "disconnect"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			fleet := newSpokeFleet(t, 1)
+			project := fleet.projects[0]
+			fleet.refuse.Delete(project.UID)
+			fleet.claimFailure = mode == "500"
+			fleet.throttleClaims.Store(mode == "503")
+			fleet.claimDisconnect = mode == "disconnect"
+			for i := range 2 {
+				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
+				require.NoError(t, err)
+				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+				require.NoError(t, err)
+			}
+			fleet.pass(ctx, newSyncRetries(noJitter))
+			require.EqualValues(t, 3, fleet.requests.Load(), "one claim, one push, and one pull")
+			pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
+			require.NoError(t, err)
+			require.Len(t, pending, 2)
+			status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+			require.NoError(t, err)
+			require.NotNil(t, status.LastPullSuccessAt)
+		})
 	}
-	for i := range 2 {
-		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-		require.NoError(t, err)
-		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-		require.NoError(t, err)
-	}
-	fleet.pass(ctx, newSyncRetries(noJitter))
-	require.EqualValues(t, 3, fleet.requests.Load())
-	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, pending, 2)
 }
 
 func TestAcceptedClaimWaitKeepsPullSuccessful(t *testing.T) {

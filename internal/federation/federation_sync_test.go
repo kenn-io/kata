@@ -3846,7 +3846,11 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 			for _, code := range codes {
 				status = code
 				err = retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil)
-				require.NoError(t, err)
+				if code == http.StatusServiceUnavailable {
+					require.True(t, hubAskedToWait(err))
+				} else {
+					require.NoError(t, err)
+				}
 				requests, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 				require.NoError(t, err)
 				if !tc.remaining {

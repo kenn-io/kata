@@ -2609,14 +2609,14 @@ func retryPendingClaimsOnceWithFence(
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 				return err
 			}
-			if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
+			if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) {
 				if err != statusErr {
 					errs = append(errs, err)
 				}
-				continue
+				break
 			}
 			if noAnswer(err) {
-				continue
+				break
 			}
 			errs = append(errs, err)
 			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
@@ -2726,8 +2726,10 @@ func retryPendingClaim(
 			if !waiting && (statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict) {
 				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
 			}
-			if hubUnavailable(statusErr.StatusCode) && statusErr.RetryAfter > 0 {
-				message = pendingClaimRetryPrefix + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": " + message
+			if hubUnavailable(statusErr.StatusCode) {
+				if statusErr.RetryAfter > 0 {
+					message = pendingClaimRetryPrefix + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": " + message
+				}
 				if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {
 					return errors.Join(statusErr, markErr)
 				}
