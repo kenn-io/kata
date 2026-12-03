@@ -164,6 +164,34 @@ func TestPendingClaimReaskPreservesOrReplacesRequest(t *testing.T) {
 	require.Equal(t, params.Now, replacement.RequestedAt)
 }
 
+func TestQueuedClaimExpiresBeforeGrant(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	project, err := d.CreateProject(ctx, "queued-claim")
+	require.NoError(t, err)
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim", Author: "tester"})
+	require.NoError(t, err)
+	params := db.AcquireClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "timed", TTL: 5 * time.Minute, QueuedAge: 300 * time.Second}
+	_, err = d.AcquireClaim(ctx, params)
+	require.ErrorIs(t, err, db.ErrClaimRequestStale)
+	status, err := d.ClaimStatusReadOnly(ctx, project.ID, issue.UID, time.Now())
+	require.NoError(t, err)
+	require.False(t, status.Held)
+	params.QueuedAge = 299 * time.Second
+	params.Now = time.Now().UTC().Truncate(time.Millisecond)
+	result, err := d.AcquireClaim(ctx, params)
+	require.NoError(t, err)
+	require.True(t, result.Granted)
+	require.Equal(t, params.Now.Add(params.TTL), *result.Claim.ExpiresAt)
+	params.QueuedAge = 301 * time.Second
+	result, err = d.AcquireClaim(ctx, params)
+	require.NoError(t, err)
+	require.True(t, result.Granted)
+	params.Principal.Holder = "other"
+	_, err = d.AcquireClaim(ctx, params)
+	require.ErrorIs(t, err, db.ErrClaimDenied)
+}
+
 func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

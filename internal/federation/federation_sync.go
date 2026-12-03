@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1910,10 +1911,12 @@ func remoteEventFromEnvelope(ev api.EventEnvelope) db.RemoteEvent {
 
 // Runner quietly pulls every enabled spoke binding.
 type Runner struct {
-	DB          db.Storage
-	Credentials config.FederationCredentialStore
-	Opts        clientpkg.Opts
-	Interval    time.Duration
+	claimSweepMu    sync.Mutex
+	claimSweepAfter map[int64]int64
+	DB              db.Storage
+	Credentials     config.FederationCredentialStore
+	Opts            clientpkg.Opts
+	Interval        time.Duration
 	// Wake carries wakes that ask for a pass before the next interval: for
 	// every spoke, or for the spokes of the projects that changed. Nil leaves
 	// only the interval.
@@ -2061,7 +2064,15 @@ func (r *Runner) runOnce(
 	// creation, so the refused turn runs again after the others.
 	var awaiting []*awaitingMoveSource
 	for _, spoke := range spokes {
-		if err := setAsideStalePendingClaims(ctx, r.DB, spoke.binding.ProjectID, validateLease); err != nil {
+		r.claimSweepMu.Lock()
+		if r.claimSweepAfter == nil {
+			r.claimSweepAfter = make(map[int64]int64)
+		}
+		after := r.claimSweepAfter[spoke.binding.ProjectID]
+		sweepErr := setAsideStalePendingClaims(ctx, r.DB, spoke.binding.ProjectID, validateLease, &after, federationPollLimit)
+		r.claimSweepAfter[spoke.binding.ProjectID] = after
+		r.claimSweepMu.Unlock()
+		if err := sweepErr; err != nil {
 			errs = append(errs, err)
 		}
 		started := retries.version(spoke.binding.ProjectID)
@@ -2138,8 +2149,8 @@ func (r *Runner) runOnce(
 	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
 }
 
-func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID int64, validateLease func(context.Context) error) (err error) {
-	pending, err := store.ListPendingClaimRequests(ctx, projectID, federationPollLimit)
+func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID int64, validateLease func(context.Context) error, after *int64, limit int) (err error) {
+	pending, err := store.ListPendingClaimRequestsAfterID(ctx, projectID, *after, limit)
 	if err != nil {
 		return err
 	}
@@ -2165,6 +2176,11 @@ func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID
 			return err
 		}
 		rejected = true
+	}
+	if len(pending) < limit {
+		*after = 0
+	} else {
+		*after = pending[len(pending)-1].ID
 	}
 	return nil
 }
@@ -2693,7 +2709,6 @@ func retryPendingClaimsOnceWithFence(
 	return nil
 }
 
-const pendingClaimWaitLimit = 7 * 24 * time.Hour
 const pendingClaimRetryPrefix = "claim retry after "
 
 func pendingClaimRetryDelay(message string) time.Duration {
@@ -2763,11 +2778,10 @@ func retryPendingClaim(
 	remapToIncoming := binding.Role == db.FederationRoleSpoke && binding.RelayConfig != nil &&
 		incoming.HolderInstanceUID != store.InstanceUID()
 	req := ClaimRequest{
-		Holder:           upstream.Holder,
-		ClientKind:       upstream.ClientKind,
-		ClaimKind:        pending.ClaimKind,
-		Purpose:          pending.Purpose,
-		QueuedAgeSeconds: int64(max(0, now.Sub(pending.RequestedAt)) / time.Second),
+		Holder:     upstream.Holder,
+		ClientKind: upstream.ClientKind,
+		ClaimKind:  pending.ClaimKind,
+		Purpose:    pending.Purpose,
 	}
 	if pending.TTLSeconds != nil {
 		req.TTLSeconds = *pending.TTLSeconds
@@ -2775,7 +2789,10 @@ func retryPendingClaim(
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return false, err
 	}
-	resp, err := client.AcquireClaim(ctx, hubProjectID, pending.IssueUID, req)
+	req.QueuedAgeSeconds = max(1, db.ClaimAgeSeconds(time.Since(pending.RequestedAt)))
+	requestCtx, cancel := context.WithTimeout(ctx, db.ClaimTransitAllowance)
+	resp, err := client.AcquireClaim(requestCtx, hubProjectID, pending.IssueUID, req)
+	cancel()
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return false, leaseErr
 	}
@@ -2786,9 +2803,6 @@ func retryPendingClaim(
 			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
 			otherRefusal := statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 && statusErr.StatusCode != http.StatusForbidden && statusErr.StatusCode != http.StatusConflict && statusErr.StatusCode != http.StatusTooManyRequests && !waiting
 			waiting = waiting || otherRefusal
-			if waiting && !pending.AcceptedUpstream && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
-				return rejectPendingClaim(ctx, store, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
-			}
 			if !waiting && (statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict) {
 				return rejectPendingClaim(ctx, store, pending.RequestUID, statusErr.Error(), now)
 			}

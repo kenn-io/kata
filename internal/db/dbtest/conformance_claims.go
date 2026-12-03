@@ -452,6 +452,18 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	assert.Equal(t, otherPending.RequestUID, legacyRepeat.RequestUID)
 	assert.Empty(t, legacyRepeat.HolderInstanceUID)
 
+	page, err := store.ListPendingClaimRequestsAfterID(ctx, project.ID, 0, 2)
+	if err != nil {
+		return err
+	}
+	require.Len(t, page, 2)
+	lastPage, err := store.ListPendingClaimRequestsAfterID(ctx, project.ID, page[1].ID, 2)
+	if err != nil {
+		return err
+	}
+	require.Len(t, lastPage, 1)
+	assert.Equal(t, deletedPending.RequestUID, lastPage[0].RequestUID)
+
 	listed, err := store.ListPendingClaimRequests(ctx, project.ID, 0)
 	if err != nil {
 		return err

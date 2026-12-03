@@ -181,6 +181,8 @@ var (
 	ErrClaimRequired = errors.New("claim required")
 	// ErrClaimDenied reports that another holder owns the relevant claim.
 	ErrClaimDenied = errors.New("claim denied")
+	// ErrClaimRequestStale reports that a queued request waited past its limit.
+	ErrClaimRequestStale = errors.New("claim request is stale")
 	// ErrClaimNotHeld reports release or renew by a non-holder.
 	ErrClaimNotHeld = errors.New("claim not held")
 	// ErrClaimExpired reports that the caller's matching timed claim is stale.

@@ -3781,6 +3781,46 @@ func TestRunnerSetsAsideExpiredClaimBeforeCredentialGate(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
+func TestStaleClaimSweepAdvancesPastLiveClaims(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, _ := createPendingClaimRetrySpoke(t, spoke.DB, "claim-expiry-pages")
+	for _, holder := range []string{"first", "second"} {
+		params := pendingClaimParams(spoke.DB, project.ID, issue.UID, holder)
+		params.Now = time.Now().Add(-time.Hour)
+		_, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+		require.NoError(t, err)
+	}
+	params := pendingClaimParams(spoke.DB, project.ID, issue.UID, "timed")
+	params.ClaimKind, params.TTL, params.Now = "timed", 5*time.Minute, time.Now().Add(-6*time.Minute)
+	_, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	var after int64
+	for range 2 {
+		require.NoError(t, setAsideStalePendingClaims(ctx, spoke.DB, project.ID, nil, &after, 2))
+	}
+	count, err := spoke.DB.CountPendingClaims(ctx, project.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+}
+
+func TestPendingClaimRetryBoundsTransit(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-timeout")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.UID, "client")
+	params.Now = time.Now().Add(-time.Minute)
+	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	client := &Client{baseURL: "http://example.com", client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
+		_, ok := req.Context().Deadline()
+		require.True(t, ok)
+		return &http.Response{StatusCode: http.StatusConflict, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}}
+	_, err = retryPendingClaim(ctx, spoke.DB, client, 42, binding, pending, nil)
+	require.NoError(t, err)
+}
+
 func TestPendingClaimRetryHubAnswers(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -289,6 +289,8 @@ func handleClaimAcquire(
 	body api.ClaimActionBody,
 	principal db.ClaimPrincipal,
 ) (api.ClaimActionResponseBody, error) {
+	started := time.Now()
+	queuedAge := db.ClaimReceivedAge(body.QueuedAgeSeconds)
 	finishTransport, err := beginClaimFederationTransport(ctx, cfg, projectID)
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
@@ -310,6 +312,7 @@ func handleClaimAcquire(
 			TTL:       ttlDuration(body.TTLSeconds),
 			Purpose:   strings.TrimSpace(body.Purpose),
 			Now:       time.Now().UTC(),
+			QueuedAge: queuedAge,
 		})
 		if err != nil {
 			if errors.Is(err, db.ErrClaimDenied) {
@@ -334,9 +337,20 @@ func handleClaimAcquire(
 	if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
 		pendingPrincipal = incomingPrincipal
 	}
-	resp, err := remote.AcquireClaim(ctx, cred.HubProjectID, ref, forwardedClaimRequest(body, principal))
+	forwarded := forwardedClaimRequest(body, principal)
+	forwardCtx := ctx
+	cancel := func() {}
+	if queuedAge > 0 {
+		forwarded.QueuedAgeSeconds = db.ClaimAgeSeconds(queuedAge + time.Since(started))
+		forwardCtx, cancel = context.WithTimeout(ctx, db.ClaimTransitAllowance)
+	}
+	resp, err := remote.AcquireClaim(forwardCtx, cred.HubProjectID, ref, forwarded)
+	cancel()
 	if err != nil {
 		if isTransportClaimError(err) {
+			if queuedAge > 0 {
+				queuedAge += time.Since(started)
+			}
 			pending, enqueueErr := cfg.DB.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 				ProjectID: projectID,
 				IssueRef:  ref,
@@ -345,7 +359,7 @@ func handleClaimAcquire(
 				TTL:       ttlDuration(body.TTLSeconds),
 				Purpose:   strings.TrimSpace(body.Purpose),
 				Now:       time.Now().UTC(),
-				QueuedAge: time.Duration(min(max(body.QueuedAgeSeconds, 0), int64(24*60*60+1))) * time.Second,
+				QueuedAge: queuedAge,
 			})
 			if enqueueErr != nil {
 				return api.ClaimActionResponseBody{}, claimAPIError(enqueueErr)
@@ -1397,6 +1411,8 @@ func claimAPIError(err error) error {
 		return federationCredentialDenied()
 	case errors.Is(err, db.ErrClaimDenied):
 		return api.NewError(http.StatusConflict, "claim_denied", err.Error(), "", nil)
+	case errors.Is(err, db.ErrClaimRequestStale):
+		return api.NewError(http.StatusConflict, "claim_request_stale", err.Error(), "", nil)
 	case errors.Is(err, db.ErrClaimRequired):
 		return api.NewError(http.StatusConflict, "claim_required", err.Error(), "", nil)
 	case errors.Is(err, db.ErrClaimNotHeld):

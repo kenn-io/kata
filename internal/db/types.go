@@ -308,6 +308,7 @@ type AcquireClaimParams struct {
 	TTL       time.Duration
 	Purpose   string
 	Now       time.Time
+	QueuedAge time.Duration
 }
 
 // RenewClaimParams extends a live timed claim held by the same principal.

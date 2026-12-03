@@ -13,15 +13,39 @@ const (
 	MinTimedClaimTTL = time.Minute
 	// MaxTimedClaimTTL is the longest accepted timed claim lease.
 	MaxTimedClaimTTL = 24 * time.Hour
+	// ClaimTransitAllowance bounds one queued claim's network hop.
+	ClaimTransitAllowance = 10 * time.Second
 )
 
 // PendingClaimExpired reports whether a queued request has waited too long.
 func PendingClaimExpired(pending PendingClaimRequest, now time.Time) bool {
-	age := now.Sub(pending.RequestedAt)
-	if pending.ClaimKind == "hard" {
-		return age > 24*time.Hour
+	var ttl time.Duration
+	if pending.TTLSeconds != nil {
+		ttl = time.Duration(*pending.TTLSeconds) * time.Second
 	}
-	return pending.ClaimKind == "timed" && pending.TTLSeconds != nil && age >= time.Duration(*pending.TTLSeconds)*time.Second
+	return ClaimAgeExpired(pending.ClaimKind, ttl, now.Sub(pending.RequestedAt))
+}
+
+// ClaimAgeExpired reports whether a queued request has reached its limit.
+func ClaimAgeExpired(kind string, ttl, age time.Duration) bool {
+	return kind == "hard" && age > 24*time.Hour || kind == "timed" && ttl > 0 && age >= ttl
+}
+
+// ClaimReceivedAge adds the allowance for an incoming queued request.
+func ClaimReceivedAge(seconds int64) time.Duration {
+	seconds = min(max(seconds, 0), int64(24*60*60+1))
+	if seconds == 0 {
+		return 0
+	}
+	return time.Duration(seconds)*time.Second + ClaimTransitAllowance
+}
+
+// ClaimAgeSeconds rounds queued age up to whole seconds.
+func ClaimAgeSeconds(age time.Duration) int64 {
+	if age <= 0 {
+		return 0
+	}
+	return int64((min(age, 24*time.Hour+time.Second) + time.Second - 1) / time.Second)
 }
 
 // ClaimNow normalizes an optional caller timestamp for claim arbitration.

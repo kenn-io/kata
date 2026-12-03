@@ -405,6 +405,7 @@ type Storage interface {
 	ResolvePendingClaim(ctx context.Context, requestUID string, claim IssueClaim) error
 	RejectPendingClaim(ctx context.Context, requestUID, reason string, now time.Time) error
 	ListPendingClaimRequests(ctx context.Context, projectID int64, limit int) ([]PendingClaimRequest, error)
+	ListPendingClaimRequestsAfterID(ctx context.Context, projectID, afterID int64, limit int) ([]PendingClaimRequest, error)
 	ListPendingClaimRequestsForIssue(ctx context.Context, projectID int64, issueUID string, limit int) ([]PendingClaimRequest, error)
 	CountLiveClaims(ctx context.Context, projectID int64) (int64, error)
 	CountPendingClaims(ctx context.Context, projectID int64) (int64, error)

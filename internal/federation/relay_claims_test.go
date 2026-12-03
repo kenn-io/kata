@@ -165,7 +165,7 @@ func TestRelayPendingClaimPreservesQueuedAge(t *testing.T) {
 	leafRequests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, requests, 1, "leaf requests: %+v", leafRequests)
-	require.WithinDuration(t, queued, requests[0].RequestedAt, 2*time.Second)
+	require.False(t, requests[0].RequestedAt.After(queued.Add(-db.ClaimTransitAllowance)))
 	_, err = relay.store.(*sqlitestore.Store).ExecContext(ctx, `UPDATE pending_claim_requests SET requested_at = ? WHERE request_uid = ?`, time.Now().UTC().Add(-6*time.Minute).Format("2006-01-02T15:04:05.000Z"), requests[0].RequestUID)
 	require.NoError(t, err)
 	relayBinding, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: relay.project.ID, ExpectedHubURL: offlineURL, HubProjectID: relayBinding.HubProjectID, HubProjectUID: relayBinding.HubProjectUID, TargetHubURL: root.http.URL})
@@ -175,6 +175,85 @@ func TestRelayPendingClaimPreservesQueuedAge(t *testing.T) {
 	status, err := root.store.ClaimStatusReadOnly(ctx, root.project.ID, issue.UID, time.Now().UTC())
 	require.NoError(t, err)
 	require.False(t, status.Held)
+}
+
+func TestRelayRejectsClaimExpiredInTransit(t *testing.T) {
+	ctx := t.Context()
+	root, _, leaf, issue := newRelayClaimChain(t)
+	raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "timed", TTLSeconds: 300, QueuedAgeSeconds: 299})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease/actions/acquire", leaf.http.URL, leaf.project.ID, issue.UID), bytes.NewReader(raw))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+leaf.userToken)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	status, err := root.store.ClaimStatusReadOnly(ctx, root.project.ID, issue.UID, time.Now().UTC())
+	require.NoError(t, err)
+	require.False(t, status.Held)
+}
+
+func TestHubQueuedHardClaimBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		age    int64
+		status int
+	}{
+		{86390, http.StatusOK},
+		{86391, http.StatusConflict},
+	} {
+		t.Run(fmt.Sprint(tc.age), func(t *testing.T) {
+			root, _, _, issue := newRelayClaimChain(t)
+			raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "hard", QueuedAgeSeconds: tc.age})
+			require.NoError(t, err)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease/actions/acquire", root.http.URL, root.project.ID, issue.UID), bytes.NewReader(raw))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+root.userToken)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = resp.Body.Close() })
+			require.Equal(t, tc.status, resp.StatusCode)
+		})
+	}
+}
+
+func TestQueuedAgeAccumulatesAcrossRelayForwards(t *testing.T) {
+	ctx := t.Context()
+	_, relay, leaf, issue := newRelayClaimChain(t)
+	age := make(chan int64, 1)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body api.ClaimActionBody
+		require.NoError(t, json.UnmarshalRead(r.Body, &body))
+		age <- body.QueuedAgeSeconds
+		w.WriteHeader(http.StatusConflict)
+	}))
+	t.Cleanup(hub.Close)
+	binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+	require.NoError(t, err)
+	_, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: relay.project.ID, ExpectedHubURL: binding.HubURL, HubProjectID: binding.HubProjectID, HubProjectUID: binding.HubProjectUID, TargetHubURL: hub.URL})
+	require.NoError(t, err)
+	credential := relay.credential
+	credential.HubURL = hub.URL
+	require.NoError(t, relay.credentials.StoreFederationCredential(ctx, relay.project.UID, credential))
+	raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "timed", TTLSeconds: 300, QueuedAgeSeconds: 100})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease/actions/acquire", leaf.http.URL, leaf.project.ID, issue.UID), bytes.NewReader(raw))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+leaf.userToken)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	var received int64
+	select {
+	case received = <-age:
+	default:
+		t.Fatal("hub did not receive the request")
+	}
+	require.GreaterOrEqual(t, received, int64(120))
 }
 
 func TestRelayPendingClaimRetainsIncomingLeafHolder(t *testing.T) {

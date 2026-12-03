@@ -28,6 +28,32 @@ func TestPendingClaimExpired(t *testing.T) {
 	}
 }
 
+func TestClaimReceivedAgeBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		kind    string
+		ttl     time.Duration
+		seconds int64
+		expired bool
+	}{
+		{"timed", 5 * time.Minute, 289, false},
+		{"timed", 5 * time.Minute, 290, true},
+		{"hard", 0, 86390, false},
+		{"hard", 0, 86391, true},
+		{"timed", time.Minute, 0, false},
+		{"hard", 0, 1 << 62, true},
+	} {
+		assert.Equal(t, tc.expired, ClaimAgeExpired(tc.kind, tc.ttl, ClaimReceivedAge(tc.seconds)))
+	}
+}
+
+func TestClaimAgeAccumulatesPerHop(t *testing.T) {
+	age := 2 * time.Minute
+	for range 2 {
+		age = ClaimReceivedAge(ClaimAgeSeconds(age))
+	}
+	assert.Equal(t, 140*time.Second, age)
+}
+
 func TestSameClaimGateHolderPreservesLegacyClientKindCompatibility(t *testing.T) {
 	claim := IssueClaim{Holder: "worker", HolderInstanceUID: "instance", ClientKind: "old-cli"}
 	for _, clientKind := range []string{"new-cli", "host:v1", "spoke-host:v1:caller-controlled"} {

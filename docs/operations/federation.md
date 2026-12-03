@@ -783,7 +783,10 @@ lease request for up to one hour. A fresh `401`,
 `429` can appear in sync status. Kata sets aside a queued hard claim after it
 has waited more than 24 hours, and a timed claim once it has waited its requested
 TTL. Retries and relay handoffs retain the wait once the queuing spoke and every
-relay on its path run the new version. Upgrade relays first, then spokes. Each
+relay on its path run the new version. Kata reserves 10 seconds per hop for
+transit and rounds each wait up to a whole second, so a queued request can be
+set aside before its limit.
+Upgrade relays first, then spokes. Each
 Kata sets aside requests pending when it upgrades to schema 58; an active
 requester can ask again. Setting aside a request is local and does not cancel it: a
 forwarding hub may still hold a request it accepted before a lost response and

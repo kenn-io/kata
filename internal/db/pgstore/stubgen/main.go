@@ -76,23 +76,23 @@ var alreadyImplemented = map[string]bool{
 	"PrepareSetupFinished":  true, // setup_finished.go
 	"CompleteSetupFinished": true, // setup_finished.go
 
-	"ClaimScreenView":     true, // store.go
-	"ReleaseScreenView":   true, // store.go
-	"ObserveCronRun":      true,
-	"IssuePlanningDates":  true,
-	"CronRun":             true,
-	"ListCronRuns":        true,
-	"ReadFederation":      true, // federation_read.go
-	"PutCronJob":          true,
-	"PutCronWorkflow":     true,
-	"CronJob":             true,
-	"CronWorkflow":        true,
+	"ClaimScreenView":      true, // store.go
+	"ReleaseScreenView":    true, // store.go
+	"ObserveCronRun":       true,
+	"IssuePlanningDates":   true,
+	"CronRun":              true,
+	"ListCronRuns":         true,
+	"ReadFederation":       true, // federation_read.go
+	"PutCronJob":           true,
+	"PutCronWorkflow":      true,
+	"CronJob":              true,
+	"CronWorkflow":         true,
 	"CronWorkflowMetadata": true,
-	"ListCronJobs":        true,
-	"ListCronWorkflows":   true,
-	"ExportCronJobs":      true,
-	"ExportCronWorkflows": true,
-	"ExportCronRuns":      true,
+	"ListCronJobs":         true,
+	"ListCronWorkflows":    true,
+	"ExportCronJobs":       true,
+	"ExportCronWorkflows":  true,
+	"ExportCronRuns":       true,
 
 	"AcceptRelayDeliveries":    true, // native relay storage
 	"AckRelayDeliveries":       true, // native relay storage
@@ -314,6 +314,7 @@ var alreadyImplemented = map[string]bool{
 	"ListIssueContent":                     true, // discovery.go
 	"ListIssues":                           true, // issues.go
 	"ListPendingClaimRequests":             true, // claims_pending.go
+	"ListPendingClaimRequestsAfterID":      true, // claims_pending.go
 	"ListPendingClaimRequestsForIssue":     true, // claims_pending.go
 	"ListProjects":                         true, // projects.go
 	"ListProjectsIncludingArchived":        true, // projects.go

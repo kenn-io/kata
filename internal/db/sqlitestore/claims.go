@@ -64,6 +64,9 @@ func (d *Store) AcquireClaim(ctx context.Context, p db.AcquireClaimParams) (db.L
 		if !errors.Is(err, db.ErrNotFound) {
 			return leaseOutcome{}, err
 		}
+		if db.ClaimAgeExpired(p.ClaimKind, p.TTL, p.QueuedAge) {
+			return leaseOutcome{}, db.ErrClaimRequestStale
+		}
 
 		claimUID, err := katauid.New()
 		if err != nil {
@@ -502,6 +505,24 @@ func (d *Store) ListPendingClaimRequests(ctx context.Context, projectID int64, l
 		return nil, fmt.Errorf("list pending claim requests rows: %w", err)
 	}
 	return out, nil
+}
+
+// ListPendingClaimRequestsAfterID reads one stable page of open requests.
+func (d *Store) ListPendingClaimRequestsAfterID(ctx context.Context, projectID, afterID int64, limit int) ([]db.PendingClaimRequest, error) {
+	rows, err := d.QueryContext(ctx, pendingClaimRequestSelect+` WHERE project_id = ? AND rejected_at IS NULL AND resolved_at IS NULL AND id > ? ORDER BY id LIMIT ?`, projectID, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending claim requests: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var pending []db.PendingClaimRequest
+	for rows.Next() {
+		request, err := scanPendingClaimRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		pending = append(pending, request)
+	}
+	return pending, rows.Err()
 }
 
 // ListPendingClaimRequestsForIssue returns unresolved pending claim requests for an issue.
