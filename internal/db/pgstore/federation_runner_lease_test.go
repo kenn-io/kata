@@ -4,14 +4,77 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+type runnerLockTracer struct {
+	attempts atomic.Int32
+	standby  chan struct{}
+}
+
+func (t *runnerLockTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "pg_try_advisory_lock") && t.attempts.Add(1) == 2 {
+		close(t.standby)
+	}
+	return ctx
+}
+
+func (*runnerLockTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestFederationRunnerLeaseReportsStandby(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	ctx := t.Context()
+	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+	leader, err := Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, leader.Close()) })
+	release, _, err := leader.AcquireFederationRunnerLease(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, release()) })
+
+	config, err := pgx.ParseConfig(dsn)
+	require.NoError(t, err)
+	tracer := &runnerLockTracer{standby: make(chan struct{})}
+	config.Tracer = tracer
+	pool := stdlib.OpenDB(*config)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	standby := &Store{DB: pool, schema: leader.schema, federationLease: &federationRunnerLeaseState{}}
+	standbyCtx, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	result := make(chan struct {
+		waited bool
+		err    error
+	}, 1)
+	go func() {
+		_, waited, err := standby.AcquireFederationRunnerLease(standbyCtx)
+		result <- struct {
+			waited bool
+			err    error
+		}{waited, err}
+	}()
+	select {
+	case <-tracer.standby:
+	case <-time.After(5 * time.Second):
+		t.Fatal("standby did not retry the held lock")
+	}
+	cancel()
+	got := <-result
+	assert.ErrorIs(t, got.err, context.Canceled)
+	assert.True(t, got.waited, "the store must report the completed standby check")
+}
 
 func TestFederationRunnerLeaseRetryClassification(t *testing.T) {
 	t.Parallel()
@@ -44,7 +107,7 @@ func TestFederationRunnerLeaseReturnsPermanentConnectionFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
-	release, err := store.AcquireFederationRunnerLease(ctx)
+	release, _, err := store.AcquireFederationRunnerLease(ctx)
 	assert.Nil(t, release)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reserve postgres federation runner lease connection")
@@ -60,7 +123,7 @@ func TestFederationRunnerLeaseReleaseAfterQueryCancellation(t *testing.T) {
 	store, err := Open(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	release, err := store.AcquireFederationRunnerLease(ctx)
+	release, _, err := store.AcquireFederationRunnerLease(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = release() })
 	conn := store.federationLease.conn
