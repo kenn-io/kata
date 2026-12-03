@@ -81,9 +81,6 @@ func TestServiceCloseActorSubject(t *testing.T) {
 					} else {
 						assert.Equal(t, subject, payload["actor_subject"])
 					}
-					mismatch := request(path, body, "different-subject", true)
-					require.Equal(t, http.StatusConflict, mismatch.Code, mismatch.Body.String())
-					assert.Contains(t, mismatch.Body.String(), "idempotency_mismatch")
 					retry := request(path, body, subject, true)
 					require.Equal(t, http.StatusOK, retry.Code, retry.Body.String())
 					var replay struct {

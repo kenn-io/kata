@@ -1323,27 +1323,13 @@ func TestCloseParentHint_ConcurrentStores(t *testing.T) {
 	})
 }
 
-type subjectReceiptStore struct {
-	db.Storage
-	addSubject bool
-}
-
-func (s *subjectReceiptStore) LookupIssueMutationIdempotencyByIssue(ctx context.Context, issueUID, eventType, key string, since time.Time) (*db.IdempotencyMatch, error) {
-	match, err := s.Storage.LookupIssueMutationIdempotencyByIssue(ctx, issueUID, eventType, key, since)
-	if match != nil && s.addSubject {
-		match.Event.Payload = `{"actor_subject":"member-a"}`
-	}
-	return match, err
-}
-
 func TestCloseIssue_LegacyReceiptReplaysForHost(t *testing.T) {
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "example-workspace")
 	require.NoError(t, err)
 	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "close me", Author: "setup"})
 	require.NoError(t, err)
-	store := &subjectReceiptStore{Storage: d.db}
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: d.now})
+	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { _ = server.Close() })
 	body := `{"reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`
 	request := func(principal daemon.Principal, body string) *httptest.ResponseRecorder {
@@ -1377,7 +1363,4 @@ func TestCloseIssue_LegacyReceiptReplaysForHost(t *testing.T) {
 	require.Equal(t, original.Event.UID, replay.Event.UID)
 	changed := request(host, strings.Replace(body, "wontfix", "done", 1))
 	assertAPIError(t, changed.Code, changed.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
-	store.addSubject = true
-	subjectReceipt := request(host, body)
-	assertAPIError(t, subjectReceipt.Code, subjectReceipt.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
 }

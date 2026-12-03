@@ -79,7 +79,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
 			actorSubject = principal.Subject
 		}
-		idempotencyFingerprint, legacyFingerprint := "", ""
+		idempotencyFingerprint := ""
 		includeDeleted := db.IncludeDeletedNo
 		if in.IdempotencyKey != "" {
 			// Receipts remain replayable after a soft delete.
@@ -90,8 +90,6 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if in.IdempotencyKey != "" {
-			idempotencyFingerprint = closeIdempotencyFingerprint(issue.UID, in.Ref, actor, actorSubject, in.Body.Reason, in.Body.Message, in.Body.Source, in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
-			legacyFingerprint = closeIdempotencyFingerprint(issue.UID, in.Ref, actor, "", in.Body.Reason, in.Body.Message, in.Body.Source, in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
 			// A close key keeps one lock across project moves and still
 			// serializes project-key collisions with another issue. Receipt
 			// lookup below remains scoped to the resolved issue and project.
@@ -105,11 +103,19 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, err
 			}
 			if match != nil {
-				return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint, legacyFingerprint)
+				idempotencyFingerprint = closeIdempotencyFingerprint(
+					issue.UID, in.Ref, actor, in.Body.Reason, in.Body.Message, in.Body.Source,
+					in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
+				return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint)
 			}
 		}
 		if issue.DeletedAt != nil {
 			return nil, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+		}
+		if in.IdempotencyKey != "" {
+			idempotencyFingerprint = closeIdempotencyFingerprint(
+				issue.UID, in.Ref, actor, in.Body.Reason, in.Body.Message, in.Body.Source,
+				in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
 		}
 		if selection := in.Body.TranscriptSelection; selection != nil && selection.ProjectID > 0 && selection.ProjectID != issue.ProjectID {
 			return nil, api.NewError(409, "issue_moved", "issue moved to another project before the close", "resolve the issue in its current project and retry", nil)
@@ -250,7 +256,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 						cfg.Publish().EventsByProject(events)
 						captureCoreAction(ctx, cfg, "issue_closed", in.Surface)
 					}
-					return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint, legacyFingerprint)
+					return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint)
 				}
 			}
 			if errors.Is(err, db.ErrAttachmentEvidence) {
@@ -296,7 +302,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// before returning a plain no-op response.
 		if !changed && in.IdempotencyKey != "" {
 			reuse, err := tryCloseIdempotencyMatch(
-				ctx, cfg, issue, in.IdempotencyKey, idempotencyFingerprint, legacyFingerprint)
+				ctx, cfg, issue, in.IdempotencyKey, idempotencyFingerprint)
 			if err != nil {
 				return nil, err
 			}
@@ -397,7 +403,7 @@ func tryCloseIdempotencyMatch(
 	ctx context.Context,
 	cfg ServerConfig,
 	issue db.Issue,
-	key, fingerprint, legacyFingerprint string,
+	key, fingerprint string,
 ) (*api.MutationResponse, error) {
 	match, err := lookupCloseIdempotencyMatchForIssue(ctx, cfg, issue, key)
 	if err != nil {
@@ -406,7 +412,7 @@ func tryCloseIdempotencyMatch(
 	if match == nil {
 		return nil, nil
 	}
-	return closeIdempotencyResponse(ctx, cfg, match, fingerprint, legacyFingerprint)
+	return closeIdempotencyResponse(ctx, cfg, match, fingerprint)
 }
 
 // lookupCloseIdempotencyMatchForIssue prioritizes this issue's stable receipt,
@@ -438,7 +444,7 @@ func lookupCloseIdempotencyMatch(
 }
 
 func closeIdempotencyResponse(
-	ctx context.Context, cfg ServerConfig, match *db.IdempotencyMatch, fingerprint, legacyFingerprint string,
+	ctx context.Context, cfg ServerConfig, match *db.IdempotencyMatch, fingerprint string,
 ) (*api.MutationResponse, error) {
 	current, err := cfg.DB.IssueByID(ctx, match.IssueID)
 	if err != nil {
@@ -456,9 +462,7 @@ func closeIdempotencyResponse(
 	if err := authorizeIssueScopedIssue(ctx, cfg.DB, current); err != nil {
 		return nil, err
 	}
-	// Legacy receipts predate subject binding. Remove this once all pre-0.80.0
-	// receipts have aged out of the seven-day idempotency window.
-	if match.Fingerprint != fingerprint && (match.Fingerprint != legacyFingerprint || !receiptHasNoSubject(match.Event.Payload)) {
+	if match.Fingerprint != fingerprint {
 		return nil, api.NewError(409, "idempotency_mismatch",
 			"idempotency key matched a prior close with a different fingerprint",
 			"use a fresh key or send the exact original close request", nil)
@@ -477,14 +481,6 @@ func closeIdempotencyResponse(
 	out.Body.OriginalEvent = original
 	out.Body.Reused = true
 	return out, nil
-}
-
-func receiptHasNoSubject(payload string) bool {
-	var fields struct {
-		Subject    string `json:"actor_subject"`
-		SubjectB64 string `json:"actor_subject_b64"`
-	}
-	return json.Unmarshal([]byte(payload), &fields) == nil && fields.Subject == "" && fields.SubjectB64 == ""
 }
 
 func scopedCloseRefusal(ctx context.Context, unrestricted, scoped string) string {
@@ -619,7 +615,7 @@ func scopedMutationEvents(
 }
 
 func closeIdempotencyFingerprint(
-	issueUID, requestRef, actor, actorSubject, reason, message, source string,
+	issueUID, requestRef, actor, reason, message, source string,
 	evidence []api.Evidence,
 	dryRun bool,
 	ifMatchRev *int64,
@@ -631,23 +627,20 @@ func closeIdempotencyFingerprint(
 	if ref != nil {
 		session = &transcript.Transcript{Agent: ref.Agent, SessionID: ref.SessionID}
 	}
-	subject, subjectB64 := db.CloseActorSubjectFields(actorSubject)
 	encoded, _ := json.Marshal(struct {
-		IssueUID        string                 `json:"issue_uid"`
-		RequestRef      string                 `json:"request_ref"`
-		Actor           string                 `json:"actor"`
-		ActorSubject    string                 `json:"actor_subject,omitempty"`
-		ActorSubjectB64 string                 `json:"actor_subject_b64,omitempty"`
-		Reason          string                 `json:"reason"`
-		Message         string                 `json:"message"`
-		Source          string                 `json:"source"`
-		Evidence        []api.Evidence         `json:"evidence"`
-		DryRun          bool                   `json:"dry_run"`
-		IfMatchRev      *int64                 `json:"if_match_revision"`
-		Transcript      *transcript.Transcript `json:"transcript,omitempty"`
+		IssueUID   string                 `json:"issue_uid"`
+		RequestRef string                 `json:"request_ref"`
+		Actor      string                 `json:"actor"`
+		Reason     string                 `json:"reason"`
+		Message    string                 `json:"message"`
+		Source     string                 `json:"source"`
+		Evidence   []api.Evidence         `json:"evidence"`
+		DryRun     bool                   `json:"dry_run"`
+		IfMatchRev *int64                 `json:"if_match_revision"`
+		Transcript *transcript.Transcript `json:"transcript,omitempty"`
 	}{
 		IssueUID: issueUID, RequestRef: requestRef,
-		Actor: actor, ActorSubject: subject, ActorSubjectB64: subjectB64, Reason: reason, Message: message,
+		Actor: actor, Reason: reason, Message: message,
 		Source: source, Evidence: evidence, DryRun: dryRun, IfMatchRev: ifMatchRev,
 		Transcript: session,
 	})

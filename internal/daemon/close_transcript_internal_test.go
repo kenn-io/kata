@@ -27,22 +27,6 @@ func TestCloseTranscript_AbsentPreservesLegacyRetryFingerprint(t *testing.T) {
 	encoded, err := json.Marshal(legacy)
 	require.NoError(t, err)
 	sum := sha256.Sum256(encoded)
-	got := closeIdempotencyFingerprint(legacy.IssueUID, legacy.RequestRef, legacy.Actor, "", legacy.Reason, legacy.Message, legacy.Source, legacy.Evidence, legacy.DryRun, legacy.IfMatchRev, nil)
+	got := closeIdempotencyFingerprint(legacy.IssueUID, legacy.RequestRef, legacy.Actor, legacy.Reason, legacy.Message, legacy.Source, legacy.Evidence, legacy.DryRun, legacy.IfMatchRev, nil)
 	require.Equal(t, hex.EncodeToString(sum[:]), got)
-}
-
-func TestReceiptHasNoSubject(t *testing.T) {
-	for _, tc := range []struct {
-		payload string
-		want    bool
-	}{
-		{``, false},
-		{`{}`, true},
-		{`{"reason":"done"}`, true},
-		{`{"actor_subject":"member-a"}`, false},
-		{`{"actor_subject_b64":"YmFk/w=="}`, false},
-		{`{"actor_subject":`, false},
-	} {
-		t.Run(tc.payload, func(t *testing.T) { require.Equal(t, tc.want, receiptHasNoSubject(tc.payload)) })
-	}
 }

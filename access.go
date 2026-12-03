@@ -18,8 +18,6 @@ var ErrAccessDenied = errors.New("kata: access denied")
 // on every request. A close records a nonempty Subject in exactly one of
 // actor_subject or actor_subject_b64. Scoped readers get neither field.
 // Hosts should keep Subject short; Kata copies it into each close event unbounded.
-// Federation carries the payload to peers. Readers must verify event origin
-// before treating the subject as an identity from their own host.
 // Actor is the display snapshot Kata records on mutations instead of accepting
 // an actor from request data.
 type Principal struct {
