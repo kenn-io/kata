@@ -60,11 +60,8 @@ func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string
 			}
 		}
 		zone, zoneErr := recurrenceclient.ResolveZone(in.Zone, in.Recurrence.Zone(), issueZone, daemonZone, localZone)
-		switch {
-		case errors.Is(zoneErr, recurrenceclient.ErrLocalZone):
+		if errors.Is(zoneErr, recurrenceclient.ErrLocalZone) {
 			return nil, &mutationPreflightError{errors.New(`"Local" is not an IANA zone; enter a name like Europe/Paris`)}
-		case zoneErr != nil:
-			return nil, &mutationPreflightError{errors.New("no timezone known for this recurrence; enter an IANA zone like Europe/Paris")}
 		}
 		terms := in.Terms
 		terms.Zone = zone

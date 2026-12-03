@@ -83,7 +83,7 @@
   )
   let keepNote = $derived(
     enabled && !locked && keep === null && retainCount === undefined
-      ? `Blank keeps backups for ${age(settings?.backup.retain || '720h')}.`
+      ? `Blank keeps backups for ${settings?.backup.retain || '720h'}.`
       : undefined,
   )
   let zones = $derived(timeZoneOptions())
@@ -104,14 +104,6 @@
 
   function count(retain: string): number | undefined {
     return /^\s*\d+\s*$/.test(retain) && Number(retain) > 0 ? Number(retain) : undefined
-  }
-
-  function age(retain: string): string {
-    const hours = /^(\d+)h(?:0m(?:0s)?)?$/.exec(retain.trim())
-    if (!hours) return retain
-    const value = Number(hours[1])
-    if (value % 24 !== 0) return value === 1 ? '1 hour' : `${value} hours`
-    return value === 24 ? '1 day' : `${value / 24} days`
   }
 
   function timeZoneOptions(): TypeaheadOption[] {
@@ -231,10 +223,7 @@
     const failure = response?.data as
       | { error?: { message?: string; data?: { field?: unknown } } }
       | undefined
-    const message = failure?.error?.message
-    error = message
-      ? message.charAt(0).toUpperCase() + message.slice(1) + (/[.!?]$/.test(message) ? '' : '.')
-      : "Couldn't save. Try again."
+    error = failure?.error?.message || "Couldn't save. Try again."
     const field = failure?.error?.data?.field
     refused = typeof field === 'string' ? field : undefined
   }
@@ -259,7 +248,6 @@
       icon={errorIcon}
       message={part === 'general' ? "Couldn't load the time zone." : "Couldn't load backups."}
     />
-    <Button label="Try again" onclick={() => void load()} />
   {/if}
 {/snippet}
 

@@ -906,6 +906,18 @@
       {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
         <p class="mutation-message" role="alert">{mutationMessage}</p>
       {/if}
+      {#snippet daemonSettings(part: 'general' | 'backups')}
+        {#if daemonSettingsAvailable}
+          {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+            <DaemonSettings
+              {part}
+              postFetch={searchSettingsPostFetch}
+              authorized={canAdministerDaemon}
+              onSaved={onDaemonSettingsSaved}
+            />
+          {/key}
+        {/if}
+      {/snippet}
       {#if daemonRoute}
         <SettingsView
           active={settingsSection}
@@ -916,30 +928,8 @@
           backupsAvailable={daemonSettingsAvailable}
           onSelect={openSettingsSection}
         >
-          {#snippet general()}
-            {#if daemonSettingsAvailable}
-              {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
-                <DaemonSettings
-                  part="general"
-                  postFetch={searchSettingsPostFetch}
-                  authorized={canAdministerDaemon}
-                  onSaved={onDaemonSettingsSaved}
-                />
-              {/key}
-            {/if}
-          {/snippet}
-          {#snippet backups()}
-            {#if daemonSettingsAvailable}
-              {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
-                <DaemonSettings
-                  part="backups"
-                  postFetch={searchSettingsPostFetch}
-                  authorized={canAdministerDaemon}
-                  onSaved={onDaemonSettingsSaved}
-                />
-              {/key}
-            {/if}
-          {/snippet}
+          {#snippet general()}{@render daemonSettings('general')}{/snippet}
+          {#snippet backups()}{@render daemonSettings('backups')}{/snippet}
           {#snippet search()}
             {#key activeDaemonID ?? 'direct'}
               <SearchSettings

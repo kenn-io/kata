@@ -40,15 +40,11 @@ func registerDaemonSettingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := authorize(ctx); err != nil {
 			return nil, err
 		}
-		previous, err := cfg.DaemonSettings.Status(ctx)
-		if err != nil {
-			return nil, internalAPIError(err)
-		}
 		settings, err := cfg.DaemonSettings.Save(ctx, in.Body)
 		if err != nil {
 			return nil, internalAPIError(err)
 		}
-		if cfg.Broadcaster != nil && (in.Body.Timezone != nil || previous.Timezone != settings.Timezone) {
+		if cfg.Broadcaster != nil && in.Body.Timezone != nil {
 			cfg.Broadcaster.Broadcast(NewResetMsg(0, 0))
 		}
 		return &struct{ Body api.DaemonSettings }{Body: settings}, nil

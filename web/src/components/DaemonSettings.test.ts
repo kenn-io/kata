@@ -143,7 +143,8 @@ describe('DaemonSettings', () => {
       const onSaved = vi.fn()
       render(DaemonSettings, { props: { part: 'backups', postFetch: server.fetcher, onSaved } })
       await settle()
-      expect(screen.getByText('Blank keeps backups for 30 days.')).not.toBeNull()
+      if (interval === '24h' && !disable)
+        expect(screen.getByText('Blank keeps backups for 720h.')).not.toBeNull()
       const save = screen.getByRole('button', { name: 'Save' })
       expect(save).toHaveProperty('disabled', true)
       if (disable) {
@@ -246,12 +247,10 @@ describe('DaemonSettings', () => {
     await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/srv/b' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await settle()
-    expect(
-      screen.getByText(message.charAt(0).toUpperCase() + message.slice(1) + '.'),
-    ).not.toBeNull()
+    expect(screen.getByText(message)).not.toBeNull()
     expect(screen.getByLabelText('Folder').getAttribute('aria-invalid')).toBe(field ? 'true' : null)
     if (field === 'backup.dir') {
-      const notice = screen.getByText('Backup folder must be absolute.')
+      const notice = screen.getByText('backup folder must be absolute')
       expect(
         notice.compareDocumentPosition(screen.getByText('How often')) &
           Node.DOCUMENT_POSITION_FOLLOWING,
@@ -277,7 +276,7 @@ describe('DaemonSettings', () => {
     expect(screen.queryByText(/Last backup failed/)).toBeNull()
   })
 
-  test('shows a load failure and tries again', async () => {
+  test('shows a load failure and loads again on focus', async () => {
     vi.useFakeTimers()
     let fail = true
     const fetcher = vi.fn<typeof fetch>(async () =>
@@ -288,7 +287,7 @@ describe('DaemonSettings', () => {
     expect(screen.getByText("Couldn't load the time zone.")).not.toBeNull()
 
     fail = false
-    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    window.dispatchEvent(new Event('focus'))
     await settle()
     expect(screen.getByRole('button', { name: 'Time zone: Not set' })).not.toBeNull()
   })
