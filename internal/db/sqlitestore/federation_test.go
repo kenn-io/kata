@@ -633,6 +633,10 @@ func TestResetFederatedProjectIgnoresRejectedPendingClaims(t *testing.T) {
 	dbtest.RunFederationResetIgnoresRejectedPendingClaims(t, d)
 }
 
+func TestFederationClaimCleanupUpdatesSnapshot(t *testing.T) {
+	dbtest.RunFederationClaimCleanupUpdatesSnapshot(t, openTestDB(t))
+}
+
 func TestResetFederatedProjectIfNoPendingPushIgnoresUnsupportedLocalEvents(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)

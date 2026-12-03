@@ -1470,8 +1470,21 @@ AND NOT EXISTS (
 	if _, err := tx.ExecContext(ctx, `DELETE FROM pending_claim_requests WHERE issue_id = ANY($1::bigint[])`, unreferenced); err != nil {
 		return mapSQLError(err, nil)
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM issues WHERE id = ANY($1::bigint[])`, unreferenced)
-	return mapSQLError(err, nil)
+	if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = ANY($1::bigint[])`, unreferenced); err != nil {
+		return mapSQLError(err, nil)
+	}
+	var project db.Project
+	if err := tx.QueryRowContext(ctx, `SELECT id,uid,name FROM projects WHERE id=$1`, m.projectID).Scan(&project.ID, &project.UID, &project.Name); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if err := lockEventSequenceTx(ctx, tx); err != nil {
+		return err
+	}
+	var cursor int64
+	if err := tx.QueryRowContext(ctx, `SELECT nextval(pg_get_serial_sequence('events','id')::regclass)`).Scan(&cursor); err != nil {
+		return err
+	}
+	return db.RecordFederationProjectUIReset(ctx, tx, project, cursor)
 }
 
 func nonEmptyFederationTime(value string) string {

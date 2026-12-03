@@ -2480,7 +2480,14 @@ func (r *Runner) runSpoke(
 	}
 	retryReason, _, _ := classifySyncRetry(syncErr)
 	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
-		if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
+		claimCtx, resets := db.WithFederationMoveResetCapture(ctx)
+		err := retryPendingClaimsOnceWithFence(claimCtx, r.DB, binding, cred, opts, validateLease)
+		if onPulledEvents != nil {
+			for _, reset := range resets.Resets {
+				onPulledEvents(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
+			}
+		}
+		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 				return false, false, identity, err
 			}
@@ -2555,6 +2562,7 @@ func retryPendingClaimsOnceWithFence(
 		return nil
 	}
 	if strings.TrimSpace(creds.Capabilities) != "" && !federationCredentialHasCapability(creds.Capabilities, "claim") {
+		rejected := false
 		for _, req := range pending {
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
@@ -2563,6 +2571,12 @@ func retryPendingClaimsOnceWithFence(
 				if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", time.Now().UTC()); err != nil {
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
+				rejected = true
+			}
+		}
+		if rejected {
+			if err := store.MaterializeFederatedProject(ctx, binding.ProjectID); err != nil {
+				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
 		}
 		pending = slices.DeleteFunc(pending, func(req db.PendingClaimRequest) bool {
@@ -2719,13 +2733,10 @@ func retryPendingClaim(
 			otherRefusal := statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 && statusErr.StatusCode != http.StatusForbidden && statusErr.StatusCode != http.StatusConflict && statusErr.StatusCode != http.StatusTooManyRequests && !waiting
 			waiting = waiting || otherRefusal
 			if waiting && !pending.AcceptedUpstream && now.Sub(pending.RequestedAt) >= pendingClaimWaitLimit {
-				if err := store.RejectPendingClaim(ctx, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now); err != nil {
-					return err
-				}
-				return store.MaterializeFederatedProject(ctx, binding.ProjectID)
+				return rejectPendingClaim(ctx, store, binding.ProjectID, pending.RequestUID, "waited 7 days: "+statusErr.Error(), now)
 			}
 			if !waiting && (statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict) {
-				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
+				return rejectPendingClaim(ctx, store, binding.ProjectID, pending.RequestUID, statusErr.Error(), now)
 			}
 			if hubUnavailable(statusErr.StatusCode) {
 				if statusErr.RetryAfter > 0 {
@@ -2762,7 +2773,14 @@ func retryPendingClaim(
 		}
 		return store.ResolvePendingClaim(ctx, pending.RequestUID, resolved)
 	}
-	return store.RejectPendingClaim(ctx, pending.RequestUID, "lease denied by hub", now)
+	return rejectPendingClaim(ctx, store, binding.ProjectID, pending.RequestUID, "lease denied by hub", now)
+}
+
+func rejectPendingClaim(ctx context.Context, store db.Storage, projectID int64, requestUID, reason string, now time.Time) error {
+	if err := store.RejectPendingClaim(ctx, requestUID, reason, now); err != nil {
+		return err
+	}
+	return store.MaterializeFederatedProject(ctx, projectID)
 }
 
 func federationCredentialHasCapability(capabilities, capability string) bool {

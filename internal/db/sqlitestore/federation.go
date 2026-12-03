@@ -3460,6 +3460,7 @@ func pruneFederatedIssues(ctx context.Context, tx *sql.Tx, projectID int64, issu
 // deleteUnreferencedFederatedIssues removes stale projection rows, keyed by
 // issue UID, that no stored event still references.
 func deleteUnreferencedFederatedIssues(ctx context.Context, tx *sql.Tx, candidates map[string]int64) error {
+	projects := map[int64]db.Project{}
 	for uid, id := range candidates {
 		var refs int
 		if err := tx.QueryRowContext(ctx, `
@@ -3478,11 +3479,25 @@ func deleteUnreferencedFederatedIssues(ctx context.Context, tx *sql.Tx, candidat
 		if refs > 0 {
 			continue
 		}
+		var project db.Project
+		if err := tx.QueryRowContext(ctx, `SELECT p.id,p.uid,p.name FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.id=?`, id).Scan(&project.ID, &project.UID, &project.Name); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM pending_claim_requests WHERE issue_id = ?`, id); err != nil {
 			return fmt.Errorf("delete terminal claims for federated issue %s: %w", uid, err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("delete stale federated issue %s: %w", uid, err)
+		}
+		projects[project.ID] = project
+	}
+	for _, project := range projects {
+		cursor, err := reserveEventSequence(ctx, tx, true)
+		if err != nil {
+			return err
+		}
+		if err := db.RecordFederationProjectUIReset(ctx, tx, project, cursor.Int64); err != nil {
+			return err
 		}
 	}
 	return nil
