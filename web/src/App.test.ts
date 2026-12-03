@@ -3513,6 +3513,52 @@ describe('App', () => {
     ])
   })
 
+  it('finishes a move whose last step moves the revision by more than one', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection![0]!, { labels: ['needs-review'] })
+    const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
+    const writes: Request[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method !== 'GET' && request.url.includes(issuePath)) {
+          writes.push(request)
+          // Label removal moves the revision by one; the claim, which first
+          // clears an expired assignment, moves it by two.
+          const revision = request.url.endsWith('/actions/claim') ? 4 : 2
+          return Response.json({ issue: { ...accepted.collection![0], revision }, changed: true })
+        }
+        return new Response(JSON.stringify(accepted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: `"snapshot-${writes.length}"` },
+        })
+      }),
+    )
+
+    render(App)
+
+    const card = await screen.findByRole('button', { name: 'Example issue' })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(new URL(writes[1]!.url).pathname).toBe(`${issuePath}/actions/claim`)
+    // Nothing follows the claim, so its revision is no reason to report a failed move.
+    expect(
+      await screen.findByText(
+        'Moved Example issue to In progress and marked it handled.',
+        {},
+        { timeout: 5_000 },
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/Could not finish moving/)).toBeNull()
+  })
+
   it("stops a move when a step returns a revision that skips someone else's write", async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
