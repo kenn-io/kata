@@ -1031,17 +1031,12 @@ var storageScenarios = []scenario{
 		run: checkClaimLeaseLifecycle,
 	},
 	{
-		name:    "queued claim age boundary",
-		methods: []string{"AcquireClaim", "ClaimStatusReadOnly", "CreateIssue", "CreateProject"},
-		run:     checkQueuedClaimAgeBoundary,
-	},
-	{
 		name: "pending claim and cache lifecycle",
 		methods: []string{
 			"ApplyClaimStatus", "CheckClaimGate", "ClaimStatusReadOnly", "ClaimStatusRefreshError",
 			"ClearClaimStatusRefreshError", "CountPendingClaims", "CreateIssue", "CreateProject",
 			"EnqueuePendingClaim", "ExportIssueClaims", "ExportPendingClaimRequests",
-			"ListPendingClaimRequests", "ListPendingClaimRequestsAfterID", "ListPendingClaimRequestsForIssue",
+			"ListPendingClaimRequests", "ListPendingClaimRequestsForIssue",
 			"MarkClaimStatusRefreshError", "MarkPendingClaimAccepted", "MarkPendingClaimAttempt", "RejectPendingClaim",
 			"ResolvePendingClaim", "SoftDeleteIssue", "UpsertClaimCache",
 		},

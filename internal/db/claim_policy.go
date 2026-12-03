@@ -13,8 +13,6 @@ const (
 	MinTimedClaimTTL = time.Minute
 	// MaxTimedClaimTTL is the longest accepted timed claim lease.
 	MaxTimedClaimTTL = 24 * time.Hour
-	// ClaimForwardDeadline bounds one queued claim's network hop.
-	ClaimForwardDeadline = 10 * time.Second
 )
 
 // PendingClaimExpired reports whether a queued request has waited too long.
@@ -23,12 +21,8 @@ func PendingClaimExpired(pending PendingClaimRequest, now time.Time) bool {
 	if pending.TTLSeconds != nil {
 		ttl = time.Duration(*pending.TTLSeconds) * time.Second
 	}
-	return ClaimAgeExpired(pending.ClaimKind, ttl, now.Sub(pending.RequestedAt))
-}
-
-// ClaimAgeExpired reports whether a queued request has reached its limit.
-func ClaimAgeExpired(kind string, ttl, age time.Duration) bool {
-	return kind == "hard" && age > 24*time.Hour || kind == "timed" && ttl > 0 && age >= ttl
+	age := now.Sub(pending.RequestedAt)
+	return pending.ClaimKind == "hard" && age > 24*time.Hour || pending.ClaimKind == "timed" && ttl > 0 && age >= ttl
 }
 
 // ClaimReceivedAge clamps an incoming queued request's age.

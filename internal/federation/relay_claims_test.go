@@ -177,48 +177,6 @@ func TestRelayPendingClaimPreservesQueuedAge(t *testing.T) {
 	require.False(t, status.Held)
 }
 
-func TestRelayRejectsExpiredClaim(t *testing.T) {
-	ctx := t.Context()
-	root, _, leaf, issue := newRelayClaimChain(t)
-	raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "timed", TTLSeconds: 300, QueuedAgeSeconds: 300})
-	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease/actions/acquire", leaf.http.URL, leaf.project.ID, issue.UID), bytes.NewReader(raw))
-	require.NoError(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+leaf.userToken)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	require.Equal(t, http.StatusConflict, resp.StatusCode)
-	status, err := root.store.ClaimStatusReadOnly(ctx, root.project.ID, issue.UID, time.Now().UTC())
-	require.NoError(t, err)
-	require.False(t, status.Held)
-}
-
-func TestHubQueuedHardClaimBoundary(t *testing.T) {
-	for _, tc := range []struct {
-		age    int64
-		status int
-	}{
-		{86400, http.StatusOK},
-		{86401, http.StatusConflict},
-	} {
-		t.Run(fmt.Sprint(tc.age), func(t *testing.T) {
-			root, _, _, issue := newRelayClaimChain(t)
-			raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "hard", QueuedAgeSeconds: tc.age})
-			require.NoError(t, err)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease/actions/acquire", root.http.URL, root.project.ID, issue.UID), bytes.NewReader(raw))
-			require.NoError(t, err)
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Authorization", "Bearer "+root.userToken)
-			resp, err := http.DefaultClient.Do(req)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = resp.Body.Close() })
-			require.Equal(t, tc.status, resp.StatusCode)
-		})
-	}
-}
-
 func TestQueuedAgeAccumulatesAcrossRelayForwards(t *testing.T) {
 	ctx := t.Context()
 	_, relay, leaf, issue := newRelayClaimChain(t)

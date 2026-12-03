@@ -42,7 +42,9 @@ func TestClaimReceivedAgeBoundaries(t *testing.T) {
 		{"timed", time.Minute, 0, false},
 		{"hard", 0, 1 << 62, true},
 	} {
-		assert.Equal(t, tc.expired, ClaimAgeExpired(tc.kind, tc.ttl, ClaimReceivedAge(tc.seconds)))
+		ttl := int64(tc.ttl / time.Second)
+		request := PendingClaimRequest{ClaimKind: tc.kind, TTLSeconds: &ttl, RequestedAt: time.Now().Add(-ClaimReceivedAge(tc.seconds))}
+		assert.Equal(t, tc.expired, PendingClaimExpired(request, request.RequestedAt.Add(ClaimReceivedAge(tc.seconds))))
 	}
 }
 

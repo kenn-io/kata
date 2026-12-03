@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1911,12 +1910,10 @@ func remoteEventFromEnvelope(ev api.EventEnvelope) db.RemoteEvent {
 
 // Runner quietly pulls every enabled spoke binding.
 type Runner struct {
-	claimSweepMu    sync.Mutex
-	claimSweepAfter map[int64]int64
-	DB              db.Storage
-	Credentials     config.FederationCredentialStore
-	Opts            clientpkg.Opts
-	Interval        time.Duration
+	DB          db.Storage
+	Credentials config.FederationCredentialStore
+	Opts        clientpkg.Opts
+	Interval    time.Duration
 	// Wake carries wakes that ask for a pass before the next interval: for
 	// every spoke, or for the spokes of the projects that changed. Nil leaves
 	// only the interval.
@@ -2076,14 +2073,7 @@ func (r *Runner) runOnce(
 			}
 		}
 		sweepCtx, resets := db.WithFederationMoveResetCapture(ctx)
-		r.claimSweepMu.Lock()
-		if r.claimSweepAfter == nil {
-			r.claimSweepAfter = make(map[int64]int64)
-		}
-		after := r.claimSweepAfter[spoke.binding.ProjectID]
-		sweepErr := setAsideStalePendingClaims(sweepCtx, r.DB, spoke.binding.ProjectID, validateLease, &after, federationPollLimit)
-		r.claimSweepAfter[spoke.binding.ProjectID] = after
-		r.claimSweepMu.Unlock()
+		sweepErr := setAsideStalePendingClaims(sweepCtx, r.DB, spoke.binding.ProjectID, validateLease)
 		if onPulledEvents := r.pulledEventsCallback(drain); onPulledEvents != nil {
 			for _, reset := range resets.Resets {
 				onPulledEvents(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
@@ -2181,8 +2171,8 @@ func (r *Runner) pulledEventsCallback(drain *activity.Lease) func(int64, []db.Ev
 	}
 }
 
-func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID int64, validateLease func(context.Context) error, after *int64, limit int) (err error) {
-	pending, err := store.ListPendingClaimRequestsAfterID(ctx, projectID, *after, limit)
+func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID int64, validateLease func(context.Context) error) (err error) {
+	pending, err := store.ListPendingClaimRequests(ctx, projectID, 0)
 	if err != nil {
 		return err
 	}
@@ -2208,11 +2198,6 @@ func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID
 			return err
 		}
 		rejected = true
-	}
-	if len(pending) < limit {
-		*after = 0
-	} else {
-		*after = pending[len(pending)-1].ID
 	}
 	return nil
 }
@@ -2813,9 +2798,7 @@ func retryPendingClaim(
 		return false, err
 	}
 	req.QueuedAgeSeconds = max(1, db.ClaimAgeSeconds(time.Since(pending.RequestedAt)))
-	requestCtx, cancel := context.WithTimeout(ctx, db.ClaimForwardDeadline)
-	resp, err := client.AcquireClaim(requestCtx, hubProjectID, pending.IssueUID, req)
-	cancel()
+	resp, err := client.AcquireClaim(ctx, hubProjectID, pending.IssueUID, req)
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return false, leaseErr
 	}

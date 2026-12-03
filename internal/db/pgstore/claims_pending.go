@@ -165,11 +165,6 @@ ORDER BY requested_at ASC, id ASC`
 	return s.listPendingClaimRequests(ctx, query, args...)
 }
 
-// ListPendingClaimRequestsAfterID reads one stable page of open requests.
-func (s *Store) ListPendingClaimRequestsAfterID(ctx context.Context, projectID, afterID int64, limit int) ([]db.PendingClaimRequest, error) {
-	return s.listPendingClaimRequests(ctx, pendingClaimSelect+` WHERE project_id=$1 AND rejected_at IS NULL AND resolved_at IS NULL AND id > $2 ORDER BY id LIMIT $3`, projectID, afterID, limit)
-}
-
 // ListPendingClaimRequestsForIssue returns unresolved requests for one issue.
 func (s *Store) ListPendingClaimRequestsForIssue(
 	ctx context.Context,

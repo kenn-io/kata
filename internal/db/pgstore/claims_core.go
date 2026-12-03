@@ -59,9 +59,6 @@ func (s *Store) AcquireClaim(ctx context.Context, input db.AcquireClaimParams) (
 		if !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
-		if db.ClaimAgeExpired(input.ClaimKind, input.TTL, input.QueuedAge) {
-			return db.ErrClaimRequestStale
-		}
 		claimUID, err := katauid.New()
 		if err != nil {
 			return fmt.Errorf("generate claim uid: %w", err)

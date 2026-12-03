@@ -784,9 +784,8 @@ lease request for up to one hour. A fresh `401`,
 has waited more than 24 hours, and a timed claim once it has waited its requested
 TTL. Retries and relay handoffs retain the wait once the queuing spoke and every
 relay on its path run the new version. Kata measures the wait on each Kata and
-rounds it down to whole seconds. Each hop has a 10-second deadline, and time on
-the wire isn't counted, so a request can be granted about 10 seconds per hop
-after its limit.
+rounds it down to whole seconds. A request sent just before its limit can be
+granted shortly afterward.
 Upgrade relays first, then spokes. Each
 Kata sets aside requests pending when it upgrades to schema 58; an active
 requester can ask again. Setting aside a request is local and does not cancel it: a
