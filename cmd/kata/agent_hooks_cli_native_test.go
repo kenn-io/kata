@@ -390,13 +390,13 @@ func TestAgentHookDryRunMatchesApply(t *testing.T) {
 				resetFlags(t)
 				applied, _, err := executeAgentHook(t, strings.NewReader(""), args...)
 				require.NoError(t, err)
-				var real struct {
+				var applyResult struct {
 					Results []agentHookMutation `json:"results"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(applied), &real))
-				require.Equal(t, dry.Results[0].Changed, real.Results[0].Changed)
-				require.Equal(t, dry.Results[0].State, real.Results[0].State)
-				require.Nil(t, real.Results[0].Changes)
+				require.NoError(t, json.Unmarshal([]byte(applied), &applyResult))
+				require.Equal(t, dry.Results[0].Changed, applyResult.Results[0].Changed)
+				require.Equal(t, dry.Results[0].State, applyResult.Results[0].State)
+				require.Nil(t, applyResult.Results[0].Changes)
 				predicted := dry.Results[0].After
 				resetFlags(t)
 				again, _, err := executeAgentHook(t, strings.NewReader(""), append(args, "--dry")...)
