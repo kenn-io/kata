@@ -41,7 +41,7 @@ type SystemClock struct{}
 // Now returns the current wall-clock time.
 func (SystemClock) Now() time.Time { return time.Now() }
 
-// After waits for the requested wall-clock duration.
+// After waits for the requested duration.
 func (SystemClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
 // Schedule exports serially and prunes only after successful publication.
@@ -72,12 +72,17 @@ func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
 		if err := s.snapshot(ctx, clock.Now()); err != nil && ctx.Err() == nil {
 			report(err)
 		}
-		deadline := clock.Now().Round(0).Add(s.settings.Interval)
-		for remaining := deadline.Sub(clock.Now().Round(0)); remaining > 0; remaining = deadline.Sub(clock.Now().Round(0)) {
+		last := clock.Now()
+		for remaining := s.settings.Interval; remaining > 0; {
+			wait := min(remaining, time.Minute)
 			select {
 			case <-ctx.Done():
 				return
-			case <-clock.After(min(remaining, time.Minute)):
+			case <-clock.After(wait):
+				now := clock.Now()
+				// Monotonic time handles clock corrections; wall time catches up after sleep.
+				remaining -= max(wait, now.Sub(last), now.Round(0).Sub(last.Round(0)))
+				last = now
 			}
 		}
 	}

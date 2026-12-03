@@ -66,6 +66,23 @@ func TestScheduleCatchesUpAfterClockAdvances(t *testing.T) {
 	receive(t, done)
 }
 
+func TestScheduleIntervalSurvivesClockSetBack(t *testing.T) {
+	clock := newFakeClock()
+	exports := make(chan struct{}, 2)
+	s, err := New(Settings{Dir: t.TempDir(), StorageID: "012345abcdef", Interval: 24 * time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { s.Run(ctx, clock, func(err error) { t.Error(err) }); close(done) }()
+	receive(t, exports)
+	clock.advance(t, -24*time.Hour+time.Minute)
+	clock.advance(t, 24*time.Hour-time.Minute)
+	receive(t, exports)
+	cancel()
+	receive(t, done)
+}
+
 func receive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {
