@@ -515,8 +515,7 @@ func noAnswer(err error) bool {
 	if errors.Is(err, errIncompleteHubResponse) {
 		return true
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		err = errors.Unwrap(urlErr)
 	}
 	var netErr net.Error

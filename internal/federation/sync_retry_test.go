@@ -202,7 +202,7 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 		{name: "HTTP2 reset before headers", beforeHeaders: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if !tc.beforeHeaders {
 					w.WriteHeader(http.StatusOK)
 					w.(http.Flusher).Flush()
