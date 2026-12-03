@@ -25,7 +25,8 @@ type ReconcilerConfig struct {
 	Now             func() time.Time
 	ClaimStaleAfter time.Duration
 	RetryAt         func(db.ExternalRootBinding, time.Time) time.Time
-	DefaultTimezone string
+	// DefaultTimezone is read at each run. Nil means UTC.
+	DefaultTimezone func() string
 }
 
 // Reconciler synchronizes one durable external-root binding at a time.
@@ -123,7 +124,7 @@ func NewReconciler(store db.Storage, registry *Registry, config ReconcilerConfig
 		retryAt = func(_ db.ExternalRootBinding, now time.Time) time.Time { return now }
 	}
 	codecs := fieldCodecs
-	if strings.TrimSpace(config.DefaultTimezone) != "" {
+	if config.DefaultTimezone != nil {
 		codecs = fieldCodecsForTimezone(config.DefaultTimezone)
 	}
 	return &Reconciler{

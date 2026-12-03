@@ -66,6 +66,8 @@ import type {
   CronRunResponseBody,
   CronRunsResponseBody,
   CronWorkflowResponseBody,
+  DaemonSettings,
+  DaemonSettingsInput,
   DeleteIssuePathParameters,
   DeleteLinkParams,
   DeleteLinkPathParameters,
@@ -676,6 +678,119 @@ export const mapConnectorField = async (
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(mapConnectorFieldRequestBody),
+  })
+}
+
+export type getDaemonSettingsResponse200 = {
+  data: DaemonSettings
+  status: 200
+}
+
+export type getDaemonSettingsResponse403 = {
+  data: ErrorEnvelope
+  status: 403
+}
+
+export type getDaemonSettingsResponse404 = {
+  data: ErrorEnvelope
+  status: 404
+}
+
+export type getDaemonSettingsResponse500 = {
+  data: ErrorEnvelope
+  status: 500
+}
+
+export type getDaemonSettingsResponseSuccess = getDaemonSettingsResponse200 & {
+  headers: Headers
+}
+export type getDaemonSettingsResponseError = (
+  | getDaemonSettingsResponse403
+  | getDaemonSettingsResponse404
+  | getDaemonSettingsResponse500
+) & {
+  headers: Headers
+}
+
+export type getDaemonSettingsResponse =
+  | getDaemonSettingsResponseSuccess
+  | getDaemonSettingsResponseError
+
+export const getGetDaemonSettingsUrl = () => {
+  return `/api/v1/daemon/settings`
+}
+
+export const getDaemonSettings = async (
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<getDaemonSettingsResponse> => {
+  return orvalFetch<getDaemonSettingsResponse>(getGetDaemonSettingsUrl(), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export type saveDaemonSettingsResponse200 = {
+  data: DaemonSettings
+  status: 200
+}
+
+export type saveDaemonSettingsResponse403 = {
+  data: ErrorEnvelope
+  status: 403
+}
+
+export type saveDaemonSettingsResponse404 = {
+  data: ErrorEnvelope
+  status: 404
+}
+
+export type saveDaemonSettingsResponse422 = {
+  data: ErrorEnvelope
+  status: 422
+}
+
+export type saveDaemonSettingsResponse500 = {
+  data: ErrorEnvelope
+  status: 500
+}
+
+export type saveDaemonSettingsResponseSuccess = saveDaemonSettingsResponse200 & {
+  headers: Headers
+}
+export type saveDaemonSettingsResponseError = (
+  | saveDaemonSettingsResponse403
+  | saveDaemonSettingsResponse404
+  | saveDaemonSettingsResponse422
+  | saveDaemonSettingsResponse500
+) & {
+  headers: Headers
+}
+
+export type saveDaemonSettingsResponse =
+  | saveDaemonSettingsResponseSuccess
+  | saveDaemonSettingsResponseError
+
+export const getSaveDaemonSettingsUrl = () => {
+  return `/api/v1/daemon/settings`
+}
+
+export const saveDaemonSettings = async (
+  daemonSettingsInput: DaemonSettingsInput,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<saveDaemonSettingsResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<saveDaemonSettingsResponse>(getSaveDaemonSettingsUrl(), {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(daemonSettingsInput),
   })
 }
 

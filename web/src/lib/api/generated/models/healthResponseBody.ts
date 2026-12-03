@@ -10,6 +10,7 @@ import type { RootSigningHealth } from './rootSigningHealth.ts'
 export interface HealthResponseBody {
   api_schema_version?: string
   db_path?: string
+  default_timezone?: string
   docbank?: DocbankHealth
   embeddings?: EmbeddingsHealth
   federation_config?: FederationConfigHealth

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -1004,7 +1005,7 @@ func runLivePhase(base context.Context, deps livePhaseDeps, projectID, lastSent 
 				if _, err := revalidateEventStreamAuthority(base, deps.cfg.DB); err != nil {
 					return
 				}
-				_ = writeSSEFrame(deps.w, deps.flusher, resetFrameBytes(msg.ResetID))
+				_ = writeSSEFrame(deps.w, deps.flusher, resetFrameBytes(cmp.Or(msg.ResetID, lastSent)))
 				return
 			case StreamKindEvent:
 				// StreamMsg is exported with exported fields, so "constructed only

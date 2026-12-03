@@ -887,6 +887,21 @@ func TestSSE_UnscopedDBTokenExpiryClosesStream(t *testing.T) {
 	assert.False(t, ok, "the expired token must not receive the event broadcast after expiry")
 }
 
+func TestSSE_SettingsResetKeepsStreamCursor(t *testing.T) {
+	env := testenv.New(t)
+	_, _, framer := setupLiveSSE(t, env)
+	cursor, err := env.DB.MaxEventID(t.Context())
+	require.NoError(t, err)
+	require.Positive(t, cursor)
+
+	env.Broadcaster.Broadcast(daemon.NewResetMsg(0, 0))
+	reset, ok := framer.Next(t, 2*time.Second)
+	require.True(t, ok)
+	assert.Equal(t, "sync.reset_required", reset.event)
+	assert.Equal(t, strconv.FormatInt(cursor, 10), reset.id)
+	assert.Contains(t, reset.data, `"reset_after_id":`+strconv.FormatInt(cursor, 10))
+}
+
 func TestSSE_LiveResetClosesStream(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "github.com/test/a", "a")

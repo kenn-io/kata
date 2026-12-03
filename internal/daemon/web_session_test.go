@@ -80,6 +80,8 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "local embeddings status", method: http.MethodGet, path: "/api/v1/embeddings/local", want: http.StatusNoContent},
 		{name: "local embeddings setup", method: http.MethodPost, path: "/api/v1/embeddings/local", want: http.StatusNoContent},
 		{name: "local embeddings restart", method: http.MethodPost, path: "/api/v1/embeddings/local/restart", want: http.StatusNoContent},
+		{name: "daemon settings", method: http.MethodGet, path: "/api/v1/daemon/settings", want: http.StatusNoContent},
+		{name: "save daemon settings", method: http.MethodPut, path: "/api/v1/daemon/settings", want: http.StatusNoContent},
 		{name: "project sync status", method: http.MethodGet, path: "/api/v1/projects/7/federation/status", want: http.StatusNoContent},
 		{name: "global sync status", method: http.MethodGet, path: "/api/v1/federation/status", want: http.StatusForbidden},
 		{name: "proxied project sync status", method: http.MethodGet, path: "/api/v1/ui/proxy/api/v1/projects/7/federation/status", want: http.StatusForbidden},
@@ -416,6 +418,12 @@ func TestEffectiveUIPolicyUsesBrowserSessionPrincipal(t *testing.T) {
 		Kind: PrincipalWebLocal,
 	}), cfg, false)
 	assert.True(t, local.Capabilities.Writable)
+	assert.False(t, local.Capabilities.DaemonSettings)
+	cfg.DaemonSettings = &daemonSettingsFixture{}
+	local = effectiveUIPolicy(WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal}), cfg, false)
+	assert.True(t, local.Capabilities.DaemonSettings)
+	remote := effectiveUIPolicy(WithPrincipal(t.Context(), Principal{Kind: PrincipalDBToken}), cfg, false)
+	assert.False(t, remote.Capabilities.DaemonSettings)
 }
 
 func TestBrowserSessionExpires(t *testing.T) {
