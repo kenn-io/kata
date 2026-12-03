@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -1169,35 +1170,43 @@ func TestPendingClaimOfflineAcquireDuplicateReturnsExistingRequest(t *testing.T)
 }
 
 func TestPendingClaimAcquireMarksUpstreamAcceptance(t *testing.T) {
-	ctx := t.Context()
-	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
-	offlineHubURL := fastFailClaimHubURL(t)
-	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{HubURL: offlineHubURL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
-	body := map[string]any{"holder": "offline-cli", "client_kind": "cli", "claim_kind": "hard"}
-	var first claimResponseBody
-	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.True(t, first.Pending)
-	require.NotEmpty(t, first.RequestUID)
+	for _, legacy := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			ctx := t.Context()
+			_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+			offlineHubURL := fastFailClaimHubURL(t)
+			require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{HubURL: offlineHubURL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}))
+			setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
+			body := map[string]any{"holder": "offline-cli", "client_kind": "cli", "claim_kind": "hard"}
+			var first claimResponseBody
+			resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.True(t, first.Pending)
+			require.NotEmpty(t, first.RequestUID)
+			if legacy {
+				_, err := spoke.DB.ExecContext(ctx, `UPDATE pending_claim_requests SET holder_instance_uid = '' WHERE request_uid = ?`, first.RequestUID)
+				require.NoError(t, err)
+			}
 
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"pending":true,"request_uid":"upstream-request"}`))
-	}))
-	t.Cleanup(hub.Close)
-	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}
-	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, creds))
-	setClaimBindingHubURL(t, spoke, spokeProject.ID, hub.URL)
-	var third claimResponseBody
-	resp = claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &third)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.True(t, third.Pending)
-	queued, err := spoke.DB.ListPendingClaimRequests(ctx, spokeProject.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, queued, 1)
-	require.Equal(t, first.RequestUID, queued[0].RequestUID)
-	require.True(t, queued[0].AcceptedUpstream)
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"pending":true,"request_uid":"upstream-request"}`))
+			}))
+			t.Cleanup(hub.Close)
+			creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}
+			require.NoError(t, config.WriteFederationCredential(spokeProject.UID, creds))
+			setClaimBindingHubURL(t, spoke, spokeProject.ID, hub.URL)
+			var third claimResponseBody
+			resp = claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &third)
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.True(t, third.Pending)
+			queued, err := spoke.DB.ListPendingClaimRequests(ctx, spokeProject.ID, 0)
+			require.NoError(t, err)
+			require.Len(t, queued, 1)
+			require.Equal(t, first.RequestUID, queued[0].RequestUID)
+			require.True(t, queued[0].AcceptedUpstream)
+		})
+	}
 }
 
 func TestPendingClaimUnixHubOfflineAcquireEnqueues(t *testing.T) {

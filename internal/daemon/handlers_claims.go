@@ -366,12 +366,22 @@ func handleClaimAcquire(
 		if err != nil {
 			return api.ClaimActionResponseBody{}, claimAPIError(err)
 		}
+		requestUID := ""
 		for _, request := range pending {
-			if request.HolderInstanceUID == pendingPrincipal.HolderInstanceUID && request.Holder == pendingPrincipal.Holder && request.ClientKind == pendingPrincipal.ClientKind {
-				if err := cfg.DB.MarkPendingClaimAccepted(ctx, request.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().UTC()); err != nil {
-					return api.ClaimActionResponseBody{}, claimAPIError(err)
-				}
+			if request.Holder != pendingPrincipal.Holder || request.ClientKind != pendingPrincipal.ClientKind {
+				continue
+			}
+			if request.HolderInstanceUID == pendingPrincipal.HolderInstanceUID {
+				requestUID = request.RequestUID
 				break
+			}
+			if request.HolderInstanceUID == "" {
+				requestUID = request.RequestUID
+			}
+		}
+		if requestUID != "" {
+			if err := cfg.DB.MarkPendingClaimAccepted(ctx, requestUID, db.PendingClaimAcceptedPrefix, time.Now().UTC()); err != nil {
+				return api.ClaimActionResponseBody{}, claimAPIError(err)
 			}
 		}
 	}
