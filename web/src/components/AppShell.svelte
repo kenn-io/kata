@@ -20,13 +20,13 @@
 
   import type { TokenOut, UIIssueReference } from '../lib/api/generated'
   import type { WebDaemonInfo } from '../lib/daemons/client'
-  import type { KataRoute, SettingsSection, ShareableFilters, SystemView } from '../lib/router'
+  import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
   import {
     deriveKataAreas,
     defaultKataTaskSearchFilters,
     projectKataWorkspaceView,
   } from '../lib/kata/authority'
-  import { createKataLinkFilters } from '../lib/kata/linkFilters'
+  import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
   import type {
@@ -35,7 +35,9 @@
     KataTaskCloseRequest,
     KataTaskEditPatch,
     KataTaskSearchFilters,
+    KataTaskDetail,
     KataTaskStatusFilter,
+    KataTaskSummary,
     KataTaskViewName,
   } from '../lib/kata/types'
   import {
@@ -55,13 +57,14 @@
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
+  import type { IssueNavigationTarget } from './issueEditorProps'
   import IssueFilters from './IssueFilters.svelte'
   import IssueGraph from './IssueGraph.svelte'
   import KataDaemonSwitcher from './KataDaemonSwitcher.svelte'
   import QuickCapture from './QuickCapture.svelte'
   import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
-  import SettingsView, { type SettingsSectionID } from './SettingsView.svelte'
+  import SettingsView from './SettingsView.svelte'
   import DaemonSettings from './DaemonSettings.svelte'
   import Sidebar from './Sidebar.svelte'
   import SplitLayout from './SplitLayout.svelte'
@@ -469,7 +472,7 @@
       kind: 'kata',
       ...(section === 'credentials'
         ? { view: 'credentials' as const }
-        : { view: 'settings' as const, section: section as SettingsSection }),
+        : { view: 'settings' as const, section }),
       graph: false,
       filters: emptyShareableFilters(),
     })
@@ -560,7 +563,7 @@
   }
 
   // The toggle a person pressed disappears, so focus moves to the one that replaces it.
-  let navigationElement: HTMLDivElement | null = $state(null)
+  let navigationElement = $state<HTMLDivElement | null>(null)
   let sidebarToggleFocus = $state<boolean | null>(null)
 
   function setSidebarCollapsed(collapsed: boolean): void {
@@ -922,7 +925,8 @@
         <SettingsView
           active={settingsSection}
           theme={preferences.theme}
-          onThemeChange={(theme) => onPreferencesChange({ ...preferences, theme })}
+          onThemeChange={(theme: Preferences['theme']) =>
+            onPreferencesChange({ ...preferences, theme })}
           credentialsAvailable={credentialAuditAvailable}
           accessAvailable={accessAdministrationAvailable}
           backupsAvailable={daemonSettingsAvailable}
@@ -1025,7 +1029,7 @@
           sourceIssue={projection.selected_detail.issue}
           layoutDirection={preferences.splitDirection === 'horizontal' ? 'LR' : 'TB'}
           onBack={closeGraph}
-          onSelectIssue={(uid) => {
+          onSelectIssue={(uid: string) => {
             if (uid !== route.issueUID) openGraph(uid)
           }}
         />
@@ -1084,14 +1088,14 @@
         {loading}
         statusFilter={searchFilters.status}
         readyIssueUIDs={projection.member_issue_uid_set}
-        onSelect={(issue) => selectIssue(issue.uid)}
+        onSelect={(issue: KataTaskSummary) => selectIssue(issue.uid)}
         onStatusAction={canMutate && !mutationPending
-          ? (issue) => {
+          ? (issue: KataTaskSummary) => {
               selectIssue(issue.uid)
               statusRequest = { uid: issue.uid, generation: ++statusRequestGeneration }
             }
           : undefined}
-        onOpenGraph={(issue) => openGraph(issue.uid)}
+        onOpenGraph={(issue: KataTaskSummary) => openGraph(issue.uid)}
         empty={!loading && projection.projects.length === 0 ? noProjects : undefined}
       />
     {/if}
@@ -1109,7 +1113,7 @@
         issueCatalog={projection.issues}
         {searchReferences}
         {linkFilters}
-        onLinkFiltersChange={(next) => {
+        onLinkFiltersChange={(next: KataLinkFilters) => {
           linkFilters = next
         }}
         projects={[...projection.projects]}
@@ -1145,12 +1149,12 @@
         {onRemoveLabel}
         {onCloseIssue}
         {onReopenIssue}
-        onSelectIssue={(target) => {
+        onSelectIssue={(target: IssueNavigationTarget) => {
           returnComment = target.returnComment
           selectedCommentUID = target.commentUID
           selectIssue(target.uid)
         }}
-        onOpenGraph={(issue) => openGraph(issue.uid)}
+        onOpenGraph={(issue: KataTaskDetail['issue']) => openGraph(issue.uid)}
         {onCreateRecurrence}
       />
     {:else}

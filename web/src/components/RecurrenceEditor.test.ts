@@ -5,7 +5,18 @@ import RecurrenceEditorDialog from './RecurrenceEditorDialog.svelte'
 import RecurrenceDeleteDialog from './RecurrenceDeleteDialog.svelte'
 import { ADVANCED_LAST_WEEKDAY } from '../lib/recurrence/__fixtures__/advancedRules'
 import { MONTH_LONG } from '../lib/recurrence/rrule'
-import type { KataRecurrence } from '../lib/kata/types'
+import type {
+  KataCreateRecurrenceInput,
+  KataPatchRecurrenceInput,
+  KataRecurrence,
+} from '../lib/kata/types'
+
+type CreateRecurrence = (projectID: number, input: KataCreateRecurrenceInput) => Promise<void>
+type PatchRecurrence = (
+  recurrence: KataRecurrence,
+  input: KataPatchRecurrenceInput,
+  etag: string,
+) => Promise<void>
 
 afterEach(cleanup)
 
@@ -79,7 +90,7 @@ describe('RecurrenceEditor — Common-mode rendering', () => {
       },
     })
     expectDropdown('Frequency', 'week')
-    const interval = screen.getByLabelText(/Every/i) as HTMLInputElement
+    const interval = screen.getByLabelText<HTMLInputElement>(/Every/i)
     expect(interval.value).toBe('1')
     // Exactly one weekday chip is pre-selected (matches dtstart's weekday)
     const pressed = screen
@@ -135,7 +146,7 @@ describe('RecurrenceEditor — Common-mode rendering', () => {
       },
     })
     await chooseDropdown('Frequency', 'month')
-    const lastDay = screen.getByLabelText(/Last day of month/i) as HTMLInputElement
+    const lastDay = screen.getByLabelText<HTMLInputElement>(/Last day of month/i)
     await fireEvent.click(lastDay)
     expect(lastDay.checked).toBe(true)
     await chooseDropdown('Frequency', 'year')
@@ -151,7 +162,7 @@ describe('RecurrenceEditor — Common-mode rendering', () => {
     // The day field in the yearly "On day" row should be enabled, not
     // blocked by the leaked Monthly lastDay flag. NumberInput publishes
     // its limit as aria-valuemax.
-    const dayInputs = screen.getAllByRole('spinbutton') as HTMLInputElement[]
+    const dayInputs = screen.getAllByRole<HTMLInputElement>('spinbutton')
     const yearlyDayInput = dayInputs.find(
       (el) => el.getAttribute('aria-valuemax') === '31' && !el.disabled,
     )
@@ -189,7 +200,7 @@ describe('RecurrenceEditor — delete', () => {
     expect(onConfirm).toHaveBeenCalledOnce()
 
     await view.rerender({ disabled: true })
-    const deleteButton = screen.getByRole('button', { name: 'Stop repeating' }) as HTMLButtonElement
+    const deleteButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Stop repeating' })
     expect(deleteButton.disabled).toBe(true)
   })
 })
@@ -206,7 +217,7 @@ describe('RecurrenceEditor — Template block + summary', () => {
       },
     })
     expect(screen.getByLabelText(/Title/i)).toBeTruthy()
-    expect((screen.getByLabelText(/Title/i) as HTMLInputElement).required).toBe(true)
+    expect(screen.getByLabelText<HTMLInputElement>(/Title/i).required).toBe(true)
     expect(screen.getByLabelText(/Body/i)).toBeTruthy()
     expect(screen.getByLabelText(/Owner/i)).toBeTruthy()
     expect(screen.getByLabelText(/Priority/i)).toBeTruthy()
@@ -241,7 +252,7 @@ describe('RecurrenceEditor — Template block + summary', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
-    const textarea = screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i)
     await fireEvent.input(textarea, { target: { value: 'FREQ=DAILY;INTERVAL=2' } })
     const summary = screen.getByTestId('recurrence-summary')
     expect(summary.textContent).toBe('Every 2 days')
@@ -258,7 +269,7 @@ describe('RecurrenceEditor — Template block + summary', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
-    const textarea = screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i)
     await fireEvent.input(textarea, { target: { value: 'FREQ=FORTNIGHTLY' } })
     // The empty styled block was rendering as a visible blank stripe
     // above the parser error; the editor should drop the element when
@@ -279,7 +290,7 @@ describe('RecurrenceEditor — mode toggle', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
-    const textarea = screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i)
     expect(textarea.value).toMatch(/^FREQ=WEEKLY;INTERVAL=1;BYDAY=/)
   })
 
@@ -294,11 +305,11 @@ describe('RecurrenceEditor — mode toggle', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
-    const textarea = screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i)
     await fireEvent.input(textarea, { target: { value: 'FREQ=DAILY;INTERVAL=2' } })
     await fireEvent.click(screen.getByRole('button', { name: /Use Common mode/i }))
     expectDropdown('Frequency', 'day')
-    expect((screen.getByLabelText(/Every/i) as HTMLInputElement).value).toBe('2')
+    expect(screen.getByLabelText<HTMLInputElement>(/Every/i).value).toBe('2')
   })
 
   test('Advanced → Common: advanced-only rule stays in Advanced with reason text', async () => {
@@ -312,7 +323,7 @@ describe('RecurrenceEditor — mode toggle', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
-    const textarea = screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i)
     await fireEvent.input(textarea, { target: { value: ADVANCED_LAST_WEEKDAY } })
     expect(screen.queryByRole('button', { name: /Use Common mode/i })).toBeNull()
     expect(screen.getByTestId('rrule-feedback').textContent ?? '').toMatch(/Advanced/)
@@ -329,7 +340,7 @@ describe('RecurrenceEditor — mode toggle', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
-    const textarea = screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i)
     await fireEvent.input(textarea, { target: { value: 'FREQ=FORTNIGHTLY' } })
     expect(screen.getByTestId('rrule-feedback').textContent ?? '').toMatch(/unknown FREQ value/i)
     expect(textarea.getAttribute('aria-invalid')).toBe('true')
@@ -338,7 +349,7 @@ describe('RecurrenceEditor — mode toggle', () => {
 
 describe('RecurrenceEditor (via dialog) — submit create', () => {
   test('happy path: builds {actor, rrule, dtstart, timezone, template} and calls onCreate; onClose fires on success', async () => {
-    const onCreate = vi.fn().mockResolvedValue(undefined)
+    const onCreate = vi.fn<CreateRecurrence>().mockResolvedValue(undefined)
     const onClose = vi.fn()
     render(RecurrenceEditorDialog, {
       props: { open: true, mode: createMode, actor: 'user-a', onClose, onCreate, onPatch: vi.fn() },
@@ -362,7 +373,7 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
       status: 400,
       code: 'validation',
     })
-    const onCreate = vi.fn().mockRejectedValue(apiError)
+    const onCreate = vi.fn<CreateRecurrence>().mockRejectedValue(apiError)
     const onClose = vi.fn()
     render(RecurrenceEditorDialog, {
       props: { open: true, mode: createMode, actor: 'user-a', onClose, onCreate, onPatch: vi.fn() },
@@ -373,8 +384,27 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
     expect(screen.getByText('template_title is required')).toBeTruthy()
   })
 
+  test('metadata that is not a JSON object is refused before onCreate', async () => {
+    const onCreate = vi.fn<CreateRecurrence>()
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: createMode,
+        actor: 'user-a',
+        onClose: vi.fn(),
+        onCreate,
+        onPatch: vi.fn(),
+      },
+    })
+    await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'X' } })
+    await fireEvent.input(screen.getByLabelText(/Metadata/i), { target: { value: '["a"]' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onCreate).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toBe('Metadata must be a JSON object')
+  })
+
   test('invalid Advanced RRULE: Save is disabled and onCreate is never called', async () => {
-    const onCreate = vi.fn()
+    const onCreate = vi.fn<CreateRecurrence>()
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -386,16 +416,16 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
       },
     })
     await fireEvent.click(screen.getByRole('button', { name: /Advanced/i }))
-    const textarea = screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement
+    const textarea = screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i)
     await fireEvent.input(textarea, { target: { value: 'FREQ=FORTNIGHTLY' } })
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
     await fireEvent.click(save)
     expect(onCreate).not.toHaveBeenCalled()
   })
 
   test('authority fencing disables Save without closing or discarding the recurrence draft', async () => {
-    const onCreate = vi.fn().mockResolvedValue(undefined)
+    const onCreate = vi.fn<CreateRecurrence>().mockResolvedValue(undefined)
     const onClose = vi.fn()
     const view = render(RecurrenceEditorDialog, {
       props: {
@@ -412,13 +442,13 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
     })
     await view.rerender({ disabled: true })
 
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
     await fireEvent.click(save)
 
     expect(onCreate).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
-    expect((screen.getByLabelText(/Title/i) as HTMLInputElement).value).toBe('Preserve this draft')
+    expect(screen.getByLabelText<HTMLInputElement>(/Title/i).value).toBe('Preserve this draft')
 
     await view.rerender({ disabled: false })
     expect(save.disabled).toBe(false)
@@ -428,7 +458,7 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
   })
 
   test('WEEKLY with no weekdays selected: Save is disabled', async () => {
-    const onCreate = vi.fn()
+    const onCreate = vi.fn<CreateRecurrence>()
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -445,14 +475,14 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
       .filter((b) => /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/.test(b.textContent ?? ''))
     expect(pressed).toHaveLength(1)
     await fireEvent.click(pressed[0]!)
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
     await fireEvent.click(save)
     expect(onCreate).not.toHaveBeenCalled()
   })
 
   test('invalid Common-mode numeric values disable Save', async () => {
-    const onCreate = vi.fn()
+    const onCreate = vi.fn<CreateRecurrence>()
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -465,7 +495,7 @@ describe('RecurrenceEditor (via dialog) — submit create', () => {
     })
     await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'x' } })
     await fireEvent.input(screen.getByLabelText(/Every/i), { target: { value: '0' } })
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
     await fireEvent.click(save)
     expect(onCreate).not.toHaveBeenCalled()
@@ -485,7 +515,7 @@ describe('RecurrenceEditor — edit mode prefill', () => {
       },
     })
     expectDropdown('Frequency', 'week')
-    expect((screen.getByLabelText(/Title/i) as HTMLInputElement).value).toBe('Weekly review')
+    expect(screen.getByLabelText<HTMLInputElement>(/Title/i).value).toBe('Weekly review')
   })
 
   test('Advanced rule opens in Advanced mode', () => {
@@ -504,15 +534,13 @@ describe('RecurrenceEditor — edit mode prefill', () => {
         onPatch: vi.fn(),
       },
     })
-    expect((screen.getByLabelText(/RRULE/i) as HTMLTextAreaElement).value).toBe(
-      ADVANCED_LAST_WEEKDAY,
-    )
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/RRULE/i).value).toBe(ADVANCED_LAST_WEEKDAY)
   })
 })
 
 describe('RecurrenceEditor — edit diff', () => {
   test('unchanged form: Save is disabled, onPatch is never called', async () => {
-    const onPatch = vi.fn()
+    const onPatch = vi.fn<PatchRecurrence>()
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -523,14 +551,14 @@ describe('RecurrenceEditor — edit diff', () => {
         onPatch,
       },
     })
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
     await fireEvent.click(save)
     expect(onPatch).not.toHaveBeenCalled()
   })
 
   test('template title changed: patch contains only template.title', async () => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -554,7 +582,7 @@ describe('RecurrenceEditor — edit diff', () => {
   })
 
   test('choosing System default asks the daemon for its default zone', async () => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -575,7 +603,7 @@ describe('RecurrenceEditor — edit diff', () => {
   })
 
   test('schedule-only edit preserves template body whitespace', async () => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -599,7 +627,7 @@ describe('RecurrenceEditor — edit diff', () => {
   })
 
   test('clearing owner and priority sends explicit clear operations', async () => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -622,7 +650,7 @@ describe('RecurrenceEditor — edit diff', () => {
   })
 
   test('common mode canonicalizes but unchanged semantic rule does not patch rrule', async () => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -644,7 +672,7 @@ describe('RecurrenceEditor — edit diff', () => {
     ['monthly omitted BYMONTHDAY', { rrule: 'FREQ=MONTHLY;INTERVAL=1', dtstart: '2026-05-20' }],
     ['yearly omitted BYMONTH', { rrule: 'FREQ=YEARLY;INTERVAL=1', dtstart: '2026-05-20' }],
   ])('template-only edit preserves DTSTART-derived defaults for %s', async (_label, overrides) => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -689,7 +717,7 @@ describe('RecurrenceEditor — edit diff', () => {
   ])(
     'dtstart edit preserves DTSTART-derived defaults for %s',
     async (_label, overrides, calendarLabel, nextStart, expectedRRule, nextMonths) => {
-      const onPatch = vi.fn().mockResolvedValue(undefined)
+      const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
       render(RecurrenceEditorDialog, {
         props: {
           open: true,
@@ -713,7 +741,7 @@ describe('RecurrenceEditor — edit diff', () => {
       recurrence: { ...sample, rrule: ADVANCED_LAST_WEEKDAY },
       etag: '"rev-1"',
     }
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -769,14 +797,16 @@ describe('RecurrenceEditor — edit diff', () => {
     expect(we).toBeTruthy()
     await fireEvent.click(we!)
     await fireEvent.click(we!)
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
   })
 })
 
 describe('RecurrenceEditor — 412 conflict', () => {
   test('keeps the draft when the rule changes', async () => {
-    const onPatch = vi.fn().mockRejectedValue(Object.assign(new Error('Conflict'), { status: 412 }))
+    const onPatch = vi
+      .fn<PatchRecurrence>()
+      .mockRejectedValue(Object.assign(new Error('Conflict'), { status: 412 }))
     render(RecurrenceEditorDialog, {
       props: {
         open: true,
@@ -794,9 +824,9 @@ describe('RecurrenceEditor — 412 conflict', () => {
         'This rule changed elsewhere. Your draft is kept. Copy it, close, and reopen the rule to see the current version.',
       ),
     ).toBeTruthy()
-    expect((screen.getByLabelText(/Title/i) as HTMLInputElement).value).toBe('My edit')
+    expect(screen.getByLabelText<HTMLInputElement>(/Title/i).value).toBe('My edit')
     expect(onPatch).toHaveBeenCalledWith(sample, expect.anything(), '"rev-1"')
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    const save = screen.getByRole<HTMLButtonElement>('button', { name: 'Save' })
     expect(save.disabled).toBe(true)
     await fireEvent.input(screen.getByLabelText(/Title/i), { target: { value: 'My revised edit' } })
     expect(save.disabled).toBe(true)

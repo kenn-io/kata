@@ -64,6 +64,15 @@ type MenuProps = ComponentProps<typeof MoveIssueDialog>
 
 let openPicker: () => Promise<void>
 
+function isMovePicker(value: unknown): value is { open: () => Promise<void> } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'open' in value &&
+    typeof value.open === 'function'
+  )
+}
+
 function renderMenu(overrides: Partial<MenuProps> = {}) {
   const view = render(MoveIssueDialog, {
     props: {
@@ -73,7 +82,9 @@ function renderMenu(overrides: Partial<MenuProps> = {}) {
       ...overrides,
     },
   })
-  openPicker = () => view.component.open()
+  const instance: unknown = view.component
+  if (!isMovePicker(instance)) throw new Error('MoveIssueDialog does not export open()')
+  openPicker = () => instance.open()
   return view
 }
 
@@ -165,9 +176,9 @@ describe('MoveIssueDialog', () => {
     await view.rerender({
       projects: projects.filter((project) => project.uid !== 'project-roadmap'),
     })
-    expect(
-      (screen.getByRole('button', { name: /Roadmap 2027/ }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Roadmap 2027/ }).disabled).toBe(
+      true,
+    )
 
     await view.rerender({ issue: makeIssue('open', { uid: 'issue-2' }) })
     await view.rerender({ issue: makeIssue() })
@@ -217,9 +228,7 @@ describe('MoveIssueDialog', () => {
     })
 
     expect(screen.getByRole('searchbox', { name: 'Find project' })).toBeTruthy()
-    expect((screen.getByRole('button', { name: /Roadmap/ }) as HTMLButtonElement).disabled).toBe(
-      true,
-    )
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Roadmap/ }).disabled).toBe(true)
     expect(onMoveIssue).toHaveBeenCalledTimes(1)
     finishMove(false)
     await pendingMove

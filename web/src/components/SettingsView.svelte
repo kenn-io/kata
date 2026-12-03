@@ -7,9 +7,7 @@
     type TabItem,
   } from '@kenn-io/kit-ui'
   import type { Snippet } from 'svelte'
-  import type { SettingsSection as RouteSettingsSection } from '../lib/router'
-
-  export type SettingsSectionID = RouteSettingsSection | 'credentials'
+  import type { SettingsSectionID } from '../lib/router'
 
   interface Props {
     active: SettingsSectionID

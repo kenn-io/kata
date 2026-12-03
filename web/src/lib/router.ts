@@ -12,6 +12,7 @@ export const systemViews = [
 export type SystemView = (typeof systemViews)[number]
 export type DaemonView = 'credentials' | 'settings'
 export type SettingsSection = 'appearance' | 'backups' | 'search' | 'access'
+export type SettingsSectionID = SettingsSection | 'credentials'
 
 export interface ShareableFilters {
   status: string[]

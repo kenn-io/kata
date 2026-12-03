@@ -34,14 +34,21 @@ export function describeResolution(event: KataTaskEvent): string {
     superseded: 'Superseded',
     'audit-no-change': 'No change needed',
   }
-  const evidence = Array.isArray(payload.evidence) ? payload.evidence : []
-  const target = evidence.find(
-    (item) => item && typeof item === 'object' && typeof item.issue_ref === 'string',
-  )
+  const evidence: unknown[] = Array.isArray(payload.evidence) ? payload.evidence : []
+  const target = evidence.find(hasIssueRef)
   const label = labels[reason] ?? reason
   return target && (reason === 'duplicate' || reason === 'superseded')
     ? `${label} ${reason === 'duplicate' ? 'of' : 'by'} ${target.issue_ref}`
     : label
+}
+
+function hasIssueRef(item: unknown): item is { issue_ref: string } {
+  return (
+    typeof item === 'object' &&
+    item !== null &&
+    'issue_ref' in item &&
+    typeof item.issue_ref === 'string'
+  )
 }
 
 export function describeKataEvent(event: KataTaskEvent): KataEventDescriptor {

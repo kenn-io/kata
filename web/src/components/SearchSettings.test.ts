@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { setGeneratedFetch } from '../lib/api/client'
 import type { LocalEmbeddingsStatus } from '../lib/api/generated'
 import SearchSettings from './SearchSettings.svelte'
+import { requestURL } from '../test/fetch'
 
 function status(patch: Partial<LocalEmbeddingsStatus> = {}): LocalEmbeddingsStatus {
   return {
@@ -555,7 +556,7 @@ describe('SearchSettings', () => {
     await settle()
     expect(turnOn).toHaveBeenCalledTimes(1)
     const request = turnOn.mock.calls[0]!
-    expect(new URL(String(request[0])).pathname).toBe('/api/v1/embeddings/local')
+    expect(new URL(requestURL(request[0])).pathname).toBe('/api/v1/embeddings/local')
     expect(request[1]?.method).toBe('POST')
     expect(read.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
     expect(

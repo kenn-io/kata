@@ -1297,7 +1297,9 @@
     mode = 'loading'
     authenticationRecoveryCompletion = undefined
     const accepted = await startAuthority()
-    const recovery = authenticationRecoveryCompletion
+    // startAuthority() may begin automatic session recovery; read the field's
+    // declared type instead of the narrowing from the reset above.
+    const recovery = authenticationRecoveryCompletion as Promise<boolean> | undefined
     const recovered = !accepted && recovery ? await recovery : false
     if ((accepted || recovered) && activeDaemonID === id) {
       saveDaemonRoute(id, serializeRoute(restored))
@@ -1491,7 +1493,7 @@
             activeStatusLabel={daemonError}
             activeStatusTone="error"
             disabled={daemonSwitching}
-            onSelect={(id) => void switchDaemon(id)}
+            onSelect={(id: string) => void switchDaemon(id)}
             onOpen={() => void refreshDaemonRoster()}
           />
         {/if}
@@ -1511,7 +1513,7 @@
             activeStatusLabel={daemonError}
             activeStatusTone={daemonError ? 'error' : undefined}
             disabled={daemonSwitching}
-            onSelect={(id) => void switchDaemon(id)}
+            onSelect={(id: string) => void switchDaemon(id)}
             onOpen={() => void refreshDaemonRoster()}
           />
         {/if}
@@ -1544,7 +1546,7 @@
         activeStatusLabel={daemonError}
         activeStatusTone={daemonError ? 'error' : undefined}
         disabled={daemonSwitching}
-        onSelect={(id) => void switchDaemon(id)}
+        onSelect={(id: string) => void switchDaemon(id)}
         onOpen={() => void refreshDaemonRoster()}
       />
     {/if}
@@ -1576,12 +1578,15 @@
         {credentialTokens}
         {credentialLoading}
         {credentialError}
-        onAccessMutation={(draft, mutate) => runMutation({ draft }, mutate, accessMutations)}
+        onAccessMutation={(
+          draft: unknown,
+          mutate: (context: MutationContext) => Promise<MutationResult>,
+        ) => runMutation({ draft }, mutate, accessMutations)}
         onRefreshCredentials={refreshCredentials}
         canAdministerDaemon={canAdministerDaemon()}
         daemonSettingsSelected={daemonSettingsSelected()}
         onDaemonSettingsSaved={daemonSettingsChanged}
-        onSelectDaemon={(id) => void switchDaemon(id)}
+        onSelectDaemon={(id: string) => void switchDaemon(id)}
         onOpenDaemon={() => void refreshDaemonRoster()}
         onPreferencesChange={updatePreferences}
         ownerOptions={(references?.owners ?? []).map((owner) => ({ name: owner, label: owner }))}

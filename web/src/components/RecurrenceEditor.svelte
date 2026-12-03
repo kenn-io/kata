@@ -11,10 +11,10 @@
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
     KataRecurrence,
-    KataRecurrenceTemplateInput,
     KataRecurrenceTemplateUpdateInput,
   } from '../lib/kata/types'
   import DatePicker from './DatePicker.svelte'
+  import type { RecurrenceEditorMode } from './recurrenceEditorMode'
   import {
     WEEKDAYS,
     WEEKDAY_LABEL,
@@ -29,17 +29,8 @@
     type ParseResult,
   } from '../lib/recurrence/rrule'
 
-  type Mode =
-    | {
-        kind: 'create'
-        projectID: number
-        initialIssueRef: string
-        prefill?: Omit<KataRecurrenceTemplateInput, 'metadata'> | undefined
-      }
-    | { kind: 'edit'; recurrence: KataRecurrence; etag: string }
-
   interface Props {
-    mode: Mode
+    mode: RecurrenceEditorMode
     actor: string
     onCreate: (projectID: number, input: KataCreateRecurrenceInput) => Promise<void>
     onPatch: (
@@ -507,11 +498,14 @@
   function templatePayload() {
     let metadata: Record<string, unknown> | undefined
     if (metadataText.trim() !== '') {
+      let parsed: unknown
       try {
-        metadata = JSON.parse(metadataText)
+        parsed = JSON.parse(metadataText)
       } catch {
         throw new Error('Metadata must be valid JSON')
       }
+      if (!isJSONObject(parsed)) throw new Error('Metadata must be a JSON object')
+      metadata = parsed
     }
     const labels = labelsText
       .split(',')
@@ -525,6 +519,10 @@
       labels: labels.length > 0 ? labels : undefined,
       metadata,
     }
+  }
+
+  function isJSONObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
   }
 
   function initialBaselineRecurrence(): KataRecurrence | null {
@@ -740,7 +738,7 @@
     <DatePicker
       ariaLabel="Start date"
       value={dtstart}
-      onchange={(value) => {
+      onchange={(value: string) => {
         dtstart = value
       }}
     />
@@ -766,7 +764,7 @@
         <DatePicker
           ariaLabel="End date"
           value={endDate}
-          onchange={(value) => {
+          onchange={(value: string) => {
             endDate = value
           }}
         />

@@ -57,7 +57,7 @@
       }
     }),
   )
-  const references = new Map<string, string>()
+  let references = new Map<string, string>()
   let previousBaseURL: string | undefined
   // Quote only what the shell would split, so the usual command reads plainly.
   function shellQuote(value: string): string {
@@ -126,8 +126,7 @@
           loading.delete(id)
         }
       })
-    references.clear()
-    for (const [id, reference] of next) references.set(id, reference)
+    references = next
     previousBaseURL = baseURL
   })
   async function attachFiles(): Promise<void> {

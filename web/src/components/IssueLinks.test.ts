@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createKataLinkFilters } from '../lib/kata/linkFilters'
+import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
 import type { KataTaskDetail, KataTaskLink, KataTaskSummary } from '../lib/kata/types'
 import IssueLinks from './IssueLinks.svelte'
 
@@ -57,9 +57,9 @@ describe('IssueLinks', () => {
     const onSelectIssue = vi.fn()
     renderLinks({ issueCatalog: [], onSelectIssue })
 
-    const parentLink = screen.getByRole('button', {
+    const parentLink = screen.getByRole<HTMLButtonElement>('button', {
       name: /Parent parent-1/,
-    }) as HTMLButtonElement
+    })
     expect(parentLink.disabled).toBe(false)
     await fireEvent.click(parentLink)
     expect(onSelectIssue).toHaveBeenCalledWith({ uid: 'issue-parent' })
@@ -98,25 +98,25 @@ describe('IssueLinks', () => {
     const selected = issue()
     const allLinks = [...selected.links]
     selected.links = [link(1, 'related', 'issue-selected', 'issue-related')]
-    const onLinkFiltersChange = vi.fn()
+    const onLinkFiltersChange = vi.fn<(next: KataLinkFilters) => void>()
     const view = renderLinks({ issue: selected, onLinkFiltersChange })
     await fireEvent.click(screen.getByRole('button', { name: 'Filter links' }))
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Related' }))
-    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[0]![0]! })
+    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[0]![0] })
     expect(screen.getByText('No matching links')).toBeTruthy()
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Related' }))
-    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[1]![0]! })
+    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[1]![0] })
 
     await view.rerender({ issue: { ...selected, links: allLinks } })
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Parent' }))
-    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[2]![0]! })
+    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[2]![0] })
     expect(screen.queryByRole('button', { name: /Parent parent-1/ })).toBeNull()
     expect(screen.getByRole('button', { name: /Child child-1/ })).toBeTruthy()
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Open' }))
-    await view.rerender({ issue: selected, linkFilters: onLinkFiltersChange.mock.calls[3]![0]! })
+    await view.rerender({ issue: selected, linkFilters: onLinkFiltersChange.mock.calls[3]![0] })
     expect(screen.getByText('No matching links')).toBeTruthy()
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Open' }))
-    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[4]![0]! })
+    await view.rerender({ linkFilters: onLinkFiltersChange.mock.calls[4]![0] })
     expect(screen.getByRole('button', { name: /Related related-1/ })).toBeTruthy()
   })
 })

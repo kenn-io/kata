@@ -43,7 +43,7 @@ test('Kenn links in issue bodies and comments work in the task view', async ({ p
     for (const [name, href] of [
       ['note', 'kenn://example/note'],
       ['kenn://example/comment', 'kenn://example/comment'],
-    ]) {
+    ] as const) {
       await expect(scope.getByRole('link', { name, exact: true })).toHaveAttribute('href', href)
     }
   }

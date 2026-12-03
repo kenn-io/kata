@@ -144,9 +144,9 @@ it('refreshes the list after an edit conflict', async () => {
   await within(dialog).findByRole('alert')
   await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-  expect(
-    (within(screen.getByRole('dialog')).getByLabelText('Title') as HTMLInputElement).value,
-  ).toBe('Their title')
+  expect(within(screen.getByRole('dialog')).getByLabelText<HTMLInputElement>('Title').value).toBe(
+    'Their title',
+  )
 })
 
 it('retries a refused stop with the current revision', async () => {
@@ -191,7 +191,7 @@ it('retries a refused stop with the current revision', async () => {
     ),
   ).toBeTruthy()
   const dialog = screen.getByRole('dialog')
-  const stop = within(dialog).getByRole('button', { name: 'Stop repeating' }) as HTMLButtonElement
+  const stop = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Stop repeating' })
   await waitFor(() => expect(within(dialog).getByText('Changed rule')).toBeTruthy())
   expect(within(dialog).getByText(/Daily · Next/)).toBeTruthy()
   expect(stop.disabled).toBe(true)

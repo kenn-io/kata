@@ -1,13 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import {
-    Avatar,
-    CopyButton,
-    Markdown,
-    Notice,
-    overlayScrollbars,
-    type TypeaheadOption,
-  } from '@kenn-io/kit-ui'
+  import { Avatar, CopyButton, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
   import { CreationAttribution, IssueAttachments, projectIssueDetail } from '@kenn-io/kata-ui'
   import NetworkIcon from '@lucide/svelte/icons/network'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
@@ -17,24 +10,13 @@
   import PencilIcon from '@lucide/svelte/icons/pencil'
   import { formatRelativeTime as timeAgo } from '@kenn-io/kit-ui/utils/time'
 
-  import type { UIIssueReference } from '../lib/api/generated'
   import { fetchAttachmentBlob } from '../lib/api/client'
   import { deadlineDate, closedReasonLabel } from '../lib/kata/view'
   import { formatDay, localDateString } from '../lib/kata/dates'
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
-  import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
-  import type {
-    KataCreateRecurrenceInput,
-    KataProjectSummary,
-    KataRecurrence,
-    KataTaskDetail,
-    KataCommentReplyIntent,
-    KataTaskCloseRequest,
-    KataTaskEditPatch,
-    KataTaskEvent,
-    KataTaskSummary,
-  } from '../lib/kata/types'
+  import { createKataLinkFilters } from '../lib/kata/linkFilters'
+  import type { KataTaskEvent } from '../lib/kata/types'
   import Checklist from './Checklist.svelte'
   import Comments from './Comments.svelte'
   import IssueHistory from './IssueHistory.svelte'
@@ -45,67 +27,7 @@
   import IssueProperties from './IssueProperties.svelte'
   import RecurrenceDialogs from './RecurrenceDialogs.svelte'
   import { formatRRule } from '../lib/recurrence/rrule'
-
-  type Reference = UIIssueReference
-  interface IssueNavigationTarget {
-    commentUID?: string | undefined
-    returnComment?: { issueUID: string; commentUID: string } | undefined
-    uid: string
-  }
-
-  interface Props {
-    selectedCommentUID?: string | undefined
-    selfActor?: string | undefined
-    attachmentsEnabled?: boolean | undefined
-    onUploadAttachment?: ((uid: string, file: File) => Promise<void>) | undefined
-    // True while the task shows the list's copy and its comments load.
-    pending?: boolean | undefined
-    navigationActive?: boolean | undefined
-    returnComment?: { issueUID: string; commentUID: string } | undefined
-    // The latest failed mutation's message, shown where it was attempted.
-    mutationError?: string | undefined
-    issue: KataTaskDetail
-    today?: string | undefined
-    events?: readonly KataTaskEvent[] | undefined
-    issueCatalog?: readonly KataTaskSummary[] | undefined
-    searchReferences?: ((query: string) => Promise<Reference[]>) | undefined
-    linkFilters?: KataLinkFilters | undefined
-    onLinkFiltersChange?: ((next: KataLinkFilters) => void) | undefined
-    projects: KataProjectSummary[]
-    ownerOptions: TypeaheadOption[]
-    selectedRecurrences?: KataRecurrence[] | undefined
-    actionsDisabled?: boolean | undefined
-    authorityBlocked?: boolean | undefined
-    administrativeActionsAllowed?: boolean | undefined
-    draftResetGeneration?: number | undefined
-    draftFenceGeneration?: number | undefined
-    movePending?: boolean | undefined
-    onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
-    onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>
-    onAddComment?:
-      | ((uid: string, body: string, reply?: KataCommentReplyIntent) => boolean | Promise<boolean>)
-      | undefined
-    onEditIssue: (uid: string, patch: KataTaskEditPatch) => boolean | Promise<boolean>
-    onAssignOwner: (uid: string, owner: string) => boolean | Promise<boolean>
-    onClaimAssignment?:
-      | ((uid: string, ttlSeconds: number) => boolean | Promise<boolean>)
-      | undefined
-    onUnassignOwner: (uid: string) => boolean | Promise<boolean>
-    onSetPriority: (uid: string, priority: number | null) => boolean | Promise<boolean>
-    onAddLabel: (uid: string, label: string) => boolean | Promise<boolean>
-    onRemoveLabel: (uid: string, label: string) => void | Promise<void>
-    onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
-    onReopenIssue: () => void | Promise<void>
-    onSelectIssue?: ((target: IssueNavigationTarget) => void | Promise<void>) | undefined
-    onCreateRecurrence?:
-      | ((projectID: number, input: KataCreateRecurrenceInput) => Promise<void>)
-      | undefined
-    onOpenGraph?: ((issue: KataTaskDetail['issue']) => void) | undefined
-    graphOpen?: boolean | undefined
-    onCloseGraph?: (() => void) | undefined
-    statusRequest?: { uid: string; generation: number } | null | undefined
-    onStatusRequestConsumed?: (() => void) | undefined
-  }
+  import type { IssueEditorProps, IssueNavigationTarget } from './issueEditorProps'
 
   let {
     issue,
@@ -150,7 +72,7 @@
     onCloseGraph = undefined,
     statusRequest = null,
     onStatusRequestConsumed = undefined,
-  }: Props = $props()
+  }: IssueEditorProps = $props()
 
   let editingTitle = $state(false)
   let editingBody = $state(false)
@@ -177,12 +99,12 @@
   let pendingBodyResetUID = $state<string | null>(null)
   let pendingBodyResetGeneration = $state<number | null>(null)
   let moveDialog: { open: () => Promise<void> } | null = $state(null)
-  let stateDialog: { activate: () => void } | null = $state(null)
+  let stateDialog = $state<{ activate: () => void } | null>(null)
   let consumedStatusGeneration = 0
-  let recurrenceDialogs: {
+  let recurrenceDialogs = $state<{
     openCreateRecurrence: () => void
     closeAll: () => void
-  } | null = $state(null)
+  } | null>(null)
 
   const detailInert = $derived(authorityBlocked ?? actionsDisabled)
   const attachments = $derived(projectIssueDetail(issue).issue.attachments)
@@ -333,7 +255,7 @@
       if (value.type === 'reviewed-paths' && Array.isArray(value.paths))
         return value.paths.filter((path): path is string => typeof path === 'string')
       const field = fields[value.type]
-      return field && typeof value[field] === 'string' ? [value[field] as string] : []
+      return field && typeof value[field] === 'string' ? [value[field]] : []
     })
   }
 
@@ -714,7 +636,7 @@
           issueRef={issue.issue.qualified_id}
           fetchAttachment={fetchAttachmentBlob}
           uploadAttachment={onUploadAttachment
-            ? (file) => onUploadAttachment!(issue.issue.uid, file)
+            ? (file: File) => onUploadAttachment(issue.issue.uid, file)
             : undefined}
           {attachmentsEnabled}
           actionsDisabled={actionsDisabled || detailInert}
@@ -733,8 +655,11 @@
           {draftFenceGeneration}
           {onAddComment}
           commentError={mutationError}
-          onOpenComment={(uid, commentUID, returnComment) =>
-            void onSelectIssue?.({ uid, commentUID, returnComment })}
+          onOpenComment={(
+            uid: string,
+            commentUID: string,
+            returnComment: IssueNavigationTarget['returnComment'],
+          ) => void onSelectIssue?.({ uid, commentUID, returnComment })}
         />
       </div>
       <IssueHistory {events} {selfActor} metadata={issue.issue.metadata} {pending} />

@@ -1,9 +1,13 @@
 <script lang="ts">
   import { Button } from '@kenn-io/kit-ui'
-  import type { ComponentProps } from 'svelte'
   import IssueEditor from './IssueEditor.svelte'
+  import type { IssueEditorProps } from './issueEditorProps'
 
-  let props: ComponentProps<typeof IssueEditor> = $props()
+  interface Props extends IssueEditorProps {
+    returnComment?: { issueUID: string; commentUID: string } | undefined
+  }
+
+  let props: Props = $props()
 </script>
 
 {#if props.returnComment && props.onSelectIssue}
