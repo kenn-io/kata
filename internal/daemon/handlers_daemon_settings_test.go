@@ -15,8 +15,9 @@ import (
 )
 
 type daemonSettingsFixture struct {
-	saves   int
-	saveErr error
+	saves     int
+	saveErr   error
+	savedZone string
 }
 
 func (f *daemonSettingsFixture) Status(context.Context) (api.DaemonSettings, error) {
@@ -27,7 +28,33 @@ func (f *daemonSettingsFixture) Save(_ context.Context, in api.DaemonSettingsInp
 	if f.saveErr != nil {
 		return api.DaemonSettings{}, f.saveErr
 	}
-	return api.DaemonSettings{Timezone: *in.Timezone}, nil
+	if in.Timezone != nil {
+		return api.DaemonSettings{Timezone: *in.Timezone}, nil
+	}
+	return api.DaemonSettings{Timezone: f.savedZone}, nil
+}
+
+func TestDaemonSettingsBackupSaveRefreshesChangedTimezone(t *testing.T) {
+	b := NewEventBroadcaster()
+	first := b.Subscribe(SubFilter{})
+	defer first.Unsub()
+	second := b.Subscribe(SubFilter{ProjectID: 1})
+	defer second.Unsub()
+	mux := http.NewServeMux()
+	registerDaemonSettingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), ServerConfig{DaemonSettings: &daemonSettingsFixture{savedZone: "Europe/Paris"}, Broadcaster: b})
+	req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal}), http.MethodPut, "/api/v1/daemon/settings", strings.NewReader(`{"backup":{"dir":"","interval":""}}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, ch := range []<-chan StreamMsg{first.Ch, second.Ch} {
+		select {
+		case msg := <-ch:
+			require.Equal(t, StreamKindReset, msg.Kind)
+		default:
+			t.Fatal("applied timezone did not refresh the subscriber")
+		}
+	}
 }
 
 func TestDaemonSettingsAdministration(t *testing.T) {
