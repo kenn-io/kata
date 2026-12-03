@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/safefileio"
 )
 
 type fakeClock struct {
@@ -52,10 +51,9 @@ func newFakeClock() *fakeClock {
 func TestScheduleBacksUpImmediatelyWithExistingBackup(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "012345abcdef")
-	require.NoError(t, safefileio.EnsurePrivateDir(dir))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "kata-backup-20261002T000000.000000000Z-abcdef.jsonl"), []byte("old"), 0o600))
 	clock := newFakeClock()
-	clock.waits = make(chan time.Duration, 1)
 	started := clock.Now()
 	exports := make(chan time.Time, 1)
 	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- clock.Now(); return nil }})
@@ -70,7 +68,6 @@ func TestScheduleBacksUpImmediatelyWithExistingBackup(t *testing.T) {
 
 func TestScheduleCatchesUpAfterClockAdvances(t *testing.T) {
 	root := t.TempDir()
-	require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(root, "012345abcdef")))
 	clock := newFakeClock()
 	clock.waits = make(chan time.Duration, 2)
 	exports := make(chan struct{}, 2)
@@ -114,7 +111,7 @@ func TestScheduleIntervalsRetentionAndIsolation(t *testing.T) {
 			root := t.TempDir()
 			own := filepath.Join(root, "012345abcdef")
 			other := filepath.Join(root, "fedcba543210")
-			require.NoError(t, safefileio.EnsurePrivateDir(own))
+			require.NoError(t, os.MkdirAll(own, 0o700))
 			old := "kata-backup-20260901T000000.000000000Z-abcdef.jsonl"
 			require.NoError(t, os.WriteFile(filepath.Join(own, old), []byte("old"), 0o600))
 			link := filepath.Join(own, "kata-backup-20260901T000000.000000000Z-123456.jsonl")
@@ -204,7 +201,7 @@ func TestScheduleRejectsInvalidSettings(t *testing.T) {
 func TestScheduleExportFailureKeepsOldBackupAndRetries(t *testing.T) {
 	root := t.TempDir()
 	own := filepath.Join(root, "012345abcdef")
-	require.NoError(t, safefileio.EnsurePrivateDir(own))
+	require.NoError(t, os.MkdirAll(own, 0o700))
 	old := filepath.Join(own, "kata-backup-20260901T000000.000000000Z-abcdef.jsonl")
 	require.NoError(t, os.WriteFile(old, []byte("old"), 0o600))
 	attempts := 0

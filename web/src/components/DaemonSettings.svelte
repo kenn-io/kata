@@ -236,9 +236,7 @@
       ? message.charAt(0).toUpperCase() + message.slice(1) + (/[.!?]$/.test(message) ? '' : '.')
       : "Couldn't save. Try again."
     const field = failure?.error?.data?.field
-    // The daemon reports field errors as 400; the generated type still says 422.
-    const status: number | undefined = response?.status
-    refused = (status === 400 || status === 422) && typeof field === 'string' ? field : undefined
+    refused = typeof field === 'string' ? field : undefined
   }
 
   function edited(): void {

@@ -66,7 +66,6 @@ test('creates, edits, and stops a repeating task from the project header', async
   await chip.click()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()
   const edit = page.getByRole('dialog', { name: 'Edit recurrence' })
-  await edit.getByText('More options', { exact: true }).click()
   await edit.getByLabel('Title', { exact: true }).fill('Updated weekly review')
   await edit.getByRole('button', { name: 'Save' }).click()
   await expect(edit).toBeHidden()

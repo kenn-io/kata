@@ -133,8 +133,6 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 			return len(files)
 		}
 		first, second := filepath.Join(home, "first"), filepath.Join(home, "second")
-		require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(first, "012345abcdef")))
-		require.NoError(t, safefileio.EnsurePrivateDir(filepath.Join(second, "012345abcdef")))
 
 		require.NoError(t, backups.Apply(config.BackupConfig{Dir: first, Interval: "1h", Retain: "5"}))
 		synctest.Wait()

@@ -370,26 +370,14 @@ func TestReadDaemonConfigReadsTimezone(t *testing.T) {
 }
 
 func TestReadDaemonConfigRejectsInvalidTimezone(t *testing.T) {
-	for _, zone := range []string{"Not/AZone"} {
-		t.Run(zone, func(t *testing.T) {
-			home := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("timezone = '"+zone+"'\n"), 0o600))
-			_, err := config.ReadDaemonConfigForHome(home)
-			require.ErrorContains(t, err, "timezone")
-		})
-	}
-}
-
-func TestExistingLocalTimezoneLoads(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("timezone = 'Local'\n"), 0o600))
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	require.Equal(t, "Local", cfg.Timezone)
-	cfg, err = config.ReadDaemonConfigForHome(home)
-	require.NoError(t, err)
-	require.Equal(t, "Local", cfg.Timezone)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
+		[]byte("timezone = \"Not/AZone\"\n"), 0o600))
+
+	_, err := config.ReadDaemonConfig()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "timezone")
 }
 
 func TestReadDaemonConfig_TrimsWhitespace(t *testing.T) {

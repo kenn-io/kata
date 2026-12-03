@@ -132,7 +132,7 @@ func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZo
 	if zone := strings.TrimSpace(daemonZone); zone != "" && zone != "Local" {
 		return zone, nil
 	}
-	if zone := localZone(); zone != "" && zone != "Local" {
+	if zone := localZone(); zone != "" {
 		return zone, nil
 	}
 	return "UTC", nil

@@ -330,8 +330,7 @@
     )
   }
 
-  // A new default time zone moves planning dates, which an ETag revalidation
-  // would keep.
+  // A new default time zone moves planning dates.
   function daemonSettingsChanged(): void {
     invalidations.refreshAll()
   }
@@ -851,7 +850,7 @@
     if (daemonID !== activeDaemonID) throw new Error('Daemon changed while saving.')
     if (response.status !== 200) throw new Error('Could not load the daemon timezone.')
     const zone = response.data.default_timezone
-    return zone && zone !== 'Local' ? zone : localZone && localZone !== 'Local' ? localZone : 'UTC'
+    return zone && zone !== 'Local' ? zone : localZone || 'UTC'
   }
 
   async function deleteRecurrence(recurrence: KataRecurrence): Promise<void> {

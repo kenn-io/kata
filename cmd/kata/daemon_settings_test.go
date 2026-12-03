@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	_ "time/tzdata"
 
 	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"

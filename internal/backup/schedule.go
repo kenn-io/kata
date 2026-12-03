@@ -50,7 +50,7 @@ type Schedule struct {
 	dir      string
 }
 
-// New configures an owner-only subdirectory keyed by the selected storage.
+// New prepares an owner-only subdirectory keyed by the selected storage.
 func New(settings Settings) (*Schedule, error) {
 	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
 		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, and an exporter")
