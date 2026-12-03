@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-02
+last_edited: 2026-12-03
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
