@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate"
+	"hegel.dev/go/hegel"
 )
 
 func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) error {
@@ -354,7 +356,10 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	assert.False(t, deadlineState.Conflicted)
 
 	conflictAt := stateAt.Add(time.Minute)
-	conflicted, event, err := store.UpsertExternalFieldState(ctx, db.ExternalFieldStateParams{
+	// A teammate-tagged sync records the provider's conflict; the teammate
+	// did not author it, while an explicit resolution is their own write.
+	syncCtx := teammate.WithRequest(ctx, "worker-1")
+	conflicted, event, err := store.UpsertExternalFieldState(syncCtx, db.ExternalFieldStateParams{
 		BindingID: binding.ID, MappingID: mappingTwo.ID, ClaimToken: fieldClaimToken,
 		Baseline:         jsontext.Value(`"2026-08-20"`),
 		ConflictKata:     jsontext.Value(`"2026-08-21"`),
@@ -364,6 +369,7 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, err)
 	require.NotNil(t, event)
 	assert.Equal(t, "issue.external_field_conflicted", event.Type)
+	assert.NotContains(t, event.Payload, "attributed_teammate", "provider conflicts are not teammate contributions")
 	assert.True(t, conflicted.Conflicted)
 	assert.Equal(t, &conflictAt, conflicted.ConflictAt)
 	states, err := store.ExternalFieldStates(ctx, binding.ID)
@@ -376,7 +382,7 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	assert.True(t, stateByMapping[mappingTwo.ID].Conflicted)
 	assert.False(t, stateByMapping[deadlineMapping.ID].Conflicted)
 
-	resolvedState, fieldResolved, err := store.ResolveExternalFieldConflict(ctx, db.ResolveExternalFieldConflictParams{
+	resolvedState, fieldResolved, err := store.ResolveExternalFieldConflict(syncCtx, db.ResolveExternalFieldConflictParams{
 		BindingID: binding.ID, MappingID: mappingTwo.ID, ClaimToken: fieldClaimToken,
 		Baseline: jsontext.Value(`"2026-08-21"`), Actor: "tester", At: conflictAt.Add(time.Minute),
 	})
@@ -384,6 +390,7 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	assert.False(t, resolvedState.Conflicted)
 	assert.Nil(t, resolvedState.ConflictAt)
 	assert.Equal(t, "issue.external_field_resolved", fieldResolved.Type)
+	assert.Contains(t, fieldResolved.Payload, `"attributed_teammate":"worker-1"`, "explicit resolution keeps request attribution")
 	unmapped, err := store.UnmapExternalField(ctx, "notes", "scheduled_on")
 	require.NoError(t, err)
 	assert.False(t, unmapped.Active)
@@ -575,5 +582,89 @@ func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) 
 	assert.Equal(t, issue.Status, hubIssue.Status)
 	_, err = hubStore.ExternalRootBindingByIssue(ctx, hubIssue.ID)
 	assert.ErrorIs(t, err, db.ErrNotFound)
+	if err := checkPendingExternalCommentCaseVariant(t, store, backend); err != nil {
+		return err
+	}
 	return nil
+}
+
+func checkPendingExternalCommentCaseVariant(t *testing.T, store db.Storage, backend Backend) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "pending-comment-project")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Pending publication", Author: "tester",
+	})
+	require.NoError(t, err)
+	comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: issue.ID, Author: "tester", Body: "Comment identity case check",
+	})
+	require.NoError(t, err)
+	const canonicalUID = "01AAAAAAAAAAAAAAAAAAAAAAAA"
+	updateCommentIdentityForTest(ctx, t, store, backend, "uid", canonicalUID, comment.ID)
+	comment.UID = canonicalUID
+
+	startedAt := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	binding, _, err := store.CreateExternalRootBinding(ctx, db.CreateExternalRootBindingParams{
+		ProjectID: project.ID, IssueID: issue.ID,
+		ConnectorInstance: "notes", ExternalRootKey: "root-case-variant",
+		ExternalAccountKey: "opaque-account-key", Actor: "tester",
+		ReceiveCommentsAfter: startedAt,
+	})
+	require.NoError(t, err)
+	claimed, acquired, err := store.ClaimExternalRootBinding(
+		ctx, binding.ID, "case-variant-claim", startedAt, startedAt.Add(-time.Minute),
+	)
+	require.NoError(t, err)
+	require.True(t, acquired)
+
+	hegel.Test(t, func(ht *hegel.T) {
+		staleUID := drawExternalCommentUIDCaseVariant(ht, comment.UID)
+		if staleUID == comment.UID {
+			ht.Fatalf("generated UID spelling is not a case variant: %q", staleUID)
+		}
+		pending, err := store.SetPendingExternalComment(ctx, db.SetPendingExternalCommentParams{
+			BindingID: binding.ID, ClaimToken: claimed.ClaimToken,
+			CommentUID: staleUID, At: startedAt.Add(time.Minute),
+		})
+		require.NoError(ht, err)
+		require.Equal(ht, db.CanonicalCommentUID(staleUID), db.CanonicalCommentUID(pending.PendingCommentUID), "the retry key keeps the same comment identity")
+		retried, err := store.SetPendingExternalComment(ctx, db.SetPendingExternalCommentParams{
+			BindingID: binding.ID, ClaimToken: claimed.ClaimToken,
+			CommentUID: comment.UID, At: startedAt.Add(2 * time.Minute),
+		})
+		require.NoError(ht, err, "a case-equivalent pending retry must be idempotent")
+		require.Equal(ht, db.CanonicalCommentUID(staleUID), db.CanonicalCommentUID(retried.PendingCommentUID))
+		_, _, err = store.ClearPendingExternalComment(ctx, db.ClearPendingExternalCommentParams{
+			BindingID: binding.ID, ClaimToken: claimed.ClaimToken,
+			CommentUID: comment.UID, Action: "retry", Actor: "tester", At: startedAt.Add(3 * time.Minute),
+		})
+		require.NoError(ht, err, "clear must accept the canonical spelling for a case-variant pending key")
+		current, err := store.ExternalRootBindingByID(ctx, binding.ID)
+		require.NoError(ht, err)
+		require.Equal(ht, db.CanonicalCommentUID(comment.UID), db.CanonicalCommentUID(current.PendingCommentUID), "retry action retains the same comment identity")
+	}, hegel.WithTestCases(1), hegel.WithDatabase(t.TempDir()))
+	return nil
+}
+
+func drawExternalCommentUIDCaseVariant(ht *hegel.T, uid string) string {
+	variant := []byte(uid)
+	lowered := false
+	for index := range variant {
+		if variant[index] < 'A' || variant[index] > 'Z' || !hegel.Draw(ht, hegel.Booleans()) {
+			continue
+		}
+		variant[index] += 'a' - 'A'
+		lowered = true
+	}
+	if !lowered {
+		for index := range variant {
+			if variant[index] >= 'A' && variant[index] <= 'Z' {
+				variant[index] += 'a' - 'A'
+				break
+			}
+		}
+	}
+	return string(variant)
 }

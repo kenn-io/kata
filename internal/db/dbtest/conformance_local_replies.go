@@ -39,6 +39,14 @@ func checkLocalCommentReplies(t *testing.T, store db.Storage) error {
 	params.Teammate = "another-reviewer"
 	_, _, err = store.CreateComment(ctx, params)
 	require.NoError(t, err)
+	emptyTeammate := db.CreateCommentParams{IssueID: source.ID, Author: "empty-worker", Body: "Answer without routing teammate", ReplyToUID: finding.UID, ReplyKind: "reply", ValidateReply: true}
+	firstEmpty, _, err := store.CreateComment(ctx, emptyTeammate)
+	require.NoError(t, err)
+	emptyTeammate.IssueID = other.ID
+	_, _, err = store.CreateComment(ctx, emptyTeammate)
+	var emptyDuplicate *db.DuplicateCommentReplyError
+	require.ErrorAs(t, err, &emptyDuplicate)
+	require.Equal(t, firstEmpty.UID, emptyDuplicate.Comment.UID)
 	params.ReplyKind = "confirm"
 	params.Body = strings.Repeat("é", 39)
 	_, _, err = store.CreateComment(ctx, params)

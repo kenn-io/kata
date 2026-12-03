@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	katauid "go.kenn.io/kata/internal/uid"
 )
 
 // ImportReplay performs the entire JSONL import as one atomic transaction.
@@ -188,6 +189,9 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 			"note: skipped %d import mapping record(s) referencing skipped link(s)\n",
 			skippedMappings)
 	}
+	if err := d.replayCommentDisplayEvents(ctx, tx, recs); err != nil {
+		return err
+	}
 	if err := ensureSystemProject(ctx, tx); err != nil {
 		return err
 	}
@@ -212,6 +216,69 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit import: %w", err)
+	}
+	return nil
+}
+
+func (d *Store) replayCommentDisplayEvents(ctx context.Context, tx *sql.Tx, records []db.ImportRecord) error {
+	var instanceUID string
+	displayByIssue := make(map[int64]map[string]string)
+	creationHistoryByIssue := make(map[int64]map[string]struct{})
+	for _, record := range records {
+		comment, ok := record.(*db.CommentExport)
+		if !ok || comment.AttributedTeammate == nil {
+			continue
+		}
+		var issueID, projectID int64
+		var issueUID, projectUID, projectName string
+		commentArgs := []any{}
+		commentPredicate := db.CommentUIDLookupPredicate("c.uid", comment.UID, &commentArgs, func(int) string { return "?" }, db.CommentDisplaySQLite)
+		err := tx.QueryRowContext(ctx, `SELECT i.id, i.uid, i.project_id, p.uid, p.name
+ FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id
+ WHERE `+commentPredicate, commentArgs...).Scan(&issueID, &issueUID, &projectID, &projectUID, &projectName)
+		if err != nil {
+			return fmt.Errorf("restore comment display %q: find owning issue: %w", comment.UID, err)
+		}
+		display, loaded := displayByIssue[issueID]
+		if !loaded {
+			var creationHistory map[string]struct{}
+			display, creationHistory, err = db.CommentDisplayContributionsWithHistoryTx(
+				ctx, tx, issueID, func(int) string { return "?" }, db.CommentDisplaySQLite,
+			)
+			if err != nil {
+				return fmt.Errorf("restore comment display %q: read retained history: %w", comment.UID, err)
+			}
+			displayByIssue[issueID] = display
+			creationHistoryByIssue[issueID] = creationHistory
+		}
+		commentUID := db.CommentLookupKey(comment.UID)
+		if retained, found := display[commentUID]; found && retained == *comment.AttributedTeammate {
+			if _, hasCreationHistory := creationHistoryByIssue[issueID][commentUID]; hasCreationHistory {
+				continue
+			}
+		}
+		if db.CommentDisplayContribution(nil, comment.Teammate) == *comment.AttributedTeammate {
+			continue
+		}
+		if instanceUID == "" {
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, "instance_uid").Scan(&instanceUID); err != nil {
+				return fmt.Errorf("restore comment display: read instance uid: %w", err)
+			}
+		}
+		payload, err := db.CommentDisplayEventPayload(*comment)
+		if err != nil {
+			return fmt.Errorf("restore comment display %q: encode event: %w", comment.UID, err)
+		}
+		if _, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: projectID, ProjectUID: projectUID, ProjectName: projectName,
+			IssueID: &issueID, IssueUID: &issueUID,
+			Type: "issue.commented", Actor: comment.Author, Payload: string(payload),
+			OriginInstanceUID: instanceUID, CreatedAt: comment.CreatedAt, SkipRelay: true,
+		}); err != nil {
+			return fmt.Errorf("restore comment display %q: insert event: %w", comment.UID, err)
+		}
+		display[commentUID] = *comment.AttributedTeammate
+		creationHistoryByIssue[issueID][commentUID] = struct{}{}
 	}
 	return nil
 }
@@ -299,6 +366,42 @@ func refuseProjectMergeUIDCollisions(ctx context.Context, tx *sql.Tx, recs []db.
 	for _, check := range checks {
 		if check.uid == "" {
 			continue
+		}
+		if check.kind == "comment" {
+			identity := db.CanonicalCommentUID(check.uid)
+			if katauid.Valid(identity) {
+				handle := strings.ToLower(identity[len(identity)-6:])
+				rows, err := tx.QueryContext(ctx,
+					`SELECT uid FROM comments WHERE lower(substr(uid,21)) = ?`, handle)
+				if err != nil {
+					return fmt.Errorf("check project merge comment UID: %w", err)
+				}
+				var collision string
+				for rows.Next() {
+					var existing string
+					if err := rows.Scan(&existing); err != nil {
+						_ = rows.Close()
+						return fmt.Errorf("check project merge comment UID: %w", err)
+					}
+					existingIdentity := db.CanonicalCommentUID(existing)
+					if katauid.Valid(existingIdentity) && existingIdentity == identity {
+						collision = existing
+						break
+					}
+				}
+				rowsErr := rows.Err()
+				closeErr := rows.Close()
+				if rowsErr != nil {
+					return fmt.Errorf("check project merge comment UID: %w", rowsErr)
+				}
+				if closeErr != nil {
+					return fmt.Errorf("check project merge comment UID: %w", closeErr)
+				}
+				if collision != "" {
+					return fmt.Errorf("project merge refused: %s UID %q already exists", check.kind, check.uid)
+				}
+				continue
+			}
 		}
 		var exists bool
 		query := `SELECT EXISTS (SELECT 1 FROM ` + check.table + ` WHERE ` + check.column + ` = ?)`

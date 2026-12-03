@@ -2095,7 +2095,24 @@ func federationIssueComments(ctx context.Context, tx *sql.Tx, issueID int64) ([]
 		}
 		out = append(out, comment)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	display, err := db.CommentDisplayContributionsTx(ctx, tx, issueID, func(int) string { return "?" }, db.CommentDisplaySQLite)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		value, found := display[db.CommentLookupKey(out[i].CommentUID)]
+		if !found {
+			value = db.LegacyDisplayContribution(out[i].Teammate)
+		}
+		out[i].AttributedTeammate = db.DisplayContributionJSON(value)
+	}
+	return out, nil
 }
 
 func federationIssueRecurrenceUID(ctx context.Context, tx *sql.Tx, recurrenceID *int64) (string, error) {
@@ -2631,7 +2648,7 @@ func reconcileFederatedCommentsFromRows(ctx context.Context, tx *sql.Tx, issueID
 	sorted := projection.SortedComments()
 	desired := make(map[string]struct{}, len(sorted))
 	for _, comment := range sorted {
-		desired[comment.UID] = struct{}{}
+		desired[db.CommentLookupKey(comment.UID)] = struct{}{}
 	}
 	for uid, row := range existing {
 		if _, ok := desired[uid]; ok {
@@ -2654,7 +2671,7 @@ func reconcileFederatedCommentsFromRows(ctx context.Context, tx *sql.Tx, issueID
 		if !ok {
 			return fmt.Errorf("federated comment %s references unknown issue %s", uid, comment.IssueUID)
 		}
-		if row, ok := existing[uid]; ok {
+		if row, ok := existing[db.CommentLookupKey(uid)]; ok {
 			if row.issueID == issueID && row.author == nonEmptyAuthor(comment.Author) &&
 				row.body == comment.Body && row.teammate == comment.Teammate &&
 				row.createdAt == nonEmptyTime(comment.CreatedAt) && row.sameEditTime(comment.EditedAt) {
@@ -2749,7 +2766,14 @@ func federatedCommentRowsByUID(ctx context.Context, tx *sql.Tx, projectID int64,
 			stamp.write(2, uid, row.id, row.issueID, row.author, row.createdAt, row.body, teammate, editedAt)
 		}
 		if stamp == nil || !stamp.only {
-			out[uid] = row
+			// A valid ULID matches regardless of letter case; the row keeps its
+			// stored spelling. A second row that differs only in case, which no
+			// writer produces, keeps its exact key as before.
+			key := db.CommentLookupKey(uid)
+			if _, taken := out[key]; taken {
+				key = uid
+			}
+			out[key] = row
 		}
 	}
 	return out, rows.Err()
@@ -3640,6 +3664,15 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	baselineCreatedAt := time.Now().UTC().Format(sqliteTimeFormat)
+	// Capture retained comment contributors before replacing their source events.
+	snapshotPayloads := make([]string, len(issues))
+	for i, issue := range issues {
+		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
+		snapshotPayloads[i] = payload
+	}
 	// Old events were hashed with the local UID. Even an empty project's
 	// catalog events must be replaced when it takes the hub identity.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id = ?`, project.ID); err != nil {
@@ -3704,11 +3737,8 @@ func (d *Store) adoptProjectIntoFederation(
 	}
 
 	var snapshotCount int64
-	for _, issue := range issues {
-		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
-		if err != nil {
-			return db.AdoptProjectIntoFederationResult{}, err
-		}
+	for i, issue := range issues {
+		payload := snapshotPayloads[i]
 		issueUID := issue.UID
 		event, err := d.insertEventTx(ctx, tx, eventInsert{
 			ProjectID:   project.ID,

@@ -5,6 +5,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"strings"
+
+	"go.kenn.io/kata/internal/uid"
 )
 
 // Identity names one exact actor inbox, optionally narrowed to a teammate.
@@ -92,7 +94,7 @@ func LinkPatch(in LinkInput) (map[string]jsontext.Value, error) {
 		if !linkSlotWritable(in.Current, key) {
 			continue
 		}
-		if in.Kind == "confirm" && in.PendingTargets[recipient] == in.TargetUID {
+		if in.Kind == "confirm" && uid.Canonical(in.PendingTargets[recipient]) == uid.Canonical(in.TargetUID) {
 			continue
 		}
 		patch[key] = value
@@ -112,7 +114,7 @@ func SettlePatch(slots map[string]jsontext.Value, sender Identity, answeredUID s
 	}
 	key := MetadataKey(senderAddress)
 	var request Value
-	if json.Unmarshal(slots[key], &request) != nil || request.Re == "" || request.Re != answeredUID {
+	if json.Unmarshal(slots[key], &request) != nil || request.Re == "" || uid.Canonical(request.Re) != uid.Canonical(answeredUID) {
 		return patch
 	}
 	patch[key] = jsontext.Value("null")

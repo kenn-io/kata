@@ -139,7 +139,6 @@ func (s *Store) importReplayTx(
 			"note: skipped %d import mapping record(s) referencing skipped link(s)\n",
 			skippedMappings)
 	}
-
 	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES('project_access_revision','1') ON CONFLICT(key) DO NOTHING`); err != nil {
 		return err
 	}
@@ -164,6 +163,88 @@ func (s *Store) importReplayTx(
 	}
 	if err := s.reconcileReplayIdentities(ctx, tx, sequenceFloors, opts.MergeProject); err != nil {
 		return err
+	}
+	// Replay inserts explicit event IDs, so advance their sequence before
+	// synthesizing any local display-only events.
+	if err := s.replayCommentDisplayEvents(ctx, tx, records, !opts.MergeProject); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) replayCommentDisplayEvents(ctx context.Context, tx *sql.Tx, records []db.ImportRecord, ownerRestore bool) error {
+	var instanceUID string
+	displayByIssue := make(map[int64]map[string]string)
+	creationHistoryByIssue := make(map[int64]map[string]struct{})
+	for _, record := range records {
+		comment, ok := record.(*db.CommentExport)
+		if !ok || comment.AttributedTeammate == nil {
+			continue
+		}
+		var issueID, projectID int64
+		var issueUID, projectUID, projectName string
+		commentArgs := []any{}
+		commentPredicate := db.CommentUIDLookupPredicate("c.uid", comment.UID, &commentArgs, dollarPlaceholder, db.CommentDisplayPostgres)
+		err := tx.QueryRowContext(ctx, `SELECT i.id, i.uid, i.project_id, p.uid, p.name
+ FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id
+ WHERE `+commentPredicate, commentArgs...).Scan(&issueID, &issueUID, &projectID, &projectUID, &projectName)
+		if err != nil {
+			return fmt.Errorf("restore comment display %q: find owning issue: %w", comment.UID, mapSQLError(err, nil))
+		}
+		display, loaded := displayByIssue[issueID]
+		if !loaded {
+			var creationHistory map[string]struct{}
+			display, creationHistory, err = db.CommentDisplayContributionsWithHistoryTx(
+				ctx, tx, issueID, func(position int) string { return fmt.Sprintf("$%d", position) },
+				db.CommentDisplayPostgres,
+			)
+			if err != nil {
+				return fmt.Errorf("restore comment display %q: read retained history: %w", comment.UID, mapSQLError(err, nil))
+			}
+			displayByIssue[issueID] = display
+			creationHistoryByIssue[issueID] = creationHistory
+		}
+		commentUID := db.CommentLookupKey(comment.UID)
+		if retained, found := display[commentUID]; found && retained == *comment.AttributedTeammate {
+			if _, hasCreationHistory := creationHistoryByIssue[issueID][commentUID]; hasCreationHistory {
+				continue
+			}
+		}
+		if db.CommentDisplayContribution(nil, comment.Teammate) == *comment.AttributedTeammate {
+			continue
+		}
+		if instanceUID == "" {
+			if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, "instance_uid").Scan(&instanceUID); err != nil {
+				return fmt.Errorf("restore comment display: read instance uid: %w", mapSQLError(err, nil))
+			}
+		}
+		payload, err := db.CommentDisplayEventPayload(*comment)
+		if err != nil {
+			return fmt.Errorf("restore comment display %q: encode event: %w", comment.UID, err)
+		}
+		insert := eventInsert{
+			ProjectID: projectID, ProjectUID: projectUID, ProjectName: projectName,
+			IssueID: &issueID, IssueUID: &issueUID,
+			Type: "issue.commented", Actor: comment.Author, Payload: string(payload),
+			OriginInstanceUID: instanceUID, CreatedAt: comment.CreatedAt, SkipRelay: true,
+		}
+		if ownerRestore {
+			// An owner restore holds the events table exclusively, so the
+			// separate connection that reads the event clock would wait on it.
+			// Read the newest clock inside this transaction instead.
+			var last db.EventHLCTimestamp
+			err := tx.QueryRowContext(ctx, latestEventHLCQuery).Scan(&last.PhysicalMS, &last.Counter)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("restore comment display %q: read event clock: %w", comment.UID, mapSQLError(err, nil))
+			}
+			hlc := db.AdvanceEventHLC(last, db.EventHLCTimestamp{}, time.Now().UTC())
+			insert.HLC = &hlc
+		}
+		if _, err := s.insertEventTx(ctx, tx, insert); err != nil {
+			return fmt.Errorf("restore comment display %q: insert event: %w", comment.UID, mapSQLError(err, nil))
+		}
+		display[commentUID] = *comment.AttributedTeammate
+		creationHistoryByIssue[issueID][commentUID] = struct{}{}
 	}
 	return nil
 }

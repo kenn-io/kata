@@ -10,6 +10,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## 0.25.0
 <small>2026-12-02</small>
 
+- Preserve explicit teammate contribution on native issue and existing live claim
+  events in raw event JSON, independently of comment addressing and the
+  accountable actor. CLI, Go-client, and per-call MCP selections use the optional
+  request header; older daemons still accept writes. See
+  [Request contribution](reference/http-api.md#request-contribution).
+- See retained contributors in CLI, TUI, and web history and comments, including
+  after edits, retries, and snapshot restores. Display labels remain separate
+  from reply routing and signed creation identity. See
+  [comment attribution](reference/cli.md#issue-lifecycle).
+
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,

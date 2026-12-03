@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -76,6 +77,9 @@ func ValidateImportRecords(records []ImportRecord) error {
 	if err := validateSpokeNameReplay(records); err != nil {
 		return err
 	}
+	if err := validateImportCommentUIDIdentities(records); err != nil {
+		return err
+	}
 	if err := validateCronImportEvents(records); err != nil {
 		return err
 	}
@@ -95,6 +99,22 @@ func ValidateImportRecords(records []ImportRecord) error {
 		return err
 	}
 	return validateProvenanceReplay(records)
+}
+
+func validateImportCommentUIDIdentities(records []ImportRecord) error {
+	seen := make(map[string]struct{})
+	for index, record := range records {
+		comment, ok := record.(*CommentExport)
+		if !ok || comment == nil {
+			continue
+		}
+		canonical := CanonicalCommentUID(comment.UID)
+		if _, exists := seen[canonical]; exists {
+			return fmt.Errorf("import record %d: duplicate canonical comment UID %q", index, canonical)
+		}
+		seen[canonical] = struct{}{}
+	}
+	return nil
 }
 
 // Validate complete portable cron documents before either backend clears
@@ -364,6 +384,11 @@ func validateImportRecord(record ImportRecord) error {
 		if err := teammate.Validate(rec.Teammate); err != nil {
 			return fmt.Errorf("kind %q: %w", ImportKindComment, err)
 		}
+		if rec.AttributedTeammate != nil {
+			if err := teammate.Validate(*rec.AttributedTeammate); err != nil {
+				return fmt.Errorf("kind %q attributed_teammate: %w", ImportKindComment, err)
+			}
+		}
 		if err := ValidateCommentReply(rec.UID, rec.ReplyToUID, rec.ReplyKind); err != nil {
 			return fmt.Errorf("kind %q: %w", ImportKindComment, err)
 		}
@@ -418,6 +443,13 @@ func validateImportRecord(record ImportRecord) error {
 				return err
 			}
 		}
+		legacyComment, err := validateLegacyImportCommentEvent(rec)
+		if err != nil {
+			return err
+		}
+		if legacyComment {
+			return nil
+		}
 		return ValidateFederationEntries(rec.Type, rec.UID, rec.Payload)
 	case *PurgeLogExport:
 		return requireImportPayload(rec, ImportKindPurgeLog)
@@ -428,6 +460,38 @@ func validateImportRecord(record ImportRecord) error {
 	default:
 		return fmt.Errorf("unknown record type %T", record)
 	}
+}
+
+// validateLegacyImportCommentEvent preserves the version-2 event shape used
+// by SQLite cutovers. Federation ingest still requires modern comment UIDs.
+func validateLegacyImportCommentEvent(event *EventExport) (bool, error) {
+	if event.Type != "issue.commented" {
+		return false, nil
+	}
+	var payload map[string]jsontext.Value
+	if err := json.Unmarshal(event.Payload, &payload); err != nil || payload == nil {
+		return false, nil
+	}
+	if _, modernIdentity := payload["comment_uid"]; modernIdentity {
+		return false, nil
+	}
+	rawID, hasLegacyID := payload["comment_id"]
+	if !hasLegacyID {
+		return false, nil
+	}
+	var commentID int64
+	if err := json.Unmarshal(rawID, &commentID); err != nil || commentID <= 0 {
+		return false, nil
+	}
+	for _, modernField := range []string{"reply_to_uid", "reply_kind", "edited_at"} {
+		if _, present := payload[modernField]; present {
+			return false, nil
+		}
+	}
+	if err := validateFederationTeammate(payload["teammate"], event.UID, event.Type); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 // requireImportPayload rejects a typed-nil payload pointer, which satisfies

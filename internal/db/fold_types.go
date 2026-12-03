@@ -42,6 +42,9 @@ type FoldProjection struct {
 	cronAuthors         map[string]foldCronAuthorCandidate
 	// setLink and clearOlderParents maintain this index of live parent links during a fold; Links retains tombstones.
 	parentsByChild map[string]map[string]struct{}
+	// commentKeys maps a comment's lookup key to the spelling it was first
+	// folded under, so a valid ULID that differs only in case is one comment.
+	commentKeys map[string]string
 }
 
 // FoldCronJob retains project identity alongside the winning job document.
@@ -86,16 +89,20 @@ type FoldIssue struct {
 
 // FoldComment is the replayed comment state keyed by stable comment UID.
 type FoldComment struct {
-	ReplyToUID string
-	ReplyKind  string
-	EditedAt   string
-	UID        string
-	IssueUID   string
-	Author     string
-	Teammate   string
-	Body       string
-	CreatedAt  string
-	Clock      FoldClock
+	AttributedTeammate string
+	// AttributedTeammateExplicit distinguishes retained data from a legacy
+	// teammate fallback so a later supported snapshot can upgrade that fallback.
+	AttributedTeammateExplicit bool `json:"-"`
+	ReplyToUID                 string
+	ReplyKind                  string
+	EditedAt                   string
+	UID                        string
+	IssueUID                   string
+	Author                     string
+	Teammate                   string
+	Body                       string
+	CreatedAt                  string
+	Clock                      FoldClock
 }
 
 // FoldLabelKey identifies one issue-label edge.

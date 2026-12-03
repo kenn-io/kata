@@ -388,7 +388,24 @@ func federationIssueComments(
 		comment.ReplyToUID, comment.ReplyKind, comment.EditedAt = replyTo.String, replyKind.String, editedAt.String
 		output = append(output, comment)
 	}
-	return output, mapSQLError(rows.Err(), nil)
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	display, err := db.CommentDisplayContributionsTx(ctx, tx, issueID, dollarPlaceholder, db.CommentDisplayPostgres)
+	if err != nil {
+		return nil, err
+	}
+	for i := range output {
+		value, found := display[db.CommentLookupKey(output[i].CommentUID)]
+		if !found {
+			value = db.LegacyDisplayContribution(output[i].Teammate)
+		}
+		output[i].AttributedTeammate = db.DisplayContributionJSON(value)
+	}
+	return output, nil
 }
 
 func federationIssueRecurrenceUID(ctx context.Context, tx *sql.Tx, recurrenceID *int64) (string, error) {
@@ -1199,7 +1216,7 @@ func reconcileFederatedComments(
 	sorted := projection.SortedComments()
 	desired := make(map[string]struct{}, len(sorted))
 	for _, comment := range sorted {
-		desired[comment.UID] = struct{}{}
+		desired[db.CommentLookupKey(comment.UID)] = struct{}{}
 	}
 	for commentUID, row := range existing {
 		if !pruneMissing {
@@ -1225,7 +1242,7 @@ func reconcileFederatedComments(
 		if !ok {
 			return fmt.Errorf("federated comment %s references unknown issue %s", commentUID, comment.IssueUID)
 		}
-		if row, ok := existing[commentUID]; ok {
+		if row, ok := existing[db.CommentLookupKey(commentUID)]; ok {
 			// A fold visits all existing comments, even when the incoming batch
 			// changed none of them. Avoid per-comment queries and writes while
 			// the ingest transaction holds the event-ordering fence.
@@ -1318,7 +1335,14 @@ JOIN issues i ON i.id=c.issue_id WHERE i.project_id=$1`
 		}
 		row.teammate = teammate.String
 		row.replyTo, row.replyKind, row.editedAt = replyTo.String, replyKind.String, editedAt.String
-		output[commentUID] = row
+		// A valid ULID matches regardless of letter case; the row keeps its
+		// stored spelling. A second row that differs only in case, which no
+		// writer produces, keeps its exact key as before.
+		key := db.CommentLookupKey(commentUID)
+		if _, taken := output[key]; taken {
+			key = commentUID
+		}
+		output[key] = row
 	}
 	return output, mapSQLError(rows.Err(), nil)
 }

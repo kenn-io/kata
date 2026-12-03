@@ -12,12 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/pkg/connector"
 )
 
 func TestPublicationOperationIDIsStableForBindingAndComment(t *testing.T) {
 	binding := db.ExternalRootBinding{UID: "01JEXAMPLEBINDING000000000"}
-	comment := db.Comment{UID: "01JEXAMPLECOMMENT000000000"}
+	comment := db.Comment{UID: "01M40000000000000000000004"}
 
 	first := publicationOperationID(binding, comment)
 	second := publicationOperationID(binding, comment)
@@ -30,6 +31,9 @@ func TestPublicationOperationIDIsStableForBindingAndComment(t *testing.T) {
 	assert.NotEqual(t, first, publicationOperationID(
 		binding, db.Comment{UID: "01JOTHERCOMMENT0000000000"},
 	))
+	assert.Equal(t, first, publicationOperationID(
+		binding, db.Comment{UID: "01m40000000000000000000004"},
+	), "case variants of a valid ULID retain publication identity across federation normalization")
 }
 
 func TestReconcileQuietModeDoesNotPublishLocalComments(t *testing.T) {
@@ -63,7 +67,8 @@ func TestReconcilePublishesEligibleCommentExactlyOnceWithoutMarkers(t *testing.T
 		CreatedAt: createdAt, UpdatedAt: createdAt,
 	}
 
-	first, err := h.reconciler.Run(t.Context(), h.binding.ID, RunOptions{})
+	ctx := teammate.WithRequest(t.Context(), "worker-1")
+	first, err := h.reconciler.Run(ctx, h.binding.ID, RunOptions{})
 	require.NoError(t, err)
 	require.Len(t, h.client.publishParams, 1)
 	assert.Equal(t, "root-1", h.client.publishParams[0].RootKey)
@@ -76,7 +81,8 @@ func TestReconcilePublishesEligibleCommentExactlyOnceWithoutMarkers(t *testing.T
 	mapping := requireCommentMapping(t, h.store, h.project.ID, db.ExternalRootPublishedCommentMappingSource(h.binding), "external-comment-9")
 	require.NotNil(t, mapping.CommentID)
 	assert.Equal(t, local.ID, *mapping.CommentID)
-	assert.Contains(t, eventTypes(first.Events), "issue.external_comment_resolved")
+	resolved := requireEventType(t, first.Events, "issue.external_comment_resolved")
+	assert.NotContains(t, resolved.Payload, `"attributed_teammate"`)
 
 	_, _, _, err = h.store.EditComment(t.Context(), db.EditCommentParams{
 		IssueID: h.issue.ID, CommentUID: local.UID, Actor: "tester", Body: "Edited after delivery",

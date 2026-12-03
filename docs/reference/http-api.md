@@ -400,6 +400,92 @@ daemons can ignore the `issue` query and return unfiltered project events. When
 the header is missing or changes between pages, the TUI stops pagination and
 prompts you to upgrade the daemon.
 
+### Request contribution
+
+Native issue mutations can carry the optional `X-Kata-Teammate` header. The
+handle uses 1–64 ASCII letters, digits, dots, underscores, or hyphens and starts
+with a letter or digit. An empty value suppresses contribution. The daemon
+authenticates the request before rejecting an invalid handle with HTTP `400`.
+
+The CLI freezes explicit `--teammate` or `KATA_TEAMMATE` selection for the
+command. Go callers can use `client.WithTeammate(ctx, handle)`; MCP issue
+mutation tools accept an optional `teammate`, with an empty string overriding
+the startup default. Clients send the header only on mutations to the selected
+daemon origin. No harness detection is involved. Invalid explicit CLI flags
+are validation errors. An invalid environment default does not block actions
+that do not consume explicit teammate identity; those requests carry no
+contribution. The selection applies only to that request. Daemon workers,
+including background synchronization, do not inherit the launch selection.
+Interactive TUI and browser mutation selection is outside this transport scope.
+
+Native user issue and existing live claim events retain the value as
+`attributed_teammate` in their raw JSON payload before hashing. Full and
+projectable scoped issue history preserve this display field. It does not
+change the accountable actor, explicit comment `teammate`, issue metadata,
+reply addresses, inbox matching, or idempotency fingerprints. System, project,
+cron, snapshot, imported history, and queued replay do not acquire a request
+contribution. Retries preserve the committed event's contribution; a recovered
+keyed close follow-up uses that close event's contribution, including its absence.
+If the response contains neither an original nor a returned event, the follow-up
+keeps the current invocation's selection.
+
+Event envelopes expose validated display contribution as optional
+`attributed_teammate`. Comment and comment-link reads expose the original
+creation contribution in the same field, including mutation responses and
+snapshot-only restores. Comment `teammate` still identifies the explicit routing
+participant. An empty display value suppresses the suffix; an absent field from
+an older daemon permits the client's legacy explicit-teammate display. Invalid
+retained handles are omitted from display without rewriting event payloads,
+content hashes, or signed creation receipts. No request-header or minimum-version
+change is required for these additive read fields.
+
+Older daemons can ignore the optional header and still accept ordinary writes
+and MCP startup. Explicit comment-body attribution retains its existing API
+version requirement. This header adds no version preflight.
+
+### Request contribution
+
+Native issue mutations can carry the optional `X-Kata-Teammate` header. The
+handle uses 1–64 ASCII letters, digits, dots, underscores, or hyphens and starts
+with a letter or digit. An empty value suppresses contribution. The daemon
+authenticates the request before rejecting an invalid handle with HTTP `400`.
+
+The CLI freezes explicit `--teammate` or `KATA_TEAMMATE` selection for the
+command. Go callers can use `client.WithTeammate(ctx, handle)`; MCP issue
+mutation tools accept an optional `teammate`, with an empty string overriding
+the startup default. Clients send the header only on mutations to the selected
+daemon origin. No harness detection is involved. Invalid explicit CLI flags
+are validation errors. An invalid environment default does not block actions
+that do not consume explicit teammate identity; those requests carry no
+contribution. The selection applies only to that request. Daemon workers,
+including background synchronization, do not inherit the launch selection.
+Interactive TUI and browser mutation selection is outside this transport scope.
+
+Native user issue and existing live claim events retain the value as
+`attributed_teammate` in their raw JSON payload before hashing. Full and
+projectable scoped issue history preserve this display field. It does not
+change the accountable actor, explicit comment `teammate`, issue metadata,
+reply addresses, inbox matching, or idempotency fingerprints. System, project,
+cron, snapshot, imported history, and queued replay do not acquire a request
+contribution. Retries preserve the committed event's contribution; a recovered
+keyed close follow-up uses that close event's contribution, including its absence.
+If the response contains neither an original nor a returned event, the follow-up
+keeps the current invocation's selection.
+
+Event envelopes expose validated display contribution as optional
+`attributed_teammate`. Comment and comment-link reads expose the original
+creation contribution in the same field, including mutation responses and
+snapshot-only restores. Comment `teammate` still identifies the explicit routing
+participant. An empty display value suppresses the suffix; an absent field from
+an older daemon permits the client's legacy explicit-teammate display. Invalid
+retained handles are omitted from display without rewriting event payloads,
+content hashes, or signed creation receipts. No request-header or minimum-version
+change is required for these additive read fields.
+
+Older daemons can ignore the optional header and still accept ordinary writes
+and MCP startup. Explicit comment-body attribution retains its existing API
+version requirement. This header adds no version preflight.
+
 ### Version history
 
 This table highlights notable changes. Marker history starts at `0.44.0`.
@@ -407,6 +493,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | Version | Change |
 | --- | --- |
 | `0.79.0` | Cron capabilities include the daemon-local replica execution policy. New ineligible run observations return `403 cron_execution_not_enabled`; existing-run updates and replicated ingest remain available. |
+| `0.83.0` | Event, comment, and comment-link reads add optional `attributed_teammate`, the retained display contributor. An absent field from an older daemon permits the client's legacy explicit-teammate display. |
 | `0.78.0` | Notification requests accept `replace: false`, which refuses with `409 notification_held` while the recipient holds a request. The check applies only on the daemon that handles the request; it does not coordinate writes on separate writable federation spokes before sync. |
 | `0.77.0` | `GET /api/v1/projects` accepts `include=aliases` (combinable with `stats` and `archived`) to return each active project's aliases in one request. |
 | `0.76.0` | Adds `getCronJobInputs` to resolve declared cron inputs and diagnostics. |

@@ -2,7 +2,9 @@ package db
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -86,4 +88,87 @@ func TestFoldReplyNotificationIsExplicitMetadataOnly(t *testing.T) {
 	old := FoldEvents([]FoldEvent{creation, legacy, notification})
 	require.Equal(t, old.IssueMetadata["issue-1"], linked.IssueMetadata["issue-1"])
 	require.NotEmpty(t, linked.IssueMetadata["issue-1"])
+}
+
+// Creation contribution is display data; edits must never replace it.
+func TestFoldCommentDisplayContribution(t *testing.T) {
+	for _, kind := range []string{"issue.commented", "issue.created", "issue.snapshot"} {
+		for _, tc := range []struct{ raw, want string }{
+			{`"attributed_teammate":"writer","teammate":"route"`, "writer"},
+			{`"teammate":"legacy"`, "legacy"},
+			{`"attributed_teammate":"bad/handle","teammate":"route"`, ""},
+			{`"attributed_teammate":42`, ""},
+			{`"attributed_teammate":""`, ""},
+		} {
+			t.Run(kind+tc.raw, func(t *testing.T) {
+				body := `{"comment_uid":"comment-1","author":"actor","body":"original",` + tc.raw + `}`
+				if kind != "issue.commented" {
+					body = `{"uid":"issue-1","comments":[` + body + `]}`
+				}
+				creation := testEvent(kind, 1, body)
+				edit := testEvent("issue.comment_edited", 2, `{"comment_uid":"comment-1","body":"edited","attributed_teammate":"editor"}`)
+				got := FoldEvents([]FoldEvent{creation, edit}).Comments["comment-1"]
+				data, err := json.Marshal(got)
+				require.NoError(t, err)
+				var fields map[string]any
+				require.NoError(t, json.Unmarshal(data, &fields))
+				require.Equal(t, tc.want, fields["AttributedTeammate"])
+			})
+		}
+	}
+}
+
+func TestFoldCommentExplicitDisplayOverridesLegacyFallback(t *testing.T) {
+	const commentUID = "01AAAAAAAAAAAAAAAAAAAAAAAA"
+	legacy := testEvent("issue.commented", 1, fmt.Sprintf(
+		`{"comment_uid":%q,"author":"worker","teammate":"route","body":"note","created_at":"2026-10-07T11:00:00Z"}`,
+		commentUID,
+	))
+	snapshot := testEvent("issue.snapshot", 2, fmt.Sprintf(
+		`{"uid":"issue-1","comments":[{"comment_uid":%q,"author":"worker","teammate":"route","attributed_teammate":"","body":"note","created_at":"2026-10-07T11:00:00Z"}]}`,
+		commentUID,
+	))
+
+	got := FoldEvents([]FoldEvent{legacy, snapshot}).Comments[commentUID]
+	require.Empty(t, got.AttributedTeammate, "explicit empty contribution must replace a legacy routing fallback")
+}
+
+func TestCommentLookupKeyMatchesValidULIDsOnly(t *testing.T) {
+	const upper = "01AAAAAAAAAAAAAAAAAAAAAAAA"
+	require.Equal(t, upper, CommentLookupKey("01aaaaaaaaaaaaaaaaaaaaaaaa"))
+	require.Equal(t, upper, CommentLookupKey("01aaaaaaaaaaaAAAAAAAAAAAAA"), "mixed case")
+	require.Equal(t, "opaque-comment-id", CommentLookupKey("opaque-comment-id"))
+	malformed := "01ſ" + strings.Repeat("a", 23)
+	require.Equal(t, malformed, CommentLookupKey(malformed), "non-ASCII must not alias a ULID")
+}
+
+// A comment restored in lowercase and its uppercase creation history are one
+// comment, and the first spelling stays as it was written.
+func TestFoldCommentsMatchValidULIDRegardlessOfCase(t *testing.T) {
+	const upper, lower = "01AAAAAAAAAAAAAAAAAAAAAAAA", "01aaaaaaaaaaaaaaaaaaaaaaaa"
+	creation := testEvent("issue.commented", 1, fmt.Sprintf(
+		`{"comment_uid":%q,"author":"worker","teammate":"route","attributed_teammate":"writer","body":"note","created_at":"2026-10-07T11:00:00Z"}`, upper))
+	snapshot := testEvent("issue.snapshot", 2, fmt.Sprintf(
+		`{"uid":"issue-1","comments":[{"comment_uid":%q,"author":"worker","teammate":"route","attributed_teammate":"writer","body":"note","created_at":"2026-10-07T11:00:00Z"}]}`, lower))
+	edit := testEvent("issue.comment_edited", 3, fmt.Sprintf(`{"comment_uid":%q,"body":"edited","edited_at":%q}`, lower, commentEditTime))
+	got := FoldEvents([]FoldEvent{creation, snapshot, edit})
+	require.Len(t, got.Comments, 1)
+	require.Equal(t, "writer", got.Comments[upper].AttributedTeammate)
+	require.Equal(t, "edited", got.Comments[upper].Body, "an edit by the other spelling reaches the same comment")
+	require.Empty(t, got.Warnings)
+	opaqueA := testEvent("issue.commented", 4, `{"comment_uid":"Opaque","author":"worker","body":"a","created_at":"2026-10-07T11:00:00Z"}`)
+	opaqueB := testEvent("issue.commented", 5, `{"comment_uid":"opaque","author":"worker","body":"b","created_at":"2026-10-07T11:01:00Z"}`)
+	require.Len(t, FoldEvents([]FoldEvent{opaqueA, opaqueB}).Comments, 2, "other identifiers stay case-sensitive")
+}
+
+// An explicit contributor in a restated copy replaces a legacy routing fallback.
+func TestFoldRestatedExplicitDisplayReplacesLegacyFallback(t *testing.T) {
+	const commentUID = "01AAAAAAAAAAAAAAAAAAAAAAAA"
+	legacy := testEvent("issue.commented", 1, fmt.Sprintf(
+		`{"comment_uid":%q,"author":"worker","teammate":"route","body":"note","created_at":"2026-10-07T11:00:00Z"}`, commentUID))
+	restated := testEvent(RepeatedImportEventType, 2, fmt.Sprintf(
+		`{"title":"t","labels":[],"metadata":{},"comments":[{"comment_uid":%q,"author":"worker","teammate":"route","attributed_teammate":"","body":"note","created_at":"2026-10-07T11:00:00Z"}]}`, commentUID))
+	got := FoldEvents([]FoldEvent{legacy, restated}).Comments[commentUID]
+	require.Empty(t, got.AttributedTeammate)
+	require.True(t, got.AttributedTeammateExplicit)
 }

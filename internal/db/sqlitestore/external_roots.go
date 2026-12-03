@@ -695,6 +695,9 @@ func (d *Store) ApplyExternalRootProjection(
 	ctx context.Context,
 	params db.ExternalRootProjectionParams,
 ) (db.Issue, *db.Event, bool, error) {
+	// External root state comes from the provider, independent of the caller's
+	// request contribution. The derived context preserves cancellation.
+	ctx = db.WithoutEventTeammate(ctx)
 	if err := db.ValidateExternalRootProjectionParams(params); err != nil {
 		return db.Issue{}, nil, false, err
 	}
@@ -830,6 +833,9 @@ func (d *Store) UpsertExternalCommentProjection(
 	ctx context.Context,
 	params db.ExternalCommentProjectionParams,
 ) (db.Comment, *db.Event, bool, error) {
+	// External comments come from the provider, independent of the caller's
+	// request contribution. The derived context preserves cancellation.
+	ctx = db.WithoutEventTeammate(ctx)
 	if err := db.ValidateExternalCommentProjectionParams(params); err != nil {
 		return db.Comment{}, nil, false, err
 	}
@@ -1044,6 +1050,9 @@ func (d *Store) EnsureExternalRootLifecycleRequest(
 	if err := db.ValidateExternalRootLifecycleRequestParams(params); err != nil {
 		return db.Comment{}, nil, false, err
 	}
+	// External lifecycle state comes from the provider, independent of the caller's
+	// request contribution. The derived context preserves cancellation.
+	ctx = db.WithoutEventTeammate(ctx)
 	return retryWrite3(ctx, d, func() (db.Comment, []db.Event, bool, error) {
 		tx, err := d.BeginTx(ctx, nil)
 		if err != nil {
@@ -1484,11 +1493,19 @@ func (d *Store) SetPendingExternalComment(
 		if current.ClaimToken != params.ClaimToken || !current.Active || !current.Enabled {
 			return db.ExternalRootBinding{}, db.ErrExternalRootClaimLost
 		}
-		if _, err := commentByUIDForIssueTx(ctx, tx, current.IssueID, params.CommentUID); err != nil {
-			return db.ExternalRootBinding{}, err
+		var commentID int64
+		commentArgs := []any{current.IssueID}
+		commentPredicate := db.CommentUIDLookupPredicate("uid", params.CommentUID, &commentArgs, func(int) string { return "?" }, db.CommentDisplaySQLite)
+		err = tx.QueryRowContext(ctx, `SELECT id FROM comments WHERE issue_id = ? AND `+commentPredicate,
+			commentArgs...).Scan(&commentID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return db.ExternalRootBinding{}, db.ErrNotFound
+		}
+		if err != nil {
+			return db.ExternalRootBinding{}, fmt.Errorf("lookup pending external comment: %w", err)
 		}
 		if current.PendingCommentUID != "" {
-			if current.PendingCommentUID == params.CommentUID {
+			if db.CanonicalCommentUID(current.PendingCommentUID) == db.CanonicalCommentUID(params.CommentUID) {
 				if err := tx.Commit(); err != nil {
 					return db.ExternalRootBinding{}, err
 				}
@@ -1507,7 +1524,7 @@ func (d *Store) SetPendingExternalComment(
 		if err != nil {
 			return db.ExternalRootBinding{}, err
 		}
-		if binding.PendingCommentUID != params.CommentUID {
+		if db.CanonicalCommentUID(binding.PendingCommentUID) != db.CanonicalCommentUID(params.CommentUID) {
 			return db.ExternalRootBinding{}, db.ErrExternalCommentPending
 		}
 		if err := tx.Commit(); err != nil {
@@ -1545,7 +1562,7 @@ func (d *Store) ClearPendingExternalComment(
 		if current.ClaimToken != params.ClaimToken || !current.Active {
 			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootClaimLost
 		}
-		if current.PendingCommentUID != params.CommentUID {
+		if db.CanonicalCommentUID(current.PendingCommentUID) != db.CanonicalCommentUID(params.CommentUID) {
 			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalCommentPending
 		}
 		comment, err := commentByUIDForIssueTx(ctx, tx, current.IssueID, params.CommentUID)
@@ -1604,11 +1621,12 @@ func (d *Store) ClearPendingExternalComment(
 			pendingCommentUID = params.CommentUID
 			pendingCommentStartedAt = params.At.UTC()
 		}
+		updateArgs := []any{pendingCommentUID, pendingCommentStartedAt, params.At.UTC(), params.BindingID, params.ClaimToken}
+		pendingUIDPredicate := db.CommentUIDLookupPredicate("pending_comment_uid", params.CommentUID, &updateArgs, func(int) string { return "?" }, db.CommentDisplaySQLite)
 		result, err := tx.ExecContext(ctx, `UPDATE external_root_bindings
  SET pending_comment_uid=?, pending_comment_started_at=?, updated_at=?
- WHERE id=? AND claim_token=? AND pending_comment_uid=?`,
-			pendingCommentUID, pendingCommentStartedAt, params.At.UTC(),
-			params.BindingID, params.ClaimToken, params.CommentUID)
+		 WHERE id=? AND claim_token=? AND `+pendingUIDPredicate,
+			updateArgs...)
 		if err != nil {
 			return db.ExternalRootBinding{}, db.Event{}, fmt.Errorf("clear pending external comment: %w", err)
 		}
@@ -1731,6 +1749,9 @@ func (d *Store) ApplyExternalFieldProjection(
 			return db.Issue{}, nil, false, fmt.Errorf("validate %q: %w", key, err)
 		}
 	}
+	// External field values come from the provider, independent of the caller's
+	// request contribution. The derived context preserves cancellation.
+	ctx = db.WithoutEventTeammate(ctx)
 	return retryWrite3(ctx, d, func() (db.Issue, *db.Event, bool, error) {
 		tx, err := d.BeginTx(ctx, nil)
 		if err != nil {
@@ -2039,7 +2060,8 @@ ON CONFLICT(binding_id, mapping_id) DO UPDATE SET
 			if err != nil {
 				return db.ExternalFieldState{}, nil, err
 			}
-			inserted, err := d.insertEventTx(ctx, tx, eventInsert{
+			// The provider owns the conflict, so the request teammate did not author it.
+			inserted, err := d.insertEventTx(db.WithoutEventTeammate(ctx), tx, eventInsert{
 				ProjectID: issue.ProjectID, ProjectName: projectName, IssueID: &issue.ID,
 				Type: "issue.external_field_conflicted", Actor: eventActor, Payload: payload,
 			})

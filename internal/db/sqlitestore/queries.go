@@ -1314,19 +1314,35 @@ func (d *Store) CountAllIssues(ctx context.Context, p db.ListAllIssuesParams) (i
 }
 
 func commentByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, commentUID string) (db.Comment, error) {
+	args := []any{issueID}
+	predicate := db.CommentUIDLookupPredicate("uid", commentUID, &args, func(int) string { return "?" }, db.CommentDisplaySQLite)
 	c, err := scanComment(tx.QueryRowContext(ctx,
-		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ? AND uid = ?`,
-		issueID, commentUID))
+		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ? AND `+predicate,
+		args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Comment{}, db.ErrNotFound
 	}
 	if err != nil {
 		return db.Comment{}, fmt.Errorf("lookup comment: %w", err)
 	}
+	if err := db.HydrateCommentDisplayTx(ctx, tx, []*db.Comment{&c}, func(int) string { return "?" }, db.CommentDisplaySQLite); err != nil {
+		return db.Comment{}, err
+	}
 	return c, nil
 }
 
 func commentByIDTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
+	c, err := commentByIDRowTx(ctx, tx, commentID)
+	if err != nil {
+		return db.Comment{}, err
+	}
+	if err := db.HydrateCommentDisplayTx(ctx, tx, []*db.Comment{&c}, func(int) string { return "?" }, db.CommentDisplaySQLite); err != nil {
+		return db.Comment{}, err
+	}
+	return c, nil
+}
+
+func commentByIDRowTx(ctx context.Context, tx *sql.Tx, commentID int64) (db.Comment, error) {
 	c, err := scanComment(tx.QueryRowContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE id = ?`,
 		commentID))
@@ -1439,7 +1455,10 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 	var relatedID *int64
 	if p.ReplyToUID != "" {
 		var targetIssueID int64
-		err := tx.QueryRowContext(ctx, `SELECT i.id FROM comments c JOIN issues i ON i.id=c.issue_id WHERE c.uid=? AND i.project_id=?`, p.ReplyToUID, issue.ProjectID).Scan(&targetIssueID)
+		relatedArgs := []any{}
+		replyTargetPredicate := db.CommentUIDHandleLookupPredicate("c.uid", p.ReplyToUID, &relatedArgs, func(int) string { return "?" }, db.CommentDisplaySQLite)
+		relatedArgs = append(relatedArgs, issue.ProjectID)
+		err := tx.QueryRowContext(ctx, `SELECT i.id FROM comments c JOIN issues i ON i.id=c.issue_id WHERE `+replyTargetPredicate+` AND i.project_id=?`, relatedArgs...).Scan(&targetIssueID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return db.Comment{}, db.Event{}, fmt.Errorf("lookup reply target issue: %w", err)
 		}
@@ -1460,10 +1479,12 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 		return db.Comment{}, db.Event{}, err
 	}
 
-	comment, err := commentByIDTx(ctx, tx, commentID)
+	comment, err := commentByIDRowTx(ctx, tx, commentID)
 	if err != nil {
 		return db.Comment{}, db.Event{}, err
 	}
+	displayContribution := db.DisplayContribution(evt.Type, []byte(evt.Payload))
+	comment.AttributedTeammate = &displayContribution
 	committedEvents := []db.Event{evt}
 	if hook := db.CommentMetadataPolicy(ctx); hook != nil {
 		updates, err := hook(ctx, tx, issue, comment)
@@ -1593,7 +1614,12 @@ func (d *Store) editComment(ctx context.Context, p db.EditCommentParams) (db.Com
 // CommentsByIssue returns every comment on issueID in chronological order
 // (created_at, then id as a stable tiebreaker).
 func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Comment, error) {
-	rows, err := d.QueryContext(ctx,
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
 		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ?`, issueID)
 	if err != nil {
 		return nil, err
@@ -1610,6 +1636,19 @@ func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Commen
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	comments := make([]*db.Comment, len(out))
+	for i := range out {
+		comments[i] = &out[i]
+	}
+	if err := db.HydrateCommentDisplayTx(ctx, tx, comments, func(int) string { return "?" }, db.CommentDisplaySQLite); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	slices.SortFunc(out, func(a, b db.Comment) int {
 		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
 			return order
@@ -1622,35 +1661,74 @@ func (d *Store) CommentsByIssue(ctx context.Context, issueID int64) ([]db.Commen
 // CommentIssueIDsByUIDs maps existing comment UIDs to their owning issue IDs.
 func (d *Store) CommentIssueIDsByUIDs(ctx context.Context, uids []string) (map[string]int64, error) {
 	out := make(map[string]int64, len(uids))
-	const chunk = 500
-	for i := 0; i < len(uids); i += chunk {
-		end := min(i+chunk, len(uids))
-		slice := uids[i:end]
-		placeholders := make([]string, len(slice))
-		args := make([]any, 0, len(slice))
-		for j, commentUID := range slice {
-			placeholders[j] = "?"
-			args = append(args, commentUID)
-		}
-		rows, err := d.QueryContext(ctx,
-			`SELECT uid, issue_id FROM comments WHERE uid IN (`+strings.Join(placeholders, ",")+")", args...)
-		if err != nil {
-			return nil, fmt.Errorf("comment issue ids by uids: %w", err)
-		}
-		for rows.Next() {
-			var commentUID string
-			var issueID int64
-			if err := rows.Scan(&commentUID, &issueID); err != nil {
-				_ = rows.Close()
-				return nil, fmt.Errorf("scan comment issue id: %w", err)
+	requestedByIdentity := make(map[string][]string, len(uids))
+	canonicalUIDs := make([]string, 0, len(uids))
+	exactUIDs := make([]string, 0, len(uids))
+	seenCanonical := make(map[string]struct{}, len(uids))
+	seenExact := make(map[string]struct{}, len(uids))
+	for _, requestedUID := range uids {
+		identity := db.CanonicalCommentUID(requestedUID)
+		requestedByIdentity[identity] = append(requestedByIdentity[identity], requestedUID)
+		if katauid.Valid(identity) {
+			if _, seen := seenCanonical[identity]; !seen {
+				seenCanonical[identity] = struct{}{}
+				canonicalUIDs = append(canonicalUIDs, identity)
 			}
-			out[commentUID] = issueID
+		} else if _, seen := seenExact[requestedUID]; !seen {
+			seenExact[requestedUID] = struct{}{}
+			exactUIDs = append(exactUIDs, requestedUID)
+		}
+	}
+	lookup := func(column string, values []string) error {
+		if len(values) == 0 {
+			return nil
+		}
+		placeholders := make([]string, len(values))
+		args := make([]any, len(values))
+		for i, value := range values {
+			placeholders[i], args[i] = "?", value
+		}
+		rows, err := d.QueryContext(ctx, `SELECT uid, issue_id FROM comments WHERE `+column+` IN (`+strings.Join(placeholders, ",")+")", args...)
+		if err != nil {
+			return fmt.Errorf("comment issue ids by uids: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		matchedStorageUID := make(map[string]string, len(values))
+		for rows.Next() {
+			var storedUID string
+			var issueID int64
+			if err := rows.Scan(&storedUID, &issueID); err != nil {
+				return fmt.Errorf("scan comment issue id: %w", err)
+			}
+			identity := db.CanonicalCommentUID(storedUID)
+			if prior, exists := matchedStorageUID[identity]; exists && prior != storedUID {
+				return fmt.Errorf("comment issue ids by uids: comment UID %q has multiple case variants", identity)
+			}
+			matchedStorageUID[identity] = storedUID
+			for _, requestedUID := range requestedByIdentity[identity] {
+				out[requestedUID] = issueID
+			}
 		}
 		if err := rows.Err(); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("iterate comment issue ids: %w", err)
+			return fmt.Errorf("iterate comment issue ids: %w", err)
 		}
-		_ = rows.Close()
+		return nil
+	}
+	if err := lookup("uid", exactUIDs); err != nil {
+		return nil, err
+	}
+	handles := make([]string, 0, len(canonicalUIDs))
+	seenHandles := make(map[string]struct{}, len(canonicalUIDs))
+	for _, identity := range canonicalUIDs {
+		handle := strings.ToLower(identity[len(identity)-6:])
+		if _, seen := seenHandles[handle]; seen {
+			continue
+		}
+		seenHandles[handle] = struct{}{}
+		handles = append(handles, handle)
+	}
+	if err := lookup("lower(substr(uid,21))", handles); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -2717,6 +2795,14 @@ func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
 }
 
 func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (db.Event, error) {
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if in.UID == "" && in.OriginInstanceUID == "" && in.ContentHash == "" {
+		payload, err := db.StampEventTeammate(ctx, in.Type, in.Actor, in.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		in.Payload = payload
+	}
 	eventUID := in.UID
 	var err error
 	if eventUID == "" {

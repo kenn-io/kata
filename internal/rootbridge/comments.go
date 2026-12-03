@@ -265,7 +265,7 @@ func pendingExternalCommentsToWithhold(snapshot reconcileSnapshot) map[string]bo
 
 func pendingKataComment(snapshot reconcileSnapshot) (db.Comment, bool) {
 	for _, comment := range snapshot.kataComments {
-		if comment.UID == snapshot.binding.PendingCommentUID {
+		if db.CanonicalCommentUID(comment.UID) == db.CanonicalCommentUID(snapshot.binding.PendingCommentUID) {
 			return comment, true
 		}
 	}
@@ -314,6 +314,6 @@ func skippedCommentMapping(
 }
 
 func publicationOperationID(binding db.ExternalRootBinding, comment db.Comment) string {
-	digest := sha256.Sum256([]byte("kata.external-comment.v1\x00" + binding.UID + "\x00" + comment.UID))
+	digest := sha256.Sum256([]byte("kata.external-comment.v1\x00" + binding.UID + "\x00" + db.CanonicalCommentUID(comment.UID)))
 	return hex.EncodeToString(digest[:])
 }
