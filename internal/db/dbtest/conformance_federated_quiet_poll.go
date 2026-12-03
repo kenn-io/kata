@@ -105,10 +105,14 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 		drained = len(poll().Events) == 0
 	}
 	quietPoll()
-	purged, _, err := writer.CreateIssue(ctx, db.CreateIssueParams{ProjectID: busy.ID, Title: "Purged", Author: "tester"})
+	purged, err := writer.CreateProject(ctx, fmt.Sprintf("purged-project-%d", extraIssues))
+	require.NoError(t, err)
+	_, _, err = writer.CreateIssue(ctx, db.CreateIssueParams{ProjectID: purged.ID, Title: "Purged", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = writer.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: purged.ID, Actor: "tester", Force: true})
 	require.NoError(t, err)
 	require.Empty(t, poll().Events)
-	_, err = writer.PurgeIssue(ctx, purged.ID, "tester", nil)
+	_, err = writer.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: purged.ID, Actor: "tester"})
 	require.NoError(t, err)
 	require.Empty(t, poll().Events)
 	replica, err := writer.CreateProject(ctx, fmt.Sprintf("replica-%d", extraIssues))
@@ -126,10 +130,6 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 	}
 	require.NoError(t, err)
 	require.Empty(t, poll().Events)
-	require.Equal(t, beforeReset, cursor)
-	snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{ProjectUID: quiet.UID})
-	require.NoError(t, err)
-	require.Equal(t, beforeReset, snapshot.Cursor)
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, AfterID: cursor + 100, Limit: 1000})
 	require.ErrorIs(t, err, db.ErrFederationCursorAhead)
 

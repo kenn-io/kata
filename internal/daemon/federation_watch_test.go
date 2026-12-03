@@ -139,7 +139,7 @@ func TestFederationPollAdvertisesWatch(t *testing.T) {
 }
 
 func TestFederationCursorAheadHeldPoll(t *testing.T) {
-	f := newWatchFixture(t)
+	f := newLongPollFixture(t)
 	cursor := f.cursor(t) + 100
 	poll := f.poll(t, cursor, "30")
 	require.Equal(t, http.StatusConflict, poll.status, "%s", poll.raw)
