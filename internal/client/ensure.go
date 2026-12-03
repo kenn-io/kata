@@ -192,7 +192,7 @@ func ensureLocalRunningTarget(ctx context.Context) (RunningDaemon, error) {
 		return RunningDaemon{}, err
 	}
 	if !enabled {
-		return waitForSupervisedDaemon(ctx, configPath, storageMigrationLocked, func(ctx context.Context) (ensureDiscovery, error) {
+		return waitForSupervisedDaemon(ctx, configPath, migrationBackendLabel(ctx), storageMigrationLocked, func(ctx context.Context) (ensureDiscovery, error) {
 			return discoverForEnsure(ctx, ns.DataDir)
 		})
 	}
@@ -233,15 +233,9 @@ func externallyManagedVersionError(info PingInfo) error {
 
 // waitForSupervisedDaemon polls scan for the supervisor's daemon within the
 // startup limit. migrating reports a storage migration on the selected storage,
-// so a timeout during migration does not advise restarting the daemon.
+// so a timeout or cancellation during migration warns not to interrupt the
+// daemon instead of advising a restart.
 func waitForSupervisedDaemon(
-	ctx context.Context, configPath string, migrating func(context.Context) bool,
-	scan func(context.Context) (ensureDiscovery, error),
-) (RunningDaemon, error) {
-	return waitForSupervisedDaemonWithBackend(ctx, configPath, migrationBackendLabel(ctx), migrating, scan)
-}
-
-func waitForSupervisedDaemonWithBackend(
 	ctx context.Context, configPath, backendLabel string, migrating func(context.Context) bool,
 	scan func(context.Context) (ensureDiscovery, error),
 ) (RunningDaemon, error) {
@@ -285,14 +279,11 @@ func waitForSupervisedDaemonWithBackend(
 	}
 	message := fmt.Errorf("%w; did not become ready (limit %s or the caller's deadline) (%s)", ErrDaemonManagedExternally, daemonStartupWait, configPath)
 	advice := ""
-	var isMigrating bool
-	if !errors.Is(caller.Err(), context.Canceled) {
-		// ctx already expired when waitForDaemonStartup timed out; probe with a
-		// fresh bounded context so PostgreSQL lock checks can still complete.
-		probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(caller), postgresMigrationProbeTimeout)
-		isMigrating = migrating(probeCtx)
-		probeCancel()
-	}
+	// ctx is already done on timeout or caller cancellation; probe with a fresh
+	// bounded context so active migrations still warn not to interrupt the daemon.
+	probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(caller), postgresMigrationProbeTimeout)
+	isMigrating := migrating(probeCtx)
+	probeCancel()
 	if isMigrating {
 		message = fmt.Errorf("%w; a %s migration is in progress; retry when it finishes and do not interrupt the daemon (%s)", ErrDaemonManagedExternally, backendLabel, configPath)
 	} else if !errors.Is(caller.Err(), context.Canceled) {

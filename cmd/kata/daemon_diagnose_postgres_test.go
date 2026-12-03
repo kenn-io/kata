@@ -55,14 +55,30 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	require.NoError(t, err)
 
 	// When no daemon is ready and the migration lock is held, diagnose must
-	// report storage_busy with PostgreSQL wording.
+	// report storage_busy with neutral next-action wording.
 	out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	var busyResult daemonDiagnosis
 	require.NoError(t, json.Unmarshal([]byte(out), &busyResult))
 	assert.Equal(t, "storage_busy", busyResult.State)
 	assert.Contains(t, busyResult.Message, "PostgreSQL migration lock")
-	assert.Contains(t, busyResult.NextAction, "wait for the PostgreSQL migration or import")
+	assert.Contains(t, busyResult.NextAction, "wait for the storage migration or import")
+
+	// When a replacement import also holds ACCESS EXCLUSIVE on meta longer than
+	// the diagnose timeout, the fallback lock probe must use a fresh bounded
+	// context and still report storage_busy instead of unreadable_storage.
+	_, err = lockTx.ExecContext(ctx, `LOCK TABLE meta IN ACCESS EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	t.Run("blocked_metadata_timeout_still_reports_storage_busy", func(t *testing.T) {
+		t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
+		out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
+		require.NoError(t, err)
+		var blockedResult daemonDiagnosis
+		require.NoError(t, json.Unmarshal([]byte(out), &blockedResult))
+		assert.Equal(t, "storage_busy", blockedResult.State)
+		assert.Contains(t, blockedResult.Message, "PostgreSQL migration lock")
+		assert.Contains(t, blockedResult.NextAction, "wait for the storage migration or import")
+	})
 
 	// Release the lock briefly so our daemon can finish Open/bootstrap, then
 	// re-acquire it while the daemon is healthy and ready.

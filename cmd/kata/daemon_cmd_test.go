@@ -4404,17 +4404,22 @@ func TestSetupHooksDefersPrunerSeedUntilExplicitCall(t *testing.T) {
 
 	// Run one small hook before SeedPruner: its 10-byte output is under the
 	// 150-byte cap on its own, so 1.0.out stays on disk until SeedPruner walks
-	// the pre-existing files and triggers the sweep.
+	// the pre-existing files and triggers the sweep. Wait for runs.jsonl rather
+	// than 2.0.out because the runner creates 2.0.out before the hook exits.
+	runsPath := filepath.Join(home, "hooks", dbHash, "runs.jsonl")
 	disp.Enqueue(db.Event{ID: 2, Type: "issue.created", ProjectID: 1, ProjectName: "example-project"})
-	//nolint:kennlint // sleeptest: Waiting for hook subprocess output on disk.
+	//nolint:kennlint // sleeptest: Waiting for hook completion record on disk.
 	require.Eventually(t, func() bool {
-		_, statErr := os.Stat(filepath.Join(outputDir, "2.0.out"))
-		return statErr == nil
+		data, readErr := os.ReadFile(runsPath) //nolint:gosec // G304: runs.jsonl path under test TempDir
+		return readErr == nil && bytes.Contains(data, []byte(`"event_id":2`))
 	}, 5*time.Second, 10*time.Millisecond)
 	_, err = os.Stat(oldOut)
-	require.NoError(t, err, "setupHooks must defer pruner seeding instead of walking outputDir synchronously")
+	require.NoError(t, err, "setupHooks must defer pruner seeding until SeedPruner is called")
 
 	disp.SeedPruner(t.Context())
-	_, err = os.Stat(oldOut)
-	require.True(t, os.IsNotExist(err), "SeedPruner must total pre-existing files and prune oldest group over cap")
+	//nolint:kennlint // sleeptest: AppendRun writes runs.jsonl right before AddRun updates the pruner.
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(oldOut)
+		return os.IsNotExist(statErr)
+	}, 5*time.Second, 10*time.Millisecond, "SeedPruner must total pre-existing files and prune oldest group over cap")
 }

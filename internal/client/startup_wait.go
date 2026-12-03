@@ -143,17 +143,10 @@ func waitForDaemonStartupWithProbe(
 			}
 			// Without a child exit to observe, an old schema alone cannot tell a
 			// pending migration from a replacement that failed before taking the lock.
-			if cutoverActive {
+			if cutoverActive || (exited != nil && migrationAllowed && storageMigrationPending(ctx)) {
 				fmt.Fprintf(os.Stderr, "kata: %s migration in progress; waiting for daemon readiness (cancelling stops waiting and leaves the daemon running)\n", migrationBackendLabel(ctx))
 				deadline.Reset(wait)
 				continue
-			}
-			if exited != nil && migrationAllowed {
-				if pending, label := storageMigrationPending(ctx); pending {
-					fmt.Fprintf(os.Stderr, "kata: %s migration in progress; waiting for daemon readiness (cancelling stops waiting and leaves the daemon running)\n", label)
-					deadline.Reset(wait)
-					continue
-				}
 			}
 			return fmt.Errorf("%w: daemon startup is still in progress after %s; detached daemon was left running; inspect kata daemon status and kata daemon logs", ErrLocalDaemonUnreachable, wait)
 		case <-tick.C:
@@ -179,34 +172,28 @@ func migrationBackendLabel(ctx context.Context) string {
 	return "SQLite"
 }
 
-func storageMigrationPending(ctx context.Context) (bool, string) {
+func storageMigrationPending(ctx context.Context) bool {
 	dsn, err := config.KataDSN(ctx)
 	if err != nil {
-		return false, ""
+		return false
 	}
 	inspector, err := installedStorageInspector()
 	if err != nil {
-		return false, ""
+		return false
 	}
 	if isPostgresDSN(dsn) {
 		probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
 		defer cancel()
 		version, validateOnly, err := inspector.PeekCurrentSchema(probeCtx)
 		if err == nil && validateOnly {
-			return false, ""
+			return false
 		}
 		if locked, lockErr := inspector.PostgresMigrationLocked(probeCtx); lockErr == nil && locked {
-			return true, "PostgreSQL"
+			return true
 		}
-		if err == nil && version > 0 && version < inspector.CurrentSchemaVersion() {
-			return true, "PostgreSQL"
-		}
-		return false, ""
+		return err == nil && version > 0 && version < inspector.CurrentSchemaVersion()
 	}
-	if sqliteMigrationPendingForPath(ctx, strings.TrimPrefix(dsn, "sqlite://"), inspector) {
-		return true, "SQLite"
-	}
-	return false, ""
+	return sqliteMigrationPendingForPath(ctx, strings.TrimPrefix(dsn, "sqlite://"), inspector)
 }
 
 func sqliteMigrationPendingForPath(ctx context.Context, path string, inspector StorageInspector) bool {
@@ -244,7 +231,7 @@ func newMigrationLockProbe() func(context.Context) bool {
 		if !isPostgresDSN(dsn) {
 			return SQLiteCutoverLockedForDSN(dsn)
 		}
-		if checkedValidateMode && isValidateOnly {
+		if isValidateOnly {
 			return false
 		}
 		now := time.Now()
@@ -278,12 +265,7 @@ func newMigrationLockProbe() func(context.Context) bool {
 			nextProbeAt = time.Now().Add(postgresMigrationProbeFailureBackoff)
 			return false
 		}
-		if checkedValidateMode && isValidateOnly {
-			lastLocked = false
-			nextProbeAt = time.Now().Add(postgresMigrationProbeInterval)
-			return false
-		}
-		lastLocked = locked
+		lastLocked = locked && !isValidateOnly
 		nextProbeAt = time.Now().Add(postgresMigrationProbeInterval)
 		return lastLocked
 	}
@@ -300,26 +282,27 @@ func storageMigrationLocked(ctx context.Context) bool {
 	return SQLiteCutoverLockedForDSN(dsn)
 }
 
-func postgresMigrationLocked(ctx context.Context) bool {
+func probePostgresLock(ctx context.Context, check func(StorageInspector, context.Context) (bool, error)) bool {
 	inspector, err := installedStorageInspector()
 	if err != nil {
 		return false
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
 	defer cancel()
-	locked, err := inspector.PostgresMigrationLocked(probeCtx)
+	locked, err := check(inspector, probeCtx)
 	return err == nil && locked
 }
 
+func postgresMigrationLocked(ctx context.Context) bool {
+	return probePostgresLock(ctx, func(inspector StorageInspector, probeCtx context.Context) (bool, error) {
+		return inspector.PostgresMigrationLocked(probeCtx)
+	})
+}
+
 func profilePostgresMigrationLocked(ctx context.Context, profile config.LocalProfileConfig) bool {
-	inspector, err := installedStorageInspector()
-	if err != nil {
-		return false
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
-	defer cancel()
-	locked, err := inspector.ProfilePostgresMigrationLocked(probeCtx, profile)
-	return err == nil && locked
+	return probePostgresLock(ctx, func(inspector StorageInspector, probeCtx context.Context) (bool, error) {
+		return inspector.ProfilePostgresMigrationLocked(probeCtx, profile)
+	})
 }
 
 // SQLiteCutoverLockedForDSN reports whether a SQLite cutover holds dsn's

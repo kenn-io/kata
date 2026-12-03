@@ -273,9 +273,8 @@ func TestMigrationPendingUsesCutoverLockDuringSourceSwap(t *testing.T) {
 	lock := flock.New(filepath.Join(home, "kata.db.import.lock"))
 	require.NoError(t, lock.Lock())
 	t.Cleanup(func() { require.NoError(t, lock.Close()) })
-	pending, label := storageMigrationPending(t.Context())
-	require.True(t, pending)
-	require.Equal(t, "SQLite", label)
+	require.True(t, storageMigrationPending(t.Context()))
+	require.Equal(t, "SQLite", migrationBackendLabel(t.Context()))
 	require.NoFileExists(t, filepath.Join(home, "kata.db"))
 }
 
@@ -589,13 +588,33 @@ func TestWaitForSupervisedDaemonDetectsPostgresMigrationAfterTimeout(t *testing.
 	t.Cleanup(func() { UseStorageInspector(previous) })
 
 	synctest.Test(t, func(t *testing.T) {
-		_, err := waitForSupervisedDaemon(t.Context(), "/example/config.toml", storageMigrationLocked, func(context.Context) (ensureDiscovery, error) {
+		_, err := waitForSupervisedDaemon(t.Context(), "/example/config.toml", migrationBackendLabel(t.Context()), storageMigrationLocked, func(context.Context) (ensureDiscovery, error) {
 			return ensureDiscovery{}, nil
 		})
 		require.ErrorIs(t, err, ErrDaemonManagedExternally)
 		require.ErrorContains(t, err, "PostgreSQL migration is in progress")
 		require.NotContains(t, err.Error(), "restart it")
 	})
+}
+
+func TestWaitForSupervisedDaemonCancelDuringMigrationWarnsNotToInterrupt(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_DSN", "")
+	lock := flock.New(filepath.Join(home, "kata.db.import.lock"))
+	require.NoError(t, lock.Lock())
+	t.Cleanup(func() { require.NoError(t, lock.Close()) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err := waitForSupervisedDaemon(ctx, filepath.Join(home, "config.toml"), migrationBackendLabel(t.Context()), storageMigrationLocked, func(ctx context.Context) (ensureDiscovery, error) {
+		cancel()
+		return ensureDiscovery{}, ctx.Err()
+	})
+	require.ErrorIs(t, err, ErrDaemonManagedExternally)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorContains(t, err, "SQLite migration is in progress")
+	require.ErrorContains(t, err, "do not interrupt the daemon")
+	require.NotContains(t, err.Error(), "restart it")
 }
 
 func TestWaitForSupervisedProfileSQLiteFromPostgresHomeReportsSQLiteLabel(t *testing.T) {
@@ -607,17 +626,14 @@ func TestWaitForSupervisedProfileSQLiteFromPostgresHomeReportsSQLiteLabel(t *tes
 	require.NoError(t, lock.Lock())
 	t.Cleanup(func() { require.NoError(t, lock.Close()) })
 	profile := config.LocalProfileConfig{Home: profileHome, DSN: profileDSN}
+	resolved := ResolvedDaemon{
+		LocalProfile: &LocalProfileIdentity{
+			DataDir: filepath.Join(profileHome, "missing-runtime"),
+		},
+	}
 
 	synctest.Test(t, func(t *testing.T) {
-		_, err := waitForSupervisedDaemonWithBackend(
-			t.Context(),
-			filepath.Join(profileHome, "config.toml"),
-			dsnBackendLabel(profile.DSN),
-			profileCutoverLocked(profile),
-			func(context.Context) (ensureDiscovery, error) {
-				return ensureDiscovery{}, nil
-			},
-		)
+		_, err := waitForSupervisedProfile(t.Context(), resolved, profile)
 		require.ErrorIs(t, err, ErrDaemonManagedExternally)
 		require.ErrorContains(t, err, "SQLite migration is in progress")
 		require.NotContains(t, err.Error(), "PostgreSQL")

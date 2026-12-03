@@ -57,9 +57,9 @@ func TestPrune_AddAfterRun_TriggersSweep(t *testing.T) {
 	dir := t.TempDir()
 	p := setupSeededPruner(t, dir, 100)
 	writeHookLogs(t, dir, 1, 0, 80, 0)
-	p.AddRun(80, 0)
+	p.AddRun(groupKey{eventID: 1, hookIndex: 0}, 80, 0)
 	writeHookLogs(t, dir, 2, 0, 80, 0)
-	p.AddRun(80, 0)
+	p.AddRun(groupKey{eventID: 2, hookIndex: 0}, 80, 0)
 	// Total now 160 over cap 100 -> after second AddRun, sweep should run
 	// and delete oldest (1.0) leaving 80.
 	assertPruned(t, filepath.Join(dir, "1.0.out"))
@@ -196,7 +196,7 @@ func TestPrune_SeedContext_SweepsWhenRunLandedBeforeSeed(t *testing.T) {
 	// AddRun does not sweep yet. Once SeedContext totals pre-existing files, it
 	// must sweep down to the cap.
 	writeHookLogs(t, dir, 30, 0, 80, 0)
-	p.AddRun(80, 0)
+	p.AddRun(groupKey{eventID: 30, hookIndex: 0}, 80, 0)
 	assertRetained(t, filepath.Join(dir, "10.0.out"))
 
 	if err := p.SeedContext(t.Context()); err != nil {
@@ -228,39 +228,63 @@ func TestPrune_SeedContext_SkipsActiveGroupDuringWalk(t *testing.T) {
 		t.Fatalf("seed total with active group = %d, want 100", got)
 	}
 	p.SetActiveCheck(nil)
-	p.AddRun(90, 0)
+	p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 90, 0)
 	if got := p.Total(); got != 190 {
 		t.Fatalf("total after active group finished = %d, want 190", got)
 	}
 }
 
-func TestPrune_SeedContext_AddsRunCompletedDuringWalk(t *testing.T) {
-	dir := t.TempDir()
-	writeHookLogs(t, dir, 10, 0, 100, 0)
-	writeHookLogs(t, dir, 20, 0, 50, 0)
-	p := newPruner(dir, 120, log.New(&bytes.Buffer{}, "", 0))
-	var injected bool
-	p.SetActiveCheck(func(k groupKey) bool {
-		if k.eventID == 20 {
-			if !injected {
-				// Simulate a concurrent run finishing mid-walk: skip 20.0 in the
-				// walk and record its bytes through AddRun before SeedContext locks.
-				injected = true
-				p.AddRun(50, 0)
+func TestPrune_SeedContext_CountsMidWalkCompletionOnce(t *testing.T) {
+	t.Run("under_cap_retains_all_groups", func(t *testing.T) {
+		dir := t.TempDir()
+		writeHookLogs(t, dir, 10, 0, 50, 0)
+		writeHookLogs(t, dir, 20, 0, 80, 0)
+		// 50 + 80 = 130 <= 150. Double-counting 20.0 would reach 210 and prune both groups.
+		p := newPruner(dir, 150, log.New(&bytes.Buffer{}, "", 0))
+		finished := false
+		p.SetActiveCheck(func(k groupKey) bool {
+			if k.eventID == 20 && !finished {
+				// Production order: clear active marker before AddRun so the
+				// walk visits the completed files of 20.0.
+				finished = true
+				p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 80, 0)
 			}
-			return true
+			return false
+		})
+
+		if err := p.SeedContext(t.Context()); err != nil {
+			t.Fatalf("SeedContext: %v", err)
 		}
-		return false
+		assertRetained(t, filepath.Join(dir, "10.0.out"))
+		assertRetained(t, filepath.Join(dir, "20.0.out"))
+		if got := p.Total(); got != 130 {
+			t.Fatalf("total after mid-walk completion = %d, want 130", got)
+		}
 	})
 
-	if err := p.SeedContext(t.Context()); err != nil {
-		t.Fatalf("SeedContext: %v", err)
-	}
-	assertPruned(t, filepath.Join(dir, "10.0.out"))
-	assertRetained(t, filepath.Join(dir, "20.0.out"))
-	if got := p.Total(); got != 50 {
-		t.Fatalf("total after mid-walk AddRun sweep = %d, want 50", got)
-	}
+	t.Run("over_cap_sweeps_oldest_and_matches_disk", func(t *testing.T) {
+		dir := t.TempDir()
+		writeHookLogs(t, dir, 10, 0, 100, 0)
+		writeHookLogs(t, dir, 20, 0, 50, 0)
+		p := newPruner(dir, 120, log.New(&bytes.Buffer{}, "", 0))
+		finished := false
+		p.SetActiveCheck(func(k groupKey) bool {
+			if k.eventID == 20 && !finished {
+				finished = true
+				p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 50, 0)
+			}
+			return false
+		})
+
+		if err := p.SeedContext(t.Context()); err != nil {
+			t.Fatalf("SeedContext: %v", err)
+		}
+		assertPruned(t, filepath.Join(dir, "10.0.out"))
+		assertRetained(t, filepath.Join(dir, "20.0.out"))
+		if got := p.Total(); got != 50 {
+			t.Fatalf("total after mid-walk AddRun sweep = %d, want 50", got)
+		}
+	})
 }
 
 func mustWrite(t *testing.T, path string, n int) {
@@ -271,11 +295,11 @@ func mustWrite(t *testing.T, path string, n int) {
 }
 
 // setupSeededPruner builds a pruner with a discarded-log writer and
-// runs Seed, failing the test if seeding errors.
+// runs SeedContext, failing the test if seeding errors.
 func setupSeededPruner(t *testing.T, dir string, capBytes int64) *pruner {
 	t.Helper()
 	p := newPruner(dir, capBytes, log.New(&bytes.Buffer{}, "", 0))
-	if err := p.Seed(); err != nil {
+	if err := p.SeedContext(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return p

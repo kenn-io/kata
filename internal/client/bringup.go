@@ -176,7 +176,7 @@ func supervisedDiscovery(
 	ctx context.Context, configPath, backendLabel string, migrating func(context.Context) bool, selection DaemonSelection,
 	discover func(context.Context, DaemonSelection) (ResolvedDaemon, bool, error),
 ) (resolved ResolvedDaemon, ok bool, err error) {
-	_, err = waitForSupervisedDaemonWithBackend(ctx, configPath, backendLabel, migrating, func(ctx context.Context) (ensureDiscovery, error) {
+	_, err = waitForSupervisedDaemon(ctx, configPath, backendLabel, migrating, func(ctx context.Context) (ensureDiscovery, error) {
 		if resolved, ok, err = discover(ctx, selection); ok {
 			return ensureDiscovery{Outcome: daemonScanCompatible}, nil
 		}

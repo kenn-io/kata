@@ -2238,8 +2238,8 @@ The result includes `index`, which is `new`, `kept`, or `rebuilt`, and
 `progress`, which gives the `kata health --json` command for watching indexing
 progress. JSON and agent output use those field names.
 
-`daemon start` and `daemon restart` keep waiting while an SQLite migration runs
-and report that progress on stderr.
+`daemon start` and `daemon restart` keep waiting while a SQLite or PostgreSQL
+migration runs and report that progress on stderr.
 
 To replace an older daemon that supports only restart signals rather than
 executable selection, run `kata daemon stop` followed by `kata daemon start`

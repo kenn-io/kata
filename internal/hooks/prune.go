@@ -16,13 +16,15 @@ import (
 )
 
 type pruner struct {
-	mu         sync.Mutex
-	dir        string
-	capBytes   int64
-	total      int64
-	runSeq     uint64
-	addedBytes int64
-	daemonLog  *log.Logger
+	mu                  sync.Mutex
+	dir                 string
+	capBytes            int64
+	total               int64
+	runSeq              uint64
+	seeding             bool
+	completedDuringSeed map[groupKey]int64
+	deletedDuringSeed   map[groupKey]struct{}
+	daemonLog           *log.Logger
 	// isActive returns true for (event_id, hook_index) pairs that still
 	// have a running worker writing to .out/.err. The dispatcher wires
 	// this to its in-flight registry; tests that don't care can leave
@@ -46,24 +48,31 @@ func (p *pruner) SetActiveCheck(fn func(groupKey) bool) {
 	p.isActive = fn
 }
 
-// Seed walks the output dir once, totaling current bytes.
-func (p *pruner) Seed() error {
-	return p.SeedContext(context.Background())
-}
-
 // SeedContext walks the output dir once, totaling current bytes while honoring
-// cancellation. If hook runs completed before or during the walk and disk usage
-// exceeds the cap, it triggers a sweep once seeding finishes.
+// cancellation. Runs that finish during the walk are reconciled by group key so
+// each group is counted once. If hook runs completed before or during the walk
+// and disk usage exceeds the cap, it triggers a sweep once seeding finishes.
 func (p *pruner) SeedContext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("seed pruner: %w", err)
 	}
 	p.mu.Lock()
-	startAdded := p.addedBytes
+	p.seeding = true
+	p.completedDuringSeed = make(map[groupKey]int64)
+	p.deletedDuringSeed = make(map[groupKey]struct{})
 	isActive := p.isActive
 	p.mu.Unlock()
 
-	var sum int64
+	clearSeeding := func() {
+		p.mu.Lock()
+		p.seeding = false
+		p.completedDuringSeed = nil
+		p.deletedDuringSeed = nil
+		p.mu.Unlock()
+	}
+
+	walked := make(map[groupKey]int64)
+	var otherSum int64
 	err := filepath.WalkDir(p.dir, func(_ string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
@@ -74,10 +83,9 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 		if d.IsDir() {
 			return nil
 		}
-		if isActive != nil {
-			if key, _, ok := classifyEntry(d.Name()); ok && isActive(key) {
-				return nil
-			}
+		key, _, isGroup := classifyEntry(d.Name())
+		if isGroup && isActive != nil && isActive(key) {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -86,14 +94,38 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 			}
 			return err
 		}
-		sum += info.Size()
+		if isGroup {
+			walked[key] += info.Size()
+		} else {
+			otherSum += info.Size()
+		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		clearSeeding()
 		return fmt.Errorf("seed pruner: %w", err)
 	}
 	p.mu.Lock()
-	p.total = sum + (p.addedBytes - startAdded)
+	completed := p.completedDuringSeed
+	deleted := p.deletedDuringSeed
+	p.seeding = false
+	p.completedDuringSeed = nil
+	p.deletedDuringSeed = nil
+
+	total := otherSum
+	for key, size := range walked {
+		if _, removed := deleted[key]; removed {
+			continue
+		}
+		if _, finished := completed[key]; finished {
+			continue
+		}
+		total += size
+	}
+	for _, size := range completed {
+		total += size
+	}
+	p.total = total
 	shouldSweep := p.runSeq > 0 && p.total > p.capBytes
 	p.mu.Unlock()
 	if shouldSweep {
@@ -110,11 +142,14 @@ func (p *pruner) Total() int64 {
 
 // AddRun adds the byte counts produced by one finished run to the
 // running total and, if over cap, triggers MaybeSweep.
-func (p *pruner) AddRun(outBytes, errBytes int64) {
+func (p *pruner) AddRun(key groupKey, outBytes, errBytes int64) {
 	delta := outBytes + errBytes
 	p.mu.Lock()
 	p.runSeq++
-	p.addedBytes += delta
+	if p.seeding {
+		delete(p.deletedDuringSeed, key)
+		p.completedDuringSeed[key] += delta
+	}
 	p.total += delta
 	over := p.total > p.capBytes
 	p.mu.Unlock()
@@ -178,6 +213,10 @@ func (p *pruner) MaybeSweep() {
 func (p *pruner) deleteGroupLocked(g groupInfo) {
 	p.removeStreamLocked(g.outPath)
 	p.removeStreamLocked(g.errPath)
+	if p.seeding {
+		delete(p.completedDuringSeed, g.key)
+		p.deletedDuringSeed[g.key] = struct{}{}
+	}
 }
 
 // removeStreamLocked removes one captured stream file and decrements

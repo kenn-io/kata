@@ -2741,7 +2741,6 @@ func setupHooks(
 		GraceWindow:     5 * time.Second,
 		AcquireDrain:    acquireDrain,
 		Environment:     environment,
-		DeferPrunerSeed: true,
 	}
 	disp, err := hooks.New(loaded, deps)
 	if err != nil {

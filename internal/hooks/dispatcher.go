@@ -44,9 +44,6 @@ type DispatcherDeps struct {
 	GraceWindow     time.Duration
 	AcquireDrain    AcquireActivity
 	Environment     []string
-	// DeferPrunerSeed skips launching the background output-directory walk from
-	// New so the caller can run SeedPruner after daemon readiness is published.
-	DeferPrunerSeed bool
 }
 
 // Dispatcher is the live hook runtime. BeginProducerDrain is a daemon-lifecycle
@@ -98,8 +95,8 @@ func NewNoop() Sink { return noopSink{} }
 
 // New constructs a Dispatcher. It MkdirAll's the hook root + output
 // directories under deps.KataHome, opens the runs.jsonl file for append,
-// starts the worker pool, and seeds the pruner total asynchronously unless
-// deps.DeferPrunerSeed asks the caller to drive SeedPruner later.
+// and starts the worker pool. Callers drive SeedPruner once ready to walk
+// pre-existing hook output files without blocking startup.
 func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 	deps = applyDispatcherDefaults(deps)
 	root := filepath.Join(deps.KataHome, "hooks", deps.DBHash)
@@ -127,12 +124,6 @@ func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 	pr.SetActiveCheck(d.isGroupActive)
 	snap := loaded.Snapshot
 	d.snapshot.Store(&snap)
-	if !deps.DeferPrunerSeed {
-		// SeedPruner watches d.stopSeed, so Shutdown cancels this background walk.
-		d.wg.Go(func() {
-			d.SeedPruner(context.Background())
-		})
-	}
 	for i := 0; i < loaded.Config.PoolSize; i++ {
 		d.wg.Add(1)
 		go d.worker()
@@ -504,9 +495,10 @@ func (d *Dispatcher) runDeps() runDeps {
 			// sweep so MaybeSweep can prune the just-finished group too.
 			// The deferred cleanup in runOne acts as a safety net for panic
 			// paths that bypass AppendRun.
-			d.active.Delete(groupKey{eventID: r.EventID, hookIndex: r.HookIndex})
+			key := groupKey{eventID: r.EventID, hookIndex: r.HookIndex}
+			d.active.Delete(key)
 			d.appender.Append(r)
-			d.pruner.AddRun(r.StdoutBytes, r.StderrBytes)
+			d.pruner.AddRun(key, r.StdoutBytes, r.StderrBytes)
 		},
 		LogWorkingDirMissing: d.maybeLogWorkingDirMissing,
 	}
