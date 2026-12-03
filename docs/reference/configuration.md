@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-01
+last_edited: 2026-12-03
 ---
 
 # Configuration
@@ -656,7 +656,7 @@ Configure local startup policy at the top level of `<KATA_HOME>/config.toml`:
 
 | Key | Default | Behavior |
 | --- | --- | --- |
-| `autostart` | `true` | `false` prevents implicit daemon starts and replacement. Commands wait up to 30 seconds (or their shorter deadline) for the service manager's daemon, then fail; if a SQLite migration is still running, the error says so, and you should let it finish rather than restart the daemon. Recovery retains its storage and project checks before waiting. Restart an incompatible daemon through its service manager. Explicit `kata daemon start` remains available. |
+| `autostart` | `true` | `false` prevents implicit daemon starts and replacement. Commands wait up to 30 seconds (or their shorter deadline) for the service manager's daemon, then fail; if a SQLite or PostgreSQL migration is still running, the error says so, and you should let it finish rather than restart the daemon. Recovery retains its storage and project checks before waiting. Restart an incompatible daemon through its service manager. Explicit `kata daemon start` remains available. |
 
 Idle shutdown is meant for the default owner-local daemon rather than the
 shared-daemon configuration above. Its minimal configuration is:

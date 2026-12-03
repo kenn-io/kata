@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-11-27
+last_edited: 2026-12-03
 ---
 
 # Backup and restore
@@ -189,17 +189,17 @@ many to keep. Save applies the schedule at once; the window stays open. Leave
 the folder blank to turn scheduled backups off while keeping the interval and
 retention policy.
 When the service environment sets the backup variables below, these controls
-are read-only. Run `kata daemon restart` after editing `config.toml` by hand. With
-backups enabled, an auto-started daemon stays up between backups; disabling
+are read-only. Run `kata daemon restart` after editing `config.toml` by hand.
+With backups enabled, an auto-started daemon stays up between backups; disabling
 backups releases it to shut down when idle.
 
 Set `KATA_BACKUP_DIR=/data/backups` to configure scheduled backups through the
-environment. The daemon takes a full JSONL snapshot when the schedule starts,
-then takes another every `24h`. Set
-`KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to positive Go durations such as
-`6h` and `720h`. Retention can instead be a count of newest backups, including
-the new one. Retention defaults to `720h`, or 30 days. You can configure the
-same settings in `config.toml`:
+environment. The daemon takes a full JSONL snapshot shortly after startup (or
+right away when you save a new schedule in Settings), then takes another every
+`24h`. Set `KATA_BACKUP_INTERVAL` and `KATA_BACKUP_RETAIN` to positive Go
+durations such as `6h` and `720h`. Retention can instead be a count of newest
+backups, including the new one. Retention defaults to `720h`, or 30 days. You
+can configure the same settings in `config.toml`:
 
 ```toml
 [backup]

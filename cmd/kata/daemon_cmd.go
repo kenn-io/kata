@@ -1638,6 +1638,12 @@ func runDaemonProcess(
 		defer func() { _ = signingVerifier.Close() }()
 	}
 
+	// Defer background workers (reconciler, telemetry, signal loops, polling,
+	// sync, sweepers, hook pruner seeding, and backups) until onReady publishes
+	// the listener so their initial work does not contend with building the HTTP
+	// server or answering /api/v1/ping, and never starts on a failed startup.
+	workers.Hold()
+	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := daemon.NewEventBroadcaster()
 	publisher := daemon.NewEventPublisher(broadcaster, disp)
 	embedder, vectorIndex, reconcilerHealth, embeddingWake, err := startEmbeddingReconciler(
@@ -1656,7 +1662,11 @@ func runDaemonProcess(
 		}
 	}()
 
-	captureDaemonStartedTelemetry(ctx, store, telemetryReporter)
+	if telemetryReporter != nil && telemetryReporter.Enabled() {
+		workers.Go(func() {
+			captureDaemonStartedTelemetry(ctx, store, telemetryReporter)
+		})
+	}
 	startDaemonTelemetryHeartbeat(ctx, workers, store, telemetryReporter)
 	startSetupFinished(ctx, workers, store, telemetryReporter)
 	stopCleanup := installStopWatcher(ns.DBHash, shutdownTrigger.Call)
@@ -1682,10 +1692,6 @@ func runDaemonProcess(
 			restart.watch(ctx, restartSignals, idleAdmission, func() error { return restart.accept(ctx, ns.DataDir, rec) }, daemonLog, shutdownTrigger.Call)
 		})
 	}
-	// Defer periodic polling, sync, and sweeper workers until onReady publishes
-	// the listener so their initial database queries do not contend with
-	// building the HTTP server or answering /api/v1/ping.
-	workers.Hold()
 	syncOutcome := daemon.NewSyncOutcomeObserver(telemetryReporter)
 	federationRetries := federation.NewSyncRetries()
 	federationWakes := startFederationRunner(
@@ -1949,7 +1955,7 @@ func runDaemonProcess(
 	}()
 
 	mainPolicy := daemon.ListenerPolicy{Kind: daemon.ListenerSocket}
-	if err := backups.Apply(dcfg.Backup); err != nil {
+	if err := backups.Start(dcfg.Backup); err != nil {
 		return err
 	}
 	bindings := []daemon.ListenerBinding{{Listener: listener, Policy: mainPolicy}}

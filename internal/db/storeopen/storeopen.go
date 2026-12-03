@@ -164,6 +164,24 @@ func PeekSchemaVersion(ctx context.Context, dsn string) (int, error) {
 	return sqlitestore.PeekSchemaVersion(ctx, path)
 }
 
+// PostgresMigrationLockHeld reports whether another process holds PostgreSQL's
+// schema migration advisory lock for dsn. Non-PostgreSQL DSNs return false.
+func PostgresMigrationLockHeld(ctx context.Context, dsn string) (bool, error) {
+	backend, err := BackendForDSN(dsn)
+	if err != nil || backend != BackendPostgres {
+		return false, err
+	}
+	storageConfig, err := config.KataPostgresStorageConfig(ctx)
+	if err != nil {
+		return false, err
+	}
+	pgConfig := pgstore.ConfigFromValues(
+		storageConfig.Schema, storageConfig.Mode, storageConfig.SchemaOwner,
+		storageConfig.AllowInsecure,
+	)
+	return pgstore.MigrationLockHeldWithConfig(ctx, dsn, pgConfig)
+}
+
 // RemoveFreshPostgresTarget rolls back a schema installed for a failed first
 // import. pgstore verifies the exact instance identity and absence of domain
 // state under exclusive table locks before dropping anything.

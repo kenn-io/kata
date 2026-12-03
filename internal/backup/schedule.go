@@ -25,6 +25,7 @@ var ownedFilename = regexp.MustCompile(`^kata-backup-([0-9]{8}T[0-9]{6}\.[0-9]{9
 type Settings struct {
 	Dir, StorageID   string
 	Interval, Retain time.Duration
+	InitialDelay     time.Duration
 	Keep             int
 	Export           func(context.Context, string) error
 }
@@ -52,8 +53,8 @@ type Schedule struct {
 
 // New prepares an owner-only subdirectory keyed by the selected storage.
 func New(settings Settings) (*Schedule, error) {
-	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
-		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, and an exporter")
+	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || settings.InitialDelay < 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
+		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, non-negative initial delay, and an exporter")
 	}
 	dir := filepath.Join(settings.Dir, settings.StorageID)
 	if err := safefileio.EnsurePrivateDir(dir); err != nil {
@@ -62,9 +63,17 @@ func New(settings Settings) (*Schedule, error) {
 	return &Schedule{settings: settings, dir: dir}, nil
 }
 
-// Run takes an immediate snapshot, then waits an interval after each attempt.
-// Failed exports leave earlier backups intact and retry on the next interval.
+// Run waits InitialDelay when configured, takes a snapshot, then waits an
+// interval after each attempt. Failed exports leave earlier backups intact and
+// retry on the next interval.
 func (s *Schedule) Run(ctx context.Context, clock Clock, report func(error)) {
+	if s.settings.InitialDelay > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-clock.After(s.settings.InitialDelay):
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return

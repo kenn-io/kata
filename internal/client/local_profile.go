@@ -288,10 +288,18 @@ func waitForSupervisedProfile(ctx context.Context, resolved ResolvedDaemon, prof
 		}
 		return found, nil
 	}
-	_, err := waitForSupervisedDaemon(ctx, filepath.Join(profile.Home, "config.toml"), profileCutoverLocked(profile), scan)
+	_, err := waitForSupervisedDaemon(ctx, filepath.Join(profile.Home, "config.toml"), dsnBackendLabel(profile.DSN), profileCutoverLocked(profile), scan)
 	return resolved, err
 }
 
 func profileCutoverLocked(profile config.LocalProfileConfig) func(context.Context) bool {
-	return func(context.Context) bool { return SQLiteCutoverLockedForDSN(profile.DSN) }
+	return func(ctx context.Context) bool {
+		if isPostgresDSN(profile.DSN) {
+			if profile.Config.Storage.Postgres.IsValidateMode() {
+				return false
+			}
+			return profilePostgresMigrationLocked(ctx, profile)
+		}
+		return SQLiteCutoverLockedForDSN(profile.DSN)
+	}
 }

@@ -500,9 +500,11 @@ func recordSchemaVersion(ctx context.Context, tx *sql.Tx, version int, source st
 	return nil
 }
 
+const schemaMigrationLockKey = "kata:pgstore:migrations"
+
 func acquireSchemaMigrationLock(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('kata:pgstore:migrations', 0))`)
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, schemaMigrationLockKey)
 	return err
 }
 
