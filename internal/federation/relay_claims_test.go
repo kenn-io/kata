@@ -165,7 +165,7 @@ func TestRelayPendingClaimPreservesQueuedAge(t *testing.T) {
 	leafRequests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, requests, 1, "leaf requests: %+v", leafRequests)
-	require.False(t, requests[0].RequestedAt.Before(queued))
+	require.WithinDuration(t, queued, requests[0].RequestedAt, 5*time.Second)
 	_, err = relay.store.(*sqlitestore.Store).ExecContext(ctx, `UPDATE pending_claim_requests SET requested_at = ? WHERE request_uid = ?`, time.Now().UTC().Add(-6*time.Minute).Format("2006-01-02T15:04:05.000Z"), requests[0].RequestUID)
 	require.NoError(t, err)
 	relayBinding, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: relay.project.ID, ExpectedHubURL: offlineURL, HubProjectID: relayBinding.HubProjectID, HubProjectUID: relayBinding.HubProjectUID, TargetHubURL: root.http.URL})
