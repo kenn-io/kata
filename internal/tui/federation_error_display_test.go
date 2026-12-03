@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
@@ -23,4 +24,25 @@ func TestFederationDetailShowsRestoredHubError(t *testing.T) {
 	require.Contains(t, page, "kata federation leave")
 	require.Contains(t, page, "embedding: waiting")
 	require.Less(t, strings.Index(page, "last error:"), strings.Index(page, "embedding: waiting"))
+}
+
+func TestFederationDetailScrollsRestoredHubError(t *testing.T) {
+	defer snapshotInit(t)()
+	message := strings.Repeat("Recovery guidance. ", 30) + "final recovery instruction"
+	status := federationStatusFixture("shared-project", "spoke")
+	status.LastError = &message
+	model := setupFederationViewWithStatuses(status)
+	model.federation.mode = federationModeDetail
+	model.width, model.height = 32, 24
+	seen := ""
+	for range 100 {
+		page := stripANSI(renderFederation(model))
+		require.LessOrEqual(t, len(strings.Split(page, "\n")), model.height)
+		seen += " " + strings.Join(strings.Fields(page), " ")
+		model, _ = model.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	require.Contains(t, seen, "final recovery instruction")
+	require.Contains(t, seen, "last sync success:")
+	model, _ = model.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	require.NotContains(t, stripANSI(renderFederation(model)), "kata / federation")
 }

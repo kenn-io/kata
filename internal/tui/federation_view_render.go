@@ -786,8 +786,33 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 	if row.LastError == nil {
 		body = append(body, "last error: "+formatOptionalError(row))
 	}
-	body = append(body, "", renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help"))
-	return strings.Join(fitFederationLines(body, m.height), "\n")
+	body = append(body, "")
+	footerText := "[↑↓] scroll  [esc] back  [r] refresh  [q] quit  [?] help"
+	if m.width > 0 && m.width < 60 {
+		footerText = "[↑↓] scroll  [esc] back\n[r] refresh  [q] quit  [?] help"
+	}
+	footer := strings.Split(renderAuxiliaryFooter(m, footerText), "\n")
+	return renderFederationDetailWindow(body, footer, m.height, m.federation.detailScroll)
+}
+
+func renderFederationDetailWindow(body, footer []string, height, offset int) string {
+	if height <= 0 || len(body)+len(footer) <= height {
+		return strings.Join(append(body, footer...), "\n")
+	}
+	if len(footer) >= height {
+		return strings.Join(footer[len(footer)-height:], "\n")
+	}
+	budget := max(0, height-len(footer)-1)
+	start := min(max(0, offset), max(0, len(body)-budget))
+	end := min(len(body), start+budget)
+	visible := append([]string(nil), body[start:end]...)
+	if end < len(body) {
+		visible = append(visible, subtleStyle.Render("..."))
+	}
+	for len(visible)+len(footer) < height {
+		visible = append(visible, "")
+	}
+	return strings.Join(append(visible, footer...), "\n")
 }
 
 func federationEmbeddingLines(status *api.FederationEmbeddingStatus, width int) []string {
