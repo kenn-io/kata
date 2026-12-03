@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { DaemonSettings as Settings, DaemonSettingsInput } from '../lib/api/generated'
+import { isRecord, requestJSON } from '../test/fetch'
 import DaemonSettings from './DaemonSettings.svelte'
 
 function settings(patch: Partial<Settings> = {}): Settings {
@@ -17,14 +18,42 @@ async function settle(): Promise<void> {
   await vi.advanceTimersByTimeAsync(0)
 }
 
+// Reads a save body as the daemon would, rejecting fields with the wrong type.
+function settingsInput(value: unknown): DaemonSettingsInput {
+  if (!isRecord(value)) throw new Error('Expected a settings object')
+  const input: DaemonSettingsInput = {}
+  if (value.timezone !== undefined) {
+    if (typeof value.timezone !== 'string') throw new Error('Expected a string time zone')
+    input.timezone = value.timezone
+  }
+  const backup = value.backup
+  if (backup !== undefined) {
+    if (
+      !isRecord(backup) ||
+      typeof backup.dir !== 'string' ||
+      typeof backup.interval !== 'string' ||
+      (backup.keep !== undefined && typeof backup.keep !== 'number')
+    )
+      throw new Error('Unexpected backup settings')
+    input.backup = {
+      dir: backup.dir,
+      interval: backup.interval,
+      ...(backup.keep === undefined ? {} : { keep: backup.keep }),
+    }
+  }
+  return input
+}
+
 // A daemon that applies each save and answers with the applied settings.
 function daemon(initial: Settings) {
   let current = initial
-  const puts: DaemonSettingsInput[] = []
+  // Raw request bodies, so assertions also catch fields the daemon would ignore.
+  const puts: unknown[] = []
   const fetcher = vi.fn<typeof fetch>(async (_input, init) => {
     if (init?.method === 'PUT') {
-      const body = JSON.parse(String(init.body)) as DaemonSettingsInput
-      puts.push(body)
+      const raw = requestJSON(init.body)
+      puts.push(raw)
+      const body = settingsInput(raw)
       if (body.timezone !== undefined) current = { ...current, timezone: body.timezone }
       if (body.backup) {
         const { dir, interval, keep } = body.backup

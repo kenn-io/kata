@@ -582,7 +582,7 @@ describe('RecurrenceEditor — edit diff', () => {
   })
 
   test('choosing System default asks the daemon for its default zone', async () => {
-    const onPatch = vi.fn().mockResolvedValue(undefined)
+    const onPatch = vi.fn<PatchRecurrence>().mockResolvedValue(undefined)
     render(RecurrenceEditorDialog, {
       props: {
         open: true,

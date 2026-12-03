@@ -3585,7 +3585,7 @@ describe('App', () => {
           (request.method === 'POST' || request.method === 'PATCH') &&
           path.includes('/recurrences')
         ) {
-          body = (await request.json()) as Record<string, unknown>
+          body = await jsonRecord(request)
           return Response.json({}, { status: request.method === 'POST' ? 201 : 200 })
         }
         if (path.endsWith('/recurrences'))
