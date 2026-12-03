@@ -68,13 +68,16 @@ func TestFederationDetailRecoveryAtNarrowWidth(t *testing.T) {
 	status.LastErrorAt = &at
 	model := setupFederationViewWithStatuses(status)
 	model.federation.mode = federationModeDetail
-	model.width, model.height = 32, 24
+	model.width, model.height = 32, 22
 	page := stripANSI(model.viewContent())
 	flat := strings.Join(strings.Fields(page), " ")
 	for _, want := range []string{"this spoke's cursor is ahead of its hub's history", "If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes.", "If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.", "pending push: 3", "quarantine count: 1", "last sync success:"} {
 		require.Contains(t, flat, want)
 	}
 	require.Contains(t, strings.ReplaceAll(page, "\n", ""), status.HubURL)
+	require.Contains(t, flat, "hub's history. If the hub was restored")
+	require.Contains(t, page, "[q] quit")
+	require.Contains(t, page, "[?] help")
 	lines := strings.Split(page, "\n")
 	require.LessOrEqual(t, len(lines), model.height)
 	for _, line := range lines {

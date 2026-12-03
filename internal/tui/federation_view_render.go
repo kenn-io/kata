@@ -810,7 +810,7 @@ func renderNarrowFederationDetail(m Model, row FederationProjectStatus) string {
 	} {
 		body = append(body, termtext.Wrap(line, m.width)...)
 	}
-	body = append(body, truncate(renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help"), m.width))
+	body = append(body, truncate(renderAuxiliaryFooter(m, "[esc] back [r] [q] quit [?] help"), m.width))
 	return strings.Join(fitFederationLines(body, m.height), "\n")
 }
 
@@ -868,9 +868,15 @@ func formatOptionalError(row FederationProjectStatus) string {
 	message := *row.LastError
 	if hubError, ok := hubfederation.ParseFederationHubError(message); ok && hubError.Code == "federation_cursor_ahead" {
 		prefix, _, hasPrefix := strings.Cut(message, "\n")
-		message = hubError.Message + " " + hubError.Hint
+		message = hubError.Message
+		if hubError.Hint != "" {
+			if message != "" && !strings.ContainsAny(message[len(message)-1:], ".!?") {
+				message += "."
+			}
+			message += " " + hubError.Hint
+		}
 		if hasPrefix {
-			message = prefix + " " + message
+			message = strings.TrimSuffix(prefix, ":") + ": " + message
 		}
 	}
 	if row.LastErrorAt == nil {
