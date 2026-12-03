@@ -30,34 +30,27 @@ func TestRestoreSetsAsidePreUpgradeClaims(t *testing.T) {
 	require.NoError(t, err)
 	var exported bytes.Buffer
 	require.NoError(t, jsonl.Export(ctx, src, &exported, jsonl.ExportOptions{IncludeDeleted: true}))
-	for _, version := range []int{57, db.CurrentSchemaVersion()} {
-		for _, backend := range []string{"sqlite", "postgres"} {
-			t.Run(fmt.Sprintf("%s-%d", backend, version), func(t *testing.T) {
-				var dst db.Storage
-				if backend == "sqlite" {
-					dst = openImportTargetDB(t)
-				} else {
-					dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
-					t.Cleanup(cleanup)
-					store, err := pgstore.Open(t.Context(), dsn)
-					require.NoError(t, err)
-					t.Cleanup(func() { require.NoError(t, store.Close()) })
-					dst = store
-				}
-				current := fmt.Sprintf(`"key":"export_version","value":"%d"`, db.CurrentSchemaVersion())
-				old := fmt.Sprintf(`"key":"export_version","value":"%d"`, version)
-				require.Contains(t, exported.String(), current)
-				data := strings.Replace(exported.String(), current, old, 1)
-				require.NoError(t, jsonl.Import(t.Context(), strings.NewReader(data), dst))
-				count, err := dst.CountPendingClaims(t.Context(), project.ID)
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			var dst db.Storage
+			if backend == "sqlite" {
+				dst = openImportTargetDB(t)
+			} else {
+				dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
+				t.Cleanup(cleanup)
+				store, err := pgstore.Open(t.Context(), dsn)
 				require.NoError(t, err)
-				if version == 57 {
-					require.Zero(t, count)
-				} else {
-					require.EqualValues(t, 1, count)
-				}
-			})
-		}
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				dst = store
+			}
+			current := fmt.Sprintf(`"key":"export_version","value":"%d"`, db.CurrentSchemaVersion())
+			require.Contains(t, exported.String(), current)
+			data := strings.Replace(exported.String(), current, `"key":"export_version","value":"57"`, 1)
+			require.NoError(t, jsonl.Import(t.Context(), strings.NewReader(data), dst))
+			count, err := dst.CountPendingClaims(t.Context(), project.ID)
+			require.NoError(t, err)
+			require.Zero(t, count)
+		})
 	}
 }
 

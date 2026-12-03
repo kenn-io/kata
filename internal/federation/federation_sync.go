@@ -2194,16 +2194,12 @@ func (r *Runner) sweepStalePendingClaims(ctx context.Context, projectID int64, v
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return errors.Join(err, leaseErr)
 	}
-	sweepCtx := db.WithClaimCleanupRequests(ctx, requests)
+	sweepCtx, resets := db.WithFederationMoveResetCapture(ctx)
 	if rebuildErr := r.DB.MaterializeFederatedProject(sweepCtx, projectID); rebuildErr != nil {
 		return errors.Join(err, rebuildErr)
 	}
-	recovered, recoverErr := r.DB.ClaimCleanupResets(ctx, requests)
-	if recoverErr != nil {
-		return errors.Join(err, recoverErr)
-	}
 	if publish := r.pulledEventsCallback(drain); publish != nil {
-		for _, reset := range recovered {
+		for _, reset := range resets.Resets {
 			publish(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
 		}
 	}

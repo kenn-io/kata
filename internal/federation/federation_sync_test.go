@@ -3783,60 +3783,25 @@ func TestRunnerSetsAsideExpiredClaimBeforeCredentialGate(t *testing.T) {
 }
 
 func TestRunnerCleansUpClaimsSetAsideAtUpgrade(t *testing.T) {
-	ctx := t.Context()
-	spoke := testenv.New(t)
-	project, issue, _ := createPendingClaimRetrySpoke(t, spoke.DB, "claim-upgrade")
-	params := pendingClaimParams(spoke.DB, project.ID, issue.UID, "client")
-	_, err := spoke.DB.EnqueuePendingClaim(ctx, params)
-	require.NoError(t, err)
-	require.NoError(t, spoke.DB.ResetFederatedProject(ctx, project.ID, 1, 0))
-	_, err = spoke.DB.ExecContext(ctx, `UPDATE pending_claim_requests SET rejected_at = ?, last_error = 'set aside at upgrade' WHERE project_id = ?`, time.Now().UTC().Format(time.RFC3339Nano), project.ID)
-	require.NoError(t, err)
-	var resets []db.Event
-	runner := &Runner{DB: spoke.DB, Credentials: newMoveCredentialStore(), OnPulledEvents: func(_ int64, events []db.Event) { resets = append(resets, events...) }}
-	require.Error(t, runner.RunOnce(ctx))
-	_, err = spoke.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	require.Len(t, resets, 1)
-}
-
-type failAfterClaimRebuild struct {
-	db.Storage
-	fail bool
-}
-
-func (s *failAfterClaimRebuild) MaterializeFederatedProject(ctx context.Context, projectID int64) error {
-	if err := s.Storage.MaterializeFederatedProject(ctx, projectID); err != nil {
-		return err
-	}
-	if s.fail {
-		s.fail = false
-		return errors.New("lost rebuild result")
-	}
-	return nil
-}
-
-func TestClaimCleanupRetriesCommittedRebuild(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
-			base, _ := openPullRaceStore(t, backend)
-			project, issue, _ := createPendingClaimRetrySpoke(t, base, "claim-cleanup-retry")
-			params := pendingClaimParams(base, project.ID, issue.UID, "client")
-			_, err := base.EnqueuePendingClaim(ctx, params)
+			store, _ := openPullRaceStore(t, backend)
+			project, issue, _ := createPendingClaimRetrySpoke(t, store, "claim-upgrade")
+			params := pendingClaimParams(store, project.ID, issue.UID, "client")
+			_, err := store.EnqueuePendingClaim(ctx, params)
 			require.NoError(t, err)
-			require.NoError(t, base.ResetFederatedProject(ctx, project.ID, 1, 0))
-			query := base.(interface {
+			require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+			query := store.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
 			})
 			_, err = query.ExecContext(ctx, `UPDATE pending_claim_requests SET rejected_at = $1, last_error = 'set aside at upgrade' WHERE project_id = $2`, time.Now().UTC().Format(time.RFC3339Nano), project.ID)
 			require.NoError(t, err)
-			store := &failAfterClaimRebuild{Storage: base, fail: true}
 			var resets []db.Event
 			runner := &Runner{DB: store, Credentials: newMoveCredentialStore(), OnPulledEvents: func(_ int64, events []db.Event) { resets = append(resets, events...) }}
 			require.Error(t, runner.RunOnce(ctx))
-			require.Empty(t, resets)
-			require.Error(t, runner.RunOnce(ctx))
+			_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
 			require.Len(t, resets, 1)
 			require.Equal(t, db.ProjectScopeResetEventType, resets[0].Type)
 			require.Error(t, runner.RunOnce(ctx))

@@ -551,7 +551,3 @@ func (s *Store) ClaimCleanupRequests(ctx context.Context, projectID int64) ([]st
 func (s *Store) FinishClaimCleanup(ctx context.Context, requests []string) error {
 	return db.FinishClaimCleanup(ctx, s, requests)
 }
-
-func (s *Store) ClaimCleanupResets(ctx context.Context, requests []string) ([]db.FederationProjectReset, error) {
-	return db.ClaimCleanupResets(ctx, s, requests)
-}

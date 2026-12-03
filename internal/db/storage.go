@@ -405,7 +405,6 @@ type Storage interface {
 	ResolvePendingClaim(ctx context.Context, requestUID string, claim IssueClaim) error
 	RejectPendingClaim(ctx context.Context, requestUID, reason string, now time.Time) error
 	ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error)
-	ClaimCleanupResets(ctx context.Context, requests []string) ([]FederationProjectReset, error)
 	FinishClaimCleanup(ctx context.Context, requests []string) error
 	ListPendingClaimRequests(ctx context.Context, projectID int64, limit int) ([]PendingClaimRequest, error)
 	ListPendingClaimRequestsForIssue(ctx context.Context, projectID int64, issueUID string, limit int) ([]PendingClaimRequest, error)

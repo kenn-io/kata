@@ -1334,9 +1334,6 @@ func (d *Store) withFederationMaterializationRematch(ctx context.Context, rematc
 	}); err != nil {
 		return err
 	}
-	if err := db.RecordClaimCleanupResets(ctx, tx, resets.Resets); err != nil {
-		return err
-	}
 	if err := db.RecordMCPEventsRematch(ctx, tx, rematchUIDs); err != nil {
 		return err
 	}

@@ -188,7 +188,6 @@ var alreadyImplemented = map[string]bool{
 	"AddLabel":                             true, // labels.go
 	"AddLabelAndEvent":                     true, // labels.go
 	"ClaimCleanupRequests":                 true, // claims_pending.go
-	"ClaimCleanupResets":                   true, // claims_pending.go
 	"AcquireClaim":                         true, // claims_core.go
 	"AcquireIdempotencyLock":               true, // idempotency_lock.go
 	"ApplyClaimStatus":                     true, // claims_pending.go

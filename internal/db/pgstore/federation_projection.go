@@ -621,9 +621,6 @@ func (s *Store) materializeFederatedProjectAfter(ctx context.Context, projectID 
 		}); err != nil {
 			return err
 		}
-		if err := db.RecordClaimCleanupResets(applyCtx, tx, resets.Resets); err != nil {
-			return err
-		}
 		return db.RecordMCPEventsRematch(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx))
 	})
 	if err == nil && resets != nil {
