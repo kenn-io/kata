@@ -296,6 +296,8 @@ applies hub events in order, deduplicates by event UID and content hash, folds
 portable payloads into the local projection, and advances its pull cursor only
 after successful application.
 
+The spoke stores the UID of the event at that cursor and sends it on later polls and watches. The hub compares it before returning events and reports replaced history if the UID differs or an unexplained gap remains. Purge audit ranges explain missing events. See [reconnecting spokes after a restore](../operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub) for the limits and recovery steps.
+
 A poll that finds no events returns the newest hub event ID it checked as
 `next_after_id`, and the spoke advances to it. The hub read every event up to
 that ID, and event IDs follow commit order, so no later event can take a lower

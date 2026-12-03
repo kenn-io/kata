@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
 )
 
@@ -17,9 +18,48 @@ const FederationRetainedProjectPrefix = "federation_retained_project."
 // FederationLeaveFencePrefix records a prepared replica leave.
 const FederationLeaveFencePrefix = "federation_leave_fence."
 
+// FederationPullAnchorPrefix stores the hub event identity at a pull cursor.
+const FederationPullAnchorPrefix = "federation_pull_anchor."
+
+// FederationPullAnchor returns the saved UID only for its matching cursor.
+func FederationPullAnchor(value string, cursor int64) string {
+	n, uid, ok := strings.Cut(value, ":")
+	id, err := strconv.ParseInt(n, 10, 64)
+	if !ok || err != nil || id != cursor {
+		return ""
+	}
+	return uid
+}
+
+// SaveFederationPullAnchor stores the UID with its cursor in the cursor transaction.
+func SaveFederationPullAnchor(ctx context.Context, tx *sql.Tx, projectID, cursor int64, uid string) error {
+	var projectUID string
+	var current int64
+	if err := tx.QueryRowContext(ctx, `SELECT p.uid,b.pull_cursor_event_id FROM projects p JOIN federation_bindings b ON b.project_id=p.id WHERE p.id=$1`, projectID).Scan(&projectUID, &current); err != nil {
+		return err
+	}
+	if current != cursor {
+		return nil
+	}
+	key := FederationPullAnchorPrefix + projectUID
+	if uid == "" {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, key)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, strconv.FormatInt(cursor, 10)+":"+uid)
+	return err
+}
+
+// ClearFederationPullAnchor removes a detached project cursor identity.
+func ClearFederationPullAnchor(ctx context.Context, tx *sql.Tx, uid string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, FederationPullAnchorPrefix+uid)
+	return err
+}
+
 // IsFederationLocalMetaKey identifies federation state tied to this instance.
 func IsFederationLocalMetaKey(key string) bool {
-	return strings.HasPrefix(key, FederationSpokeNamePrefix) ||
+	return strings.HasPrefix(key, FederationPullAnchorPrefix) ||
+		strings.HasPrefix(key, FederationSpokeNamePrefix) ||
 		strings.HasPrefix(key, FederationHeldCursorPrefix) ||
 		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
 		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||

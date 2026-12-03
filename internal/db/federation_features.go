@@ -190,6 +190,9 @@ var ErrFederationNotEnabled = errors.New("project must be an enabled federation 
 // A hub restore or an interrupted legacy replica reset can both cause it.
 var ErrFederationCursorAhead = errors.New("this project last synced with newer data than the server currently has")
 
+// ErrFederationHistoryReplaced reports a cursor whose hub event was replaced.
+var ErrFederationHistoryReplaced = errors.New("hub history this spoke already read has been replaced; the hub may have been restored from an older backup")
+
 // ErrUnsupportedEventFeatures prevents peers from consuming unknown event formats.
 var ErrUnsupportedEventFeatures = errors.New("unsupported event features; upgrade the federation peer")
 
@@ -334,6 +337,7 @@ type FederationReadParams struct {
 	Features  string
 	Metadata  bool
 	AfterID   int64
+	AfterUID  string
 	IssueUID  string
 	Limit     int
 }
@@ -346,6 +350,7 @@ type FederationReadResult struct {
 	BaselineThroughEventID int64
 	Events                 []Event
 	NextAfterID            int64
+	NextAfterUID           string
 	ResetAfterID           int64
 }
 
@@ -363,6 +368,11 @@ func QuietFederationPoll(ctx context.Context, q interface {
 	candidates = strings.ReplaceAll(candidates, "$3", `(SELECT uid FROM projects WHERE id=$1)`)
 	query := `WITH bounds AS (SELECT COALESCE(MAX(id),0) AS newest FROM events)
  SELECT p.uid, bounds.newest, CASE WHEN bounds.newest<$2 THEN (` + UIEventCursorSQL + `) ELSE bounds.newest END,
+ COALESCE((SELECT uid FROM events WHERE id=$2),''),
+ COALESCE((SELECT uid FROM events WHERE id=CASE WHEN bounds.newest>$2 THEN bounds.newest ELSE $2 END),''),
+ CASE WHEN $4='' OR EXISTS(SELECT 1 FROM events WHERE id=$2) THEN false ELSE
+ EXISTS(SELECT 1 FROM purge_log WHERE events_deleted_min_id<=$2 AND events_deleted_max_id>=$2) OR
+ EXISTS(SELECT 1 FROM project_purge_log WHERE events_deleted_min_id<=$2 AND events_deleted_max_id>=$2) END,
  EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=p.id),
  EXISTS(SELECT 1 FROM purge_log WHERE project_id=p.id AND purge_reset_after_event_id>$2) OR
  EXISTS(SELECT 1 FROM project_purge_log WHERE project_id=p.id AND purge_reset_after_event_id>$2) OR
@@ -373,20 +383,26 @@ func QuietFederationPoll(ctx context.Context, q interface {
  (e.project_id=$1 OR (SELECT i.project_id FROM issues i WHERE i.uid=e.issue_uid)=$1 OR (e.type='issue.moved' AND ` + movedFrom + `=p.uid)))
  ELSE EXISTS(SELECT 1 FROM (` + candidates + `) candidates WHERE id IS NOT NULL) END
  FROM projects p CROSS JOIN bounds WHERE p.id=$1 AND p.deleted_at IS NULL`
-	var uid string
+	var uid, anchor, nextUID string
 	var newest, highWater int64
-	var bound, reset, visible bool
-	err := q.QueryRowContext(ctx, query, in.ProjectID, in.AfterID, ProjectStreamResetMetadataPrefix).Scan(&uid, &newest, &highWater, &bound, &reset, &visible)
+	var bound, reset, visible, purged bool
+	err := q.QueryRowContext(ctx, query, in.ProjectID, in.AfterID, ProjectStreamResetMetadataPrefix, in.AfterUID).Scan(&uid, &newest, &highWater, &anchor, &nextUID, &purged, &bound, &reset, &visible)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, false, nil
 	}
-	if err != nil || !bound || reset || visible {
+	if err != nil || !bound || reset {
 		return out, false, err
 	}
 	if highWater < in.AfterID {
 		return out, true, ErrFederationCursorAhead
 	}
-	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
+	if in.AfterUID != "" && anchor != in.AfterUID && (anchor != "" || !purged) {
+		return out, true, ErrFederationHistoryReplaced
+	}
+	if visible {
+		return out, false, nil
+	}
+	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest), NextAfterUID: nextUID}
 	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid)
 	if err == nil {
 		err = RequireEventFeatures(in.Features, out.RequiredFeatures)
@@ -481,7 +497,10 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 		}
 		out.NextAfterID = event.ID
 	}
-	return out, nil
+	if in.IssueUID == "" {
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT uid FROM events WHERE id=$1),'')`, out.NextAfterID).Scan(&out.NextAfterUID)
+	}
+	return out, err
 }
 
 // WithRelayPeerEventFeatures carries the requesting peer's advertised formats.

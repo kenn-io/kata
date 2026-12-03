@@ -89,14 +89,14 @@ func NewClient(ctx context.Context, baseURL string, token string, opts clientpkg
 func (c *Client) PollProjectEvents(
 	ctx context.Context, hubProjectID, afterID int64, limit int,
 ) (api.PollEventsBody, error) {
-	body, _, err := c.pollProjectEvents(ctx, hubProjectID, "", afterID, limit, 0)
+	body, _, err := c.pollProjectEvents(ctx, hubProjectID, "", afterID, "", limit, 0)
 	return body, err
 }
 
 // PollIssueEvents reads retained history for an issue currently owned by the
 // authenticated hub project, independently of that project's polling cursor.
 func (c *Client) PollIssueEvents(ctx context.Context, hubProjectID int64, issueUID string, afterID int64, limit int) (api.PollEventsBody, error) {
-	body, _, err := c.pollProjectEvents(ctx, hubProjectID, issueUID, afterID, limit, 0)
+	body, _, err := c.pollProjectEvents(ctx, hubProjectID, issueUID, afterID, "", limit, 0)
 	return body, err
 }
 
@@ -123,7 +123,7 @@ func parseHubPollAdvertisement(header http.Header) hubPollAdvertisement {
 // positive wait asks the hub to hold a caught-up poll for up to that long. The
 // result reports what the hub advertises about held polls and watches.
 func (c *Client) pollProjectEvents(
-	ctx context.Context, hubProjectID int64, issueUID string, afterID int64, limit int, wait time.Duration,
+	ctx context.Context, hubProjectID int64, issueUID string, afterID int64, afterUID string, limit int, wait time.Duration,
 ) (api.PollEventsBody, hubPollAdvertisement, error) {
 	httpClient := c.client
 	if wait > 0 {
@@ -134,6 +134,9 @@ func (c *Client) pollProjectEvents(
 		return api.PollEventsBody{}, hubPollAdvertisement{}, err
 	}
 	query := &generated.PollFederationProjectEventsQuery{AfterID: &afterID}
+	if afterUID != "" {
+		query.AfterUID = &afterUID
+	}
 	if issueUID != "" {
 		query.IssueUID = &issueUID
 	}
@@ -163,7 +166,7 @@ func (c *Client) pollProjectEvents(
 // authorizes. The hub answers with the projects that have work after their
 // cursors, or with none when the wait ends.
 func (c *Client) watchProjectEvents(
-	ctx context.Context, hubProjectID, afterID int64, others []generated.FederationWatchProject, wait time.Duration,
+	ctx context.Context, hubProjectID, afterID int64, afterUID string, others []generated.FederationWatchProject, wait time.Duration,
 ) (api.FederationWatchEventsBody, hubPollAdvertisement, error) {
 	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(replicationDoer{noRedirects(c.client)}))
 	if err != nil {
@@ -173,7 +176,7 @@ func (c *Client) watchProjectEvents(
 	response, callErr := apiClient.WatchFederationProjectEventsWithResponse(ctx, &generated.WatchFederationProjectEventsRequestOptions{
 		PathParams: &generated.WatchFederationProjectEventsPath{ProjectID: hubProjectID},
 		Query:      &generated.WatchFederationProjectEventsQuery{Wait: &waitSeconds},
-		Body:       &generated.WatchFederationProjectEventsBody{AfterID: afterID, Projects: others},
+		Body:       &generated.WatchFederationProjectEventsBody{AfterID: afterID, AfterUID: optionalUID(afterUID), Projects: others},
 	})
 	var body api.FederationWatchEventsBody
 	if response == nil {
@@ -183,6 +186,13 @@ func (c *Client) watchProjectEvents(
 		return body, hubPollAdvertisement{}, err
 	}
 	return body, parseHubPollAdvertisement(response.HTTPResponse.Header), nil
+}
+
+func optionalUID(uid string) *string {
+	if uid == "" {
+		return nil
+	}
+	return &uid
 }
 
 // IngestProjectEvents pushes local spoke events into the hub transport

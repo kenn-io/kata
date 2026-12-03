@@ -13,6 +13,9 @@ import (
 // the attribution stream cursor. Purge, merge, orphan cleanup and UID adoption
 // all retire the UID, so none of these rows may outlive it.
 func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID string) error {
+	if err := db.ClearFederationPullAnchor(ctx, tx, projectUID); err != nil {
+		return err
+	}
 	resetKey := db.RelayResetMetadataPrefix + projectUID
 	resetPrefix := resetKey + "."
 	transitionPrefix := db.RootKeyTransitionMetadataPrefix + projectUID + "."

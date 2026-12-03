@@ -154,6 +154,30 @@ func TestFederationPollCursorAhead(t *testing.T) {
 	assert.Equal(t, "this project last synced with newer data than the server currently has", body.Error.Message)
 }
 
+func TestFederationWatchReportsReplacedHistory(t *testing.T) {
+	f := newWatchFixture(t)
+	cursor, otherCursor := f.cursor(t), f.otherCursor(t)
+	resp, raw := envDoRaw(t, f.env, http.MethodGet, fmt.Sprintf("%s/federation/events?after_id=%d&after_uid=replaced&wait=1", projectPath(f.project.ID), cursor), nil, bearer("long-poll-token"))
+	require.Equal(t, http.StatusConflict, resp.StatusCode, "%s", raw)
+	require.Contains(t, string(raw), "federation_history_replaced")
+	url := fmt.Sprintf("%s%s/federation/events:watch?wait=1", f.env.URL, projectPath(f.project.ID))
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want int64
+	}{
+		{"route", map[string]any{"after_id": cursor, "after_uid": "replaced"}, f.project.ID},
+		{"other", map[string]any{"after_id": cursor, "projects": []map[string]any{{"project_id": f.other.ID, "after_id": otherCursor, "after_uid": "replaced", "token": watchOtherToken}}}, f.other.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := sendWatch(t.Context(), f.env.HTTP, url, tc.body)
+			require.NoError(t, result.err)
+			require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
+			require.Contains(t, result.body.Ready, tc.want)
+		})
+	}
+}
+
 func TestFederationWatchAnswersWhenAnyWatchedProjectCommits(t *testing.T) {
 	f := newWatchFixture(t)
 	cursor, otherCursor := f.cursor(t), f.otherCursor(t)

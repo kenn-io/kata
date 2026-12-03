@@ -17,6 +17,9 @@ type contextExecer interface {
 // attribution stream cursor. Purge, merge, orphan cleanup and UID adoption
 // all retire the UID, so none of these rows may outlive it.
 func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, projectUID string) error {
+	if _, err := execer.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, db.FederationPullAnchorPrefix+projectUID); err != nil {
+		return err
+	}
 	resetKey := db.RelayResetMetadataPrefix + projectUID
 	resetPrefix := resetKey + "."
 	transitionPrefix := db.RootKeyTransitionMetadataPrefix + projectUID + "."

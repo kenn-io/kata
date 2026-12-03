@@ -475,7 +475,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 		}
 		if group != nil {
 			held = group.hold(requestCtx, &watchMember{
-				projectID: projectID, hubProjectID: credential.HubProjectID, cursor: cursor,
+				projectID: projectID, hubProjectID: credential.HubProjectID, cursor: cursor, anchor: binding.PullCursorEventUID,
 				token: credential.Token, client: client, wait: wait, finishSync: finishSync,
 			})
 		} else {
@@ -498,7 +498,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			if probe.version != 0 {
 				pollWait = 0
 			}
-			held = p.heldPollResult(requestCtx, client, credential.HubProjectID, cursor, pollWait)
+			held = p.heldPollResult(requestCtx, client, credential.HubProjectID, cursor, binding.PullCursorEventUID, pollWait)
 			if held.err == nil {
 				p.retries.clearHubUnavailable(credential.HubURL, probe)
 				if probe.version != 0 && !held.changed && held.advertised > 0 {
@@ -527,7 +527,7 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			continue
 		case err != nil:
 			p.clearHeld(poll)
-			if hubErr, ok := errors.AsType[*HubStatusError](err); ok && federationHubErrorCode(hubErr.Body) == "federation_cursor_ahead" {
+			if hubErr, ok := errors.AsType[*HubStatusError](err); ok && (federationHubErrorCode(hubErr.Body) == "federation_cursor_ahead" || federationHubErrorCode(hubErr.Body) == "federation_history_replaced") {
 				p.signal(projectID)
 			}
 			var sleep time.Duration

@@ -112,7 +112,7 @@ func TestReconcileProviderUpgradesReadOnlyReplicaInPlace(t *testing.T) {
 	before := f.saved(t)
 	project, binding := f.binding(t)
 	require.False(t, binding.PushEnabled)
-	require.NoError(t, f.store.AdvanceFederationPullCursor(t.Context(), project.ID, 30))
+	require.NoError(t, f.store.AdvanceFederationPullCursor(t.Context(), project.ID, 30, ""))
 
 	require.NoError(t, f.reconcile(t, federationprovider.IntentCollaborate))
 

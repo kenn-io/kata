@@ -521,6 +521,7 @@ type FederationPollEventsRequest struct {
 	ProjectID     int64       `path:"project_id"`
 	Authorization string      `header:"Authorization"`
 	AfterID       int64       `query:"after_id,omitempty"`
+	AfterUID      string      `query:"after_uid,omitempty"`
 	IssueUID      string      `query:"issue_uid,omitempty" doc:"Read retained history only for an issue currently owned by this project, independently of the project cursor."`
 	Limit         OptionalInt `query:"limit,omitempty"`
 	Wait          OptionalInt `query:"wait,omitempty" doc:"Seconds the hub may hold a caught-up project poll until an event commits. The hub caps it at the value in X-Kata-Federation-Poll-Wait-Max and answers at once when it cannot hold the request."`
@@ -553,6 +554,7 @@ type FederationWatchEventsRequest struct {
 // other projects to watch.
 type FederationWatchEventsRequestBody struct {
 	AfterID  int64                    `json:"after_id" doc:"Cursor for the route project."`
+	AfterUID string                   `json:"after_uid,omitempty"`
 	Projects []FederationWatchProject `json:"projects,omitempty" doc:"Other projects to watch, each with its own cursor and enrollment token."`
 }
 
@@ -561,6 +563,7 @@ type FederationWatchEventsRequestBody struct {
 type FederationWatchProject struct {
 	ProjectID int64  `json:"project_id"`
 	AfterID   int64  `json:"after_id"`
+	AfterUID  string `json:"after_uid,omitempty"`
 	Token     string `json:"token" doc:"Federation enrollment token that authorizes pulls from this project. Transport-only; the hub checks it like a route bearer and never stores it."`
 }
 

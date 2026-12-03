@@ -50,6 +50,7 @@ func federationWatchCarriesTokens(ctx context.Context, cfg ServerConfig) bool {
 type federationWatchEntry struct {
 	projectID  int64
 	afterID    int64
+	afterUID   string
 	authHeader string
 	project    db.Project
 	// base is the context each authorization of this entry starts from.
@@ -102,7 +103,7 @@ func (e *federationWatchEntry) authorize(cfg ServerConfig, operation HostFederat
 // cursor. A read the spoke's own poll would refuse, such as one needing event
 // features the spoke lacks, also counts: the poll reports why.
 func (e *federationWatchEntry) ready(cfg ServerConfig, features string) (bool, error) {
-	result, err := cfg.DB.ReadFederation(e.ctx, db.FederationReadParams{ProjectID: e.projectID, Features: features, AfterID: e.afterID, Limit: 1})
+	result, err := cfg.DB.ReadFederation(e.ctx, db.FederationReadParams{ProjectID: e.projectID, Features: features, AfterID: e.afterID, AfterUID: e.afterUID, Limit: 1})
 	if err != nil {
 		apiErr := federationFeatureError(err)
 		if status := apiStatus(apiErr); status >= 400 && status < 500 {
@@ -193,7 +194,7 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 		// The route project keeps the request's own authorization; every
 		// other project is authorized by its own token alone.
 		entries := []*federationWatchEntry{{
-			projectID: in.ProjectID, afterID: in.Body.AfterID, authHeader: in.Authorization,
+			projectID: in.ProjectID, afterID: in.Body.AfterID, afterUID: in.Body.AfterUID, authHeader: in.Authorization,
 			project: project, base: requestCtx, ctx: db.WithFederationEventStream(ctx),
 		}}
 		unwatched := []int64{}
@@ -230,7 +231,7 @@ func registerFederationWatch(humaAPI huma.API, cfg ServerConfig) {
 				continue
 			}
 			entry := &federationWatchEntry{
-				projectID: other.ProjectID, afterID: other.AfterID, authHeader: authBearerPrefix + other.Token,
+				projectID: other.ProjectID, afterID: other.AfterID, afterUID: other.AfterUID, authHeader: authBearerPrefix + other.Token,
 				base: supplementalFederationWatchBase(requestCtx),
 			}
 			if kept, err := keep(entry); err != nil {

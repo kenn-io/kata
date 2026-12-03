@@ -12,6 +12,18 @@ import (
 )
 
 func TestSyncFederationRestoredHub(t *testing.T) {
+	testSyncFederationRestoredHub(t, false, false)
+}
+
+func TestSyncFederationRestoredHubAfterNewWrites(t *testing.T) {
+	testSyncFederationRestoredHub(t, true, false)
+}
+
+func TestSyncFederationRestoredHubAfterNewWritesWithGap(t *testing.T) {
+	testSyncFederationRestoredHub(t, true, true)
+}
+
+func testSyncFederationRestoredHub(t *testing.T, pastCursor, gap bool) {
 	ctx := t.Context()
 	hub, projects := newMoveDeliveryHub(t, "hub-project")
 	store := hub.DB
@@ -31,17 +43,37 @@ func TestSyncFederationRestoredHub(t *testing.T) {
 	}
 	require.NoError(t, spoke.sync(t, 0))
 	before := requireFederationSyncStatus(t, spoke.env.DB, localProject.ID)
+	beforeBinding, err := spoke.env.DB.FederationBindingByProject(ctx, localProject.ID)
+	require.NoError(t, err)
 	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "After restore", Author: "worker"})
 	require.NoError(t, err)
+	expectedError := db.ErrFederationCursorAhead.Error()
+	if pastCursor {
+		for range 4 {
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "New write", Author: "worker"})
+			require.NoError(t, err)
+		}
+		if gap {
+			_, err = store.ExecContext(ctx, `DELETE FROM events WHERE id=$1`, beforeBinding.PullCursorEventID)
+			require.NoError(t, err)
+		}
+		expectedError = "hub history this spoke already read has been replaced"
+	}
 	err = spoke.sync(t, 0)
-	require.ErrorContains(t, err, db.ErrFederationCursorAhead.Error())
+	require.ErrorContains(t, err, expectedError)
 	after := requireFederationSyncStatus(t, spoke.env.DB, localProject.ID)
+	afterBinding, err := spoke.env.DB.FederationBindingByProject(ctx, localProject.ID)
+	require.NoError(t, err)
+	require.Equal(t, beforeBinding.PullCursorEventID, afterBinding.PullCursorEventID)
 	require.Equal(t, before.LastPullSuccessAt, after.LastPullSuccessAt)
 	require.NotNil(t, after.LastError)
-	require.Contains(t, *after.LastError, db.ErrFederationCursorAhead.Error())
-	require.ErrorContains(t, spoke.sync(t, 0), db.ErrFederationCursorAhead.Error())
+	require.Contains(t, *after.LastError, expectedError)
+	require.ErrorContains(t, spoke.sync(t, 0), expectedError)
 	require.Equal(t, before.LastPullSuccessAt, requireFederationSyncStatus(t, spoke.env.DB, localProject.ID).LastPullSuccessAt)
+	afterBinding, err = spoke.env.DB.FederationBindingByProject(ctx, localProject.ID)
+	require.NoError(t, err)
+	require.Equal(t, beforeBinding.PullCursorEventID, afterBinding.PullCursorEventID)
 	lostOnSpoke, err := spoke.env.DB.IssueByUID(ctx, lost.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	_, _, err = spoke.env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: lostOnSpoke.ID, Body: "Pending comment", Author: "worker"})

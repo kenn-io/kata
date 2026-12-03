@@ -15,7 +15,7 @@ import (
 const federationBindingSelect = `SELECT project_id, role, hub_url, hub_project_id,
        hub_project_uid, replay_horizon_event_id, pull_cursor_event_id, push_enabled,
        push_cursor_event_id, bound_actor, allow_insecure, enabled, created_at,
-       updated_at, last_sync_at, relay_config FROM federation_bindings`
+       updated_at, last_sync_at, relay_config, COALESCE((SELECT value FROM meta WHERE key='` + db.FederationPullAnchorPrefix + `' || (SELECT uid FROM projects WHERE id=federation_bindings.project_id)),'') FROM federation_bindings`
 
 const federationSyncStatusSelect = `SELECT project_id, last_pull_started_at,
        last_pull_success_at, last_push_started_at, last_push_success_at,
@@ -239,8 +239,13 @@ func (s *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueU
 }
 
 // AdvanceFederationPullCursor records the highest consumed hub event id.
-func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
-	return s.updateFederationCursor(ctx, projectID, nextCursor, false)
+func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64, nextUID string) error {
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		if err := updateFederationCursor(ctx, tx, projectID, nextCursor, false); err != nil {
+			return err
+		}
+		return db.SaveFederationPullAnchor(ctx, tx, projectID, nextCursor, nextUID)
+	})
 }
 
 // AcknowledgeFederationPush advances the push cursor. When the hub named
@@ -1011,17 +1016,19 @@ func scanFederationBinding(row rowScanner) (db.FederationBinding, error) {
 	var role string
 	var lastSyncAt storedNullTime
 	var relayConfig *string
+	var anchor string
 	err := row.Scan(&binding.ProjectID, &role, &binding.HubURL, &binding.HubProjectID,
 		&binding.HubProjectUID, &binding.ReplayHorizonEventID, &binding.PullCursorEventID,
 		(*storedBool)(&binding.PushEnabled), &binding.PushCursorEventID, &binding.Actor,
 		(*storedBool)(&binding.AllowInsecure), (*storedBool)(&binding.Enabled),
-		(*storedTime)(&binding.CreatedAt), (*storedTime)(&binding.UpdatedAt), &lastSyncAt, &relayConfig)
+		(*storedTime)(&binding.CreatedAt), (*storedTime)(&binding.UpdatedAt), &lastSyncAt, &relayConfig, &anchor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.FederationBinding{}, db.ErrNotFound
 	}
 	if err != nil {
 		return db.FederationBinding{}, mapSQLError(err, nil)
 	}
+	binding.PullCursorEventUID = db.FederationPullAnchor(anchor, binding.PullCursorEventID)
 	binding.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
 	if err != nil {
 		return db.FederationBinding{}, err

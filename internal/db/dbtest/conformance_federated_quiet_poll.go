@@ -212,3 +212,62 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 	require.NotContains(t, out.RequiredFeatures, db.CronEventFeature)
 	require.Greater(t, out.ResetAfterID, cursor)
 }
+
+func checkFederatedPullAnchor(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	for _, visible := range []bool{false, true} {
+		t.Run(fmt.Sprintf("visible=%t", visible), func(t *testing.T) {
+			project, err := store.CreateProject(ctx, fmt.Sprintf("anchor-project-%t", visible))
+			require.NoError(t, err)
+			other, err := store.CreateProject(ctx, fmt.Sprintf("anchor-other-%t", visible))
+			require.NoError(t, err)
+			_, err = store.EnableProjectFederation(ctx, project.ID, "tester")
+			require.NoError(t, err)
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Owned", Author: "tester"})
+			require.NoError(t, err)
+			otherIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, Title: "Other", Author: "tester"})
+			require.NoError(t, err)
+			_, anchor, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: otherIssue.ID, Body: "Anchor", Author: "tester"})
+			require.NoError(t, err)
+			target := otherIssue.ID
+			if visible {
+				target = issue.ID
+			}
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: target, Body: "Later", Author: "tester"})
+			require.NoError(t, err)
+			poll := func(uid string) (db.FederationReadResult, error) {
+				return store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Features: db.SupportedEventFeatures, AfterID: anchor.ID, AfterUID: uid, Limit: 100})
+			}
+			out, err := poll(anchor.UID)
+			require.NoError(t, err)
+			require.NotEmpty(t, out.NextAfterUID)
+			_, err = poll("another-event")
+			require.ErrorIs(t, err, db.ErrFederationHistoryReplaced)
+			_, err = poll("")
+			require.NoError(t, err)
+			exec := store.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			_, err = exec.ExecContext(ctx, `DELETE FROM events WHERE id=$1`, anchor.ID)
+			require.NoError(t, err)
+			_, err = poll(anchor.UID)
+			require.ErrorIs(t, err, db.ErrFederationHistoryReplaced)
+
+			_, purgedAnchor, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: otherIssue.ID, Body: "Purged anchor", Author: "tester"})
+			require.NoError(t, err)
+			_, err = store.PurgeIssue(ctx, otherIssue.ID, "tester", nil)
+			require.NoError(t, err)
+			out, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Features: db.SupportedEventFeatures, AfterID: purgedAnchor.ID, AfterUID: purgedAnchor.UID, Limit: 100})
+			require.NoError(t, err)
+			require.Zero(t, out.ResetAfterID)
+
+			_, ownAnchor, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "Own anchor", Author: "tester"})
+			require.NoError(t, err)
+			_, err = store.PurgeIssue(ctx, issue.ID, "tester", nil)
+			require.NoError(t, err)
+			out, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Features: db.SupportedEventFeatures, AfterID: ownAnchor.ID, AfterUID: ownAnchor.UID, Limit: 100})
+			require.NoError(t, err)
+			require.Greater(t, out.ResetAfterID, ownAnchor.ID)
+		})
+	}
+}
