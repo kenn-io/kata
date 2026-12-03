@@ -21,13 +21,13 @@ import (
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
 
-func testSource(t *testing.T) signingpolicy.Source {
+func testSource(t testing.TB) signingpolicy.Source {
 	t.Helper()
 	t.Setenv("KATA_TEST_SIGNING_KEY", strings.Repeat("a", 64))
 	return signingpolicy.Source{KeyID: "spoke-key", KeyEnv: "KATA_TEST_SIGNING_KEY"}
 }
 
-func testVerifier(t *testing.T, base string, source signingpolicy.Source) *Verifier {
+func testVerifier(t testing.TB, base string, source signingpolicy.Source) *Verifier {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "replay.state")
 	require.NoError(t, InitializeReplayState(p))

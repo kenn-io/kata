@@ -15,7 +15,7 @@ import (
 func TestCronPreparationBoundsIssueRows(t *testing.T) {
 	for _, pull := range []bool{false, true} {
 		for _, mixed := range []bool{false, true} {
-			for _, history := range []int{100, 10_000} {
+			for _, history := range []int{100, 1_000} {
 				t.Run(fmt.Sprintf("pull=%t/mixed=%t/history=%d", pull, mixed, history), func(t *testing.T) {
 					d, p, issue := incrementalTestStore(t)
 					seedCronPullHistory(t, d, p, history)

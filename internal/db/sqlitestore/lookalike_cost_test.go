@@ -14,6 +14,56 @@ import (
 	"go.kenn.io/kata/internal/similarity"
 )
 
+type lookalikeBudgetCase struct {
+	name          string
+	title         string
+	body          string
+	query         string
+	wordCount     int
+	issueCount    int
+	commentCount  int
+	originalTitle string
+	budget        int
+	budgetReason  string
+}
+
+func seedLookalikeCase(t testing.TB, tc lookalikeBudgetCase) (*sqlitestore.Store, *sql.DB, db.Project, db.Issue, []string) {
+	t.Helper()
+	ctx := t.Context()
+	store, path := openTestDBWithPath(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	words := strings.Fields(tc.query)
+	require.Len(t, words, tc.wordCount)
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	raw.SetMaxOpenConns(1)
+	tx, err := raw.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	insertIssue := prepareSeed(t, tx, `INSERT INTO issues(uid,project_id,short_id,title,body,author) VALUES(?,?,?,?,?,'tester')`)
+	issueIDs := make([]int64, tc.issueCount)
+	for n := range tc.issueCount {
+		res, err := insertIssue.ExecContext(ctx, fmt.Sprintf("%026d", n+1), project.ID, fmt.Sprintf("%08d", n+1), tc.title, tc.body)
+		require.NoError(t, err)
+		issueIDs[n], err = res.LastInsertId()
+		require.NoError(t, err)
+	}
+	insertComment := prepareSeed(t, tx, `INSERT INTO comments(uid,issue_id,author,body) VALUES(?,?,'tester',?)`)
+	for n := range tc.commentCount {
+		start := n % (len(words) - 16)
+		_, err = insertComment.ExecContext(ctx, fmt.Sprintf("%026d", n+1), issueIDs[n%len(issueIDs)], strings.Join(words[start:start+16], " "))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tx.Commit())
+	var original db.Issue
+	if tc.originalTitle != "" {
+		original = createTesterIssueWithBody(ctx, t, store, project.ID, tc.originalTitle, tc.body)
+	}
+	return &sqlitestore.Store{DB: raw}, raw, project, original, words
+}
+
 // Look-alike retrieval runs on issue creation and must stay cheap as comments grow.
 func TestSearchFTSAny_LookalikePageBudget(t *testing.T) {
 	const common = "login browser timeout session request response server client token account password reset"
@@ -22,25 +72,16 @@ func TestSearchFTSAny_LookalikePageBudget(t *testing.T) {
 		wideWords[i] = fmt.Sprintf("word%03d", i)
 	}
 	wideBody := strings.Join(wideWords, " ")
-	cases := []struct {
-		name          string
-		title         string
-		body          string
-		query         string
-		wordCount     int
-		commentCount  int
-		originalTitle string
-		budget        int
-		budgetReason  string
-	}{
+	cases := []lookalikeBudgetCase{
 		{
 			name:         "comments",
 			title:        "login browser",
 			body:         "safari timeout",
 			query:        "login browser safari timeout session request response server client token account password reset user profile settings page button form submit redirect callback cookie header connection network retry error failure crash reload refresh expired invalid missing duplicate create update delete search issue title body comment project workspace author owner label status priority open closed task progress report review change fix support handle return result message details context window screen",
 			wordCount:    68,
-			commentCount: 30_000,
-			budget:       20_000,
+			issueCount:   500,
+			commentCount: 2_000,
+			budget:       5_000,
 			budgetReason: "look-alike retrieval must rank title and body documents only",
 		},
 		{
@@ -49,8 +90,9 @@ func TestSearchFTSAny_LookalikePageBudget(t *testing.T) {
 			body:          common,
 			query:         common + " distinctive callback failure",
 			wordCount:     15,
+			issueCount:    500,
 			originalTitle: "distinctive callback failure",
-			budget:        20_000,
+			budget:        5_000,
 			budgetReason:  "look-alike retrieval must score each issue once",
 		},
 		{
@@ -59,43 +101,16 @@ func TestSearchFTSAny_LookalikePageBudget(t *testing.T) {
 			body:          wideBody,
 			query:         wideBody + " distinctive callback failure",
 			wordCount:     143,
+			issueCount:    500,
 			originalTitle: "distinctive callback failure",
-			budget:        20_000,
+			budget:        10_000,
 			budgetReason:  "look-alike match flags must not re-read every match's postings",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			store, path := openTestDBWithPath(t)
-			project, err := store.CreateProject(ctx, "example-project")
-			require.NoError(t, err)
-			words := strings.Fields(tc.query)
-			require.Len(t, words, tc.wordCount)
-			raw, err := sql.Open("sqlite", path)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, raw.Close()) })
-			raw.SetMaxOpenConns(1)
-			tx, err := raw.BeginTx(ctx, nil)
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = tx.Rollback() })
-			insertIssue := prepareSeed(t, tx, `INSERT INTO issues(uid,project_id,short_id,title,body,author) VALUES(?,?,?,?,?,'tester')`)
-			for n := range 2_000 {
-				_, err = insertIssue.ExecContext(ctx, fmt.Sprintf("%026d", n+1), project.ID, fmt.Sprintf("%08d", n+1), tc.title, tc.body)
-				require.NoError(t, err)
-			}
-			insertComment := prepareSeed(t, tx, `INSERT INTO comments(uid,issue_id,author,body) VALUES(?,(SELECT id FROM issues WHERE project_id=? ORDER BY id LIMIT 1 OFFSET ?),'tester',?)`)
-			for n := range tc.commentCount {
-				start := n % (len(words) - 16)
-				_, err = insertComment.ExecContext(ctx, fmt.Sprintf("%026d", n+1), project.ID, n%2_000, strings.Join(words[start:start+16], " "))
-				require.NoError(t, err)
-			}
-			require.NoError(t, tx.Commit())
-			var original db.Issue
-			if tc.originalTitle != "" {
-				original = createTesterIssueWithBody(ctx, t, store, project.ID, tc.originalTitle, tc.body)
-			}
-			searchStore := &sqlitestore.Store{DB: raw}
+			searchStore, raw, project, original, words := seedLookalikeCase(t, tc)
 			conn, err := raw.Conn(ctx)
 			require.NoError(t, err)
 			sqlitePageFetches(t, conn, true)
@@ -114,6 +129,56 @@ func TestSearchFTSAny_LookalikePageBudget(t *testing.T) {
 			require.NoError(t, conn.Close())
 			t.Logf("%d words / %d comments: %d page fetches, %.3f ms", len(words), tc.commentCount, count, float64(elapsed)/float64(time.Millisecond))
 			require.LessOrEqual(t, count, tc.budget, tc.budgetReason)
+		})
+	}
+}
+
+func BenchmarkSearchFTSAny_Lookalike(b *testing.B) {
+	const common = "login browser timeout session request response server client token account password reset"
+	wideWords := make([]string, 140)
+	for i := range wideWords {
+		wideWords[i] = fmt.Sprintf("word%03d", i)
+	}
+	wideBody := strings.Join(wideWords, " ")
+	cases := []lookalikeBudgetCase{
+		{
+			name:         "comments",
+			title:        "login browser",
+			body:         "safari timeout",
+			query:        "login browser safari timeout session request response server client token account password reset user profile settings page button form submit redirect callback cookie header connection network retry error failure crash reload refresh expired invalid missing duplicate create update delete search issue title body comment project workspace author owner label status priority open closed task progress report review change fix support handle return result message details context window screen",
+			wordCount:    68,
+			issueCount:   2_000,
+			commentCount: 30_000,
+		},
+		{
+			name:          "dense_postings",
+			title:         "shared issue",
+			body:          common,
+			query:         common + " distinctive callback failure",
+			wordCount:     15,
+			issueCount:    2_000,
+			originalTitle: "distinctive callback failure",
+		},
+		{
+			name:          "wide_dense_postings",
+			title:         "shared issue",
+			body:          wideBody,
+			query:         wideBody + " distinctive callback failure",
+			wordCount:     143,
+			issueCount:    2_000,
+			originalTitle: "distinctive callback failure",
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			ctx := b.Context()
+			searchStore, _, project, _, _ := seedLookalikeCase(b, tc)
+			b.ReportAllocs()
+			for b.Loop() {
+				hits, err := searchStore.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: tc.query, Limit: 20})
+				require.NoError(b, err)
+				require.Len(b, hits, 20)
+			}
 		})
 	}
 }

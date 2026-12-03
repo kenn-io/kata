@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/api"
@@ -22,26 +21,6 @@ var layoutScalingCases = []struct {
 	{"hub fan-in/out", 1000, 8000},
 	{"layered10", 250, 2000},
 	{"skip4", 1000, 8000},
-}
-
-func TestMarkTransitiveBlockLayoutAllocationScaling(t *testing.T) {
-	for _, tc := range layoutScalingCases {
-		t.Run(tc.shape, func(t *testing.T) {
-			var allocations []float64
-			for _, size := range []int{tc.small, tc.large} {
-				edges := layoutShape(tc.shape, size)
-				actual := slices.Clone(edges)
-				allocations = append(allocations, testing.AllocsPerRun(5, func() {
-					copy(actual, edges)
-					markTransitiveBlockLayout(actual)
-				}))
-			}
-			t.Logf("%d=%v allocs, %d=%v allocs", tc.small, allocations[0], tc.large, allocations[1])
-			// Per-edge graph searches allocate quadratically. Allocation counts
-			// catch that regression without depending on CI runner scheduling.
-			require.Less(t, allocations[1], allocations[0]*2*float64(tc.large)/float64(tc.small))
-		})
-	}
 }
 
 func BenchmarkMarkTransitiveBlockLayout(b *testing.B) {

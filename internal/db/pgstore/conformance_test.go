@@ -213,7 +213,7 @@ func conformanceConfig() pgstore.Config {
 
 // openConformanceStore opens a store on its own clone of the conformance
 // template and returns the clone's DSN for reopening.
-func openConformanceStore(t *testing.T, opts ...db.OpenOption) (*pgstore.Store, string) {
+func openConformanceStore(t testing.TB, opts ...db.OpenOption) (*pgstore.Store, string) {
 	t.Helper()
 	dsn, cleanup := conformanceTemplate.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)

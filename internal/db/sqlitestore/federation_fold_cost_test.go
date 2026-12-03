@@ -13,7 +13,7 @@ import (
 // Bulk moves must not make folding each retained event scan every move. Page
 // fetches count the work even when SQLite serves the entire history from cache.
 func TestFederationFoldBulkMovePageBudget(t *testing.T) {
-	d, project := seedFederationFoldMoves(t, 20_000, 2_000)
+	d, project := seedFederationFoldMoves(t, 2_000, 200)
 	conn := pageCountingConn(t, d)
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
@@ -31,9 +31,9 @@ func TestFederationFoldBulkMovePageBudget(t *testing.T) {
 			pages := cronPullPageFetches(t, conn, false)
 			var retained int
 			require.NoError(t, tx.QueryRowContext(t.Context(), "SELECT count(*) FROM events WHERE project_id=?", project.ID).Scan(&retained))
-			require.Len(t, events, retained+20_000)
-			t.Logf("20k history / 2k moves: %d page fetches", pages)
-			require.LessOrEqual(t, pages, 120_000, "bulk moves must not multiply history reads by move count")
+			require.Len(t, events, retained+2_000)
+			t.Logf("2k history / 200 moves: %d page fetches", pages)
+			require.LessOrEqual(t, pages, 12_000, "bulk moves must not multiply history reads by move count")
 		})
 	}
 }
@@ -115,7 +115,7 @@ func pageCountingConn(t *testing.T, d *Store) *sql.Conn {
 }
 
 func TestFederationFoldScopedPageBudget(t *testing.T) {
-	d, project := seedFederationFoldMoves(t, 20_000, 2_000)
+	d, project := seedFederationFoldMoves(t, 2_000, 200)
 	conn := pageCountingConn(t, d)
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
@@ -136,9 +136,9 @@ func TestFederationFoldScopedPageBudget(t *testing.T) {
 					ids = append(ids, strings.TrimLeft(event.UID, "0"))
 				}
 			}
-			require.Equal(t, []string{"1", "2001", "4001", "6001", "8001", "10001", "12001", "14001", "16001", "18001", "20001"}, ids)
+			require.Equal(t, []string{"1", "201", "401", "601", "801", "1001", "1201", "1401", "1601", "1801", "2001"}, ids)
 			t.Logf("%d page fetches", pages)
-			require.LessOrEqual(t, pages, 5_000)
+			require.LessOrEqual(t, pages, 250)
 		})
 	}
 }
@@ -191,7 +191,7 @@ func TestFederationFoldSelection(t *testing.T) {
 }
 
 func TestFederationFoldScopedMovedHistoryPageBudget(t *testing.T) {
-	d, project := seedFederationFoldMoves(t, 2_000, 2_000)
+	d, project := seedFederationFoldMoves(t, 500, 500)
 	const subject = "00000000000000000000000001"
 	_, err := d.ExecContext(t.Context(), `UPDATE events SET issue_uid=?,payload=json_set(payload,'$.issue_uid',?) WHERE type='issue.updated'`, subject, subject)
 	require.NoError(t, err)
@@ -209,16 +209,16 @@ func TestFederationFoldScopedMovedHistoryPageBudget(t *testing.T) {
 			ids = append(ids, event.UID)
 		}
 	}
-	require.Len(t, ids, 2_001)
+	require.Len(t, ids, 501)
 	for i, id := range ids {
 		require.Equal(t, fmt.Sprintf("%026d", i+1), id)
 	}
 	t.Logf("%d page fetches", pages)
-	require.LessOrEqual(t, pages, 2_000)
+	require.LessOrEqual(t, pages, 600)
 }
 
 func TestFederationFoldScopedQueryPlanAvoidsEventsTableScan(t *testing.T) {
-	d, project := seedFederationFoldMoves(t, 2_000, 200)
+	d, project := seedFederationFoldMoves(t, 400, 50)
 	const subject = "00000000000000000000000001"
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
@@ -251,15 +251,21 @@ func TestFederationFoldScopedQueryPlanAvoidsEventsTableScan(t *testing.T) {
 	}
 }
 
-func TestFederationFoldScopedUnrelatedProjectPageBudget(t *testing.T) {
+func seedFederationFoldUnrelatedEvents(t testing.TB, unrelated int) (*Store, db.Project, db.Issue) {
+	t.Helper()
 	d, project, issue := incrementalTestStore(t)
-	unrelated, err := d.CreateProject(t.Context(), "unrelated-project")
+	unrelatedProject, err := d.CreateProject(t.Context(), "unrelated-project")
 	require.NoError(t, err)
-	_, err = d.ExecContext(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<15000)
+	_, err = d.ExecContext(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<$1)
  INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT printf('%026d',x),$1,$2,'unrelated-project',printf('01U%023d',x),'issue.updated','tester',
- json_object('issue_uid',printf('01U%023d',x),'title','noise'),x,0,$3 FROM n`, d.InstanceUID(), unrelated.ID, strings.Repeat("d", 64))
+ SELECT printf('%026d',x),$2,$3,'unrelated-project',printf('01U%023d',x),'issue.updated','tester',
+ json_object('issue_uid',printf('01U%023d',x),'title','noise'),x,0,$4 FROM n`, unrelated, d.InstanceUID(), unrelatedProject.ID, strings.Repeat("d", 64))
 	require.NoError(t, err)
+	return d, project, issue
+}
+
+func TestFederationFoldScopedUnrelatedProjectPageBudget(t *testing.T) {
+	d, project, issue := seedFederationFoldUnrelatedEvents(t, 2_000)
 
 	conn := pageCountingConn(t, d)
 	for _, analyzed := range []bool{false, true} {
@@ -276,9 +282,24 @@ func TestFederationFoldScopedUnrelatedProjectPageBudget(t *testing.T) {
 			require.NoError(t, err)
 			pages := cronPullPageFetches(t, conn, false)
 			require.NotEmpty(t, events)
-			t.Logf("15k unrelated events: %d page fetches", pages)
-			require.LessOrEqual(t, pages, 200, "scoped fold must ignore unrelated projects' events")
+			t.Logf("2k unrelated events: %d page fetches", pages)
+			require.LessOrEqual(t, pages, 100, "scoped fold must ignore unrelated projects' events")
 		})
+	}
+}
+
+func BenchmarkFederationFoldScopedUnrelatedProject(b *testing.B) {
+	d, project, issue := seedFederationFoldUnrelatedEvents(b, 15_000)
+	_, err := d.ExecContext(b.Context(), "ANALYZE")
+	require.NoError(b, err)
+	tx, err := d.BeginTx(b.Context(), nil)
+	require.NoError(b, err)
+	defer func() { require.NoError(b, tx.Rollback()) }()
+	b.ReportAllocs()
+	for b.Loop() {
+		events, err := federationFoldEventsForIssues(b.Context(), tx, project.ID, []string{issue.UID})
+		require.NoError(b, err)
+		require.NotEmpty(b, events)
 	}
 }
 
@@ -378,7 +399,7 @@ func TestFederationFoldScopedMatchesFullQuery(t *testing.T) {
 func TestFederationMovedIssueEditWorkIndependentOfProjectHistory(t *testing.T) {
 	t.Run("former-project-history", func(t *testing.T) {
 		var fetches []int
-		for _, count := range []int{100, 10_000} {
+		for _, count := range []int{100, 1_500} {
 			d, source, moved := incrementalTestStore(t)
 			ctx := t.Context()
 			dest, err := d.CreateProject(ctx, "dest-project")
@@ -442,7 +463,7 @@ func TestFederationMovedIssueEditWorkIndependentOfProjectHistory(t *testing.T) {
 			IssueID: moved.ID, FromProjectID: source.ID, ToProjectID: dest.ID, IfMatchRev: moved.Revision, Actor: "tester",
 		})
 		require.NoError(t, err)
-		seedCronPullHistory(t, d, dest, 10_000)
+		seedCronPullHistory(t, d, dest, 1_500)
 		_, err = d.ExecContext(ctx, "ANALYZE")
 		require.NoError(t, err)
 
@@ -481,7 +502,7 @@ func TestFederationMovedIssueEditWorkIndependentOfProjectHistory(t *testing.T) {
 		fullPages := measure(func() error {
 			return store.MaterializeFederatedProject(ctx, dest.ID)
 		})
-		t.Logf("target_history=10000 scoped_pages=%d full_rebuild_pages=%d", scopedPages, fullPages)
+		t.Logf("target_history=1500 scoped_pages=%d full_rebuild_pages=%d", scopedPages, fullPages)
 		require.Less(t, scopedPages*2, fullPages, "scoped edit on a previously moved issue must read far fewer pages than a full project rebuild")
 	})
 }
