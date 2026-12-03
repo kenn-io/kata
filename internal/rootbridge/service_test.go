@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1441,6 +1442,23 @@ func TestResolvePendingCommentRetryAllowsLaterPublication(t *testing.T) {
 	_, err = reconciler.Run(t.Context(), binding.ID, RunOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, h.client.publishCalls)
+}
+
+func TestResolvePendingCommentRetryFindsCaseVariantPendingUID(t *testing.T) {
+	h := newServiceHarness(t)
+	binding, local, _ := h.preparePendingComment(t, "Retry a case-variant pending comment")
+	caseVariant := strings.ToLower(local.UID)
+	require.NotEqual(t, local.UID, caseVariant)
+	_, err := h.store.ExecContext(t.Context(),
+		`UPDATE external_root_bindings SET pending_comment_uid=? WHERE id=?`, caseVariant, binding.ID)
+	require.NoError(t, err)
+
+	resolved, event, err := h.service.ResolvePendingComment(t.Context(), ResolvePendingCommentParams{
+		IssueID: h.issue.ID, Actor: "tester", Action: "retry",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, caseVariant, resolved.PendingCommentUID)
+	assert.Equal(t, "retry", pendingResolutionAction(t, event))
 }
 
 func TestResolvePendingCommentSkipClearsWithClosedAuditAndNoPublish(t *testing.T) {

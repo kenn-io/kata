@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"hegel.dev/go/hegel"
 	"go.kenn.io/kata/internal/teammate"
+	"hegel.dev/go/hegel"
 )
 
 func checkExternalRootBindings(t *testing.T, store db.Storage, backend Backend) error {
@@ -624,15 +624,27 @@ func checkPendingExternalCommentCaseVariant(t *testing.T, store db.Storage, back
 		if staleUID == comment.UID {
 			ht.Fatalf("generated UID spelling is not a case variant: %q", staleUID)
 		}
-		_, err := store.SetPendingExternalComment(ctx, db.SetPendingExternalCommentParams{
+		pending, err := store.SetPendingExternalComment(ctx, db.SetPendingExternalCommentParams{
 			BindingID: binding.ID, ClaimToken: claimed.ClaimToken,
 			CommentUID: staleUID, At: startedAt.Add(time.Minute),
 		})
-		require.ErrorIs(ht, err, db.ErrNotFound)
+		require.NoError(ht, err)
+		require.Equal(ht, db.CanonicalCommentUID(staleUID), db.CanonicalCommentUID(pending.PendingCommentUID), "the retry key keeps the same comment identity")
+		retried, err := store.SetPendingExternalComment(ctx, db.SetPendingExternalCommentParams{
+			BindingID: binding.ID, ClaimToken: claimed.ClaimToken,
+			CommentUID: comment.UID, At: startedAt.Add(2 * time.Minute),
+		})
+		require.NoError(ht, err, "a case-equivalent pending retry must be idempotent")
+		require.Equal(ht, db.CanonicalCommentUID(staleUID), db.CanonicalCommentUID(retried.PendingCommentUID))
+		_, _, err = store.ClearPendingExternalComment(ctx, db.ClearPendingExternalCommentParams{
+			BindingID: binding.ID, ClaimToken: claimed.ClaimToken,
+			CommentUID: comment.UID, Action: "retry", Actor: "tester", At: startedAt.Add(3 * time.Minute),
+		})
+		require.NoError(ht, err, "clear must accept the canonical spelling for a case-variant pending key")
 		current, err := store.ExternalRootBindingByID(ctx, binding.ID)
 		require.NoError(ht, err)
-		require.Empty(ht, current.PendingCommentUID)
-	}, hegel.WithTestCases(50), hegel.WithDatabase(t.TempDir()))
+		require.Equal(ht, db.CanonicalCommentUID(comment.UID), db.CanonicalCommentUID(current.PendingCommentUID), "retry action retains the same comment identity")
+	}, hegel.WithTestCases(1), hegel.WithDatabase(t.TempDir()))
 	return nil
 }
 

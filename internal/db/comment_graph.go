@@ -285,7 +285,7 @@ func CommentUIDLookupPredicate(column, value string, args *[]any, bind func(int)
 	return column + "=" + bind(len(*args))
 }
 
-// commentUIDHandleLookupPredicate constrains valid ULID identity checks to
+// CommentUIDHandleLookupPredicate constrains valid ULID identity checks to
 // candidates with the same six-character handle before applying full equality.
 func CommentUIDHandleLookupPredicate(column, value string, args *[]any, bind func(int) string, dialect CommentDisplaySQLDialect) string {
 	predicate := CommentUIDLookupPredicate(column, value, args, bind, dialect)

@@ -1314,9 +1314,11 @@ func (d *Store) CountAllIssues(ctx context.Context, p db.ListAllIssuesParams) (i
 }
 
 func commentByUIDForIssueTx(ctx context.Context, tx *sql.Tx, issueID int64, commentUID string) (db.Comment, error) {
+	args := []any{issueID}
+	predicate := db.CommentUIDLookupPredicate("uid", commentUID, &args, func(int) string { return "?" }, db.CommentDisplaySQLite)
 	c, err := scanComment(tx.QueryRowContext(ctx,
-		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ? AND uid = ?`,
-		issueID, commentUID))
+		`SELECT `+commentColumns+` FROM comments WHERE issue_id = ? AND `+predicate,
+		args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Comment{}, db.ErrNotFound
 	}
@@ -1455,7 +1457,7 @@ func (d *Store) createComment(ctx context.Context, p db.CreateCommentParams) (db
 		var targetIssueID int64
 		relatedArgs := []any{}
 		replyTargetPredicate := db.CommentUIDHandleLookupPredicate("c.uid", p.ReplyToUID, &relatedArgs, func(int) string { return "?" }, db.CommentDisplaySQLite)
-	relatedArgs = append(relatedArgs, issue.ProjectID)
+		relatedArgs = append(relatedArgs, issue.ProjectID)
 		err := tx.QueryRowContext(ctx, `SELECT i.id FROM comments c JOIN issues i ON i.id=c.issue_id WHERE `+replyTargetPredicate+` AND i.project_id=?`, relatedArgs...).Scan(&targetIssueID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return db.Comment{}, db.Event{}, fmt.Errorf("lookup reply target issue: %w", err)
@@ -1691,6 +1693,7 @@ func (d *Store) CommentIssueIDsByUIDs(ctx context.Context, uids []string) (map[s
 			return fmt.Errorf("comment issue ids by uids: %w", err)
 		}
 		defer func() { _ = rows.Close() }()
+		matchedStorageUID := make(map[string]string, len(values))
 		for rows.Next() {
 			var storedUID string
 			var issueID int64
@@ -1698,6 +1701,10 @@ func (d *Store) CommentIssueIDsByUIDs(ctx context.Context, uids []string) (map[s
 				return fmt.Errorf("scan comment issue id: %w", err)
 			}
 			identity := db.CanonicalCommentUID(storedUID)
+			if prior, exists := matchedStorageUID[identity]; exists && prior != storedUID {
+				return fmt.Errorf("comment issue ids by uids: comment UID %q has multiple case variants", identity)
+			}
+			matchedStorageUID[identity] = storedUID
 			for _, requestedUID := range requestedByIdentity[identity] {
 				out[requestedUID] = issueID
 			}

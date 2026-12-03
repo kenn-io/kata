@@ -183,9 +183,11 @@ func (s *Store) replayCommentDisplayEvents(ctx context.Context, tx *sql.Tx, reco
 		}
 		var issueID, projectID int64
 		var issueUID, projectUID, projectName string
+		commentArgs := []any{}
+		commentPredicate := db.CommentUIDLookupPredicate("c.uid", comment.UID, &commentArgs, dollarPlaceholder, db.CommentDisplayPostgres)
 		err := tx.QueryRowContext(ctx, `SELECT i.id, i.uid, i.project_id, p.uid, p.name
  FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id
- WHERE c.uid=$1`, comment.UID).Scan(&issueID, &issueUID, &projectID, &projectUID, &projectName)
+ WHERE `+commentPredicate, commentArgs...).Scan(&issueID, &issueUID, &projectID, &projectUID, &projectName)
 		if err != nil {
 			return fmt.Errorf("restore comment display %q: find owning issue: %w", comment.UID, mapSQLError(err, nil))
 		}

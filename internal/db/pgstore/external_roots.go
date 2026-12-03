@@ -1618,7 +1618,7 @@ func (d *Store) SetPendingExternalComment(
 			return db.ExternalRootBinding{}, err
 		}
 		if current.PendingCommentUID != "" {
-			if current.PendingCommentUID == params.CommentUID {
+			if db.CanonicalCommentUID(current.PendingCommentUID) == db.CanonicalCommentUID(params.CommentUID) {
 				if err := tx.Commit(); err != nil {
 					return db.ExternalRootBinding{}, err
 				}
@@ -1637,7 +1637,7 @@ func (d *Store) SetPendingExternalComment(
 		if err != nil {
 			return db.ExternalRootBinding{}, err
 		}
-		if binding.PendingCommentUID != params.CommentUID {
+		if db.CanonicalCommentUID(binding.PendingCommentUID) != db.CanonicalCommentUID(params.CommentUID) {
 			return db.ExternalRootBinding{}, db.ErrExternalCommentPending
 		}
 		if err := tx.Commit(); err != nil {
@@ -1675,7 +1675,7 @@ func (d *Store) ClearPendingExternalComment(
 		if current.ClaimToken != params.ClaimToken || !current.Active {
 			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootClaimLost
 		}
-		if current.PendingCommentUID != params.CommentUID {
+		if db.CanonicalCommentUID(current.PendingCommentUID) != db.CanonicalCommentUID(params.CommentUID) {
 			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalCommentPending
 		}
 		comment, err := externalRootCommentByUIDForIssueTx(ctx, tx, current.IssueID, params.CommentUID)
@@ -1734,11 +1734,12 @@ func (d *Store) ClearPendingExternalComment(
 			pendingCommentUID = params.CommentUID
 			pendingCommentStartedAt = formatStoredTime(params.At)
 		}
+		updateArgs := []any{pendingCommentUID, pendingCommentStartedAt, formatStoredTime(params.At), params.BindingID, params.ClaimToken}
+		pendingUIDPredicate := db.CommentUIDLookupPredicate("pending_comment_uid", params.CommentUID, &updateArgs, func(int) string { return "?" }, db.CommentDisplayPostgres)
 		result, err := (externalRootTxQueryer{tx}).ExecContext(ctx, `UPDATE external_root_bindings
  SET pending_comment_uid=?, pending_comment_started_at=?, updated_at=?
- WHERE id=? AND claim_token=? AND pending_comment_uid=?`,
-			pendingCommentUID, pendingCommentStartedAt, formatStoredTime(params.At),
-			params.BindingID, params.ClaimToken, params.CommentUID)
+		 WHERE id=? AND claim_token=? AND `+pendingUIDPredicate,
+			updateArgs...)
 		if err != nil {
 			return db.ExternalRootBinding{}, db.Event{}, fmt.Errorf("clear pending external comment: %w", err)
 		}
@@ -1835,8 +1836,10 @@ func externalRootCommentByUIDForIssueTx(
 	issueID int64,
 	commentUID string,
 ) (db.Comment, error) {
+	args := []any{issueID}
+	predicate := db.CommentUIDLookupPredicate("uid", commentUID, &args, dollarPlaceholder, db.CommentDisplayPostgres)
 	return scanComment(tx.QueryRowContext(ctx, commentSelect+`
- WHERE issue_id=$1 AND uid=$2 FOR SHARE`, issueID, commentUID))
+ WHERE issue_id=$1 AND `+predicate+` FOR SHARE`, args...))
 }
 
 func validateExternalCommentMapping(

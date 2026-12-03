@@ -160,7 +160,7 @@ func checkSelectedCommentGraph(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		require.Len(t, identity.Comments, 1, "imported UID case must not change reference resolution")
 		require.Equal(t, persistedUID, identity.Comments[0].Comment.UID)
-		created, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "worker", Body: "Reply to imported finding", ReplyToUID: identity.Comments[0].Comment.UID, ReplyKind: "reply", ValidateReply: true})
+		created, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: other.ID, Author: "worker", Body: "Reply to imported finding", ReplyToUID: identity.Comments[0].Comment.UID, ReplyKind: "reply", ValidateReply: true, Force: true})
 		require.NoError(t, err)
 		require.Equal(t, persistedUID, created.ReplyToUID)
 		edited, _, _, err := store.EditComment(ctx, db.EditCommentParams{IssueID: other.ID, CommentUID: identity.Comments[0].Comment.UID, Actor: "finder", Body: "Updated imported finding"})

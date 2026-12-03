@@ -191,7 +191,7 @@ func (s *Service) ResolvePendingComment(
 	}
 	var local db.Comment
 	for _, comment := range comments {
-		if comment.UID == claimed.PendingCommentUID {
+		if db.CanonicalCommentUID(comment.UID) == db.CanonicalCommentUID(claimed.PendingCommentUID) {
 			local = comment
 			break
 		}

@@ -29,7 +29,7 @@ func validateLocalCommentReplyTx(ctx context.Context, tx *sql.Tx, uid string, p 
 		}
 		// The predicate is read inside SERIALIZABLE, so competing inserts on
 		// different source issues force a retry before either can duplicate it.
-		if !p.Force && p.Teammate != "" {
+		if !p.Force {
 			duplicateArgs := []any{source.ProjectID}
 			replyTargetPredicate := db.CommentUIDHandleLookupPredicate("reply_to_uid", p.ReplyToUID, &duplicateArgs, dollarPlaceholder, db.CommentDisplayPostgres)
 			replyKindPlaceholder := dollarPlaceholder(len(duplicateArgs) + 1)
