@@ -17,7 +17,7 @@ func TestUIEventCursorUsesMetadataKeyIndex(t *testing.T) {
 	require.EqualValues(t, 42, cursor)
 	rows, err := store.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+db.UIEventCursorSQL)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer func() { require.NoError(t, rows.Close()) }()
 	var plan []string
 	for rows.Next() {
 		var id, parent, unused int
