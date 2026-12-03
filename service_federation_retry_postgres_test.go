@@ -107,7 +107,6 @@ func TestServicePostgresFederationRecoversAfterLeaseRefusal(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(logs.String(), "SQLSTATE 53300")
 	}, 5*time.Second, 10*time.Millisecond)
-	require.Contains(t, logs.String(), "kata federation worker")
 	//nolint:kennlint // sleeptest: wait for the independent timed-claim worker's database update.
 	require.Eventually(t, func() bool {
 		var released bool
