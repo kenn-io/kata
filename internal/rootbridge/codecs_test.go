@@ -50,7 +50,7 @@ func TestScheduleCodecReadKataUsesConfiguredAndUTCFallbacks(t *testing.T) {
 	issue := db.Issue{Metadata: db.JSONBlob(`{"scheduled_on":"2026-08-20T09:30"}`)}
 
 	configured, err := (scheduleCodec{
-		key: "scheduled_on", defaultTimezone: "America/Chicago",
+		key: "scheduled_on", defaultTimezone: func() string { return "America/Chicago" },
 	}).ReadKata(issue)
 	require.NoError(t, err)
 	assert.Equal(t, connector.FieldValue{
@@ -62,17 +62,22 @@ func TestScheduleCodecReadKataUsesConfiguredAndUTCFallbacks(t *testing.T) {
 	assert.Equal(t, "UTC", utc.Timezone)
 }
 
-func TestBridgeConstructorsCarryConfiguredTimezoneToCodecs(t *testing.T) {
+func TestBridgeConstructorsReadConfiguredTimezoneEachTime(t *testing.T) {
 	issue := db.Issue{Metadata: db.JSONBlob(`{"scheduled_on":"2026-08-20T09:30"}`)}
-	reconciler := NewReconciler(nil, nil, ReconcilerConfig{DefaultTimezone: "Europe/Paris"})
-	service := NewServiceWithEventSinkAndDefaultTimezone(nil, nil, nil, nil, "Europe/Paris")
+	zone := "Europe/Paris"
+	current := func() string { return zone }
+	reconciler := NewReconciler(nil, nil, ReconcilerConfig{DefaultTimezone: current})
+	service := NewServiceWithEventSinkAndDefaultTimezone(nil, nil, nil, nil, current)
 
-	reconciled, err := reconciler.fieldCodecs["scheduled_on"].ReadKata(issue)
-	require.NoError(t, err)
-	resolved, err := service.fieldCodecs["scheduled_on"].ReadKata(issue)
-	require.NoError(t, err)
-	assert.Equal(t, "Europe/Paris", reconciled.Timezone)
-	assert.Equal(t, "Europe/Paris", resolved.Timezone)
+	for _, want := range []string{"Europe/Paris", "Asia/Tokyo"} {
+		zone = want
+		reconciled, err := reconciler.fieldCodecs["scheduled_on"].ReadKata(issue)
+		require.NoError(t, err)
+		resolved, err := service.fieldCodecs["scheduled_on"].ReadKata(issue)
+		require.NoError(t, err)
+		assert.Equal(t, want, reconciled.Timezone)
+		assert.Equal(t, want, resolved.Timezone)
+	}
 }
 
 func TestScheduleCodecKataPatchPreservesCivilTimesAcrossDST(t *testing.T) {

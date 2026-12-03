@@ -13,6 +13,7 @@ export interface UICapabilities {
   /** How this request authenticated; matches the instance auth kind. Never contains credentials. */
   auth_kind?: string
   close_requires_evidence?: boolean
+  daemon_settings?: boolean
   expires_at?: string
   scope?: TokenScopeOut
   token_audit_read?: boolean

@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -140,10 +141,11 @@ func TestScheduleRepeatKeepsLabelsFromAnOlderShowResponse(t *testing.T) {
 
 func TestScheduleRepeatZoneSources(t *testing.T) {
 	cases := []struct {
-		name  string
-		setup func(t *testing.T, env *testenv.Env, dir, ref string)
-		args  []string
-		want  string
+		name       string
+		setup      func(t *testing.T, env *testenv.Env, dir, ref string)
+		args       []string
+		want       string
+		daemonZone string
 	}{
 		{
 			name: "flag wins over everything",
@@ -163,6 +165,11 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 			want: "America/Chicago",
 		},
 		{
+			name:       "daemon default",
+			daemonZone: "Europe/Paris",
+			want:       "Europe/Paris",
+		},
+		{
 			name:  "TZ environment",
 			setup: func(t *testing.T, _ *testenv.Env, _, _ string) { t.Setenv("TZ", ":Asia/Tokyo") },
 			want:  "Asia/Tokyo",
@@ -180,9 +187,11 @@ func TestScheduleRepeatZoneSources(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateCallerZone(t)
-			env, dir, pid := setupCLIWorkspace(t)
+			env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = tc.daemonZone })
 			ref := createIssue(t, env, pid, "zone source")
-			tc.setup(t, env, dir, ref)
+			if tc.setup != nil {
+				tc.setup(t, env, dir, ref)
+			}
 
 			args := append([]string{"schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY"}, tc.args...)
 			runCLI(t, env, dir, args...)
@@ -227,29 +236,11 @@ func TestScheduleRepeatJSONOutput(t *testing.T) {
 	assert.Equal(t, "Asia/Tokyo", changedRec.Timezone)
 }
 
-func TestScheduleRepeatRequiresAZoneWhenNoneIsKnown(t *testing.T) {
-	isolateCallerZone(t)
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "no zone anywhere")
-
-	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
-	ce := requireCLIError(t, err, ExitValidation)
-	assert.Equal(t, kindValidation, ce.Kind)
-	assert.Contains(t, stderr, "--timezone")
-	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
-}
-
 func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
 	isolateCallerZone(t)
-	t.Setenv("TZ", "Local")
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "local zone")
-
-	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
-	_ = requireCLIError(t, err, ExitValidation)
-	assert.Contains(t, stderr, "--timezone")
-
-	_, _, err = runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
+	_, _, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
 	_ = requireCLIError(t, err, ExitValidation)
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
 }

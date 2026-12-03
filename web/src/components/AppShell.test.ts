@@ -1053,7 +1053,7 @@ describe('AppShell', () => {
         })
       }
       await view.rerender({ ...props, route: settingsRoute('appearance') })
-      expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
+      expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
       await view.rerender({ ...props, route: settingsRoute('access') })
       if (draft === 'visibility') {
         expect(visibilitySelect().textContent).toContain('Selected teams')
@@ -1239,14 +1239,10 @@ describe('AppShell', () => {
     }
     const view = render(AppShell, { props })
     await fireEvent.click(screen.getByRole('tab', { name: 'Teams and visibility' }))
-    expect(screen.getByRole('tab', { name: 'Appearance' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
     await view.rerender({ ...props, stale: true })
-    expect(screen.getByRole('tab', { name: 'Appearance' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
-    expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
   })
 
   test('renders Credentials as a Settings section with the Settings tab selected', () => {
@@ -1398,16 +1394,58 @@ describe('AppShell', () => {
     test.each([
       ['credentials', credentialsRoute()],
       ['access', settingsRoute('access')],
-    ])('opens the Appearance address for unavailable %s', async (_label, route) => {
+    ])('opens the General address for unavailable %s', async (_label, route) => {
       const { onNavigate } = renderSettings(route, {
         token_audit_read: false,
         access_admin: false,
       })
-      expect(screen.getByRole('heading', { name: 'Appearance' })).not.toBeNull()
-      await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }))
+      expect(screen.getByRole('heading', { name: 'General' })).not.toBeNull()
+      await fireEvent.click(screen.getByRole('tab', { name: 'General' }))
 
       expect(onNavigate).toHaveBeenCalledWith(settingsRoute('appearance'))
     })
+  })
+
+  test('keeps local daemon settings drafts until the daemon or sign-in changes', async () => {
+    setGeneratedFetch(async () => new Response('', { status: 503 }))
+    const current = snapshot()
+    current.capabilities.daemon_settings = true
+    const postFetch = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        timezone: '',
+        backup: { dir: '/srv/kata-backups', interval: '24h', retain: '5' },
+        backup_locked: false,
+      }),
+    )
+    const props = {
+      route: settingsRoute('backups'),
+      snapshot: current,
+      loading: false,
+      ...mutationProps(),
+      searchSettingsPostFetch: postFetch,
+      daemonSettingsSelected: true,
+      canAdministerDaemon: true,
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props })
+    const folder = await screen.findByLabelText('Folder')
+    await fireEvent.input(folder, { target: { value: '/srv/kata-copies' } })
+
+    await view.rerender({ ...props, canAdministerDaemon: false, stale: true, reconnecting: true })
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
+
+    await view.rerender(props)
+    expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-copies')
+
+    await view.rerender({ ...props, draftFenceGeneration: 1 })
+    await waitFor(() =>
+      expect(screen.getByLabelText('Folder')).toHaveProperty('value', '/srv/kata-backups'),
+    )
+
+    await view.rerender({ ...props, draftFenceGeneration: 1, daemonSettingsSelected: false })
+    expect(screen.queryByLabelText('Folder')).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'Backups' })).toBeNull()
   })
 
   test('shows task creation errors on Settings', () => {

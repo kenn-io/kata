@@ -242,7 +242,7 @@ func TestWebDaemonRosterRejectsPreviousSnapshotContract(t *testing.T) {
 	previous := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w,
-			`{"instance_uid":"01J00000000000000000000001","web_ui_contract_version":"1"}`)
+			`{"instance_uid":"01J00000000000000000000001","web_ui_contract_version":"2"}`)
 	}))
 	t.Cleanup(previous.Close)
 
@@ -393,21 +393,27 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 	})
 
 	for _, test := range []struct {
-		name string
-		path string
-		body string
-		want int
+		name   string
+		method string
+		path   string
+		body   string
+		want   int
 	}{
 		{name: "ordinary metadata", path: "/api/v1/projects/7/metadata", body: `{}`, want: http.StatusNoContent},
 		{name: "project lookup", path: "/api/v1/projects/resolve", body: `{"name":"example-project"}`, want: http.StatusNoContent},
 		{name: "filesystem project", path: "/api/v1/projects", body: `{"start_path":" "}`, want: http.StatusForbidden},
 		{name: "local embeddings setup", path: "/api/v1/embeddings/local", body: `{}`, want: http.StatusForbidden},
 		{name: "local embeddings restart", path: "/api/v1/embeddings/local/restart", body: `{}`, want: http.StatusForbidden},
+		{name: "daemon settings save", method: http.MethodPut, path: "/api/v1/daemon/settings", body: `{}`, want: http.StatusForbidden},
 		{name: "federation", path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
 		{name: "purge", path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+			method := test.method
+			if method == "" {
+				method = http.MethodPost
+			}
+			request, err := http.NewRequestWithContext(t.Context(), method,
 				server.URL+"/api/v1/ui/proxy"+test.path, strings.NewReader(test.body))
 			require.NoError(t, err)
 			request.Header.Set("X-Kata-Web-Daemon", "example-remote")

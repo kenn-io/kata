@@ -859,6 +859,7 @@ func restrictWebDaemonCapabilities(response *http.Response, policy webDaemonSour
 	// browser into a token-audit principal.
 	capabilities.TokenAuditRead = false
 	capabilities.AccessAdmin = false
+	capabilities.DaemonSettings = false
 	encodedCapabilities, err := json.Marshal(capabilities)
 	if err != nil {
 		return fmt.Errorf("encode daemon capabilities: %w", err)
@@ -953,6 +954,9 @@ func webDaemonOutboundHeaders(in http.Header) http.Header {
 }
 
 func webDaemonProxyRequestAllowed(r *http.Request, path string) bool {
+	if path == "/api/v1/daemon/settings" {
+		return false
+	}
 	if path == "/api/v1/embeddings/local/restart" {
 		return false
 	}

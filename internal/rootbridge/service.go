@@ -59,20 +59,21 @@ func NewServiceWithEventSink(
 	reconcile ImmediateClaimedReconcileFunc,
 	eventSink func(db.Event),
 ) *Service {
-	return NewServiceWithEventSinkAndDefaultTimezone(store, registry, reconcile, eventSink, "")
+	return NewServiceWithEventSinkAndDefaultTimezone(store, registry, reconcile, eventSink, nil)
 }
 
 // NewServiceWithEventSinkAndDefaultTimezone constructs the lifecycle service
-// with the daemon's civil-time fallback for planning-field synchronization.
+// with the daemon's civil-time fallback for planning-field synchronization,
+// read at each operation. Nil means UTC.
 func NewServiceWithEventSinkAndDefaultTimezone(
 	store db.Storage,
 	registry *Registry,
 	reconcile ImmediateClaimedReconcileFunc,
 	eventSink func(db.Event),
-	defaultTimezone string,
+	defaultTimezone func() string,
 ) *Service {
 	codecs := fieldCodecs
-	if strings.TrimSpace(defaultTimezone) != "" {
+	if defaultTimezone != nil {
 		codecs = fieldCodecsForTimezone(defaultTimezone)
 	}
 	return &Service{
