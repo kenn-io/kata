@@ -179,7 +179,7 @@
         ? JSON.stringify(rec.template_metadata, null, 2)
         : ''
     dtstart = rec.dtstart
-    timezone = rec.fallback_timezone === undefined ? rec.timezone : 'System default'
+    timezone = rec.timezone
     const parsed = parseRRule(rec.rrule)
     if (parsed.kind !== 'common') {
       advancedText = rec.rrule
@@ -345,14 +345,8 @@
     const templateDiff = templateChanges(rec, template)
     if (templateDiff) patch.template = templateDiff
 
-    // System default moves the recurrence to the daemon's default zone.
-    if (timezone === 'System default' && rec.fallback_timezone === undefined)
-      patch.fallbackTimezone = resolvedTimezone()
-    else if (
-      timezone !== 'System default' &&
-      (rec.fallback_timezone !== undefined || timezone !== rec.timezone)
-    )
-      patch.timezone = timezone
+    if (timezone === 'System default') patch.fallbackTimezone = resolvedTimezone()
+    else if (timezone !== rec.timezone) patch.timezone = timezone
     if (dtstart !== rec.dtstart) patch.dtstart = dtstart
 
     if (mode_ === 'advanced') {
@@ -455,8 +449,7 @@
       return false
     }
     if (templateChanges(rec, template)) return true
-    if (timezone !== (rec.fallback_timezone === undefined ? rec.timezone : 'System default'))
-      return true
+    if (timezone !== rec.timezone) return true
     if (dtstart !== rec.dtstart) return true
     if (mode_ === 'advanced') return advancedText !== rec.rrule
     const originalParse = parseRRule(rec.rrule)

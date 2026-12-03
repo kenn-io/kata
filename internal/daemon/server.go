@@ -68,11 +68,9 @@ type ServerConfig struct {
 	// LiveDefaultTimezone, when set, replaces DefaultTimezone with the value
 	// the daemon applies now, so a saved setting takes effect without a restart.
 	LiveDefaultTimezone func() string
-	// TimezoneMu coordinates recurrence writes with changes to the default.
-	TimezoneMu  *sync.RWMutex
-	StartedAt   time.Time
-	Endpoint    *kitdaemon.Endpoint
-	Broadcaster *EventBroadcaster
+	StartedAt           time.Time
+	Endpoint            *kitdaemon.Endpoint
+	Broadcaster         *EventBroadcaster
 	// MCPEvents serves the /api/v1/mcp-events routes. Nil means Events is not
 	// running in this process; MCPEventsDisabledReason then says why, and the
 	// routes report it. Ordinary daemon operation is unaffected either way.
@@ -897,12 +895,4 @@ func (c ServerConfig) defaultTimezone() string {
 		return c.LiveDefaultTimezone()
 	}
 	return c.DefaultTimezone
-}
-
-func (c ServerConfig) lockTimezone() func() {
-	if c.TimezoneMu == nil {
-		return func() {}
-	}
-	c.TimezoneMu.RLock()
-	return c.TimezoneMu.RUnlock
 }

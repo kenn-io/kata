@@ -225,10 +225,6 @@ func stageLegacyPreCutoverFixture(t *testing.T, path string, version int) {
 	ctx := t.Context()
 	d, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
-	if version < 57 {
-		_, err = d.ExecContext(ctx, `ALTER TABLE recurrences DROP COLUMN fallback_timezone`)
-		require.NoError(t, err)
-	}
 	_, err = d.ExecContext(ctx,
 		`UPDATE meta SET value=? WHERE key='schema_version'`, strconv.Itoa(version))
 	require.NoError(t, err)

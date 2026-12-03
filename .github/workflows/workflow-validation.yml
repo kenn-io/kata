@@ -154,10 +154,7 @@ jobs:
           docker run --rm -e KATA_HOME=/data -e KATA_DB=/data/kata.db "$image" version --json
           docker run --rm "$image" _web-assets-check
           data_dir=$(mktemp -d)
-          storage_id=$(printf '%s' /data/kata.db | sha256sum | cut -c1-12)
-          mkdir -p "$data_dir/backups/$storage_id"
-          chmod 700 "$data_dir/backups" "$data_dir/backups/$storage_id"
-          sudo chown -R 1000:1000 "$data_dir"
+          sudo chown 1000:1000 "$data_dir"
           container=""
           trap 'if [ -n "$container" ]; then docker stop "$container"; fi' EXIT
           container=$(docker run -d --rm \

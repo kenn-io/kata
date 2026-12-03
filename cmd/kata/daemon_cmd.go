@@ -1257,7 +1257,7 @@ func joinInts(values []int, sep string) string {
 func daemonReloadCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reload",
-		Short: "ask a running daemon to reload settings, hooks, and embedding credentials",
+		Short: "ask a running daemon to reload hooks and embedding credentials",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := requireCurrentHomeDaemonCommand(); err != nil {
 				return err
@@ -1660,24 +1660,9 @@ func runDaemonProcess(
 	startDaemonTelemetryHeartbeat(ctx, workers, store, telemetryReporter)
 	startSetupFinished(ctx, workers, store, telemetryReporter)
 	stopCleanup := installStopWatcher(ns.DBHash, shutdownTrigger.Call)
-	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, runtimeDir: ns.DataDir, logger: daemonLog, idle: idleAdmission}
+	backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: ns.DBHash, logger: daemonLog, idle: idleAdmission}
 	settings := newDaemonSettings(*dcfg, ns.DBHash, backups.Apply)
 	settings.backupError = backups.Error
-	settings.notifyPeers = func() {
-		if err := reloadPeerDaemons(startup.KataHome); err != nil {
-			daemonLog.Printf("reload other daemons: %v", err)
-		}
-	}
-	var recurrenceReset int64
-	settings.recurrences = func(zone string) error {
-		var err error
-		recurrenceReset, err = store.RecomputeInheritedRecurrences(ctx, zone, true)
-		return err
-	}
-	settings.notifyRecurrences = func() { publisher.Reset(0, recurrenceReset) }
-	if _, err := store.RecomputeInheritedRecurrences(ctx, dcfg.Timezone, false); err != nil {
-		return fmt.Errorf("recompute recurrence defaults: %w", err)
-	}
 	// installReloadSource is platform-specific: SIGHUP delivery on Unix,
 	// a named reload event pumped onto the channel on Windows. See
 	// daemon_signaling_{unix,windows}.go.
@@ -1686,10 +1671,6 @@ func runDaemonProcess(
 		runReloadLoop(ctx, sigs, hookCfgPath, disp, daemonLog, func() {
 			if err := reloadEmbeddingCredentials(ctx, dcfg.Search.Embeddings, startup.DBPath, embedder, embeddingWake); err != nil {
 				daemonLog.Printf("embedding credential reload failed: %v", err)
-			}
-		}, func() {
-			if err := settings.Reload(); err != nil {
-				daemonLog.Printf("settings reload failed: %v", err)
 			}
 		})
 	})
@@ -1865,7 +1846,6 @@ func runDaemonProcess(
 		DB:                        store,
 		RootSigning:               rootSigning,
 		LiveDefaultTimezone:       settings.Timezone,
-		TimezoneMu:                &settings.zoneMu,
 		StartedAt:                 time.Now().UTC(),
 		Endpoint:                  &endpoint,
 		Hooks:                     disp,
@@ -2019,10 +1999,6 @@ func runDaemonProcess(
 				return err
 			}
 			runtimeFile = path
-			workers.Start()
-			if err := settings.Reload(); err != nil {
-				daemonLog.Printf("settings reload: %v", err)
-			}
 			if federationIngressAddress != "" {
 				_, _ = fmt.Fprintf(diagnostics, "federation ingress listening at %s\n", federationIngressAddress)
 			}
@@ -2033,6 +2009,7 @@ func runDaemonProcess(
 			if listen != "" {
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
+			workers.Start()
 			return nil
 		})
 	}

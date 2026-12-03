@@ -44,9 +44,8 @@ func fieldCodecsForTimezone(defaultTimezone func() string) map[string]FieldCodec
 }
 
 type scheduleCodec struct {
-	key                string
-	defaultTimezone    func() string
-	recurrenceTimezone string
+	key             string
+	defaultTimezone func() string
 }
 
 func (c scheduleCodec) KataField() string {
@@ -57,13 +56,6 @@ func (c scheduleCodec) ReadKata(issue db.Issue) (connector.FieldValue, error) {
 	values, err := metadataObject(issue.Metadata)
 	if err != nil {
 		return connector.FieldValue{}, err
-	}
-	if c.key == "scheduled_on" && c.recurrenceTimezone != "" {
-		zone, _, err := optionalMetadataTimezone(values)
-		if err != nil {
-			return connector.FieldValue{}, err
-		}
-		values["timezone"] = mustJSON(metadata.ScheduleTimezone(c.key, zone, c.recurrenceTimezone))
 	}
 	raw, ok := values[c.key]
 	if !ok || string(raw) == "null" {

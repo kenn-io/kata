@@ -2,12 +2,10 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 	_ "time/tzdata"
 
 	"github.com/BurntSushi/toml"
@@ -40,10 +38,6 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 		applied = append(applied, cfg)
 		return nil
 	})
-	var zones []string
-	settings.recurrences = func(zone string) error { zones = append(zones, zone); return nil }
-	var notified []string
-	settings.notifyRecurrences = func() { notified = append(notified, settings.Timezone()) }
 	zone, keep, folder := "America/New_York", 3, filepath.Join(home, "backups")
 
 	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: folder + " ", Interval: "24h", Keep: &keep}})
@@ -63,12 +57,9 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, api.DaemonBackupSettings{Interval: "24h", Retain: "3"}, status.Backup, "a blank folder turns backups off")
 	require.Equal(t, config.BackupConfig{Interval: "24h", Retain: "3"}, applied[len(applied)-1])
-	require.Equal(t, []string{"America/New_York"}, zones)
 	zone = ""
 	_, err = settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
 	require.NoError(t, err)
-	require.Equal(t, []string{"America/New_York", ""}, zones)
-	require.Equal(t, zones, notified)
 }
 
 func TestDaemonSettingsSaveBackupIntervals(t *testing.T) {
@@ -119,14 +110,13 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 	zero := 0
 	folder := t.TempDir()
 	for _, tc := range []struct {
-		name          string
-		zone          string
-		backup        *api.DaemonBackupInput
-		locked        bool
-		applyErr      bool
-		recurrenceErr bool
-		unwritable    bool
-		field         string
+		name       string
+		zone       string
+		backup     *api.DaemonBackupInput
+		locked     bool
+		applyErr   bool
+		unwritable bool
+		field      string
 	}{
 		{name: "bad zone", zone: "No/Such_Zone", field: "timezone"},
 		{name: "local zone", zone: "Local", field: "timezone"},
@@ -135,7 +125,6 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 		{name: "set by environment", backup: &api.DaemonBackupInput{}, locked: true, field: "backup"},
 		{name: "unwritable folder", unwritable: true, field: "backup.dir"},
 		{name: "apply failure", backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}, applyErr: true, field: "backup.dir"},
-		{name: "recurrence failure", zone: "Europe/Paris", backup: &api.DaemonBackupInput{Dir: folder, Interval: "24h"}, recurrenceErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.unwritable && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
@@ -149,18 +138,12 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- restore access for cleanup
 				tc.backup = &api.DaemonBackupInput{Dir: dir, Interval: "24h"}
 			}
-			var applied []config.BackupConfig
 			settings := newDaemonSettings(config.DaemonConfig{Timezone: "UTC", Backup: config.BackupConfig{Dir: "/old", Retain: "720h"}, Sources: map[string]string{}}, "0123456789ab", func(cfg config.BackupConfig) error {
-				applied = append(applied, cfg)
 				if tc.applyErr {
 					return errors.New("backup directory: permission denied")
 				}
 				return nil
 			})
-			failure := errors.New("recurrence update failed")
-			if tc.recurrenceErr {
-				settings.recurrences = func(string) error { return failure }
-			}
 			if tc.locked {
 				settings.config.Sources["backup_dir"] = "KATA_BACKUP_DIR"
 			}
@@ -170,15 +153,9 @@ func TestDaemonSettingsRefusesAndKeepsConfig(t *testing.T) {
 			}
 			_, saveErr := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: zone, Backup: tc.backup})
 			var validation *api.APIError
-			if tc.recurrenceErr {
-				require.ErrorIs(t, saveErr, failure)
-				require.NotErrorAs(t, saveErr, &validation)
-				require.Equal(t, []config.BackupConfig{{Dir: folder, Interval: "24h", Retain: "720h"}, {Dir: "/old", Retain: "720h"}}, applied)
-			} else {
-				require.ErrorAs(t, saveErr, &validation)
-				require.Equal(t, 422, validation.Status)
-				require.Equal(t, tc.field, validation.Data["field"])
-			}
+			require.ErrorAs(t, saveErr, &validation)
+			require.Equal(t, 422, validation.Status)
+			require.Equal(t, tc.field, validation.Data["field"])
 			data, _, err := readDaemonConfig(path)
 			require.NoError(t, err)
 			require.Equal(t, original, string(data))
@@ -267,71 +244,4 @@ func TestDaemonSettingsKeepsBackupPolicyWhenDisabled(t *testing.T) {
 	keep = 0
 	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Keep: &keep}})
 	require.Error(t, err)
-}
-
-func TestDaemonSettingsReloadsPeer(t *testing.T) {
-	settingsHome(t, "timezone = 'UTC'\n")
-	cfg, err := config.ReadDaemonConfig()
-	require.NoError(t, err)
-	var applied config.BackupConfig
-	peer := newDaemonSettings(*cfg, "fedcba543210", func(cfg config.BackupConfig) error { applied = cfg; return nil })
-	s := newDaemonSettings(*cfg, "012345abcdef", func(config.BackupConfig) error { return nil })
-	s.notifyPeers = func() { require.NoError(t, peer.Reload()) }
-	zone := "Europe/Paris"
-	dir := t.TempDir()
-	_, err = s.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone, Backup: &api.DaemonBackupInput{Dir: dir, Interval: "6h"}})
-	require.NoError(t, err)
-	require.Equal(t, zone, peer.Timezone())
-	require.Equal(t, dir, applied.Dir)
-	require.Equal(t, "6h", applied.Interval)
-}
-
-func TestDaemonSettingsConcurrentSaves(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprint(fail), func(t *testing.T) {
-			_, _ = settingsHome(t, "timezone = 'UTC'\n")
-			initial, err := config.ReadDaemonConfig()
-			require.NoError(t, err)
-			entered, release := make(chan struct{}), make(chan struct{})
-			a := newDaemonSettings(*initial, "0123456789ab", func(config.BackupConfig) error { return nil })
-			a.recurrences = func(string) error {
-				close(entered)
-				<-release
-				if fail {
-					return errors.New("apply failed")
-				}
-				return nil
-			}
-			b := newDaemonSettings(*initial, "0123456789ab", func(config.BackupConfig) error { return nil })
-			first, second := make(chan error, 1), make(chan error, 1)
-			zone := "Europe/Paris"
-			go func() { _, err := a.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone}); first <- err }()
-			<-entered
-			go func() {
-				_, err := b.Save(t.Context(), api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{Interval: "1h"}})
-				second <- err
-			}()
-			select {
-			case err := <-second:
-				t.Fatalf("second save finished before first: %v", err)
-			case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: confirm the second real file lock remains blocked.
-			}
-			close(release)
-			err = <-first
-			if fail {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
-			require.NoError(t, <-second)
-			cfg, err := config.ReadDaemonConfig()
-			require.NoError(t, err)
-			require.Equal(t, "1h", cfg.Backup.Interval)
-			if fail {
-				require.Equal(t, "UTC", cfg.Timezone)
-			} else {
-				require.Equal(t, zone, cfg.Timezone)
-			}
-		})
-	}
 }

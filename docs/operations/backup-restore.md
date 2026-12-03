@@ -189,7 +189,7 @@ many to keep. Save applies the schedule at once; the window stays open. Leave
 the folder blank to turn scheduled backups off while keeping the interval and
 retention policy.
 When the service environment sets the backup variables below, these controls
-are read-only. Run `kata daemon reload` after editing `config.toml` by hand. With
+are read-only. Run `kata daemon restart` after editing `config.toml` by hand. With
 backups enabled, an auto-started daemon stays up between backups; disabling
 backups releases it to shut down when idle.
 
@@ -211,9 +211,7 @@ retain = "720h"
 
 Environment settings override the matching config keys. Without `dir`,
 scheduling is disabled and the interval and retention can remain configured.
-An invalid duration stops startup. Each daemon creates its owner-only storage
-subdirectory the first time it uses a destination. If that subdirectory later
-disappears, the daemon reports an error until it is restored.
+An invalid duration stops startup. Each daemon creates its owner-only storage subdirectory when its schedule starts.
 
 Kata exports all projects, including soft-deleted rows, through the same
 consistent snapshot exporter as `kata export`. Exports run serially, and each

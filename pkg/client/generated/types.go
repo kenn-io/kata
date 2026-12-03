@@ -1200,17 +1200,14 @@ func (c CreateLinkResponseBody) Validate() error {
 }
 
 type CreateRecurrenceRequestBody struct {
-	Actor   *string `json:"actor,omitempty"`
-	Dtstart string  `json:"dtstart" validate:"required"`
+	Actor           *string                 `json:"actor,omitempty"`
+	Dtstart         string                  `json:"dtstart" validate:"required"`
+	InitialIssueRef *string                 `json:"initial_issue_ref,omitempty"`
+	Rrule           string                  `json:"rrule" validate:"required"`
+	Template        RecurrenceTemplateInput `json:"template"`
 
-	// FallbackTimezone The caller's own IANA time zone, used when timezone is omitted and the daemon has no default.
-	FallbackTimezone *string                 `json:"fallback_timezone,omitempty"`
-	InitialIssueRef  *string                 `json:"initial_issue_ref,omitempty"`
-	Rrule            string                  `json:"rrule" validate:"required"`
-	Template         RecurrenceTemplateInput `json:"template"`
-
-	// Timezone IANA time zone such as America/New_York or UTC. Omit to use the daemon default. Local is rejected because it depends on the daemon host.
-	Timezone *string `json:"timezone,omitempty"`
+	// Timezone IANA time zone such as America/New_York or UTC. Local is rejected because it depends on the daemon host.
+	Timezone string `json:"timezone" validate:"required"`
 }
 
 func (c CreateRecurrenceRequestBody) Validate() error {
@@ -1225,6 +1222,9 @@ func (c CreateRecurrenceRequestBody) Validate() error {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Template", err)
 		}
+	}
+	if err := typesValidator.Var(c.Timezone, "required"); err != nil {
+		errors = errors.Append("Timezone", err)
 	}
 	if len(errors) == 0 {
 		return nil
@@ -3549,6 +3549,7 @@ func (h HLC) Validate() error {
 type HealthResponseBody struct {
 	APISchemaVersion *string                 `json:"api_schema_version,omitempty"`
 	DBPath           *string                 `json:"db_path,omitempty"`
+	DefaultTimezone  *string                 `json:"default_timezone,omitempty"`
 	Docbank          *DocbankHealth          `json:"docbank,omitempty"`
 	Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
 	FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
@@ -5632,13 +5633,10 @@ func (p PatchProjectMetadataResponseBody) Validate() error {
 }
 
 type PatchRecurrenceRequestBody struct {
-	Actor   *string `json:"actor,omitempty"`
-	Dtstart *string `json:"dtstart,omitempty"`
-
-	// FallbackTimezone Sent without timezone to move the recurrence to the daemon's default time zone. This caller's own IANA zone applies when the daemon has no default.
-	FallbackTimezone *string                        `json:"fallback_timezone,omitempty"`
-	Rrule            *string                        `json:"rrule,omitempty"`
-	Template         *RecurrenceTemplateUpdateInput `json:"template,omitempty"`
+	Actor    *string                        `json:"actor,omitempty"`
+	Dtstart  *string                        `json:"dtstart,omitempty"`
+	Rrule    *string                        `json:"rrule,omitempty"`
+	Template *RecurrenceTemplateUpdateInput `json:"template,omitempty"`
 
 	// Timezone IANA time zone such as America/New_York or UTC. Changes to Local are rejected; an existing Local value may be retained by omitting timezone or echoing Local.
 	Timezone *string `json:"timezone,omitempty"`
@@ -6507,7 +6505,6 @@ type Recurrence struct {
 	CreatedAt           time.Time      `json:"created_at" validate:"required"`
 	DeletedAt           *time.Time     `json:"deleted_at,omitempty"`
 	Dtstart             string         `json:"dtstart" validate:"required"`
-	FallbackTimezone    *string        `json:"fallback_timezone,omitempty"`
 	ID                  int64          `json:"id"`
 	LastMaterializedUID *string        `json:"last_materialized_uid,omitempty"`
 	NextOccurrenceKey   *string        `json:"next_occurrence_key,omitempty"`

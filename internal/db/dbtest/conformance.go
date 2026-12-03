@@ -851,11 +851,6 @@ var storageScenarios = []scenario{
 		run:     checkLegacyAttentionRecurrence,
 	},
 	{
-		name:    "recompute inherited recurrences",
-		methods: []string{"CreateProject", "CreateIssue", "CreateRecurrence", "CreateRecurrenceForIssue", "IssueByID", "GetRecurrenceByID", "PatchRecurrence", "RecomputeInheritedRecurrences", "MaterializeNext", "SoftDeleteRecurrence", "ListIssues", "IssuePlanningDates", "ReadyIssues", "ReconcileDueNotification"},
-		run:     checkRecomputeInheritedRecurrences,
-	},
-	{
 		name: "recurrences",
 		methods: []string{
 			"CloseIssueWithEvents", "CreateIssue", "CreateProject", "CreateRecurrence", "CreateRecurrenceForIssue", "EventsAfter", "GetRecurrenceByID",

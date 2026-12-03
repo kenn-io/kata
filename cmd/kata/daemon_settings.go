@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pelletier/go-toml/v2/unstable"
 	"go.kenn.io/kata/internal/api"
@@ -25,16 +24,12 @@ import (
 // daemonSettings saves the default time zone and backup schedule to
 // config.toml and applies them to the running daemon.
 type daemonSettings struct {
-	mu                sync.Mutex
-	zoneMu            sync.RWMutex
-	config            config.DaemonConfig
-	storageID         string
-	zone              atomic.Pointer[string]
-	backups           func(config.BackupConfig) error
-	backupError       func() string
-	recurrences       func(string) error
-	notifyRecurrences func()
-	notifyPeers       func()
+	mu          sync.Mutex
+	config      config.DaemonConfig
+	storageID   string
+	zone        atomic.Pointer[string]
+	backups     func(config.BackupConfig) error
+	backupError func() string
 }
 
 func newDaemonSettings(cfg config.DaemonConfig, storageID string, backups func(config.BackupConfig) error) *daemonSettings {
@@ -50,36 +45,6 @@ func (s *daemonSettings) Status(context.Context) (api.DaemonSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.statusLocked(), nil
-}
-
-func (s *daemonSettings) Reload() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	path, err := config.DaemonConfigPath()
-	if err != nil {
-		return err
-	}
-	unlock, err := lockSettingsConfig(path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	cfg, err := config.ReadDaemonConfig()
-	if err != nil {
-		return err
-	}
-	return s.applyLocked(*cfg, false)
-}
-
-func lockSettingsConfig(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	lock := flock.New(path + ".lock")
-	if err := lock.Lock(); err != nil {
-		return nil, err
-	}
-	return func() { _ = lock.Unlock() }, nil
 }
 
 func (s *daemonSettings) statusLocked() api.DaemonSettings {
@@ -101,21 +66,8 @@ func (s *daemonSettings) applyLocked(cfg config.DaemonConfig, backupChanged bool
 		}
 		return err
 	}
-	zoneChanged := cfg.Timezone != s.config.Timezone
-	if zoneChanged {
-		s.zoneMu.Lock()
-		defer s.zoneMu.Unlock()
-	}
-	if s.recurrences != nil && zoneChanged {
-		if err := s.recurrences(cfg.Timezone); err != nil {
-			return errors.Join(err, s.backups(s.config.Backup))
-		}
-	}
 	s.config.Timezone, s.config.Backup = cfg.Timezone, cfg.Backup
 	s.zone.Store(&cfg.Timezone)
-	if zoneChanged && s.notifyRecurrences != nil {
-		s.notifyRecurrences()
-	}
 	return nil
 }
 
@@ -147,15 +99,6 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 	if err != nil {
 		return api.DaemonSettings{}, err
 	}
-	unlock, err := lockSettingsConfig(path)
-	if err != nil {
-		return api.DaemonSettings{}, err
-	}
-	defer func() {
-		if unlock != nil {
-			unlock()
-		}
-	}()
 	original, existed, err := readDaemonConfig(path)
 	if err != nil {
 		return api.DaemonSettings{}, err
@@ -174,11 +117,6 @@ func (s *daemonSettings) Save(_ context.Context, input api.DaemonSettingsInput) 
 	if err != nil {
 		_, restoreErr := restoreConfigSnapshot(path, original, existed, proposed)
 		return api.DaemonSettings{}, errors.Join(err, restoreErr)
-	}
-	unlock()
-	unlock = nil
-	if s.notifyPeers != nil {
-		s.notifyPeers()
 	}
 	return s.statusLocked(), nil
 }

@@ -28,7 +28,7 @@ func (r *planningDateResolver) resolve(ctx context.Context, issue db.Issue) (sch
 	if raw == "" {
 		return "", "", nil
 	}
-	var recurrenceTimezone string
+	scheduledDefault := r.defaultTimezone
 	if issue.RecurrenceID != nil {
 		zone, ok := r.recurrenceTimezone[*issue.RecurrenceID]
 		if !ok {
@@ -39,8 +39,10 @@ func (r *planningDateResolver) resolve(ctx context.Context, issue db.Issue) (sch
 			zone = recurrence.Timezone
 			r.recurrenceTimezone[*issue.RecurrenceID] = zone
 		}
-		recurrenceTimezone = zone
+		if zone != "" {
+			scheduledDefault = zone
+		}
 	}
-	scheduledOn, deadlineOn = db.RowPlanningDates(raw, r.defaultTimezone, r.defaultTimezone, recurrenceTimezone)
+	scheduledOn, deadlineOn = db.RowPlanningDates(raw, scheduledDefault, r.defaultTimezone)
 	return scheduledOn, deadlineOn, nil
 }

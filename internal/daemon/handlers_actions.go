@@ -215,7 +215,6 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		var evt *db.Event
 		var events []db.Event
 		var changed bool
-		unlockTimezone := cfg.lockTimezone()
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
 			evt = nil
@@ -227,14 +226,12 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				Transcript:     recordedTranscript,
 				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
-				DefaultTimezone:           cfg.defaultTimezone(),
 			})
 			if len(events) > 0 {
 				evt = &events[0]
 			}
 			return err
 		})
-		unlockTimezone()
 		if err == nil && changed {
 			cfg.Publish().EventsByProject(events)
 			captureCoreAction(ctx, cfg, "issue_closed", in.Surface)

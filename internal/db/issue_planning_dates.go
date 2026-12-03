@@ -57,7 +57,11 @@ func ReadIssuePlanningDatesSQL(ctx context.Context, q interface {
 		return out, err
 	}
 	for _, field := range []string{"scheduled_on", "deadline_on"} {
-		value, timezone, instant, present, err := metadata.ScheduleFieldInstant(raw, field, in.DefaultTimezone, recurrence.String)
+		fallback := in.DefaultTimezone
+		if field == "scheduled_on" && recurrence.Valid && recurrence.String != "" {
+			fallback = recurrence.String
+		}
+		value, timezone, instant, present, err := metadata.ScheduleFieldInstant(raw, field, fallback)
 		if err != nil {
 			return IssuePlanningDates{}, fmt.Errorf("%w: %v", ErrPlanningDatesInvalid, err)
 		}

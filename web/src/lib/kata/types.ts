@@ -229,7 +229,6 @@ export interface KataRecurrence {
   rrule: string
   dtstart: string
   timezone: string
-  fallback_timezone?: string | undefined
   template_title: string
   template_body: string
   template_owner?: string | undefined

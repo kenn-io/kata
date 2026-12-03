@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/dbtest"
 )
 
 func TestCloseDone_MaterializesNextRecurrence(t *testing.T) {
@@ -47,51 +46,6 @@ func TestCloseDone_MaterializesNextRecurrence(t *testing.T) {
 	require.NotNil(t, nextKey)
 	assert.Equal(t, "2026-05-25", *nextKey,
 		"next_occurrence_key should advance two steps past the closed instance")
-}
-
-func TestCloseDoneUsesCurrentDefaultForInheritedRecurrence(t *testing.T) {
-	fallback := "America/Chicago"
-	d, ctx, p, rec := setupRecurrence(t, db.CreateRecurrenceIn{
-		Rule: "FREQ=WEEKLY;UNTIL=20260517T230000Z", DTStart: "2026-05-11", Timezone: "America/New_York", FallbackTimezone: &fallback,
-		Template: db.RecurrenceTemplate{Title: "Review"},
-	})
-	firstID, _ := seedRecurrenceInstance(t, d, p.ID, rec.ID, "2026-05-11", "Review")
-	_, _, _, err := d.CloseIssueGuarded(ctx, db.CloseIssueParams{IssueID: firstID, Reason: "done", Actor: "tester", Message: "done", DefaultTimezone: "Europe/Paris"})
-	require.NoError(t, err)
-	var metadata string
-	require.NoError(t, d.QueryRowContext(ctx, `SELECT metadata FROM issues WHERE recurrence_id = ? AND occurrence_key = ?`, rec.ID, "2026-05-18").Scan(&metadata))
-	require.NotContains(t, metadata, `"timezone"`)
-	updated, err := d.GetRecurrenceByID(ctx, rec.ID)
-	require.NoError(t, err)
-	require.Nil(t, updated.NextOccurrenceKey)
-}
-
-func TestRecomputeInheritedRecurrenceWithMissingLastIssue(t *testing.T) {
-	d, ctx, project, issue := setupTestIssue(t)
-	fallback := "UTC"
-	created, err := d.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
-		IssueID: issue.ID,
-		Recurrence: db.CreateRecurrenceIn{
-			ProjectID: project.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-05-11", Timezone: "UTC", FallbackTimezone: &fallback,
-			Template: db.RecurrenceTemplate{Title: "Review"},
-		},
-	})
-	require.NoError(t, err)
-	_, _, _, err = d.SoftDeleteIssue(ctx, issue.ID, "tester", "")
-	require.NoError(t, err)
-	records, err := dbtest.CollectImportRecords(ctx, d, db.ExportFilter{})
-	require.NoError(t, err)
-	restored := openTestDB(t)
-	require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
-	_, err = restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
-	require.ErrorIs(t, err, db.ErrNotFound)
-	require.NotNil(t, created.Recurrence.NextOccurrenceKey)
-	_, err = restored.RecomputeInheritedRecurrences(ctx, "Europe/Paris", true)
-	require.NoError(t, err)
-	updated, err := restored.GetRecurrenceByID(ctx, created.Recurrence.ID)
-	require.NoError(t, err)
-	require.Equal(t, created.Recurrence.NextOccurrenceKey, updated.NextOccurrenceKey)
-	require.Equal(t, "Europe/Paris", updated.Timezone)
 }
 
 func TestCloseDone_DisallowsRecurrenceEffectsAtomically(t *testing.T) {

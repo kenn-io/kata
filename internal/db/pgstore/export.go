@@ -233,7 +233,7 @@ func (s *Store) ExportRecurrences(ctx context.Context, filter db.ExportFilter) i
 	query := `SELECT id, uid, project_id, rrule, dtstart, timezone,
        template_title, template_body, template_owner, template_priority,
        template_labels, template_metadata, next_occurrence_key, last_materialized_uid,
-       author, revision, created_at, updated_at, deleted_at, fallback_timezone FROM recurrences`
+       author, revision, created_at, updated_at, deleted_at FROM recurrences`
 	var clauses []string
 	var args []any
 	if filter.ProjectID != nil {
@@ -253,7 +253,7 @@ SELECT DISTINCT recurrence_id FROM issues WHERE recurrence_id IS NOT NULL AND de
 				&record.DTStart, &record.Timezone, &record.TemplateTitle, &record.TemplateBody,
 				&record.TemplateOwner, &record.TemplatePriority, &labels, &metadata,
 				&record.NextOccurrenceKey, &record.LastMaterializedUID, &record.Author,
-				&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.DeletedAt, &record.FallbackTimezone); err != nil {
+				&record.Revision, &record.CreatedAt, &record.UpdatedAt, &record.DeletedAt); err != nil {
 				return db.RecurrenceExport{}, pgExportScanError("recurrence", err)
 			}
 			if !jsontext.Value([]byte(labels)).IsValid() {

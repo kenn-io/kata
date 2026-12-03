@@ -3,7 +3,6 @@ package rootbridge
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +11,6 @@ import (
 
 	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/metadata"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/connector"
 )
@@ -529,13 +527,13 @@ func (r *Reconciler) reconcileField(
 	}
 	if _, err := validateLiveFieldDescriptor(codec, mapping, liveFields); err != nil {
 		kata := baseline
-		if current, readErr := readCanonicalKataField(ctx, r.store, codec, snapshot.issue, mapping); readErr == nil {
+		if current, readErr := readCanonicalKataField(codec, snapshot.issue, mapping); readErr == nil {
 			kata = current
 		}
 		return r.storeFieldConflict(ctx, snapshot, mapping, state, hasBaseline, kata, baseline, claimToken, result)
 	}
 
-	kata, err := readCanonicalKataField(ctx, r.store, codec, snapshot.issue, mapping)
+	kata, err := readCanonicalKataField(codec, snapshot.issue, mapping)
 	if err != nil {
 		external := baseline
 		if current, readErr := readMappedExternalField(ctx, snapshot, mapping); readErr == nil {
@@ -585,7 +583,7 @@ func (r *Reconciler) reconcileField(
 			result.retainEvents(*event)
 		}
 		snapshot.issue = projected
-		readback, readErr := readCanonicalKataField(ctx, r.store, codec, snapshot.issue, mapping)
+		readback, readErr := readCanonicalKataField(codec, snapshot.issue, mapping)
 		if readErr != nil || !fieldValuesEqual(readback, decision.Baseline) {
 			if readErr != nil {
 				readback = kata
@@ -677,33 +675,10 @@ func (r *Reconciler) storeFieldConflict(
 }
 
 func readCanonicalKataField(
-	ctx context.Context,
-	store db.Storage,
 	codec FieldCodec,
 	issue db.Issue,
 	mapping db.ExternalFieldMapping,
 ) (connector.FieldValue, error) {
-	if schedule, ok := codec.(scheduleCodec); ok && schedule.key == "scheduled_on" && issue.RecurrenceID != nil {
-		values, err := metadataObject(issue.Metadata)
-		if err != nil {
-			return connector.FieldValue{}, err
-		}
-		var raw string
-		if value := values[schedule.key]; len(value) > 0 && string(value) != "null" {
-			if err := json.Unmarshal(value, &raw); err != nil {
-				return connector.FieldValue{}, err
-			}
-		}
-		wall, zone := metadata.SplitScheduleZone(raw)
-		if zone == "" && scheduleKind(wall) == fieldKindLocalDateTime {
-			recurrence, err := store.GetRecurrenceByID(ctx, *issue.RecurrenceID)
-			if err != nil && !errors.Is(err, db.ErrNotFound) {
-				return connector.FieldValue{}, fmt.Errorf("read recurrence timezone: %w", err)
-			}
-			schedule.recurrenceTimezone = recurrence.Timezone
-			codec = schedule
-		}
-	}
 	value, err := codec.ReadKata(issue)
 	if err != nil {
 		return connector.FieldValue{}, err

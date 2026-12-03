@@ -33,7 +33,6 @@ var inPlaceUpgrades = []struct {
 	{53, 54, nil, nil, nil},
 	{54, 55, nil, nil, nil},
 	{55, 56, nil, nil, nil},
-	{56, 57, nil, nil, nil},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -98,11 +97,6 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		for _, step := range inPlaceUpgrades {
 			if step.From < version {
 				continue
-			}
-			if step.To == 57 {
-				if _, err := tx.ExecContext(ctx, `ALTER TABLE recurrences ADD COLUMN fallback_timezone TEXT`); err != nil {
-					return fmt.Errorf("add recurrence fallback timezone: %w", err)
-				}
 			}
 			for _, name := range step.DropIndexes {
 				if skipped[name] {

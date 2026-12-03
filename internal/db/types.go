@@ -534,7 +534,6 @@ type Recurrence struct {
 	RRule               string          `json:"rrule"`
 	DTStart             string          `json:"dtstart"`
 	Timezone            string          `json:"timezone"`
-	FallbackTimezone    *string         `json:"fallback_timezone,omitempty"`
 	TemplateTitle       string          `json:"template_title"`
 	TemplateBody        string          `json:"template_body"`
 	TemplateOwner       *string         `json:"template_owner,omitempty"`

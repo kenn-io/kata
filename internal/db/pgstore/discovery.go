@@ -85,7 +85,7 @@ func (s *Store) ReadyIssues(
 			return nil, err
 		}
 		due, err := metadata.ScheduledOnDue(
-			string(issue.Metadata), at, filter.DefaultTimezone, recurrenceTimezone,
+			string(issue.Metadata), at, scheduleDefaultTimezone(recurrenceTimezone, filter.DefaultTimezone),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("ready issue %s schedule: %w", issue.UID, err)
@@ -180,7 +180,7 @@ func (s *Store) ReadyIssuesGlobal(ctx context.Context, limit int, filter db.Read
 		db.RecordExposedIssue(ctx, issue.ID)
 		due, err := metadata.ScheduledOnDue(
 			string(issue.Metadata), at,
-			filter.DefaultTimezone, recurrenceTimezone.String,
+			scheduleDefaultTimezone(recurrenceTimezone.String, filter.DefaultTimezone),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("ready global issue %s schedule: %w", issue.UID, err)
@@ -194,6 +194,13 @@ func (s *Store) ReadyIssuesGlobal(ctx context.Context, limit int, filter db.Read
 		}
 		return &db.ReadyGlobalIssue{Issue: issue, ProjectName: projectName}, nil
 	})
+}
+
+func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
+	if recurrenceTimezone != "" {
+		return recurrenceTimezone
+	}
+	return daemonTimezone
 }
 
 // IssueQualifiersByUIDs resolves stable issue UIDs to their current project

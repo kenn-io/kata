@@ -87,26 +87,6 @@ func TestScheduleCatchesUpAfterClockAdvances(t *testing.T) {
 	receive(t, done)
 }
 
-func TestScheduleRetriesUnavailableDirectory(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "012345abcdef")
-	exports := make(chan struct{}, 1)
-	s, err := New(Settings{Dir: root, StorageID: "012345abcdef", Interval: time.Hour, Keep: 2, Export: func(context.Context, string) error { exports <- struct{}{}; return nil }})
-	require.NoError(t, err)
-	clock := newFakeClock()
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	errs := make(chan error, 1)
-	go func() { s.Run(ctx, clock, func(err error) { errs <- err }); close(done) }()
-	require.Error(t, receive(t, errs))
-	_, err = os.Stat(dir)
-	require.True(t, os.IsNotExist(err))
-	require.NoError(t, safefileio.EnsurePrivateDir(dir))
-	clock.advance(t, time.Hour)
-	receive(t, exports)
-	cancel()
-	receive(t, done)
-}
 func receive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
 	select {

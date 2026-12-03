@@ -9,47 +9,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRecurrencePlanningTimezonePrecedence(t *testing.T) {
-	raw := `{"scheduled_on":"2026-05-18","deadline_on":"2026-05-20","timezone":"America/Los_Angeles"}`
-	_, zone, _, present, err := ScheduleFieldInstant(raw, "scheduled_on", "UTC", "Europe/Paris")
-	require.NoError(t, err)
-	require.True(t, present)
-	assert.Equal(t, "America/Los_Angeles", zone)
-	_, present, due, err := ScheduleFieldDue(raw, "scheduled_on", time.Date(2026, 5, 18, 3, 0, 0, 0, time.UTC), "UTC", "Europe/Paris")
-	require.NoError(t, err)
-	require.True(t, present)
-	assert.False(t, due)
-	displayZone := "UTC"
-	date, present, err := CalendarDate(`{"scheduled_on":"2026-05-18T00:30","timezone":"America/Los_Angeles"}`, "scheduled_on", &displayZone, "UTC", "Europe/Paris")
-	require.NoError(t, err)
-	require.True(t, present)
-	assert.Equal(t, "2026-05-18", date)
-	_, zone, _, _, err = ScheduleFieldInstant(`{"scheduled_on":"2026-05-18"}`, "scheduled_on", "UTC", "Europe/Paris")
-	require.NoError(t, err)
-	assert.Equal(t, "Europe/Paris", zone)
-	_, zone, _, _, err = ScheduleFieldInstant(raw, "deadline_on", "UTC", "Europe/Paris")
-	require.NoError(t, err)
-	assert.Equal(t, "America/Los_Angeles", zone)
-	_, zone, _, _, err = ScheduleFieldInstant(`{"deadline_on":"2026-05-20"}`, "deadline_on", "UTC", "Europe/Paris")
-	require.NoError(t, err)
-	assert.Equal(t, "UTC", zone)
-}
-
 func TestScheduleDateCarriesItsTimezone(t *testing.T) {
 	raw := `{"scheduled_on":"2026-01-15T09:00[Europe/Paris]","deadline_on":"2026-01-15[Asia/Tokyo]","timezone":"America/New_York"}`
-	_, zone, instant, present, err := ScheduleFieldInstant(raw, "scheduled_on", "UTC", "")
+	_, zone, instant, present, err := ScheduleFieldInstant(raw, "scheduled_on", "UTC")
 	require.NoError(t, err)
 	require.True(t, present)
 	assert.Equal(t, "Europe/Paris", zone)
 	assert.Equal(t, time.Date(2026, 1, 15, 8, 0, 0, 0, time.UTC), instant)
 
-	_, zone, instant, present, err = ScheduleFieldInstant(raw, "deadline_on", "UTC", "")
+	_, zone, instant, present, err = ScheduleFieldInstant(raw, "deadline_on", "UTC")
 	require.NoError(t, err)
 	require.True(t, present)
 	assert.Equal(t, "Asia/Tokyo", zone)
 	assert.Equal(t, time.Date(2026, 1, 14, 15, 0, 0, 0, time.UTC), instant)
 
-	_, present, due, err := ScheduleFieldDue(raw, "deadline_on", time.Date(2026, 1, 14, 18, 0, 0, 0, time.UTC), "UTC", "")
+	_, present, due, err := ScheduleFieldDue(raw, "deadline_on", time.Date(2026, 1, 14, 18, 0, 0, 0, time.UTC), "UTC")
 	require.NoError(t, err)
 	require.True(t, present)
 	assert.True(t, due)
@@ -58,11 +32,11 @@ func TestScheduleDateCarriesItsTimezone(t *testing.T) {
 func TestScheduledOnDueDateUsesIssueTimezone(t *testing.T) {
 	now := time.Date(2026, 9, 1, 0, 30, 0, 0, time.UTC)
 
-	due, err := ScheduledOnDue(`{"scheduled_on":"2026-09-01","timezone":"America/Los_Angeles"}`, now, "", "")
+	due, err := ScheduledOnDue(`{"scheduled_on":"2026-09-01","timezone":"America/Los_Angeles"}`, now, "")
 	require.NoError(t, err)
 	assert.False(t, due, "the scheduled local day has not started west of UTC")
 
-	due, err = ScheduledOnDue(`{"scheduled_on":"2026-09-01","timezone":"Asia/Tokyo"}`, now, "", "")
+	due, err = ScheduledOnDue(`{"scheduled_on":"2026-09-01","timezone":"Asia/Tokyo"}`, now, "")
 	require.NoError(t, err)
 	assert.True(t, due, "the scheduled local day has started east of UTC")
 }
@@ -71,11 +45,11 @@ func TestScheduledOnDueDateUsesDaemonTimezoneThenUTC(t *testing.T) {
 	now := time.Date(2026, 9, 1, 0, 30, 0, 0, time.UTC)
 	metadata := `{"scheduled_on":"2026-09-01"}`
 
-	due, err := ScheduledOnDue(metadata, now, "America/Los_Angeles", "")
+	due, err := ScheduledOnDue(metadata, now, "America/Los_Angeles")
 	require.NoError(t, err)
 	assert.False(t, due)
 
-	due, err = ScheduledOnDue(metadata, now, "", "")
+	due, err = ScheduledOnDue(metadata, now, "")
 	require.NoError(t, err)
 	assert.True(t, due)
 }
@@ -83,14 +57,13 @@ func TestScheduledOnDueDateUsesDaemonTimezoneThenUTC(t *testing.T) {
 func TestScheduledOnDueLocalTimeUsesTimezone(t *testing.T) {
 	now := time.Date(2026, 9, 1, 0, 30, 0, 0, time.UTC)
 
-	due, err := ScheduledOnDue(`{"scheduled_on":"2026-09-01T09:00","timezone":"Asia/Tokyo"}`, now, "", "")
+	due, err := ScheduledOnDue(`{"scheduled_on":"2026-09-01T09:00","timezone":"Asia/Tokyo"}`, now, "")
 	require.NoError(t, err)
 	assert.True(t, due)
 
 	due, err = ScheduledOnDue(
 		`{"scheduled_on":"2026-09-01T09:00","timezone":"America/Los_Angeles"}`,
 		now,
-		"",
 		"",
 	)
 	require.NoError(t, err)
@@ -100,13 +73,13 @@ func TestScheduledOnDueLocalTimeUsesTimezone(t *testing.T) {
 func TestScheduledOnDueLocalTimeUsesFirstInstantAfterDSTGap(t *testing.T) {
 	metadata := `{"scheduled_on":"2026-03-08T02:30","timezone":"America/New_York"}`
 
-	due, err := ScheduledOnDue(metadata, time.Date(2026, 3, 8, 6, 59, 59, 0, time.UTC), "", "")
+	due, err := ScheduledOnDue(metadata, time.Date(2026, 3, 8, 6, 59, 59, 0, time.UTC), "")
 	require.NoError(t, err)
 	assert.False(t, due)
 
 	// 02:30 does not exist on this day. The gate opens at 03:00 EDT, the first
 	// valid instant after the gap.
-	due, err = ScheduledOnDue(metadata, time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC), "", "")
+	due, err = ScheduledOnDue(metadata, time.Date(2026, 3, 8, 7, 0, 0, 0, time.UTC), "")
 	require.NoError(t, err)
 	assert.True(t, due)
 }
@@ -126,7 +99,7 @@ func TestScheduledOnDueLocalTimeStaysDueAcrossDSTOverlap(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			due, err := ScheduledOnDue(metadata, tt.now, "", "")
+			due, err := ScheduledOnDue(metadata, tt.now, "")
 			require.NoError(t, err)
 			assert.Equal(t, tt.due, due)
 		})
@@ -136,11 +109,11 @@ func TestScheduledOnDueLocalTimeStaysDueAcrossDSTOverlap(t *testing.T) {
 func TestScheduledOnDueLocalTimeUsesFirstInstantAfterSkippedDay(t *testing.T) {
 	metadata := `{"scheduled_on":"2011-12-30T12:00","timezone":"Pacific/Apia"}`
 
-	due, err := ScheduledOnDue(metadata, time.Date(2011, 12, 30, 9, 59, 59, 0, time.UTC), "", "")
+	due, err := ScheduledOnDue(metadata, time.Date(2011, 12, 30, 9, 59, 59, 0, time.UTC), "")
 	require.NoError(t, err)
 	assert.False(t, due)
 
-	due, err = ScheduledOnDue(metadata, time.Date(2011, 12, 30, 10, 0, 0, 0, time.UTC), "", "")
+	due, err = ScheduledOnDue(metadata, time.Date(2011, 12, 30, 10, 0, 0, 0, time.UTC), "")
 	require.NoError(t, err)
 	assert.True(t, due)
 }
@@ -162,7 +135,7 @@ func TestScheduledOnDueUTCInstant(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			raw, err := json.Marshal(map[string]string{"scheduled_on": tt.value, "timezone": tt.timezone})
 			require.NoError(t, err)
-			due, err := ScheduledOnDue(string(raw), now, "America/Los_Angeles", "")
+			due, err := ScheduledOnDue(string(raw), now, "America/Los_Angeles")
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantReady, due)
 		})
@@ -174,7 +147,6 @@ func TestScheduledOnDueRejectsNumericOffset(t *testing.T) {
 		`{"scheduled_on":"2026-09-01T14:30:00+14:00"}`,
 		time.Date(2026, 9, 1, 0, 30, 0, 0, time.UTC),
 		"UTC",
-		"",
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "UTC with Z")
@@ -185,14 +157,13 @@ func TestScheduledOnDueRejectsInvalidExplicitTimezone(t *testing.T) {
 		`{"scheduled_on":"2026-09-01","timezone":"Not/AZone"}`,
 		time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC),
 		"UTC",
-		"",
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Not/AZone")
 }
 
 func TestScheduledOnDueWithoutScheduleIsDue(t *testing.T) {
-	due, err := ScheduledOnDue(`{"timezone":"America/Los_Angeles"}`, time.Now(), "", "")
+	due, err := ScheduledOnDue(`{"timezone":"America/Los_Angeles"}`, time.Now(), "")
 	require.NoError(t, err)
 	assert.True(t, due)
 }
@@ -279,19 +250,19 @@ func TestScheduleFieldDueEvaluatesEitherPlanningField(t *testing.T) {
 	now := time.Date(2026, 9, 16, 9, 0, 0, 0, time.UTC)
 	raw := `{"scheduled_on":"2026-09-16T09:01","deadline_on":"2026-09-16T09:00"}`
 
-	value, present, due, err := ScheduleFieldDue(raw, "scheduled_on", now, "UTC", "")
+	value, present, due, err := ScheduleFieldDue(raw, "scheduled_on", now, "UTC")
 	require.NoError(t, err)
 	assert.Equal(t, "2026-09-16T09:01", value)
 	assert.True(t, present)
 	assert.False(t, due)
 
-	value, present, due, err = ScheduleFieldDue(raw, "deadline_on", now, "UTC", "")
+	value, present, due, err = ScheduleFieldDue(raw, "deadline_on", now, "UTC")
 	require.NoError(t, err)
 	assert.Equal(t, "2026-09-16T09:00", value)
 	assert.True(t, present)
 	assert.True(t, due)
 
-	value, present, due, err = ScheduleFieldDue(`{"timezone":"UTC"}`, "deadline_on", now, "", "")
+	value, present, due, err = ScheduleFieldDue(`{"timezone":"UTC"}`, "deadline_on", now, "")
 	require.NoError(t, err)
 	assert.Empty(t, value)
 	assert.False(t, present)
@@ -299,14 +270,14 @@ func TestScheduleFieldDueEvaluatesEitherPlanningField(t *testing.T) {
 }
 
 func TestScheduleFieldDueRejectsUnknownField(t *testing.T) {
-	_, _, _, err := ScheduleFieldDue(`{}`, "reminder_on", time.Now(), "UTC", "")
+	_, _, _, err := ScheduleFieldDue(`{}`, "reminder_on", time.Now(), "UTC")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "planning field")
 }
 
 func TestCalendarDateReadsTheNamedField(t *testing.T) {
 	raw := `{"scheduled_on":"2026-09-01","deadline_on":"2026-09-02"}`
-	date, present, err := CalendarDate(raw, "deadline_on", nil, "", "")
+	date, present, err := CalendarDate(raw, "deadline_on", nil, "")
 	require.NoError(t, err)
 	assert.True(t, present)
 	assert.Equal(t, "2026-09-02", date)
@@ -314,12 +285,12 @@ func TestCalendarDateReadsTheNamedField(t *testing.T) {
 
 func TestCalendarDateIgnoresAnUnreadableSiblingField(t *testing.T) {
 	raw := `{"scheduled_on":42,"deadline_on":"2026-11-02"}`
-	date, present, err := CalendarDate(raw, "deadline_on", nil, "", "")
+	date, present, err := CalendarDate(raw, "deadline_on", nil, "")
 	require.NoError(t, err)
 	assert.True(t, present)
 	assert.Equal(t, "2026-11-02", date)
 
-	_, _, err = CalendarDate(raw, "scheduled_on", nil, "", "")
+	_, _, err = CalendarDate(raw, "scheduled_on", nil, "")
 	require.Error(t, err)
 }
 
@@ -330,7 +301,7 @@ func TestScheduleDueCutoffCoversEveryZone(t *testing.T) {
 		for _, value := range []string{"2026-09-17", "2026-09-17T00:00", "2026-09-17T00:00:00"} {
 			raw, err := json.Marshal(map[string]string{"scheduled_on": value, "timezone": "Etc/GMT+12"})
 			require.NoError(t, err)
-			_, _, at, present, err := ScheduleFieldInstant(string(raw), "scheduled_on", "UTC", "")
+			_, _, at, present, err := ScheduleFieldInstant(string(raw), "scheduled_on", "UTC")
 			require.NoError(t, err)
 			require.True(t, present)
 			require.Equal(t, now.Add(36*time.Hour), at)
@@ -348,7 +319,7 @@ func TestScheduleDueCutoffCoversEveryZone(t *testing.T) {
 			for _, field := range []string{"scheduled_on", "deadline_on"} {
 				raw, err := json.Marshal(map[string]string{field: value})
 				require.NoError(t, err)
-				_, present, due, err := ScheduleFieldDue(string(raw), field, now, "UTC", "")
+				_, present, due, err := ScheduleFieldDue(string(raw), field, now, "UTC")
 				require.NoError(t, err)
 				require.True(t, present)
 				if due {
@@ -373,7 +344,7 @@ func TestScheduleDueCutoffCoversEveryZone(t *testing.T) {
 					for _, field := range []string{"scheduled_on", "deadline_on"} {
 						raw, err := json.Marshal(map[string]string{field: value, "timezone": zone})
 						require.NoError(t, err)
-						_, present, due, err := ScheduleFieldDue(string(raw), field, now, "UTC", "")
+						_, present, due, err := ScheduleFieldDue(string(raw), field, now, "UTC")
 						require.NoError(t, err)
 						require.True(t, present)
 						if due {

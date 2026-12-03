@@ -1,7 +1,6 @@
 package rootbridge
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 	_ "time/tzdata"
@@ -11,42 +10,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/connector"
 )
-
-type recurrenceZoneStore struct {
-	db.Storage
-	zone string
-}
-
-func (s recurrenceZoneStore) GetRecurrenceByID(_ context.Context, _ int64) (db.Recurrence, error) {
-	return db.Recurrence{Timezone: s.zone}, nil
-}
-
-func TestReadCanonicalKataFieldUsesRecurrenceTimezone(t *testing.T) {
-	id := int64(1)
-	store := recurrenceZoneStore{zone: "America/New_York"}
-	codecs := fieldCodecsForTimezone(func() string { return "Europe/Paris" })
-	for _, tc := range []struct {
-		field, metadata, want string
-	}{
-		{"scheduled_on", `{"scheduled_on":"2026-08-20T09:30"}`, "America/New_York"},
-		{"scheduled_on", `{"scheduled_on":"2026-08-20T09:30","timezone":"Asia/Tokyo"}`, "Asia/Tokyo"},
-		{"scheduled_on", `{"scheduled_on":"2026-08-20T09:30[Asia/Tokyo]"}`, "Asia/Tokyo"},
-		{"deadline_on", `{"deadline_on":"2026-08-20T09:30"}`, "Europe/Paris"},
-		{"deadline_on", `{"deadline_on":"2026-08-20T09:30","timezone":"Asia/Tokyo"}`, "Asia/Tokyo"},
-	} {
-		t.Run(tc.field+tc.want, func(t *testing.T) {
-			issue := db.Issue{RecurrenceID: &id, Metadata: db.JSONBlob(tc.metadata)}
-			value, err := readCanonicalKataField(t.Context(), store, codecs[tc.field], issue, db.ExternalFieldMapping{KataField: tc.field, AcceptedKinds: []string{"local_datetime"}})
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, value.Timezone)
-		})
-	}
-
-	codec := fieldCodecsForTimezone(func() string { return "" })["deadline_on"]
-	value, err := readCanonicalKataField(t.Context(), store, codec, db.Issue{RecurrenceID: &id, Metadata: db.JSONBlob(`{"deadline_on":"2026-08-20T09:30"}`)}, db.ExternalFieldMapping{KataField: "deadline_on", AcceptedKinds: []string{"local_datetime"}})
-	require.NoError(t, err)
-	assert.Equal(t, "UTC", value.Timezone)
-}
 
 func TestScheduleCodecsAreRegistered(t *testing.T) {
 	for _, key := range []string{"scheduled_on", "deadline_on"} {

@@ -801,13 +801,9 @@
       initial_issue_ref: input.initialIssueRef,
       rrule: input.rrule,
       dtstart: input.dtstart,
-      ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
-      ...(input.fallbackTimezone === undefined
-        ? {}
-        : { fallback_timezone: input.fallbackTimezone }),
+      timezone: input.timezone ?? (await resolveRecurrenceTimezone(input.fallbackTimezone)),
       template: recurrenceTemplate(input.template),
     }
-    await resolveRecurrenceFallback(body)
     const accepted = await runMutation({ draft: input }, (context) =>
       createRecurrenceRequest(
         { projectId: projectID },
@@ -827,9 +823,9 @@
     if (input.rrule !== undefined) body.rrule = input.rrule
     if (input.dtstart !== undefined) body.dtstart = input.dtstart
     if (input.timezone !== undefined) body.timezone = input.timezone
-    if (input.fallbackTimezone !== undefined) body.fallback_timezone = input.fallbackTimezone
+    if (input.fallbackTimezone !== undefined)
+      body.timezone = await resolveRecurrenceTimezone(input.fallbackTimezone)
     if (input.template !== undefined) body.template = recurrenceTemplateUpdate(input.template)
-    await resolveRecurrenceFallback(body)
     const accepted = await runMutation({ draft: input, revision: etag }, (context) =>
       patchRecurrenceRequest(
         { projectId: recurrence.project_id, recurrenceUid: recurrence.uid },
@@ -850,26 +846,12 @@
     throw new Error(mutationMessage(mutationState) ?? 'Could not update recurrence.')
   }
 
-  async function resolveRecurrenceFallback(
-    body: CreateRecurrenceRequestBody | PatchRecurrenceRequestBody,
-  ): Promise<void> {
-    if (body.fallback_timezone === undefined) return
+  async function resolveRecurrenceTimezone(localZone?: string): Promise<string> {
     const daemonID = activeDaemonID
     const response = await health()
-    const version = response.status === 200 ? response.data.api_schema_version : undefined
-    const parts =
-      typeof version === 'string'
-        ? /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version)
-        : null
-    if (!parts || daemonID !== activeDaemonID)
-      throw new Error('Could not determine daemon API version.')
-    if (
-      Number(parts[1]) === 0 &&
-      (Number(parts[2]) < 80 || (Number(parts[2]) === 80 && Number(parts[3]) === 0 && parts[4]))
-    ) {
-      body.timezone = body.fallback_timezone
-      delete body.fallback_timezone
-    }
+    if (daemonID !== activeDaemonID) throw new Error('Daemon changed while saving.')
+    const zone = response.status === 200 ? response.data.default_timezone : undefined
+    return zone && zone !== 'Local' ? zone : localZone && localZone !== 'Local' ? localZone : 'UTC'
   }
 
   async function deleteRecurrence(recurrence: KataRecurrence): Promise<void> {

@@ -1855,7 +1855,7 @@ func (d *Store) closeIssueGuarded(
 	}
 	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
 		if _, err := d.materializeNextTx(ctx, tx, *issue.RecurrenceID,
-			*issue.OccurrenceKey, p.Actor, p.DefaultTimezone); err != nil {
+			*issue.OccurrenceKey, p.Actor); err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
 		}
 		generated, err := eventsAfterTx(ctx, tx, lastEventID)
@@ -2579,7 +2579,7 @@ func (d *Store) ReadyIssues(ctx context.Context, projectID int64, limit int, fil
 			return nil, err
 		}
 		due, err := metadata.ScheduledOnDue(
-			string(i.Metadata), at, filter.DefaultTimezone, recurrenceTimezone,
+			string(i.Metadata), at, scheduleDefaultTimezone(recurrenceTimezone, filter.DefaultTimezone),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("ready issue %s schedule: %w", i.UID, err)
@@ -2686,7 +2686,7 @@ func (d *Store) ReadyIssuesGlobal(ctx context.Context, limit int, filter db.Read
 			return nil, fmt.Errorf("scan ready global issue: %w", err)
 		}
 		due, err := metadata.ScheduledOnDue(
-			string(r.Metadata), at, filter.DefaultTimezone, recurrenceTimezone.String,
+			string(r.Metadata), at, scheduleDefaultTimezone(recurrenceTimezone.String, filter.DefaultTimezone),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("ready global issue %s schedule: %w", r.UID, err)
@@ -2707,6 +2707,13 @@ func (d *Store) ReadyIssuesGlobal(ctx context.Context, limit int, filter db.Read
 		}
 	}
 	return out, rows.Err()
+}
+
+func scheduleDefaultTimezone(recurrenceTimezone, daemonTimezone string) string {
+	if recurrenceTimezone != "" {
+		return recurrenceTimezone
+	}
+	return daemonTimezone
 }
 
 func (d *Store) insertEventTx(ctx context.Context, tx *sql.Tx, in eventInsert) (db.Event, error) {

@@ -276,10 +276,6 @@ func indexOnlySource(t *testing.T, version int) string {
 			}
 		}
 	}
-	if version < 57 {
-		_, err = source.ExecContext(t.Context(), `ALTER TABLE recurrences DROP COLUMN fallback_timezone`)
-		require.NoError(t, err)
-	}
 	_, err = source.ExecContext(t.Context(), `UPDATE meta SET value=? WHERE key='schema_version'`, version)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())

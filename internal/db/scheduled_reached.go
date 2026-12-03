@@ -47,8 +47,8 @@ func EnsureScheduledReachedFloorTx(ctx context.Context, tx *sql.Tx, at time.Time
 // value is at or after floor, the time this database first swept for reached
 // schedules. Overdue schedules from before an upgrade therefore stay silent.
 // A zero floor records every reached date.
-func PlanScheduledReached(current jsontext.Value, now, floor time.Time, defaultTimezone, recurrenceTimezone string, history []Event) (*IssuePlanningDate, error) {
-	value, timezone, instant, present, err := metadata.ScheduleFieldInstant(string(current), "scheduled_on", defaultTimezone, recurrenceTimezone)
+func PlanScheduledReached(current jsontext.Value, now, floor time.Time, defaultTimezone string, history []Event) (*IssuePlanningDate, error) {
+	value, timezone, instant, present, err := metadata.ScheduleFieldInstant(string(current), "scheduled_on", defaultTimezone)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate scheduled_on: %w", err)
 	}

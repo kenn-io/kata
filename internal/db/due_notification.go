@@ -20,14 +20,14 @@ type dueNotificationSource struct {
 
 // PlanDueNotification returns an ordinary issue metadata patch. An empty map
 // means the issue's current inbox state already matches its planning dates.
-// A linked recurrence supplies the scheduled zone.
+// Only scheduled dates use scheduledDefaultTimezone's recurrence fallback.
 func PlanDueNotification(
 	current jsontext.Value,
 	owner string,
 	author string,
 	now time.Time,
 	defaultTimezone string,
-	recurrenceTimezone string,
+	scheduledDefaultTimezone string,
 	history []Event,
 ) (map[string]jsontext.Value, error) {
 	recipient := owner
@@ -47,8 +47,12 @@ func PlanDueNotification(
 	}
 	sources := make([]dueNotificationSource, 0, 2)
 	for _, kind := range []notification.Kind{notification.Scheduled, notification.Deadline} {
+		timezone := defaultTimezone
+		if kind == notification.Scheduled {
+			timezone = scheduledDefaultTimezone
+		}
 		value, present, due, err := metadata.ScheduleFieldDue(
-			string(current), string(kind), now, defaultTimezone, recurrenceTimezone,
+			string(current), string(kind), now, timezone,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("evaluate %s: %w", kind, err)

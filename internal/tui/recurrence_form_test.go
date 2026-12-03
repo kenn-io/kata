@@ -143,12 +143,13 @@ func TestRecurrenceFormOpensPrefilledFromDetail(t *testing.T) {
 		assert.Equal(t, "2026-11-02", start)
 		assert.Equal(t, "Europe/Paris", zone)
 	})
-	t.Run("inherited recurrence shows a blank zone", func(t *testing.T) {
+	t.Run("blank zone uses the daemon default", func(t *testing.T) {
 		h := newRecurrenceHarness(t, viewDetail)
-		h.startBehindTheTUI("FREQ=WEEKLY", "2026-11-16", "")
+
 		h.open()
+
 		_, _, zone := h.values()
-		require.Empty(t, zone)
+		assert.Empty(t, zone)
 	})
 	t.Run("existing recurrence shows its rule, start and zone", func(t *testing.T) {
 		h := newRecurrenceHarness(t, viewDetail)
@@ -186,27 +187,6 @@ func TestRecurrenceFormStartsAndChangesARecurrence(t *testing.T) {
 	require.Len(t, changed, 1)
 	assert.Equal(t, recs[0].UID, changed[0].UID, "a change keeps the recurrence")
 	assert.Equal(t, "FREQ=DAILY", changed[0].RRule)
-}
-
-func TestRecurrenceFormClearZoneUsesDefault(t *testing.T) {
-	t.Run("change existing", func(t *testing.T) {
-		h := newRecurrenceHarness(t, viewDetail)
-		h.startBehindTheTUI("FREQ=WEEKLY", "2026-11-16", "Europe/Paris")
-		h.open()
-		h.fill("FREQ=WEEKLY", "2026-11-16", "")
-		h.save()
-		require.True(t, h.rows()[0].Inherits)
-	})
-	t.Run("start from issue zone", func(t *testing.T) {
-		h := newRecurrenceHarness(t, viewDetail)
-		h.patchDaemon(map[string]string{"timezone": "Europe/Paris"})
-		h.reload()
-		h.open()
-		h.fill("FREQ=WEEKLY", "2026-11-16", "")
-		h.save()
-		require.True(t, h.rows()[0].Inherits)
-		require.Equal(t, "Asia/Tokyo", h.rows()[0].Timezone)
-	})
 }
 
 func TestRecurrenceFormBlankRuleStops(t *testing.T) {
@@ -421,7 +401,7 @@ func TestRecurrenceSaveUpdatesUndo(t *testing.T) {
 			h.refreshDetail()
 			require.Len(t, h.m.undoHistory.entries, 1)
 			if noop {
-				h.startBehindTheTUI("FREQ=WEEKLY;BYDAY=MO", "2026-11-09", "")
+				h.startBehindTheTUI("FREQ=WEEKLY;BYDAY=MO", "2026-11-09", "Europe/Paris")
 			}
 			h.open()
 			if noop {

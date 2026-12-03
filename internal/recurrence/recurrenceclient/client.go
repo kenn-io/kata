@@ -18,7 +18,6 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
-	"golang.org/x/mod/semver"
 )
 
 // CronProgressPrefix starts the metadata keys a native cron job writes on the
@@ -55,7 +54,6 @@ type View struct {
 	RRule             string  `json:"rrule"`
 	DTStart           string  `json:"dtstart"`
 	Timezone          string  `json:"timezone"`
-	Inherits          bool    `json:"-"`
 	NextOccurrenceKey *string `json:"next_occurrence_key"`
 	Revision          int64   `json:"revision"`
 }
@@ -68,10 +66,9 @@ func (r *View) Zone() string {
 	return r.Timezone
 }
 
-// Terms is what a start or a change writes. A start with no Zone takes the
-// daemon's default zone, then FallbackZone, the caller's own.
+// Terms is what a start or a change writes.
 type Terms struct {
-	Rule, Start, Zone, FallbackZone, Actor string
+	Rule, Start, Zone, Actor string
 }
 
 // Template is the issue a recurrence is built from: its title, body,
@@ -112,17 +109,17 @@ func TemplateFromShow(showBody []byte) (Template, error) {
 // ETag is the If-Match value for a revision.
 func ETag(revision int64) string { return fmt.Sprintf(`"rev-%d"`, revision) }
 
-// ErrLocalZone is what ResolveZone returns for "Local".
+// ErrLocalZone reports a zone that depends on the caller host.
 var ErrLocalZone = errors.New(`"Local" is not an IANA zone`)
 
-// ResolveZone picks the zone a recurrence names: the caller's explicit zone,
+// ResolveZone picks the zone for a recurrence: the caller's explicit zone,
 // then the zone the recurrence already has, then the issue's timezone
-// metadata. It returns "" when none names one, so the daemon applies its
-// default. A change must not fall back to the issue's metadata before the
-// recurrence's zone: the PATCH leaves the issue's metadata alone, so it goes
-// stale after the first change. "Local" is never a zone the daemon can
-// resolve the same way on every host, so it is never returned.
-func ResolveZone(explicit, recurrenceZone, issueZone string) (string, error) {
+// metadata, then the daemon default, the caller's zone, and UTC. A change
+// must not fall back to the issue's metadata before the recurrence's zone: the PATCH leaves the issue's
+// metadata alone, so it goes stale after the first change. "Local" is never a
+// zone the daemon can resolve the same way on every host, so it is never
+// returned.
+func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZone func() string) (string, error) {
 	for _, zone := range []string{strings.TrimSpace(explicit), recurrenceZone, issueZone} {
 		if zone == "" {
 			continue
@@ -132,7 +129,13 @@ func ResolveZone(explicit, recurrenceZone, issueZone string) (string, error) {
 		}
 		return zone, nil
 	}
-	return "", nil
+	if zone := strings.TrimSpace(daemonZone); zone != "" && zone != "Local" {
+		return zone, nil
+	}
+	if zone := localZone(); zone != "" && zone != "Local" {
+		return zone, nil
+	}
+	return "UTC", nil
 }
 
 // DefaultLocaltimePath is the system zone link.
@@ -216,7 +219,7 @@ func List(ctx context.Context, api *generated.Client, projectID int64) ([]View, 
 	for _, rec := range response.JSON200.Recurrences {
 		rows = append(rows, View{
 			ID: rec.ID, UID: rec.UID, RRule: rec.Rrule, DTStart: rec.Dtstart,
-			Timezone: rec.Timezone, Inherits: rec.FallbackTimezone != nil, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
+			Timezone: rec.Timezone, NextOccurrenceKey: rec.NextOccurrenceKey, Revision: rec.Revision,
 		})
 	}
 	return rows, nil
@@ -246,15 +249,11 @@ func Active(ctx context.Context, api *generated.Client, projectID int64, id *int
 // revision inside the transaction that moves its date.
 func Start(ctx context.Context, api *generated.Client, projectID int64, ref string, tpl Template, terms Terms, ifMatch *string) error {
 	body := tpl.Body
-	zone, fallbackZone, err := startZone(ctx, api, terms)
-	if err != nil {
-		return err
-	}
 	response, callErr := api.CreateRecurrenceWithResponse(ctx, &generated.CreateRecurrenceRequestOptions{
 		PathParams: &generated.CreateRecurrencePath{ProjectID: projectID},
 		Header:     &generated.CreateRecurrenceHeaders{IfMatch: ifMatch},
 		Body: &generated.CreateRecurrenceBody{
-			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: optionalZone(zone), FallbackTimezone: optionalZone(fallbackZone), InitialIssueRef: &ref,
+			Actor: &terms.Actor, Rrule: terms.Rule, Dtstart: terms.Start, Timezone: terms.Zone, InitialIssueRef: &ref,
 			Template: generated.RecurrenceTemplateInput{
 				Title: tpl.Title, Body: &body, Priority: tpl.Priority, Labels: tpl.Labels,
 			},
@@ -266,46 +265,14 @@ func Start(ctx context.Context, api *generated.Client, projectID int64, ref stri
 	return statusErr(response.StatusCode, response.Body, response.HTTPResponse, callErr)
 }
 
-func startZone(ctx context.Context, api *generated.Client, terms Terms) (string, string, error) {
-	if terms.Zone != "" {
-		return terms.Zone, "", nil
-	}
-	health, err := api.Health(ctx)
-	if err != nil {
-		return "", "", fmt.Errorf("check daemon API version: %w", err)
-	}
-	if health.APISchemaVersion == nil || !semver.IsValid("v"+*health.APISchemaVersion) {
-		return "", "", errors.New("could not determine daemon API version")
-	}
-	if semver.Compare("v"+*health.APISchemaVersion, "v0.80.0") < 0 {
-		if terms.FallbackZone == "" {
-			return "", "", errors.New("no timezone known for this recurrence; pass --timezone")
-		}
-		return terms.FallbackZone, "", nil
-	}
-	return "", terms.FallbackZone, nil
-}
-
 // Change rewrites the rule, start and zone of current, guarded on the
 // revision current carries.
 func Change(ctx context.Context, api *generated.Client, projectID int64, current View, terms Terms) (bool, error) {
-	zone, fallbackZone := terms.Zone, ""
-	var fallback *string
-	if zone == "" && !current.Inherits {
-		var err error
-		zone, fallbackZone, err = startZone(ctx, api, terms)
-		if err != nil {
-			return false, err
-		}
-	}
-	if zone == "" && !current.Inherits {
-		fallback = &fallbackZone
-	}
 	tag := ETag(current.Revision)
 	response, callErr := api.PatchRecurrenceWithResponse(ctx, &generated.PatchRecurrenceRequestOptions{
 		PathParams: &generated.PatchRecurrencePath{ProjectID: projectID, RecurrenceUID: current.UID},
 		Header:     &generated.PatchRecurrenceHeaders{IfMatch: &tag},
-		Body:       &generated.PatchRecurrenceBody{Actor: &terms.Actor, Rrule: &terms.Rule, Dtstart: &terms.Start, Timezone: optionalZone(zone), FallbackTimezone: fallback},
+		Body:       &generated.PatchRecurrenceBody{Actor: &terms.Actor, Rrule: &terms.Rule, Dtstart: &terms.Start, Timezone: &terms.Zone},
 	})
 	if response == nil {
 		return false, callErr
@@ -330,9 +297,11 @@ func Stop(ctx context.Context, api *generated.Client, projectID int64, current V
 	return statusErr(response.StatusCode, response.Body, response.HTTPResponse, callErr)
 }
 
-func optionalZone(zone string) *string {
-	if zone == "" {
-		return nil
+// DaemonZone returns the saved zone when the daemon advertises one.
+func DaemonZone(ctx context.Context, api *generated.Client) string {
+	health, err := api.Health(ctx)
+	if err == nil && health.DefaultTimezone != nil {
+		return *health.DefaultTimezone
 	}
-	return &zone
+	return ""
 }

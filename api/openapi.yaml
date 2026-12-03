@@ -1007,9 +1007,6 @@ components:
           type: string
         dtstart:
           type: string
-        fallback_timezone:
-          description: The caller's own IANA time zone, used when timezone is omitted and the daemon has no default.
-          type: string
         initial_issue_ref:
           type: string
         rrule:
@@ -1017,11 +1014,12 @@ components:
         template:
           $ref: "#/components/schemas/RecurrenceTemplateInput"
         timezone:
-          description: IANA time zone such as America/New_York or UTC. Omit to use the daemon default. Local is rejected because it depends on the daemon host.
+          description: IANA time zone such as America/New_York or UTC. Local is rejected because it depends on the daemon host.
           type: string
       required:
         - rrule
         - dtstart
+        - timezone
         - template
       type: object
     CreateRecurrenceResponseBody:
@@ -3395,6 +3393,8 @@ components:
           type: string
         db_path:
           type: string
+        default_timezone:
+          type: string
         docbank:
           $ref: "#/components/schemas/DocbankHealth"
         embeddings:
@@ -5352,9 +5352,6 @@ components:
           type: string
         dtstart:
           type: string
-        fallback_timezone:
-          description: Sent without timezone to move the recurrence to the daemon's default time zone. This caller's own IANA zone applies when the daemon has no default.
-          type: string
         rrule:
           type: string
         template:
@@ -6250,8 +6247,6 @@ components:
           format: date-time
           type: string
         dtstart:
-          type: string
-        fallback_timezone:
           type: string
         id:
           format: int64

@@ -103,15 +103,16 @@ func (d *Store) reconcileDueNotification(ctx context.Context, in db.ReconcileDue
 	if issue.Owner != nil {
 		owner = *issue.Owner
 	}
+	scheduledTimezone := scheduleDefaultTimezone(recurrenceTimezone, in.DefaultTimezone)
 	var reached *db.IssuePlanningDate
 	if floor := in.ScheduledReachedFloor; floor != nil {
-		if reached, err = db.PlanScheduledReached(jsontext.Value(issue.Metadata), in.Now, *floor, in.DefaultTimezone, recurrenceTimezone, history); err != nil {
+		if reached, err = db.PlanScheduledReached(jsontext.Value(issue.Metadata), in.Now, *floor, scheduledTimezone, history); err != nil {
 			return out, err
 		}
 	}
 	patch, err := db.PlanDueNotification(
 		jsontext.Value(issue.Metadata), owner, issue.Author, in.Now,
-		in.DefaultTimezone, recurrenceTimezone, history,
+		in.DefaultTimezone, scheduledTimezone, history,
 	)
 	if err != nil {
 		// The reached event needs no recipient, so record it regardless.

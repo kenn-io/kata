@@ -201,7 +201,8 @@ CREATE TABLE recurrences (
   revision               INTEGER NOT NULL DEFAULT 1,
   created_at             DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at             DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  deleted_at             DATETIME, fallback_timezone TEXT);
+  deleted_at             DATETIME
+);
 
 CREATE INDEX recurrences_project ON recurrences(project_id)
   WHERE deleted_at IS NULL;

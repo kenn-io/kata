@@ -101,7 +101,7 @@ func TestRowPlanningDatesResolveInIssueThenDefaultThenUTC(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			scheduledOn, deadlineOn := RowPlanningDates(tt.raw, tt.scheduledZone, tt.deadlineZone, "")
+			scheduledOn, deadlineOn := RowPlanningDates(tt.raw, tt.scheduledZone, tt.deadlineZone)
 			assert.Equal(t, tt.wantScheduledOn, scheduledOn)
 			assert.Equal(t, tt.wantDeadlineOn, deadlineOn)
 		})
@@ -109,21 +109,21 @@ func TestRowPlanningDatesResolveInIssueThenDefaultThenUTC(t *testing.T) {
 }
 
 func TestRowPlanningDatesOmitsOnlyTheUnreadableField(t *testing.T) {
-	scheduledOn, deadlineOn := RowPlanningDates(`{"scheduled_on":"next tuesday","deadline_on":"2026-11-02"}`, "", "", "")
+	scheduledOn, deadlineOn := RowPlanningDates(`{"scheduled_on":"next tuesday","deadline_on":"2026-11-02"}`, "", "")
 	assert.Empty(t, scheduledOn)
 	assert.Equal(t, "2026-11-02", deadlineOn)
 
-	scheduledOn, deadlineOn = RowPlanningDates(`{"scheduled_on":"2026-10-29","timezone":"Mars/Base","deadline_on":"2026-10-29T23:30:00Z"}`, "", "", "")
+	scheduledOn, deadlineOn = RowPlanningDates(`{"scheduled_on":"2026-10-29","timezone":"Mars/Base","deadline_on":"2026-10-29T23:30:00Z"}`, "", "")
 	assert.Equal(t, "2026-10-29", scheduledOn)
 	assert.Empty(t, deadlineOn, "an unknown issue zone cannot place an instant")
 }
 
 func TestRowPlanningDatesKeepsAValidDateBesideANonStringOne(t *testing.T) {
-	scheduledOn, deadlineOn := RowPlanningDates(`{"scheduled_on":42,"deadline_on":"2026-11-02"}`, "", "", "")
+	scheduledOn, deadlineOn := RowPlanningDates(`{"scheduled_on":42,"deadline_on":"2026-11-02"}`, "", "")
 	assert.Empty(t, scheduledOn)
 	assert.Equal(t, "2026-11-02", deadlineOn)
 
-	scheduledOn, deadlineOn = RowPlanningDates(`{"scheduled_on":"2026-10-29","deadline_on":["x"]}`, "", "", "")
+	scheduledOn, deadlineOn = RowPlanningDates(`{"scheduled_on":"2026-10-29","deadline_on":["x"]}`, "", "")
 	assert.Equal(t, "2026-10-29", scheduledOn)
 	assert.Empty(t, deadlineOn)
 }

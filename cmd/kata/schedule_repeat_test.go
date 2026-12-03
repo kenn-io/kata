@@ -16,51 +16,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
 type recurrenceRow struct {
 	recurrenceView
-	FallbackTimezone *string  `json:"fallback_timezone"`
 	TemplateTitle    string   `json:"template_title"`
 	TemplateBody     string   `json:"template_body"`
 	TemplateOwner    *string  `json:"template_owner"`
 	TemplatePriority *int64   `json:"template_priority"`
 	TemplateLabels   []string `json:"template_labels"`
-}
-
-func TestScheduleRepeatChangeKeepsInheritedTimezone(t *testing.T) {
-	isolateCallerZone(t)
-	t.Setenv("TZ", "America/New_York")
-	env, dir, pid := setupCLIWorkspace(t)
-	ref := createIssue(t, env, pid, "inherited repeat")
-	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY")
-	before := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, before, 1)
-	require.NotNil(t, before[0].FallbackTimezone)
-	t.Setenv("TZ", "Asia/Tokyo")
-	runCLI(t, env, dir, "schedule", ref, "2026-11-09", "--repeat", "FREQ=DAILY")
-	after := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, after, 1)
-	require.Equal(t, before[0].FallbackTimezone, after[0].FallbackTimezone)
-}
-
-func TestScheduleRepeatChangesInheritedLocalTimezone(t *testing.T) {
-	isolateCallerZone(t)
-	env, dir, pid := setupCLIWorkspaceOptions(t, func(cfg *daemon.ServerConfig) { cfg.DefaultTimezone = "Local" })
-	ref := createIssue(t, env, pid, "inherited local repeat")
-	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=WEEKLY")
-	before := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, before, 1)
-	require.NotNil(t, before[0].FallbackTimezone)
-	runCLI(t, env, dir, "schedule", ref, "2026-11-09", "--repeat", "FREQ=DAILY")
-	after := listRecurrencesViaHTTP(t, env, pid)
-	require.Len(t, after, 1)
-	assert.Equal(t, "Local", after[0].Timezone)
-	assert.Equal(t, before[0].FallbackTimezone, after[0].FallbackTimezone)
-	assert.Equal(t, "FREQ=DAILY", after[0].RRule)
 }
 
 func TestScheduleRepeatPriorityLabelRecovery(t *testing.T) {
@@ -261,14 +227,28 @@ func TestScheduleRepeatJSONOutput(t *testing.T) {
 	assert.Equal(t, "Asia/Tokyo", changedRec.Timezone)
 }
 
-func TestScheduleRepeatRefusesLocalTimezoneFlag(t *testing.T) {
+func TestScheduleRepeatDefaultsToUTCWhenNoZoneIsKnown(t *testing.T) {
+	isolateCallerZone(t)
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "no zone anywhere")
+	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
+	recurrences := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, recurrences, 1)
+	assert.Equal(t, "UTC", recurrences[0].Timezone)
+}
+
+func TestScheduleRepeatNeverSendsLocal(t *testing.T) {
+	isolateCallerZone(t)
+	t.Setenv("TZ", "Local")
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "local zone")
-
-	_, stderr, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
+	_, _, err := runCLIWithErr(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY", "--timezone", "Local")
 	_ = requireCLIError(t, err, ExitValidation)
-	assert.Contains(t, stderr, "--timezone")
 	assert.Empty(t, listRecurrencesViaHTTP(t, env, pid))
+	runCLI(t, env, dir, "schedule", ref, "2026-11-02", "--repeat", "FREQ=DAILY")
+	recurrences := listRecurrencesViaHTTP(t, env, pid)
+	require.Len(t, recurrences, 1)
+	assert.Equal(t, "UTC", recurrences[0].Timezone)
 }
 
 func TestScheduleRepeatChangesAnExistingRecurrence(t *testing.T) {

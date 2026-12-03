@@ -162,7 +162,7 @@ func (d *Store) ExportRecurrences(ctx context.Context, f db.ExportFilter) iter.S
 	                 next_occurrence_key, last_materialized_uid,
 	                 author, revision,
 	                 CAST(created_at AS TEXT), CAST(updated_at AS TEXT),
-	                 CAST(deleted_at AS TEXT), fallback_timezone
+	                 CAST(deleted_at AS TEXT)
 	          FROM recurrences`
 	var clauses []string
 	var args []any
@@ -187,7 +187,7 @@ func (d *Store) ExportRecurrences(ctx context.Context, f db.ExportFilter) iter.S
 				&labels, &metadata,
 				&rec.NextOccurrenceKey, &rec.LastMaterializedUID,
 				&rec.Author, &rec.Revision,
-				&rec.CreatedAt, &rec.UpdatedAt, &rec.DeletedAt, &rec.FallbackTimezone); err != nil {
+				&rec.CreatedAt, &rec.UpdatedAt, &rec.DeletedAt); err != nil {
 				return db.RecurrenceExport{}, scanError("recurrence", err)
 			}
 			if !jsontext.Value([]byte(labels)).IsValid() {

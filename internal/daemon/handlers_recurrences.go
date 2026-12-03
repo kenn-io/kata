@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -107,8 +106,6 @@ func activeRecurrenceByUID(
 
 func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
-		unlock := cfg.lockTimezone()
-		defer unlock()
 		actor, err := attributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
@@ -119,9 +116,6 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 		if err := rejectPriorityLabels(in.Body.Template.Labels, "remove the priority label from the issue or template and set the template priority"); err != nil {
 			return nil, err
 		}
-		// A repeat that names no zone takes the daemon default, then the
-		// caller's own zone, then UTC.
-		timezone := cmp.Or(in.Body.Timezone, cfg.defaultTimezone(), in.Body.FallbackTimezone, "UTC")
 		if in.Body.Timezone == "Local" {
 			return nil, api.NewError(400, "validation",
 				"timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
@@ -131,7 +125,7 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 			Actor:     actor,
 			Rule:      in.Body.RRule,
 			DTStart:   in.Body.DTStart,
-			Timezone:  timezone,
+			Timezone:  in.Body.Timezone,
 			Template: db.RecurrenceTemplate{
 				Title:    in.Body.Template.Title,
 				Body:     in.Body.Template.Body,
@@ -140,16 +134,6 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 				Labels:   in.Body.Template.Labels,
 				Metadata: jsontext.Value(in.Body.Template.Metadata),
 			},
-		}
-		if in.Body.Timezone == "" {
-			fallback := cmp.Or(in.Body.FallbackTimezone, "UTC")
-			if fallback == "Local" {
-				return nil, api.NewError(400, "validation", "fallback_timezone: use an IANA time zone", "", nil)
-			}
-			if _, err := db.ValidateRecurrenceCore(in.Body.RRule, in.Body.DTStart, fallback); err != nil {
-				return nil, api.NewError(400, "validation", err.Error(), "", nil)
-			}
-			createInput.FallbackTimezone = &fallback
 		}
 		var ifMatchRev *int64
 		if in.IfMatch != "" {
@@ -224,10 +208,6 @@ func listRecurrencesHandler(cfg ServerConfig) func(context.Context, *api.ListRec
 		if list == nil {
 			list = []db.Recurrence{}
 		}
-		defaultTimezone := cfg.defaultTimezone()
-		for i := range list {
-			resolveRecurrenceTimezone(&list[i], defaultTimezone)
-		}
 		out := &api.ListRecurrencesResponse{}
 		out.Body.Recurrences = list
 		return out, nil
@@ -240,7 +220,6 @@ func showRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.ShowRecu
 		if err != nil {
 			return nil, err
 		}
-		resolveRecurrenceTimezone(&rec, cfg.defaultTimezone())
 		out := &api.ShowRecurrenceResponse{}
 		out.Body.Recurrence = rec
 		return out, nil
@@ -249,8 +228,6 @@ func showRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.ShowRecu
 
 func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRecurrenceRequest) (*api.PatchRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.PatchRecurrenceRequest) (*api.PatchRecurrenceResponse, error) {
-		unlock := cfg.lockTimezone()
-		defer unlock()
 		actor, err := attributedActor(ctx, in.Body.Actor)
 		if err != nil {
 			return nil, err
@@ -279,23 +256,6 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 			Rule:     in.Body.RRule,
 			DTStart:  in.Body.DTStart,
 			Timezone: in.Body.Timezone,
-		}
-		if in.Body.Timezone != nil {
-			update.ClearFallbackTimezone = true
-		}
-		if in.Body.Timezone == nil && in.Body.FallbackTimezone != nil {
-			// Moving to the default: the daemon's, then the caller's own zone.
-			fallback := cmp.Or(*in.Body.FallbackTimezone, "UTC")
-			timezone := cmp.Or(cfg.defaultTimezone(), fallback)
-			if fallback == "Local" {
-				return nil, api.NewError(400, "validation",
-					"fallback_timezone: Local depends on the daemon host; use an IANA time zone such as America/New_York or UTC", "", nil)
-			}
-			update.Timezone = &timezone
-			if _, err := db.ValidateRecurrenceCore(rec.RRule, rec.DTStart, fallback); err != nil {
-				return nil, api.NewError(400, "validation", err.Error(), "", nil)
-			}
-			update.FallbackTimezone = &fallback
 		}
 		if in.Body.Template != nil {
 			if rev != rec.Revision {
@@ -340,19 +300,12 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 		}
 		out := &api.PatchRecurrenceResponse{}
 		out.ETag = fmt.Sprintf(`"rev-%d"`, res.NewRevision)
-		resolveRecurrenceTimezone(&res.Recurrence, cfg.defaultTimezone())
 		out.Body.Recurrence = res.Recurrence
 		out.Body.Changed = res.Changed
 		if res.Changed {
 			cfg.Publish().Event(in.ProjectID, res.Event)
 		}
 		return out, nil
-	}
-}
-
-func resolveRecurrenceTimezone(rec *db.Recurrence, defaultTimezone string) {
-	if rec.FallbackTimezone != nil {
-		rec.Timezone = cmp.Or(defaultTimezone, *rec.FallbackTimezone, "UTC")
 	}
 }
 

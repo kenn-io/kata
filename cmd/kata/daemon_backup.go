@@ -3,13 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"log"
-	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -18,20 +13,17 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kit/atomicfile"
-	"go.kenn.io/kit/safefileio"
 )
 
 // daemonBackups runs the daemon's backup schedule and replaces it when the
 // configuration changes.
 type daemonBackups struct {
-	ctx        context.Context // the daemon's lifetime; the controller cancels only children of it
-	workers    *daemonWorkerGroup
-	store      db.Storage
-	storageID  string
-	runtimeDir string
-	logger     *log.Logger
-	idle       daemon.IdleForegroundAdmission
+	ctx       context.Context // the daemon's lifetime; the controller cancels only children of it
+	workers   *daemonWorkerGroup
+	store     db.Storage
+	storageID string
+	logger    *log.Logger
+	idle      daemon.IdleForegroundAdmission
 
 	mu        sync.Mutex
 	current   config.BackupConfig
@@ -69,9 +61,6 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 		}
 		schedule, err = backup.New(backup.Settings{
 			Dir: dir, StorageID: b.storageID, Interval: interval, Retain: retain, Keep: keep,
-			Prepare: func() error {
-				return prepareBackupDestination(b.runtimeDir, filepath.Join(dir, b.storageID), b.storageID)
-			},
 			Export: func(ctx context.Context, path string) error {
 				err := writeExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
 				if err == nil {
@@ -116,37 +105,4 @@ func (b *daemonBackups) Apply(cfg config.BackupConfig) error {
 		<-done
 	}
 	return nil
-}
-
-// prepareBackupDestination records first use so a missing established folder stays missing.
-func prepareBackupDestination(runtimeDir, dest, storageID string) error {
-	if !filepath.IsAbs(dest) || dest != filepath.Clean(dest) || filepath.Base(dest) != storageID {
-		return fmt.Errorf("invalid backup destination %q", dest)
-	}
-	marker := filepath.Join(runtimeDir, "backup-destination")
-	f, err := safefileio.OpenCurrentUserFile(marker)
-	if err == nil {
-		defer func() { _ = f.Close() }()
-		if err := safefileio.ValidatePrivateCurrentUserFile(f); err != nil {
-			return err
-		}
-		data, err := io.ReadAll(f)
-		if err != nil {
-			return err
-		}
-		raw := string(data)
-		previous, err := strconv.Unquote(strings.TrimSuffix(raw, "\n"))
-		if err != nil || strconv.Quote(previous)+"\n" != raw || !filepath.IsAbs(previous) || previous != filepath.Clean(previous) || filepath.Base(previous) != storageID {
-			return fmt.Errorf("invalid backup destination record")
-		}
-		if previous == dest {
-			return safefileio.ValidatePrivateDir(dest)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := safefileio.EnsurePrivateDir(dest); err != nil {
-		return err
-	}
-	return atomicfile.WriteFile(marker, []byte(strconv.Quote(dest)+"\n"), atomicfile.WithPrivate())
 }

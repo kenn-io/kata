@@ -1,7 +1,6 @@
 package sqlitestore
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
@@ -108,12 +107,12 @@ func (d *Store) createRecurrenceTx(
 		  (uid, project_id, rrule, dtstart, timezone,
 		   template_title, template_body, template_owner, template_priority,
 		   template_labels, template_metadata, next_occurrence_key,
-		   author, revision, fallback_timezone)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		   author, revision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
 		recUID, in.ProjectID, in.Rule, in.DTStart, in.Timezone,
 		in.Template.Title, in.Template.Body,
 		in.Template.Owner, in.Template.Priority,
-		labelsJSON, metaJSON, firstNext, in.Actor, in.FallbackTimezone)
+		labelsJSON, metaJSON, firstNext, in.Actor)
 	if err != nil {
 		return rec, event, err
 	}
@@ -218,7 +217,7 @@ func (d *Store) createRecurrenceForIssue(
 		return out, fmt.Errorf("walk after initial occurrence: %w", err)
 	}
 	updatedMetadata, err := db.ComposeExistingRecurrenceIssueMetadata(
-		jsontext.Value(metadataJSON), *requireFirst, rec.Timezone, rec.FallbackTimezone != nil,
+		jsontext.Value(metadataJSON), *requireFirst, rec.Timezone,
 	)
 	if err != nil {
 		return out, fmt.Errorf("compose initial recurrence issue metadata: %w", err)
@@ -373,14 +372,6 @@ func (d *Store) patchRecurrence(ctx context.Context, in db.PatchRecurrenceIn) (d
 		addDiff("timezone", cur.Timezone, *in.Update.Timezone)
 		sets = append(sets, "timezone = ?")
 		args = append(args, *in.Update.Timezone)
-	}
-	if in.Update.ClearFallbackTimezone && cur.FallbackTimezone != nil {
-		addDiff("fallback_timezone", cur.FallbackTimezone, nil)
-		sets = append(sets, "fallback_timezone = NULL")
-	} else if in.Update.FallbackTimezone != nil && (cur.FallbackTimezone == nil || *cur.FallbackTimezone != *in.Update.FallbackTimezone) {
-		addDiff("fallback_timezone", cur.FallbackTimezone, *in.Update.FallbackTimezone)
-		sets = append(sets, "fallback_timezone = ?")
-		args = append(args, *in.Update.FallbackTimezone)
 	}
 	if in.Update.TemplateTitle != nil && *in.Update.TemplateTitle != cur.TemplateTitle {
 		addDiff("template_title", cur.TemplateTitle, *in.Update.TemplateTitle)
@@ -609,45 +600,18 @@ func (d *Store) softDeleteRecurrence(ctx context.Context, in db.SoftDeleteRecurr
 const recurrenceSelectFields = `id, uid, project_id, rrule, dtstart, timezone,
     template_title, template_body, template_owner, template_priority,
     template_labels, template_metadata, next_occurrence_key,
-    last_materialized_uid, author, revision, created_at, updated_at, deleted_at, fallback_timezone`
+    last_materialized_uid, author, revision, created_at, updated_at, deleted_at`
 
 // recurrenceSelectFieldsAliased is the same list with an "r." table alias,
 // used in JOIN queries where the recurrences table is aliased as "r".
 const recurrenceSelectFieldsAliased = `r.id, r.uid, r.project_id, r.rrule, r.dtstart, r.timezone,
     r.template_title, r.template_body, r.template_owner, r.template_priority,
     r.template_labels, r.template_metadata, r.next_occurrence_key,
-    r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at, r.fallback_timezone`
+    r.last_materialized_uid, r.author, r.revision, r.created_at, r.updated_at, r.deleted_at`
 
 // scanner is the common interface satisfied by both *sql.Row and *sql.Rows.
 type scanner interface {
 	Scan(dest ...any) error
-}
-
-// RecomputeInheritedRecurrences updates the next occurrence for inherited time zones.
-func (d *Store) RecomputeInheritedRecurrences(ctx context.Context, defaultTimezone string, refresh bool) (int64, error) {
-	return retryWrite1(ctx, d, func() (int64, error) {
-		tx, err := d.BeginTx(ctx, nil)
-		if err != nil {
-			return 0, err
-		}
-		defer func() { _ = tx.Rollback() }()
-		changed, err := db.RecomputeInheritedRecurrencesTx(ctx, tx, defaultTimezone,
-			`UPDATE recurrences SET next_occurrence_key = ?1, timezone = ?2, revision = revision + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?3 AND (next_occurrence_key IS DISTINCT FROM ?1 OR timezone IS DISTINCT FROM ?2)`)
-		if err != nil {
-			return 0, err
-		}
-		var cursor int64
-		if changed || refresh {
-			cursor, err = reserveAttributionUIResetCursorTx(ctx, tx, db.RecurrenceUIResetScope)
-			if err != nil {
-				return 0, err
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return 0, err
-		}
-		return cursor, nil
-	})
 }
 
 func scanRecurrence(row scanner) (db.Recurrence, error) {
@@ -657,7 +621,7 @@ func scanRecurrence(row scanner) (db.Recurrence, error) {
 		&r.TemplateTitle, &r.TemplateBody, &r.TemplateOwner, &r.TemplatePriority,
 		&r.TemplateLabels, &r.TemplateMetadata, &r.NextOccurrenceKey,
 		&r.LastMaterializedUID, &r.Author, &r.Revision,
-		&r.CreatedAt, &r.UpdatedAt, &r.DeletedAt, &r.FallbackTimezone,
+		&r.CreatedAt, &r.UpdatedAt, &r.DeletedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Recurrence{}, db.ErrNotFound
@@ -727,7 +691,7 @@ func (d *Store) materializeNext(
 		return db.MaterializeNextOut{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	out, err := d.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor, "")
+	out, err := d.materializeNextTx(ctx, tx, recurrenceID, afterKey, actor)
 	if err != nil {
 		return db.MaterializeNextOut{}, err
 	}
@@ -747,7 +711,7 @@ func (d *Store) materializeNext(
 // next_occurrence_key is set to NULL — consumers derive "exhausted" state
 // from that NULL rather than a dedicated event.
 func (d *Store) materializeNextTx(
-	ctx context.Context, tx *sql.Tx, recurrenceID int64, afterKey, actor, defaultTimezone string,
+	ctx context.Context, tx *sql.Tx, recurrenceID int64, afterKey, actor string,
 ) (db.MaterializeNextOut, error) {
 	var out db.MaterializeNextOut
 
@@ -761,7 +725,7 @@ func (d *Store) materializeNextTx(
 		       r.template_title, r.template_body, r.template_owner, r.template_priority,
 		       r.template_labels, r.template_metadata, r.next_occurrence_key,
 		       r.last_materialized_uid, r.author, r.revision,
-		       r.created_at, r.updated_at, r.deleted_at, r.fallback_timezone
+		       r.created_at, r.updated_at, r.deleted_at
 		  FROM recurrences r JOIN projects p ON p.id = r.project_id
 		 WHERE r.id = ?`, recurrenceID,
 	).Scan(&r.ID, &r.UID, &r.ProjectID, &projectName,
@@ -769,15 +733,12 @@ func (d *Store) materializeNextTx(
 		&r.TemplateTitle, &r.TemplateBody, &r.TemplateOwner, &r.TemplatePriority,
 		&r.TemplateLabels, &r.TemplateMetadata, &r.NextOccurrenceKey,
 		&r.LastMaterializedUID, &r.Author, &r.Revision,
-		&r.CreatedAt, &r.UpdatedAt, &r.DeletedAt, &r.FallbackTimezone)
+		&r.CreatedAt, &r.UpdatedAt, &r.DeletedAt)
 	if err != nil {
 		return out, err
 	}
 	if r.DeletedAt != nil {
 		return out, nil
-	}
-	if r.FallbackTimezone != nil {
-		r.Timezone = cmp.Or(defaultTimezone, *r.FallbackTimezone, "UTC")
 	}
 	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, r.ProjectID); err != nil {
 		return out, err
@@ -811,7 +772,7 @@ func (d *Store) materializeNextTx(
 	nextKey := *next
 
 	issueMetadata, err := db.ComposeRecurrenceIssueMetadata(
-		jsontext.Value(r.TemplateMetadata), nextKey, r.Timezone, r.FallbackTimezone != nil,
+		jsontext.Value(r.TemplateMetadata), nextKey, r.Timezone,
 	)
 	if err != nil {
 		return out, fmt.Errorf("compose recurrence issue metadata: %w", err)

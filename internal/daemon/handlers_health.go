@@ -46,6 +46,7 @@ func registerHealthHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.OK = true
 		out.Body.SchemaVersion = schema
 		out.Body.APISchemaVersion = APISchemaVersion
+		out.Body.DefaultTimezone = cfg.defaultTimezone()
 		out.Body.Version = version.Version
 		out.Body.StartedAt = cfg.StartedAt
 		out.Body.Uptime = time.Since(cfg.StartedAt).Round(time.Second).String()

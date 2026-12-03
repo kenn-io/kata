@@ -37,19 +37,11 @@ func ScheduleDueCutoff(now time.Time) string {
 	return now.UTC().Add(24*time.Hour - time.Second).Format("2006-01-02T15:04:05")
 }
 
-// ScheduleTimezone chooses the issue zone before a recurrence's scheduled-on fallback.
-func ScheduleTimezone(field, issueTimezone, recurrenceTimezone string) string {
-	if issueTimezone == "" && field == "scheduled_on" {
-		return recurrenceTimezone
-	}
-	return issueTimezone
-}
-
 // ScheduledOnDue reports whether metadata's scheduled_on gate has opened.
 // A date or local date-time uses the issue timezone, then the daemon timezone,
 // then UTC. A UTC value ending in Z is an instant and ignores those zones.
-func ScheduledOnDue(raw string, now time.Time, defaultTimezone, recurrenceTimezone string) (bool, error) {
-	_, present, due, err := ScheduleFieldDue(raw, "scheduled_on", now, defaultTimezone, recurrenceTimezone)
+func ScheduledOnDue(raw string, now time.Time, defaultTimezone string) (bool, error) {
+	_, present, due, err := ScheduleFieldDue(raw, "scheduled_on", now, defaultTimezone)
 	if err != nil {
 		return false, err
 	}
@@ -58,7 +50,12 @@ func ScheduledOnDue(raw string, now time.Time, defaultTimezone, recurrenceTimezo
 
 // ScheduleFieldDue evaluates one existing planning-date metadata field and
 // returns its raw value as the stable delivery identity.
-func ScheduleFieldDue(raw, field string, now time.Time, defaultTimezone, recurrenceTimezone string) (string, bool, bool, error) {
+func ScheduleFieldDue(
+	raw string,
+	field string,
+	now time.Time,
+	defaultTimezone string,
+) (string, bool, bool, error) {
 	if field != "scheduled_on" && field != "deadline_on" {
 		return "", false, false, fmt.Errorf("unsupported planning field %q", field)
 	}
@@ -69,7 +66,6 @@ func ScheduleFieldDue(raw, field string, now time.Time, defaultTimezone, recurre
 	if err != nil {
 		return "", false, false, err
 	}
-	values.Timezone = ScheduleTimezone(field, values.Timezone, recurrenceTimezone)
 	value := values.ScheduledOn
 	if field == "deadline_on" {
 		value = values.DeadlineOn
@@ -88,7 +84,7 @@ func ScheduleFieldDue(raw, field string, now time.Time, defaultTimezone, recurre
 // policy as readiness. A skipped midnight (including a skipped civil day)
 // opens at the first valid instant after the gap; an overlap uses the first
 // occurrence. UTC input has UTC identity regardless of configured timezones.
-func ScheduleFieldInstant(raw, field, defaultTimezone, recurrenceTimezone string) (value, timezone string, at time.Time, present bool, err error) {
+func ScheduleFieldInstant(raw, field, defaultTimezone string) (value, timezone string, at time.Time, present bool, err error) {
 	if field != "scheduled_on" && field != "deadline_on" {
 		err = fmt.Errorf("unsupported planning field %q", field)
 		return
@@ -100,7 +96,6 @@ func ScheduleFieldInstant(raw, field, defaultTimezone, recurrenceTimezone string
 	if err != nil {
 		return
 	}
-	values.Timezone = ScheduleTimezone(field, values.Timezone, recurrenceTimezone)
 	input := values.ScheduledOn
 	if field == "deadline_on" {
 		input = values.DeadlineOn
@@ -169,7 +164,7 @@ func ScheduledOnCalendarDate(
 	displayTimezone string,
 	defaultTimezone string,
 ) (string, bool, error) {
-	return CalendarDate(raw, "scheduled_on", &displayTimezone, defaultTimezone, "")
+	return CalendarDate(raw, "scheduled_on", &displayTimezone, defaultTimezone)
 }
 
 // DeadlineOnCalendarDate returns the display calendar date for deadline_on.
@@ -180,7 +175,7 @@ func DeadlineOnCalendarDate(
 	displayTimezone string,
 	defaultTimezone string,
 ) (string, bool, error) {
-	return CalendarDate(raw, "deadline_on", &displayTimezone, defaultTimezone, "")
+	return CalendarDate(raw, "deadline_on", &displayTimezone, defaultTimezone)
 }
 
 // CalendarDate projects one planning field ("scheduled_on" or "deadline_on")
@@ -188,7 +183,12 @@ func DeadlineOnCalendarDate(
 // non-nil displayTimezone is the viewer's zone, with "" meaning UTC. A nil
 // displayTimezone reads the value in its own schedule zone: the issue
 // timezone, then defaultTimezone, then UTC.
-func CalendarDate(raw, field string, displayTimezone *string, defaultTimezone, recurrenceTimezone string) (string, bool, error) {
+func CalendarDate(
+	raw string,
+	field string,
+	displayTimezone *string,
+	defaultTimezone string,
+) (string, bool, error) {
 	if field != "scheduled_on" && field != "deadline_on" {
 		return "", false, fmt.Errorf("unsupported planning field %q", field)
 	}
@@ -199,7 +199,6 @@ func CalendarDate(raw, field string, displayTimezone *string, defaultTimezone, r
 	if err != nil {
 		return "", false, err
 	}
-	issueTimezone = ScheduleTimezone(field, issueTimezone, recurrenceTimezone)
 	if value == nil {
 		return "", false, nil
 	}

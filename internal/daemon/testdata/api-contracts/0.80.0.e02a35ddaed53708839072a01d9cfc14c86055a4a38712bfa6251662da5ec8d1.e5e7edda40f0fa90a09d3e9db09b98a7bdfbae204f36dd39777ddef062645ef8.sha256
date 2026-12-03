@@ -1,1 +1,0 @@
-Daemon settings read and save the default time zone and backup schedule, and recurrences accept fallback_timezone for repeats that name no zone.

@@ -34,7 +34,7 @@ func newRecurrenceForm(target formTarget, issue Issue, rec *recurrenceclient.Vie
 	}{
 		{fieldRule, "Rule", "FREQ=WEEKLY;BYDAY=MO"},
 		{fieldStart, "Start", "YYYY-MM-DD"},
-		{fieldZone, "Zone", "IANA zone; blank uses the default"},
+		{fieldZone, "Zone", "IANA zone, like Europe/Paris"},
 	} {
 		input := textinput.New()
 		input.Prompt = ""
@@ -46,12 +46,9 @@ func newRecurrenceForm(target formTarget, issue Issue, rec *recurrenceclient.Vie
 	var rule, start, zone string
 	if rec != nil {
 		rule, start, zone = rec.RRule, rec.DTStart, rec.Timezone
-		if rec.Inherits {
-			zone = ""
-		}
 	} else {
 		start = cmp.Or(issue.ScheduledOnDate, issue.scheduledOn())
-		zone, _ = recurrenceclient.ResolveZone("", "", issue.timezone())
+		zone = issue.timezone()
 	}
 	s.recurrence, s.target.projectID = state, issue.ProjectID
 	for i := range s.fields {
