@@ -527,6 +527,9 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 			continue
 		case err != nil:
 			p.clearHeld(poll)
+			if hubErr, ok := errors.AsType[*HubStatusError](err); ok && federationHubErrorCode(hubErr.Body) == "federation_cursor_ahead" {
+				p.signal(projectID)
+			}
 			var sleep time.Duration
 			if hubAskedToWait(err) {
 				p.retries.recordSchedule(projectID, identity, identity, true, err, p.interval, p.now(), &version, binding.UpdatedAt)

@@ -21,6 +21,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata init --with-agents --agent-mode=mcp` again to refresh them. Assistants
   without a shell can request `setup` through `kata_skills` and follow the
   [installation instructions](reference/mcp.md#install-mcp-only-instructions).
+- A spoke reports when its hub is behind its cursor after a restore. See [reconnecting spokes](operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub).
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,

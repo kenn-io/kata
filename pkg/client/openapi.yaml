@@ -7779,7 +7779,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.80.0
+  version: 0.81.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

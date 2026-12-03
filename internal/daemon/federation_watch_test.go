@@ -138,6 +138,22 @@ func TestFederationPollAdvertisesWatch(t *testing.T) {
 	assert.Equal(t, "256", result.header.Get("X-Kata-Federation-Watch-Max"))
 }
 
+func TestFederationPollCursorAhead(t *testing.T) {
+	f := newLongPollFixture(t)
+	cursor := f.cursor(t) + 100
+	poll := f.poll(t, cursor, "")
+	require.Equal(t, http.StatusConflict, poll.status, "%s", poll.raw)
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(poll.raw, &body), "%s", poll.raw)
+	assert.Equal(t, "federation_cursor_ahead", body.Error.Code)
+	assert.Equal(t, "this project last synced with newer data than the server currently has", body.Error.Message)
+}
+
 func TestFederationWatchAnswersWhenAnyWatchedProjectCommits(t *testing.T) {
 	f := newWatchFixture(t)
 	cursor, otherCursor := f.cursor(t), f.otherCursor(t)

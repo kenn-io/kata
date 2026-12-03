@@ -186,6 +186,10 @@ const RequiredEventFeaturesHeader = "X-Kata-Required-Event-Features"
 // enabled federation hub.
 var ErrFederationNotEnabled = errors.New("project must be an enabled federation hub")
 
+// ErrFederationCursorAhead reports a spoke cursor beyond the hub's history.
+// A hub restore or an interrupted legacy replica reset can both cause it.
+var ErrFederationCursorAhead = errors.New("this project last synced with newer data than the server currently has")
+
 // ErrUnsupportedEventFeatures prevents peers from consuming unknown event formats.
 var ErrUnsupportedEventFeatures = errors.New("unsupported event features; upgrade the federation peer")
 
@@ -358,7 +362,7 @@ func QuietFederationPoll(ctx context.Context, q interface {
 	movedFrom, candidates := federationCandidates(postgres)
 	candidates = strings.ReplaceAll(candidates, "$3", `(SELECT uid FROM projects WHERE id=$1)`)
 	query := `WITH bounds AS (SELECT COALESCE(MAX(id),0) AS newest FROM events)
- SELECT p.uid, bounds.newest,
+ SELECT p.uid, bounds.newest, CASE WHEN bounds.newest<$2 THEN (` + UIEventCursorSQL + `) ELSE bounds.newest END,
  EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=p.id),
  EXISTS(SELECT 1 FROM purge_log WHERE project_id=p.id AND purge_reset_after_event_id>$2) OR
  EXISTS(SELECT 1 FROM project_purge_log WHERE project_id=p.id AND purge_reset_after_event_id>$2) OR
@@ -370,14 +374,17 @@ func QuietFederationPoll(ctx context.Context, q interface {
  ELSE EXISTS(SELECT 1 FROM (` + candidates + `) candidates WHERE id IS NOT NULL) END
  FROM projects p CROSS JOIN bounds WHERE p.id=$1 AND p.deleted_at IS NULL`
 	var uid string
-	var newest int64
+	var newest, highWater int64
 	var bound, reset, visible bool
-	err := q.QueryRowContext(ctx, query, in.ProjectID, in.AfterID, ProjectStreamResetMetadataPrefix).Scan(&uid, &newest, &bound, &reset, &visible)
+	err := q.QueryRowContext(ctx, query, in.ProjectID, in.AfterID, ProjectStreamResetMetadataPrefix).Scan(&uid, &newest, &highWater, &bound, &reset, &visible)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, false, nil
 	}
 	if err != nil || !bound || reset || visible {
 		return out, false, err
+	}
+	if highWater < in.AfterID {
+		return out, true, ErrFederationCursorAhead
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
 	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, q, uid)
