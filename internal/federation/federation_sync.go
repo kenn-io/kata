@@ -2572,7 +2572,7 @@ func retryPendingClaimsOnceWithFence(
 	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
 	for _, req := range pending {
 		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
-			return nil
+			continue
 		}
 		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 			continue
@@ -2613,10 +2613,10 @@ func retryPendingClaimsOnceWithFence(
 				if err != statusErr {
 					errs = append(errs, err)
 				}
-				break
+				continue
 			}
 			if noAnswer(err) {
-				break
+				continue
 			}
 			errs = append(errs, err)
 			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
