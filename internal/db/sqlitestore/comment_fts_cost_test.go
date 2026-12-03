@@ -124,22 +124,26 @@ func seedSearchFTSPageBudget(t testing.TB, issues, comments int, sparse, otherPr
 	return &sqlitestore.Store{DB: raw}, raw, p
 }
 
+type searchFTSCostCase struct {
+	name                              string
+	testComments, benchComments       int
+	sparse, otherProject, interleaved bool
+	query                             string
+	want, budget                      int
+}
+
+var searchFTSCostCases = []searchFTSCostCase{
+	{"sparse same-project", 4_000, 100_000, true, false, false, "needle", 1, 96},
+	{"dense other-project", 2_000, 30_000, false, true, false, "login", 1, 350},
+	{"interleaved", 2_000, 30_000, false, true, true, "login browser safari timeout", 1, 1_600},
+	{"absent word", 0, 0, false, false, false, "absentword", 0, 64},
+}
+
 func TestSearchFTS_PageBudget(t *testing.T) {
-	for _, tc := range []struct {
-		name                              string
-		comments                          int
-		sparse, otherProject, interleaved bool
-		query                             string
-		want, budget                      int
-	}{
-		{"sparse same-project", 4_000, true, false, false, "needle", 1, 256},
-		{"dense other-project", 2_000, false, true, false, "login", 1, 1_500},
-		{"interleaved", 2_000, false, true, true, "login browser safari timeout", 1, 2_500},
-		{"absent word", 0, false, false, false, "absentword", 0, 128},
-	} {
+	for _, tc := range searchFTSCostCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			store, raw, p := seedSearchFTSPageBudget(t, 1_000, tc.comments, tc.sparse, tc.otherProject, tc.interleaved)
+			store, raw, p := seedSearchFTSPageBudget(t, 1_000, tc.testComments, tc.sparse, tc.otherProject, tc.interleaved)
 			conn, err := raw.Conn(ctx)
 			require.NoError(t, err)
 			sqlitePageFetches(t, conn, true)
@@ -156,28 +160,17 @@ func TestSearchFTS_PageBudget(t *testing.T) {
 			require.NoError(t, err)
 			count := sqlitePageFetches(t, conn, false)
 			require.NoError(t, conn.Close())
-			t.Logf("%d comments: %d page fetches, %.3f ms", tc.comments, count, float64(elapsed)/float64(time.Millisecond))
+			t.Logf("%d comments: %d page fetches, %.3f ms", tc.testComments, count, float64(elapsed)/float64(time.Millisecond))
 			require.LessOrEqual(t, count, tc.budget, "search must follow matching postings")
 		})
 	}
 }
 
-func BenchmarkSearchFTS_PageBudget(b *testing.B) {
-	for _, tc := range []struct {
-		name                              string
-		comments                          int
-		sparse, otherProject, interleaved bool
-		query                             string
-		want                              int
-	}{
-		{"sparse_same_project", 100_000, true, false, false, "needle", 1},
-		{"dense_other_project", 30_000, false, true, false, "login", 1},
-		{"interleaved", 30_000, false, true, true, "login browser safari timeout", 1},
-		{"absent_word", 0, false, false, false, "absentword", 0},
-	} {
-		b.Run(tc.name, func(b *testing.B) {
+func BenchmarkSearchFTS(b *testing.B) {
+	for _, tc := range searchFTSCostCases {
+		b.Run(strings.ReplaceAll(tc.name, " ", "_"), func(b *testing.B) {
 			ctx := b.Context()
-			store, _, p := seedSearchFTSPageBudget(b, 10_000, tc.comments, tc.sparse, tc.otherProject, tc.interleaved)
+			store, _, p := seedSearchFTSPageBudget(b, 10_000, tc.benchComments, tc.sparse, tc.otherProject, tc.interleaved)
 			b.ReportAllocs()
 			for b.Loop() {
 				hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: tc.query})

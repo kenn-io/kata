@@ -27,6 +27,50 @@ type lookalikeBudgetCase struct {
 	budgetReason  string
 }
 
+func lookalikeBudgetCases(issueCount, commentCount int) []lookalikeBudgetCase {
+	const common = "login browser timeout session request response server client token account password reset"
+	wideWords := make([]string, 140)
+	for i := range wideWords {
+		wideWords[i] = fmt.Sprintf("word%03d", i)
+	}
+	wideBody := strings.Join(wideWords, " ")
+	return []lookalikeBudgetCase{
+		{
+			name:         "comments",
+			title:        "login browser",
+			body:         "safari timeout",
+			query:        "login browser safari timeout session request response server client token account password reset user profile settings page button form submit redirect callback cookie header connection network retry error failure crash reload refresh expired invalid missing duplicate create update delete search issue title body comment project workspace author owner label status priority open closed task progress report review change fix support handle return result message details context window screen",
+			wordCount:    68,
+			issueCount:   issueCount,
+			commentCount: commentCount,
+			budget:       5_000,
+			budgetReason: "look-alike retrieval must rank title and body documents only",
+		},
+		{
+			name:          "dense_postings",
+			title:         "shared issue",
+			body:          common,
+			query:         common + " distinctive callback failure",
+			wordCount:     15,
+			issueCount:    issueCount,
+			originalTitle: "distinctive callback failure",
+			budget:        5_000,
+			budgetReason:  "look-alike retrieval must score each issue once",
+		},
+		{
+			name:          "wide_dense_postings",
+			title:         "shared issue",
+			body:          wideBody,
+			query:         wideBody + " distinctive callback failure",
+			wordCount:     143,
+			issueCount:    issueCount,
+			originalTitle: "distinctive callback failure",
+			budget:        10_000,
+			budgetReason:  "look-alike match flags must not re-read every match's postings",
+		},
+	}
+}
+
 func seedLookalikeCase(t testing.TB, tc lookalikeBudgetCase) (*sqlitestore.Store, *sql.DB, db.Project, db.Issue, []string) {
 	t.Helper()
 	ctx := t.Context()
@@ -66,48 +110,7 @@ func seedLookalikeCase(t testing.TB, tc lookalikeBudgetCase) (*sqlitestore.Store
 
 // Look-alike retrieval runs on issue creation and must stay cheap as comments grow.
 func TestSearchFTSAny_LookalikePageBudget(t *testing.T) {
-	const common = "login browser timeout session request response server client token account password reset"
-	wideWords := make([]string, 140)
-	for i := range wideWords {
-		wideWords[i] = fmt.Sprintf("word%03d", i)
-	}
-	wideBody := strings.Join(wideWords, " ")
-	cases := []lookalikeBudgetCase{
-		{
-			name:         "comments",
-			title:        "login browser",
-			body:         "safari timeout",
-			query:        "login browser safari timeout session request response server client token account password reset user profile settings page button form submit redirect callback cookie header connection network retry error failure crash reload refresh expired invalid missing duplicate create update delete search issue title body comment project workspace author owner label status priority open closed task progress report review change fix support handle return result message details context window screen",
-			wordCount:    68,
-			issueCount:   500,
-			commentCount: 2_000,
-			budget:       5_000,
-			budgetReason: "look-alike retrieval must rank title and body documents only",
-		},
-		{
-			name:          "dense_postings",
-			title:         "shared issue",
-			body:          common,
-			query:         common + " distinctive callback failure",
-			wordCount:     15,
-			issueCount:    500,
-			originalTitle: "distinctive callback failure",
-			budget:        5_000,
-			budgetReason:  "look-alike retrieval must score each issue once",
-		},
-		{
-			name:          "wide_dense_postings",
-			title:         "shared issue",
-			body:          wideBody,
-			query:         wideBody + " distinctive callback failure",
-			wordCount:     143,
-			issueCount:    500,
-			originalTitle: "distinctive callback failure",
-			budget:        10_000,
-			budgetReason:  "look-alike match flags must not re-read every match's postings",
-		},
-	}
-	for _, tc := range cases {
+	for _, tc := range lookalikeBudgetCases(500, 2_000) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			searchStore, raw, project, original, words := seedLookalikeCase(t, tc)
@@ -134,42 +137,7 @@ func TestSearchFTSAny_LookalikePageBudget(t *testing.T) {
 }
 
 func BenchmarkSearchFTSAny_Lookalike(b *testing.B) {
-	const common = "login browser timeout session request response server client token account password reset"
-	wideWords := make([]string, 140)
-	for i := range wideWords {
-		wideWords[i] = fmt.Sprintf("word%03d", i)
-	}
-	wideBody := strings.Join(wideWords, " ")
-	cases := []lookalikeBudgetCase{
-		{
-			name:         "comments",
-			title:        "login browser",
-			body:         "safari timeout",
-			query:        "login browser safari timeout session request response server client token account password reset user profile settings page button form submit redirect callback cookie header connection network retry error failure crash reload refresh expired invalid missing duplicate create update delete search issue title body comment project workspace author owner label status priority open closed task progress report review change fix support handle return result message details context window screen",
-			wordCount:    68,
-			issueCount:   2_000,
-			commentCount: 30_000,
-		},
-		{
-			name:          "dense_postings",
-			title:         "shared issue",
-			body:          common,
-			query:         common + " distinctive callback failure",
-			wordCount:     15,
-			issueCount:    2_000,
-			originalTitle: "distinctive callback failure",
-		},
-		{
-			name:          "wide_dense_postings",
-			title:         "shared issue",
-			body:          wideBody,
-			query:         wideBody + " distinctive callback failure",
-			wordCount:     143,
-			issueCount:    2_000,
-			originalTitle: "distinctive callback failure",
-		},
-	}
-	for _, tc := range cases {
+	for _, tc := range lookalikeBudgetCases(2_000, 30_000) {
 		b.Run(tc.name, func(b *testing.B) {
 			ctx := b.Context()
 			searchStore, _, project, _, _ := seedLookalikeCase(b, tc)

@@ -125,7 +125,7 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 			pages := sqlitePageFetches(t, conn, false)
 			require.NoError(t, conn.Close())
 			t.Logf("%d page fetches", pages)
-			require.LessOrEqual(t, pages, 256, "bulk histories must cost a small multiple of the page size")
+			require.LessOrEqual(t, pages, 64, "bulk histories must cost a small multiple of the page size")
 		})
 	}
 }
@@ -171,7 +171,7 @@ func TestReadFederationSparseCatchupPageBudget(t *testing.T) {
 	for i, event := range events {
 		require.Equal(t, after+int64((i+1)*(gap+1)), event.ID)
 	}
-	// A constant issue-count-wide window needs 46 queries for this history.
+	// A constant issue-count-wide window needs 26 queries for this history.
 	const constantWidthWindows = (limit*(gap+1) + issueCount - 1) / issueCount
 	t.Logf("%d window queries; constant width needs %d", windows, constantWidthWindows)
 	require.LessOrEqual(t, windows, constantWidthWindows/4, "sparse catchup must widen productive windows")

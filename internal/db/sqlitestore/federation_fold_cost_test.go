@@ -449,7 +449,7 @@ func TestFederationMovedIssueEditWorkIndependentOfProjectHistory(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "edited-after-move", got.Title)
 		}
-		require.LessOrEqual(t, fetches[1], fetches[0]+150, "unrelated former-project history must not grow moved-issue edit apply work")
+		require.LessOrEqual(t, fetches[1], fetches[0]+60, "unrelated former-project history must not grow moved-issue edit apply work")
 	})
 
 	t.Run("target-project-vs-full-rebuild", func(t *testing.T) {
