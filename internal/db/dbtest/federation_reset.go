@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// RunFederationClaimCleanupUpdatesSnapshot checks when claim cleanup advances the UI snapshot cursor.
 func RunFederationClaimCleanupUpdatesSnapshot(t *testing.T, store db.Storage) {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "claim-cleanup")
