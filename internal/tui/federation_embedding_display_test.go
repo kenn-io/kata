@@ -37,12 +37,17 @@ func TestFederationDetailWrapsLastError(t *testing.T) {
 	status := federationStatusFixture("shared-project", "spoke")
 	status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
 	status.LastError = &message
+	status.PendingPushCount = 3
+	status.ActiveQuarantineCount = 1
 	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	status.LastErrorAt = &at
 	model := setupFederationViewWithStatuses(status)
 	model.federation.mode = federationModeDetail
 	model.width, model.height = 80, 24
 	page := stripANSI(renderFederation(model))
+	for _, want := range []string{"pending push: 3", "pending claims:", "live claims:", "quarantine count: 1", "reset blocker:", "last pull success:", "last push success:", "last sync success:"} {
+		require.Contains(t, page, want)
+	}
 	require.Contains(t, page, "last error: ")
 	_, errorBlock, _ := strings.Cut(page, "last error: ")
 	errorBlock, _, _ = strings.Cut(errorBlock, "\n\n")
