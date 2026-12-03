@@ -7,9 +7,11 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/api"
 	hubfederation "go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kit/tui/termtext"
@@ -764,7 +766,7 @@ func federationDetailContent(m Model, row FederationProjectStatus) (body, footer
 	}
 	add := func(lines ...string) {
 		for _, line := range lines {
-			body = append(body, termtext.Wrap(line, m.width)...)
+			body = append(body, federationFieldLines(line, m.width)...)
 		}
 	}
 	for _, line := range termtext.Wrap(sanitizeForLine(row.ProjectName), m.width) {
@@ -892,7 +894,68 @@ func renderFederationDetailWindow(body, footer []string, height, offset int) str
 func federationEmbeddingLines(status *api.FederationEmbeddingStatus, width int) []string {
 	var lines []string
 	for _, field := range status.DisplayFields() {
-		lines = append(lines, wrapBody(sanitizeForLine(field), max(1, width))...)
+		lines = append(lines, federationFieldLines(sanitizeForLine(field), width)...)
+	}
+	return lines
+}
+
+// federationFieldLines wraps a "label: value" field between words and hangs
+// continuation lines under the value. When a value word is too wide to sit
+// beside the label, continuation lines indent two cells instead, so a word
+// such as stored_unindexed=0 never splits.
+func federationFieldLines(field string, width int) []string {
+	if width <= 0 || runewidth.StringWidth(field) <= width {
+		return []string{field}
+	}
+	indent := 2
+	if label, value, ok := strings.Cut(field, ": "); ok {
+		indent = runewidth.StringWidth(label) + 2
+		for word := range strings.FieldsSeq(value) {
+			if runewidth.StringWidth(word) > width-indent {
+				indent = 2
+				break
+			}
+		}
+	}
+	if indent >= width {
+		indent = 0
+	}
+	var lines []string
+	line := ""
+	capacity := func() int {
+		if len(lines) == 0 {
+			return width
+		}
+		return width - indent
+	}
+	flush := func() {
+		if len(lines) > 0 {
+			line = strings.Repeat(" ", indent) + line
+		}
+		lines = append(lines, line)
+		line = ""
+	}
+	for word := range strings.FieldsSeq(field) {
+		if line != "" && runewidth.StringWidth(line)+1+runewidth.StringWidth(word) <= capacity() {
+			line += " " + word
+			continue
+		}
+		if line != "" {
+			flush()
+		}
+		for runewidth.StringWidth(word) > capacity() {
+			head := runewidth.Truncate(word, capacity(), "")
+			if head == "" {
+				_, size := utf8.DecodeRuneInString(word)
+				head = word[:size]
+			}
+			line, word = head, word[len(head):]
+			flush()
+		}
+		line = word
+	}
+	if line != "" {
+		flush()
 	}
 	return lines
 }

@@ -173,3 +173,35 @@ func TestFederationEmbeddingLinesWrapAndKeepUnavailableProducerExplicit(t *testi
 	require.Contains(t, lines, "embedding producer: none")
 	require.NotContains(t, strings.Join(lines, "\n"), "(limited)")
 }
+
+func TestFederationDetailContinuationLinesHangUnderValue(t *testing.T) {
+	labels := append(slices.Clone(federationDetailFieldOrder), "embedding producer:", "embedding artifacts:", "embedding inventory:")
+	for _, width := range []int{32, 80} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			model := federationDetailModel(restoredHubError, width)
+			status := &model.federation.statuses[0]
+			status.ActiveQuarantines[0].Error = "hub rejected event: references unknown issue"
+			status.Embedding.Artifacts = []api.FederationEmbeddingArtifactStatus{{State: "generated"}, {State: "reused"}, {State: "incompatible"}, {State: "stored_unindexed"}}
+			model.height = 0
+			page := stripANSI(renderFederation(model))
+			for _, pair := range []string{"generated=1", "reused=1", "incompatible=1", "stored_unindexed=1"} {
+				require.Contains(t, page, pair)
+			}
+			_, fields, _ := strings.Cut(page, "\npending push:")
+			label := "pending push:"
+			for _, line := range strings.Split(fields, "\n")[1:] {
+				if line == "" || strings.HasPrefix(line, "[") {
+					continue
+				}
+				if next := slices.IndexFunc(labels, func(l string) bool { return strings.HasPrefix(line, l) }); next >= 0 {
+					label = labels[next]
+					continue
+				}
+				require.True(t, strings.HasPrefix(line, "  "), "continuation of %q starts at the left edge: %q", label, line)
+				if label == "quarantine #7:" && width == 80 {
+					require.Equal(t, len(label)+1, len(line)-len(strings.TrimLeft(line, " ")), "%q", line)
+				}
+			}
+		})
+	}
+}
