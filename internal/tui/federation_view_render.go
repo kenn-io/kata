@@ -883,7 +883,10 @@ func renderFederationDetailWindow(body, footer []string, height, offset int) str
 	}
 	budget := height - len(footer) - 1
 	start := min(max(0, offset), len(body)-budget)
-	visible := append([]string(nil), body[start:start+budget]...)
+	var visible []string
+	if body != nil {
+		visible = append(visible, body[start:start+budget]...)
+	}
 	marker := ""
 	if start+budget < len(body) {
 		marker = subtleStyle.Render("...")
