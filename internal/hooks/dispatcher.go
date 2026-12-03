@@ -55,7 +55,8 @@ type Dispatcher struct {
 	queue                    chan queuedHookJob
 	done                     chan struct{}
 	stopSeed                 chan struct{}
-	seedOnce                 sync.Once
+	seedMu                   sync.Mutex
+	seeded                   bool
 	waited                   chan struct{} // closed when wg.Wait returns; shared by all Shutdown callers
 	stopped                  atomic.Bool
 	producerDrain            atomic.Bool
@@ -131,26 +132,33 @@ func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 	return d, nil
 }
 
-// SeedPruner walks the hook output directory once to initialize disk-cap
-// accounting. Cancellation of ctx or Dispatcher.Shutdown aborts the walk.
+// SeedPruner walks the hook output directory to initialize disk-cap accounting.
+// It is a no-op after a walk succeeds; a canceled or failed walk can be retried
+// by calling SeedPruner again.
 func (d *Dispatcher) SeedPruner(ctx context.Context) {
-	d.seedOnce.Do(func() {
-		seedCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			select {
-			case <-d.stopSeed:
-				cancel()
-			case <-done:
-			}
-		}()
-		if err := d.pruner.SeedContext(seedCtx); err != nil &&
-			!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+	d.seedMu.Lock()
+	defer d.seedMu.Unlock()
+	if d.seeded {
+		return
+	}
+	seedCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-d.stopSeed:
+			cancel()
+		case <-done:
+		}
+	}()
+	if err := d.pruner.SeedContext(seedCtx); err != nil {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			d.deps.DaemonLog.Printf("hooks: %v", err)
 		}
-	})
+		return
+	}
+	d.seeded = true
 }
 
 // isGroupActive is the predicate the pruner consults to skip

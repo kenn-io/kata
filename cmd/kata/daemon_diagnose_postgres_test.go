@@ -64,6 +64,16 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	assert.Contains(t, busyResult.Message, "PostgreSQL migration lock")
 	assert.Contains(t, busyResult.NextAction, "wait for the storage migration or import")
 
+	// Definitive project errors from readable metadata must not be masked by a
+	// database-wide migration lock held by another schema.
+	t.Run("definitive_missing_project_not_masked_by_db_wide_lock", func(t *testing.T) {
+		out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--expect-project-uid", "01HZZZZZZZZZZZZZZZZZZZZZ01", "--json")
+		require.NoError(t, err)
+		var projResult daemonDiagnosis
+		require.NoError(t, json.Unmarshal([]byte(out), &projResult))
+		assert.Equal(t, "missing_project", projResult.State)
+	})
+
 	// When a replacement import also holds ACCESS EXCLUSIVE on meta longer than
 	// the diagnose timeout, the fallback lock probe must use a fresh bounded
 	// context and still report storage_busy instead of unreadable_storage.

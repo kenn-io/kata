@@ -398,15 +398,21 @@ type fakePostgresMigrationInspector struct {
 	current      int
 	validateOnly bool
 	peekErr      error
+	peek         func(context.Context) (int, bool, error)
 	locked       func(context.Context) (bool, error)
 	probeCalls   atomic.Int32
+	peekCalls    atomic.Int32
 }
 
 func (f *fakePostgresMigrationInspector) ReadProfileIdentity(context.Context, config.LocalProfileConfig) (string, int, error) {
 	return "", 0, errors.New("unused")
 }
 
-func (f *fakePostgresMigrationInspector) PeekCurrentSchema(context.Context) (int, bool, error) {
+func (f *fakePostgresMigrationInspector) PeekCurrentSchema(ctx context.Context) (int, bool, error) {
+	f.peekCalls.Add(1)
+	if f.peek != nil {
+		return f.peek(ctx)
+	}
 	return f.version, f.validateOnly, f.peekErr
 }
 
@@ -510,6 +516,7 @@ func TestAutoStartDoesNotExtendWaitForPostgresValidateModeWithHeldLock(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			home := setupKataEnv(t)
 			t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+			t.Setenv("KATA_POSTGRES_SCHEMA_MODE", "validate")
 			inspector := &fakePostgresMigrationInspector{
 				version:      50,
 				current:      56,
@@ -541,9 +548,100 @@ func TestAutoStartDoesNotExtendWaitForPostgresValidateModeWithHeldLock(t *testin
 				_, err := autoStart(t.Context(), home)
 				require.ErrorContains(t, err, "validate mode schema mismatch")
 				require.Equal(t, daemonChildExitGrace, time.Since(started))
+				require.Zero(t, inspector.probeCalls.Load(), "validate mode must not probe Postgres migration locks")
+				require.Zero(t, inspector.peekCalls.Load(), "validate mode must not query meta during startup wait")
 			})
 		})
 	}
+}
+
+func TestStorageMigrationPendingChecksPostgresLockBeforeBlockedMetadata(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	inspector := &fakePostgresMigrationInspector{
+		current: 56,
+		peek: func(ctx context.Context) (int, bool, error) {
+			<-ctx.Done()
+			return 0, false, ctx.Err()
+		},
+		locked: func(ctx context.Context) (bool, error) {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return true, nil
+		},
+	}
+	previous := storageInspector
+	UseStorageInspector(inspector)
+	t.Cleanup(func() { UseStorageInspector(previous) })
+
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		require.True(t, storageMigrationPending(t.Context()))
+		require.Zero(t, time.Since(started), "held lock must short-circuit before blocked metadata read")
+		require.Zero(t, inspector.peekCalls.Load())
+	})
+}
+
+func TestAutoStartPostgresLockProbeSkipsMetadataReadWhenLocked(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	inspector := &fakePostgresMigrationInspector{
+		current: 56,
+		peek: func(ctx context.Context) (int, bool, error) {
+			<-ctx.Done()
+			return 0, false, ctx.Err()
+		},
+		locked: func(ctx context.Context) (bool, error) {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return true, nil
+		},
+	}
+	previous := storageInspector
+	UseStorageInspector(inspector)
+	t.Cleanup(func() { UseStorageInspector(previous) })
+
+	originalStart, originalDiscover := startDetachedDaemonForEnsure, discoverDaemonForAutoStart
+	t.Cleanup(func() { startDetachedDaemonForEnsure, discoverDaemonForAutoStart = originalStart, originalDiscover })
+	startDetachedDaemonForEnsure = func(context.Context, kitdaemon.StartDetachedOptions) error { return nil }
+
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		discoverDaemonForAutoStart = func(context.Context, string) (ensureDiscovery, error) {
+			if time.Since(started) < 5*time.Second {
+				return ensureDiscovery{}, nil
+			}
+			return compatibleEnsureDiscovery("daemon.example:27123"), nil
+		}
+		_, err := autoStart(t.Context(), home)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, inspector.probeCalls.Load(), int32(3))
+		require.Zero(t, inspector.peekCalls.Load(), "loop lock probe must read validate mode from config rather than blocking on meta")
+	})
+}
+
+func TestWaitForSupervisedDaemonIgnoresPostgresLockInValidateMode(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	t.Setenv("KATA_POSTGRES_SCHEMA_MODE", "validate")
+	inspector := &fakePostgresMigrationInspector{
+		locked: func(context.Context) (bool, error) { return true, nil },
+	}
+	previous := storageInspector
+	UseStorageInspector(inspector)
+	t.Cleanup(func() { UseStorageInspector(previous) })
+
+	synctest.Test(t, func(t *testing.T) {
+		_, err := waitForSupervisedDaemon(t.Context(), "/example/config.toml", migrationBackendLabel(t.Context()), storageMigrationLocked, func(context.Context) (ensureDiscovery, error) {
+			return ensureDiscovery{}, nil
+		})
+		require.ErrorIs(t, err, ErrDaemonManagedExternally)
+		require.NotContains(t, err.Error(), "migration is in progress")
+		require.ErrorContains(t, err, "service manager")
+		require.Zero(t, inspector.probeCalls.Load())
+	})
 }
 
 func TestAutoStartWaitsForPostgresBootstrapMigrationLockWithLiveChild(t *testing.T) {

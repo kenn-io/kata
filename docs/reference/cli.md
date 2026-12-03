@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-11-30
+last_edited: 2026-12-03
 ---
 
 # CLI reference
@@ -2239,7 +2239,8 @@ The result includes `index`, which is `new`, `kept`, or `rebuilt`, and
 progress. JSON and agent output use those field names.
 
 `daemon start` and `daemon restart` keep waiting while a SQLite or PostgreSQL
-migration runs and report that progress on stderr.
+bootstrap migration runs and report that progress on stderr. PostgreSQL validate
+mode performs no migrations and fails promptly on a schema mismatch.
 
 To replace an older daemon that supports only restart signals rather than
 executable selection, run `kata daemon stop` followed by `kata daemon start`

@@ -79,7 +79,13 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 			return ctxErr
 		}
 		if err != nil {
-			return err
+			if path == p.dir {
+				return err
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				p.daemonLog.Printf("hooks: seed pruner %s: %v", path, err)
+			}
+			return nil
 		}
 		if d.IsDir() {
 			return nil
@@ -90,10 +96,10 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 		}
 		info, err := d.Info()
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
+			if !errors.Is(err, fs.ErrNotExist) {
+				p.daemonLog.Printf("hooks: seed pruner %s: %v", path, err)
 			}
-			return err
+			return nil
 		}
 		walked = append(walked, walkedFile{path: path, key: key, isGroup: isGroup, size: info.Size()})
 		return nil

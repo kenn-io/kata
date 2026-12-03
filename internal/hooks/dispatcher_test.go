@@ -94,6 +94,34 @@ func TestDispatcher_New_DefersPrunerSeedUntilExplicitCall(t *testing.T) {
 	require.Equal(t, int64(300), d.pruner.Total(), "SeedPruner must total pre-existing output files")
 }
 
+func TestDispatcher_SeedPruner_RetriesAfterCanceledWalk(t *testing.T) {
+	root := t.TempDir()
+	const dbHash = "retryseed01"
+	outputDir := filepath.Join(root, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	mustWrite(t, filepath.Join(outputDir, "1.0.out"), 120)
+	mustWrite(t, filepath.Join(outputDir, "2.0.out"), 180)
+
+	deps := DispatcherDeps{
+		DBHash:      dbHash,
+		KataHome:    root,
+		DaemonLog:   log.New(&strings.Builder{}, "", 0),
+		Now:         time.Now,
+		GraceWindow: dispatcherTestGraceWindow,
+	}
+	d, err := New(LoadedConfig{Config: defaultConfig()}, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupDispatcher(t, d) })
+
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	d.SeedPruner(canceledCtx)
+	require.Zero(t, d.pruner.Total(), "canceled SeedPruner must not mark seeding complete")
+
+	d.SeedPruner(t.Context())
+	require.Equal(t, int64(300), d.pruner.Total(), "subsequent SeedPruner call must retry and total pre-existing files")
+}
+
 func TestDispatcher_SeedPruner_BlockedAppendDoesNotDoubleCount(t *testing.T) {
 	root := t.TempDir()
 	const dbHash = "blockappend01"

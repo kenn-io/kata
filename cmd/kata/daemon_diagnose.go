@@ -234,21 +234,40 @@ func diagnoseDaemonSelection(
 			return result, selection, err
 		}
 	}
+	postgresLockCanAnnotate := func(state string) bool {
+		switch state {
+		case "ready", "wrong_database", "wrong_project", "missing_project":
+			return false
+		case "version_mismatch":
+			if selection.Profile != nil {
+				return strings.TrimSpace(selection.Profile.Config.Storage.Postgres.Mode) != "validate"
+			}
+			pg, pgErr := config.KataPostgresStorageConfig(ctx)
+			return pgErr != nil || strings.TrimSpace(pg.Mode) != "validate"
+		default:
+			return true
+		}
+	}
 	report := func() daemonDiagnosis {
 		if dsn != "" && result.State != "ready" {
-			probeCtx := ctx
-			if !errors.Is(caller.Err(), context.Canceled) {
-				// Metadata reads can block on PostgreSQL ACCESS EXCLUSIVE import
-				// locks until ctx expires; probe the advisory lock with a fresh
-				// context capped at min(budget, 2s) so active imports still report
-				// storage_busy without holding diagnosis past a short budget.
-				var probeCancel context.CancelFunc
-				probeCtx, probeCancel = context.WithTimeout(context.WithoutCancel(caller), min(budget, postgresDiagnoseLockProbeTimeout))
-				defer probeCancel()
-			}
-			if msg, locked := storageMigrationLockMessage(probeCtx, dsn, selection.Profile); locked {
+			if client.SQLiteCutoverLockedForDSN(dsn) {
 				result.State = "storage_busy"
-				result.Message = msg
+				result.Message = sqliteStorageLockMessage
+			} else if postgresLockCanAnnotate(result.State) {
+				probeCtx := ctx
+				if !errors.Is(caller.Err(), context.Canceled) {
+					// Metadata reads can block on PostgreSQL ACCESS EXCLUSIVE import
+					// locks until ctx expires; probe the advisory lock with a fresh
+					// context capped at min(budget, 2s) so active imports still report
+					// storage_busy without holding diagnosis past a short budget.
+					var probeCancel context.CancelFunc
+					probeCtx, probeCancel = context.WithTimeout(context.WithoutCancel(caller), min(budget, postgresDiagnoseLockProbeTimeout))
+					defer probeCancel()
+				}
+				if msg, locked := storageMigrationLockMessage(probeCtx, dsn, selection.Profile); locked {
+					result.State = "storage_busy"
+					result.Message = msg
+				}
 			}
 		}
 		return withDiagnosisAction(result)
