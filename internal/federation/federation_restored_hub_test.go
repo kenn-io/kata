@@ -9,26 +9,15 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestSyncFederationRestoredHub(t *testing.T) {
 	ctx := t.Context()
-	hub := testenv.New(t)
+	hub, projects := newMoveDeliveryHub(t, "hub-project")
 	store := hub.DB
-	project, err := store.CreateProject(ctx, "hub-project")
-	require.NoError(t, err)
-	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
-	require.NoError(t, err)
-	spoke := moveDeliverySpoke{env: testenv.New(t), credentials: newMoveCredentialStore()}
-	localProject, err := spoke.env.DB.CreateProjectWithUID(ctx, project.Name, project.UID)
-	require.NoError(t, err)
-	spoke.projects = []db.Project{localProject}
-	_, err = spoke.env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: localProject.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "worker"})
-	require.NoError(t, err)
-	grant, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.env.DB.InstanceUID(), ProjectID: &project.ID, Capabilities: "push,pull", Actor: "worker"})
-	require.NoError(t, err)
-	spoke.credentials[project.UID] = config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: grant.Token, Actor: "worker"}
+	project := projects[0]
+	spoke := newMoveDeliverySpoke(t, hub, projects)
+	localProject := spoke.projects[0]
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Shared", Author: "worker"})
 	require.NoError(t, err)
 	require.NoError(t, spoke.sync(t, 0))
@@ -60,7 +49,7 @@ func TestSyncFederationRestoredHub(t *testing.T) {
 
 	_, err = spoke.env.DB.LeaveFederationReplica(ctx, localProject.ID)
 	require.NoError(t, err)
-	grant, err = store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.env.DB.InstanceUID(), ProjectID: &project.ID, Capabilities: "pull,push", Actor: "new-actor"})
+	grant, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.env.DB.InstanceUID(), ProjectID: &project.ID, Capabilities: "pull,push", Actor: "new-actor"})
 	require.NoError(t, err)
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)

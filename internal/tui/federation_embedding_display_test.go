@@ -33,7 +33,7 @@ func TestFederationDetailShowsEmbeddingReuseAndProducer(t *testing.T) {
 }
 
 func TestFederationDetailWrapsLastError(t *testing.T) {
-	message := "federation push quarantined\nhub /api/v1/projects/1/federation/events returned 409: this spoke is ahead of its hub, which may have been restored from an older backup"
+	message := "federation push quarantined\nerror executing request: error sending request: hub /api/v1/projects/1/federation/events returned 409: {\"status\":409,\"error\":{\"code\":\"federation_cursor_ahead\",\"message\":\"this spoke is ahead of its hub, which may have been restored from an older backup\",\"hint\":\"See the backup and restore guide to reconnect the spoke\"}}"
 	status := federationStatusFixture("shared-project", "spoke")
 	status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
 	status.LastError = &message
