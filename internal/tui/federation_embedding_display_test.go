@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -126,8 +127,33 @@ func TestFederationDetailRecoveryGuideLink(t *testing.T) {
 			require.Contains(t, flat, "Ask the administrator which operation ran if you're unsure.")
 			require.Contains(t, stripANSI(raw), "Restore guide\n")
 			require.NotContains(t, flat, "katatracker.com", "the guide URL shows only as the link target")
+			_, linked, found := strings.Cut(raw, ansi.SetHyperlink("https://katatracker.com/docs/operations/backup-restore/"))
+			require.True(t, found)
+			linked, _, found = strings.Cut(linked, ansi.ResetHyperlink())
+			require.True(t, found)
+			require.Equal(t, "Restore guide", ansi.Strip(linked))
+			require.True(t, sgrUnderlined(linked), "the guide label is underlined so it reads as a link: %q", linked)
 		})
 	}
+}
+
+// sgrUnderlined reports whether any SGR sequence in s turns on underline,
+// skipping the parameters of extended colors.
+func sgrUnderlined(s string) bool {
+	for _, match := range regexp.MustCompile(`\x1b\[([0-9;:]*)m`).FindAllStringSubmatch(s, -1) {
+		params := strings.Split(match[1], ";")
+		for i := 0; i < len(params); i++ {
+			switch {
+			case params[i] == "4" || strings.HasPrefix(params[i], "4:") && params[i] != "4:0":
+				return true
+			case (params[i] == "38" || params[i] == "48" || params[i] == "58") && i+1 < len(params) && params[i+1] == "5":
+				i += 2
+			case (params[i] == "38" || params[i] == "48" || params[i] == "58") && i+1 < len(params) && params[i+1] == "2":
+				i += 4
+			}
+		}
+	}
+	return false
 }
 
 func TestFederationDetailOrdinaryError(t *testing.T) {

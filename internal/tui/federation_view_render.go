@@ -837,7 +837,7 @@ func federationErrorLines(row FederationProjectStatus, width int, narrow bool) [
 		}
 	}
 	if guide {
-		lines = append(lines, "", indent+ansi.SetHyperlink(federationRestoreGuideURL)+errorStyle.Render("Restore guide")+ansi.ResetHyperlink())
+		lines = append(lines, "", indent+ansi.SetHyperlink(federationRestoreGuideURL)+errorStyle.Underline(true).Render("Restore guide")+ansi.ResetHyperlink())
 	}
 	return lines
 }
