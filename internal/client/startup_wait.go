@@ -174,7 +174,7 @@ func migrationBackendLabel(ctx context.Context) string {
 
 func postgresValidateMode(ctx context.Context) bool {
 	pg, err := config.KataPostgresStorageConfig(ctx)
-	return err == nil && strings.TrimSpace(pg.Mode) == "validate"
+	return err == nil && pg.IsValidateMode()
 }
 
 func storageMigrationPending(ctx context.Context) bool {

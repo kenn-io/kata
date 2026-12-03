@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/oklog/ulid/v2"
@@ -296,7 +295,7 @@ func waitForSupervisedProfile(ctx context.Context, resolved ResolvedDaemon, prof
 func profileCutoverLocked(profile config.LocalProfileConfig) func(context.Context) bool {
 	return func(ctx context.Context) bool {
 		if isPostgresDSN(profile.DSN) {
-			if strings.TrimSpace(profile.Config.Storage.Postgres.Mode) == "validate" {
+			if profile.Config.Storage.Postgres.IsValidateMode() {
 				return false
 			}
 			return profilePostgresMigrationLocked(ctx, profile)

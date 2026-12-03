@@ -197,9 +197,6 @@ func storageMigrationLockMessage(ctx context.Context, dsn string, profile *confi
 	if dsn == "" {
 		return "", false
 	}
-	if client.SQLiteCutoverLockedForDSN(dsn) {
-		return sqliteStorageLockMessage, true
-	}
 	backend, err := storeopen.BackendForDSN(dsn)
 	if err != nil || backend != storeopen.BackendPostgres {
 		return "", false
@@ -240,10 +237,10 @@ func diagnoseDaemonSelection(
 			return false
 		case "version_mismatch":
 			if selection.Profile != nil {
-				return strings.TrimSpace(selection.Profile.Config.Storage.Postgres.Mode) != "validate"
+				return !selection.Profile.Config.Storage.Postgres.IsValidateMode()
 			}
 			pg, pgErr := config.KataPostgresStorageConfig(ctx)
-			return pgErr != nil || strings.TrimSpace(pg.Mode) != "validate"
+			return pgErr != nil || !pg.IsValidateMode()
 		default:
 			return true
 		}
@@ -331,6 +328,15 @@ func diagnoseDaemonSelection(
 		if err != nil || store == nil {
 			if err != nil && !absentBeforeOpen && !currentHomeStorageIsAbsent(dsn, err) &&
 				!currentHomeStorageInitializing(dsn, ownerLocks) {
+				if ctx.Err() == nil {
+					if backend, bErr := storeopen.BackendForDSN(dsn); bErr == nil && backend == storeopen.BackendPostgres {
+						if version, peekErr := storeopen.PeekSchemaVersion(ctx, dsn); peekErr == nil && version > 0 && version != db.CurrentSchemaVersion() {
+							result.SchemaVersion = version
+							result.State = "version_mismatch"
+							return report(), selection, nil
+						}
+					}
+				}
 				result.State = "unreadable_storage"
 				result.Message = err.Error()
 				return report(), selection, nil

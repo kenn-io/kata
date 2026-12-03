@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
@@ -77,7 +79,7 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	// When a replacement import also holds ACCESS EXCLUSIVE on meta longer than
 	// the diagnose timeout, the fallback lock probe must use a fresh bounded
 	// context and still report storage_busy instead of unreadable_storage.
-	_, err = lockTx.ExecContext(ctx, `LOCK TABLE meta IN ACCESS EXCLUSIVE MODE`)
+	_, err = lockTx.ExecContext(ctx, `LOCK TABLE kata.meta IN ACCESS EXCLUSIVE MODE`)
 	require.NoError(t, err)
 	t.Run("blocked_metadata_timeout_still_reports_storage_busy", func(t *testing.T) {
 		t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
@@ -93,6 +95,33 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 	// Release the lock briefly so our daemon can finish Open/bootstrap, then
 	// re-acquire it while the daemon is healthy and ready.
 	require.NoError(t, lockTx.Rollback())
+
+	// A current-home PostgreSQL schema mismatch in validate mode must remain
+	// version_mismatch even while another schema holds the database-wide lock.
+	t.Run("validate_mode_version_mismatch_not_masked_by_db_wide_lock", func(t *testing.T) {
+		mismatchCfg := pgstore.ConfigFromValues("mismatch_schema", "bootstrap", "", true)
+		mismatchStore, openErr := pgstore.OpenWithConfig(ctx, dsn, mismatchCfg)
+		require.NoError(t, openErr)
+		require.NoError(t, mismatchStore.Close())
+		oldVersion := db.CurrentSchemaVersion() - 1
+		_, execErr := migrator.ExecContext(ctx, `UPDATE mismatch_schema.meta SET value = $1 WHERE key = 'schema_version'`, fmt.Sprint(oldVersion))
+		require.NoError(t, execErr)
+
+		mismatchLockTx, txErr := migrator.BeginTx(ctx, nil)
+		require.NoError(t, txErr)
+		defer func() { _ = mismatchLockTx.Rollback() }()
+		_, execErr = mismatchLockTx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('kata:pgstore:migrations', 0))`)
+		require.NoError(t, execErr)
+
+		t.Setenv("KATA_POSTGRES_SCHEMA", "mismatch_schema")
+		t.Setenv("KATA_POSTGRES_SCHEMA_MODE", "validate")
+		out, _, diagErr := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
+		require.NoError(t, diagErr)
+		var mismatchResult daemonDiagnosis
+		require.NoError(t, json.Unmarshal([]byte(out), &mismatchResult))
+		assert.Equal(t, "version_mismatch", mismatchResult.State)
+		assert.Equal(t, oldVersion, mismatchResult.SchemaVersion)
+	})
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
