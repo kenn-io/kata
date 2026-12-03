@@ -509,12 +509,15 @@ func hubUnavailable(code int) bool {
 }
 
 func noAnswer(err error) bool {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && urlErr == nil {
+		return false
+	}
 	if errors.Is(err, errIncompleteHubResponse) {
 		return true
 	}
-	var urlErr *url.Error
 	var netErr net.Error
-	return errors.As(err, &urlErr) && !errors.Is(urlErr, context.Canceled) && (errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) || errors.Is(urlErr.Err, io.ErrUnexpectedEOF))
+	return urlErr != nil && !errors.Is(urlErr, context.Canceled) && (errors.As(urlErr.Err, &netErr) || errors.Is(urlErr.Err, io.EOF) || errors.Is(urlErr.Err, io.ErrUnexpectedEOF))
 }
 
 // hubAskedToWait reports whether the hub throttled a request or said it was
