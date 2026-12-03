@@ -35,7 +35,7 @@ func TestFederationIngestUnrelatedHistoryPageBudget(t *testing.T) {
 		return total
 	}
 	var small int
-	for _, history := range []int{100, 10_000} {
+	for _, history := range []int{100, 2_000} {
 		seedFederationBenchmarkHistory(t, d, p, history)
 		ev := incrementalRemoteEvent(t, p, issue.UID, "issue.updated", fmt.Sprintf(`{"issue_uid":%q,"title":"batch-%d"}`, issue.UID, history), int64(9_000_001_000_000+history))
 		pages(true)
@@ -47,7 +47,7 @@ func TestFederationIngestUnrelatedHistoryPageBudget(t *testing.T) {
 		if history == 100 {
 			small = count
 		} else {
-			require.LessOrEqual(t, count, small+2_000, "one-issue ingest must not replay every unrelated issue")
+			require.LessOrEqual(t, count, small+500, "one-issue ingest must not replay every unrelated issue")
 		}
 	}
 }

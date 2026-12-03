@@ -152,7 +152,7 @@ describe('IssueFilters', () => {
     if (name !== 'Search tasks') {
       await fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     }
-    const input = screen.getByLabelText(name) as HTMLInputElement
+    const input = screen.getByLabelText<HTMLInputElement>(name)
     await fireEvent.input(input, { target: { value: 'Alice ' } })
     await rerender({ filters: { ...filters, [field]: 'Alice', status: 'ready' } })
     expect(input.value).toBe('Alice ')

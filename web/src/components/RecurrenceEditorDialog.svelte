@@ -1,20 +1,18 @@
 <script lang="ts">
   import { Button } from '@kenn-io/kit-ui'
-  import type { ComponentProps } from 'svelte'
 
   import Modal from './Modal.svelte'
   import RecurrenceEditor from './RecurrenceEditor.svelte'
+  import type { RecurrenceEditorMode } from './recurrenceEditorMode'
   import type {
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
     KataRecurrence,
   } from '../lib/kata/types'
 
-  type Mode = ComponentProps<typeof RecurrenceEditor>['mode']
-
   interface Props {
     open: boolean
-    mode: Mode
+    mode: RecurrenceEditorMode
     actor: string
     disabled?: boolean | undefined
     onClose: () => void

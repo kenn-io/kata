@@ -11,8 +11,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 )
 
-// Contract: backup env replaces TOML, durations are positive, and a schedule
-// without a destination is rejected before daemon startup.
+// Contract: backup env replaces TOML and durations are positive.
 func TestDeploymentBackupConfiguration(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, interval, retain string
@@ -25,7 +24,8 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 		{name: "count", body: "[backup]\ndir = %q\nretain = \"3\"\n", interval: "24h", retain: "0s", keep: 3},
 		{name: "zero count", body: "[backup]\ndir = %q\nretain = \"0\"\n", wantError: true},
 		{name: "negative count", body: "[backup]\ndir = %q\nretain = \"-2\"\n", wantError: true},
-		{name: "destination required", body: "[backup]\ninterval = \"1h\"\n", wantError: true},
+		{name: "disabled with saved schedule", body: "[backup]\ninterval = \"1h\"\nretain = \"3\"\n"},
+		{name: "disabled with invalid interval", body: "[backup]\ninterval = \"bad\"\n", wantError: true},
 		{name: "invalid interval", body: "[backup]\ndir = %q\ninterval = \"bad\"\n", wantError: true},
 		{name: "zero interval", body: "[backup]\ndir = %q\ninterval = \"0s\"\n", wantError: true},
 		{name: "negative retention", body: "[backup]\ndir = %q\nretain = \"-1h\"\n", wantError: true},
@@ -34,7 +34,7 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("KATA_HOME", home)
 			body := tc.body
-			if tc.interval != "" || (tc.wantError && tc.name != "destination required") {
+			if tc.interval != "" || (tc.wantError && tc.name != "disabled with invalid interval") {
 				body = fmt.Sprintf(body, filepath.Join(home, "backups"))
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600))

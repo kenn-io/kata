@@ -91,7 +91,7 @@
 <div class={['date-picker', className]} bind:this={rootEl}>
   <span
     class="date-picker-trigger-host"
-    {@attach (element) => {
+    {@attach (element: HTMLSpanElement) => {
       buttonEl = element.querySelector<HTMLButtonElement>('button') ?? undefined
       if (!buttonEl) return
       buttonEl.setAttribute('aria-haspopup', 'dialog')
@@ -117,7 +117,7 @@
   {#if clearable && value}
     <span
       class="date-picker-clear-host"
-      {@attach (element) => {
+      {@attach (element: HTMLSpanElement) => {
         const clearButton = element.querySelector<HTMLButtonElement>('button')
         if (clearButton) clearButton.onkeydown = handleDatePickerKeydown
       }}

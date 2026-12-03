@@ -226,9 +226,7 @@ describe('IssueDetail', () => {
       await view.rerender({ issue: makeIssue({ title, content_revision: revision }) })
       finish(false)
       if (message) await vi.waitFor(() => expect(screen.getByText(message)).toBeTruthy())
-      expect((screen.getByRole('textbox', { name: editName }) as HTMLInputElement).value).toBe(
-        draft,
-      )
+      expect(screen.getByRole<HTMLInputElement>('textbox', { name: editName }).value).toBe(draft)
       if (isTitle) {
         await fireEvent.blur(screen.getByRole('textbox', { name: editName }))
         expect(onEditIssue).toHaveBeenCalledTimes(1)
@@ -331,15 +329,12 @@ describe('IssueDetail', () => {
 
     await view.rerender({ actionsDisabled: true })
 
-    expect(
-      (screen.getByRole('region', { name: 'Task detail' }) as HTMLElement & { inert: boolean })
-        .inert,
-    ).toBe(true)
-    expect((screen.getByRole('textbox', { name: 'Edit title' }) as HTMLInputElement).value).toBe(
+    expect(screen.getByRole('region', { name: 'Task detail' }).inert).toBe(true)
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Edit title' }).value).toBe(
       'Accepted title',
     )
     expect(
-      (screen.getByRole('textbox', { name: 'Edit description' }) as HTMLTextAreaElement).value,
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' }).value,
     ).toBe('Keep this unrelated body draft')
 
     await view.rerender({ actionsDisabled: true, draftResetGeneration: 1 })
@@ -347,7 +342,7 @@ describe('IssueDetail', () => {
 
     expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
     expect(
-      (screen.getByRole('textbox', { name: 'Edit description' }) as HTMLTextAreaElement).value,
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' }).value,
     ).toBe('Keep this unrelated body draft')
     expect(onEditIssue).toHaveBeenCalledWith('issue-1', { title: 'Accepted title' })
   })
@@ -366,7 +361,7 @@ describe('IssueDetail', () => {
     await view.rerender({ actionsDisabled: false })
 
     expect(
-      (screen.getByRole('textbox', { name: 'Edit description' }) as HTMLTextAreaElement).value,
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' }).value,
     ).toBe('Draft on the newer task')
   })
 
@@ -409,16 +404,12 @@ describe('IssueDetail', () => {
     renderDetail({ issue: makeIssue({ owner: 'user-a', priority: 2 }), selectedRecurrences: [] })
     await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
     const dialog = screen.getByRole('dialog')
-    expect((within(dialog).getByLabelText('Title') as HTMLInputElement).value).toBe(
-      'Ship the thing',
-    )
-    expect((within(dialog).getByLabelText('Body') as HTMLTextAreaElement).value).toBe(
-      'Initial body',
-    )
-    expect((within(dialog).getByLabelText('Owner') as HTMLInputElement).value).toBe('user-a')
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Title').value).toBe('Ship the thing')
+    expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Body').value).toBe('Initial body')
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Owner').value).toBe('user-a')
     expect(within(dialog).getByRole('combobox', { name: 'Priority: P2' })).toBeTruthy()
-    expect((within(dialog).getByLabelText('Labels') as HTMLInputElement).value).toBe('review')
-    expect((within(dialog).getByLabelText('Metadata') as HTMLTextAreaElement).value).toBe('')
+    expect(within(dialog).getByLabelText<HTMLInputElement>('Labels').value).toBe('review')
+    expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Metadata').value).toBe('')
   })
 
   it('shows only the attached rule in the Repeats row', async () => {
@@ -515,7 +506,7 @@ describe('IssueDetail', () => {
     'disables completion when authority is fenced',
     async (fence) => {
       renderDetail(fence)
-      const action = screen.getByRole('button', { name: 'Complete…' }) as HTMLButtonElement
+      const action = screen.getByRole<HTMLButtonElement>('button', { name: 'Complete…' })
       expect(action.disabled).toBe(true)
       await fireEvent.click(action)
       expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull()

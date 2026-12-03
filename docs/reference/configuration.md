@@ -711,14 +711,19 @@ configured interval. Ordinary health probes do not renew the timeout. A running
 `kata mcp serve` process discovers the effective timeout from `/health` and
 sends marked `GET /api/v1/ping` keepalives after applicable listener policy
 checks in both stdio and streamable-HTTP modes, so the bridge remains usable
-for its full lifetime. If GitHub, Notion, Plane, Linear, Twenty, or TickTick
+for its full lifetime. Scheduled backups keep an auto-started daemon running
+until backups are disabled. If GitHub, Notion, Plane, Linear, Twenty, or TickTick
 sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
 When neither is set, Kata uses UTC. UTC instants ending in `Z` do not use this
-setting.
+setting. Change the default in Settings under General; it applies at once. Run
+`kata daemon restart` after editing `timezone` or `[backup]` by hand. New
+repeats use this default, then the zone of the browser or terminal that created
+them, then UTC. Existing repeats keep their zone. Daemons sharing a database should use the same
+default time zone.
 
 The web UI's daemon selector lists URL entries and home-less local entries.
 Home-bearing profiles are omitted and cannot alias the serving daemon. A plain

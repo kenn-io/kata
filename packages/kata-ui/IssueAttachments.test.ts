@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest'
 import IssueAttachments from './src/components/IssueAttachments.svelte'
 
 const id = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
@@ -10,14 +10,12 @@ const entry = {
   size: 12,
   docbank_version: '6f1c2e8a-2222-4222-8222-222222222222',
 }
+let createObjectURL: Mock<typeof URL.createObjectURL>
+let revokeObjectURL: Mock<typeof URL.revokeObjectURL>
 beforeEach(() => {
-  vi.stubGlobal(
-    'URL',
-    Object.assign(URL, {
-      createObjectURL: vi.fn(() => 'blob:preview'),
-      revokeObjectURL: vi.fn(),
-    }),
-  )
+  createObjectURL = vi.fn(() => 'blob:preview')
+  revokeObjectURL = vi.fn()
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }))
 })
 afterEach(() => {
   cleanup()
@@ -47,7 +45,7 @@ it('loads image previews through the host fetch and revokes URLs on unmount', as
     expect(screen.getByAltText('screen.png').getAttribute('src')).toBe('blob:preview'),
   )
   result.unmount()
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview')
 })
 
 it('discards an open preview when only its origin changes', async () => {
@@ -60,12 +58,12 @@ it('discards an open preview when only its origin changes', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
   await waitFor(() => expect(screen.getByAltText('screen.png')).toBeTruthy())
   await rerender({ attachments: { [id]: { ...entry, origin: 'spoke-two' } } })
-  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview'))
+  await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview'))
   expect(screen.queryByAltText('screen.png')).toBeNull()
 })
 
 it('revokes previews when attachments become unavailable', async () => {
-  vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:new-origin')
+  createObjectURL.mockReturnValueOnce('blob:new-origin')
   const { rerender } = render(IssueAttachments, {
     attachmentsEnabled: true,
     attachments: { [id]: entry },
@@ -75,7 +73,7 @@ it('revokes previews when attachments become unavailable', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
   await waitFor(() => expect(screen.getByAltText('screen.png').getAttribute('src')).toBe('blob:new-origin'))
   await rerender({ attachmentsEnabled: false })
-  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:new-origin'))
+  await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:new-origin'))
   expect(screen.queryByAltText('screen.png')).toBeNull()
   await rerender({ attachmentsEnabled: true })
   expect(screen.getByRole('button', { name: 'Preview screen.png' })).toBeTruthy()
@@ -97,7 +95,7 @@ it.each([
       actionsDisabled: true,
       fetchAttachment,
     })
-    const button = screen.getByRole('button', { name: `${action} ${name}` }) as HTMLButtonElement
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: `${action} ${name}` })
     expect(button.disabled).toBe(false)
     await fireEvent.click(button)
     await waitFor(() => expect(fetchAttachment).toHaveBeenCalledWith(`/attachments/${id}/content`))
@@ -191,10 +189,10 @@ it('plays a video with a typed blob and revokes it when context changes', async 
   const video = container.querySelector('video')!
   expect(screen.getByRole('button', { name: 'Open video in expanded view' })).toBeTruthy()
   expect(video.preload).toBe('metadata')
-  const blob = vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob
+  const blob = createObjectURL.mock.calls[0]![0] as Blob
   expect(blob.type).toBe(media_type)
   await rerender({ baseURL: '/other-issue/attachments' })
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview')
   expect(container.querySelector('video')).toBeNull()
 })
 it('keeps file details without actions when Docbank is unavailable', () => {
@@ -211,7 +209,7 @@ it('keeps file details without actions when Docbank is unavailable', () => {
 })
 
 it('keeps an open video when another attachment changes and revokes removed or replaced references', async () => {
-  vi.mocked(URL.createObjectURL)
+  createObjectURL
     .mockReturnValueOnce('blob:video')
     .mockReturnValueOnce('blob:download')
     .mockReturnValueOnce('blob:image')
@@ -242,31 +240,31 @@ it('keeps an open video when another attachment changes and revokes removed or r
   await waitFor(() => expect(fetchAttachment).toHaveBeenCalledTimes(2))
   await view.rerender({ attachments: { [id]: { ...videoEntry } } })
   expect(view.container.querySelector('video')).toBe(video)
-  expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  expect(revokeObjectURL).not.toHaveBeenCalled()
   finishDownload(new Blob(['download']))
   await waitFor(() => expect(click).toHaveBeenCalledOnce())
   expect(click.mock.instances[0]).toHaveProperty('download', 'clip.mp4')
   expect(click.mock.instances[0]).toHaveProperty('href', 'blob:download')
-  await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:download'))
-  vi.mocked(URL.revokeObjectURL).mockClear()
+  await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:download'))
+  revokeObjectURL.mockClear()
   const reordered = { ...videoEntry }
   await view.rerender({ attachments: { [id]: reordered, [otherID]: entry } })
   expect(view.container.querySelector('video')).toBe(video)
-  expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  expect(revokeObjectURL).not.toHaveBeenCalled()
   await fireEvent.click(screen.getByRole('button', { name: 'Preview screen.png' }))
   await waitFor(() => expect(screen.getByAltText('screen.png')).toBeTruthy())
   await view.rerender({
     attachments: { [id]: videoEntry },
   })
   expect(view.container.querySelector('video')).toBe(video)
-  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:image')
-  expect(URL.revokeObjectURL).not.toHaveBeenCalledWith('blob:video')
+  expect(revokeObjectURL).toHaveBeenCalledTimes(1)
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:image')
+  expect(revokeObjectURL).not.toHaveBeenCalledWith('blob:video')
   expect(screen.queryByAltText('screen.png')).toBeNull()
   await view.rerender({ attachments: { [id]: { ...videoEntry, size: 13 } } })
   expect(view.container.querySelector('video')).toBeNull()
-  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
-  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:video')
+  expect(revokeObjectURL).toHaveBeenCalledTimes(2)
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:video')
 })
 
 it('offers downloads for types outside the inline list', () => {

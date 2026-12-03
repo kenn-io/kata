@@ -1974,6 +1974,69 @@ func (c CronWorkflowStepResponse) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
 }
 
+type DaemonBackupInput struct {
+	Dir      string `json:"dir" validate:"required"`
+	Interval string `json:"interval" validate:"required"`
+	Keep     *int64 `json:"keep,omitempty"`
+}
+
+func (d DaemonBackupInput) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DaemonBackupSettings struct {
+	Dir       string  `json:"dir" validate:"required"`
+	ErrorData *string `json:"error,omitempty"`
+	Interval  string  `json:"interval" validate:"required"`
+	Retain    string  `json:"retain" validate:"required"`
+}
+
+func (d DaemonBackupSettings) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DaemonSettings struct {
+	Backup       DaemonBackupSettings `json:"backup"`
+	BackupLocked bool                 `json:"backup_locked"`
+	Timezone     string               `json:"timezone" validate:"required"`
+}
+
+func (d DaemonSettings) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(d.Backup).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Backup", err)
+		}
+	}
+	if err := typesValidator.Var(d.Timezone, "required"); err != nil {
+		errors = errors.Append("Timezone", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type DaemonSettingsInput struct {
+	Backup   *DaemonBackupInput `json:"backup,omitempty"`
+	Timezone *string            `json:"timezone,omitempty"`
+}
+
+func (d DaemonSettingsInput) Validate() error {
+	var errors runtime.ValidationErrors
+	if d.Backup != nil {
+		if v, ok := any(d.Backup).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Backup", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type DestructiveActionRequestBody struct {
 	Actor string `json:"actor" validate:"required"`
 
@@ -3486,6 +3549,7 @@ func (h HLC) Validate() error {
 type HealthResponseBody struct {
 	APISchemaVersion *string                 `json:"api_schema_version,omitempty"`
 	DBPath           *string                 `json:"db_path,omitempty"`
+	DefaultTimezone  *string                 `json:"default_timezone,omitempty"`
 	Docbank          *DocbankHealth          `json:"docbank,omitempty"`
 	Embeddings       *EmbeddingsHealth       `json:"embeddings,omitempty"`
 	FederationConfig *FederationConfigHealth `json:"federation_config,omitempty"`
@@ -7734,6 +7798,7 @@ type UICapabilities struct {
 	// AuthKind How this request authenticated; matches the instance auth kind. Never contains credentials.
 	AuthKind              *string               `json:"auth_kind,omitempty"`
 	CloseRequiresEvidence *bool                 `json:"close_requires_evidence,omitempty"`
+	DaemonSettings        *bool                 `json:"daemon_settings,omitempty"`
 	ExpiresAt             *time.Time            `json:"expires_at,omitempty"`
 	Scope                 *TokenScopeOut        `json:"scope,omitempty"`
 	TokenAuditRead        *bool                 `json:"token_audit_read,omitempty"`

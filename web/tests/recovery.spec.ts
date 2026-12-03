@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures'
+import { expect, storedCredentials, test } from './fixtures'
 
 test.use({ trace: 'off' })
 
@@ -158,12 +158,3 @@ test('uncertain writes refresh authority before preserving an editable draft', a
     'Uncertain local draft',
   )
 })
-
-async function storedCredentials(page: import('@playwright/test').Page) {
-  return page.evaluate(() =>
-    JSON.parse(sessionStorage.getItem('kata.web.session.v1')!),
-  ) as Promise<{
-    session: string
-    csrf: string
-  }>
-}
