@@ -14,8 +14,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/BurntSushi/toml"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pelletier/go-toml/v2/unstable"
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
@@ -519,11 +521,14 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			defer release()
 		}
 		var err error
-		failure := "Couldn't turn on search by meaning. Try again."
+		failure := ""
 		if s.vectorReady != nil {
 			err = s.vectorReady(ctx)
 			if err != nil {
-				failure = "Couldn't prepare the database for search. Check that pgvector is installed, then try again."
+				failure = "Couldn't prepare the database for search. Check database access and pgvector."
+				if dbErr, ok := errors.AsType[*pgconn.PgError](err); ok && dbErr.Code == "42501" {
+					failure = "Couldn't prepare the database for search. Check database permissions."
+				}
 			}
 		}
 		if err == nil {
@@ -548,7 +553,10 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			})
 		}
 		if err != nil {
-			if errors.Is(err, errSearchProviderOverride) {
+			slog.Warn("search setup failed", "err", err)
+			if errors.Is(err, syscall.ENOSPC) {
+				failure = "Not enough disk space to turn on search. Free space, then try again."
+			} else if errors.Is(err, errSearchProviderOverride) {
 				failure = "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."
 			} else if errors.Is(err, errDanglingConfigLink) {
 				failure = "The config.toml link points to a missing file. Create its target or remove the link, then try again."

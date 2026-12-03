@@ -68,7 +68,7 @@ describe('SearchSettings', () => {
     },
   )
 
-  test('confirms a restart and shows On when the daemon returns', async () => {
+  test.each([undefined, 'daemon.example'])('confirms a restart and shows On when host=%s returns', async (remoteHost) => {
     vi.useFakeTimers()
     const waiting = status({
       can_change: false,
@@ -87,7 +87,7 @@ describe('SearchSettings', () => {
     const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
     const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
     vi.stubGlobal('confirm', confirm)
-    renderSettings({ postFetch })
+    renderSettings({ postFetch, remoteHost })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).not.toHaveBeenCalled()
@@ -447,7 +447,7 @@ describe('SearchSettings', () => {
   test('shows the retry guidance directly when setup has no specific details', async () => {
     vi.useFakeTimers()
     setGeneratedFetch(
-      vi.fn(async () => Response.json(status({ job: { state: 'failed', downloaded: 0, total: 0, error: "Couldn't turn on search by meaning. Try again." } }))),
+      vi.fn(async () => Response.json(status({ job: { state: 'failed', downloaded: 0, total: 0 } }))),
     )
     renderSettings()
     await settle()

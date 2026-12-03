@@ -897,6 +897,7 @@ func TestReconcilerFailureCause(t *testing.T) {
 		want string
 	}{
 		{errors.New("private task text"), "Kata couldn't finish preparing search for an unknown reason."},
+		{fmt.Errorf("write: %w", syscall.ENOSPC), "Not enough disk space to prepare search. Free space, then try again."},
 		{&embedding.CredentialError{Reason: "path /secret/key"}, "Embedding credentials need attention."},
 		{&embedding.CredentialError{Reason: "env SECRET_KEY", Provider: &embedclient.APIError{StatusCode: 403}}, "The embedding provider denied access (403). Check provider permissions and model access."},
 		{&embedding.CredentialError{Reason: "path /secret/key", Provider: &embedclient.APIError{StatusCode: 401}}, "The embedding provider requires valid credentials (401). Check the configured credentials."},

@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -226,7 +228,7 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				require.False(t, status.CanChange)
 			} else {
 				require.Equal(t, "failed", status.Job.State)
-				require.Equal(t, "Couldn't prepare the database for search. Check that pgvector is installed, then try again.", status.Job.Error)
+				require.Equal(t, "Couldn't prepare the database for search. Check database access and pgvector.", status.Job.Error)
 				require.Zero(t, installs.Load())
 				require.Equal(t, original, data)
 				require.True(t, status.CanChange, "the owner can retry after database preparation")
@@ -287,7 +289,7 @@ func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
 		{name: "provider override", baseURL: "http://example.test", want: "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
 		{name: "invalid config", config: "[search.embeddings]\nbase_url = 'https://example.com'\n", want: "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
 		{name: "missing config link target", dangling: true, want: "The config.toml link points to a missing file. Create its target or remove the link, then try again."},
-		{name: "endpoint unavailable", endpointFailure: true, want: "Couldn't turn on search by meaning. Try again."},
+		{name: "endpoint unavailable", endpointFailure: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -313,6 +315,34 @@ func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
 			require.NoError(t, setup.TurnOn(t.Context()))
 			run(t.Context())
 			require.Equal(t, "failed", setup.job.State)
+			require.Equal(t, tc.want, setup.job.Error)
+		})
+	}
+}
+
+func TestLocalEmbeddingsTurnOnReportsFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		database bool
+		want     string
+	}{
+		{"disk full", fmt.Errorf("download: %w", syscall.ENOSPC), false, "Not enough disk space to turn on search. Free space, then try again."},
+		{"database permissions", &pgconn.PgError{Code: "42501", Message: "permission denied"}, true, "Couldn't prepare the database for search. Check database permissions."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			var run func(context.Context)
+			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+			if tc.database {
+				setup.vectorReady = func(context.Context) error { return tc.err }
+			} else {
+				oldEndpoint := localEmbeddingsEndpoint
+				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
+				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", tc.err }
+			}
+			require.NoError(t, setup.TurnOn(t.Context()))
+			run(t.Context())
 			require.Equal(t, tc.want, setup.job.Error)
 		})
 	}
