@@ -2479,7 +2479,7 @@ func (r *Runner) runSpoke(
 		r.OnSyncComplete()
 	}
 	retryReason, _, _ := classifySyncRetry(syncErr)
-	if !remaining && !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
+	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
 		if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 				return false, false, identity, err
