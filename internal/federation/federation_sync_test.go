@@ -4141,30 +4141,34 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 	})
 
 	t.Run("retry after delays only its claim", func(t *testing.T) {
-		spoke, project, binding, pending, creds, calls := setup(t, http.StatusServiceUnavailable, "1800")
-		_, err := spoke.DB.EnqueuePendingClaim(t.Context(), pendingClaimParams(spoke.DB, project.ID, pending.IssueUID, "new-client"))
-		require.NoError(t, err)
-		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 1, *calls)
-		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 2, *calls)
-		queued, err := spoke.DB.ListPendingClaimRequests(t.Context(), project.ID, 0)
-		require.NoError(t, err)
-		require.Len(t, queued, 2)
-		var message string
-		for _, claim := range queued {
-			if claim.RequestUID == pending.RequestUID {
-				require.NotNil(t, claim.LastError)
-				message = *claim.LastError
-			}
+		for _, status := range []int{http.StatusServiceUnavailable, http.StatusTooManyRequests} {
+			t.Run(http.StatusText(status), func(t *testing.T) {
+				spoke, project, binding, pending, creds, calls := setup(t, status, "1800")
+				_, err := spoke.DB.EnqueuePendingClaim(t.Context(), pendingClaimParams(spoke.DB, project.ID, pending.IssueUID, "new-client"))
+				require.NoError(t, err)
+				require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+				assert.Equal(t, 1, *calls)
+				require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+				assert.Equal(t, 2, *calls)
+				queued, err := spoke.DB.ListPendingClaimRequests(t.Context(), project.ID, 0)
+				require.NoError(t, err)
+				require.Len(t, queued, 2)
+				var message string
+				for _, claim := range queued {
+					if claim.RequestUID == pending.RequestUID {
+						require.NotNil(t, claim.LastError)
+						message = *claim.LastError
+					}
+				}
+				require.NotEmpty(t, message)
+				require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, message, time.Now().Add(-16*time.Minute)))
+				require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+				assert.Equal(t, 2, *calls)
+				require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, message, time.Now().Add(-31*time.Minute)))
+				require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+				assert.Equal(t, 3, *calls)
+			})
 		}
-		require.NotEmpty(t, message)
-		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, message, time.Now().Add(-16*time.Minute)))
-		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 2, *calls)
-		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, message, time.Now().Add(-31*time.Minute)))
-		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 3, *calls)
 	})
 	t.Run("due request beyond first page", func(t *testing.T) {
 		ctx := t.Context()
