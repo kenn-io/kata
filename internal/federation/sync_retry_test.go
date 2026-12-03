@@ -225,7 +225,6 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 				defer func() { _ = resp.Body.Close() }()
 				_, err = io.ReadAll(resp.Body)
 			}
-			require.Error(t, err)
 			require.ErrorIs(t, err, errIncompleteHubResponse)
 			reason, status, _ := classifySyncRetry(err)
 			require.Equal(t, syncRetryUnavailable, reason, "%T: %v", err, err)

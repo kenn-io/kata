@@ -95,9 +95,6 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		}
 		switch fleet.failureMode.Load() {
 		case 1:
-			if strings.Contains(r.URL.Path, "/lease/") {
-				w.Header().Set("Retry-After", "120")
-			}
 			http.Error(w, "hub failure", http.StatusInternalServerError)
 			return
 		case 2:
