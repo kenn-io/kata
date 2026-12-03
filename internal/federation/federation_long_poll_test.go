@@ -440,6 +440,26 @@ func TestAnsweredHeldPollRecordsAPullSuccess(t *testing.T) {
 		10*time.Second, 20*time.Millisecond, "an answered held poll did not record its pull")
 }
 
+func TestHeldPollReportsRestoredHub(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	h.holdSeconds.Store(1)
+	h.startRunner(t, time.Hour)
+	h.waitForFirstPull(t)
+	//nolint:kennlint // sleeptest: wait for the first held HTTP poll.
+	require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 }, 10*time.Second, 20*time.Millisecond)
+	before := h.lastPullSuccess(t)
+	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
+	require.NoError(t, err)
+	require.NoError(t, h.spokeDB.AdvanceFederationPullCursor(t.Context(), h.spokeProject.ID, binding.PullCursorEventID+100))
+
+	//nolint:kennlint // sleeptest: the runner reports a held poll over real HTTP.
+	require.Eventually(t, func() bool {
+		status, err := h.spokeDB.FederationSyncStatusByProject(t.Context(), h.spokeProject.ID)
+		return err == nil && status.LastError != nil && strings.Contains(*status.LastError, "this spoke is ahead of its hub")
+	}, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, before, h.lastPullSuccess(t))
+}
+
 // A pass that keeps failing before its pull leaves the hub's page unread. The
 // watcher must not re-poll and re-trigger a pass at network speed.
 func TestWatcherBacksOffWhenPassesLeaveItsPageUnread(t *testing.T) {
