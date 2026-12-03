@@ -742,6 +742,16 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
 		body = append(body, "")
 	}
+	body = append(body,
+		fmt.Sprintf("pending push: %d", row.PendingPushCount),
+		fmt.Sprintf("pending claims: %d", row.PendingClaimCount),
+		fmt.Sprintf("live claims: %d", row.LiveClaimCount),
+		fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount),
+		"reset blocker: "+sanitizeForLine(emptyDash(row.ResetBlocker)),
+		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
+		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
+		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
+	)
 	if row.Embedding != nil {
 		body = append(body, federationEmbeddingLines(row.Embedding, m.width)...)
 		body = append(body, "")
@@ -759,11 +769,7 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		"",
 		fmt.Sprintf("pull cursor: %d", row.PullCursorEventID),
 		fmt.Sprintf("push cursor: %d", row.PushCursorEventID),
-		fmt.Sprintf("pending push: %d", row.PendingPushCount),
 		fmt.Sprintf("pending push high water: %d", row.PendingPushHighWaterEventID),
-		fmt.Sprintf("pending claims: %d", row.PendingClaimCount),
-		fmt.Sprintf("live claims: %d", row.LiveClaimCount),
-		fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount),
 	)
 	for _, quarantine := range row.ActiveQuarantines {
 		body = append(body, fmt.Sprintf(
@@ -777,11 +783,7 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		))
 	}
 	body = append(body,
-		"reset blocker: "+sanitizeForLine(emptyDash(row.ResetBlocker)),
 		fmt.Sprintf("claim violations: %d unresolved, %d recent", row.UnresolvedViolationCount, row.RecentViolationCount),
-		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
-		"last push success: "+formatOptionalTime(row.LastPushSuccessAt),
-		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
 	)
 	if row.LastError == nil {
 		body = append(body, "last error: -")
