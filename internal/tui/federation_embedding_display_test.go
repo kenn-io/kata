@@ -45,7 +45,7 @@ func TestFederationDetailWrapsLastError(t *testing.T) {
 	model.federation.mode = federationModeDetail
 	model.width, model.height = 80, 24
 	page := stripANSI(renderFederation(model))
-	for _, want := range []string{"pending push: 3", "pending claims:", "live claims:", "quarantine count: 1", "reset blocker:", "last pull success:", "last push success:", "last sync success:"} {
+	for _, want := range []string{"hub URL: " + status.HubURL, "pending push: 3", "pending claims:", "live claims:", "quarantine count: 1", "reset blocker:", "last pull success:", "last push success:", "last sync success:"} {
 		require.Contains(t, page, want)
 	}
 	require.Contains(t, page, "last error: ")
@@ -53,6 +53,8 @@ func TestFederationDetailWrapsLastError(t *testing.T) {
 	errorBlock, _, _ = strings.Cut(errorBlock, "\n\n")
 	require.Contains(t, errorBlock, "federation push quarantined")
 	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "this spoke's cursor is ahead of its hub's history")
+	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes.")
+	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.")
 	for line := range strings.SplitSeq(errorBlock, "\n") {
 		require.LessOrEqual(t, runewidth.StringWidth(line), 80)
 	}

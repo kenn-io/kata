@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -738,7 +739,7 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		return strings.Join(fitFederationLines(body, m.height), "\n")
 	}
 	row := rows[cursor]
-	body = append(body, titleStyle.Render(sanitizeForLine(row.ProjectName)))
+	body = append(body, titleStyle.Render(sanitizeForLine(row.ProjectName)), "hub URL: "+sanitizeForLine(row.HubURL))
 	if row.LastError != nil {
 		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
 		body = append(body, "")
@@ -770,7 +771,6 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		body = append(body, "")
 	}
 	body = append(body,
-		"hub URL: "+sanitizeForLine(row.HubURL),
 		fmt.Sprintf("hub project ID: %d", row.HubProjectID),
 		"hub project UID: "+sanitizeForLine(emptyDash(row.HubProjectUID)),
 		"actor: "+sanitizeForLine(emptyDash(row.BoundActor)),
@@ -846,8 +846,19 @@ func formatOptionalError(row FederationProjectStatus) string {
 	if row.LastError == nil {
 		return "-"
 	}
-	if row.LastErrorAt == nil {
-		return sanitizeForLine(*row.LastError)
+	message := *row.LastError
+	if start := strings.IndexByte(message, '{'); start >= 0 {
+		var envelope api.ErrorEnvelope
+		if json.Unmarshal([]byte(message[start:]), &envelope) == nil && envelope.Error.Code == "federation_cursor_ahead" {
+			prefix, _, hasPrefix := strings.Cut(message[:start], "\n")
+			message = envelope.Error.Message + " " + envelope.Error.Hint
+			if hasPrefix {
+				message = prefix + " " + message
+			}
+		}
 	}
-	return row.LastErrorAt.UTC().Format("2006-01-02 15:04:05Z") + " " + sanitizeForLine(*row.LastError)
+	if row.LastErrorAt == nil {
+		return sanitizeForLine(message)
+	}
+	return row.LastErrorAt.UTC().Format("2006-01-02 15:04:05Z") + " " + sanitizeForLine(message)
 }
