@@ -45,7 +45,7 @@ func TestFederationDetailWrapsLastError(t *testing.T) {
 	model.federation.mode = federationModeDetail
 	model.width, model.height = 80, 24
 	page := stripANSI(renderFederation(model))
-	for _, want := range []string{"hub URL: " + status.HubURL, "pending push: 3", "pending claims:", "live claims:", "quarantine count: 1", "reset blocker:", "last pull success:", "last push success:", "last sync success:"} {
+	for _, want := range []string{"hub URL: " + status.HubURL, "credential: present", "pending push: 3", "pending claims:", "live claims:", "quarantine count: 1", "reset blocker:", "last pull success:", "last push success:", "last sync success:"} {
 		require.Contains(t, page, want)
 	}
 	require.Contains(t, page, "last error: ")
@@ -61,7 +61,7 @@ func TestFederationDetailWrapsLastError(t *testing.T) {
 }
 
 func TestFederationDetailRecoveryAtNarrowWidth(t *testing.T) {
-	message := "federation push quarantined\n" + `hub returned 409: {"status":409,"error":{"code":"federation_cursor_ahead","message":"this spoke's cursor is ahead of its hub's history","hint":"If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry."}}`
+	message := `hub returned 409: {"status":409,"error":{"code":"federation_cursor_ahead","message":"this spoke's cursor is ahead of its hub's history","hint":"After a restore, rejoin: https://katatracker.com/docs/operations/backup-restore/ (during a replica reset, wait for the hub to sync)."}}`
 	status := federationStatusFixture("shared-project", "spoke")
 	status.LastError = &message
 	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
@@ -71,18 +71,36 @@ func TestFederationDetailRecoveryAtNarrowWidth(t *testing.T) {
 	model.width, model.height = 32, 22
 	page := stripANSI(model.viewContent())
 	flat := strings.Join(strings.Fields(page), " ")
-	for _, want := range []string{"this spoke's cursor is ahead of its hub's history", "If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes.", "If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.", "pending push: 3", "quarantine count: 1", "last sync success:"} {
+	for _, want := range []string{"kata / federation", "this spoke's cursor is ahead of its hub's history", "After a restore, rejoin:", "during a replica reset, wait for the hub to sync", "pending push: 3", "quarantine count: 1", "last sync success:", "..."} {
 		require.Contains(t, flat, want)
 	}
 	require.Contains(t, strings.ReplaceAll(page, "\n", ""), status.HubURL)
-	require.Contains(t, flat, "hub's history. If the hub was restored")
+	require.Contains(t, flat, "hub's history. After a restore")
+	require.Contains(t, strings.ReplaceAll(page, "\n", ""), "https://katatracker.com/docs/operations/backup-restore/")
 	require.Contains(t, page, "[esc] back  [r] refresh")
 	require.Contains(t, page, "[q] quit  [?] help")
 	lines := strings.Split(page, "\n")
 	require.LessOrEqual(t, len(lines), model.height)
+	require.Equal(t, "[esc] back  [r] refresh", lines[len(lines)-2])
+	require.Equal(t, "[q] quit  [?] help", lines[len(lines)-1])
 	for _, line := range lines {
 		require.LessOrEqual(t, runewidth.StringWidth(line), model.width)
 	}
+}
+
+func TestFederationDetailLegacyRecoveryAtNarrowWidth(t *testing.T) {
+	message := `hub returned 409: {"status":409,"error":{"code":"federation_cursor_ahead","message":"this spoke's cursor is ahead of its hub's history","hint":"If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry."}}`
+	status := federationStatusFixture("shared-project", "spoke")
+	status.LastError = &message
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	status.LastErrorAt = &at
+	model := setupFederationViewWithStatuses(status)
+	model.federation.mode = federationModeDetail
+	model.width, model.height = 32, 22
+	page := stripANSI(model.viewContent())
+	flat := strings.Join(strings.Fields(page), " ")
+	require.Contains(t, flat, "If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.")
+	require.Contains(t, flat, "last sync success:")
 }
 
 func TestFederationEmbeddingLinesWrapAndKeepUnavailableProducerExplicit(t *testing.T) {

@@ -743,9 +743,11 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 			return renderNarrowFederationDetail(m, row)
 		}
 	}
-	body = append(body, titleStyle.Render(sanitizeForLine(row.ProjectName)), "hub URL: "+sanitizeForLine(row.HubURL))
+	body = append(body, titleStyle.Render(sanitizeForLine(row.ProjectName)), "hub URL: "+sanitizeForLine(row.HubURL), "credential: "+sanitizeForLine(emptyDash(row.CredentialStatus)))
 	if row.LastError != nil {
-		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
+		for _, line := range termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1)) {
+			body = append(body, errorStyle.Render(line))
+		}
 		body = append(body, "")
 	}
 	body = append(body,
@@ -780,7 +782,6 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		"actor: "+sanitizeForLine(emptyDash(row.BoundActor)),
 		"capabilities: "+sanitizeForLine(hubfederation.DisplayCapabilities(row.Capabilities)),
 		fmt.Sprintf("push enabled: %t", row.PushEnabled),
-		"credential: "+sanitizeForLine(emptyDash(row.CredentialStatus)),
 		fmt.Sprintf("allow_insecure: %t", row.AllowInsecure),
 		"",
 		fmt.Sprintf("push cursor: %d", row.PushCursorEventID),
@@ -800,17 +801,24 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 }
 
 func renderNarrowFederationDetail(m Model, row FederationProjectStatus) string {
-	body := []string{titleStyle.Render(sanitizeForLine(row.ProjectName))}
-	for _, line := range []string{
-		"hub URL: " + sanitizeForLine(row.HubURL),
-		"last error: " + formatOptionalError(row),
-		fmt.Sprintf("pending push: %d", row.PendingPushCount),
-		fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount),
-		"last sync success: " + formatOptionalTime(row.LastSuccessfulSyncAt),
-	} {
+	body := []string{titleStyle.Render("kata / federation"), titleStyle.Render(sanitizeForLine(row.ProjectName))}
+	body = append(body, termtext.Wrap("hub URL: "+sanitizeForLine(row.HubURL), m.width)...)
+	for _, line := range termtext.Wrap("last error: "+formatOptionalError(row), m.width) {
+		body = append(body, errorStyle.Render(line))
+	}
+	body = append(body, "")
+	for _, line := range []string{fmt.Sprintf("pending push: %d", row.PendingPushCount), fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount), "last sync success: " + formatOptionalTime(row.LastSuccessfulSyncAt)} {
 		body = append(body, termtext.Wrap(line, m.width)...)
 	}
-	for _, line := range strings.Split(renderAuxiliaryFooter(m, "[esc] back  [r] refresh\n[q] quit  [?] help"), "\n") {
+	footer := strings.Split(renderAuxiliaryFooter(m, "[esc] back  [r] refresh\n[q] quit  [?] help"), "\n")
+	if m.height > 0 {
+		body = body[:min(len(body), max(0, m.height-len(footer)-1))]
+	}
+	body = append(body, subtleStyle.Render("..."))
+	for m.height > 0 && len(body)+len(footer) < m.height {
+		body = append(body, "")
+	}
+	for _, line := range footer {
 		body = append(body, truncate(line, m.width))
 	}
 	return strings.Join(fitFederationLines(body, m.height), "\n")

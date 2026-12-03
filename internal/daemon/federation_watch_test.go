@@ -153,7 +153,7 @@ func TestFederationCursorAheadHeldPoll(t *testing.T) {
 	require.NoError(t, json.Unmarshal(poll.raw, &body), "%s", poll.raw)
 	assert.Equal(t, "federation_cursor_ahead", body.Error.Code)
 	assert.Equal(t, "this spoke's cursor is ahead of its hub's history", body.Error.Message)
-	assert.Equal(t, "If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.", body.Error.Hint)
+	assert.Equal(t, "After a restore, rejoin: https://katatracker.com/docs/operations/backup-restore/ (during a replica reset, wait for the hub to sync).", body.Error.Hint)
 	require.Less(t, poll.elapsed, 10*time.Second)
 }
 
