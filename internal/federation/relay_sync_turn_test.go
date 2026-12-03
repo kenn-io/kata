@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -294,9 +295,13 @@ func TestRunnerCatchUpIgnoresWakesFromItsOwnPulls(t *testing.T) {
 	}
 }
 
-// A spoke whose claim retry fails while its relay sync turn uses up the
-// budget reports the failure and waits for the interval, even though the turn
-// itself left deliveries pending.
+type failingRelayClaimAttemptStore struct{ db.Storage }
+
+func (failingRelayClaimAttemptStore) MarkPendingClaimAttempt(context.Context, string, string, time.Time) error {
+	return errors.New("claim attempt write failed")
+}
+
+// A failed claim attempt leaves a relay waiting after a budgeted sync turn.
 func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
@@ -305,7 +310,8 @@ func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 			var metadata atomic.Int32
 			rootHandler := root.http.Config.Handler
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// A 502 fails the claim while the sync turn still runs.
+				// A 502 fails the claim without asking the spoke to
+				// wait, so the sync turn still runs.
 				if strings.Contains(r.URL.Path, "acquire") {
 					w.WriteHeader(http.StatusBadGateway)
 					return
@@ -336,7 +342,7 @@ func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 			metadata.Store(0)
 			failed := make(chan error, 1)
 			wake := federation.NewWakeQueue()
-			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Hour, Wake: wake, OnError: func(err error) {
+			runner := &federation.Runner{DB: failingRelayClaimAttemptStore{relay.store}, Credentials: relay.credentials, Interval: time.Hour, Wake: wake, OnError: func(err error) {
 				select {
 				case failed <- err:
 				default:
@@ -348,17 +354,17 @@ func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
 			go func() { done <- runner.Run(runCtx) }()
 			select {
 			case err := <-failed:
-				require.ErrorContains(t, err, "502")
+				require.ErrorContains(t, err, "claim attempt write failed")
 			case <-time.After(20 * time.Second):
 				t.Fatal("the failed claim retry was not reported")
 			}
 			requireRunnerWaitsForInterval(t, wake, debouncing)
-			require.EqualValues(t, 1, metadata.Load(), "a turn with a failed claim retry is not repeated before the interval")
+			require.EqualValues(t, 1, metadata.Load(), "the failed claim retry waits for the interval")
 			cancel()
 			require.ErrorIs(t, <-done, context.Canceled)
 			issues, err = relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
 			require.NoError(t, err)
-			require.Len(t, issues, 3, "the sync turn ran and stopped at its budget with work remaining")
+			require.Len(t, issues, 3, "the sync turn left backlog for the next interval")
 		})
 	}
 }
