@@ -271,6 +271,12 @@ func pushDirectSpoke(
 	opts clientpkg.Opts,
 ) error {
 	if binding.PushEnabled {
+		if err := checkFederationRejoin(ctx, store, binding, hubProjectID, client, validateLease); err != nil {
+			if errors.Is(err, errFederationRunnerLeaseInvalid) {
+				return err
+			}
+			return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+		}
 		retryBatchSize := 0
 		singleRunRetry := false
 		scanCursor := binding.PushCursorEventID
@@ -383,6 +389,23 @@ func pushDirectSpoke(
 						}
 						refused := formerActorRefusedEvent(statusErr.Body, batch, binding.Actor)
 						dependent := missingPrimaryRefusedEvent(statusErr.Body, batch)
+						if dependent != nil {
+							if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+								return err
+							}
+							kept, err := store.KeepFederationMissingIssueLocal(ctx, binding.ProjectID, dependent.ID)
+							if err != nil {
+								return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+							}
+							if kept {
+								if err := reloadFederationPushCursor(ctx, store, binding); err != nil {
+									return err
+								}
+								retryBatchSize = 1
+								scanCursor = max(scanCursor, binding.PushCursorEventID)
+								continue pushLoop
+							}
+						}
 						if dependent == nil {
 							dependent = missingDefinitionRefusedEvent(statusErr.Body, batch, binding.Actor)
 						}
@@ -536,6 +559,55 @@ func pushDirectSpoke(
 		}
 	}
 	return nil
+}
+
+func checkFederationRejoin(ctx context.Context, store db.Storage, binding *db.FederationBinding, hubProjectID int64, client *Client, validateLease func(context.Context) error) error {
+	var all []db.FederationCheckEvent
+	missing := make(map[string]bool)
+	var after int64
+	for {
+		pending, events, err := store.FederationRejoinEvents(ctx, binding.ProjectID, after, federationPollLimit)
+		if err != nil || !pending {
+			return err
+		}
+		if len(events) == 0 && after != 0 {
+			break
+		}
+		checks := make([]api.FederationCheckEvent, 0, len(events))
+		page := make(map[string]bool, len(events))
+		for _, event := range events {
+			checks = append(checks, api.FederationCheckEvent{EventUID: event.EventUID, IssueUID: event.IssueUID})
+			page[event.EventUID] = true
+		}
+		response, err := client.IngestProjectEventsWithOptions(ctx, hubProjectID, nil, IngestProjectEventsOptions{CheckEvents: checks})
+		var hubErr *HubStatusError
+		if (errors.As(err, &hubErr) && (hubErr.StatusCode == http.StatusUnprocessableEntity || hubErr.StatusCode == http.StatusBadRequest)) || (err == nil && response.MissingEventUIDs == nil) {
+			slog.InfoContext(ctx, "federation rejoin recovery awaits a hub upgrade", "project_id", binding.ProjectID)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		for _, uid := range *response.MissingEventUIDs {
+			if !page[uid] || missing[uid] {
+				return fmt.Errorf("invalid federation rejoin check response")
+			}
+			missing[uid] = true
+		}
+		if len(events) == 0 {
+			break
+		}
+		all = append(all, events...)
+		after = events[len(events)-1].ID
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	cursor, err := store.ReopenFederationPushEvents(ctx, binding.ProjectID, all, missing)
+	if err == nil {
+		binding.PushCursorEventID = cursor
+	}
+	return err
 }
 
 // PushDirectSpoke drains pending direct-spoke events without requiring pull authority.

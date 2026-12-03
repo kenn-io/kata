@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -1013,6 +1014,26 @@ func TestReconcileMappingAdoptsExistingStandaloneWorkWithSnapshot(t *testing.T) 
 	assert.Equal(t, "issue.snapshot", events[0].Type)
 	assert.Equal(t, "identity-user", events[0].Actor)
 	assert.Equal(t, 1, wakes)
+}
+
+func TestReconcileMappingPreservesRejoinHistory(t *testing.T) {
+	ctx := t.Context()
+	store := openReconcileStore(t)
+	project, err := store.CreateProjectWithUID(ctx, "spoke-project", hubProjectUID)
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "identity-user"})
+	require.NoError(t, err)
+	_, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "local issue", Author: "identity-user"})
+	require.NoError(t, err)
+	_, err = store.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	require.NoError(t, federation.ReconcileMapping(ctx, store, newFakeCredentialStore(), newFakeHub(), testCatalog(), testMapping(), nil))
+	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 20})
+	require.NoError(t, err)
+	assert.True(t, slices.ContainsFunc(events, func(got db.Event) bool { return got.UID == event.UID }))
+	for _, got := range events {
+		assert.NotEqual(t, "issue.snapshot", got.Type)
+	}
 }
 
 func TestReconcileMappingAdoptsRetainedProject(t *testing.T) {

@@ -494,9 +494,14 @@ type Storage interface {
 
 	// federation: push + ingest
 	PendingFederationPushEvents(ctx context.Context, projectID int64, originInstanceUID string, afterID int64, limit int) ([]Event, error)
+	FederationRejoinEvents(ctx context.Context, projectID, afterID int64, limit int) (bool, []FederationCheckEvent, error)
+	HasFederationHeldCursor(ctx context.Context, projectUID string) (bool, error)
+	ReopenFederationPushEvents(ctx context.Context, projectID int64, events []FederationCheckEvent, missing map[string]bool) (int64, error)
+	KeepFederationMissingIssueLocal(ctx context.Context, projectID, eventID int64) (bool, error)
 	KeepFederationEventLocal(ctx context.Context, projectID, eventID int64) (bool, error)
 	KeepFederationDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error)
 	HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error)
+	FederationKeptIssues(ctx context.Context, projectID int64) ([]FederationKeptIssueSummary, error)
 	KeepFederationCommentDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error)
 	FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error)
 	PendingFederationPushStats(ctx context.Context, projectID int64, originInstanceUID string, afterID int64) (int64, int64, error)

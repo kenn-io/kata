@@ -63,6 +63,9 @@ func FederationEventReferencesMovedIssueSQL(alias string, postgres bool) string 
 // FederationHeldCursorPrefix identifies push cursors retained after a spoke leaves.
 const FederationHeldCursorPrefix = "federation_held_cursor."
 
+// FederationRejoinCheckPrefix marks a rejoin awaiting a hub history check.
+const FederationRejoinCheckPrefix = "federation_rejoin_check."
+
 // FederationAcknowledgedEventPrefix identifies events accepted out of order.
 const FederationAcknowledgedEventPrefix = "federation_acknowledged_event."
 
@@ -97,6 +100,16 @@ func FederationUnresolvedEventSQL(alias string) string {
 func RecordFederationAcknowledgedEvents(ctx context.Context, tx *sql.Tx, projectID int64, uids []string) error {
 	for _, uid := range uids {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'1' FROM events e JOIN projects p ON p.id=e.project_id WHERE e.project_id=$2 AND e.uid=$3 ON CONFLICT(key) DO NOTHING`, FederationAcknowledgedEventPrefix, projectID, uid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RecordFederationSkippedEvents remembers the operator's explicit disposition.
+func RecordFederationSkippedEvents(ctx context.Context, tx *sql.Tx, projectID int64, uids []string) error {
+	for _, uid := range uids {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'skipped' FROM events e JOIN projects p ON p.id=e.project_id WHERE e.project_id=$2 AND e.uid=$3 ON CONFLICT(key) DO UPDATE SET value='skipped' WHERE meta.value='1'`, FederationAcknowledgedEventPrefix, projectID, uid); err != nil {
 			return err
 		}
 	}
@@ -189,6 +202,9 @@ func supersededFederationMoves(ctx context.Context, tx *sql.Tx, projectUID, orig
 
 // RetainFederationHeldCursor records the cursor and retired moves before leave.
 func RetainFederationHeldCursor(ctx context.Context, tx *sql.Tx, projectID int64, projectUID, origin string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, FederationRejoinCheckPrefix+projectUID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1,CAST(push_cursor_event_id AS TEXT) FROM federation_bindings WHERE project_id=$2 ON CONFLICT(key) DO UPDATE SET value=CASE WHEN CAST(meta.value AS BIGINT)>CAST(excluded.value AS BIGINT) THEN meta.value ELSE excluded.value END`, FederationHeldCursorPrefix+projectUID, projectID)
 	if err != nil {
 		return err
@@ -234,6 +250,10 @@ func RestoreFederationPushCursor(ctx context.Context, tx *sql.Tx, projectID, cur
 		return 0, err
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2)`, FederationHeldCursorPrefix, projectID)
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1 || uid,'pending' FROM projects WHERE id=$2 ON CONFLICT(key) DO UPDATE SET value='pending'`, FederationRejoinCheckPrefix, projectID)
 	return max(held, bindingCursor), err
 }
 
@@ -280,6 +300,11 @@ func federationKeptDependentSQL(postgres bool) string {
 // KeepFederationDependentLocalTx records a hub refusal for local-only history.
 func KeepFederationDependentLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool) (bool, error) {
 	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationKeptDependentSQL(postgres))
+}
+
+// KeepFederationMissingIssueLocalTx retains an event refused after a rejoin check.
+func KeepFederationMissingIssueLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string) (bool, error) {
+	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, `e.issue_uid IS NOT NULL AND EXISTS (SELECT 1 FROM meta m JOIN projects p ON m.key='`+FederationRejoinCheckPrefix+`' || p.uid WHERE p.id=e.project_id AND m.value='done')`)
 }
 
 // KeepFederationCommentDependentLocalTx retains edits and replies to local comments.

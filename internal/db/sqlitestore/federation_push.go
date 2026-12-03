@@ -11,6 +11,43 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// FederationRejoinEvents pages sent events for a rejoin check.
+func (d *Store) FederationRejoinEvents(ctx context.Context, projectID, afterID int64, limit int) (bool, []db.FederationCheckEvent, error) {
+	return db.FederationRejoinEvents(ctx, d, projectID, d.InstanceUID(), afterID, limit)
+}
+
+// HasFederationHeldCursor reports whether a project left a hub.
+func (d *Store) HasFederationHeldCursor(ctx context.Context, uid string) (bool, error) {
+	return db.HasFederationHeldCursor(ctx, d, uid)
+}
+
+// FederationKeptIssues groups local-only edits by issue.
+func (d *Store) FederationKeptIssues(ctx context.Context, projectID int64) ([]db.FederationKeptIssueSummary, error) {
+	return db.FederationKeptIssues(ctx, d, projectID)
+}
+
+// KeepFederationMissingIssueLocal retains a refused event after a rejoin check.
+func (d *Store) KeepFederationMissingIssueLocal(ctx context.Context, projectID, eventID int64) (bool, error) {
+	var kept bool
+	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		kept, err = db.KeepFederationMissingIssueLocalTx(ctx, tx, projectID, eventID, d.InstanceUID())
+		return err
+	})
+	return kept, err
+}
+
+// ReopenFederationPushEvents reopens edits missing from the hub.
+func (d *Store) ReopenFederationPushEvents(ctx context.Context, projectID int64, events []db.FederationCheckEvent, missing map[string]bool) (int64, error) {
+	var cursor int64
+	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		cursor, err = db.ReopenFederationPushEventsTx(ctx, tx, projectID, events, missing)
+		return err
+	})
+	return cursor, err
+}
+
 // KeepFederationEventLocal records a refused old-actor event.
 func (d *Store) KeepFederationEventLocal(ctx context.Context, projectID, eventID int64) (bool, error) {
 	var kept bool

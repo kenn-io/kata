@@ -150,6 +150,11 @@ var alreadyImplemented = map[string]bool{
 	"EnableProjectFederation":              true, // federation_projection.go
 	"ExportFederationBindings":             true, // export.go
 	"KeepFederationEventLocal":             true, // federation_control.go
+	"KeepFederationMissingIssueLocal":      true, // federation_control.go
+	"FederationRejoinEvents":               true, // federation_control.go
+	"ReopenFederationPushEvents":           true, // federation_control.go
+	"HasFederationHeldCursor":              true, // federation_control.go
+	"FederationKeptIssues":                 true, // federation_control.go
 	"KeepFederationDependentLocal":         true, // federation_control.go
 	"KeepFederationCommentDependentLocal":  true, // federation_control.go
 	"HasKeptFederationEvents":              true, // federation_control.go

@@ -2944,6 +2944,15 @@ func (f FederationBridgeStatusBody) Validate() error {
 	return errors
 }
 
+type FederationCheckEvent struct {
+	EventUID string  `json:"event_uid" validate:"required"`
+	IssueUID *string `json:"issue_uid,omitempty"`
+}
+
+func (f FederationCheckEvent) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
 type FederationConfigHealth struct {
 	Configured        int64      `json:"configured"`
 	Conflicted        int64      `json:"conflicted"`
@@ -3084,6 +3093,7 @@ func (f FederationIngestEventEnvelope) Validate() error {
 type FederationIngestEventsBody struct {
 	Accepted            int64                          `json:"accepted"`
 	Duplicates          int64                          `json:"duplicates"`
+	MissingEventUids    []string                       `json:"missing_event_uids,omitempty"`
 	PushCursorEventID   int64                          `json:"push_cursor_event_id"`
 	RefusedEvents       []FederationIngestRefusedEvent `json:"refused_events,omitempty"`
 	SupersededEventUids []string                       `json:"superseded_event_uids,omitempty"`
@@ -3107,6 +3117,7 @@ func (f FederationIngestEventsBody) Validate() error {
 type FederationIngestEventsRequestBody struct {
 	AdoptionBaseline           *string                         `json:"adoption_baseline,omitempty"`
 	AdoptionBaselineEndEventID *int64                          `json:"adoption_baseline_end_event_id,omitempty"`
+	CheckEvents                []FederationCheckEvent          `json:"check_events,omitempty"`
 	Events                     []FederationIngestEventEnvelope `json:"events,omitempty"`
 
 	// MoveSourceTokens Supplemental project credentials proving move-source or current-project authority for fresh delayed events; transport-only, never persisted in event history.
@@ -3116,6 +3127,16 @@ type FederationIngestEventsRequestBody struct {
 
 func (f FederationIngestEventsRequestBody) Validate() error {
 	var errors runtime.ValidationErrors
+	if len(f.CheckEvents) > 1000 {
+		errors = errors.Add("CheckEvents", fmt.Sprintf("must have at most 1000 items, got %d", len(f.CheckEvents)))
+	}
+	for i, item := range f.CheckEvents {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("CheckEvents[%d]", i), err)
+			}
+		}
+	}
 	for i, item := range f.Events {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -3161,6 +3182,17 @@ func (f FederationJoinInstructions) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(f))
 }
 
+type FederationKeptIssue struct {
+	EditCount int64  `json:"edit_count"`
+	IssueUID  string `json:"issue_uid" validate:"required"`
+	ShortID   string `json:"short_id" validate:"required"`
+	Title     string `json:"title" validate:"required"`
+}
+
+func (f FederationKeptIssue) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
 type FederationProjectStatus struct {
 	ActiveQuarantineCount int64                         `json:"active_quarantine_count"`
 	ActiveQuarantines     []FederationQuarantineSummary `json:"active_quarantines" validate:"required"`
@@ -3178,6 +3210,7 @@ type FederationProjectStatus struct {
 	HubProjectID                *int64                       `json:"hub_project_id,omitempty"`
 	HubProjectUID               *string                      `json:"hub_project_uid,omitempty"`
 	HubURL                      *string                      `json:"hub_url,omitempty"`
+	KeptLocalIssues             []FederationKeptIssue        `json:"kept_local_issues,omitempty"`
 	LastError                   *string                      `json:"last_error,omitempty"`
 	LastErrorAt                 *time.Time                   `json:"last_error_at,omitempty"`
 	LastPullStartedAt           *time.Time                   `json:"last_pull_started_at,omitempty"`
@@ -3232,6 +3265,13 @@ func (f FederationProjectStatus) Validate() error {
 		if v, ok := any(f.Embedding).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Embedding", err)
+			}
+		}
+	}
+	for i, item := range f.KeptLocalIssues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("KeptLocalIssues[%d]", i), err)
 			}
 		}
 	}

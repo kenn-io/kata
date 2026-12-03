@@ -903,6 +903,7 @@ type FederationIngestEvent struct {
 // FederationIngestParams is the all-or-nothing DB ingest boundary used by the
 // hub transport handler.
 type FederationIngestParams struct {
+	CheckEvents []FederationCheckEvent
 	// MoveSourceEnrollmentIDs contains supplemental grants authenticated by transport.
 	// A matching spoke/actor enrollment alone does not prove token possession.
 	MoveSourceEnrollmentIDs map[string]int64
@@ -948,7 +949,8 @@ const (
 // only fresh events, including generated claim audit events in insertion order,
 // so callers can avoid rebroadcasting response-lost retries.
 type FederationIngestResult struct {
-	Resets []FederationProjectReset `json:"-"`
+	MissingEventUIDs *[]string
+	Resets           []FederationProjectReset `json:"-"`
 	// Events retains every committed event in transaction insertion order.
 	Events                []Event
 	RequiredEventFeatures string

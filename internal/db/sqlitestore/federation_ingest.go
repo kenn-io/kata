@@ -1100,7 +1100,11 @@ func (d *Store) negotiateEmptyFederationIngest(ctx context.Context, p db.Federat
 	if err := db.RequireEventFeatures(p.EventFeatures, required); err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	return db.FederationIngestResult{RequiredEventFeatures: required}, nil
+	missing, err := db.CheckFederationIngestEvents(ctx, d, p)
+	if err != nil {
+		return db.FederationIngestResult{}, err
+	}
+	return db.FederationIngestResult{RequiredEventFeatures: required, MissingEventUIDs: missing}, nil
 }
 
 func requireFederationIngestHub(ctx context.Context, q interface {

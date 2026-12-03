@@ -2343,7 +2343,11 @@ before saving its binding. Repeat the join for the same local name and hub
 project identity to bind that existing project.
 
 On rejoin, pull restarts from the hub's replay horizon, and Kata deduplicates
-already-applied events by event UID. When push resumes under a different actor,
+already-applied events by event UID. Upgrade the hub before rejoining after a
+restore. The spoke checks which accepted edits the hub lost and sends them again.
+Edits on tasks the hub lacks stay on the spoke and appear by task in `kata federation status`;
+other edits keep syncing. Removing a config mapping does not leave the hub; run
+`kata federation leave` explicitly before rejoining. When push resumes under a different actor,
 Kata offers older events in batches. Events the hub already has are
 acknowledged; events it rejects stay on this computer. Later changes to a
 local-only task also stay here. Links
@@ -2351,6 +2355,8 @@ from shared tasks to local-only tasks reach the hub but remain unresolved there.
 The first push can take one request per rejected event. A hub reset preserves
 local-only events. Once kept local, an event stays local even if the original
 actor rejoins later.
+An event skipped before the spoke was upgraded for rejoin recovery may be
+offered again. A move and its later edits can wait for the other project to rejoin.
 A push paused by an earlier version after rejoin resumes after upgrading.
 Edits and replies to comments stay local unless this computer already has evidence
 that the hub supplied or acknowledged the comment when it pushes. Tasks cannot move into or out of

@@ -385,6 +385,9 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 	}
 	switch q.Direction {
 	case db.FederationQuarantineDirectionPush:
+		if err := db.RecordFederationSkippedEvents(ctx, tx, q.ProjectID, q.EventUIDs); err != nil {
+			return db.FederationQuarantine{}, err
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE federation_bindings
 			   SET push_cursor_event_id = CASE

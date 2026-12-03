@@ -1100,6 +1100,7 @@ var storageScenarios = []scenario{
 	},
 	{name: "federation rejoin cron dependents", run: checkFederationRejoinCronDependents},
 	{name: "federation rejoin reset retention", run: checkFederationRejoinResetRetention},
+	{name: "federation rejoin recovery", run: checkFederationRejoinRecovery, methods: []string{"FederationRejoinEvents", "ReopenFederationPushEvents", "HasFederationHeldCursor", "KeepFederationMissingIssueLocal", "FederationKeptIssues"}},
 	{name: "federation rejoin local events", run: checkFederationRejoinLocalEvents, methods: []string{"FederationKeptIssue", "HasKeptFederationEvents", "KeepFederationEventLocal", "KeepFederationDependentLocal"}},
 	{name: "federation rejoin move gate", run: checkFederationRejoinMoveGate},
 	{name: "federation rejoin comment reply", methods: []string{"KeepFederationCommentDependentLocal"}, run: checkFederationRejoinCommentReply},

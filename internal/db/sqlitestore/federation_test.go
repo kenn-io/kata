@@ -314,6 +314,29 @@ func TestSkipFederationQuarantineAdvancesPushCursor(t *testing.T) {
 	assert.Equal(t, int64(9), binding.PushCursorEventID)
 }
 
+func TestSkippedFederationBatchStaysSkippedAfterRejoin(t *testing.T) {
+	d, ctx, p := setupTestProject(t)
+	binding := db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: p.UID, PushEnabled: true, Actor: "worker", Enabled: true}
+	_, err := d.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	_, event, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Skipped", Author: "worker"})
+	require.NoError(t, err)
+	q, err := d.RecordFederationQuarantine(ctx, db.RecordFederationQuarantineParams{ProjectID: p.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "refused"})
+	require.NoError(t, err)
+	_, err = d.SkipFederationQuarantine(ctx, db.SkipFederationQuarantineParams{ID: q.ID, ProjectID: p.ID, Actor: "worker", Reason: "skip"})
+	require.NoError(t, err)
+	_, err = d.LeaveFederationReplica(ctx, p.ID)
+	require.NoError(t, err)
+	_, err = d.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	pending, events, err := d.FederationRejoinEvents(ctx, p.ID, 0, 100)
+	require.NoError(t, err)
+	require.True(t, pending)
+	for _, got := range events {
+		assert.NotEqual(t, event.UID, got.EventUID)
+	}
+}
+
 func TestRetryFederationQuarantineLeavesPushCursorUnchanged(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)

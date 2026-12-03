@@ -1939,6 +1939,13 @@ func adoptExistingReplica(
 		binding, bindErr := store.FederationBindingByProject(ctx, project.ID)
 		if bindErr != nil {
 			if errors.Is(bindErr, db.ErrNotFound) {
+				held, err := store.HasFederationHeldCursor(ctx, project.UID)
+				if err != nil {
+					return db.AdoptProjectIntoFederationResult{}, false, err
+				}
+				if held {
+					return db.AdoptProjectIntoFederationResult{}, false, nil
+				}
 				if project.Name != projectName {
 					return db.AdoptProjectIntoFederationResult{}, false, federationReplicaError(
 						errFederationReplicaProjectCollision,

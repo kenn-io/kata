@@ -2373,10 +2373,22 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("pending leases: %d", status.PendingClaimCount),
 			fmt.Sprintf("enrollments: %d", status.EnrollmentCount),
 			fmt.Sprintf("active quarantine: %d", status.ActiveQuarantineCount),
+		}
+		if len(status.KeptLocalIssues) > 0 {
+			var count int64
+			for _, issue := range status.KeptLocalIssues {
+				count += issue.EditCount
+			}
+			lines = append(lines, fmt.Sprintf("kept on this computer: %s on %s the hub did not accept", pluralCount(count, "edit"), pluralCount(int64(len(status.KeptLocalIssues)), "issue")))
+			for _, issue := range status.KeptLocalIssues {
+				lines = append(lines, fmt.Sprintf("  %s %s: %s", textsafe.Line(issue.ShortID), textsafe.Line(issue.Title), pluralCount(issue.EditCount, "edit")))
+			}
+		}
+		lines = append(lines,
 			fmt.Sprintf("reset blocker: %s", formatFederationResetBlocker(status.ResetBlocker)),
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
-		}
+		)
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
@@ -2569,6 +2581,11 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("recent_violations", strconv.FormatInt(status.RecentViolationCount, 10)),
 		); err != nil {
 			return err
+		}
+		for _, issue := range status.KeptLocalIssues {
+			if err := writeAgentKVRow(out, agentRowField("kept_issue", issue.ShortID), agentRowField("issue_uid", issue.IssueUID), agentRowField("title", issue.Title), agentRowField("edits", strconv.FormatInt(issue.EditCount, 10))); err != nil {
+				return err
+			}
 		}
 		if status.Embedding != nil {
 			e := status.Embedding

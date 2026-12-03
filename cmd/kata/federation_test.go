@@ -366,6 +366,33 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	} {
 		assert.Contains(t, out, want)
 	}
+	assert.NotContains(t, out, "kept on this computer")
+	agent := requireCmdOutput(t, env, "--agent", "federation", "status")
+	assert.NotContains(t, agent, "kept_issue=")
+}
+
+func TestFederationStatusShowsKeptIssues(t *testing.T) {
+	resetFlags(t)
+	env := testenv.New(t)
+	ctx := t.Context()
+	project, err := env.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	issue, event, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Local task", Author: "former-actor"})
+	require.NoError(t, err)
+	_, err = env.DB.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "http://127.0.0.1:7373", HubProjectID: 42, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
+	require.NoError(t, err)
+	kept, err := env.DB.KeepFederationEventLocal(ctx, project.ID, event.ID)
+	require.NoError(t, err)
+	require.True(t, kept)
+	human := requireCmdOutput(t, env, "federation", "status", "--project", project.Name)
+	assert.Contains(t, human, "kept on this computer: 1 edit on 1 issue")
+	assert.Contains(t, human, issue.ShortID+" Local task: 1 edit")
+	agent := requireCmdOutput(t, env, "--agent", "federation", "status", "--project", project.Name)
+	assert.Contains(t, agent, issue.ShortID)
+	assert.Contains(t, agent, "Local task")
+	jsonOut := requireCmdOutput(t, env, "federation", "status", "--project", project.Name, "--format", "json")
+	assert.Contains(t, jsonOut, `"kept_local_issues"`)
+	assert.Contains(t, jsonOut, issue.UID)
 }
 
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {

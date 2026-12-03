@@ -197,6 +197,7 @@ func (c *Client) IngestProjectEvents(
 
 // IngestProjectEventsOptions carries optional metadata for federation ingest.
 type IngestProjectEventsOptions struct {
+	CheckEvents                []api.FederationCheckEvent
 	MoveSourceTokens           map[string]string
 	AdoptionBaseline           string
 	AdoptionBaselineEndEventID int64
@@ -249,6 +250,7 @@ func (c *Client) IngestProjectEventsWithOptions(
 	data, err := json.Marshal(api.FederationIngestEventsRequestBody{
 		SchemaVersion: schemaVersion, AdoptionBaseline: opts.AdoptionBaseline,
 		AdoptionBaselineEndEventID: opts.AdoptionBaselineEndEventID, Events: events, MoveSourceTokens: opts.MoveSourceTokens,
+		CheckEvents: opts.CheckEvents,
 	})
 	if err != nil {
 		return api.FederationIngestEventsBody{}, err
@@ -261,11 +263,20 @@ func (c *Client) IngestProjectEventsWithOptions(
 	if opts.PartialNotEnrolled {
 		query = &generated.IngestFederationProjectEventsQuery{PartialNotEnrolled: new(true)}
 	}
+	var editors []runtime.RequestEditorFn
+	if opts.CheckEvents != nil {
+		// The generated client omits empty slices; an empty check still negotiates support.
+		editors = append(editors, func(_ context.Context, req *http.Request) error {
+			req.Body = io.NopCloser(strings.NewReader(string(data)))
+			req.ContentLength = int64(len(data))
+			return nil
+		})
+	}
 	response, callErr := apiClient.IngestFederationProjectEventsWithResponse(ctx, &generated.IngestFederationProjectEventsRequestOptions{
 		PathParams: &generated.IngestFederationProjectEventsPath{ProjectID: hubProjectID},
 		Query:      query,
 		Body:       &payload,
-	})
+	}, editors...)
 	var body api.FederationIngestEventsBody
 	if response == nil {
 		return body, callErr

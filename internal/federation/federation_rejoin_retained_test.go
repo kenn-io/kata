@@ -1,8 +1,11 @@
 package federation
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -20,6 +23,172 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
+
+func TestOrdinaryRejoinDoesNotResendAcceptedEvents(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "rejoin-project")
+	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
+	project := spoke.projects[0]
+	_, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Accepted", Author: "new-actor"})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	token := rejoinNewActor(t, hub, projects[0], spoke.env, project)
+	binding, err := spoke.env.DB.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var sent atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			var request api.FederationIngestEventsRequestBody
+			if err := json.Unmarshal(body, &request); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if len(request.Events) > 0 {
+				sent.Store(true)
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	creds := config.FederationCredential{HubURL: server.URL, HubProjectID: projects[0].ID, Token: token, Actor: "new-actor", Capabilities: "pull,push"}
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, creds))
+	require.False(t, sent.Load())
+	pending, _, err := spoke.env.DB.FederationRejoinEvents(ctx, project.ID, 0, 100)
+	require.NoError(t, err)
+	require.False(t, pending)
+}
+
+func TestRejoinPushContinuesWhileHubNeedsUpgrade(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "rejoin-project")
+	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
+	project := spoke.projects[0]
+	_, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Accepted", Author: "new-actor"})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	token := rejoinNewActor(t, hub, projects[0], spoke.env, project)
+	later, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Later", Author: "new-actor"})
+	require.NoError(t, err)
+	binding, err := spoke.env.DB.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			var request api.FederationIngestEventsRequestBody
+			if err := json.Unmarshal(body, &request); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if len(request.CheckEvents) > 0 {
+				http.Error(w, "unknown field", http.StatusUnprocessableEntity)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	creds := config.FederationCredential{HubURL: server.URL, HubProjectID: projects[0].ID, Token: token, Actor: "new-actor", Capabilities: "pull,push"}
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, creds))
+	_, err = hub.DB.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	pending, _, err := spoke.env.DB.FederationRejoinEvents(ctx, project.ID, 0, 100)
+	require.NoError(t, err)
+	require.True(t, pending)
+	creds.HubURL = hub.URL
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, creds))
+	pending, _, err = spoke.env.DB.FederationRejoinEvents(ctx, project.ID, 0, 100)
+	require.NoError(t, err)
+	require.False(t, pending)
+}
+
+func TestEmptyRejoinCheckWaitsForOldHub(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "rejoin-project")
+	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
+	project := spoke.projects[0]
+	_, err := spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	token := rejoinNewActor(t, hub, projects[0], spoke.env, project)
+	binding, err := spoke.env.DB.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+			http.Error(w, "unknown field", http.StatusUnprocessableEntity)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	creds := config.FederationCredential{HubURL: server.URL, HubProjectID: projects[0].ID, Token: token, Actor: "new-actor", Capabilities: "pull,push"}
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, creds))
+	pending, _, err := spoke.env.DB.FederationRejoinEvents(ctx, project.ID, 0, 100)
+	require.NoError(t, err)
+	require.True(t, pending)
+	creds.HubURL = hub.URL
+	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, creds))
+	pending, _, err = spoke.env.DB.FederationRejoinEvents(ctx, project.ID, 0, 100)
+	require.NoError(t, err)
+	require.False(t, pending)
+}
+
+func TestRejoinCheckStopsAfterLeaseLoss(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "rejoin-project")
+	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
+	project := spoke.projects[0]
+	_, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Accepted", Author: "new-actor"})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	token := rejoinNewActor(t, hub, projects[0], spoke.env, project)
+	binding, err := spoke.env.DB.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	client, err := NewClient(ctx, hub.URL, token, clientpkg.Opts{})
+	require.NoError(t, err)
+	_, candidates, err := spoke.env.DB.FederationRejoinEvents(ctx, project.ID, 0, 100)
+	require.NoError(t, err)
+	require.NotEmpty(t, candidates)
+	answer, err := client.IngestProjectEventsWithOptions(ctx, projects[0].ID, nil, IngestProjectEventsOptions{CheckEvents: []api.FederationCheckEvent{{EventUID: candidates[0].EventUID, IssueUID: candidates[0].IssueUID}}})
+	require.NoError(t, err)
+	require.NotNil(t, answer.MissingEventUIDs)
+	validate := func(context.Context) error { return errTestFederationLeaseLost }
+	err = pushDirectSpoke(ctx, spoke.env.DB, &binding, projects[0].ID, client, nil, validate, nil, clientpkg.Opts{})
+	require.ErrorIs(t, err, errFederationRunnerLeaseInvalid)
+	pending, _, err := spoke.env.DB.FederationRejoinEvents(ctx, project.ID, 0, 100)
+	require.NoError(t, err)
+	require.True(t, pending)
+	status, err := spoke.env.DB.FederationSyncStatusByProject(ctx, project.ID)
+	if err == nil {
+		require.Nil(t, status.LastError)
+	} else {
+		require.ErrorIs(t, err, db.ErrNotFound)
+	}
+}
 
 func checkRejoinBatchesAlreadyAcceptedOldEvents(t *testing.T) {
 	ctx := t.Context()
@@ -57,7 +226,7 @@ func checkRejoinBatchesAlreadyAcceptedOldEvents(t *testing.T) {
 	t.Cleanup(server.Close)
 	creds := config.FederationCredential{HubURL: server.URL, HubProjectID: projects[0].ID, Token: token, Actor: "new-actor", Capabilities: "pull,push"}
 	require.NoError(t, SyncFederationOnce(ctx, spoke.env.DB, binding, creds))
-	require.Equal(t, int32(4), requests.Load())
+	require.Equal(t, int32(5), requests.Load())
 	_, err = hub.DB.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 }

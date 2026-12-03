@@ -2652,6 +2652,16 @@ components:
         - state
         - credential_status
       type: object
+    FederationCheckEvent:
+      additionalProperties: false
+      properties:
+        event_uid:
+          type: string
+        issue_uid:
+          type: string
+      required:
+        - event_uid
+      type: object
     FederationConfigHealth:
       additionalProperties: true
       properties:
@@ -2827,6 +2837,10 @@ components:
         duplicates:
           format: int64
           type: integer
+        missing_event_uids:
+          items:
+            type: string
+          type: array
         push_cursor_event_id:
           format: int64
           type: integer
@@ -2851,6 +2865,11 @@ components:
         adoption_baseline_end_event_id:
           format: int64
           type: integer
+        check_events:
+          items:
+            $ref: "#/components/schemas/FederationCheckEvent"
+          maxItems: 1000
+          type: array
         events:
           items:
             $ref: "#/components/schemas/FederationIngestEventEnvelope"
@@ -2933,6 +2952,24 @@ components:
         - allow_insecure
         - join_command
       type: object
+    FederationKeptIssue:
+      additionalProperties: true
+      properties:
+        edit_count:
+          format: int64
+          type: integer
+        issue_uid:
+          type: string
+        short_id:
+          type: string
+        title:
+          type: string
+      required:
+        - issue_uid
+        - short_id
+        - title
+        - edit_count
+      type: object
     FederationProjectStatus:
       additionalProperties: true
       properties:
@@ -2971,6 +3008,10 @@ components:
           type: string
         hub_url:
           type: string
+        kept_local_issues:
+          items:
+            $ref: "#/components/schemas/FederationKeptIssue"
+          type: array
         last_error:
           type: string
         last_error_at:

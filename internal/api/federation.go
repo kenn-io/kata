@@ -154,6 +154,7 @@ type FederationStatusBody struct {
 
 // FederationProjectStatus summarizes one local project's federation health.
 type FederationProjectStatus struct {
+	KeptLocalIssues             []FederationKeptIssue         `json:"kept_local_issues,omitempty"`
 	Embedding                   *FederationEmbeddingStatus    `json:"embedding,omitempty"`
 	ProjectID                   int64                         `json:"project_id"`
 	ProjectUID                  string                        `json:"project_uid"`
@@ -198,6 +199,14 @@ type FederationProjectStatus struct {
 	HasSyncError                bool                          `json:"has_sync_error,omitempty" doc:"True when a sync error was recorded and omit_errors removed its text."`
 	LastResetAt                 *time.Time                    `json:"last_reset_at,omitempty"`
 	SyncRetry                   *FederationSyncRetry          `json:"sync_retry,omitempty" doc:"Present while this daemon's federation runner waits before it contacts the hub for this spoke binding again."`
+}
+
+// FederationKeptIssue describes edits retained on this spoke.
+type FederationKeptIssue struct {
+	IssueUID  string `json:"issue_uid"`
+	ShortID   string `json:"short_id"`
+	Title     string `json:"title"`
+	EditCount int64  `json:"edit_count"`
 }
 
 // FederationSyncRetry is a spoke binding's automatic retry schedule after the
@@ -598,6 +607,13 @@ type FederationIngestEventsRequestBody struct {
 	AdoptionBaseline           string                          `json:"adoption_baseline,omitempty"`
 	AdoptionBaselineEndEventID int64                           `json:"adoption_baseline_end_event_id,omitempty,omitzero"`
 	Events                     []FederationIngestEventEnvelope `json:"events,omitempty"`
+	CheckEvents                []FederationCheckEvent          `json:"check_events,omitzero" maxItems:"1000"`
+}
+
+// FederationCheckEvent identifies an event and the issue it affects.
+type FederationCheckEvent struct {
+	EventUID string `json:"event_uid"`
+	IssueUID string `json:"issue_uid,omitempty"`
 }
 
 // Federation adoption baseline markers describe whether a push ingest request
@@ -655,7 +671,8 @@ type FederationIngestEventsBody struct {
 	// batch because an affected issue now belongs to an unenrolled project.
 	// PushCursorEventID advances only through the contiguous non-refused prefix
 	// (0 when the first event in the batch was refused).
-	RefusedEvents []FederationIngestRefusedEvent `json:"refused_events,omitempty"`
+	RefusedEvents    []FederationIngestRefusedEvent `json:"refused_events,omitempty"`
+	MissingEventUIDs *[]string                      `json:"missing_event_uids,omitzero"`
 }
 
 // FederationIngestEventsResponse wraps FederationIngestEventsBody.

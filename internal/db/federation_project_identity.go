@@ -21,6 +21,7 @@ const FederationLeaveFencePrefix = "federation_leave_fence."
 func IsFederationLocalMetaKey(key string) bool {
 	return strings.HasPrefix(key, FederationSpokeNamePrefix) ||
 		strings.HasPrefix(key, FederationHeldCursorPrefix) ||
+		strings.HasPrefix(key, FederationRejoinCheckPrefix) ||
 		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
 		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||
 		strings.HasPrefix(key, FederationLeaveFencePrefix)
@@ -39,6 +40,9 @@ func IsFederationRetainedProject(ctx context.Context, queryer interface {
 func ClearFederationRetainedProject(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, uid string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, FederationRejoinCheckPrefix+uid); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, FederationHeldCursorPrefix+uid); err != nil {
 		return err
 	}

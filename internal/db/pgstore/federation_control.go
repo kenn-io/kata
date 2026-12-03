@@ -195,6 +195,43 @@ updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
 	return output, err
 }
 
+// FederationRejoinEvents pages sent events for a rejoin check.
+func (s *Store) FederationRejoinEvents(ctx context.Context, projectID, afterID int64, limit int) (bool, []db.FederationCheckEvent, error) {
+	return db.FederationRejoinEvents(ctx, s, projectID, s.InstanceUID(), afterID, limit)
+}
+
+// HasFederationHeldCursor reports whether a project left a hub.
+func (s *Store) HasFederationHeldCursor(ctx context.Context, uid string) (bool, error) {
+	return db.HasFederationHeldCursor(ctx, s, uid)
+}
+
+// FederationKeptIssues groups local-only edits by issue.
+func (s *Store) FederationKeptIssues(ctx context.Context, projectID int64) ([]db.FederationKeptIssueSummary, error) {
+	return db.FederationKeptIssues(ctx, s, projectID)
+}
+
+// KeepFederationMissingIssueLocal retains a refused event after a rejoin check.
+func (s *Store) KeepFederationMissingIssueLocal(ctx context.Context, projectID, eventID int64) (bool, error) {
+	var kept bool
+	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		kept, err = db.KeepFederationMissingIssueLocalTx(ctx, tx, projectID, eventID, s.InstanceUID())
+		return err
+	})
+	return kept, err
+}
+
+// ReopenFederationPushEvents reopens edits missing from the hub.
+func (s *Store) ReopenFederationPushEvents(ctx context.Context, projectID int64, events []db.FederationCheckEvent, missing map[string]bool) (int64, error) {
+	var cursor int64
+	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		cursor, err = db.ReopenFederationPushEventsTx(ctx, tx, projectID, events, missing)
+		return err
+	})
+	return cursor, err
+}
+
 // KeepFederationEventLocal records a refused old-actor event.
 func (s *Store) KeepFederationEventLocal(ctx context.Context, projectID, eventID int64) (bool, error) {
 	var kept bool

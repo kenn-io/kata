@@ -563,7 +563,11 @@ func (s *Store) negotiateEmptyFederationIngest(ctx context.Context, params db.Fe
 	if err := db.RequireEventFeatures(params.EventFeatures, required); err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	return db.FederationIngestResult{RequiredEventFeatures: required}, nil
+	missing, err := db.CheckFederationIngestEvents(ctx, s, params)
+	if err != nil {
+		return db.FederationIngestResult{}, err
+	}
+	return db.FederationIngestResult{RequiredEventFeatures: required, MissingEventUIDs: missing}, nil
 }
 
 // requireFederationIngestHub confirms the project is an enabled hub. A batch

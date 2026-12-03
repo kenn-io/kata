@@ -1073,6 +1073,9 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := validateFederationAdoptionBaseline(in.Body.AdoptionBaseline, in.Body.AdoptionBaselineEndEventID); err != nil {
 			return nil, err
 		}
+		if in.Body.CheckEvents != nil && len(in.Body.Events) > 0 {
+			return nil, api.NewError(http.StatusBadRequest, "validation", "check_events requires an empty batch", "", nil)
+		}
 		moveSources, hasReference, err := authenticateFederationMoveSources(ctx, cfg, principal, in.Body.MoveSourceTokens)
 		if err != nil {
 			return nil, err
@@ -1092,6 +1095,12 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			AdoptionBaseline:                 in.Body.AdoptionBaseline,
 			AdoptionBaselineEndSourceEventID: in.Body.AdoptionBaselineEndEventID,
 			Events:                           federationIngestEventsToDB(in.Body.Events),
+		}
+		if in.Body.CheckEvents != nil {
+			params.CheckEvents = make([]db.FederationCheckEvent, 0, len(in.Body.CheckEvents))
+			for _, event := range in.Body.CheckEvents {
+				params.CheckEvents = append(params.CheckEvents, db.FederationCheckEvent{EventUID: event.EventUID, IssueUID: event.IssueUID})
+			}
 		}
 		if hasReference {
 			params.AuthorizeReference = func(ctx context.Context, tx db.Transaction, grant db.FederationEnrollment, project db.Project) error {
@@ -1128,6 +1137,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			PushCursorEventID:   result.PushCursorEventID,
 			SupersededEventUIDs: result.SupersededEventUIDs,
 			RefusedEvents:       refusedEvents,
+			MissingEventUIDs:    result.MissingEventUIDs,
 		}}, nil
 	})
 }
@@ -1673,6 +1683,14 @@ func federationProjectStatus(
 	if err != nil {
 		return api.FederationProjectStatus{}, internalAPIError(err)
 	}
+	kept, err := store.FederationKeptIssues(ctx, binding.ProjectID)
+	if err != nil {
+		return api.FederationProjectStatus{}, internalAPIError(err)
+	}
+	keptIssues := make([]api.FederationKeptIssue, 0, len(kept))
+	for _, issue := range kept {
+		keptIssues = append(keptIssues, api.FederationKeptIssue{IssueUID: issue.IssueUID, ShortID: issue.ShortID, Title: issue.Title, EditCount: issue.EditCount})
+	}
 	recentViolations, unresolvedViolationCount, err := store.UnresolvedClaimViolationsForProject(ctx, binding.ProjectID, 5)
 	if err != nil {
 		return api.FederationProjectStatus{}, internalAPIError(err)
@@ -1694,17 +1712,18 @@ func federationProjectStatus(
 		credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
 	return api.FederationProjectStatus{
-		ProjectID:     project.ID,
-		ProjectUID:    project.UID,
-		ProjectName:   project.Name,
-		Role:          string(binding.Role),
-		Enabled:       binding.Enabled,
-		PushEnabled:   binding.PushEnabled,
-		BoundActor:    binding.Actor,
-		HubURL:        binding.HubURL,
-		HubProjectID:  binding.HubProjectID,
-		HubProjectUID: binding.HubProjectUID,
-		Capabilities:  credentialMetadata.Capabilities,
+		KeptLocalIssues: keptIssues,
+		ProjectID:       project.ID,
+		ProjectUID:      project.UID,
+		ProjectName:     project.Name,
+		Role:            string(binding.Role),
+		Enabled:         binding.Enabled,
+		PushEnabled:     binding.PushEnabled,
+		BoundActor:      binding.Actor,
+		HubURL:          binding.HubURL,
+		HubProjectID:    binding.HubProjectID,
+		HubProjectUID:   binding.HubProjectUID,
+		Capabilities:    credentialMetadata.Capabilities,
 		// Opt-ins union: the binding is the durable record (it survives a
 		// credential loss during leave recovery); the same-hub credential copy
 		// keeps bindings recorded before allow_insecure was persisted working.
