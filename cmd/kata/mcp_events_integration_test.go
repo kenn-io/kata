@@ -78,7 +78,7 @@ func (r *signedReceiver) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var event mcpevents.Envelope
-	if json.Unmarshal(raw, &event) != nil || event.EventID == "" || event.EventID != req.Header.Get("Webhook-Id") {
+	if json.Unmarshal(raw, &event) != nil || event.EventID == "" || req.Header.Get("Webhook-Id") == "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}

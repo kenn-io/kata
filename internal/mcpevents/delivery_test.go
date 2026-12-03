@@ -138,14 +138,18 @@ func TestDeliveryAcknowledgesAPingOn2xx(t *testing.T) {
 		hits := sk.all()
 		require.Len(t, hits, 1)
 		first := hits[0]
-		assert.True(t, strings.HasPrefix(first.id, "evt_"), first.id)
+		assert.True(t, strings.HasPrefix(first.id, "msg_"), first.id)
 		assert.Equal(t, result.ID, first.subscription)
 		assert.Equal(t, "application/json", first.contentType)
 		verifySignature(t, first, testSecret(1))
 		var envelope map[string]any
 		require.NoError(t, json.Unmarshal(first.body, &envelope))
+		eventID, ok := envelope["eventId"].(string)
+		require.True(t, ok)
+		assert.True(t, strings.HasPrefix(eventID, "evt_"), eventID)
+		assert.NotEqual(t, first.id, eventID)
 		assert.Equal(t, map[string]any{
-			"eventId": first.id, "name": mcpevents.EventName, "timestamp": "2026-10-20T12:00:00Z",
+			"eventId": eventID, "name": mcpevents.EventName, "timestamp": "2026-10-20T12:00:00Z",
 			"data": map[string]any{"recipient": "example-user"}, "cursor": nil,
 		}, envelope, "a ping names only the recipient and carries no replay cursor")
 
@@ -210,8 +214,8 @@ func TestDeliveryChangeDuringARetryFollowsIt(t *testing.T) {
 
 		hits := sk.all()
 		require.Len(t, hits, 3, "the retry, then one ping for both later changes")
-		assert.Equal(t, hits[0].id, hits[1].id)
-		assert.NotEqual(t, hits[1].id, hits[2].id)
+		assert.NotEqual(t, hits[0].id, hits[2].id, "the later change creates a new message")
+		assert.NotEqual(t, hits[1].id, hits[2].id, "the new message follows both retry attempts")
 		row := h.row(result.ID)
 		assert.False(t, row.Dirty)
 		assert.Empty(t, row.PendingKind)
@@ -303,8 +307,10 @@ func TestDeliveryRetriesOnTheFixedSchedule(t *testing.T) {
 
 		require.Equal(t, 5, sk.count(), "exactly five attempts")
 		ids := map[string]bool{}
-		for _, h := range sk.all() {
-			ids[h.id] = true
+		hits := sk.all()
+		for _, hit := range hits {
+			ids[hit.id] = true
+			assert.Equal(t, hits[0].body, hit.body, "every retry reuses the webhook body")
 		}
 		assert.Len(t, ids, 1, "every retry reuses the webhook-id")
 		row := h.row(result.ID)

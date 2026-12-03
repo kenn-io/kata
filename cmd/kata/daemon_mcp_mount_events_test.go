@@ -73,6 +73,7 @@ func requireEventError(t *testing.T, wire map[string]any, code int) {
 func unsubscribeParams(recipient string, uids []string) map[string]any {
 	params := eventsSubscribeParams(recipient, uids)
 	delete(params["delivery"].(map[string]any), "secret")
+	delete(params["delivery"].(map[string]any), "mode")
 	return params
 }
 
