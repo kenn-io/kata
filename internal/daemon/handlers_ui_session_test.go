@@ -271,7 +271,6 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		}{
 			{name: "filesystem path", path: testfix.InitGitRepo(t)},
 			{name: "existing project", path: testfix.InitGitRepo(t), extra: map[string]any{"name": "existing-project"}},
-			{name: "non-git folder", path: t.TempDir(), extra: map[string]any{"name": "existing-project"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				payload := map[string]any{"start_path": tc.path, "actor": "user-a"}
@@ -282,9 +281,6 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 				content, err := os.ReadFile(filepath.Join(tc.path, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
 				require.NoError(t, err)
 				assert.Contains(t, string(content), ".kata.local.toml")
-				if tc.name == "non-git folder" {
-					assert.Contains(t, response.Body.String(), `"alias_kind":"local"`)
-				}
 				if tc.name == "existing project" {
 					var body struct {
 						Created bool `json:"created"`

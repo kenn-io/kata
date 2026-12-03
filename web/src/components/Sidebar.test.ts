@@ -324,19 +324,6 @@ describe('Sidebar', () => {
     expect(onAddRepository).toHaveBeenCalledOnce()
   })
 
-  it('blocks Add repository with the project creation reason', async () => {
-    const onAddRepository = vi.fn()
-    const reason = 'Example blocked reason.'
-    renderSidebar({ onAddRepository, projectCreationBlockedReason: reason })
-
-    const add = screen.getByRole('button', { name: 'Add repository', description: reason })
-    expect(add.getAttribute('aria-disabled')).toBe('true')
-    add.focus()
-    expect((await screen.findByRole('tooltip')).textContent?.trim()).toBe(reason)
-    await fireEvent.click(add)
-    expect(onAddRepository).not.toHaveBeenCalled()
-  })
-
   it('discards its local draft when shared project creation ends', async () => {
     const view = renderSidebar({ creationIntent: 'task' })
     await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {

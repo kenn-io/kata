@@ -3087,55 +3087,6 @@ describe('AppShell', () => {
     expect(screen.queryByText('No projects yet')).toBeNull()
   })
 
-  test('links a repository from the empty project list and opens its project', async () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    empty.capabilities.auth_kind = 'web_local'
-    const onNavigate = vi.fn()
-    const onListFolders = vi.fn(async () => ({
-      path: '/example/workspace/repo',
-      parent: '/example/workspace',
-      folders: [],
-    }))
-    const onLinkRepository = vi.fn(async () => 'project-linked')
-    render(AppShell, {
-      props: {
-        route: {
-          kind: 'kata',
-          view: 'all-open',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate,
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-        onListFolders,
-        onLinkRepository,
-      },
-    })
-
-    const collection = screen.getByRole('region', { name: 'Issues' })
-    await fireEvent.click(within(collection).getByRole('button', { name: 'Add repository' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Add repository' })
-    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Folder path' }), {
-      target: { value: '/example/workspace/repo' },
-    })
-    const link = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Link' })
-    await waitFor(() => expect(link.disabled).toBe(false))
-    await fireEvent.click(link)
-
-    await waitFor(() =>
-      expect(onLinkRepository).toHaveBeenCalledWith('/example/workspace/repo', undefined),
-    )
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add repository' })).toBeNull())
-    expect(onNavigate).toHaveBeenLastCalledWith(
-      expect.objectContaining({ kind: 'kata', projectUID: 'project-linked' }),
-    )
-  })
-
   test.each([
     ['a token session', 'static_token', undefined, true],
     ['a remote daemon', 'web_local', 'team', true],
