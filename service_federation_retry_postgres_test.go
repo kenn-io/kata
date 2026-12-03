@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
-	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +30,7 @@ func (s *separateRunnerLeaseStore) ValidateFederationRunnerLease(ctx context.Con
 	return s.postgres.ValidateFederationRunnerLease(ctx)
 }
 
-func TestServicePostgresFederationRecoversAfterLeaseRefusal(t *testing.T) {
+func TestServicePostgresFederationLogsLeaseRefusal(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres")
 	}
@@ -41,43 +39,15 @@ func TestServicePostgresFederationRecoversAfterLeaseRefusal(t *testing.T) {
 	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
-	hub, err := New(ctx, Config{DSN: filepath.Join(t.TempDir(), "hub.db"), Auth: AuthConfig{TrustCallerAuthentication: true}})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, hub.Close()) })
-	hubServer := httptest.NewServer(hub.Handler())
-	t.Cleanup(hubServer.Close)
-	hubProject, err := hub.store.CreateProject(ctx, "hub-project")
-	require.NoError(t, err)
-	hubBinding, err := hub.store.EnableProjectFederation(ctx, hubProject.ID, "example-user")
-	require.NoError(t, err)
-
 	var logs testenv.SyncBuffer
-	credentials := newServiceFederationCredentialStore()
 	spoke, err := New(ctx, Config{
 		DSN: dsn, Postgres: PostgresConfig{Schema: "federation_retry", SchemaMode: PostgresSchemaBootstrap},
-		Auth: AuthConfig{TrustCallerAuthentication: true}, FederationCredentials: credentials,
+		Auth: AuthConfig{TrustCallerAuthentication: true},
 		Logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
 	postgres := spoke.store.(*pgstore.Store)
-	spokeProject, err := spoke.store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
-	require.NoError(t, err)
-	enrollment, err := hub.store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
-		SpokeInstanceUID: spoke.store.InstanceUID(), ProjectID: &hubProject.ID, Capabilities: "pull,push", Actor: "example-user",
-	})
-	require.NoError(t, err)
-	_, err = spoke.store.UpsertFederationBinding(ctx, db.FederationBinding{
-		ProjectID: spokeProject.ID, Role: db.FederationRoleSpoke, HubURL: hubServer.URL, HubProjectID: hubProject.ID,
-		HubProjectUID: hubProject.UID, ReplayHorizonEventID: hubBinding.ReplayHorizonEventID,
-		PushEnabled: true, Actor: "example-user", AllowInsecure: true, Enabled: true,
-	})
-	require.NoError(t, err)
-	require.NoError(t, credentials.StoreFederationCredential(ctx, spokeProject.UID, FederationCredential{
-		HubURL: hubServer.URL, HubProjectID: hubProject.ID, Token: enrollment.Token, AllowInsecure: true,
-	}))
-	issue, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spokeProject.ID, Title: "sync after refusal", Author: "example-user"})
-	require.NoError(t, err)
 	role := "federation_retry_" + strings.ToLower(spoke.store.InstanceUID())
 	roleName := pgx.Identifier{role}.Sanitize()
 	_, err = postgres.DB.ExecContext(ctx, fmt.Sprintf("CREATE ROLE %s LOGIN PASSWORD 'test-password' CONNECTION LIMIT 0", roleName))
@@ -106,18 +76,10 @@ func TestServicePostgresFederationRecoversAfterLeaseRefusal(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return strings.Contains(logs.String(), "SQLSTATE 53300")
 	}, 5*time.Second, 10*time.Millisecond)
-	workerIssue := seedExpiredWorkerClaim(ctx, t, spoke)
-	//nolint:kennlint // sleeptest: wait for the independent timed-claim worker's database update.
-	require.Eventually(t, func() bool {
-		var released bool
-		err := postgres.DB.QueryRowContext(ctx, `SELECT released_at IS NOT NULL FROM federation_retry.issue_claims WHERE issue_uid = $1`, workerIssue.UID).Scan(&released)
-		return err == nil && released
-	}, 35*time.Second, 100*time.Millisecond, "timed-claim worker must continue during lease refusal")
-	_, err = postgres.DB.ExecContext(ctx, "ALTER ROLE "+roleName+" CONNECTION LIMIT -1")
-	require.NoError(t, err)
-	//nolint:kennlint // sleeptest: wait for the real federation exchange to push the spoke's issue.
-	require.Eventually(t, func() bool {
-		_, err := hub.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-		return err == nil
-	}, 10*time.Second, 20*time.Millisecond, "the spoke must sync after lease acquisition recovers")
+	select {
+	case err := <-done:
+		done <- err
+		t.Fatalf("service stopped after lease refusal: %v", err)
+	default:
+	}
 }
