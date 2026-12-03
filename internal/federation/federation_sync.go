@@ -1959,7 +1959,7 @@ func (r *Runner) refusalNow() time.Time {
 }
 
 type runnerLeaseStore interface {
-	AcquireFederationRunnerLease(context.Context) (func() error, error)
+	AcquireFederationRunnerLease(context.Context) (func() error, bool, error)
 	ValidateFederationRunnerLease(context.Context) error
 }
 
@@ -2752,11 +2752,27 @@ func (r *Runner) Run(ctx context.Context) (runErr error) {
 	if !ok {
 		return r.run(ctx, nil)
 	}
+	const runnerLeaseRetryMax = time.Minute
+	delay := initialRetryDelay
 	for {
-		release, err := store.AcquireFederationRunnerLease(ctx)
-		if err != nil {
-			return err
+		release, standby, err := store.AcquireFederationRunnerLease(ctx)
+		if standby {
+			delay = initialRetryDelay
 		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if r.OnError != nil {
+				r.OnError(fmt.Errorf("federation runner lease: %w; trying again in %s", err, delay))
+			}
+			if !sleepContext(ctx, delay) {
+				return ctx.Err()
+			}
+			delay = doubledDelayTo(delay, runnerLeaseRetryMax)
+			continue
+		}
+		delay = initialRetryDelay
 		runErr = r.runAsFederationLeader(ctx, store.ValidateFederationRunnerLease)
 		releaseErr := release()
 		if ctx.Err() != nil {

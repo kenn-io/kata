@@ -598,36 +598,16 @@ func fetchIssueViaHTTPWithComments(t *testing.T, env *testenv.Env, pid int64, re
 	return fetchIssueViaHTTP(t, env, pid, ref)
 }
 
-// safeBuffer is a mutex-protected bytes.Buffer used by streaming/tail tests so
-// `go test -race` does not flag the goroutine running cmd.Execute writing to
-// the buffer racing with the test goroutine reading it via Snapshot.
-type safeBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (s *safeBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.buf.Write(p)
-}
-
-func (s *safeBuffer) Snapshot() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.buf.String()
-}
-
 // asyncCLI wraps a long-running cobra command executing in a background
 // goroutine. Use awaitOutput to poll the captured stdout/stderr for expected
 // substrings and stop to cancel the derived context and wait for completion.
 type asyncCLI struct {
-	buf    *safeBuffer
+	buf    *testenv.SyncBuffer
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-// startAsyncCLI builds a fresh root command with args, attaches a safeBuffer to
+// startAsyncCLI builds a fresh root command with args, attaches a buffer to
 // stdout/stderr, and runs Execute in a background goroutine under a context
 // derived from ctx. resetFlags is applied. Callers stop it via stop().
 //
@@ -637,7 +617,7 @@ func startAsyncCLI(t *testing.T, ctx context.Context, args ...string) *asyncCLI 
 	resetFlags(t)
 	derived, cancel := context.WithCancel(ctx)
 	cmd := newRootCmd()
-	buf := &safeBuffer{}
+	buf := &testenv.SyncBuffer{}
 	cmd.SetOut(buf)
 	cmd.SetErr(buf)
 	cmd.SetArgs(args)
@@ -655,12 +635,12 @@ func startAsyncCLI(t *testing.T, ctx context.Context, args ...string) *asyncCLI 
 func (a *asyncCLI) awaitOutput(predicate func(string) bool, timeout time.Duration) string {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if predicate(a.buf.Snapshot()) {
+		if predicate(a.buf.String()) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return a.buf.Snapshot()
+	return a.buf.String()
 }
 
 // stop cancels the derived context and waits for Execute to return.

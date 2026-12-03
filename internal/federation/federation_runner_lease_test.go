@@ -6,12 +6,100 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 )
+
+func TestRunnerRetriesLeaseAcquisition(t *testing.T) {
+	t.Run("recovery", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			failure := &pgconn.PgError{Code: "53300", Message: "too many connections"}
+			store := &blockingLeaseStore{failure: failure, failures: 3, passStarted: make(chan struct{}), released: make(chan struct{})}
+			var reported []error
+			runner := &Runner{DB: store, Interval: time.Hour, OnError: func(err error) { reported = append(reported, err) }}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- runner.Run(ctx) }()
+			start := time.Now()
+			for _, wait := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
+				synctest.Wait()
+				select {
+				case err := <-done:
+					t.Fatalf("runner stopped after lease refusal: %v", err)
+				default:
+				}
+				time.Sleep(wait)
+			}
+			synctest.Wait()
+			require.Equal(t, []time.Duration{0, time.Second, 3 * time.Second, 7 * time.Second}, elapsedAttempts(start, store.attempts))
+			require.Len(t, reported, 3)
+			for _, err := range reported {
+				assert.ErrorIs(t, err, failure)
+			}
+			select {
+			case <-store.passStarted:
+			default:
+				t.Fatal("federation pass did not start")
+			}
+			store.failures = 1
+			store.lost.Store(true)
+			time.Sleep(100 * time.Millisecond)
+			synctest.Wait()
+			require.Len(t, store.attempts, 5)
+			require.Contains(t, reported[len(reported)-1].Error(), "trying again in 1s")
+			cancel()
+			assert.ErrorIs(t, <-done, context.Canceled)
+		})
+	})
+	t.Run("retry limit and cancellation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := &blockingLeaseStore{failure: &pgconn.PgError{Code: "28P01"}, failures: -1}
+			reported := make(chan error, 10)
+			runner := &Runner{DB: store, OnError: func(err error) { reported <- err }}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- runner.Run(ctx) }()
+			for _, wait := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, time.Minute, time.Minute} {
+				require.Contains(t, (<-reported).Error(), "trying again in "+wait.String())
+				time.Sleep(wait)
+			}
+			synctest.Wait()
+			require.Len(t, store.attempts, 9)
+			before := time.Now()
+			cancel()
+			assert.ErrorIs(t, <-done, context.Canceled)
+			assert.Equal(t, before, time.Now())
+		})
+	})
+	t.Run("standby", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			store := &blockingLeaseStore{failure: errors.New("lease refused"), failures: -1, standbyAttempt: 2}
+			reported := make(chan error, 4)
+			runner := &Runner{DB: store, OnError: func(err error) { reported <- err }}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- runner.Run(ctx) }()
+			for _, wait := range []string{"1s", "1s", "2s"} {
+				require.Contains(t, (<-reported).Error(), "trying again in "+wait)
+			}
+			cancel()
+			assert.ErrorIs(t, <-done, context.Canceled)
+		})
+	})
+}
+
+func elapsedAttempts(start time.Time, attempts []time.Time) []time.Duration {
+	elapsed := make([]time.Duration, len(attempts))
+	for i, at := range attempts {
+		elapsed[i] = at.Sub(start)
+	}
+	return elapsed
+}
 
 func TestRunnerCancelsInFlightPassWhenLeaseIsLost(t *testing.T) {
 	store := &blockingLeaseStore{
@@ -66,11 +154,15 @@ var errTestFederationLeaseLost = errors.New("test federation lease lost")
 
 type blockingLeaseStore struct {
 	db.Storage
-	lost        atomic.Bool
-	startOnce   sync.Once
-	releaseOnce sync.Once
-	passStarted chan struct{}
-	released    chan struct{}
+	lost           atomic.Bool
+	startOnce      sync.Once
+	releaseOnce    sync.Once
+	passStarted    chan struct{}
+	released       chan struct{}
+	failure        error
+	failures       int
+	attempts       []time.Time
+	standbyAttempt int
 }
 
 type syncErrorRecordingStore struct {
@@ -85,14 +177,21 @@ func (s *syncErrorRecordingStore) RecordFederationSyncError(
 	return nil
 }
 
-func (s *blockingLeaseStore) AcquireFederationRunnerLease(ctx context.Context) (func() error, error) {
+func (s *blockingLeaseStore) AcquireFederationRunnerLease(ctx context.Context) (func() error, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	s.attempts = append(s.attempts, time.Now())
+	if s.failures != 0 {
+		if s.failures > 0 {
+			s.failures--
+		}
+		return nil, len(s.attempts) == s.standbyAttempt, s.failure
 	}
 	return func() error {
 		s.releaseOnce.Do(func() { close(s.released) })
 		return nil
-	}, nil
+	}, false, nil
 }
 
 func (s *blockingLeaseStore) ValidateFederationRunnerLease(context.Context) error {

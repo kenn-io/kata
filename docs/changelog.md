@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-01
+last_edited: 2026-12-03
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
 - Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
 
 ## 0.25.0
