@@ -15,7 +15,9 @@ var ErrAccessDenied = errors.New("kata: access denied")
 // Principal is the authenticated identity supplied by an embedding host.
 // Subject is a stable opaque identifier and also anchors lease ownership. Its
 // exact bytes are significant; callers must supply the same canonical value
-// on every request. A close records it in the event payload as actor_subject.
+// on every request. A close records a nonempty Subject in exactly one of
+// actor_subject or actor_subject_b64. Scoped readers get neither field.
+// Hosts should keep Subject short; Kata copies it into each close event unbounded.
 // Federation carries the payload to peers. Readers must verify event origin
 // before treating the subject as an identity from their own host.
 // Actor is the display snapshot Kata records on mutations instead of accepting

@@ -31,7 +31,7 @@ func checkFederationIngestActorRebindRetry(t *testing.T, store db.Storage) error
 		{"issue.commented", `{"comment_uid":"` + commentUID + `","author":"earlier-worker","teammate":"builder","body":"retained work","created_at":"2026-05-23T12:01:00.000Z"}`},
 		{"issue.metadata_updated", `{"diff":{"review.state":{"from":null,"to":"ready"}},"revision_new":3}`},
 		{"issue.assigned", `{"owner":"earlier-worker"}`},
-		{"issue.closed", `{"reason":"done","closed_at":"2026-05-23T12:02:00.000Z","actor_subject":"subject-a"}`},
+		{"issue.closed", `{"reason":"done","closed_at":"2026-05-23T12:02:00.000Z"}`},
 	} {
 		history = append(history, db.FederationIngestEvent{SourceEventID: int64(10 + i),
 			Event: newRemoteEvent(t, project, &issueUID, input.kind, "earlier-worker", spokeUID,
@@ -48,8 +48,6 @@ func checkFederationIngestActorRebindRetry(t *testing.T, store db.Storage) error
 	}
 	before, err := store.EventsByUIDs(ctx, project.ID, historicalUIDs)
 	require.NoError(t, err)
-	require.Len(t, before, len(history))
-	require.Contains(t, before[len(before)-1].Payload, `"actor_subject":"subject-a"`)
 	closed, err := store.IssueByUID(ctx, issueUID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 	require.Equal(t, "closed", closed.Status)

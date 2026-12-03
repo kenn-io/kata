@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
@@ -75,6 +76,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// so duplicate/superseded closes still must carry their typed
 		// targets and won't corrupt the audit trail.
 		tuiBypass := tuiBypassAllowed(ctx, in.Body.Source, in.Body.Reason)
+		var actorSubject string
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
+			actorSubject = principal.Subject
+		}
 		idempotencyFingerprint := ""
 		includeDeleted := db.IncludeDeletedNo
 		if in.IdempotencyKey != "" {
@@ -100,7 +105,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			if match != nil {
 				idempotencyFingerprint = closeIdempotencyFingerprint(
-					issue.UID, in.Ref, actor, in.Body.Reason, in.Body.Message, in.Body.Source,
+					issue.UID, in.Ref, actor, actorSubject, in.Body.Reason, in.Body.Message, in.Body.Source,
 					in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
 				return closeIdempotencyResponse(ctx, cfg, match, idempotencyFingerprint)
 			}
@@ -110,7 +115,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		if in.IdempotencyKey != "" {
 			idempotencyFingerprint = closeIdempotencyFingerprint(
-				issue.UID, in.Ref, actor, in.Body.Reason, in.Body.Message, in.Body.Source,
+				issue.UID, in.Ref, actor, actorSubject, in.Body.Reason, in.Body.Message, in.Body.Source,
 				in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
 		}
 		if selection := in.Body.TranscriptSelection; selection != nil && selection.ProjectID > 0 && selection.ProjectID != issue.ProjectID {
@@ -215,10 +220,6 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		var evt *db.Event
 		var events []db.Event
 		var changed bool
-		var actorSubject string
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
-			actorSubject = principal.Subject
-		}
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
 			evt = nil
@@ -615,7 +616,7 @@ func scopedMutationEvents(
 }
 
 func closeIdempotencyFingerprint(
-	issueUID, requestRef, actor, reason, message, source string,
+	issueUID, requestRef, actor, actorSubject, reason, message, source string,
 	evidence []api.Evidence,
 	dryRun bool,
 	ifMatchRev *int64,
@@ -628,19 +629,20 @@ func closeIdempotencyFingerprint(
 		session = &transcript.Transcript{Agent: ref.Agent, SessionID: ref.SessionID}
 	}
 	encoded, _ := json.Marshal(struct {
-		IssueUID   string                 `json:"issue_uid"`
-		RequestRef string                 `json:"request_ref"`
-		Actor      string                 `json:"actor"`
-		Reason     string                 `json:"reason"`
-		Message    string                 `json:"message"`
-		Source     string                 `json:"source"`
-		Evidence   []api.Evidence         `json:"evidence"`
-		DryRun     bool                   `json:"dry_run"`
-		IfMatchRev *int64                 `json:"if_match_revision"`
-		Transcript *transcript.Transcript `json:"transcript,omitempty"`
+		IssueUID        string                 `json:"issue_uid"`
+		RequestRef      string                 `json:"request_ref"`
+		Actor           string                 `json:"actor"`
+		ActorSubjectB64 string                 `json:"actor_subject_b64,omitempty"`
+		Reason          string                 `json:"reason"`
+		Message         string                 `json:"message"`
+		Source          string                 `json:"source"`
+		Evidence        []api.Evidence         `json:"evidence"`
+		DryRun          bool                   `json:"dry_run"`
+		IfMatchRev      *int64                 `json:"if_match_revision"`
+		Transcript      *transcript.Transcript `json:"transcript,omitempty"`
 	}{
 		IssueUID: issueUID, RequestRef: requestRef,
-		Actor: actor, Reason: reason, Message: message,
+		Actor: actor, ActorSubjectB64: base64.StdEncoding.EncodeToString([]byte(actorSubject)), Reason: reason, Message: message,
 		Source: source, Evidence: evidence, DryRun: dryRun, IfMatchRev: ifMatchRev,
 		Transcript: session,
 	})

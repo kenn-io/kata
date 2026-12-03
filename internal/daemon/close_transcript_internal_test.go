@@ -27,6 +27,6 @@ func TestCloseTranscript_AbsentPreservesLegacyRetryFingerprint(t *testing.T) {
 	encoded, err := json.Marshal(legacy)
 	require.NoError(t, err)
 	sum := sha256.Sum256(encoded)
-	got := closeIdempotencyFingerprint(legacy.IssueUID, legacy.RequestRef, legacy.Actor, legacy.Reason, legacy.Message, legacy.Source, legacy.Evidence, legacy.DryRun, legacy.IfMatchRev, nil)
+	got := closeIdempotencyFingerprint(legacy.IssueUID, legacy.RequestRef, legacy.Actor, "", legacy.Reason, legacy.Message, legacy.Source, legacy.Evidence, legacy.DryRun, legacy.IfMatchRev, nil)
 	require.Equal(t, hex.EncodeToString(sum[:]), got)
 }

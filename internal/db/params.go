@@ -2,8 +2,11 @@ package db
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/jsontext"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/pagination"
 	"go.kenn.io/kata/internal/tokenactor"
@@ -1045,4 +1048,12 @@ type ClaimViolationSummary struct {
 	Actor                      string    `json:"actor,omitempty"`
 	Reason                     string    `json:"reason,omitempty"`
 	At                         time.Time `json:"at"`
+}
+
+// CloseActorSubjectFields preserves the subject bytes in a JSON-safe field.
+func CloseActorSubjectFields(subject string) (string, string) {
+	if utf8.ValidString(subject) && !strings.ContainsRune(subject, 0) {
+		return subject, ""
+	}
+	return "", base64.StdEncoding.EncodeToString([]byte(subject))
 }
