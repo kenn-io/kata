@@ -149,10 +149,8 @@ func recordFederationMoveUIReset(ctx context.Context, tx *sql.Tx, project Projec
 }
 
 func retainAttributionUIResetCursor(ctx context.Context, tx *sql.Tx, projectUID string, cursor int64) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)
  ON CONFLICT(key) DO UPDATE SET value=excluded.value
- WHERE CAST(meta.value AS BIGINT)<CAST(excluded.value AS BIGINT)`, AttributionUIResetMetadataPrefix+projectUID, strconv.FormatInt(cursor, 10)); err != nil {
-		return err
-	}
-	return nil
+ WHERE CAST(meta.value AS BIGINT)<CAST(excluded.value AS BIGINT)`, AttributionUIResetMetadataPrefix+projectUID, strconv.FormatInt(cursor, 10))
+	return err
 }
