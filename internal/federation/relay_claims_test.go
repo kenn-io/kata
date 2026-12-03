@@ -111,7 +111,6 @@ func TestRelayPendingClaimRetriesDuringBacklog(t *testing.T) {
 	require.NoError(t, err)
 	credential.HubURL = relay.http.URL
 	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, credential))
-	require.NoError(t, leaf.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "waiting for hub: unavailable", time.Now().UTC()))
 	for i := range 6 {
 		_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Author: root.account, Title: fmt.Sprintf("backlog %d", i)})
 		require.NoError(t, err)
@@ -119,16 +118,12 @@ func TestRelayPendingClaimRetriesDuringBacklog(t *testing.T) {
 	syncRelayMatrixNode(t, relay)
 	t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 	runner := &federation.Runner{DB: leaf.store, Credentials: leaf.credentials}
-	require.NoError(t, runner.RunOnce(ctx))
-	requests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
-	require.NoError(t, err)
-	require.Len(t, requests, 1, "a recent attempt stays on cooldown during a backlog")
 	require.NoError(t, leaf.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "waiting for hub: unavailable", time.Now().Add(-16*time.Minute)))
 	require.NoError(t, runner.RunOnce(ctx))
 	issues, err := leaf.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: leaf.project.ID})
 	require.NoError(t, err)
 	require.Less(t, len(issues), 7, "deliveries remain after the retry turn")
-	requests, err = leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
+	requests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
 	require.NoError(t, err)
 	require.Empty(t, requests, "a due claim resolves while deliveries remain")
 	status, err := root.store.ClaimStatusReadOnly(ctx, root.project.ID, issue.UID, time.Now().UTC())

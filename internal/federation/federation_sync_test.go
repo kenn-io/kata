@@ -3653,6 +3653,7 @@ func TestPendingClaimRetryResolvesAfterHubReconnectWithFreshTimedTTL(t *testing.
 	})
 	require.NoError(t, err)
 
+	// The issue must reach the hub before the eight-day-old claim is retried.
 	retryStart := time.Now().UTC()
 	err = (&Runner{DB: spoke.DB}).RunOnce(ctx)
 	require.NoError(t, err)
@@ -3837,25 +3838,38 @@ func TestPendingClaimRetryRecovery(t *testing.T) {
 	}
 }
 
-func TestPendingClaimUnexpectedRefusalRemainsVisible(t *testing.T) {
+func TestFederationRunnerRunOnceKeepsClaimRetryErrorWhenPullSucceeds(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
+	t.Setenv("KATA_HOME", spoke.Home)
 	project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-refusal")
 	params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "client")
 	params.Now = time.Now().Add(-8 * 24 * time.Hour)
 	pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 	require.NoError(t, err)
 	require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "invalid request", http.StatusBadRequest)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/42/federation/events":
+			require.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{NextAfterID: binding.PullCursorEventID}))
+		case "/api/v1/projects/42/issues/" + issue.UID + "/lease/actions/acquire":
+			http.Error(w, "invalid request", http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(hub.Close)
+	binding = setFederationBindingHubURL(t, spoke.DB, binding, hub.URL)
 	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
-	require.Error(t, retryPendingClaimsOnceWithFence(ctx, spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+	require.NoError(t, config.WriteFederationCredential(project.UID, creds))
+	err = (&Runner{DB: spoke.DB}).RunOnce(ctx)
+	require.ErrorContains(t, err, "400")
 	queued, err := spoke.DB.ListPendingClaimRequests(ctx, project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
 	status := requireFederationSyncStatus(t, spoke.DB, project.ID)
+	assertStatusTimeSet(t, status.LastPullSuccessAt)
+	assertStatusTimeSet(t, status.LastErrorAt)
 	require.NotNil(t, status.LastError)
 	assert.Contains(t, *status.LastError, "400")
 }
@@ -3883,15 +3897,8 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		return spoke, project, binding, pending, creds, calls
 	}
 
-	t.Run("retry after 15 minutes", func(t *testing.T) {
-		spoke, _, binding, pending, creds, calls := setup(t, http.StatusNotFound, "")
-		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, "missing", time.Now().Add(-16*time.Minute)))
-		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
-		assert.Equal(t, 1, *calls)
-	})
-
 	t.Run(http.StatusText(http.StatusServiceUnavailable), func(t *testing.T) {
-		spoke, project, binding, _, creds, calls := setup(t, http.StatusServiceUnavailable, "")
+		spoke, project, binding, pending, creds, calls := setup(t, http.StatusServiceUnavailable, "")
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
 		queued, err := spoke.DB.ListPendingClaimRequests(t.Context(), project.ID, 0)
@@ -3899,6 +3906,9 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		require.Len(t, queued, 1)
 		require.NotNil(t, queued[0].LastError)
 		assert.Equal(t, 1, *calls)
+		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, *queued[0].LastError, time.Now().Add(-16*time.Minute)))
+		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))
+		assert.Equal(t, 2, *calls)
 	})
 
 	t.Run("retry after delays only its claim", func(t *testing.T) {

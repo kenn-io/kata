@@ -1166,6 +1166,20 @@ func TestPendingClaimOfflineAcquireDuplicateReturnsExistingRequest(t *testing.T)
 		   AND rejected_at IS NULL AND resolved_at IS NULL`,
 		issue.UID, "tester", spoke.DB.InstanceUID()).Scan(&n))
 	assert.Equal(t, 1, n)
+}
+
+func TestPendingClaimAcquireMarksUpstreamAcceptance(t *testing.T) {
+	ctx := t.Context()
+	_, spoke, hubProject, spokeProject, issue, token := createClaimForwardingPair(t, "claim")
+	offlineHubURL := fastFailClaimHubURL(t)
+	require.NoError(t, config.WriteFederationCredential(spokeProject.UID, config.FederationCredential{HubURL: offlineHubURL, HubProjectID: hubProject.ID, Token: token, Capabilities: "claim"}))
+	setClaimBindingHubURL(t, spoke, spokeProject.ID, offlineHubURL)
+	body := map[string]any{"holder": "offline-cli", "client_kind": "cli", "claim_kind": "hard"}
+	var first claimResponseBody
+	resp := claimPost(t, spoke, spokeProject.ID, issue.ShortID, "claim", body, nil, &first)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.True(t, first.Pending)
+	require.NotEmpty(t, first.RequestUID)
 
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

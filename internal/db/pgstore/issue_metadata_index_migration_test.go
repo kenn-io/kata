@@ -41,7 +41,8 @@ func issueMetadataIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema
 
 // Contract: schema 55 upgrades to 56 by adding the GIN index on issue
 // metadata, matching a fresh install, and a key-only metadata filter across
-// projects still returns the issue that has the key.
+// projects still returns the issue that has the key. The next migration marks
+// previously attempted claims as accepted upstream.
 func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -66,7 +67,6 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	require.NoError(t, err)
 	_, err = store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: plain.ShortID, Principal: principal, ClaimKind: "hard"})
 	require.NoError(t, err)
-	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
 	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, "refresh failed", time.Now()))
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
