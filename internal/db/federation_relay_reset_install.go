@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"time"
 
 	"go.kenn.io/kata/internal/embedding"
@@ -360,6 +361,15 @@ func (p RelayResetProtocol) installEpoch(ctx context.Context, install relayReset
 	if err := p.Backend.ReserveAttributionUIReset(ctx, install.projectUID); err != nil {
 		return err
 	}
+	value, _, err := p.Backend.Meta(ctx, AttributionUIResetMetadataPrefix+install.projectUID)
+	if err != nil {
+		return err
+	}
+	cursor, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	CommitFederationMoveResets(ctx, []FederationProjectReset{{ProjectID: install.projectID, EventID: cursor}})
 	// The installed checkpoint is forwarded to every downstream enrollment
 	// in the same transaction, so a descendant can never observe a relay
 	// projection without the epoch that carries it.

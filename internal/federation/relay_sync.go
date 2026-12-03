@@ -111,7 +111,8 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		}
 	}
 	turn.fence = c.UpstreamInstanceUID == c.AuthorityUID && !handshake.ResetRequired && handshake.ResetEpoch == c.ResetEpoch
-	if c.UpstreamRestored && !handshake.ResetRequired {
+	if c.UpstreamRestored {
+		turn.fence = c.UpstreamInstanceUID == c.AuthorityUID && handshake.ResetEpoch == c.ResetEpoch
 		return recoverRestoredRelay(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 	}
 	// Projection installation may commit before the first new-epoch request
@@ -151,9 +152,11 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		if err := installer.InstallRelayReset(ctx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
+		installCtx, resets := db.WithFederationMoveResetCapture(ctx)
+		if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
 			return err
 		}
+		publishRelayResets(onPulledEvents, resets)
 		current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
 		if err != nil {
 			return err
@@ -375,15 +378,25 @@ func recoverRestoredRelay(ctx context.Context, store db.Storage, binding db.Fede
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
 	}
-	if err := installer.InstallRelayReset(db.WithRelayRestoreRecovery(ctx), c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
+	installCtx, resets := db.WithFederationMoveResetCapture(db.WithRelayRestoreRecovery(ctx))
+	if err := installer.InstallRelayReset(installCtx, c.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation); err != nil {
 		return errors.Join(errRelayRootRestored, err)
 	}
+	publishRelayResets(onPulledEvents, resets)
 	current, err := store.FederationBindingByProject(ctx, binding.ProjectID)
 	if err != nil {
 		return err
 	}
 	turn.fence = false
 	return syncRelayStreams(ctx, store, current, projectID, client, onPulledEvents, validateLease, turn)
+}
+
+func publishRelayResets(onPulledEvents func(int64, []db.Event), resets *db.FederationMoveResetCapture) {
+	if onPulledEvents != nil {
+		for _, reset := range resets.Resets {
+			onPulledEvents(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
+		}
+	}
 }
 
 // syncRelayPullReceiptsBeforeReset records root proof for local events already

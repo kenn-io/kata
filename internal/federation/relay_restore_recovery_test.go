@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -35,10 +36,12 @@ func TestRelayRestoreIdleAndRetainedRootEdit(t *testing.T) {
 				require.NoError(t, err)
 				syncRelayMatrixNode(t, relay)
 				var rootIssue db.Issue
+				var newerBackup []db.ImportRecord
 				if rootEdit {
 					rootIssue, _, err = root.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Root edit", Author: root.account})
 					require.NoError(t, err)
 					syncRelayMatrixNode(t, relay)
+					newerBackup = collectPreparedRelayBackupRecords(t, root.store)
 				}
 				restored := newRelayBackupRestoreStore(t, backend)
 				require.NoError(t, restored.ImportReplay(t.Context(), backup, db.ImportOptions{}))
@@ -58,8 +61,19 @@ func TestRelayRestoreIdleAndRetainedRootEdit(t *testing.T) {
 				}
 				if rootEdit {
 					require.ErrorContains(t, err, "checkpoint lacks")
+					binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+					require.NoError(t, err)
+					err = federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential)
+					require.ErrorContains(t, err, "checkpoint lacks")
 					_, err = relay.store.IssueByUID(t.Context(), rootIssue.UID, db.IncludeDeletedNo)
 					require.NoError(t, err)
+					newer := newRelayBackupRestoreStore(t, backend)
+					require.NoError(t, newer.ImportReplay(t.Context(), newerBackup, db.ImportOptions{}))
+					root.store = newer
+					root.serve(t)
+					binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+					require.NoError(t, err)
+					require.NoError(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential))
 				} else {
 					require.NoError(t, err)
 				}
@@ -67,6 +81,38 @@ func TestRelayRestoreIdleAndRetainedRootEdit(t *testing.T) {
 				require.NoError(t, err)
 			})
 		}
+	}
+}
+
+func TestRelayRestorePublishesCheckpoint(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			backup := collectPreparedRelayBackupRecords(t, root.store)
+			_, _, err := relay.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Relay edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(t.Context(), backup, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			binding, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential), "root hub lost")
+			_, _, err = root.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: root.project.ID, Title: "New root edit", Author: root.account})
+			require.NoError(t, err)
+			binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			var published []db.Event
+			err = federation.SyncFederationOnceWithPulledEvents(t.Context(), relay.store, binding, relay.credential, clientpkg.Opts{}, func(_ int64, events []db.Event) { published = append(published, events...) })
+			require.NoError(t, err)
+			require.NotEmpty(t, published)
+			require.Equal(t, db.ProjectScopeResetEventType, published[0].Type)
+			require.Positive(t, published[0].ID)
+		})
 	}
 }
 
