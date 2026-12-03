@@ -62,6 +62,7 @@
   import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
   import SettingsView, { type SettingsSectionID } from './SettingsView.svelte'
+  import DaemonSettings from './DaemonSettings.svelte'
   import Sidebar from './Sidebar.svelte'
   import SplitLayout from './SplitLayout.svelte'
 
@@ -94,6 +95,9 @@
     credentialError?: string | undefined
     searchSettingsPostFetch?: typeof fetch | undefined
     canAdministerDaemon?: boolean | undefined
+    /** The page's own daemon is selected and signed in, even while its authority refreshes. */
+    daemonSettingsSelected?: boolean | undefined
+    onDaemonSettingsSaved?: (() => void) | undefined
     onPreferencesChange?: ((preferences: Preferences) => void) | undefined
     onSelectDaemon?: ((id: string) => void) | undefined
     onOpenDaemon?: (() => void) | undefined
@@ -171,6 +175,8 @@
     credentialError = undefined,
     searchSettingsPostFetch = fetch,
     canAdministerDaemon = false,
+    daemonSettingsSelected = false,
+    onDaemonSettingsSaved = () => {},
     onPreferencesChange = () => {},
     onSelectDaemon = () => {},
     onOpenDaemon = () => {},
@@ -297,12 +303,19 @@
       (!activeDaemonID || activeConnection?.local === true),
   )
   let credentialAuditAvailable = $derived(snapshot.capabilities.token_audit_read === true)
-  // Settings opens on Search by meaning. A section this session can't use
-  // shows Appearance instead, without reading anything it isn't allowed to.
+  // Settings stay through a brief loss of authority so drafts survive; saves
+  // wait for canAdministerDaemon.
+  let daemonSettingsAvailable = $derived(
+    daemonSettingsSelected && snapshot.capabilities.daemon_settings === true,
+  )
+  // An unavailable section falls back to General without reading its data.
   let settingsSection = $derived.by<SettingsSectionID>(() => {
     if (route.view === 'credentials') return credentialAuditAvailable ? 'credentials' : 'appearance'
     const section = route.section ?? 'search'
-    return section === 'access' && !accessAdministrationAvailable ? 'appearance' : section
+    return (section === 'access' && !accessAdministrationAvailable) ||
+      (section === 'backups' && !daemonSettingsAvailable)
+      ? 'appearance'
+      : section
   })
   let inboxProject = $derived(
     projection.projects.find((project) => project.metadata.role === 'inbox'),
@@ -893,6 +906,18 @@
       {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
         <p class="mutation-message" role="alert">{mutationMessage}</p>
       {/if}
+      {#snippet daemonSettings(part: 'general' | 'backups')}
+        {#if daemonSettingsAvailable}
+          {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+            <DaemonSettings
+              {part}
+              postFetch={searchSettingsPostFetch}
+              authorized={canAdministerDaemon}
+              onSaved={onDaemonSettingsSaved}
+            />
+          {/key}
+        {/if}
+      {/snippet}
       {#if daemonRoute}
         <SettingsView
           active={settingsSection}
@@ -900,8 +925,11 @@
           onThemeChange={(theme) => onPreferencesChange({ ...preferences, theme })}
           credentialsAvailable={credentialAuditAvailable}
           accessAvailable={accessAdministrationAvailable}
+          backupsAvailable={daemonSettingsAvailable}
           onSelect={openSettingsSection}
         >
+          {#snippet general()}{@render daemonSettings('general')}{/snippet}
+          {#snippet backups()}{@render daemonSettings('backups')}{/snippet}
           {#snippet search()}
             {#key activeDaemonID ?? 'direct'}
               <SearchSettings

@@ -32,13 +32,11 @@ type FieldCodec interface {
 	ValidateExternalDescriptor(connector.FieldDescriptor) error
 }
 
-var fieldCodecs = fieldCodecsForTimezone("")
+var fieldCodecs = fieldCodecsForTimezone(func() string { return "" })
 
-func fieldCodecsForTimezone(defaultTimezone string) map[string]FieldCodec {
-	defaultTimezone = strings.TrimSpace(defaultTimezone)
-	if defaultTimezone == "" {
-		defaultTimezone = "UTC"
-	}
+// fieldCodecsForTimezone reads defaultTimezone each time a codec needs it, so
+// a changed daemon default applies to the next operation.
+func fieldCodecsForTimezone(defaultTimezone func() string) map[string]FieldCodec {
 	return map[string]FieldCodec{
 		"scheduled_on": scheduleCodec{key: "scheduled_on", defaultTimezone: defaultTimezone},
 		"deadline_on":  scheduleCodec{key: "deadline_on", defaultTimezone: defaultTimezone},
@@ -47,7 +45,7 @@ func fieldCodecsForTimezone(defaultTimezone string) map[string]FieldCodec {
 
 type scheduleCodec struct {
 	key             string
-	defaultTimezone string
+	defaultTimezone func() string
 }
 
 func (c scheduleCodec) KataField() string {
@@ -71,7 +69,7 @@ func (c scheduleCodec) ReadKata(issue db.Issue) (connector.FieldValue, error) {
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return connector.FieldValue{}, fmt.Errorf("decode %s: %w", c.key, err)
 	}
-	field, err := kataScheduleFieldValue(value, values, c.defaultTimezone)
+	field, err := kataScheduleFieldValue(value, values, c.defaultTimezone())
 	if err != nil {
 		return connector.FieldValue{}, fmt.Errorf("decode %s: %w", c.key, err)
 	}
