@@ -6,18 +6,14 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -47,7 +43,7 @@ func issueMetadataIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema
 // Contract: schema 55 upgrades to 56 by adding the GIN index on issue
 // metadata, matching a fresh install, and a key-only metadata filter across
 // projects still returns the issue that has the key.
-func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
+func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -72,17 +68,7 @@ func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
 	waiting, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: plain.ShortID, Principal: principal, ClaimKind: "hard"})
 	require.NoError(t, err)
 	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "hub unavailable", http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(hub.Close)
-	client, err := federation.NewClient(ctx, hub.URL, "token", clientpkg.Opts{AllowInsecure: true})
-	require.NoError(t, err)
-	_, claimErr := client.AcquireClaim(ctx, 1, plain.UID, federation.ClaimRequest{Holder: principal.Holder, ClientKind: principal.ClientKind, ClaimKind: "hard"})
-	var statusErr *federation.HubStatusError
-	require.ErrorAs(t, claimErr, &statusErr)
-	require.Equal(t, http.StatusServiceUnavailable, statusErr.StatusCode)
-	require.NoError(t, store.MarkPendingClaimAttempt(ctx, waiting.RequestUID, claimErr.Error(), time.Now()))
+	require.NoError(t, store.MarkPendingClaimAttempt(ctx, waiting.RequestUID, "hub /api/v1/projects/1/issues/example/lease/actions/acquire returned 503: unavailable", time.Now()))
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

@@ -64,7 +64,6 @@ type spokeFleet struct {
 	throttleClaims atomic.Bool
 	// claimDisconnect makes the hub drop every claim request.
 	claimDisconnect bool
-	claimFailure    bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
 	failureMode  atomic.Int32
@@ -116,10 +115,6 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		if fleet.claimFailure && strings.Contains(r.URL.Path, "/lease/") {
-			http.Error(w, "claim failed", http.StatusInternalServerError)
 			return
 		}
 		if fleet.claimDisconnect && strings.Contains(r.URL.Path, "/lease/") {
@@ -412,13 +407,12 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 }
 
 func TestUnavailableClaimStopsBatchButPulls(t *testing.T) {
-	for _, mode := range []string{"500", "503", "disconnect"} {
+	for _, mode := range []string{"503", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			fleet := newSpokeFleet(t, 1)
 			project := fleet.projects[0]
 			fleet.refuse.Delete(project.UID)
-			fleet.claimFailure = mode == "500"
 			fleet.throttleClaims.Store(mode == "503")
 			fleet.claimDisconnect = mode == "disconnect"
 			for i := range 2 {

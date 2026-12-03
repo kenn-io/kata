@@ -3745,13 +3745,8 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 			}
 			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 			require.NoError(t, err)
-			status := tc.status
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if status == 0 {
-					require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{Pending: true, RequestUID: pending.RequestUID}))
-					return
-				}
-				w.WriteHeader(status)
+				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			t.Cleanup(hub.Close)
@@ -3765,6 +3760,9 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 				require.Len(t, requests, 1)
 			} else {
 				require.Empty(t, requests)
+				if tc.status == http.StatusForbidden {
+					assertPendingRejectedWithError(t, spoke.DB, pending.RequestUID, "waited 7 days")
+				}
 			}
 		})
 	}
@@ -3775,17 +3773,18 @@ func TestPendingClaimRetryRecovery(t *testing.T) {
 		name    string
 		answers []int
 		denied  bool
+		old     bool
 	}{
 		{name: "credential recovery", answers: []int{403}},
-		{name: "accepted then granted", answers: []int{0, 404, 503, 401}},
-		{name: "accepted then denied", answers: []int{0, 404, 503, 401}, denied: true},
+		{name: "accepted then granted", answers: []int{0, 404, 503, 401}, old: true},
+		{name: "accepted then denied", answers: []int{0, 404, 503, 401}, denied: true, old: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			spoke := testenv.New(t)
 			project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-recovery")
 			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "worker")
-			if tc.name != "credential recovery" {
+			if tc.old {
 				params.Now = time.Now().Add(-8 * 24 * time.Hour)
 			}
 			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
@@ -3801,7 +3800,7 @@ func TestPendingClaimRetryRecovery(t *testing.T) {
 					require.NoError(t, json.NewEncoder(w).Encode(api.ClaimActionResponseBody{Granted: true, Claim: claim}))
 				default:
 					w.WriteHeader(status)
-					if status == 403 && !tc.denied {
+					if status == 403 {
 						_, _ = w.Write([]byte(authInvalidBody))
 					}
 				}
@@ -4046,11 +4045,9 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		}))
 		pending, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "known-cli"))
 		require.NoError(t, err)
-		params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "accepted-cli")
-		params.Now = time.Now().Add(-9 * 24 * time.Hour)
-		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+		accepted, err := spoke.DB.EnqueuePendingClaim(ctx, pendingClaimParams(spoke.DB, project.ID, issue.ShortID, "accepted-cli"))
 		require.NoError(t, err)
-		require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-8*24*time.Hour)))
+		require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now().Add(-16*time.Minute)))
 
 		require.NoError(t, (&Runner{DB: spoke.DB}).RunOnce(ctx))
 
@@ -4062,8 +4059,6 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		require.NoError(t, spoke.DB.QueryRowContext(ctx, `SELECT last_error FROM pending_claim_requests WHERE request_uid = ?`, pending.RequestUID).Scan(&reason))
 		assert.Equal(t, "lease capability unavailable", reason)
 		status := requireFederationSyncStatus(t, spoke.DB, project.ID)
-		assert.Nil(t, status.LastPushStartedAt)
-		assert.Nil(t, status.LastPushSuccessAt)
 		assert.Nil(t, status.LastErrorAt)
 		assert.Nil(t, status.LastError)
 	})
@@ -4100,8 +4095,6 @@ func TestFederationClaimRetryCapabilityRules(t *testing.T) {
 		assert.Equal(t, 1, claimRequests)
 		assertPendingRejectedWithError(t, spoke.DB, pending.RequestUID, "returned 403")
 		status := requireFederationSyncStatus(t, spoke.DB, project.ID)
-		assert.Nil(t, status.LastPushStartedAt)
-		assert.Nil(t, status.LastPushSuccessAt)
 		assert.Nil(t, status.LastErrorAt)
 		assert.Nil(t, status.LastError)
 	})

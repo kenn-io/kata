@@ -624,6 +624,9 @@ func TestShowIssueClaimRefreshPreservesPendingAttempt(t *testing.T) {
 	assert.Equal(t, marker, *body.PendingClaims[0].LastError)
 	require.NotNil(t, body.PendingClaims[0].LastAttemptAt)
 	assert.True(t, attempted.Equal(*body.PendingClaims[0].LastAttemptAt))
+	refreshErr, err := spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, issue.UID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, refreshErr.StatusCode)
 }
 
 func TestShowIssueClaimRefreshForbiddenWithoutPendingDoesNotHotLoop(t *testing.T) {
