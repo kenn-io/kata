@@ -946,7 +946,7 @@ of up to 32 retained artifact identities:
   failed validation (`invalid_artifact`).
 - `stored_unindexed` means the complete artifact stays portable, but this
   daemon cannot index it, including PostgreSQL recipes above 4000 dimensions.
-- `limited` indicates the window may omit older artifacts.
+- `limited` indicates the window may omit older artifacts. The headline uses it when the window is full and every checked issue has a healthy copy.
 
 The headline reports a problem when an issue in the window has no healthy
 retained embedding. A healthy sibling can clear that problem even when it is
