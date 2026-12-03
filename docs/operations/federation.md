@@ -1481,9 +1481,8 @@ failed `token_file`, or an unset or empty `token_env`, appears as
 
 Kata reads these mappings only at startup. Restart the spoke daemon whenever
 you add or change a mapping. Once a mapping succeeds, it stays quiet until the
-next restart. Removing a mapping and restarting does not revoke the enrollment
-or turn the replica back into a standalone project. To tear down the replica,
-leave explicitly:
+next restart. Removing a catalog-admin mapping and restarting leaves the spoke
+joined. To tear down that replica, leave explicitly:
 
 ```sh
 kata federation leave spoke-project
@@ -2343,7 +2342,10 @@ before saving its binding. Repeat the join for the same local name and hub
 project identity to bind that existing project.
 
 On rejoin, pull restarts from the hub's replay horizon, and Kata deduplicates
-already-applied events by event UID. When push resumes under a different actor,
+already-applied events by event UID. Removing a catalog-admin mapping leaves the spoke joined;
+run `kata federation leave` explicitly before rejoining. Removing a provider mapping
+and restarting releases its connection and detaches the replica automatically.
+When push resumes under a different actor,
 Kata offers older events in batches. Events the hub already has are
 acknowledged; events it rejects stay on this computer. Later changes to a
 local-only task also stay here. Links
