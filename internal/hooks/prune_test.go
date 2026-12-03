@@ -210,6 +210,59 @@ func TestPrune_SeedContext_SweepsWhenRunLandedBeforeSeed(t *testing.T) {
 	}
 }
 
+func TestPrune_SeedContext_SkipsActiveGroupDuringWalk(t *testing.T) {
+	dir := t.TempDir()
+	writeHookLogs(t, dir, 10, 0, 100, 0)
+	// Group 20.0 is currently being written; SeedContext must skip it so the
+	// finishing AddRun counts its final bytes once rather than twice.
+	writeHookLogs(t, dir, 20, 0, 60, 0)
+	p := newPruner(dir, 1024, log.New(&bytes.Buffer{}, "", 0))
+	p.SetActiveCheck(func(k groupKey) bool {
+		return k.eventID == 20
+	})
+
+	if err := p.SeedContext(t.Context()); err != nil {
+		t.Fatalf("SeedContext: %v", err)
+	}
+	if got := p.Total(); got != 100 {
+		t.Fatalf("seed total with active group = %d, want 100", got)
+	}
+	p.SetActiveCheck(nil)
+	p.AddRun(90, 0)
+	if got := p.Total(); got != 190 {
+		t.Fatalf("total after active group finished = %d, want 190", got)
+	}
+}
+
+func TestPrune_SeedContext_AddsRunCompletedDuringWalk(t *testing.T) {
+	dir := t.TempDir()
+	writeHookLogs(t, dir, 10, 0, 100, 0)
+	writeHookLogs(t, dir, 20, 0, 50, 0)
+	p := newPruner(dir, 120, log.New(&bytes.Buffer{}, "", 0))
+	var injected bool
+	p.SetActiveCheck(func(k groupKey) bool {
+		if k.eventID == 20 {
+			if !injected {
+				// Simulate a concurrent run finishing mid-walk: skip 20.0 in the
+				// walk and record its bytes through AddRun before SeedContext locks.
+				injected = true
+				p.AddRun(50, 0)
+			}
+			return true
+		}
+		return false
+	})
+
+	if err := p.SeedContext(t.Context()); err != nil {
+		t.Fatalf("SeedContext: %v", err)
+	}
+	assertPruned(t, filepath.Join(dir, "10.0.out"))
+	assertRetained(t, filepath.Join(dir, "20.0.out"))
+	if got := p.Total(); got != 50 {
+		t.Fatalf("total after mid-walk AddRun sweep = %d, want 50", got)
+	}
+}
+
 func mustWrite(t *testing.T, path string, n int) {
 	t.Helper()
 	if err := os.WriteFile(path, bytes.Repeat([]byte("x"), n), 0o600); err != nil {

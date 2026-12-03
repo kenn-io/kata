@@ -273,7 +273,9 @@ func TestMigrationPendingUsesCutoverLockDuringSourceSwap(t *testing.T) {
 	lock := flock.New(filepath.Join(home, "kata.db.import.lock"))
 	require.NoError(t, lock.Lock())
 	t.Cleanup(func() { require.NoError(t, lock.Close()) })
-	require.True(t, sqliteMigrationPending(t.Context()))
+	pending, label := storageMigrationPending(t.Context())
+	require.True(t, pending)
+	require.Equal(t, "SQLite", label)
 	require.NoFileExists(t, filepath.Join(home, "kata.db"))
 }
 
@@ -494,5 +496,198 @@ func TestWaitForDaemonStartupWaitsForPostgresMigrationLockAfterChildExits(t *tes
 		require.Equal(t, 10*time.Second, time.Since(started))
 		// Probe must be throttled rather than running on every 50ms tick.
 		require.Less(t, inspector.probeCalls.Load(), int32(25))
+	})
+}
+
+func TestAutoStartDoesNotExtendWaitForPostgresValidateModeWithHeldLock(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	inspector := &fakePostgresMigrationInspector{
+		version:      50,
+		current:      56,
+		validateOnly: true,
+		locked: func(ctx context.Context) (bool, error) {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return true, nil
+		},
+	}
+	previous := storageInspector
+	UseStorageInspector(inspector)
+	t.Cleanup(func() { UseStorageInspector(previous) })
+
+	originalStart, originalDiscover := startDetachedDaemonForEnsure, discoverDaemonForAutoStart
+	t.Cleanup(func() { startDetachedDaemonForEnsure, discoverDaemonForAutoStart = originalStart, originalDiscover })
+	startDetachedDaemonForEnsure = func(_ context.Context, opts kitdaemon.StartDetachedOptions) error {
+		if opts.Exited != nil {
+			opts.Exited(errors.New("validate mode schema mismatch"))
+		}
+		return nil
+	}
+	discoverDaemonForAutoStart = func(context.Context, string) (ensureDiscovery, error) { return ensureDiscovery{}, nil }
+
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		_, err := autoStart(t.Context(), home)
+		require.ErrorContains(t, err, "validate mode schema mismatch")
+		require.Equal(t, daemonChildExitGrace, time.Since(started))
+	})
+}
+
+func TestAutoStartWaitsForPostgresBootstrapMigrationLockWithLiveChild(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	originalStart, originalDiscover := startDetachedDaemonForEnsure, discoverDaemonForAutoStart
+	t.Cleanup(func() { startDetachedDaemonForEnsure, discoverDaemonForAutoStart = originalStart, originalDiscover })
+	startDetachedDaemonForEnsure = func(context.Context, kitdaemon.StartDetachedOptions) error { return nil }
+
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		inspector := &fakePostgresMigrationInspector{
+			version:      56,
+			current:      56,
+			validateOnly: false,
+			locked: func(ctx context.Context) (bool, error) {
+				if ctx.Err() != nil {
+					return false, ctx.Err()
+				}
+				return time.Since(started) < 40*time.Second, nil
+			},
+		}
+		previous := storageInspector
+		UseStorageInspector(inspector)
+		t.Cleanup(func() { UseStorageInspector(previous) })
+
+		discoverDaemonForAutoStart = func(context.Context, string) (ensureDiscovery, error) {
+			if time.Since(started) < 42*time.Second {
+				return ensureDiscovery{}, nil
+			}
+			return compatibleEnsureDiscovery("daemon.example:27123"), nil
+		}
+		target, err := autoStart(t.Context(), home)
+		require.NoError(t, err)
+		require.Equal(t, "http://daemon.example:27123", target.BaseURL)
+	})
+}
+
+func TestWaitForSupervisedDaemonDetectsPostgresMigrationAfterTimeout(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	inspector := &fakePostgresMigrationInspector{
+		version: 50,
+		current: 56,
+		locked: func(ctx context.Context) (bool, error) {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return true, nil
+		},
+	}
+	previous := storageInspector
+	UseStorageInspector(inspector)
+	t.Cleanup(func() { UseStorageInspector(previous) })
+
+	synctest.Test(t, func(t *testing.T) {
+		_, err := waitForSupervisedDaemon(t.Context(), "/example/config.toml", storageMigrationLocked, func(context.Context) (ensureDiscovery, error) {
+			return ensureDiscovery{}, nil
+		})
+		require.ErrorIs(t, err, ErrDaemonManagedExternally)
+		require.ErrorContains(t, err, "PostgreSQL migration is in progress")
+		require.NotContains(t, err.Error(), "restart it")
+	})
+}
+
+func TestWaitForSupervisedProfileSQLiteFromPostgresHomeReportsSQLiteLabel(t *testing.T) {
+	setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	profileHome := t.TempDir()
+	profileDSN := filepath.Join(profileHome, "kata.db")
+	lock := flock.New(profileDSN + ".import.lock")
+	require.NoError(t, lock.Lock())
+	t.Cleanup(func() { require.NoError(t, lock.Close()) })
+	profile := config.LocalProfileConfig{Home: profileHome, DSN: profileDSN}
+
+	synctest.Test(t, func(t *testing.T) {
+		_, err := waitForSupervisedDaemonWithBackend(
+			t.Context(),
+			filepath.Join(profileHome, "config.toml"),
+			dsnBackendLabel(profile.DSN),
+			profileCutoverLocked(profile),
+			func(context.Context) (ensureDiscovery, error) {
+				return ensureDiscovery{}, nil
+			},
+		)
+		require.ErrorIs(t, err, ErrDaemonManagedExternally)
+		require.ErrorContains(t, err, "SQLite migration is in progress")
+		require.NotContains(t, err.Error(), "PostgreSQL")
+	})
+}
+
+func TestAutoStartPostgresProbeSkipsFastStartAndBacksOffUnreachable(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_DSN", "postgres://user@127.0.0.1:5432/kata?sslmode=disable")
+	originalStart, originalDiscover := startDetachedDaemonForEnsure, discoverDaemonForAutoStart
+	t.Cleanup(func() { startDetachedDaemonForEnsure, discoverDaemonForAutoStart = originalStart, originalDiscover })
+	startDetachedDaemonForEnsure = func(context.Context, kitdaemon.StartDetachedOptions) error { return nil }
+
+	t.Run("fast_start_makes_zero_postgres_probes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			started := time.Now()
+			inspector := &fakePostgresMigrationInspector{
+				version: 56,
+				current: 56,
+				locked: func(ctx context.Context) (bool, error) {
+					<-ctx.Done()
+					return false, ctx.Err()
+				},
+			}
+			previous := storageInspector
+			UseStorageInspector(inspector)
+			t.Cleanup(func() { UseStorageInspector(previous) })
+
+			discoverDaemonForAutoStart = func(context.Context, string) (ensureDiscovery, error) {
+				if time.Since(started) < 200*time.Millisecond {
+					return ensureDiscovery{}, nil
+				}
+				return compatibleEnsureDiscovery("daemon.example:27123"), nil
+			}
+			target, err := autoStart(t.Context(), home)
+			require.NoError(t, err)
+			require.Equal(t, "http://daemon.example:27123", target.BaseURL)
+			require.Equal(t, 200*time.Millisecond, time.Since(started))
+			require.Zero(t, inspector.probeCalls.Load())
+		})
+	})
+
+	t.Run("unreachable_probe_does_not_stall_readiness_polling", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			started := time.Now()
+			inspector := &fakePostgresMigrationInspector{
+				version: 56,
+				current: 56,
+				locked: func(ctx context.Context) (bool, error) {
+					<-ctx.Done()
+					return false, ctx.Err()
+				},
+			}
+			previous := storageInspector
+			UseStorageInspector(inspector)
+			t.Cleanup(func() { UseStorageInspector(previous) })
+
+			discoverDaemonForAutoStart = func(context.Context, string) (ensureDiscovery, error) {
+				if time.Since(started) < 3500*time.Millisecond {
+					return ensureDiscovery{}, nil
+				}
+				return compatibleEnsureDiscovery("daemon.example:27123"), nil
+			}
+			target, err := autoStart(t.Context(), home)
+			require.NoError(t, err)
+			require.Equal(t, "http://daemon.example:27123", target.BaseURL)
+			// Probe starts at 1s, times out at 3s, then backs off so readiness
+			// at 3.5s is noticed on the next 50ms tick without another 2s block.
+			require.Equal(t, 3500*time.Millisecond, time.Since(started))
+			require.Equal(t, int32(1), inspector.probeCalls.Load())
+		})
 	})
 }

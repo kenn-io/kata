@@ -128,10 +128,9 @@ func New(loaded LoadedConfig, deps DispatcherDeps) (*Dispatcher, error) {
 	snap := loaded.Snapshot
 	d.snapshot.Store(&snap)
 	if !deps.DeferPrunerSeed {
+		// SeedPruner watches d.stopSeed, so Shutdown cancels this background walk.
 		d.wg.Go(func() {
-			seedCtx, cancel := contextFromShutdown(d.stopSeed)
-			defer cancel()
-			d.SeedPruner(seedCtx)
+			d.SeedPruner(context.Background())
 		})
 	}
 	for i := 0; i < loaded.Config.PoolSize; i++ {

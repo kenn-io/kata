@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	daemonChildExitGrace           = 5 * time.Second
-	postgresMigrationProbeInterval = time.Second
-	postgresMigrationProbeTimeout  = 2 * time.Second
+	daemonChildExitGrace                 = 5 * time.Second
+	postgresMigrationProbeInterval       = time.Second
+	postgresMigrationProbeFailureBackoff = 5 * time.Second
+	postgresMigrationProbeTimeout        = 2 * time.Second
 )
 
 // WaitForDaemonStartup waits for readiness, extending the ordinary startup
@@ -73,7 +74,6 @@ func waitForDaemonStartupWithProbe(
 		return locked, false
 	}
 	for {
-		observeCutover()
 		ok, err := ready(ctx)
 		if err != nil {
 			return err
@@ -81,6 +81,7 @@ func waitForDaemonStartupWithProbe(
 		if ok {
 			return nil
 		}
+		observeCutover()
 		select {
 		case err := <-exited:
 			if err == nil {
@@ -164,9 +165,16 @@ func isPostgresDSN(dsn string) bool {
 	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
 }
 
-func migrationBackendLabel(ctx context.Context) string {
-	if dsn, err := config.KataDSN(ctx); err == nil && isPostgresDSN(dsn) {
+func dsnBackendLabel(dsn string) string {
+	if isPostgresDSN(dsn) {
 		return "PostgreSQL"
+	}
+	return "SQLite"
+}
+
+func migrationBackendLabel(ctx context.Context) string {
+	if dsn, err := config.KataDSN(ctx); err == nil {
+		return dsnBackendLabel(dsn)
 	}
 	return "SQLite"
 }
@@ -183,11 +191,14 @@ func storageMigrationPending(ctx context.Context) (bool, string) {
 	if isPostgresDSN(dsn) {
 		probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
 		defer cancel()
-		if locked, err := inspector.PostgresMigrationLocked(probeCtx); err == nil && locked {
+		version, validateOnly, err := inspector.PeekCurrentSchema(probeCtx)
+		if err == nil && validateOnly {
+			return false, ""
+		}
+		if locked, lockErr := inspector.PostgresMigrationLocked(probeCtx); lockErr == nil && locked {
 			return true, "PostgreSQL"
 		}
-		version, validateOnly, err := inspector.PeekCurrentSchema(probeCtx)
-		if err == nil && !validateOnly && version > 0 && version < inspector.CurrentSchemaVersion() {
+		if err == nil && version > 0 && version < inspector.CurrentSchemaVersion() {
 			return true, "PostgreSQL"
 		}
 		return false, ""
@@ -196,18 +207,6 @@ func storageMigrationPending(ctx context.Context) (bool, string) {
 		return true, "SQLite"
 	}
 	return false, ""
-}
-
-func sqliteMigrationPending(ctx context.Context) bool {
-	dsn, err := config.KataDSN(ctx)
-	if err != nil || isPostgresDSN(dsn) {
-		return false
-	}
-	inspector, err := installedStorageInspector()
-	if err != nil {
-		return false
-	}
-	return sqliteMigrationPendingForPath(ctx, strings.TrimPrefix(dsn, "sqlite://"), inspector)
 }
 
 func sqliteMigrationPendingForPath(ctx context.Context, path string, inspector StorageInspector) bool {
@@ -232,9 +231,10 @@ func sqliteMigrationPendingForPath(ctx context.Context, path string, inspector S
 
 func newMigrationLockProbe() func(context.Context) bool {
 	var (
-		probed     bool
-		lastProbe  time.Time
-		lastLocked bool
+		nextProbeAt         time.Time
+		lastLocked          bool
+		checkedValidateMode bool
+		isValidateOnly      bool
 	)
 	return func(ctx context.Context) bool {
 		dsn, err := config.KataDSN(ctx)
@@ -244,13 +244,47 @@ func newMigrationLockProbe() func(context.Context) bool {
 		if !isPostgresDSN(dsn) {
 			return SQLiteCutoverLockedForDSN(dsn)
 		}
+		if checkedValidateMode && isValidateOnly {
+			return false
+		}
 		now := time.Now()
-		if probed && now.Sub(lastProbe) < postgresMigrationProbeInterval {
+		if nextProbeAt.IsZero() {
+			// Skip network probes during fast startups; probe once startup
+			// stays unready past one interval.
+			nextProbeAt = now.Add(postgresMigrationProbeInterval)
+			return false
+		}
+		if now.Before(nextProbeAt) {
 			return lastLocked
 		}
-		lastProbe = now
-		probed = true
-		lastLocked = postgresMigrationLocked(ctx)
+		inspector, err := installedStorageInspector()
+		if err != nil {
+			nextProbeAt = time.Now().Add(postgresMigrationProbeFailureBackoff)
+			return false
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, postgresMigrationProbeTimeout)
+		locked, probeErr := inspector.PostgresMigrationLocked(probeCtx)
+		if probeErr == nil && locked && !checkedValidateMode {
+			if _, validateOnly, peekErr := inspector.PeekCurrentSchema(probeCtx); peekErr == nil {
+				checkedValidateMode = true
+				isValidateOnly = validateOnly
+			}
+		}
+		cancel()
+		if probeErr != nil {
+			// Measure backoff after the failed attempt so a slow timeout does
+			// not keep stalling the 50ms readiness ticker.
+			lastLocked = false
+			nextProbeAt = time.Now().Add(postgresMigrationProbeFailureBackoff)
+			return false
+		}
+		if checkedValidateMode && isValidateOnly {
+			lastLocked = false
+			nextProbeAt = time.Now().Add(postgresMigrationProbeInterval)
+			return false
+		}
+		lastLocked = locked
+		nextProbeAt = time.Now().Add(postgresMigrationProbeInterval)
 		return lastLocked
 	}
 }

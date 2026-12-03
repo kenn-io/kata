@@ -288,7 +288,7 @@ func waitForSupervisedProfile(ctx context.Context, resolved ResolvedDaemon, prof
 		}
 		return found, nil
 	}
-	_, err := waitForSupervisedDaemon(ctx, filepath.Join(profile.Home, "config.toml"), profileCutoverLocked(profile), scan)
+	_, err := waitForSupervisedDaemonWithBackend(ctx, filepath.Join(profile.Home, "config.toml"), dsnBackendLabel(profile.DSN), profileCutoverLocked(profile), scan)
 	return resolved, err
 }
 

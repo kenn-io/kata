@@ -25,11 +25,15 @@ func TestMigrationLockHeldWithConfig(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = migrator.Close() })
 
+	// Verify the probe released its shared lock by taking the exclusive lock
+	// non-blockingly on another connection.
 	tx, err := migrator.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('kata:pgstore:migrations', 0))`)
-	require.NoError(t, err)
+	var exclusiveAcquired bool
+	require.NoError(t, tx.QueryRowContext(ctx,
+		`SELECT pg_try_advisory_xact_lock(hashtextextended('kata:pgstore:migrations', 0))`).Scan(&exclusiveAcquired))
+	require.True(t, exclusiveAcquired, "MigrationLockHeldWithConfig must release its shared lock")
 
 	held, err = pgstore.MigrationLockHeldWithConfig(ctx, dsn, pgstore.DefaultConfig())
 	require.NoError(t, err)

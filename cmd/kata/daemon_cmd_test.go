@@ -4371,3 +4371,50 @@ func TestDaemonDefersEmbeddingReconcilerAndTelemetryUntilReady(t *testing.T) {
 		t.Fatal("daemon did not stop after context cancellation")
 	}
 }
+
+func TestSetupHooksDefersPrunerSeedUntilExplicitCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell hook fixture requires POSIX /bin/sh")
+	}
+	home := setupKataEnv(t)
+	store := openKataTestDB(t, filepath.Join(home, "kata.db"))
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+
+	const dbHash = "deferhook01"
+	outputDir := filepath.Join(home, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	oldOut := filepath.Join(outputDir, "1.0.out")
+	require.NoError(t, os.WriteFile(oldOut, bytes.Repeat([]byte("x"), 200), 0o600))
+
+	scriptPath := filepath.Join(home, "echo-hook.sh")
+	require.NoError(t, os.WriteFile(scriptPath, []byte("#!/bin/sh\nprintf '0123456789'\n"), 0o700)) //nolint:gosec // G306: owner-only executable hook script in test TempDir
+	hooksTOML := fmt.Sprintf("[hooks]\noutput_disk_cap = 150\n\n[[hook]]\nevent = \"issue.created\"\ncommand = %q\nworking_dir = %q\n", scriptPath, home)
+	hooksCfgPath := filepath.Join(home, "hooks.toml")
+	require.NoError(t, os.WriteFile(hooksCfgPath, []byte(hooksTOML), 0o600))
+	loaded, err := hooks.LoadStartup(hooksCfgPath)
+	require.NoError(t, err)
+
+	disp, _, err := setupHooks(store, dbHash, home, loaded, nil, os.Environ(), io.Discard)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		shutCtx, shutCancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
+		defer shutCancel()
+		require.NoError(t, disp.Shutdown(shutCtx))
+	})
+
+	// Run one small hook before SeedPruner: its 10-byte output is under the
+	// 150-byte cap on its own, so 1.0.out stays on disk until SeedPruner walks
+	// the pre-existing files and triggers the sweep.
+	disp.Enqueue(db.Event{ID: 2, Type: "issue.created", ProjectID: 1, ProjectName: "example-project"})
+	//nolint:kennlint // sleeptest: Waiting for hook subprocess output on disk.
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(filepath.Join(outputDir, "2.0.out"))
+		return statErr == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	_, err = os.Stat(oldOut)
+	require.NoError(t, err, "setupHooks must defer pruner seeding instead of walking outputDir synchronously")
+
+	disp.SeedPruner(t.Context())
+	_, err = os.Stat(oldOut)
+	require.True(t, os.IsNotExist(err), "SeedPruner must total pre-existing files and prune oldest group over cap")
+}

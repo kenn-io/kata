@@ -59,8 +59,8 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 		return fmt.Errorf("seed pruner: %w", err)
 	}
 	p.mu.Lock()
-	startSeq := p.runSeq
 	startAdded := p.addedBytes
+	isActive := p.isActive
 	p.mu.Unlock()
 
 	var sum int64
@@ -73,6 +73,11 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 		}
 		if d.IsDir() {
 			return nil
+		}
+		if isActive != nil {
+			if key, _, ok := classifyEntry(d.Name()); ok && isActive(key) {
+				return nil
+			}
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -88,11 +93,7 @@ func (p *pruner) SeedContext(ctx context.Context) error {
 		return fmt.Errorf("seed pruner: %w", err)
 	}
 	p.mu.Lock()
-	if p.runSeq == startSeq {
-		p.total = sum
-	} else {
-		p.total = sum + (p.addedBytes - startAdded)
-	}
+	p.total = sum + (p.addedBytes - startAdded)
 	shouldSweep := p.runSeq > 0 && p.total > p.capBytes
 	p.mu.Unlock()
 	if shouldSweep {

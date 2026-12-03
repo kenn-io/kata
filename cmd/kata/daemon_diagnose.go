@@ -246,9 +246,9 @@ func diagnoseDaemonSelection(
 	var store db.Storage
 	if selection.Profile != nil {
 		profile := *selection.Profile
-		if msg, locked := storageMigrationLockMessage(ctx, dsn, selection.Profile); locked {
+		if client.SQLiteCutoverLockedForDSN(dsn) {
 			result.State = "storage_busy"
-			result.Message = msg
+			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
 			return withDiagnosisAction(result), selection, nil
 		}
 		identity, err := client.InspectLocalProfileStorage(ctx, profile)
@@ -280,9 +280,9 @@ func diagnoseDaemonSelection(
 			return result, selection, err
 		}
 		result.StorageID = ns.DBHash
-		if msg, locked := storageMigrationLockMessage(ctx, dsn, nil); locked {
+		if client.SQLiteCutoverLockedForDSN(dsn) {
 			result.State = "storage_busy"
-			result.Message = msg
+			result.Message = "another kata process holds the SQLite storage lock, usually a daemon upgrading the database"
 			return withDiagnosisAction(result), selection, nil
 		}
 		// Snapshot absence before opening read-only so a starting daemon that
@@ -577,7 +577,11 @@ func withDiagnosisAction(result daemonDiagnosis) daemonDiagnosis {
 	case "missing_profile_storage":
 		result.NextAction = "restore access to this profile's existing storage; recovery never initializes it"
 	case "storage_busy":
-		result.NextAction = "wait for the SQLite upgrade or import to finish, then rerun kata daemon diagnose"
+		if strings.Contains(result.Message, "PostgreSQL") {
+			result.NextAction = "wait for the PostgreSQL migration or import to finish, then rerun kata daemon diagnose"
+		} else {
+			result.NextAction = "wait for the SQLite upgrade or import to finish, then rerun kata daemon diagnose"
+		}
 	case "unreadable_storage":
 		result.NextAction = "restore access to the current home's existing storage metadata before starting its daemon"
 	case "wrong_database":
