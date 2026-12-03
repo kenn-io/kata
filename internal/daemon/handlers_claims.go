@@ -342,7 +342,7 @@ func handleClaimAcquire(
 	cancel := func() {}
 	if queuedAge > 0 {
 		forwarded.QueuedAgeSeconds = db.ClaimAgeSeconds(queuedAge + time.Since(started))
-		forwardCtx, cancel = context.WithTimeout(ctx, db.ClaimTransitAllowance)
+		forwardCtx, cancel = context.WithTimeout(ctx, db.ClaimForwardDeadline)
 	}
 	resp, err := remote.AcquireClaim(forwardCtx, cred.HubProjectID, ref, forwarded)
 	cancel()

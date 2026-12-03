@@ -165,7 +165,7 @@ func TestRelayPendingClaimPreservesQueuedAge(t *testing.T) {
 	leafRequests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, requests, 1, "leaf requests: %+v", leafRequests)
-	require.False(t, requests[0].RequestedAt.After(queued.Add(-db.ClaimTransitAllowance)))
+	require.False(t, requests[0].RequestedAt.Before(queued))
 	_, err = relay.store.(*sqlitestore.Store).ExecContext(ctx, `UPDATE pending_claim_requests SET requested_at = ? WHERE request_uid = ?`, time.Now().UTC().Add(-6*time.Minute).Format("2006-01-02T15:04:05.000Z"), requests[0].RequestUID)
 	require.NoError(t, err)
 	relayBinding, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: relay.project.ID, ExpectedHubURL: offlineURL, HubProjectID: relayBinding.HubProjectID, HubProjectUID: relayBinding.HubProjectUID, TargetHubURL: root.http.URL})
@@ -177,10 +177,10 @@ func TestRelayPendingClaimPreservesQueuedAge(t *testing.T) {
 	require.False(t, status.Held)
 }
 
-func TestRelayRejectsClaimExpiredInTransit(t *testing.T) {
+func TestRelayRejectsExpiredClaim(t *testing.T) {
 	ctx := t.Context()
 	root, _, leaf, issue := newRelayClaimChain(t)
-	raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "timed", TTLSeconds: 300, QueuedAgeSeconds: 299})
+	raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "timed", TTLSeconds: 300, QueuedAgeSeconds: 300})
 	require.NoError(t, err)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease/actions/acquire", leaf.http.URL, leaf.project.ID, issue.UID), bytes.NewReader(raw))
 	require.NoError(t, err)
@@ -200,8 +200,8 @@ func TestHubQueuedHardClaimBoundary(t *testing.T) {
 		age    int64
 		status int
 	}{
-		{86390, http.StatusOK},
-		{86391, http.StatusConflict},
+		{86400, http.StatusOK},
+		{86401, http.StatusConflict},
 	} {
 		t.Run(fmt.Sprint(tc.age), func(t *testing.T) {
 			root, _, _, issue := newRelayClaimChain(t)
@@ -253,7 +253,7 @@ func TestQueuedAgeAccumulatesAcrossRelayForwards(t *testing.T) {
 	default:
 		t.Fatal("hub did not receive the request")
 	}
-	require.GreaterOrEqual(t, received, int64(120))
+	require.GreaterOrEqual(t, received, int64(100))
 }
 
 func TestRelayPendingClaimRetainsIncomingLeafHolder(t *testing.T) {

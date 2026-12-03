@@ -1031,6 +1031,11 @@ var storageScenarios = []scenario{
 		run: checkClaimLeaseLifecycle,
 	},
 	{
+		name:    "queued claim age boundary",
+		methods: []string{"AcquireClaim", "ClaimStatusReadOnly", "CreateIssue", "CreateProject"},
+		run:     checkQueuedClaimAgeBoundary,
+	},
+	{
 		name: "pending claim and cache lifecycle",
 		methods: []string{
 			"ApplyClaimStatus", "CheckClaimGate", "ClaimStatusReadOnly", "ClaimStatusRefreshError",

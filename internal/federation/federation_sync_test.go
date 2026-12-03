@@ -231,7 +231,7 @@ func TestFederationRunnerMakesParentDrainAvailableToPulledEventSink(t *testing.T
 
 	require.NoError(t, runner.RunOnce(ctx))
 	assert.True(t, delivered.Load())
-	assert.Equal(t, int32(2), acquired.Load(), "scan and spoke pass should each acquire a lease")
+	assert.Equal(t, int32(3), acquired.Load(), "scan, sweep, and spoke pass should each acquire a lease")
 	assert.Equal(t, acquired.Load(), released.Load())
 	assert.Equal(t, int32(1), childReleased.Load())
 }
@@ -3649,7 +3649,7 @@ func TestPendingClaimRetryResolvesAfterHubReconnectWithFreshTimedTTL(t *testing.
 		ClaimKind: "timed",
 		TTL:       5 * time.Minute,
 		Purpose:   "edit",
-		Now:       time.Now().UTC().Add(-2 * time.Minute),
+		Now:       time.Now().UTC().Add(-4*time.Minute - 55*time.Second),
 	})
 	require.NoError(t, err)
 
@@ -3779,6 +3779,66 @@ func TestRunnerSetsAsideExpiredClaimBeforeCredentialGate(t *testing.T) {
 	require.Zero(t, count)
 	_, err = spoke.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestStaleClaimSweepPublishesReset(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, _ := createPendingClaimRetrySpoke(t, spoke.DB, "claim-sweep-reset")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.UID, "client")
+	params.Now = time.Now().Add(-25 * time.Hour)
+	_, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	require.NoError(t, spoke.DB.ResetFederatedProject(ctx, project.ID, 1, 0))
+	var resets []db.Event
+	var forked bool
+	runner := &Runner{DB: spoke.DB, Credentials: newMoveCredentialStore(),
+		DrainAdmission: func() (*activity.Lease, bool, <-chan struct{}) {
+			return activity.NewLease(func() {}, func() (*activity.Lease, bool) {
+				forked = true
+				return activity.NewLease(func() {}, nil), true
+			}), true, nil
+		},
+		OnPulledEventsFrom: func(id int64, events []db.Event, fork activity.Admission) {
+			require.Equal(t, project.ID, id)
+			require.NotNil(t, fork)
+			child, admitted := fork()
+			require.True(t, admitted)
+			child.Release()
+			resets = append(resets, events...)
+		},
+	}
+	require.Error(t, runner.RunOnce(ctx))
+	require.True(t, forked)
+	require.Len(t, resets, 1)
+	require.Equal(t, db.ProjectScopeResetEventType, resets[0].Type)
+	require.Equal(t, project.ID, resets[0].ProjectID)
+}
+
+func TestStaleClaimSweepWaitsForDrainAdmission(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, issue, _ := createPendingClaimRetrySpoke(t, spoke.DB, "claim-sweep-denied")
+	params := pendingClaimParams(spoke.DB, project.ID, issue.UID, "client")
+	params.Now = time.Now().Add(-25 * time.Hour)
+	_, err := spoke.DB.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	retry := make(chan struct{})
+	calls := 0
+	runner := &Runner{DB: spoke.DB, Credentials: newMoveCredentialStore(), DrainAdmission: func() (*activity.Lease, bool, <-chan struct{}) {
+		calls++
+		if calls == 1 {
+			return activity.NewLease(func() {}, nil), true, nil
+		}
+		return nil, false, retry
+	}}
+	wait, denied, _, err := runner.runOnce(ctx, nil, nil, nil)
+	require.NoError(t, err)
+	require.True(t, denied)
+	require.Equal(t, (<-chan struct{})(retry), wait)
+	count, err := spoke.DB.CountPendingClaims(ctx, project.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, count)
 }
 
 func TestStaleClaimSweepAdvancesPastLiveClaims(t *testing.T) {

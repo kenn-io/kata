@@ -2064,14 +2064,31 @@ func (r *Runner) runOnce(
 	// creation, so the refused turn runs again after the others.
 	var awaiting []*awaitingMoveSource
 	for _, spoke := range spokes {
+		var drain *activity.Lease
+		if r.DrainAdmission != nil {
+			var admitted bool
+			drain, admitted, retry = r.DrainAdmission()
+			if !admitted {
+				return retry, true, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+			}
+		}
+		sweepCtx, resets := db.WithFederationMoveResetCapture(ctx)
 		r.claimSweepMu.Lock()
 		if r.claimSweepAfter == nil {
 			r.claimSweepAfter = make(map[int64]int64)
 		}
 		after := r.claimSweepAfter[spoke.binding.ProjectID]
-		sweepErr := setAsideStalePendingClaims(ctx, r.DB, spoke.binding.ProjectID, validateLease, &after, federationPollLimit)
+		sweepErr := setAsideStalePendingClaims(sweepCtx, r.DB, spoke.binding.ProjectID, validateLease, &after, federationPollLimit)
 		r.claimSweepAfter[spoke.binding.ProjectID] = after
 		r.claimSweepMu.Unlock()
+		if onPulledEvents := r.pulledEventsCallback(drain); onPulledEvents != nil {
+			for _, reset := range resets.Resets {
+				onPulledEvents(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
+			}
+		}
+		if drain != nil {
+			drain.Release()
+		}
 		if err := sweepErr; err != nil {
 			errs = append(errs, err)
 		}
@@ -2147,6 +2164,19 @@ func (r *Runner) runOnce(
 		}
 	}
 	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+}
+
+func (r *Runner) pulledEventsCallback(drain *activity.Lease) func(int64, []db.Event) {
+	if r.OnPulledEventsFrom == nil {
+		return r.OnPulledEvents
+	}
+	return func(projectID int64, events []db.Event) {
+		var fork activity.Admission
+		if drain != nil {
+			fork = drain.Fork
+		}
+		r.OnPulledEventsFrom(projectID, events, fork)
+	}
 }
 
 func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID int64, validateLease func(context.Context) error, after *int64, limit int) (err error) {
@@ -2514,16 +2544,7 @@ func (r *Runner) runSpoke(
 	)
 	opts := r.clientOpts()
 	var errs []error
-	onPulledEvents := r.OnPulledEvents
-	if r.OnPulledEventsFrom != nil {
-		onPulledEvents = func(projectID int64, events []db.Event) {
-			var fork activity.Admission
-			if drain != nil {
-				fork = drain.Fork
-			}
-			r.OnPulledEventsFrom(projectID, events, fork)
-		}
-	}
+	onPulledEvents := r.pulledEventsCallback(drain)
 	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
@@ -2790,7 +2811,7 @@ func retryPendingClaim(
 		return false, err
 	}
 	req.QueuedAgeSeconds = max(1, db.ClaimAgeSeconds(time.Since(pending.RequestedAt)))
-	requestCtx, cancel := context.WithTimeout(ctx, db.ClaimTransitAllowance)
+	requestCtx, cancel := context.WithTimeout(ctx, db.ClaimForwardDeadline)
 	resp, err := client.AcquireClaim(requestCtx, hubProjectID, pending.IssueUID, req)
 	cancel()
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {

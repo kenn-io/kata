@@ -35,10 +35,10 @@ func TestClaimReceivedAgeBoundaries(t *testing.T) {
 		seconds int64
 		expired bool
 	}{
-		{"timed", 5 * time.Minute, 289, false},
-		{"timed", 5 * time.Minute, 290, true},
-		{"hard", 0, 86390, false},
-		{"hard", 0, 86391, true},
+		{"timed", 5 * time.Minute, 299, false},
+		{"timed", 5 * time.Minute, 300, true},
+		{"hard", 0, 86400, false},
+		{"hard", 0, 86401, true},
 		{"timed", time.Minute, 0, false},
 		{"hard", 0, 1 << 62, true},
 	} {
@@ -51,7 +51,8 @@ func TestClaimAgeAccumulatesPerHop(t *testing.T) {
 	for range 2 {
 		age = ClaimReceivedAge(ClaimAgeSeconds(age))
 	}
-	assert.Equal(t, 140*time.Second, age)
+	assert.Equal(t, 120*time.Second, age)
+	assert.EqualValues(t, 299, ClaimAgeSeconds(299*time.Second+900*time.Millisecond))
 }
 
 func TestSameClaimGateHolderPreservesLegacyClientKindCompatibility(t *testing.T) {

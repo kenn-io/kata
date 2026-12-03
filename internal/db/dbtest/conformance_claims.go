@@ -14,6 +14,32 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
+func checkQueuedClaimAgeBoundary(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "claim-age-boundary")
+	if err != nil {
+		return err
+	}
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim", Author: "tester"})
+	if err != nil {
+		return err
+	}
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	params := db.AcquireClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: store.InstanceUID(), ClientKind: "cli"}, ClaimKind: "timed", TTL: 5 * time.Minute, QueuedAge: 300 * time.Second, Now: now}
+	result, err := store.AcquireClaim(ctx, params)
+	require.ErrorIs(t, err, db.ErrClaimRequestStale)
+	require.Empty(t, result.Events)
+	status, err := store.ClaimStatusReadOnly(ctx, project.ID, issue.UID, now)
+	require.NoError(t, err)
+	require.False(t, status.Held)
+	params.QueuedAge = 295 * time.Second
+	result, err = store.AcquireClaim(ctx, params)
+	require.NoError(t, err)
+	require.True(t, result.Granted)
+	require.Equal(t, now.Add(5*time.Minute), *result.Claim.ExpiresAt)
+	return nil
+}
+
 func checkClaimLeaseLifecycle(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
