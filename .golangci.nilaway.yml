@@ -14,3 +14,7 @@ linters:
         settings:
           include-pkgs: go.kenn.io/kata
           exclude-pkgs: go.kenn.io/kata/web/node_modules
+issues:
+  # Report every finding, as the standalone nilaway command did.
+  max-issues-per-linter: 0
+  max-same-issues: 0
