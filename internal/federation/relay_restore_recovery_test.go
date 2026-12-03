@@ -6,11 +6,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -304,7 +308,24 @@ func TestRelayRestoreResumesAfterCheckpointFailure(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			root := newRecoveryRoot(t, backend)
-			relay := newRelayMatrixNode(t, backend, "relay-member")
+			location := filepath.Join(t.TempDir(), "relay.db")
+			if backend == "postgres" {
+				var cleanup func()
+				location, cleanup = pgstoretest.NewDatabase(t, t.Context())
+				t.Cleanup(cleanup)
+			}
+			open := func() db.Storage {
+				if backend == "sqlite" {
+					store, err := sqlitestore.Open(t.Context(), location)
+					require.NoError(t, err)
+					return store
+				}
+				store, err := pgstore.Open(t.Context(), location)
+				require.NoError(t, err)
+				return store
+			}
+			relay := newRelayMatrixNodeFromStore(t, open(), "relay-member")
+			t.Cleanup(func() { require.NoError(t, relay.store.Close()) })
 			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 			syncRelayMatrixNode(t, relay)
 			backup := collectPreparedRelayBackupRecords(t, root.store)
@@ -332,6 +353,12 @@ func TestRelayRestoreResumesAfterCheckpointFailure(t *testing.T) {
 			require.Error(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential))
 			_, err = root.store.IssueByUID(t.Context(), a.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
+			binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.True(t, binding.RelayConfig.UpstreamRestored)
+			require.NoError(t, relay.store.Close())
+			relay.store = open()
+			relay.serve(t)
 			binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
 			require.NoError(t, err)
 			require.True(t, binding.RelayConfig.UpstreamRestored)
