@@ -369,47 +369,22 @@ func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, bat
 
 // DownloadRelayArtifacts requests complete misses from the same origin-pinned
 // relay route. The sender resolves each digest against its emitted epoch.
-func (c *Client) DownloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string, validateLease func(context.Context) error) (db.RelayBatch, error) {
-	batch := db.RelayBatch{Stream: db.RelayStreamArtifact}
-	for len(digests) > 0 {
-		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-			return db.RelayBatch{}, err
-		}
-		payloads, count, err := c.downloadRelayArtifactChunk(ctx, projectID, epoch, digests)
-		if err != nil {
-			return db.RelayBatch{}, err
-		}
-		batch.Artifacts = append(batch.Artifacts, payloads.Artifacts...)
-		digests = digests[count:]
-	}
-	return batch, nil
-}
-
-func (c *Client) downloadRelayArtifactChunk(ctx context.Context, projectID, epoch int64, digests []string) (db.RelayBatch, int, error) {
+func (c *Client) DownloadRelayArtifacts(ctx context.Context, projectID, epoch int64, digests []string) (db.RelayBatch, error) {
 	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(replicationDoer{c.client}))
 	if err != nil {
-		return db.RelayBatch{}, 0, err
+		return db.RelayBatch{}, err
 	}
 	stream := generated.OfferRelayDeliveriesQueryStream(db.RelayStreamArtifact)
-	count := len(digests)
-	response, callErr := apiClient.OfferRelayDeliveriesWithResponse(ctx, &generated.OfferRelayDeliveriesRequestOptions{PathParams: &generated.OfferRelayDeliveriesPath{ProjectID: projectID}, Query: &generated.OfferRelayDeliveriesQuery{Stream: &stream, ArtifactDigest: digests, Epoch: &epoch}}, func(_ context.Context, req *http.Request) error {
-		query := req.URL.Query()
-		for len(req.URL.String()) > 2048 && count > 1 {
-			count--
-			query["artifact_digest"] = digests[:count]
-			req.URL.RawQuery = query.Encode()
-		}
-		return nil
-	})
+	response, callErr := apiClient.OfferRelayDeliveriesWithResponse(ctx, &generated.OfferRelayDeliveriesRequestOptions{PathParams: &generated.OfferRelayDeliveriesPath{ProjectID: projectID}, Query: &generated.OfferRelayDeliveriesQuery{Stream: &stream, ArtifactDigest: digests, Epoch: &epoch}})
 	var batch db.RelayBatch
 	if response == nil {
-		return batch, 0, callErr
+		return batch, callErr
 	}
 	err = decodeReplicationResponse(response.HTTPResponse, response.Body, &batch)
-	if err == nil && (batch.Stream != db.RelayStreamArtifact || len(batch.Envelopes) != 0 || len(batch.Artifacts) != count) {
-		return db.RelayBatch{}, 0, db.ErrFederationIngestValidation
+	if err == nil && (batch.Stream != db.RelayStreamArtifact || len(batch.Envelopes) != 0 || len(batch.Artifacts) != len(digests)) {
+		return db.RelayBatch{}, db.ErrFederationIngestValidation
 	}
-	return batch, count, err
+	return batch, err
 }
 
 // AckRelayDeliveries acknowledges an exact emitted prefix for the authenticated hop.

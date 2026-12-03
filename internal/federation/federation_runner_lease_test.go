@@ -3,10 +3,6 @@ package federation
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,37 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
 )
-
-func TestArtifactDownloadStopsBetweenChunksOnLeaseLoss(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		count := len(r.URL.Query()["artifact_digest"])
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"stream":"artifacts","envelopes":[],"artifacts":[%s]}`, strings.TrimSuffix(strings.Repeat("{},", count), ","))
-	}))
-	t.Cleanup(server.Close)
-	remote, err := NewClient(t.Context(), server.URL, "token", client.Opts{})
-	require.NoError(t, err)
-	digests := make([]string, 32)
-	for i := range digests {
-		digests[i] = fmt.Sprintf("%064x", i)
-	}
-	var checks int
-	_, err = remote.DownloadRelayArtifacts(t.Context(), 1, 1, digests, func(context.Context) error {
-		checks++
-		if checks > 1 {
-			return errTestFederationLeaseLost
-		}
-		return nil
-	})
-	require.ErrorIs(t, err, errTestFederationLeaseLost)
-	require.Equal(t, int32(1), requests.Load())
-	require.Equal(t, 2, checks)
-}
 
 func TestRunnerCancelsInFlightPassWhenLeaseIsLost(t *testing.T) {
 	store := &blockingLeaseStore{

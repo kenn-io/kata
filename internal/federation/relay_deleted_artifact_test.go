@@ -102,7 +102,7 @@ func TestRelayDeletedArtifactInFlight(t *testing.T) {
 				if direction == "downstream" {
 					remote, err := federation.NewClient(t.Context(), root.http.URL, personal.credential.Token, client.Opts{})
 					require.NoError(t, err)
-					remotePayload, err := remote.DownloadRelayArtifacts(t.Context(), root.project.ID, c.ResetEpoch, acceptance.MissingDigests, nil)
+					remotePayload, err := remote.DownloadRelayArtifacts(t.Context(), root.project.ID, c.ResetEpoch, acceptance.MissingDigests)
 					var statusErr *federation.HubStatusError
 					require.ErrorAs(t, err, &statusErr)
 					require.Equal(t, http.StatusConflict, statusErr.StatusCode, "artifact retirement must remain a retryable transport miss")
