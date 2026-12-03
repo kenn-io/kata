@@ -516,9 +516,6 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 		superseded := errors.Is(requestCtx.Err(), context.Canceled)
 		cancelRequest()
 		err, advertised := held.err, held.advertised
-		if err == nil && ctx.Err() == nil && !superseded && !held.unwatched && (!held.again || group == nil || held.watched) {
-			p.retries.recordSchedule(projectID, identity, identity, true, nil, p.interval, p.now(), &version, binding.UpdatedAt)
-		}
 		switch {
 		case ctx.Err() != nil:
 			p.clearHeld(poll)

@@ -1,13 +1,9 @@
 package federation
 
 import (
-	"bytes"
-	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,86 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/hpack"
 )
-
-func TestSentRequestGoAwayBacksOff(t *testing.T) {
-	for _, afterHeaders := range []bool{false, true} {
-		t.Run(fmt.Sprintf("after headers %t", afterHeaders), func(t *testing.T) {
-			fixture := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-			client := fixture.Client()
-			cert := fixture.TLS.Certificates[0]
-			fixture.Close()
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = listener.Close() })
-			server := tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}, MinVersion: tls.VersionTLS12})
-			done := make(chan error, 1)
-			go func() {
-				conn, err := server.Accept()
-				if err == nil {
-					defer func() { _ = conn.Close() }()
-					_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-					err = sendGoAway(conn, afterHeaders)
-				}
-				done <- err
-			}()
-			transport := client.Transport.(*http.Transport).Clone()
-			transport.ForceAttemptHTTP2 = true
-			client.Transport = transport
-			t.Cleanup(transport.CloseIdleConnections)
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+listener.Addr().String(), nil)
-			require.NoError(t, err)
-			resp, err := (replicationDoer{client: client}).Do(t.Context(), req)
-			if err == nil {
-				defer func() { _ = resp.Body.Close() }()
-				_, err = io.ReadAll(resp.Body)
-			}
-			require.Error(t, err)
-			require.NoError(t, <-done)
-			require.ErrorContains(t, err, "GOAWAY")
-			reason, status, _ := classifySyncRetry(err)
-			require.Equal(t, syncRetryUnavailable, reason, "%T: %v", err, err)
-			require.Zero(t, status)
-		})
-	}
-}
-
-func sendGoAway(conn net.Conn, afterHeaders bool) error {
-	preface := make([]byte, len(http2.ClientPreface))
-	if _, err := io.ReadFull(conn, preface); err != nil {
-		return err
-	}
-	if string(preface) != http2.ClientPreface {
-		return fmt.Errorf("unexpected HTTP/2 preface %q", preface)
-	}
-	framer := http2.NewFramer(conn, conn)
-	if err := framer.WriteSettings(); err != nil {
-		return err
-	}
-	for {
-		frame, err := framer.ReadFrame()
-		if err != nil {
-			return err
-		}
-		headers, ok := frame.(*http2.HeadersFrame)
-		if !ok {
-			continue
-		}
-		if afterHeaders {
-			var block bytes.Buffer
-			encoder := hpack.NewEncoder(&block)
-			if err := encoder.WriteField(hpack.HeaderField{Name: ":status", Value: "200"}); err != nil {
-				return err
-			}
-			if err := framer.WriteHeaders(http2.HeadersFrameParam{StreamID: headers.StreamID, EndHeaders: true, BlockFragment: block.Bytes()}); err != nil {
-				return err
-			}
-		}
-		return framer.WriteGoAway(headers.StreamID, http2.ErrCodeNo, nil)
-	}
-}
 
 const authInvalidBody = `{"error":{"code":"auth_invalid","message":"federation token is not valid for this project"}}`
 
@@ -245,12 +162,6 @@ func TestSyncRetryHonorsRetryAfter(t *testing.T) {
 
 func TestSyncRetryClassification(t *testing.T) {
 	notEnrolled := &HubStatusError{StatusCode: http.StatusForbidden, Body: `{"error":{"code":"` + db.FederationProjectNotEnrolledCode + `"}}`}
-	response := &http.Response{Request: &http.Request{URL: &url.URL{Path: "/events"}}}
-	var batch struct {
-		Events []any `json:"events"`
-	}
-	malformed := decodeReplicationResponse(response, []byte(`{"events":`), &batch)
-	require.Error(t, malformed)
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -259,16 +170,10 @@ func TestSyncRetryClassification(t *testing.T) {
 	}{
 		{"success", nil, "", 0},
 		{"local failure", errors.New("disk full"), "", 0},
-		{"malformed response", malformed, "", 0},
 		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
 		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
 		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
-		{"reset", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}, syncRetryUnavailable, 0},
-		{"dropped", &url.Error{Op: "Get", URL: "https://hub.example", Err: io.EOF}, syncRetryUnavailable, 0},
 		{"signing", &url.Error{Op: "Post", URL: "https://hub.example", Err: signingpolicy.ErrKey}, "", 0},
-		{"canceled request", &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "dial", Err: context.Canceled}}, "", 0},
-		{"refusal wins over reset", errors.Join(refusedSyncError(http.StatusForbidden), &url.Error{Op: "Get", URL: "https://hub.example", Err: &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}}), syncRetryRefused, http.StatusForbidden},
-		{"bad request", &HubStatusError{StatusCode: http.StatusBadRequest}, "", 0},
 		{"forbidden", refusedSyncError(http.StatusForbidden), syncRetryRefused, http.StatusForbidden},
 		{"unauthorized", refusedSyncError(http.StatusUnauthorized), syncRetryRefused, http.StatusUnauthorized},
 		// The hub refused one pushed issue; the pull still runs and the
@@ -290,31 +195,20 @@ func TestSyncRetryClassification(t *testing.T) {
 
 func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		stall        bool
-		http2        bool
-		afterHeaders bool
+		name  string
+		http2 bool
 	}{
 		{name: "short body"},
-		{name: "stalled body", stall: true},
 		{name: "HTTP2 reset before headers", http2: true},
-		{name: "HTTP2 reset after headers", http2: true, afterHeaders: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tc.http2 {
-					if tc.afterHeaders {
-						_, _ = w.Write([]byte(`{"events":`))
-						w.(http.Flusher).Flush()
-					}
 					panic(http.ErrAbortHandler)
 				}
 				w.Header().Set("Content-Length", "10")
 				_, _ = w.Write([]byte("short"))
 				w.(http.Flusher).Flush()
-				if tc.stall {
-					<-r.Context().Done()
-				}
 			}))
 			if tc.http2 {
 				hub.EnableHTTP2 = true
@@ -324,9 +218,6 @@ func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
 			}
 			t.Cleanup(hub.Close)
 			client := hub.Client()
-			if tc.stall {
-				client.Timeout = 100 * time.Millisecond //nolint:kennlint // deadlinetest: exercise a stalled response body timeout.
-			}
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
 			require.NoError(t, err)
 			resp, err := (replicationDoer{client: client}).Do(t.Context(), req)

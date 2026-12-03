@@ -2468,8 +2468,8 @@ func (r *Runner) runSpoke(
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
 			return false, false, identity, err
 		}
-		if noAnswer(err) || hubAskedToWait(err) {
-			// Wait before sending more work to the unavailable hub.
+		if hubAskedToWait(err) {
+			// The hub asked this binding to wait; replication waits too.
 			return false, false, identity, err
 		}
 		errs = append(errs, err)
@@ -2599,7 +2599,7 @@ func retryPendingClaimsOnceWithFence(
 				return err
 			}
 			errs = append(errs, err)
-			if reason, _, _ := classifySyncRetry(err); reason == syncRetryUnavailable {
+			if hubAskedToWait(err) {
 				// Leave the remaining claims queued for the next turn.
 				break
 			}

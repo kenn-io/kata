@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -70,75 +69,6 @@ func TestFederationRunnerHoldsOneWatchForEveryProjectOnAHub(t *testing.T) {
 	case <-time.After(300 * time.Millisecond): //nolint:kennlint // sleeptest: observes extra turns after a real HTTP wake.
 	}
 	assert.Zero(t, h.pollsWithWait.Load(), "the spoke held a poll per project although the hub takes watches")
-}
-
-func TestSharedWatchSuccessClearsMatchingRetry(t *testing.T) {
-	for _, newerFailure := range []bool{false, true} {
-		t.Run(fmt.Sprintf("newer failure %t", newerFailure), func(t *testing.T) {
-			h := newHubSpokeHarness(t, false)
-			started, release := make(chan struct{}), make(chan struct{})
-			var once sync.Once
-			var answered atomic.Bool
-			var siblingHubID atomic.Int64
-			frontURL := h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
-				if isWatch(r) {
-					if (!watchNames(t, r, siblingHubID.Load()) && !watchNames(t, r, h.hubProject.ID)) || !answered.CompareAndSwap(false, true) {
-						<-r.Context().Done()
-						return
-					}
-					once.Do(func() { close(started) })
-					select {
-					case <-release:
-					case <-r.Context().Done():
-						return
-					}
-					w.Header().Set("X-Kata-Federation-Poll-Wait-Max", "45")
-					w.Header().Set("X-Kata-Federation-Watch-Max", "256")
-					_, _ = fmt.Fprintf(w, `{"ready":[%d],"unwatched":[]}`, siblingHubID.Load())
-					return
-				}
-				hub.ServeHTTP(w, r)
-			})
-			sibling, siblingHub := h.addBinding(t, "other-hub-project", frontURL)
-			siblingHubID.Store(siblingHub.ID)
-			binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
-			require.NoError(t, err)
-			otherBinding, err := h.spokeDB.FederationBindingByProject(t.Context(), sibling.ID)
-			require.NoError(t, err)
-			credentials := config.DefaultFederationCredentialStore()
-			credential, ok, err := credentials.FederationCredential(t.Context(), h.spokeProject.UID)
-			require.NoError(t, err)
-			require.True(t, ok)
-			identity := mustSyncRetryIdentity(t, binding, credential)
-			now := time.Now()
-			retries := newSyncRetries(noJitter)
-			retries.record(h.spokeProject.ID, identity, &HubStatusError{StatusCode: http.StatusInternalServerError}, time.Millisecond, now.Add(-time.Minute))
-			polls := newHubLongPolls(context.WithoutCancel(t.Context()), h.spokeDB, credentials, clientOptsWithDefault(client.Opts{}), time.Second, nil, nil, retries, time.Now)
-			t.Cleanup(polls.stopAll)
-			polls.learnHub(frontURL, hubPollAdvertisement{wait: 45 * time.Second, watchMax: 256})
-			polls.start(activeSpokeBinding{binding: binding, project: h.spokeProject})
-			polls.start(activeSpokeBinding{binding: otherBinding, project: sibling})
-			select {
-			case <-started:
-			case <-time.After(5 * time.Second):
-				t.Fatal("shared watch did not start")
-			}
-			_, ok = retries.FederationSyncRetry(h.spokeProject.ID)
-			require.True(t, ok, "the retry must still exist when the shared watch starts")
-			if newerFailure {
-				retries.record(h.spokeProject.ID, identity, &HubStatusError{StatusCode: http.StatusBadGateway}, time.Second, time.Now())
-			}
-			close(release)
-			//nolint:kennlint // sleeptest: the shared watch answer crosses HTTP.
-			require.Eventually(t, func() bool {
-				polls.mu.Lock()
-				finished := polls.polls[h.spokeProject.ID].held == -1
-				polls.mu.Unlock()
-				status, ok := retries.FederationSyncRetry(h.spokeProject.ID)
-				return !newerFailure && !ok || newerFailure && finished && ok && status.HTTPStatus == http.StatusBadGateway
-			}, 5*time.Second, 10*time.Millisecond)
-		})
-	}
 }
 
 // watchNames reports whether a watch request names hubProjectID among its
