@@ -70,12 +70,8 @@ func (b *daemonBackups) apply(cfg config.BackupConfig, initialDelay time.Duratio
 	}
 	var schedule *backup.Schedule
 	if cfg.Dir != "" {
-		var delay time.Duration
-		if initialDelay > 0 {
-			delay = min(interval, initialDelay)
-		}
 		schedule, err = backup.New(backup.Settings{
-			Dir: cfg.Dir, StorageID: b.storageID, Interval: interval, InitialDelay: delay, Retain: retain, Keep: keep,
+			Dir: cfg.Dir, StorageID: b.storageID, Interval: interval, InitialDelay: min(interval, initialDelay), Retain: retain, Keep: keep,
 			Export: func(ctx context.Context, path string) error {
 				err := writeExportOutput(ctx, b.store, path, jsonl.ExportOptions{IncludeDeleted: true})
 				if err == nil {
