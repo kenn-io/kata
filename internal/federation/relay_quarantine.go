@@ -21,7 +21,7 @@ func recordRelayEventQuarantine(ctx context.Context, store db.Storage, binding d
 	}
 	poisoned := errors.Is(syncErr, db.ErrFederationIngestValidation) || errors.Is(syncErr, db.ErrRemoteEventConflict) || errors.Is(syncErr, db.ErrRemoteEventHashMismatch)
 	if status, ok := errors.AsType[*HubStatusError](syncErr); ok {
-		body, parsed := federationQuarantineHubError(status.Body)
+		body, parsed := ParseFederationHubError(status.Body)
 		poisoned = parsed && ((status.StatusCode == http.StatusBadRequest && body.Code == "relay_invalid") || (status.StatusCode == http.StatusConflict && body.Code == "relay_conflict"))
 	}
 	if !poisoned {

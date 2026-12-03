@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -739,6 +738,11 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 		return strings.Join(fitFederationLines(body, m.height), "\n")
 	}
 	row := rows[cursor]
+	if m.width > 0 && m.width < 80 && row.LastError != nil {
+		if hubError, ok := hubfederation.ParseFederationHubError(*row.LastError); ok && hubError.Code == "federation_cursor_ahead" {
+			return renderNarrowFederationDetail(m, row)
+		}
+	}
 	body = append(body, titleStyle.Render(sanitizeForLine(row.ProjectName)), "hub URL: "+sanitizeForLine(row.HubURL))
 	if row.LastError != nil {
 		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(m.width, 1))...)
@@ -795,6 +799,21 @@ func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int)
 	return strings.Join(fitFederationLines(body, m.height), "\n")
 }
 
+func renderNarrowFederationDetail(m Model, row FederationProjectStatus) string {
+	body := []string{titleStyle.Render(sanitizeForLine(row.ProjectName))}
+	for _, line := range []string{
+		"hub URL: " + sanitizeForLine(row.HubURL),
+		"last error: " + formatOptionalError(row),
+		fmt.Sprintf("pending push: %d", row.PendingPushCount),
+		fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount),
+		"last sync success: " + formatOptionalTime(row.LastSuccessfulSyncAt),
+	} {
+		body = append(body, termtext.Wrap(line, m.width)...)
+	}
+	body = append(body, truncate(renderAuxiliaryFooter(m, "[esc] back  [r] refresh  [q] quit  [?] help"), m.width))
+	return strings.Join(fitFederationLines(body, m.height), "\n")
+}
+
 func federationEmbeddingLines(status *api.FederationEmbeddingStatus, width int) []string {
 	var lines []string
 	for _, field := range status.DisplayFields() {
@@ -847,14 +866,11 @@ func formatOptionalError(row FederationProjectStatus) string {
 		return "-"
 	}
 	message := *row.LastError
-	if start := strings.IndexByte(message, '{'); start >= 0 {
-		var envelope api.ErrorEnvelope
-		if json.Unmarshal([]byte(message[start:]), &envelope) == nil && envelope.Error.Code == "federation_cursor_ahead" {
-			prefix, _, hasPrefix := strings.Cut(message[:start], "\n")
-			message = envelope.Error.Message + " " + envelope.Error.Hint
-			if hasPrefix {
-				message = prefix + " " + message
-			}
+	if hubError, ok := hubfederation.ParseFederationHubError(message); ok && hubError.Code == "federation_cursor_ahead" {
+		prefix, _, hasPrefix := strings.Cut(message, "\n")
+		message = hubError.Message + " " + hubError.Hint
+		if hasPrefix {
+			message = prefix + " " + message
 		}
 	}
 	if row.LastErrorAt == nil {
