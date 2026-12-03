@@ -80,3 +80,27 @@ func TestDaemonSettingsAdministration(t *testing.T) {
 		})
 	}
 }
+
+func TestDaemonSettingsTimezoneRefreshesSubscribers(t *testing.T) {
+	b := NewEventBroadcaster()
+	sub := b.Subscribe(SubFilter{Projects: map[int64]string{1: "project"}})
+	defer sub.Unsub()
+	projectSub := b.Subscribe(SubFilter{ProjectID: 2})
+	defer projectSub.Unsub()
+	mux := http.NewServeMux()
+	cfg := ServerConfig{DaemonSettings: &daemonSettingsFixture{}, Broadcaster: b, DefaultTimezone: "UTC"}
+	registerDaemonSettingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), cfg)
+	req := httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: PrincipalWebLocal}), http.MethodPut, "/api/v1/daemon/settings", strings.NewReader(`{"timezone":"Europe/Paris"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	for _, ch := range []<-chan StreamMsg{sub.Ch, projectSub.Ch} {
+		select {
+		case msg := <-ch:
+			require.Equal(t, StreamKindReset, msg.Kind)
+		default:
+			t.Fatal("timezone change did not refresh the subscriber")
+		}
+	}
+}

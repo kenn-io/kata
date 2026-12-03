@@ -298,10 +298,13 @@ func Stop(ctx context.Context, api *generated.Client, projectID int64, current V
 }
 
 // DaemonZone returns the saved zone when the daemon advertises one.
-func DaemonZone(ctx context.Context, api *generated.Client) string {
+func DaemonZone(ctx context.Context, api *generated.Client) (string, error) {
 	health, err := api.Health(ctx)
-	if err == nil && health.DefaultTimezone != nil {
-		return *health.DefaultTimezone
+	if err != nil {
+		return "", err
 	}
-	return ""
+	if health.DefaultTimezone != nil {
+		return *health.DefaultTimezone, nil
+	}
+	return "", nil
 }

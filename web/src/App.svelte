@@ -849,7 +849,8 @@
     const daemonID = activeDaemonID
     const response = await health()
     if (daemonID !== activeDaemonID) throw new Error('Daemon changed while saving.')
-    const zone = response.status === 200 ? response.data.default_timezone : undefined
+    if (response.status !== 200) throw new Error('Could not load the daemon timezone.')
+    const zone = response.data.default_timezone
     return zone && zone !== 'Local' ? zone : localZone && localZone !== 'Local' ? localZone : 'UTC'
   }
 

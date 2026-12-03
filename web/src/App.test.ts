@@ -3616,6 +3616,26 @@ describe('App', () => {
     expect(patch).toMatchObject({ timezone: daemonZone })
   })
 
+  it('does not create a recurrence when the daemon timezone lookup fails', async () => {
+    const accepted = recurrenceDeletionSetup()
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const path = new URL(request.url).pathname
+      if (path.endsWith('/health')) return Response.json({}, { status: 500 })
+      if (path.endsWith('/recurrences')) return Response.json({ recurrences: accepted.selected.recurrences })
+      return new Response(JSON.stringify(accepted), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ETag: '"snapshot-1"' },
+      })
+    })
+    vi.stubGlobal('fetch', fetcher)
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Repeats…' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText(/timezone/i, { selector: '[role="alert"]' })
+    expect(fetcher.mock.calls.map(([input, init]) => requestOf(input, init)).some((request) => request.method === 'POST' && new URL(request.url).pathname.endsWith('/recurrences'))).toBe(false)
+  })
+
   it('omits a client actor from temporary claims in identity mode', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001#direct=1')
     sessionStorage.setItem(

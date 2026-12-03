@@ -122,7 +122,14 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	}
 	var terms recurrenceclient.Terms
 	if !stop {
-		zone, err := repeatZone(opts.Timezone, current.Zone(), issue.Metadata, recurrenceclient.DaemonZone(ctx, api.Client))
+		var daemonZone string
+		if strings.TrimSpace(opts.Timezone) == "" && current.Zone() == "" && metadataString(issue.Metadata, "timezone") == "" {
+			daemonZone, err = recurrenceclient.DaemonZone(ctx, api.Client)
+			if err != nil {
+				return err
+			}
+		}
+		zone, err := repeatZone(opts.Timezone, current.Zone(), issue.Metadata, daemonZone)
 		if err != nil {
 			return err
 		}

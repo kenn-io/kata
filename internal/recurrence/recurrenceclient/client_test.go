@@ -1,6 +1,8 @@
 package recurrenceclient
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,7 +10,40 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
+
+func TestDaemonZoneHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+		fail   bool
+	}{
+		{"configured", 200, `{"default_timezone":"Europe/Paris"}`, "Europe/Paris", false},
+		{"older daemon", 200, `{}`, "", false},
+		{"failed lookup", 500, `{}`, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+			require.NoError(t, err)
+			zone, err := DaemonZone(t.Context(), client.Client)
+			if tc.fail {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, zone)
+		})
+	}
+}
 
 func TestResolveLocalZone(t *testing.T) {
 	link := func(t *testing.T, target string) string {

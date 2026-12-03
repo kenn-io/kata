@@ -49,6 +49,9 @@ func registerDaemonSettingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return nil, internalAPIError(err)
 		}
+		if cfg.Broadcaster != nil && in.Body.Timezone != nil {
+			cfg.Broadcaster.Broadcast(NewResetMsg(0, 0))
+		}
 		return &struct{ Body api.DaemonSettings }{Body: settings}, nil
 	})
 }
