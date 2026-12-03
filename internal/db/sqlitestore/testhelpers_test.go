@@ -26,7 +26,7 @@ func openTestDB(t *testing.T) *sqlitestore.Store {
 
 // openTestDBWithPath is like openTestDB but also returns the on-disk path,
 // useful for tests that need to reopen the database or pre-seed it.
-func openTestDBWithPath(t *testing.T) (*sqlitestore.Store, string) {
+func openTestDBWithPath(t testing.TB) (*sqlitestore.Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := testfix.OpenSQLite(t.Context(), path)
@@ -35,8 +35,8 @@ func openTestDBWithPath(t *testing.T) (*sqlitestore.Store, string) {
 	return d, path
 }
 
-// openPageBudgetDB seeds 50k issues without planner statistics on one connection.
-func openPageBudgetDB(t *testing.T) (*sql.DB, int64) {
+// openPageBudgetDB seeds count issues without planner statistics on one connection.
+func openPageBudgetDB(t testing.TB, count int) (*sql.DB, int64) {
 	t.Helper()
 	d, path := openTestDBWithPath(t)
 	ctx := t.Context()
@@ -46,9 +46,9 @@ func openPageBudgetDB(t *testing.T) (*sql.DB, int64) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	raw.SetMaxOpenConns(1)
-	_, err = raw.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<50000)
+	_, err = raw.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
  INSERT INTO issues(uid,project_id,short_id,title,author)
- SELECT printf('%026d',x),?,printf('%08d',x),'ordinary task','tester' FROM n`, p.ID)
+ SELECT printf('%026d',x),?,printf('%08d',x),'ordinary task','tester' FROM n`, count, p.ID)
 	require.NoError(t, err)
 	return raw, p.ID
 }
@@ -56,7 +56,7 @@ func openPageBudgetDB(t *testing.T) (*sql.DB, int64) {
 // prepareSeed compiles a seeding statement once for the transaction, which
 // closes it. Compiling the same SQL text for every row costs about as much
 // as inserting the rows.
-func prepareSeed(t *testing.T, tx *sql.Tx, query string) *sql.Stmt {
+func prepareSeed(t testing.TB, tx *sql.Tx, query string) *sql.Stmt {
 	t.Helper()
 	statement, err := tx.PrepareContext(t.Context(), query)
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func createKataProject(ctx context.Context, t *testing.T, d *sqlitestore.Store) 
 }
 
 // createProject creates a project with the given name, asserting no error.
-func createProject(ctx context.Context, t *testing.T, d *sqlitestore.Store, name string) db.Project {
+func createProject(ctx context.Context, t testing.TB, d *sqlitestore.Store, name string) db.Project {
 	t.Helper()
 	p, err := d.CreateProject(ctx, name)
 	require.NoError(t, err)
@@ -140,7 +140,7 @@ func makeIssueWithLabels(t *testing.T, ctx context.Context, d *sqlitestore.Store
 
 // createTesterIssue creates an issue in projectID authored by "tester" with
 // the given title.
-func createTesterIssue(ctx context.Context, t *testing.T, d *sqlitestore.Store, projectID int64, title string) (db.Issue, db.Event) {
+func createTesterIssue(ctx context.Context, t testing.TB, d *sqlitestore.Store, projectID int64, title string) (db.Issue, db.Event) {
 	t.Helper()
 	issue, evt, err := d.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: projectID,
@@ -154,7 +154,7 @@ func createTesterIssue(ctx context.Context, t *testing.T, d *sqlitestore.Store, 
 // createTesterIssueWithBody creates an issue in projectID authored by "tester"
 // with the given title and body. Used by search/FTS tests where the body
 // content matters.
-func createTesterIssueWithBody(ctx context.Context, t *testing.T, d *sqlitestore.Store, projectID int64, title, body string) db.Issue {
+func createTesterIssueWithBody(ctx context.Context, t testing.TB, d *sqlitestore.Store, projectID int64, title, body string) db.Issue {
 	t.Helper()
 	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: projectID, Title: title, Body: body, Author: "tester",
