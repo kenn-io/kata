@@ -17,9 +17,8 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// dropSchema56IssueMetadataIndex returns a fresh schema's issue indexes to
-// their schema 55 shape.
-func dropSchema56IssueMetadataIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+// rewindSchema55 removes schema objects added after version 55.
+func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.pending_claim_requests DROP COLUMN IF EXISTS accepted_upstream`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
@@ -65,16 +64,15 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	principal := db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "worker", ClientKind: "agent"}
 	accepted, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: flagged.ShortID, Principal: principal, ClaimKind: "hard"})
 	require.NoError(t, err)
-	waiting, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: plain.ShortID, Principal: principal, ClaimKind: "hard"})
+	_, err = store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: plain.ShortID, Principal: principal, ClaimKind: "hard"})
 	require.NoError(t, err)
 	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
 	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, "refresh failed", time.Now()))
-	require.NoError(t, store.MarkPendingClaimAttempt(ctx, waiting.RequestUID, "hub /api/v1/projects/1/issues/example/lease/actions/acquire returned 503: unavailable", time.Now()))
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	dropSchema56IssueMetadataIndex(ctx, t, admin, schema)
+	rewindSchema55(ctx, t, admin, schema)
 	_, err = admin.ExecContext(ctx, `UPDATE issue_metadata_index_upgrade.meta SET value='55' WHERE key='schema_version'`)
 	require.NoError(t, err)
 
@@ -88,7 +86,7 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	require.NoError(t, err)
 	require.Len(t, claims, 2)
 	for _, claim := range claims {
-		assert.True(t, claim.AcceptedUpstream)
+		assert.Equal(t, claim.RequestUID == accepted.RequestUID, claim.AcceptedUpstream)
 	}
 	issues, err := upgraded.ListAllIssues(ctx, db.ListAllIssuesParams{
 		CreatedFirst: true,

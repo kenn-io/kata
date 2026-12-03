@@ -86,9 +86,8 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.MarkPendingClaimAttempt(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, time.Now()))
 	require.NoError(t, d.MarkPendingClaimAttempt(ctx, pending.RequestUID, "refresh failed", time.Now()))
-	waiting, err := d.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "other", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
+	_, err = d.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "other", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
 	require.NoError(t, err)
-	require.NoError(t, d.MarkPendingClaimAttempt(ctx, waiting.RequestUID, "hub /api/v1/projects/1/issues/example/lease/actions/acquire returned 503: unavailable", time.Now()))
 	_, err = d.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
@@ -105,7 +104,7 @@ func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, requests, 2)
 	for _, claim := range requests {
-		require.True(t, claim.AcceptedUpstream)
+		require.Equal(t, claim.RequestUID == pending.RequestUID, claim.AcceptedUpstream)
 	}
 }
 

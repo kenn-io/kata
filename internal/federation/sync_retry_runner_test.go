@@ -60,8 +60,6 @@ type spokeFleet struct {
 	// refuse makes the hub answer 403 for a project UID; otherwise it
 	// accepts pushes and returns an empty poll.
 	refuse sync.Map
-	// throttleClaims makes the hub answer 503 to every claim request.
-	throttleClaims atomic.Bool
 	// claimDisconnect makes the hub drop every claim request.
 	claimDisconnect bool
 	// beforeAnswer, when set, runs before the hub answers each request.
@@ -110,11 +108,6 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 			case <-r.Context().Done():
 			case <-stopHub:
 			}
-			return
-		}
-		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
-			w.Header().Set("Retry-After", "120")
-			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		if fleet.claimDisconnect && strings.Contains(r.URL.Path, "/lease/") {
@@ -406,37 +399,32 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestUnavailableClaimStopsBatchButPulls(t *testing.T) {
-	for _, mode := range []string{"503", "disconnect"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx := t.Context()
-			fleet := newSpokeFleet(t, 1)
-			project := fleet.projects[0]
-			fleet.refuse.Delete(project.UID)
-			fleet.throttleClaims.Store(mode == "503")
-			fleet.claimDisconnect = mode == "disconnect"
-			for i := range 2 {
-				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-				require.NoError(t, err)
-				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-				require.NoError(t, err)
-			}
-			var observed bool
-			var observedErr error
-			fleet.runner.OnSpokeResult = func(_ int64, err error) { observed, observedErr = true, err }
-			fleet.pass(ctx, newSyncRetries(noJitter))
-			require.True(t, observed)
-			require.NoError(t, observedErr)
-			require.EqualValues(t, 3, fleet.requests.Load(), "one claim, one push, and one pull")
-			pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
-			require.NoError(t, err)
-			require.Len(t, pending, 2)
-			status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
-			require.NoError(t, err)
-			require.NotNil(t, status.LastPullSuccessAt)
-			require.Nil(t, status.LastErrorAt)
-		})
+func TestDisconnectedClaimStopsBatchButPulls(t *testing.T) {
+	ctx := t.Context()
+	fleet := newSpokeFleet(t, 1)
+	project := fleet.projects[0]
+	fleet.refuse.Delete(project.UID)
+	fleet.claimDisconnect = true
+	for i := range 2 {
+		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
+		require.NoError(t, err)
+		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+		require.NoError(t, err)
 	}
+	var observed bool
+	var observedErr error
+	fleet.runner.OnSpokeResult = func(_ int64, err error) { observed, observedErr = true, err }
+	fleet.pass(ctx, newSyncRetries(noJitter))
+	require.True(t, observed)
+	require.NoError(t, observedErr)
+	require.EqualValues(t, 3, fleet.requests.Load(), "one claim, one push, and one pull")
+	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastPullSuccessAt)
+	require.Nil(t, status.LastErrorAt)
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.

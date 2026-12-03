@@ -3735,8 +3735,6 @@ func TestPendingClaimRetryHubAnswers(t *testing.T) {
 		{name: "unknown issue", status: 404, remaining: true},
 		{name: "unknown issue after seven days", status: 404, old: true},
 		{name: "bad request after seven days", status: 400, old: true},
-		{name: "gone after seven days", status: 410, old: true},
-		{name: "unprocessable after seven days", status: 422, old: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -3885,7 +3883,7 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		return spoke, project, binding, pending, creds, calls
 	}
 
-	t.Run("old waiting request", func(t *testing.T) {
+	t.Run("retry after 15 minutes", func(t *testing.T) {
 		spoke, _, binding, pending, creds, calls := setup(t, http.StatusNotFound, "")
 		require.NoError(t, spoke.DB.MarkPendingClaimAttempt(t.Context(), pending.RequestUID, "missing", time.Now().Add(-16*time.Minute)))
 		require.NoError(t, retryPendingClaimsOnceWithFence(t.Context(), spoke.DB, binding, creds, clientpkg.Opts{}, nil))

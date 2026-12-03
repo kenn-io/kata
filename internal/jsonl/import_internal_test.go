@@ -263,12 +263,16 @@ func TestKindOrderPlacesGitHubSyncAfterProjectAlias(t *testing.T) {
 }
 
 func TestLegacyPendingClaimImportPreservesPossibleAcceptance(t *testing.T) {
-	data := jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z","last_attempt_at":"2026-01-02T00:00:00Z","last_error":"refresh failed"}`)
 	for _, tc := range []struct {
 		version  int
+		data     jsontext.Value
 		accepted bool
-	}{{56, true}, {57, false}} {
-		rec, err := toImportRecord(Envelope{Kind: KindPendingClaimRequest, Data: data}, tc.version, "", nil)
+	}{
+		{56, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z","last_attempt_at":"2026-01-02T00:00:00Z","last_error":"refresh failed"}`), true},
+		{56, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z"}`), false},
+		{57, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z","last_attempt_at":"2026-01-02T00:00:00Z","last_error":"refresh failed"}`), false},
+	} {
+		rec, err := toImportRecord(Envelope{Kind: KindPendingClaimRequest, Data: tc.data}, tc.version, "", nil)
 		require.NoError(t, err)
 		assert.Equal(t, tc.accepted, recordAs[db.PendingClaimRequestExport](t, rec).AcceptedUpstream)
 	}

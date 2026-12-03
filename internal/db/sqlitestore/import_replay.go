@@ -1288,7 +1288,7 @@ func importPendingClaimRequest(ctx context.Context, tx *sql.Tx, r *db.PendingCla
 		r.IssueUID, r.IssueID,
 		r.Holder, r.HolderInstanceUID, r.ClientKind, r.ClaimKind, r.TTLSeconds,
 		r.Purpose, r.RequestedAt, r.LastAttemptAt, r.LastError, r.RejectedAt,
-		r.ResolvedAt, r.AcceptedUpstream || (r.LastError != nil && strings.HasPrefix(*r.LastError, db.PendingClaimAcceptedPrefix)))
+		r.ResolvedAt, r.AcceptedUpstream)
 	return wrapImportErr(db.ImportKindPendingClaimRequest, err)
 }
 

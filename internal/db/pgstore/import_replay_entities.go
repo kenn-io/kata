@@ -360,7 +360,7 @@ $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17
 )`, request.ID, request.RequestUID, request.ProjectID, request.IssueID, request.IssueUID,
 		request.Holder, request.HolderInstanceUID, request.ClientKind, request.ClaimKind,
 		request.TTLSeconds, request.Purpose, request.RequestedAt, request.LastAttemptAt,
-		request.LastError, request.RejectedAt, request.ResolvedAt, request.AcceptedUpstream || (request.LastError != nil && strings.HasPrefix(*request.LastError, db.PendingClaimAcceptedPrefix)))
+		request.LastError, request.RejectedAt, request.ResolvedAt, request.AcceptedUpstream)
 	return pgReplayError(db.ImportKindPendingClaimRequest, err)
 }
 

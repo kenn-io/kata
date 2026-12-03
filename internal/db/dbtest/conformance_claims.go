@@ -466,6 +466,15 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	require.Len(t, issueListed, 1)
 	assert.Equal(t, timedPending.RequestUID, issueListed[0].RequestUID)
 	attemptAt := now.Add(4 * time.Minute)
+	if err := store.MarkPendingClaimAttempt(ctx, timedPending.RequestUID, "hub unavailable", attemptAt); err != nil {
+		return err
+	}
+	issueListed, err = store.ListPendingClaimRequestsForIssue(ctx, project.ID, issue.UID, 0)
+	if err != nil {
+		return err
+	}
+	require.Len(t, issueListed, 2)
+	assert.False(t, issueListed[0].AcceptedUpstream)
 	if err := store.MarkPendingClaimAccepted(ctx, timedPending.RequestUID, "pending upstream", attemptAt); err != nil {
 		return err
 	}
