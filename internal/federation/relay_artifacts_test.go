@@ -34,13 +34,13 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 			root := newRecoveryRoot(t, backend)
 			replica := newRelayMatrixNode(t, backend, "replica-member")
 			handler := root.http.Config.Handler
-			var maxURI atomic.Int32
-			var refusedDigests atomic.Int32
+			var maxURI atomic.Int64
+			var refusedDigests atomic.Int64
 			var failSecond atomic.Bool
 			var downloads atomic.Int32
 			maxURI.Store(2048)
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				digests := int32(len(r.URL.Query()["artifact_digest"]))
+				digests := int64(len(r.URL.Query()["artifact_digest"]))
 				if digests > 0 && failSecond.Load() && downloads.Add(1) == 2 {
 					http.Error(w, "download failed", http.StatusBadGateway)
 					return
@@ -96,7 +96,7 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 			for i := 33; i < 37; i++ {
 				retain(i)
 			}
-			maxURI.Store(int32(len(proxy.URL) + 100))
+			maxURI.Store(int64(len(proxy.URL) + 100))
 			err = federation.SyncFederationOnce(ctx, replica.store, binding, replica.credential)
 			var status *federation.HubStatusError
 			require.ErrorAs(t, err, &status)
