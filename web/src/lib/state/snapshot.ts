@@ -2,7 +2,7 @@ import type { UISnapshotResponseBody } from '../api/generated'
 import { readUISnapshot, type ReadUISnapshotParams } from '../api/generated'
 import { AuthenticationRequiredError, isAuthenticationRequiredError } from '../auth/session'
 import { assertValidIssueScopedCapabilities } from '../auth/scopedAuthority'
-import { defaultDoneLimit } from '../kata/board'
+import { defaultDoneLimit } from '../kata/doneLimits'
 import type { KataRoute } from '../router'
 
 export interface SnapshotAuthority {

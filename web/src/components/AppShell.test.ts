@@ -89,7 +89,7 @@ describe('AppShell', () => {
     test('shows the four Kata states and leaves labels as labels', () => {
       const current = snapshot()
       current.catalog[0]!.project.metadata = { board_columns: ['review'] }
-      current.collection![0]!.labels = ['review']
+      current.collection[0]!.labels = ['review']
       render(AppShell, {
         props: {
           route: { kind: 'kata', projectUID, graph: false, board: true, filters },
@@ -189,13 +189,11 @@ describe('AppShell', () => {
 
       await within(open()).findByText('Added Unlabelled card, but the current filters hide it.')
       await fireEvent.click(within(open()).getByRole('button', { name: 'Clear filters' }))
-      expect(onNavigate).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          projectUID,
-          board: true,
-          filters: expect.objectContaining({ label: [], owner: [], relationship: [] }),
-        }),
-      )
+      expect(onNavigate.mock.lastCall?.[0]).toMatchObject({
+        projectUID,
+        board: true,
+        filters: { label: [], owner: [], relationship: [] },
+      })
     })
 
     test('says a card added while viewing Closed is hidden, and clearing shows open cards', async () => {
@@ -228,9 +226,7 @@ describe('AppShell', () => {
       )
       await fireEvent.click(within(open()).getByRole('button', { name: 'Clear filters' }))
       // An empty status is the board's default, All, which shows the new open card.
-      expect(onNavigate).toHaveBeenLastCalledWith(
-        expect.objectContaining({ filters: expect.objectContaining({ status: [] }) }),
-      )
+      expect(onNavigate.mock.lastCall?.[0]).toMatchObject({ filters: { status: [] } })
     })
 
     test('opens a clicked card in place on the board', async () => {
@@ -280,7 +276,7 @@ describe('AppShell', () => {
       const current = snapshot()
       current.closed_total = 45
       current.collection = Array.from({ length: 30 }, (_, n) => ({
-        ...current.collection![0]!,
+        ...current.collection[0]!,
         id: 100 + n,
         uid: `01J000000000000000000001${String(n).padStart(2, '0')}`,
         short_id: `c${n}`,
@@ -317,8 +313,8 @@ describe('AppShell', () => {
         },
         stats: { Open: 1, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' },
       })
-      current.collection!.push({
-        ...current.collection![0]!,
+      current.collection.push({
+        ...current.collection[0]!,
         id: 2,
         uid: '01J00000000000000000000010',
         project_id: 8,

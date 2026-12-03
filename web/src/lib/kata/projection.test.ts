@@ -6,7 +6,7 @@ import { normalizeKataUISnapshot } from './projection'
 describe('normalizeKataUISnapshot', () => {
   test('carries each collection issue comment count, treating an absent count as none', () => {
     const wire = snapshot()
-    wire.collection![0] = { ...wire.collection![0]!, comment_count: 4 }
+    wire.collection[0] = { ...wire.collection[0]!, comment_count: 4 }
 
     const projected = normalizeKataUISnapshot(wire)
 

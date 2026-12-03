@@ -69,7 +69,7 @@
   let evidenceValue = $state('')
   let targetIssue = $state('')
   let pending = $state(false)
-  let completeMessageInput: HTMLTextAreaElement | null = $state(null)
+  let completeMessageInput = $state<HTMLTextAreaElement | null>(null)
 
   function openTasks(count: number): string {
     return `${count} open ${count === 1 ? 'task' : 'tasks'}`
@@ -85,7 +85,9 @@
       evidenceValue = ''
       targetIssue = ''
       pending = false
-      queueMicrotask(() => completeMessageInput?.focus())
+      queueMicrotask(() => {
+        completeMessageInput?.focus()
+      })
     }
     wasOpen = open
   })

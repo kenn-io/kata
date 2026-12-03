@@ -3243,7 +3243,7 @@ describe('App', () => {
         const request = requestOf(input, init)
         requests.push(request)
         if (request.method === 'POST' && request.url.endsWith('/api/v1/projects/7/issues')) {
-          return new Response(JSON.stringify({ issue: accepted.collection![0], changed: true }), {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           })
@@ -3281,7 +3281,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    accepted.collection![0]!.metadata = {
+    accepted.collection[0]!.metadata = {
       'work.attention': 'needs-human',
       'work.attention_msg': 'Pick a design',
     }
@@ -3293,7 +3293,7 @@ describe('App', () => {
         const request = requestOf(input, init)
         requests.push(request)
         if (request.method === 'POST' && request.url.includes(issuePath)) {
-          return new Response(JSON.stringify({ issue: accepted.collection![0], changed: true }), {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           })
@@ -3333,7 +3333,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, {
+    Object.assign(accepted.collection[0]!, {
       status: 'closed',
       closed_at: '2026-01-02T00:00:00Z',
       metadata: { 'work.attention': 'needs-human' },
@@ -3346,7 +3346,7 @@ describe('App', () => {
         const request = requestOf(input, init)
         requests.push(request)
         if (request.method === 'POST' && request.url.includes(issuePath)) {
-          return new Response(JSON.stringify({ issue: accepted.collection![0], changed: true }), {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           })
@@ -3386,7 +3386,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, { owner: 'agent-a' })
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3425,7 +3425,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, { owner: 'agent-a' })
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const writes: Request[] = []
     vi.stubGlobal(
@@ -3435,7 +3435,7 @@ describe('App', () => {
         if (request.method !== 'GET' && request.url.includes(issuePath)) {
           writes.push(request.clone())
           return Response.json({
-            issue: { ...accepted.collection![0], status: 'closed' },
+            issue: { ...accepted.collection[0], status: 'closed' },
             changed: true,
           })
         }
@@ -3473,7 +3473,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, {
+    Object.assign(accepted.collection[0]!, {
       status: 'closed',
       closed_at: '2026-01-02T00:00:00Z',
       labels: ['needs-review'],
@@ -3481,7 +3481,7 @@ describe('App', () => {
     })
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const writes: Request[] = []
-    let revision = accepted.collection![0]!.revision
+    let revision = accepted.collection[0]!.revision
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3490,7 +3490,7 @@ describe('App', () => {
           writes.push(request)
           // Every write moves the revision on, as the daemon does.
           revision += 1
-          return Response.json({ issue: { ...accepted.collection![0], revision }, changed: true })
+          return Response.json({ issue: { ...accepted.collection[0], revision }, changed: true })
         }
         return new Response(JSON.stringify(accepted), {
           status: 200,
@@ -3523,7 +3523,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, { labels: ['needs-review'] })
+    Object.assign(accepted.collection[0]!, { labels: ['needs-review'] })
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const writes: Request[] = []
     vi.stubGlobal(
@@ -3535,7 +3535,7 @@ describe('App', () => {
           // Label removal moves the revision by one; the claim, which first
           // clears an expired assignment, moves it by two.
           const revision = request.url.endsWith('/actions/claim') ? 4 : 2
-          return Response.json({ issue: { ...accepted.collection![0], revision }, changed: true })
+          return Response.json({ issue: { ...accepted.collection[0], revision }, changed: true })
         }
         return new Response(JSON.stringify(accepted), {
           status: 200,
@@ -3569,7 +3569,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, { owner: 'agent-a', labels: ['needs-review'] })
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a', labels: ['needs-review'] })
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const writes: Request[] = []
     vi.stubGlobal(
@@ -3581,7 +3581,7 @@ describe('App', () => {
           // The label removal committed revision 2, but the issue it read back
           // already holds someone's reassignment at revision 3.
           return Response.json({
-            issue: { ...accepted.collection![0], owner: 'agent-b', revision: 3 },
+            issue: { ...accepted.collection[0], owner: 'agent-b', revision: 3 },
             changed: true,
           })
         }
@@ -3613,7 +3613,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, { labels: ['needs-review'] })
+    Object.assign(accepted.collection[0]!, { labels: ['needs-review'] })
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const writes: Request[] = []
     vi.stubGlobal(
@@ -3658,7 +3658,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    accepted.collection![0]!.metadata = { 'work.attention': 'needs-human' }
+    accepted.collection[0]!.metadata = { 'work.attention': 'needs-human' }
     const issuePath = '/api/v1/projects/7/issues/01J00000000000000000000001'
     const requests: Request[] = []
     vi.stubGlobal(
@@ -3713,7 +3713,7 @@ describe('App', () => {
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, { owner: 'agent-a' })
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
     const notifyPath = '/api/v1/projects/7/issues/01J00000000000000000000001/notifications'
     const requests: Request[] = []
     vi.stubGlobal(
@@ -3722,7 +3722,7 @@ describe('App', () => {
         const request = requestOf(input, init)
         requests.push(request)
         if (request.method === 'POST' && new URL(request.url).pathname === notifyPath) {
-          return new Response(JSON.stringify({ issue: accepted.collection![0], changed: true }), {
+          return new Response(JSON.stringify({ issue: accepted.collection[0], changed: true }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           })
@@ -4443,7 +4443,7 @@ describe('App', () => {
       JSON.stringify({ session: 'expired-session', csrf: 'expired-csrf' }),
     )
     const accepted = snapshot()
-    Object.assign(accepted.collection![0]!, { owner: 'agent-a' })
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
     let askRejected = false
     let renewedSnapshotAccepted = false
     vi.stubGlobal(

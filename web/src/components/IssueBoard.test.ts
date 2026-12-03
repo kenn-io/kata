@@ -60,9 +60,13 @@ const shipped = task({
 
 type Props = ComponentProps<typeof IssueBoard>
 
+// The board's fixture cards, typed here because the linter cannot resolve the
+// component's prop types through ComponentProps.
+const fixtureIssues: readonly KataTaskSummary[] = [triage, doing, waiting, shipped]
+
 function baseProps(overrides: Partial<Props> = {}): Props {
   return {
-    issues: [triage, doing, waiting, shipped],
+    issues: fixtureIssues,
     selectedIssueUID: null,
     showProject: false,
     onOpenIssue: vi.fn(),
@@ -82,7 +86,7 @@ function renderBoard(overrides: Partial<Props> = {}) {
 // card back to the board the way that refresh does.
 function renderMoving(moved: KataTaskSummary, overrides: Partial<Props> = {}) {
   const view = render(IssueBoard, { props: baseProps(overrides) })
-  const issues: readonly KataTaskSummary[] = baseProps(overrides).issues
+  const issues = fixtureIssues
   let moves = 0
   const onMoveIssue = vi.fn(async (issue: KataTaskSummary): Promise<boolean> => {
     moves += 1
@@ -465,7 +469,7 @@ describe('IssueBoard moves', () => {
 
     await waitFor(() => expect(props.onCompleteIssue).toHaveBeenCalledOnce())
     const stillOpen = screen.getByRole('dialog', { name: 'Complete task' })
-    expect((within(stillOpen).getByRole('textbox') as HTMLTextAreaElement).value).toBe(note)
+    expect(within(stillOpen).getByRole('textbox')).toHaveProperty('value', note)
     expect(within(column('Open')).getByText('Triage inbox')).toBeTruthy()
   })
 
@@ -562,7 +566,7 @@ describe('IssueBoard moves', () => {
     const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => {
       // Someone reassigned the task; the refreshed, owner-filtered board drops it.
       await board.view!.rerender({
-        issues: baseProps().issues.filter((issue: KataTaskSummary) => issue.uid !== doing.uid),
+        issues: fixtureIssues.filter((issue: KataTaskSummary) => issue.uid !== doing.uid),
       })
       return false
     })
@@ -583,12 +587,10 @@ describe('IssueBoard moves', () => {
     )
     expect(complete.hasAttribute('disabled')).toBe(true)
     expect(
-      (
-        within(screen.getByRole('dialog', { name: 'Complete task' })).getByRole('textbox', {
-          name: /Completion note/,
-        }) as HTMLTextAreaElement
-      ).value,
-    ).toBe('Finished the parser and its tests; the suite passes.')
+      within(screen.getByRole('dialog', { name: 'Complete task' })).getByRole('textbox', {
+        name: /Completion note/,
+      }),
+    ).toHaveProperty('value', 'Finished the parser and its tests; the suite passes.')
     // The keyboard shortcut must honour the disabled button too.
     await fireEvent.keyDown(
       within(screen.getByRole('dialog', { name: 'Complete task' })).getByRole('textbox', {
@@ -619,10 +621,10 @@ describe('IssueBoard moves', () => {
 
     const alert = await within(dialog).findByRole('alert')
     expect(alert.textContent).toContain('evidence commit xyz is not a commit')
-    expect(
-      (within(dialog).getByRole('textbox', { name: /Completion note/ }) as HTMLTextAreaElement)
-        .value,
-    ).toBe('Finished the parser and its tests; the suite passes.')
+    expect(within(dialog).getByRole('textbox', { name: /Completion note/ })).toHaveProperty(
+      'value',
+      'Finished the parser and its tests; the suite passes.',
+    )
   })
 
   it('closes the revision the form opened with, even after a live refresh', async () => {
@@ -633,7 +635,7 @@ describe('IssueBoard moves', () => {
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
     // An agent renames the issue while the form is open; the board refreshes live.
     await view.rerender({
-      issues: baseProps().issues.map((issue: KataTaskSummary) =>
+      issues: fixtureIssues.map((issue: KataTaskSummary) =>
         issue.uid === doing.uid
           ? { ...issue, title: 'Write the parser v2', revision: issue.revision + 1 }
           : issue,
@@ -658,7 +660,7 @@ describe('IssueBoard moves', () => {
       if (onCompleteIssue.mock.calls.length > 1) return true
       // The app refreshes the board before it reports the refusal.
       await board.view!.rerender({
-        issues: baseProps().issues.map((issue: KataTaskSummary) =>
+        issues: fixtureIssues.map((issue: KataTaskSummary) =>
           issue.uid === doing.uid ? newer : issue,
         ),
       })
@@ -703,9 +705,7 @@ describe('IssueBoard moves', () => {
     expect(within(column('Open')).queryByRole('textbox', { name: 'New card in Open' })).toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Actions for Write the parser' }))
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask user-b…' }))
-    expect(
-      (screen.getByRole('textbox', { name: 'What do you need?' }) as HTMLTextAreaElement).value,
-    ).toBe('')
+    expect(screen.getByRole('textbox', { name: 'What do you need?' })).toHaveProperty('value', '')
     expect(onAskIssue).not.toHaveBeenCalled()
     expect(onAddCard).not.toHaveBeenCalled()
   })

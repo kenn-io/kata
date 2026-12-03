@@ -23,9 +23,9 @@ export interface BoardContext {
   viewer?: AttentionViewer | undefined
 }
 
-export const defaultDoneLimit = 30
-/** The most closed issues one snapshot returns (the API's closed_limit maximum). */
-export const maxDoneLimit = 1000
+import { defaultDoneLimit } from './doneLimits'
+
+export { defaultDoneLimit, maxDoneLimit } from './doneLimits'
 
 export type BoardColumnID = 'open' | 'in-progress' | 'attention' | 'done'
 

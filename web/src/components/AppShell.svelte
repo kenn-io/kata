@@ -402,7 +402,7 @@
   let boardRoute = $derived(route.board === true && !daemonRoute)
   let boardIssues = $derived(
     selectedProject
-      ? projection.issues.filter((issue) => issue.project_uid === selectedProject!.uid)
+      ? projection.issues.filter((issue) => issue.project_uid === selectedProject.uid)
       : projection.issues,
   )
   let projectView = $derived(Boolean(route.projectUID && !route.view))
@@ -1226,7 +1226,7 @@
     ]}
     onchange={setLayout}
   >
-    {#snippet segment(option)}
+    {#snippet segment(option: { value: string; label: string })}
       <span class="layout-segment">
         {#if option.value === 'board'}
           <KanbanIcon size={14} strokeWidth={1.8} aria-hidden="true" />
@@ -1290,7 +1290,7 @@
         {loading}
         moveBlockedReason={writeBlockedReason ??
           (scopedAuthority ? 'This credential can only change one task.' : undefined)}
-        onOpenIssue={(issue) => selectIssue(issue.uid)}
+        onOpenIssue={(issue: KataTaskSummary) => selectIssue(issue.uid)}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
         onAskIssue={onAskBoardIssue}
@@ -1308,9 +1308,9 @@
         !readOnly &&
         snapshot.capabilities.writable &&
         !scopedAuthority
-          ? (title) => onCreateBoardIssue(selectedProject!.id, title)
+          ? (title: string) => onCreateBoardIssue(selectedProject.id, title)
           : undefined}
-        newCardHidden={(title) => filtersHideNewCard(route.filters, title)}
+        newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
         {mutationMessage}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
