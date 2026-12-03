@@ -998,6 +998,13 @@ daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
 
+An `issue.closed` event may include `actor_subject` in its payload when an
+embedding host supplied the closing principal. The value is opaque and is
+absent for other principals and older events. Scoped event readers do not
+receive it. Federation carries the payload to peers, so consumers must check
+the event's origin before treating the subject as an identity from their own
+host.
+
 The browser-session routes are deliberately outside the generated client
 contract. A fresh tab on a direct-loopback origin calls
 `POST /api/v1/ui/session/local`, which checks the exact Host, peer address,

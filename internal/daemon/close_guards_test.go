@@ -253,6 +253,33 @@ func TestCloseIssue_HostPrincipalCannotForgeTUIBypass(t *testing.T) {
 	assert.Equal(t, "open", got.Status)
 }
 
+func TestCloseIssue_NonHostSubjectIsNotRecorded(t *testing.T) {
+	d := openTestDB(t)
+	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	require.NoError(t, err)
+	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "close me", Author: "setup"})
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
+	t.Cleanup(func() { _ = server.Close() })
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		issuePathRef(project.ID, issue.ShortID, "actions/close"),
+		strings.NewReader(`{"reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here."}`))
+	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalDBToken, Actor: "worker", Subject: "token-subject"}))
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var result struct {
+		Event struct {
+			Payload string `json:"payload"`
+		} `json:"event"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.Event.Payload), &payload))
+	require.NotContains(t, payload, "actor_subject")
+}
+
 func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T) {
 	d := openTestDB(t)
 	project, err := d.db.CreateProject(t.Context(), "example-workspace")
