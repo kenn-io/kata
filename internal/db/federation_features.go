@@ -188,7 +188,7 @@ var ErrFederationNotEnabled = errors.New("project must be an enabled federation 
 
 // ErrFederationCursorAhead reports a spoke cursor beyond the hub's history.
 // A hub restore or an interrupted legacy replica reset can both cause it.
-var ErrFederationCursorAhead = errors.New("this spoke's cursor is ahead of its hub's history")
+var ErrFederationCursorAhead = errors.New("this project last synced with newer data than the server currently has")
 
 // ErrUnsupportedEventFeatures prevents peers from consuming unknown event formats.
 var ErrUnsupportedEventFeatures = errors.New("unsupported event features; upgrade the federation peer")

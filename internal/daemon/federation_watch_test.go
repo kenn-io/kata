@@ -152,8 +152,8 @@ func TestFederationCursorAheadHeldPoll(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(poll.raw, &body), "%s", poll.raw)
 	assert.Equal(t, "federation_cursor_ahead", body.Error.Code)
-	assert.Equal(t, "this spoke's cursor is ahead of its hub's history", body.Error.Message)
-	assert.Equal(t, "After a restore, rejoin: https://katatracker.com/docs/operations/backup-restore/ (during a replica reset, wait for the hub to sync).", body.Error.Hint)
+	assert.Equal(t, "this project last synced with newer data than the server currently has", body.Error.Message)
+	assert.Equal(t, "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/", body.Error.Hint)
 	require.Less(t, poll.elapsed, 10*time.Second)
 }
 

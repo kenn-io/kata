@@ -2,11 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 
 	"github.com/stretchr/testify/require"
@@ -34,108 +36,124 @@ func TestFederationDetailShowsEmbeddingReuseAndProducer(t *testing.T) {
 	t.Logf("Federation detail:\n%s", page)
 }
 
-func TestFederationDetailScrollRevealsHiddenFields(t *testing.T) {
+const restoredHubError = `federation pull failed
+hub returned 409: {"status":409,"error":{"code":"federation_cursor_ahead","message":"this project last synced with newer data than the server currently has","hint":"If the administrator restored a backup, run ` + "`kata federation leave <project>`" + ` on this computer. Get a fresh ` + "`kata federation join`" + ` command from the hub administrator and run it without ` + "`--adopt-existing`" + `. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/"}}`
+
+var federationDetailFieldOrder = []string{
+	"hub URL:", "credential:", "last error:", "pending push:", "pending claims:", "live claims:", "quarantine count:", "quarantine #7:", "reset blocker:", "claim violations:", "last pull success:", "last push success:", "last sync success:",
+	"pull cursor:", "push cursor:", "pending push high water:", "hub project ID:", "hub project UID:", "actor:", "capabilities:", "push enabled:", "allow_insecure:", "embedding:",
+}
+
+func federationDetailModel(message string, width int) Model {
+	status := federationStatusFixture("shared-project", "spoke")
+	status.LastError = &message
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	status.LastErrorAt = &at
+	status.LiveClaimCount = 2
+	status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
+	model := setupFederationViewWithStatuses(status)
+	model.federation.mode = federationModeDetail
+	model.width, model.height = width, 22
+	return model
+}
+
+// federationDetailTraversal returns each screen from the top to the final
+// scroll position, reached through the routed Down key.
+func federationDetailTraversal(t *testing.T, model Model) (Model, []string) {
+	t.Helper()
+	screens := []string{model.viewContent()}
+	for range 200 {
+		model, _ = model.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyDown})
+		screen := model.viewContent()
+		if screen == screens[len(screens)-1] {
+			return model, screens
+		}
+		screens = append(screens, screen)
+	}
+	t.Fatal("detail view never reached its final scroll position")
+	return model, nil
+}
+
+func TestFederationDetailFieldOrderAndScrollEnd(t *testing.T) {
 	for _, width := range []int{32, 80} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
-			message := `hub returned 409: {"status":409,"error":{"code":"federation_cursor_ahead","message":"cursor ahead","hint":"rejoin after a restore"}}`
-			status := federationStatusFixture("shared-project", "spoke")
-			status.LastError = &message
-			status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
-			model := setupFederationViewWithStatuses(status)
-			model.federation.mode = federationModeDetail
-			model.width, model.height = width, 22
-			var pages strings.Builder
-			for range 80 {
-				model, _ = model.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyDown})
-				pages.WriteString(stripANSI(model.viewContent()))
+			model, screens := federationDetailTraversal(t, federationDetailModel(restoredHubError, width))
+			var seen []string
+			for _, screen := range screens {
+				lines := strings.Split(stripANSI(screen), "\n")
+				require.Len(t, lines, model.height)
+				for _, line := range lines {
+					require.LessOrEqual(t, runewidth.StringWidth(line), width, "%q", line)
+					for _, field := range federationDetailFieldOrder {
+						if strings.HasPrefix(line, field) && !slices.Contains(seen, field) {
+							seen = append(seen, field)
+						}
+					}
+				}
+				require.Contains(t, screen, "[esc] back")
+				require.Contains(t, screen, "[?] help")
 			}
-			page := stripANSI(model.viewContent())
-			require.Contains(t, pages.String(), "hub project UID:")
-			require.Contains(t, pages.String(), "embedding:")
-			require.LessOrEqual(t, len(strings.Split(page, "\n")), model.height)
+			require.Equal(t, federationDetailFieldOrder, seen)
+			final := strings.Split(stripANSI(screens[len(screens)-1]), "\n")
+			require.Contains(t, strings.Join(final, "\n"), "embedding: waiting")
+			require.NotContains(t, final, "...", "final screen claims more fields below")
+			require.Contains(t, strings.Split(stripANSI(screens[0]), "\n"), "...")
 			model, _ = model.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyUp})
-			require.NotEqual(t, page, stripANSI(model.viewContent()))
-			for range 80 {
-				model, _ = model.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyUp})
-			}
-			require.Contains(t, stripANSI(model.viewContent()), "cursor ahead")
+			require.Equal(t, screens[len(screens)-2], model.viewContent())
+			model.width = 112 - width
+			require.Len(t, strings.Split(model.viewContent(), "\n"), model.height)
+			require.Contains(t, model.viewContent(), "[?] help")
+			model.width = width
+			model.federation.statuses[0].LastError, model.federation.statuses[0].Embedding = nil, nil
+			shorter := stripANSI(model.viewContent())
+			require.Len(t, strings.Split(shorter, "\n"), model.height)
+			require.Contains(t, shorter, "allow_insecure: true")
+			require.NotContains(t, strings.Split(shorter, "\n"), "...")
 		})
 	}
 }
 
-func TestFederationDetailWrapsLastError(t *testing.T) {
-	message := "federation push quarantined\nerror executing request: error sending request: hub /api/v1/projects/1/federation/events returned 409: {\"status\":409,\"error\":{\"code\":\"federation_cursor_ahead\",\"message\":\"this spoke's cursor is ahead of its hub's history\",\"hint\":\"If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.\"}}"
-	status := federationStatusFixture("shared-project", "spoke")
-	status.Embedding = &api.FederationEmbeddingStatus{State: "waiting", ArtifactLimit: 32}
-	status.LastError = &message
-	status.PendingPushCount = 3
-	status.ActiveQuarantineCount = 1
-	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	status.LastErrorAt = &at
-	model := setupFederationViewWithStatuses(status)
-	model.federation.mode = federationModeDetail
-	model.width, model.height = 80, 24
+func TestFederationDetailRecoveryGuideLink(t *testing.T) {
+	for _, width := range []int{32, 80} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			_, screens := federationDetailTraversal(t, federationDetailModel(restoredHubError, width))
+			raw := strings.Join(screens, "\n")
+			require.Contains(t, raw, ansi.SetHyperlink("https://katatracker.com/docs/operations/backup-restore/"))
+			require.Contains(t, raw, ansi.ResetHyperlink())
+			flat := strings.Join(strings.Fields(stripANSI(raw)), " ")
+			require.Contains(t, flat, "2026-12-02 12:00:00Z: federation pull failed: this project last synced with newer data than the server currently has")
+			require.Contains(t, flat, "run `kata federation leave <project>` on this computer.")
+			require.Contains(t, flat, "Ask the administrator which operation ran if you're unsure.")
+			require.Contains(t, stripANSI(raw), "Restore guide\n")
+			require.NotContains(t, flat, "katatracker.com", "the guide URL shows only as the link target")
+		})
+	}
+}
+
+func TestFederationDetailOrdinaryError(t *testing.T) {
+	message := "federation pull failed: dial tcp 192.0.2.10:7777: connect: connection refused while contacting the hub for the shared project"
+	for _, width := range []int{32, 80} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			_, screens := federationDetailTraversal(t, federationDetailModel(message, width))
+			raw := strings.Join(screens, "\n")
+			require.NotContains(t, raw, "\x1b]8;")
+			require.NotContains(t, raw, "Restore guide")
+			require.Contains(t, strings.Join(strings.Fields(stripANSI(raw)), " "), "last error: 2026-12-02 12:00:00Z: "+message)
+		})
+	}
+}
+
+func TestFederationDetailWrapsLastErrorWithHangingIndent(t *testing.T) {
+	model := federationDetailModel(restoredHubError, 80)
+	model.height = 0
 	page := stripANSI(renderFederation(model))
-	for _, want := range []string{"hub URL: " + status.HubURL, "credential: present", "pending push: 3", "pending claims:", "live claims:", "quarantine count: 1", "reset blocker:", "last pull success:", "last push success:", "last sync success:"} {
-		require.Contains(t, page, want)
-	}
-	require.Contains(t, page, "last error: ")
 	_, errorBlock, _ := strings.Cut(page, "last error: ")
-	errorBlock, _, _ = strings.Cut(errorBlock, "\n\n")
-	require.True(t, strings.HasPrefix(errorBlock, "2026-12-02 12:00:00Z: "))
+	errorBlock, _, _ = strings.Cut(errorBlock, "\npending push:")
 	for _, line := range strings.Split(errorBlock, "\n")[1:] {
-		require.True(t, strings.HasPrefix(line, "            "), "%q", line)
+		if line != "" {
+			require.True(t, strings.HasPrefix(line, "            "), "%q", line)
+		}
 	}
-	require.Contains(t, errorBlock, "federation push quarantined")
-	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "this spoke's cursor is ahead of its hub's history")
-	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes.")
-	require.Contains(t, strings.Join(strings.Fields(errorBlock), " "), "If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.")
-	for line := range strings.SplitSeq(errorBlock, "\n") {
-		require.LessOrEqual(t, runewidth.StringWidth(line), 80)
-	}
-}
-
-func TestFederationDetailRecoveryAtNarrowWidth(t *testing.T) {
-	message := `hub returned 409: {"status":409,"error":{"code":"federation_cursor_ahead","message":"this spoke's cursor is ahead of its hub's history","hint":"After a restore, rejoin: https://katatracker.com/docs/operations/backup-restore/ (during a replica reset, wait for the hub to sync)."}}`
-	status := federationStatusFixture("shared-project", "spoke")
-	status.LastError = &message
-	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	status.LastErrorAt = &at
-	model := setupFederationViewWithStatuses(status)
-	model.federation.mode = federationModeDetail
-	model.width, model.height = 32, 22
-	page := stripANSI(model.viewContent())
-	flat := strings.Join(strings.Fields(page), " ")
-	for _, want := range []string{"kata / federation", "this spoke's cursor is ahead of its hub's history", "After a restore, rejoin:", "during a replica reset, wait for the hub to sync", "pending push: 3", "quarantine count: 1", "last sync success:", "..."} {
-		require.Contains(t, flat, want)
-	}
-	require.Contains(t, strings.ReplaceAll(page, "\n", ""), status.HubURL)
-	require.Contains(t, flat, "hub's history. After a restore")
-	require.Contains(t, strings.ReplaceAll(page, "\n", ""), "https://katatracker.com/docs/operations/backup-restore/")
-	require.Contains(t, page, "[↑↓] scroll  [esc] back")
-	require.Contains(t, page, "[r] refresh  [q] quit  [?] help")
-	lines := strings.Split(page, "\n")
-	require.LessOrEqual(t, len(lines), model.height)
-	require.Equal(t, "[↑↓] scroll  [esc] back", lines[len(lines)-2])
-	require.Equal(t, "[r] refresh  [q] quit  [?] help", lines[len(lines)-1])
-	for _, line := range lines {
-		require.LessOrEqual(t, runewidth.StringWidth(line), model.width)
-	}
-}
-
-func TestFederationDetailLegacyRecoveryAtNarrowWidth(t *testing.T) {
-	message := `hub returned 409: {"status":409,"error":{"code":"federation_cursor_ahead","message":"this spoke's cursor is ahead of its hub's history","hint":"If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry."}}`
-	status := federationStatusFixture("shared-project", "spoke")
-	status.LastError = &message
-	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	status.LastErrorAt = &at
-	model := setupFederationViewWithStatuses(status)
-	model.federation.mode = federationModeDetail
-	model.width, model.height = 32, 22
-	page := stripANSI(model.viewContent())
-	flat := strings.Join(strings.Fields(page), " ")
-	require.Contains(t, flat, "If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.")
-	require.Contains(t, flat, "last sync success:")
 }
 
 func TestFederationEmbeddingLinesWrapAndKeepUnavailableProducerExplicit(t *testing.T) {
