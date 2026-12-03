@@ -125,7 +125,7 @@ next run.
 
 In Kata 0.23.0 and later, you can add `--agent-mode=mcp` alongside
 `--with-agents` to install instructions for assistants that use Kata through
-MCP. That block directs them to the native `kata.skills` workflow and quickstart
+MCP. That block directs them to the native `kata_skills` workflow and quickstart
 guides without requiring a shell. The default mode is `cli`, and passing
 `--agent-mode=cli` restores the CLI block. Kata does not remember the previous
 mode, so running `--with-agents` without `--agent-mode` replaces an MCP block
@@ -136,7 +136,7 @@ without `--with-agents`, the command fails before changing the project or any
 files. Hook contracts keep their CLI guidance.
 
 Assistants without a shell can get the same managed text and a client-side edit
-plan from [`kata.skills` setup](mcp.md#install-mcp-only-instructions).
+plan from [`kata_skills` setup](mcp.md#install-mcp-only-instructions).
 
 If you are migrating from Beads and an existing `AGENTS.md` or real `CLAUDE.md`
 still has a Beads integration block, Kata leaves that file untouched and writes

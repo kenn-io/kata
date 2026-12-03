@@ -9,14 +9,14 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// Contract: scoped kata.events keeps a close's duplicate target when that
+// Contract: scoped kata_events keeps a close's duplicate target when that
 // target is inside the startup scope and never discloses one outside it.
 // Close evidence stores target UIDs, so scope follows each target's project.
 func TestScopedEventsKeepInScopeCloseEvidenceTargets(t *testing.T) {
 	store, _, session, source, _, excluded, issue := mcpFixedScopeFixture(t)
 	original, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "in-scope original", Author: "worker"})
 	require.NoError(t, err)
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.close", Arguments: map[string]any{
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_close", Arguments: map[string]any{
 		"ref": source.Name + "#" + issue.ShortID, "reason": "duplicate", "message": "Same report as the in-scope original issue.",
 		"evidence": []any{map[string]any{"type": "duplicate-of", "issue_ref": source.Name + "#" + original.ShortID}},
 	}})
@@ -24,7 +24,7 @@ func TestScopedEventsKeepInScopeCloseEvidenceTargets(t *testing.T) {
 	require.False(t, result.IsError, string(mustJSON(t, result)))
 	events := func(after int64) (EventsOutput, string) {
 		t.Helper()
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.events", Arguments: map[string]any{"project": source.Name, "after": after, "limit": 100}})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_events", Arguments: map[string]any{"project": source.Name, "after": after, "limit": 100}})
 		require.NoError(t, err)
 		require.False(t, result.IsError, string(mustJSON(t, result)))
 		var output EventsOutput

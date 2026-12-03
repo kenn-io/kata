@@ -178,7 +178,7 @@ func mcpRPCWithBearer(t *testing.T, endpoint, bearer, method string, params map[
 
 func mcpTool(t *testing.T, endpoint, name string, args map[string]any) map[string]any {
 	t.Helper()
-	status, decoded := mcpRPC(t, endpoint, "tools/call", map[string]any{"name": "kata." + name, "arguments": args})
+	status, decoded := mcpRPC(t, endpoint, "tools/call", map[string]any{"name": "kata_" + name, "arguments": args})
 	require.Equal(t, http.StatusOK, status, "%v", decoded)
 	require.NotContains(t, decoded, "error", "%v", decoded)
 	result := decoded["result"].(map[string]any)

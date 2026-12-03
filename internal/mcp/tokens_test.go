@@ -30,7 +30,7 @@ func TestScopedTokenToolWritesProtectedFileWithoutReturningPlaintext(t *testing.
 }
 
 func checkScopedTokenToolProtectedFile(t *testing.T, historical bool) {
-	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata_db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	project, err := store.CreateProject(t.Context(), "example-project")
@@ -63,7 +63,7 @@ func checkScopedTokenToolProtectedFile(t *testing.T, historical bool) {
 	require.NoError(t, safefileio.EnsurePrivateDir(dir))
 	tokenPath := filepath.Join(dir, "worker.token")
 
-	output := callAdministrationTool(t, session, "kata.token_create", map[string]any{
+	output := callAdministrationTool(t, session, "kata_token_create", map[string]any{
 		"token_actor":        "worker-a",
 		"name":               "remote-worktree",
 		"issue":              issueRef,

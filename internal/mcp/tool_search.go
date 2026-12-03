@@ -108,7 +108,7 @@ func registerToolSearch(server *sdkmcp.Server, options Options) {
 }
 
 func registerToolSearchCatalog(server *sdkmcp.Server, catalog *toolSearchCatalogLoader) {
-	addTool(server, "kata.search_tools", "Find Kata tools", "Find typed MCP tools for a task, with loader, guide and input details. Searches tool metadata only; kata.search searches issues. Available before loading sections.", toolHints(true, false, false),
+	addTool(server, "kata.search_tools", "Find Kata tools", "Find typed MCP tools for a task, with loader, guide and input details. Searches tool metadata only; kata_search searches issues. Available before loading sections.", toolHints(true, false, false),
 		func(ctx context.Context, request *sdkmcp.CallToolRequest, input ToolSearchInput) (*sdkmcp.CallToolResult, ToolSearchOutput, error) {
 			// The SDK repairs malformed Unicode while validating its typed
 			// copy. Decode the retained original strictly before using it.
@@ -166,21 +166,22 @@ func newToolSearchCatalog(options Options) (*toolSearchCatalog, error) {
 			return nil, fmt.Errorf("list tool metadata: %w", err)
 		}
 		for _, tool := range page.Tools {
-			if !toolSearchInScope(tool.Name, options.Scope.Mode()) {
+			name := internalToolName(tool.Name)
+			if !toolSearchInScope(name, options.Scope.Mode()) {
 				continue
 			}
 			inputs, err := toolSearchInputs(tool.InputSchema)
 			if err != nil {
 				return nil, fmt.Errorf("read %s input metadata: %w", tool.Name, err)
 			}
-			result := ToolSearchResult{Name: tool.Name, Summary: tool.Description, Guides: toolSearchGuides(tool.Name), Inputs: inputs}
+			result := ToolSearchResult{Name: tool.Name, Summary: tool.Description, Guides: toolSearchGuides(name), Inputs: inputs}
 			for _, section := range sections {
-				if slices.Contains(section.tools, tool.Name) {
-					result.Section, result.Loader = section.section, section.loader
+				if slices.Contains(section.tools, name) {
+					result.Section, result.Loader = section.section, publicToolName(section.loader)
 					break
 				}
 			}
-			index.tools[tool.Name], index.titles[tool.Name] = result, tool.Title
+			index.tools[name], index.titles[name] = result, tool.Title
 		}
 		cursor = page.NextCursor
 		if cursor == "" {
@@ -247,7 +248,7 @@ func (catalog *toolSearchCatalog) search(input ToolSearchInput) ToolSearchOutput
 		limit = *input.Limit
 	}
 	query := strings.TrimSpace(input.Query)
-	output := ToolSearchOutput{Query: query, Results: make([]ToolSearchResult, 0, limit), SchemaRoute: "Call the result's loader if present, refresh tools/list, and read its inputSchema for full constraints and nested inputs. Call kata.skills with a returned guide name for guidance."}
+	output := ToolSearchOutput{Query: query, Results: make([]ToolSearchResult, 0, limit), SchemaRoute: "Call the result's loader if present, refresh tools/list, and read its inputSchema for full constraints and nested inputs. Call kata_skills with a returned guide name for guidance."}
 	// Kit may lazily sort the tree: build one per call so concurrent searches
 	// never mutate shared command state. These commands contain no CLI logic.
 	root := &cobra.Command{Use: "kata"}
@@ -267,14 +268,15 @@ func (catalog *toolSearchCatalog) search(input ToolSearchInput) ToolSearchOutput
 		root.AddCommand(command)
 	}
 	candidates := make([]ToolSearchResult, 0, toolSearchMaxResults+1)
-	if tool, ok := catalog.tools[query]; ok {
+	queryKey := internalToolName(query)
+	if tool, ok := catalog.tools[queryKey]; ok {
 		candidates = append(candidates, tool)
 	}
 	for _, match := range clisearch.Search(root, query, toolSearchMaxResults, clisearch.Options{Synonyms: map[string][]string{
 		"ticket": {"issue"}, "bug": {"issue"}, "todo": {"issue"}, "note": {"comment"},
 	}}) {
 		name := "kata." + strings.TrimPrefix(match.Command, "kata ")
-		if name == query {
+		if name == queryKey {
 			continue
 		}
 		candidates = append(candidates, catalog.tools[name])

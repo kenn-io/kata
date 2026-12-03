@@ -123,14 +123,14 @@ func TestWireCancellationSuppressesLateToolResponse(t *testing.T) {
 	require.NoError(t, err)
 	connection, reader := rawServerConnectionWithClient(t, apiClient)
 	writeWireRequest(t, connection, 0, "tools/call", map[string]any{
-		"name": "kata.load_issue_discovery", "arguments": map[string]any{}, "_meta": currentMeta(),
+		"name": "kata_load_issue_discovery", "arguments": map[string]any{}, "_meta": currentMeta(),
 	})
 	loadResponse := readWireResponse(t, reader)
 	require.Nil(t, loadResponse.Error)
 	require.EqualValues(t, 0, loadResponse.ID)
 
 	writeWireRequest(t, connection, 1, "tools/call", map[string]any{
-		"name": "kata.search", "arguments": map[string]any{"query": "slow"}, "_meta": currentMeta(),
+		"name": "kata_search", "arguments": map[string]any{"query": "slow"}, "_meta": currentMeta(),
 	})
 	<-started
 	writeWireNotification(t, connection, "notifications/cancelled", map[string]any{"requestId": 1})

@@ -32,7 +32,7 @@ type CronListInput struct {
 // CronIdentityInput selects a retained definition UID.
 type CronIdentityInput struct {
 	CronProjectInput
-	UID string `json:"uid" jsonschema:"Stable UID retained before creation; obtain one with kata.cron_new_uid"`
+	UID string `json:"uid" jsonschema:"Stable UID retained before creation; obtain one with kata_cron_new_uid"`
 }
 
 // CronActionInput requires the caller's current definition event.
@@ -55,7 +55,7 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
-	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata.cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts.", toolHints(false, false, false), h.cronJobCreate)
+	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts.", toolHints(false, false, false), h.cronJobCreate)
 	addCronTool(server, "kata.cron_job_update", "Replace cron job", "Replace a complete definition using its current expected_event_uid. Native parent bindings cannot change. Never launches an execution adapter.", toolHints(false, true, false), h.cronJobUpdate)
 	addCronTool(server, "kata.cron_job_delete", "Archive cron job", "Reversibly tombstone a cron definition using its current expected_event_uid.", toolHints(false, true, false), h.cronJobDelete)
 	addCronTool(server, "kata.cron_job_restore", "Restore cron job", "Restore a cron tombstone using its current expected_event_uid; preserves daemon dependency checks.", toolHints(false, false, false), h.cronJobRestore)
@@ -161,7 +161,7 @@ func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description st
 	if err != nil {
 		panic(err)
 	}
-	server.AddTool(&sdkmcp.Tool{Name: name, Title: title, Description: description, Annotations: hints, InputSchema: inputSchema, OutputSchema: outputSchema}, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+	server.AddTool(&sdkmcp.Tool{Name: publicToolName(name), Title: title, Description: description, Annotations: hints, InputSchema: inputSchema, OutputSchema: outputSchema}, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 		failure := func(err error) (*sdkmcp.CallToolResult, error) {
 			return &sdkmcp.CallToolResult{IsError: true, Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: err.Error()}}}, nil
 		}

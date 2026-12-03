@@ -364,7 +364,7 @@ there is no down migration.
 
 ## Schema 46: ready priority indexes
 
-`kata next` and MCP `kata.next` can walk ready issues in priority order within
+`kata next` and MCP `kata_next` can walk ready issues in priority order within
 one project or across all projects. The 45→46 migration adds
 `idx_issues_project_ready_priority` on
 `issues(project_id, COALESCE(priority, 5), updated_at DESC, id DESC)` and
@@ -390,7 +390,7 @@ Limited cross-project ready lists can read issues in update order without
 sorting every open issue. The 46→47 migration adds `idx_issues_ready_updated`
 on `issues(updated_at DESC, id DESC)` for open issues where
 `deleted_at IS NULL`, then runs `ANALYZE issues`. It supports
-`kata ready --all --limit N`, MCP `kata.ready`, and `GET /api/v1/ready`.
+`kata ready --all --limit N`, MCP `kata_ready`, and `GET /api/v1/ready`.
 Fresh PostgreSQL and SQLite databases include the index.
 
 Stop serving daemons and imports, back up the database, and run

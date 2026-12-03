@@ -123,7 +123,7 @@ func priorityLabelError(ctx context.Context, store db.Storage, issue db.Issue) e
 	if err != nil {
 		return err
 	}
-	return api.NewError(400, "validation", "use the priority field: kata edit "+qualifiedID(project.Name, issue.ShortID)+" --priority N or kata.edit with priority", "", nil)
+	return api.NewError(400, "validation", "use the priority field: kata edit "+qualifiedID(project.Name, issue.ShortID)+" --priority N or kata_edit with priority", "", nil)
 }
 
 func updateLabelsHandler(cfg ServerConfig) func(context.Context, *api.UpdateLabelsRequest) (*api.UpdateLabelsResponse, error) {

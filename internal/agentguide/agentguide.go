@@ -322,7 +322,7 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    can race. A parent harness watches the actor address and each exact child
    address it allocated; inbox --for coordinator does not aggregate
    coordinator/*. Shared MCP processes use the per-call teammate on
-   kata.comment and kata.create when siblings cannot have separate environments.
+   kata_comment and kata_create when siblings cannot have separate environments.
 
    If a comment-sized task needs ownership or tracked completion, make it a
    child issue and claim it:
