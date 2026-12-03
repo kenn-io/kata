@@ -220,7 +220,8 @@ func diagnoseDaemonSelection(
 	ctx context.Context, expectedProject string, selection client.DaemonSelection,
 ) (daemonDiagnosis, client.DaemonSelection, error) {
 	caller := ctx
-	ctx, cancel := context.WithTimeout(ctx, envHTTPTimeout(defaultHTTPTimeout))
+	budget := envHTTPTimeout(defaultHTTPTimeout)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	var err error
 	result := selectedDaemonDiagnosis(selection, expectedProject)
@@ -236,14 +237,13 @@ func diagnoseDaemonSelection(
 	report := func() daemonDiagnosis {
 		if dsn != "" && result.State != "ready" {
 			probeCtx := ctx
-			var probeCancel context.CancelFunc
 			if !errors.Is(caller.Err(), context.Canceled) {
 				// Metadata reads can block on PostgreSQL ACCESS EXCLUSIVE import
 				// locks until ctx expires; probe the advisory lock with a fresh
-				// bounded context so active imports still report storage_busy.
-				probeCtx, probeCancel = context.WithTimeout(context.WithoutCancel(caller), postgresDiagnoseLockProbeTimeout)
-			}
-			if probeCancel != nil {
+				// context capped at min(budget, 2s) so active imports still report
+				// storage_busy without holding diagnosis past a short budget.
+				var probeCancel context.CancelFunc
+				probeCtx, probeCancel = context.WithTimeout(context.WithoutCancel(caller), min(budget, postgresDiagnoseLockProbeTimeout))
 				defer probeCancel()
 			}
 			if msg, locked := storageMigrationLockMessage(probeCtx, dsn, selection.Profile); locked {

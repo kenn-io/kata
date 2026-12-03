@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -57,9 +58,9 @@ func TestPrune_AddAfterRun_TriggersSweep(t *testing.T) {
 	dir := t.TempDir()
 	p := setupSeededPruner(t, dir, 100)
 	writeHookLogs(t, dir, 1, 0, 80, 0)
-	p.AddRun(groupKey{eventID: 1, hookIndex: 0}, 80, 0)
+	p.AddRun(groupKey{eventID: 1, hookIndex: 0}, 80, 0, nil)
 	writeHookLogs(t, dir, 2, 0, 80, 0)
-	p.AddRun(groupKey{eventID: 2, hookIndex: 0}, 80, 0)
+	p.AddRun(groupKey{eventID: 2, hookIndex: 0}, 80, 0, nil)
 	// Total now 160 over cap 100 -> after second AddRun, sweep should run
 	// and delete oldest (1.0) leaving 80.
 	assertPruned(t, filepath.Join(dir, "1.0.out"))
@@ -98,7 +99,7 @@ func TestPrune_StaleScan_NoDoubleDecrement(t *testing.T) {
 		outPath: filepath.Join(dir, "999.0.out"),
 	}
 	p.mu.Lock()
-	p.removeStreamLocked(stale.outPath)
+	p.removeStreamLocked(stale.key, stale.outPath)
 	p.mu.Unlock()
 	if got := p.Total(); got != startTotal {
 		t.Fatalf("stale missing-file delete decremented total: %d -> %d", startTotal, got)
@@ -196,7 +197,7 @@ func TestPrune_SeedContext_SweepsWhenRunLandedBeforeSeed(t *testing.T) {
 	// AddRun does not sweep yet. Once SeedContext totals pre-existing files, it
 	// must sweep down to the cap.
 	writeHookLogs(t, dir, 30, 0, 80, 0)
-	p.AddRun(groupKey{eventID: 30, hookIndex: 0}, 80, 0)
+	p.AddRun(groupKey{eventID: 30, hookIndex: 0}, 80, 0, nil)
 	assertRetained(t, filepath.Join(dir, "10.0.out"))
 
 	if err := p.SeedContext(t.Context()); err != nil {
@@ -228,7 +229,7 @@ func TestPrune_SeedContext_SkipsActiveGroupDuringWalk(t *testing.T) {
 		t.Fatalf("seed total with active group = %d, want 100", got)
 	}
 	p.SetActiveCheck(nil)
-	p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 90, 0)
+	p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 90, 0, nil)
 	if got := p.Total(); got != 190 {
 		t.Fatalf("total after active group finished = %d, want 190", got)
 	}
@@ -244,10 +245,8 @@ func TestPrune_SeedContext_CountsMidWalkCompletionOnce(t *testing.T) {
 		finished := false
 		p.SetActiveCheck(func(k groupKey) bool {
 			if k.eventID == 20 && !finished {
-				// Production order: clear active marker before AddRun so the
-				// walk visits the completed files of 20.0.
 				finished = true
-				p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 80, 0)
+				p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 80, 0, nil)
 			}
 			return false
 		})
@@ -271,7 +270,7 @@ func TestPrune_SeedContext_CountsMidWalkCompletionOnce(t *testing.T) {
 		p.SetActiveCheck(func(k groupKey) bool {
 			if k.eventID == 20 && !finished {
 				finished = true
-				p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 50, 0)
+				p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 50, 0, nil)
 			}
 			return false
 		})
@@ -285,6 +284,40 @@ func TestPrune_SeedContext_CountsMidWalkCompletionOnce(t *testing.T) {
 			t.Fatalf("total after mid-walk AddRun sweep = %d, want 50", got)
 		}
 	})
+}
+
+func TestPrune_SeedContext_RetainsFailedRemovalBytes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("read-only directory unlink failure requires non-root POSIX permissions")
+	}
+	dir := t.TempDir()
+	writeHookLogs(t, dir, 10, 0, 100, 0)
+	writeHookLogs(t, dir, 20, 0, 120, 0)
+	p := newPruner(dir, 100, log.New(&bytes.Buffer{}, "", 0))
+
+	triggered := false
+	p.SetActiveCheck(func(k groupKey) bool {
+		if k.eventID == 20 && !triggered {
+			triggered = true
+			// Deny unlink in dir so the mid-seed sweep fails to delete 10.0.out;
+			// its bytes remain on disk and must stay accounted in p.Total().
+			if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // G302: owner-only read/traverse directory mode in test TempDir
+				t.Errorf("chmod read-only: %v", err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: restore owner-only directory mode for TempDir cleanup
+			p.AddRun(groupKey{eventID: 20, hookIndex: 0}, 120, 0, nil)
+		}
+		return false
+	})
+
+	if err := p.SeedContext(t.Context()); err != nil {
+		t.Fatalf("SeedContext: %v", err)
+	}
+	assertRetained(t, filepath.Join(dir, "10.0.out"))
+	assertRetained(t, filepath.Join(dir, "20.0.out"))
+	if got := p.Total(); got != 220 {
+		t.Fatalf("total after failed mid-seed removal = %d, want 220", got)
+	}
 }
 
 func mustWrite(t *testing.T, path string, n int) {

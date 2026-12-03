@@ -94,6 +94,55 @@ func TestDispatcher_New_DefersPrunerSeedUntilExplicitCall(t *testing.T) {
 	require.Equal(t, int64(300), d.pruner.Total(), "SeedPruner must total pre-existing output files")
 }
 
+func TestDispatcher_SeedPruner_BlockedAppendDoesNotDoubleCount(t *testing.T) {
+	root := t.TempDir()
+	const dbHash = "blockappend01"
+	outputDir := filepath.Join(root, "hooks", dbHash, "output")
+	require.NoError(t, os.MkdirAll(outputDir, 0o700))
+	mustWrite(t, filepath.Join(outputDir, "10.0.out"), 50)
+	mustWrite(t, filepath.Join(outputDir, "20.0.out"), 80)
+
+	cfg := defaultConfig()
+	cfg.OutputDiskCap = 150
+	deps := DispatcherDeps{
+		DBHash:      dbHash,
+		KataHome:    root,
+		DaemonLog:   log.New(&strings.Builder{}, "", 0),
+		Now:         time.Now,
+		GraceWindow: dispatcherTestGraceWindow,
+	}
+	d, err := New(LoadedConfig{Config: cfg}, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { cleanupDispatcher(t, d) })
+
+	// Mark group 20.0 active and hold appender.mu so AppendRun blocks in
+	// runs.jsonl recording while SeedPruner finishes its entire walk.
+	key := groupKey{eventID: 20, hookIndex: 0}
+	d.active.Store(key, struct{}{})
+	d.appender.mu.Lock()
+	appendDone := make(chan struct{})
+	go func() {
+		defer close(appendDone)
+		d.runDeps().AppendRun(runRecord{
+			EventID:     20,
+			HookIndex:   0,
+			StdoutBytes: 80,
+		})
+	}()
+
+	d.SeedPruner(t.Context())
+	require.Equal(t, int64(50), d.pruner.Total(), "SeedPruner must skip active group 20.0 while Append blocks")
+
+	d.appender.mu.Unlock()
+	<-appendDone
+
+	// 50 + 80 = 130 <= 150: both files must remain and total must match disk.
+	assertRetained(t, filepath.Join(outputDir, "10.0.out"))
+	assertRetained(t, filepath.Join(outputDir, "20.0.out"))
+	require.Equal(t, int64(130), d.pruner.Total())
+	require.False(t, d.isGroupActive(key), "active marker must be cleared after AppendRun finishes")
+}
+
 // newTestHook builds a ResolvedHook that runs the hookprobe binary with the
 // given args and the production event matcher.
 func newTestHook(t *testing.T, event string, args ...string) ResolvedHook {

@@ -491,14 +491,17 @@ func (d *Dispatcher) runDeps() runDeps {
 		Comment:     d.deps.CommentResolver,
 		Alias:       d.deps.AliasResolver,
 		AppendRun: func(r runRecord) {
-			// Drop the active marker BEFORE asking the pruner whether to
-			// sweep so MaybeSweep can prune the just-finished group too.
+			// Record runs.jsonl while the group stays active, then clear the
+			// active marker under pruner.mu inside AddRun so SeedContext cannot
+			// walk the files and finish before AddRun accounts for them, while
+			// MaybeSweep still sees the finished group as eligible for pruning.
 			// The deferred cleanup in runOne acts as a safety net for panic
 			// paths that bypass AppendRun.
 			key := groupKey{eventID: r.EventID, hookIndex: r.HookIndex}
-			d.active.Delete(key)
 			d.appender.Append(r)
-			d.pruner.AddRun(key, r.StdoutBytes, r.StderrBytes)
+			d.pruner.AddRun(key, r.StdoutBytes, r.StderrBytes, func() {
+				d.active.Delete(key)
+			})
 		},
 		LogWorkingDirMissing: d.maybeLogWorkingDirMissing,
 	}

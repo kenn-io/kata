@@ -277,7 +277,7 @@ func storageMigrationLocked(ctx context.Context) bool {
 		return false
 	}
 	if isPostgresDSN(dsn) {
-		return postgresMigrationLocked(ctx)
+		return probePostgresLock(ctx, StorageInspector.PostgresMigrationLocked)
 	}
 	return SQLiteCutoverLockedForDSN(dsn)
 }
@@ -291,12 +291,6 @@ func probePostgresLock(ctx context.Context, check func(StorageInspector, context
 	defer cancel()
 	locked, err := check(inspector, probeCtx)
 	return err == nil && locked
-}
-
-func postgresMigrationLocked(ctx context.Context) bool {
-	return probePostgresLock(ctx, func(inspector StorageInspector, probeCtx context.Context) (bool, error) {
-		return inspector.PostgresMigrationLocked(probeCtx)
-	})
 }
 
 func profilePostgresMigrationLocked(ctx context.Context, profile config.LocalProfileConfig) bool {
