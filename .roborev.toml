@@ -58,9 +58,8 @@ Kata is a single-operator tool, not a public multi-tenant service. The default
 daemon API uses an owner-local Unix socket on Unix and loopback TCP on Windows.
 The default browser listener deliberately follows the established
 keyless-loopback convention: same-host processes and users are inside its
-ordinary UI trust boundary, but it never grants token administration. Remote
-mutable access is opt-in and follows the private-network bearer model described
-in AGENTS.md.
+ordinary UI trust boundary, but it never grants token administration. Remote mutable access is opt-in and follows the private-network bearer model
+described in `docs/operations/remote-daemon.md`.
 
 Non-loopback TCP starts only with `--insecure-readonly` and no token, a token
 plus `[auth].trust_private_network`, or the explicit
@@ -241,7 +240,7 @@ the build and packaging definitions (`.goreleaser.yaml`, `cmd/release-artifacts`
 `docker/release`, `docker-bake.hcl`), and `workflow-validation.yml` builds a
 GoReleaser snapshot in pull requests that touch them. Pushing a tag here
 publishes nothing. Flag a change that adds a local script or workflow that
-creates tags or publishes releases (AGENTS.md "Release PRs"). Renaming a
+creates tags or publishes releases (`docs/development/packaging.md#release-ownership`). Renaming a
 Homebrew archive breaks the tap updater's archive-name contract in
 `docs/development/packaging.md`; flag a rename without that coordination.
 
