@@ -2072,13 +2072,7 @@ func (r *Runner) runOnce(
 				return retry, true, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
 			}
 		}
-		sweepCtx, resets := db.WithFederationMoveResetCapture(ctx)
-		sweepErr := setAsideStalePendingClaims(sweepCtx, r.DB, spoke.binding.ProjectID, validateLease)
-		if onPulledEvents := r.pulledEventsCallback(drain); onPulledEvents != nil {
-			for _, reset := range resets.Resets {
-				onPulledEvents(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
-			}
-		}
+		sweepErr := r.sweepStalePendingClaims(ctx, spoke.binding.ProjectID, validateLease, drain)
 		if drain != nil {
 			drain.Release()
 		}
@@ -2176,16 +2170,6 @@ func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID
 	if err != nil {
 		return err
 	}
-	rejected := false
-	defer func() {
-		if rejected {
-			if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
-				err = errors.Join(err, leaseErr)
-				return
-			}
-			err = errors.Join(err, store.MaterializeFederatedProject(ctx, projectID))
-		}
-	}()
 	now := time.Now().UTC()
 	for _, request := range pending {
 		if !db.PendingClaimExpired(request, now) {
@@ -2197,9 +2181,33 @@ func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID
 		if err := store.RejectPendingClaim(ctx, request.RequestUID, "set aside: waited past limit", now); err != nil {
 			return err
 		}
-		rejected = true
 	}
 	return nil
+}
+
+func (r *Runner) sweepStalePendingClaims(ctx context.Context, projectID int64, validateLease func(context.Context) error, drain *activity.Lease) error {
+	err := setAsideStalePendingClaims(ctx, r.DB, projectID, validateLease)
+	requests, listErr := r.DB.ClaimCleanupRequests(ctx, projectID)
+	if listErr != nil || len(requests) == 0 {
+		return errors.Join(err, listErr)
+	}
+	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+		return errors.Join(err, leaseErr)
+	}
+	sweepCtx := db.WithClaimCleanupRequests(ctx, requests)
+	if rebuildErr := r.DB.MaterializeFederatedProject(sweepCtx, projectID); rebuildErr != nil {
+		return errors.Join(err, rebuildErr)
+	}
+	recovered, recoverErr := r.DB.ClaimCleanupResets(ctx, requests)
+	if recoverErr != nil {
+		return errors.Join(err, recoverErr)
+	}
+	if publish := r.pulledEventsCallback(drain); publish != nil {
+		for _, reset := range recovered {
+			publish(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
+		}
+	}
+	return errors.Join(err, r.DB.FinishClaimCleanup(ctx, requests))
 }
 
 // retryBlocked reports whether a retry schedule holds the spoke back from this

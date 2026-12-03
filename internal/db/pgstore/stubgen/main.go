@@ -160,6 +160,7 @@ var alreadyImplemented = map[string]bool{
 	"FederationBindingByProject":           true, // federation_control.go
 	"FederationEnrollmentTransactionFence": true, // federation_control.go
 	"FederationSyncStatusByProject":        true, // federation_control.go
+	"FinishClaimCleanup":                   true, // claims_pending.go
 	"FindActiveFederationEnrollment":       true, // federation_control.go
 	"ListFederationBindings":               true, // federation_control.go
 	"ListFederationSpokeNames":             true, // spoke_names.go
@@ -186,6 +187,8 @@ var alreadyImplemented = map[string]bool{
 	"AliasByIdentity":                      true, // aliases.go
 	"AddLabel":                             true, // labels.go
 	"AddLabelAndEvent":                     true, // labels.go
+	"ClaimCleanupRequests":                 true, // claims_pending.go
+	"ClaimCleanupResets":                   true, // claims_pending.go
 	"AcquireClaim":                         true, // claims_core.go
 	"AcquireIdempotencyLock":               true, // idempotency_lock.go
 	"ApplyClaimStatus":                     true, // claims_pending.go

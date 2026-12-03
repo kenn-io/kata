@@ -2092,3 +2092,15 @@ func (d *Store) CountPendingClaims(ctx context.Context, projectID int64) (int64,
 	}
 	return count, nil
 }
+
+func (d *Store) ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error) {
+	return db.ClaimCleanupRequests(ctx, d, projectID)
+}
+
+func (d *Store) FinishClaimCleanup(ctx context.Context, requests []string) error {
+	return db.FinishClaimCleanup(ctx, d, requests)
+}
+
+func (d *Store) ClaimCleanupResets(ctx context.Context, requests []string) ([]db.FederationProjectReset, error) {
+	return db.ClaimCleanupResets(ctx, d, requests)
+}
