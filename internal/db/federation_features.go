@@ -187,7 +187,8 @@ const RequiredEventFeaturesHeader = "X-Kata-Required-Event-Features"
 var ErrFederationNotEnabled = errors.New("project must be an enabled federation hub")
 
 // ErrFederationCursorAhead reports a spoke cursor beyond the hub's history.
-var ErrFederationCursorAhead = errors.New("this spoke is ahead of its hub, which may have been restored from an older backup")
+// A hub restore or an interrupted legacy replica reset can both cause it.
+var ErrFederationCursorAhead = errors.New("this spoke's cursor is ahead of its hub's history")
 
 // ErrUnsupportedEventFeatures prevents peers from consuming unknown event formats.
 var ErrUnsupportedEventFeatures = errors.New("unsupported event features; upgrade the federation peer")

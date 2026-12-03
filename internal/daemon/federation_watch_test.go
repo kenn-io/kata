@@ -143,8 +143,17 @@ func TestFederationCursorAheadHeldPoll(t *testing.T) {
 	cursor := f.cursor(t) + 100
 	poll := f.poll(t, cursor, "30")
 	require.Equal(t, http.StatusConflict, poll.status, "%s", poll.raw)
-	require.Contains(t, string(poll.raw), "federation_cursor_ahead")
-	require.Contains(t, string(poll.raw), "this spoke is ahead of its hub")
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Hint    string `json:"hint"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(poll.raw, &body), "%s", poll.raw)
+	assert.Equal(t, "federation_cursor_ahead", body.Error.Code)
+	assert.Equal(t, "this spoke's cursor is ahead of its hub's history", body.Error.Message)
+	assert.Equal(t, "If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.", body.Error.Hint)
 	require.Less(t, poll.elapsed, 10*time.Second)
 }
 

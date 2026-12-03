@@ -1902,7 +1902,7 @@ func issueSyncFederationConflict() error {
 
 func federationFeatureError(err error) error {
 	if errors.Is(err, db.ErrFederationCursorAhead) {
-		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "See the backup and restore guide to reconnect the spoke", nil)
+		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the hub was restored from a backup, reconnect the spoke as the backup and restore guide describes. If the hub is still replaying a replica reset, let the hub complete a successful sync, then retry.", nil)
 	}
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
 		return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(), "Upgrade the peer to support the required event features listed in this error", nil)
