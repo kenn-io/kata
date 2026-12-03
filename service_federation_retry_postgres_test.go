@@ -1,7 +1,6 @@
 package kata
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,23 +18,6 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv"
 )
-
-type federationRetryLog struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *federationRetryLog) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *federationRetryLog) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 type separateRunnerLeaseStore struct {
 	db.Storage
@@ -70,7 +51,7 @@ func TestServicePostgresFederationRecoversAfterLeaseRefusal(t *testing.T) {
 	hubBinding, err := hub.store.EnableProjectFederation(ctx, hubProject.ID, "example-user")
 	require.NoError(t, err)
 
-	var logs federationRetryLog
+	var logs testenv.SyncBuffer
 	credentials := newServiceFederationCredentialStore()
 	spoke, err := New(ctx, Config{
 		DSN: dsn, Postgres: PostgresConfig{Schema: "federation_retry", SchemaMode: PostgresSchemaBootstrap},

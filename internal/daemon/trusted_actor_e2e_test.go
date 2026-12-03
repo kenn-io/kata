@@ -1,14 +1,12 @@
 package daemon_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 // startTrustedProxyTestServer pre-binds a loopback TCP listener, then builds a
@@ -63,27 +62,6 @@ type bearerProxyOpts struct {
 	RequireTokenIdentity bool
 }
 
-// syncBuffer is a goroutine-safe bytes.Buffer wrapper for capturing slog
-// output. The slog handler writes from the request goroutine while the test
-// reads from the test goroutine, so the raw bytes.Buffer's unsynchronized
-// access would race under -race.
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // startBearerProxyTestServer is the sibling of startTrustedProxyTestServer
 // that also wires bearer auth. The two layers stack in production: requireBearer
 // runs first and admits/refuses; withTrustedProxyActor runs second and
@@ -93,13 +71,13 @@ func (b *syncBuffer) String() string {
 // mint DB tokens against the same store the daemon resolves through), and a
 // log capture so tests can assert on the slog warning emitted when a
 // trusted-proxy header overwrites an upstream bearer-derived principal.
-func startBearerProxyTestServer(t *testing.T, headerName string, auth bearerProxyOpts) (*httptest.Server, *sqlitestore.Store, *syncBuffer) {
+func startBearerProxyTestServer(t *testing.T, headerName string, auth bearerProxyOpts) (*httptest.Server, *sqlitestore.Store, *testenv.SyncBuffer) {
 	t.Helper()
 	l, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
 	d := openTestDB(t)
-	logs := &syncBuffer{}
+	logs := &testenv.SyncBuffer{}
 	cfg := daemon.ServerConfig{
 		DB:        d.db,
 		StartedAt: d.now,

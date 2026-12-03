@@ -12,7 +12,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -24,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestFederationRunnerAppliesHubEventsBeforeItsNextInterval(t *testing.T) {
@@ -111,14 +111,7 @@ func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) 
 // debugLog collects the default logger's records, debug level included,
 // written from the runner's goroutines.
 type debugLog struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (l *debugLog) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.buf.Write(p)
+	testenv.SyncBuffer
 }
 
 // captureDebugLog sends the default logger to a debugLog at debug level until
@@ -147,10 +140,8 @@ type hubPoll struct {
 // hubPolls returns, in order, the plain polls that passes logged.
 func (l *debugLog) hubPolls(t *testing.T) []hubPoll {
 	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	var polls []hubPoll
-	for line := range bytes.Lines(l.buf.Bytes()) {
+	for line := range bytes.Lines([]byte(l.String())) {
 		var record struct {
 			Level     string `json:"level"`
 			Msg       string `json:"msg"`
