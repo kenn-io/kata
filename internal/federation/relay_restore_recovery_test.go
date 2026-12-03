@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -176,6 +177,125 @@ func TestRelayRestoreDuringPush(t *testing.T) {
 			require.NoError(t, err)
 			_, err = root.store.IssueByUID(t.Context(), b.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
+		})
+	}
+}
+
+func TestRelayRestoreWithExistingQuarantine(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			backup := collectPreparedRelayBackupRecords(t, root.store)
+			_, _, err := relay.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Relay edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			binding, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			_, err = relay.store.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: relay.project.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{relay.project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
+			require.NoError(t, err)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(t.Context(), backup, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			require.ErrorContains(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential), "root hub lost")
+			binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.True(t, binding.RelayConfig.UpstreamRestored)
+			active, err := relay.store.ActiveFederationQuarantinesByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.Len(t, active, 1)
+		})
+	}
+}
+
+func TestRelayLostAcceptanceResponseDoesNotLookLikeRestore(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			original := *root.handler.Load()
+			lost := false
+			intercepted := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !lost && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/federation/relay:accept") {
+					raw, err := io.ReadAll(r.Body)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					r.Body = io.NopCloser(bytes.NewReader(raw))
+					var batch db.RelayBatch
+					if json.Unmarshal(raw, &batch) == nil && batch.Stream == db.RelayStreamEvent && len(batch.Envelopes) > 0 {
+						recorder := httptest.NewRecorder()
+						original.ServeHTTP(recorder, r)
+						if recorder.Code != http.StatusOK {
+							w.WriteHeader(recorder.Code)
+							_, _ = w.Write(recorder.Body.Bytes())
+							return
+						}
+						lost = true
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+				}
+				original.ServeHTTP(w, r)
+			}))
+			root.handler.Store(&intercepted)
+			issue, event, err := relay.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Relay edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.Error(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential))
+			require.True(t, lost)
+			require.NoError(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential))
+			binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.False(t, binding.RelayConfig.UpstreamRestored)
+			_, err = root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			events, err := root.store.EventsByUIDs(t.Context(), root.project.ID, []string{event.UID})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
+		})
+	}
+}
+
+func TestRelayRestoreRecoversChildEdit(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			child := newRelayMatrixNode(t, backend, "child-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			enrollRelayMatrixReplica(t, relay, child, "child-project", true)
+			syncRelayMatrixNode(t, child)
+			backup := collectPreparedRelayBackupRecords(t, root.store)
+			issue, event, err := child.store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: child.project.ID, Title: "Child edit", Author: child.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, child)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, child)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(t.Context(), backup, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			binding, err := relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential), "root hub lost")
+			binding, err = relay.store.FederationBindingByProject(t.Context(), relay.project.ID)
+			require.NoError(t, err)
+			require.NoError(t, federation.SyncFederationOnce(t.Context(), relay.store, binding, relay.credential))
+			syncRelayMatrixNode(t, child)
+			_, err = root.store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			events, err := root.store.EventsByUIDs(t.Context(), root.project.ID, []string{event.UID})
+			require.NoError(t, err)
+			require.Len(t, events, 1)
 		})
 	}
 }
