@@ -225,9 +225,7 @@
     daemonFetch,
     rejectCredentialsAndRequireAuthentication,
   )
-  // Reaches the daemon serving this page even while a roster daemon is
-  // selected, for routes the daemon switcher never forwards.
-  const pageDaemonFetch = createCredentialedFetch(
+  const searchSettingsPostFetch = createCredentialedFetch(
     undefined,
     fetch,
     rejectCredentialsAndRequireAuthentication,
@@ -624,19 +622,11 @@
     const result = await orvalFetch<listUIFoldersResponse>(
       getListUIFoldersUrl(path === undefined ? undefined : { path }),
       { method: 'GET' },
-      pageDaemonFetch,
+      searchSettingsPostFetch,
     )
     if (result.status !== 200)
       throw new Error(result.data?.error?.message || "Can't open this folder.")
     return result.data
-  }
-
-  const repositoryLinkErrors: Record<string, string> = {
-    project_binding_conflict: 'This repository is set up for a different project.',
-    project_alias_conflict: 'This repository is already linked to a different project.',
-    project_archived: 'A removed project has this name. Choose another name.',
-    gitignore_update_failed:
-      'The repository is linked, but .kata.local.toml could not be added to .gitignore. Fix .gitignore, then retry.',
   }
 
   // The daemon switcher refuses folder paths, so linking goes to the page's
@@ -652,17 +642,13 @@
           headers: { ...Object.fromEntries(context.headers), 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         },
-        pageDaemonFetch,
+        searchSettingsPostFetch,
       )
       if (result.status === 200) linked = result.data.project
       return result
     })
     if (!accepted || !linked) {
-      const message =
-        mutationState.kind === 'domain-error' ? repositoryLinkErrors[mutationState.code] : undefined
-      throw new Error(
-        message ?? mutationMessage(mutationState) ?? 'Could not link this repository.',
-      )
+      throw new Error(mutationMessage(mutationState) ?? 'Could not link this repository.')
     }
     return linked.uid
   }
@@ -1607,7 +1593,7 @@
     {#if authority?.snapshot && mode === 'ready'}
       <AppShell
         {syncRefreshGeneration}
-        searchSettingsPostFetch={pageDaemonFetch}
+        {searchSettingsPostFetch}
         route={acceptedRoute ?? route}
         requestedRoute={route !== acceptedRoute ? route : undefined}
         onSearchEmpty={() => reportOutcome('search_empty')}

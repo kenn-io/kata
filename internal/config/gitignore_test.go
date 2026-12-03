@@ -11,30 +11,34 @@ import (
 	"go.kenn.io/kata/internal/config"
 )
 
-func TestEnsureGitignoreEntryOverridesExactNegation(t *testing.T) {
-	dir := t.TempDir()
-	var env []string
-	for _, item := range os.Environ() {
-		if !strings.HasPrefix(item, "GIT_") {
-			env = append(env, item)
-		}
+func TestEnsureGitignoreEntryOverridesNegation(t *testing.T) {
+	for _, negation := range []string{"!.kata.local.toml", "!.kata.local.*"} {
+		t.Run(negation, func(t *testing.T) {
+			dir := t.TempDir()
+			var env []string
+			for _, item := range os.Environ() {
+				if !strings.HasPrefix(item, "GIT_") {
+					env = append(env, item)
+				}
+			}
+			env = append(env, "GIT_CONFIG_GLOBAL="+filepath.Join(dir, "gitconfig"), "GIT_CONFIG_NOSYSTEM=1")
+			git := func(args ...string) error {
+				cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // The directory and arguments are test fixtures.
+				cmd.Env = env
+				return cmd.Run()
+			}
+			require.NoError(t, git("init", "--quiet"))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".kata.local.toml\n"+negation+"\n"), 0o600))
+			err := git("check-ignore", "--no-index", "-q", ".kata.local.toml")
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr)
+			require.Equal(t, 1, exitErr.ExitCode())
+			_, err = config.EnsureGitignoreEntry(dir, ".kata.local.toml")
+			require.NoError(t, err)
+			require.NoError(t, git("check-ignore", "--no-index", "-q", ".kata.local.toml"))
+			changed, err := config.EnsureGitignoreEntry(dir, ".kata.local.toml")
+			require.NoError(t, err)
+			require.False(t, changed)
+		})
 	}
-	env = append(env, "GIT_CONFIG_GLOBAL="+filepath.Join(dir, "gitconfig"), "GIT_CONFIG_NOSYSTEM=1")
-	git := func(args ...string) error {
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // The directory and arguments are test fixtures.
-		cmd.Env = env
-		return cmd.Run()
-	}
-	require.NoError(t, git("init", "--quiet"))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"), []byte(".kata.local.toml\n!.kata.local.toml\n"), 0o600))
-	err := git("check-ignore", "--no-index", "-q", ".kata.local.toml")
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, err, &exitErr)
-	require.Equal(t, 1, exitErr.ExitCode())
-	_, err = config.EnsureGitignoreEntry(dir, ".kata.local.toml")
-	require.NoError(t, err)
-	require.NoError(t, git("check-ignore", "--no-index", "-q", ".kata.local.toml"))
-	changed, err := config.EnsureGitignoreEntry(dir, ".kata.local.toml")
-	require.NoError(t, err)
-	require.False(t, changed)
 }

@@ -941,7 +941,9 @@ without disclosing the provider's raw diagnostic text.
 ## Browser UI endpoints
 
 The daemon serves the production browser application and its canonical routes
-from the same origin as the API. The daemon publishes browser endpoints in OpenAPI:
+from the same origin as the API. Browser reads use two native projection
+endpoints published in OpenAPI, and the daemon also publishes a launch-target
+endpoint there:
 
 - `GET /api/v1/ui/snapshot` returns one coherent catalog, collection, optional
   selected detail/history/graph projection, capability envelope, durable event

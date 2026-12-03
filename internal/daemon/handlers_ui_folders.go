@@ -45,8 +45,7 @@ func registerUIFoldersHandler(humaAPI huma.API) {
 		for _, entry := range entries {
 			child := filepath.Join(path, entry.Name())
 			if !entry.IsDir() {
-				// Zero can mean a regular file or an unknown type.
-				if entry.Type() != 0 && entry.Type()&os.ModeSymlink == 0 {
+				if entry.Type()&os.ModeSymlink == 0 {
 					continue
 				}
 				info, err := os.Stat(child)

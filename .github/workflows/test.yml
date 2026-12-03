@@ -720,24 +720,22 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # Rebalance if a CLI shard takes longer than the remaining-package leg.
+      # G-S uses measured Windows root-test times. Rebalance if a CLI shard
+      # takes longer than the remaining-package leg. Both CLI selectors derive
+      # from the single Bash pattern below.
       matrix:
         include:
           - name: Windows
             timeout: 25
             cli: false
-          - name: Windows CLI (A-D)
+          - name: Windows CLI (G-S)
+            timeout: 21
+            cli: true
+            shard: G-S
+          - name: Windows CLI (A-F, T-Z, and fuzz/examples)
             timeout: 23
             cli: true
-            shard: A-D
-          - name: Windows CLI (E-M)
-            timeout: 23
-            cli: true
-            shard: E-M
-          - name: Windows CLI (N-Z and fuzz/examples)
-            timeout: 23
-            cli: true
-            shard: N-Z
+            shard: complement
 
     steps:
       - name: Check out repository
@@ -811,11 +809,10 @@ jobs:
           KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           TEST_SHARD: ${{ matrix.shard }}
         run: |
-          case "$TEST_SHARD" in
-            A-D) TEST_RUN='^Test[A-D]'; TEST_SKIP='' ;;
-            E-M) TEST_RUN='^Test[E-M]'; TEST_SKIP='' ;;
-            N-Z) TEST_RUN='.'; TEST_SKIP='^Test[A-M]' ;;
-          esac
+          shard_pattern='^Test[G-S]'
+          TEST_RUN="$shard_pattern"
+          TEST_SKIP=''
+          if [[ "$TEST_SHARD" == complement ]]; then TEST_RUN='.'; TEST_SKIP="$shard_pattern"; fi
           env -u KATA_AUTH_TOKEN go tool gotestsum --format pkgname-and-test-fails --format-icons text \
             --jsonfile "gotestsum/windows-cli-$TEST_SHARD.json" --rerun-fails=2 \
             --rerun-fails-report "gotestsum/windows-cli-$TEST_SHARD-reruns.txt" \

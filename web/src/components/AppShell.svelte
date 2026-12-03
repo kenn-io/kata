@@ -799,7 +799,7 @@
 {#snippet addRepositoryButton()}
   <button
     type="button"
-    class="soft-button"
+    class="accent-button"
     aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
     aria-describedby={projectCreationBlockedReason ? createProjectReasonID : undefined}
     onclick={openAddRepository}
@@ -1268,7 +1268,9 @@
   }
 
   :global(.no-projects .kit-empty-state__actions) {
-    gap: var(--space-3);
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-4);
   }
 
   .daemon-fallback-status {
@@ -1319,25 +1321,7 @@
     filter: brightness(1.08);
   }
 
-  .soft-button {
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    height: 28px;
-    padding: 0 var(--space-5);
-    font: inherit;
-    font-size: var(--font-size-md);
-    font-weight: 600;
-    line-height: 16px;
-  }
-
-  .soft-button:hover:not([aria-disabled='true']) {
-    background: var(--bg-surface-hover);
-  }
-
-  .accent-button[aria-disabled='true'],
-  .soft-button[aria-disabled='true'] {
+  .accent-button[aria-disabled='true'] {
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
   }

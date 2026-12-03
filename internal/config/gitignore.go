@@ -7,30 +7,25 @@ import (
 	"strings"
 )
 
-// HasGitignoreEntry reports whether an exact entry follows any exact negation.
+// HasGitignoreEntry reports whether the last non-blank line is the entry.
 func HasGitignoreEntry(data []byte, entry string) bool {
-	found := false
+	last := ""
 	for line := range strings.SplitSeq(string(data), "\n") {
-		switch strings.TrimSpace(line) {
-		case entry:
-			found = true
-		case "!" + entry:
-			found = false
+		if strings.TrimSpace(line) != "" {
+			last = line
 		}
 	}
-	return found
+	return last == entry
 }
 
 // EnsureGitignoreEntry appends a single line to <dir>/.gitignore if the entry
-// is not already present. It creates the file if absent and returns whether the
-// file changed. Re-running on a file that already lists the entry is a no-op.
+// is not the last non-blank line. It creates the file if absent and returns
+// whether the file changed.
 func EnsureGitignoreEntry(dir, entry string) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")
 	existing, err := os.ReadFile(path) //nolint:gosec
 	switch {
 	case err == nil:
-		// Walk lines so we don't false-match a substring inside a longer
-		// pattern (e.g. ".kata.local.toml.bak").
 		if HasGitignoreEntry(existing, entry) {
 			return false, nil
 		}
