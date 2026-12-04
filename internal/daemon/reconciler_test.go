@@ -929,6 +929,11 @@ func TestReconcilerLogsIndexingFailure(t *testing.T) {
 	r.markError(errors.New("unexpected index failure"))
 	require.Contains(t, logs.String(), "unexpected index failure")
 	require.Equal(t, "Kata couldn't finish preparing search for an unknown reason.", r.Health().FailureCause)
+
+	logs.Reset()
+	r.markError(fmt.Errorf("indexing: %w", &embedding.CredentialError{Reason: "no embedding API key"}))
+	require.NotContains(t, logs.String(), "no embedding API key")
+	require.Equal(t, "Embedding credentials need attention.", r.Health().FailureCause)
 }
 
 func TestReconcilerStorageAndQuotaCauses(t *testing.T) {
