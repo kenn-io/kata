@@ -3,7 +3,10 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -36,7 +39,7 @@ var inPlaceUpgrades = []struct {
 	{53, 54, nil, nil, nil, nil},
 	{54, 55, nil, nil, nil, nil},
 	{55, 56, nil, nil, nil, nil},
-	{56, 57, nil, nil, nil, []string{"cron_runs"}},
+	{56, 57, nil, []string{"idx_cron_runs_project_skipped"}, nil, []string{"cron_runs"}},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -147,11 +150,17 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 
 // rebuildTable replaces name with its canonical DDL, keeping all rows, the
 // AUTOINCREMENT sequence, and the table's indexes that are still canonical.
-// No other table references a rebuilt table, so renaming it aside is safe.
+// It refuses a table that another table's foreign key, a trigger or a view
+// references, because renaming the table aside would rewrite or break those
+// references, and a table whose columns differ from the canonical ones, because
+// the copy is by column name.
 func rebuildTable(ctx context.Context, tx *sql.Tx, name string, tables, indexes map[string]string) error {
 	ddl, ok := tables[name]
 	if !ok {
 		return fmt.Errorf("canonical table %s is missing", name)
+	}
+	if err := refuseReferencedTable(ctx, tx, name); err != nil {
+		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name`, name)
 	if err != nil {
@@ -184,7 +193,11 @@ func rebuildTable(ctx context.Context, tx *sql.Tx, name string, tables, indexes 
 	if _, err := tx.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("rebuild table %s: %w", name, err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+name+` SELECT * FROM `+old); err != nil { //nolint:gosec // name comes from the fixed inPlaceUpgrades list; no value enters SQL.
+	columns, err := sameColumns(ctx, tx, name, old)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+name+`(`+columns+`) SELECT `+columns+` FROM `+old); err != nil { //nolint:gosec // name comes from the fixed inPlaceUpgrades list and columns from the canonical table; no value enters SQL.
 		return fmt.Errorf("copy rows of %s: %w", name, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name=?`, name); err != nil {
@@ -206,6 +219,73 @@ func rebuildTable(ctx context.Context, tx *sql.Tx, name string, tables, indexes 
 		}
 	}
 	return nil
+}
+
+// refuseReferencedTable errors when a foreign key of another table, a trigger
+// or a view refers to name. Matching trigger and view text by name is
+// deliberately conservative.
+func refuseReferencedTable(ctx context.Context, tx *sql.Tx, name string) error {
+	var referrer string
+	err := tx.QueryRowContext(ctx, `SELECT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+WHERE m.type='table' AND m.name<>?1 AND lower(f."table")=lower(?1) LIMIT 1`, name).Scan(&referrer)
+	if err == nil {
+		return fmt.Errorf("cannot rebuild table %s: table %s has a foreign key to it", name, referrer)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check foreign keys to %s: %w", name, err)
+	}
+	var kind string
+	err = tx.QueryRowContext(ctx, `SELECT type||' '||name FROM sqlite_master
+WHERE type IN ('trigger','view') AND (lower(tbl_name)=lower(?1) OR instr(lower(sql), lower(?1))>0) LIMIT 1`, name).Scan(&kind)
+	if err == nil {
+		return fmt.Errorf("cannot rebuild table %s: %s references it", name, kind)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check triggers and views on %s: %w", name, err)
+	}
+	return nil
+}
+
+// tableColumns lists a table's columns in order.
+func tableColumns(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
+	if err != nil {
+		return nil, fmt.Errorf("list columns of %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var columns []string
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return nil, fmt.Errorf("read column of %s: %w", table, err)
+		}
+		columns = append(columns, column)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list columns of %s: %w", table, err)
+	}
+	return columns, nil
+}
+
+// sameColumns returns the canonical table's quoted column list after checking
+// that the old table has exactly those columns.
+func sameColumns(ctx context.Context, tx *sql.Tx, name, old string) (string, error) {
+	want, err := tableColumns(ctx, tx, name)
+	if err != nil {
+		return "", err
+	}
+	have, err := tableColumns(ctx, tx, old)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(want)), slices.Sorted(slices.Values(have))) {
+		return "", fmt.Errorf("cannot rebuild table %s: its columns %v differ from the canonical columns %v", name, have, want)
+	}
+	quoted := make([]string, len(want))
+	for i, column := range want {
+		quoted[i] = `"` + column + `"`
+	}
+	return strings.Join(quoted, ","), nil
 }
 
 // canonicalSQL reads the canonical schema's table and index DDL by name.

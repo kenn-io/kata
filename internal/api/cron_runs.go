@@ -91,10 +91,10 @@ type ObserveCronRunResponse struct {
 // CronRunsRequest selects a bounded project-scoped history page.
 type CronRunsRequest struct {
 	CronProjectRequest
-	JobUID    string `query:"job_uid"`
-	Status    string `query:"status" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with this status"`
-	Limit     int    `query:"limit" minimum:"0" maximum:"100"`
-	BeforeUID string `query:"before_uid"`
+	JobUID    string   `query:"job_uid"`
+	Statuses  []string `query:"status,explode" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`
+	Limit     int      `query:"limit" minimum:"0" maximum:"100"`
+	BeforeUID string   `query:"before_uid"`
 }
 
 // CronRunsResponse returns evidence and an optional ordinary page cursor.

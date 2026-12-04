@@ -236,7 +236,7 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	 EXISTS(SELECT 1 FROM events WHERE project_id=p.id AND type LIKE 'cron.%'))),
  EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND p.name<>$2 AND EXISTS(
   SELECT 1 FROM events e WHERE e.project_id=p.id AND e.type='issue.moved')),
- EXISTS(SELECT 1 FROM cron_runs r JOIN projects p ON p.id=r.project_id WHERE p.uid=$1 AND r.status='skipped')`, projectUID, SystemProjectName).Scan(&cronPresent, &issueMoved, &skippedRun)
+ EXISTS(SELECT 1 FROM cron_runs r WHERE r.project_id=(SELECT id FROM projects WHERE uid=$1) AND r.status='skipped')`, projectUID, SystemProjectName).Scan(&cronPresent, &issueMoved, &skippedRun)
 	if err != nil {
 		return "", err
 	}
@@ -445,7 +445,7 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 			}
 			out.Binding = binding
 		}
-		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil {
+		if RequireEventFeatures(in.Features, SupportedEventFeatures) != nil {
 			if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
 				return out, err
 			}

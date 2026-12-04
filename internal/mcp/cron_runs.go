@@ -16,10 +16,10 @@ import (
 // CronRunsInput requests a bounded project history page.
 type CronRunsInput struct {
 	CronProjectInput
-	Limit     *int64 `json:"limit,omitempty" jsonschema:"Results from 1 through 100; omit for 20"`
-	BeforeUID string `json:"before_uid,omitempty" jsonschema:"next_before_uid from the preceding page"`
-	JobUID    string `json:"job_uid,omitempty"`
-	Status    string `json:"status,omitempty" jsonschema:"List only runs with this status: running, succeeded, failed, cancelled, unknown or skipped"`
+	Limit     *int64   `json:"limit,omitempty" jsonschema:"Results from 1 through 100; omit for 20"`
+	BeforeUID string   `json:"before_uid,omitempty" jsonschema:"next_before_uid from the preceding page"`
+	JobUID    string   `json:"job_uid,omitempty"`
+	Status    []string `json:"status,omitempty" jsonschema:"List only runs with any of these statuses: running, succeeded, failed, cancelled, unknown or skipped; omit for all"`
 }
 
 // CronRunObserveInput reports evidence, without process execution authority.
@@ -67,12 +67,15 @@ func (h toolHandlers) cronRuns(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 			return nil, generated.ListCronRunsResponse{}, err
 		}
 	}
-	var status *generated.ListCronRunsQueryStatus
-	if in.Status != "" {
-		value := generated.ListCronRunsQueryStatus(in.Status)
+	var status []generated.ListCronRunsQueryStatus
+	for _, raw := range compactStrings(in.Status) {
+		value := generated.ListCronRunsQueryStatus(raw)
 		if value.Validate() != nil {
-			return nil, generated.ListCronRunsResponse{}, errors.New("status must be one of running, succeeded, failed, cancelled, unknown, skipped")
+			return nil, generated.ListCronRunsResponse{}, errors.New("status must be any of running, succeeded, failed, cancelled, unknown, skipped")
 		}
+		status = append(status, value)
+	}
+	if len(status) > 0 {
 		supported, err := h.daemonSupportsAPIVersion(ctx, cron.APIVersionRunStatusFilter)
 		if err != nil {
 			return nil, generated.ListCronRunsResponse{}, err
@@ -80,7 +83,6 @@ func (h toolHandlers) cronRuns(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		if !supported {
 			return nil, generated.ListCronRunsResponse{}, fmt.Errorf("cron run status filter requires daemon API %s or newer", cron.APIVersionRunStatusFilter)
 		}
-		status = &value
 	}
 	p, err := h.createTarget(ctx, in.Project)
 	if err != nil {

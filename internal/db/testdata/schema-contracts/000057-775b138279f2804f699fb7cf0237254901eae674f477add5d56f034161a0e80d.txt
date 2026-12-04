@@ -1,0 +1,1 @@
+Allow the skipped cron run status by dropping the cron_runs status constraint, and index skipped runs per project.

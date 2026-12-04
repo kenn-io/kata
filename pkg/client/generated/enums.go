@@ -930,7 +930,6 @@ func (s ShowIssueByUIDQueryKind) Validate() error {
 	}
 }
 
-// ListCronRunsQueryStatus List only runs with this status
 type ListCronRunsQueryStatus string
 
 const (

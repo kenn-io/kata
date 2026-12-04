@@ -122,9 +122,13 @@ func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error
 		args = append(args, in.JobUID)
 		query += fmt.Sprintf(" AND job_uid=$%d", len(args))
 	}
-	if in.Status != "" {
-		args = append(args, in.Status)
-		query += fmt.Sprintf(" AND status=$%d", len(args))
+	if len(in.Statuses) > 0 {
+		slots := make([]string, len(in.Statuses))
+		for i, status := range in.Statuses {
+			args = append(args, status)
+			slots[i] = fmt.Sprintf("$%d", len(args))
+		}
+		query += " AND status IN (" + strings.Join(slots, ",") + ")"
 	}
 	if in.BeforeUID != "" {
 		if !cronUID(in.BeforeUID) {
@@ -252,6 +256,9 @@ func continueCronRun(value *CronRun, current CronRun, in ObserveCronRun, request
 	if sameCronRunEvidence(current, *value) {
 		return true, nil
 	}
+	if cronRunStatusFinal(current.Status, value.Status) {
+		return false, ErrCronConflict
+	}
 	if in.ExpectedRevision != current.Revision {
 		return false, ErrCronConflict
 	}
@@ -348,6 +355,14 @@ func writeCronRunRow(ctx context.Context, tx *sql.Tx, value CronRun, fresh bool,
 	}
 	return requireOneCronRow(changed)
 }
+
+// cronRunStatusFinal reports a status change that skipped runs forbid: a run
+// is skipped from its creation and stays so, so no existing run becomes
+// skipped and a skipped run never takes another status.
+func cronRunStatusFinal(from, to string) bool {
+	return from != to && (from == "skipped" || to == "skipped")
+}
+
 func sameCronRunEvidence(a, b CronRun) bool {
 	return a.Status == b.Status && reflect.DeepEqual(a.Summary, b.Summary) && sameOptionalTime(a.StartedAt, b.StartedAt) && sameOptionalTime(a.EndedAt, b.EndedAt)
 }

@@ -869,6 +869,29 @@ func TestCronCLIRunListStatus(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(raw), &page))
 	require.Len(t, page.Runs, 1)
 	require.Equal(t, skipped, page.Runs[0].UID)
+
+	list := func(args ...string) []string {
+		t.Helper()
+		raw, _, err := executeCronCLI(t, env.URL, nil, append([]string{"run", "list"}, args...)...)
+		require.NoError(t, err)
+		var page struct {
+			Runs []api.CronRun `json:"runs"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &page))
+		ids := []string{}
+		for _, run := range page.Runs {
+			ids = append(ids, run.UID)
+		}
+		return ids
+	}
+	newestFirst := []string{other, skipped}
+	require.Equal(t, newestFirst, list("--status", "skipped", "--status", "running"))
+	require.Equal(t, newestFirst, list("--status", "skipped,running", "--job-uid", job.UID))
+	require.Equal(t, []string{skipped}, list("--status", "skipped,running", "--job-uid", job.UID, "--before-uid", other))
+	require.Empty(t, list("--status", "failed,cancelled", "--job-uid", job.UID))
+
+	_, _, err = executeCronCLI(t, env.URL, nil, "run", "list", "--status", "skipped,bogus")
+	require.ErrorContains(t, err, `--status "bogus" must be one of`)
 }
 
 func TestCronCLIRunListStatusRequiresAPI082(t *testing.T) {

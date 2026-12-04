@@ -2,6 +2,7 @@ package sqlitestore_test
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,7 +54,7 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	_, err = d.ExecContext(ctx, legacy)
 	require.NoError(t, err)
 	for name, statement := range fresh {
-		if name != "cron_runs" {
+		if name != "cron_runs" && name != "idx_cron_runs_project_skipped" {
 			_, err = d.ExecContext(ctx, statement)
 			require.NoError(t, err)
 		}
@@ -84,6 +85,7 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	assert.Equal(t, fresh, schemaEntries(ctx, t, d), "upgraded cron_runs and indexes match a fresh database")
 	assert.Contains(t, fresh, "idx_cron_runs_project_time")
 	assert.Contains(t, fresh, "idx_cron_runs_job_time")
+	assert.Contains(t, fresh, "idx_cron_runs_project_skipped", "a fresh database has the skipped-run index")
 
 	var count int
 	require.NoError(t, d.QueryRowContext(ctx, `SELECT COUNT(*) FROM cron_runs WHERE status IN ('running','failed')`).Scan(&count))
@@ -93,4 +95,66 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	var id int64
 	require.NoError(t, d.QueryRowContext(ctx, `SELECT id FROM cron_runs WHERE status='skipped'`).Scan(&id))
 	assert.Equal(t, int64(4), id, "the AUTOINCREMENT high-water mark survives the rebuild")
+}
+
+// stage56 returns a database path stamped schema 56 after prepare runs on it.
+func stage56(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Store)) string {
+	t.Helper()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	d, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_cron_runs_project_skipped`)
+	require.NoError(t, err)
+	prepare(ctx, d)
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='56' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	return path
+}
+
+// Contract: the rebuild refuses a cron_runs table that a foreign key, trigger
+// or view references, or whose columns are not the canonical ones, and leaves
+// the database at schema 56 with its rows.
+func TestUpgradeInPlaceRefusesUnsafeCronRunsRebuild(t *testing.T) {
+	cases := map[string]struct {
+		prepare func(ctx context.Context, d *sqlitestore.Store)
+		message string
+	}{
+		"foreign key": {func(ctx context.Context, d *sqlitestore.Store) {
+			_, err := d.ExecContext(ctx, `CREATE TABLE cron_run_notes (id INTEGER PRIMARY KEY, run_id INTEGER REFERENCES cron_runs(id))`)
+			require.NoError(t, err)
+		}, "foreign key"},
+		"trigger": {func(ctx context.Context, d *sqlitestore.Store) {
+			_, err := d.ExecContext(ctx, `CREATE TRIGGER cron_run_audit AFTER INSERT ON cron_runs BEGIN SELECT 1; END`)
+			require.NoError(t, err)
+		}, "trigger cron_run_audit"},
+		"view": {func(ctx context.Context, d *sqlitestore.Store) {
+			_, err := d.ExecContext(ctx, `CREATE VIEW cron_run_view AS SELECT uid FROM cron_runs`)
+			require.NoError(t, err)
+		}, "view cron_run_view"},
+		"extra column": {func(ctx context.Context, d *sqlitestore.Store) {
+			_, err := d.ExecContext(ctx, `ALTER TABLE cron_runs ADD COLUMN stray TEXT`)
+			require.NoError(t, err)
+		}, "differ from the canonical columns"},
+		"missing column": {func(ctx context.Context, d *sqlitestore.Store) {
+			_, err := d.ExecContext(ctx, `ALTER TABLE cron_runs DROP COLUMN summary_json`)
+			require.NoError(t, err)
+		}, "differ from the canonical columns"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			path := stage56(t, tc.prepare)
+			err := sqlitestore.UpgradeInPlace(ctx, path)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.message)
+			raw, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+			require.NoError(t, err)
+			defer func() { _ = raw.Close() }()
+			var version string
+			require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version))
+			assert.Equal(t, "56", version)
+		})
+	}
 }

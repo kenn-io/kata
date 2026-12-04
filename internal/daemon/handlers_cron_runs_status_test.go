@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,8 +52,8 @@ func TestCronRunListStatusFilter(t *testing.T) {
 		}
 		ids := []string{}
 		for _, run := range page.Runs {
-			if query != "" {
-				require.NotEqual(t, "running", run.Status)
+			if query == "?status=skipped" || strings.HasPrefix(query, "?status=skipped&limit") {
+				require.Equal(t, "skipped", run.Status)
 			}
 			ids = append(ids, run.UID)
 		}
@@ -81,4 +82,22 @@ func TestCronRunListStatusFilter(t *testing.T) {
 
 	status, _, _ = listed("?status=bogus")
 	require.Equal(t, http.StatusBadRequest, status)
+	status, _, _ = listed("?status=skipped&status=bogus")
+	require.Equal(t, http.StatusBadRequest, status)
+
+	both := "?job_uid=" + job.UID + "&status=skipped&status=running"
+	status, all, _ := listed("")
+	require.Equal(t, http.StatusOK, status)
+	status, ids, _ = listed(both)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, all, ids, "any-of statuses keep every matching run in newest-first order")
+	status, ids, _ = listed(both + "&before_uid=" + all[1])
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, all[2:], ids, "the cursor applies to the combined filter")
+	status, ids, _ = listed("?job_uid=" + job.UID + "&status=skipped,running")
+	require.Equal(t, http.StatusBadRequest, status, "the API takes repeated parameters, not a comma list")
+	require.Empty(t, ids)
+	status, ids, _ = listed("?job_uid=" + cronHTTPUID(t) + "&status=skipped&status=running")
+	require.Equal(t, http.StatusOK, status)
+	require.Empty(t, ids)
 }

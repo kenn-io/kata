@@ -165,18 +165,18 @@ type ListCronJobsQuery struct {
 type ListCronRunsQuery struct {
 	JobUID *string `json:"job_uid,omitempty"`
 
-	// Status List only runs with this status
-	Status    *ListCronRunsQueryStatus `json:"status,omitempty"`
-	Limit     *int64                   `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
-	BeforeUID *string                  `json:"before_uid,omitempty"`
+	// Status List only runs with any of these statuses; repeat the parameter for several
+	Status    []ListCronRunsQueryStatus `json:"status,omitempty"`
+	Limit     *int64                    `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeUID *string                   `json:"before_uid,omitempty"`
 }
 
 func (l ListCronRunsQuery) Validate() error {
 	var errors runtime.ValidationErrors
-	if l.Status != nil {
-		if v, ok := any(l.Status).(runtime.Validator); ok {
+	for i, item := range l.Status {
+		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
-				errors = errors.Append("Status", err)
+				errors = errors.Append(fmt.Sprintf("Status[%d]", i), err)
 			}
 		}
 	}

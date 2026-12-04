@@ -2,6 +2,8 @@ package tui
 
 import (
 	"encoding/json/v2"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -112,4 +114,31 @@ func TestCronJobRecordRefusesDefinitionsItWouldDrop(t *testing.T) {
 	_, err := decodeCronJobRecord([]byte(body))
 	require.ErrorContains(t, err, "newer_member")
 	require.ErrorContains(t, err, "newer kata")
+}
+
+func TestCronClientRunFetchFiltersSkippedOnlyOnCapableDaemons(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		want    []string
+	}{
+		{"0.82.0", []string{"running", "succeeded", "failed", "cancelled", "unknown"}},
+		{"0.81.0", nil},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			var got []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + tc.version + `"}`))
+					return
+				}
+				got = r.URL.Query()["status"]
+				_, _ = w.Write([]byte(`{"runs":[]}`))
+			}))
+			t.Cleanup(server.Close)
+			_, err := NewClient(server.URL, server.Client()).ListCronRuns(t.Context(), 1)
+			require.NoError(t, err)
+			require.ElementsMatch(t, tc.want, got)
+		})
+	}
 }

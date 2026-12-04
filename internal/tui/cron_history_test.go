@@ -247,7 +247,7 @@ func cronHistoryLinesText(lines []cronLine) string {
 	return text.String()
 }
 
-func TestCronSkippedRunsCountSeparatelyAndNeverBecomeLast(t *testing.T) {
+func TestCronSkippedRunsCountSeparatelyAndNeverShowAsLast(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	runs := []generated.CronRun{
 		{UID: "new", JobUID: new("job"), Status: "skipped", CreatedAt: at.Add(time.Hour)},
@@ -259,5 +259,5 @@ func TestCronSkippedRunsCountSeparatelyAndNeverBecomeLast(t *testing.T) {
 	require.Contains(t, summary, "Order: FK")
 	require.Contains(t, summary, "K skipped")
 	require.True(t, strings.HasPrefix(cronLast(runs, "job", false), "failed "))
-	require.True(t, strings.HasPrefix(cronLast(runs, "lone", false), "skipped "))
+	require.Equal(t, "—", cronLast(runs, "lone", false))
 }

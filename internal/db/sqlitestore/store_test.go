@@ -77,6 +77,8 @@ func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kata.db")
 	d, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `DROP INDEX idx_cron_runs_project_skipped`)
+	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())

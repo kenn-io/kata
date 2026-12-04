@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
+	"golang.org/x/mod/semver"
 )
 
 type cronAPI interface {
@@ -78,13 +79,22 @@ func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64) ([]gene
 	return wire.JSON200.Workflows, nil
 }
 
-// ListCronRuns reads the newest 100 observations.
+// cronRealRunStatuses is every run status but skipped. A daemon that can filter
+// is asked for these so a burst of skipped runs cannot push real outcomes out
+// of the 100-run window.
+var cronRealRunStatuses = []generated.ListCronRunsQueryStatus{"running", "succeeded", "failed", "cancelled", "unknown"}
+
+// ListCronRuns reads the newest 100 observations, leaving out skipped runs when
+// the daemon can filter by status.
 func (c *Client) ListCronRuns(ctx context.Context, projectID int64) ([]generated.CronRun, error) {
 	client, err := c.generatedClient()
 	if err != nil {
 		return nil, err
 	}
 	query := &generated.ListCronRunsQuery{Limit: new(int64(100))}
+	if reported, err := daemonAPIVersion(ctx, client, "reading cron runs"); err == nil && semver.Compare(reported, "v"+cron.APIVersionRunStatusFilter) >= 0 {
+		query.Status = cronRealRunStatuses
+	}
 	wire, callErr := client.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{
 		PathParams: &generated.ListCronRunsPath{ProjectID: projectID},
 		Query:      query,

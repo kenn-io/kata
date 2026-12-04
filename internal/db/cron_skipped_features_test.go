@@ -14,6 +14,8 @@ func TestCronRunSkippedPayloadRequiresFeature(t *testing.T) {
 		{"cron.run.snapshot", `{"status":"skipped"}`, "cron_run_skipped_v1,cron_v1"},
 		{"cron.run.observed", `{"status":"succeeded"}`, "cron_v1"},
 		{"cron.run.observed", `{"status":"unknown"}`, "cron_v1"},
+		{"cron.run.observed", `{"status":`, "cron_v1"},
+		{"cron.run.snapshot", `{"status":7}`, "cron_v1"},
 		{"cron.run.observed", `{"\u0073tatus":"skipped"}`, "cron_run_skipped_v1,cron_v1"},
 		{"cron.job.created", `{"status":"skipped"}`, "cron_v1"},
 		{"issue.created", `{"status":"skipped"}`, ""},
@@ -56,4 +58,21 @@ func TestValidateCronRunSkippedShape(t *testing.T) {
 	other := valid()
 	other.Status, other.EndedAt, other.StartedAt, other.IssueUID = "succeeded", nil, &started, &issue
 	require.NoError(t, validateCronRun(other), "the skipped shape applies only to skipped runs")
+}
+
+func TestCronRunStatusFinal(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		final    bool
+	}{
+		{"skipped", "skipped", false},
+		{"running", "skipped", true},
+		{"skipped", "succeeded", true},
+		{"running", "succeeded", false},
+	} {
+		require.Equal(t, tc.final, cronRunStatusFinal(tc.from, tc.to), tc.from+" to "+tc.to)
+	}
+	value := CronRun{Status: "skipped"}
+	_, err := continueCronRun(&value, CronRun{Status: "running", Revision: 1}, ObserveCronRun{ExpectedRevision: 1}, "", "")
+	require.ErrorIs(t, err, ErrCronConflict)
 }

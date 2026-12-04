@@ -2,6 +2,7 @@ package pgstore_test
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,8 @@ import (
 
 // Contract: schema 56 upgrades to 57 by dropping the cron_runs status
 // constraint, keeping existing runs and accepting a skipped run, and ends with
-// the same constraints as a fresh install.
+// the same constraints and indexes, including the skipped-run index, as a fresh
+// install.
 func TestCronRunStatusMigrationUpgradesVersion56(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -68,6 +70,21 @@ func TestCronRunStatusMigrationUpgradesVersion56(t *testing.T) {
 		require.NoError(t, rows.Err())
 		return names
 	}
+	indexes := func(schema string) []string {
+		rows, err := admin.QueryContext(ctx, `SELECT indexname||' '||replace(indexdef,$1||'.','') FROM pg_indexes WHERE schemaname=$1 AND tablename='cron_runs' ORDER BY indexname`, schema)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		var defs []string
+		for rows.Next() {
+			var def string
+			require.NoError(t, rows.Scan(&def))
+			defs = append(defs, def)
+		}
+		require.NoError(t, rows.Err())
+		return defs
+	}
+	assert.Equal(t, indexes("cron_run_status_fresh"), indexes(schema), "migrated indexes match a fresh schema")
+	assert.Contains(t, strings.Join(indexes(schema), "\n"), "idx_cron_runs_project_skipped ")
 	assert.Equal(t, constraints("cron_run_status_fresh"), constraints(schema))
 	assert.NotContains(t, constraints(schema), "cron_runs_status_check")
 }

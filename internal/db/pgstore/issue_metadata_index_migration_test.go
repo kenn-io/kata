@@ -26,17 +26,27 @@ func dropSchema56IssueMetadataIndex(ctx context.Context, t *testing.T, admin *sq
 	restoreCronRunStatusCheck(ctx, t, admin, schema)
 }
 
-// restoreCronRunStatusCheck adds the schema 56 cron_runs status constraint
-// that a fresh schema no longer has. Older drop helpers chain through here, so
-// it does nothing when the constraint exists or the table is already gone.
+// restoreCronRunStatusCheck returns cron_runs to its schema 56 shape: the
+// status constraint that a fresh schema no longer has, and without the
+// skipped-run index that migration 57 creates. Only the helper above chains
+// through here; a downgrade fixture that does not call it must call this
+// directly before stamping a version below 57. It does nothing when the table
+// is already gone.
 func restoreCronRunStatusCheck(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	var present bool
-	require.NoError(t, admin.QueryRowContext(ctx, `SELECT to_regclass(quote_ident($1)||'.cron_runs') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=(quote_ident($1)||'.cron_runs')::regclass AND conname='cron_runs_status_check')`, schema).Scan(&present))
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT to_regclass(quote_ident($1)||'.cron_runs') IS NOT NULL`, schema).Scan(&present))
 	if !present {
 		return
 	}
-	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.cron_runs ADD CONSTRAINT cron_runs_status_check CHECK (status IN ('running','succeeded','failed','cancelled','unknown'))`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_cron_runs_project_skipped`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+	var checked bool
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=(quote_ident($1)||'.cron_runs')::regclass AND conname='cron_runs_status_check')`, schema).Scan(&checked))
+	if checked {
+		return
+	}
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.cron_runs ADD CONSTRAINT cron_runs_status_check CHECK (status IN ('running','succeeded','failed','cancelled','unknown'))`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 

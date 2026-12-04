@@ -548,7 +548,7 @@ keep exact JSON numbers.
 
 `kata_cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
-Use `job_uid` to filter history and `status` to keep only runs with one status, such as `skipped`, and see
+Use `job_uid` to filter history and `status` (an array of statuses; a run matches any of them) to keep only runs with those statuses, such as `["succeeded", "failed"]` to leave out `skipped`, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
 defaults. `kata_cron_run_observe` requires a caller-retained run UID,
 `expected_revision` (`0` for new evidence), a job or workflow reference with

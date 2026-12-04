@@ -21,8 +21,9 @@ func payloadCronRunSkippedFeature(kind, payload string) (string, error) {
 	var body struct {
 		Status string `json:"status"`
 	}
+	// An unparsable payload names no feature; the run validators report it.
 	if err := json.Unmarshal([]byte(payload), &body); err != nil {
-		return "", err
+		return "", nil
 	}
 	if body.Status == "skipped" {
 		return CronRunSkippedEventFeature, nil

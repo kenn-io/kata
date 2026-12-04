@@ -567,13 +567,26 @@ Kata validates the status in Go for native writes, JSONL import and federation
 ingest, so the migration adds no replacement constraint. Existing runs are
 unchanged. Fresh PostgreSQL and SQLite databases have no status constraint.
 
+The migration also adds the partial index `idx_cron_runs_project_skipped` on
+`cron_runs(project_id) WHERE status='skipped'`. It stays small because skipped
+runs are rare, and it lets the federation feature probe find out whether a
+project holds a skipped run without scanning that project's runs.
+
 Stop serving daemons and imports, back up the database, and run
 `kata storage postgres migrate` with schema-owner credentials. Dropping the
 constraint takes a brief exclusive lock on `cron_runs` and does not rescan its
 rows. Existing table grants remain sufficient, and runtime credentials cannot
 migrate. SQLite upgrades in place: it rebuilds `cron_runs` without the
 constraint, keeping every row, the id sequence and both indexes, in the
-transaction that stamps the version.
+transaction that stamps the version, then adds the skipped-run index. The
+rebuild refuses to run, and leaves the database at schema 56, when another
+table's foreign key, a trigger or a view references `cron_runs`, or when its
+columns are not the expected ones.
+
+SQLite users must stop every running daemon of the older version before they
+start the schema 57 binary. The in-place upgrade cannot stop processes that
+already have the database open, and an older process keeps writing to the old
+table layout.
 
 A federated project that holds a skipped run requires the
 `cron_run_skipped_v1` event feature; peers without it refuse that project.

@@ -124,30 +124,16 @@ func cronTime(t *time.Time) string {
 }
 
 // cronLast shows the newest loaded run that was not skipped: a skipped run is
-// a decision not to run, so it must not replace the last real outcome. When
-// every loaded run for the item was skipped, the newest skipped run is shown.
+// a decision not to run, so it never stands for the last real outcome.
 func cronLast(runs []generated.CronRun, uid string, workflow bool) string {
-	var skipped *generated.CronRun
-	for i, r := range runs {
+	for _, r := range runs {
 		ref := r.JobUID
 		if workflow {
 			ref = r.WorkflowUID
 		}
-		if deref(ref) != uid {
-			continue
-		}
-		if r.Status == "skipped" {
-			if skipped == nil {
-				skipped = &runs[i]
-			}
-			continue
-		}
-		{
+		if deref(ref) == uid && r.Status != "skipped" {
 			return r.Status + " " + humanizeRelative(r.CreatedAt)
 		}
-	}
-	if skipped != nil {
-		return skipped.Status + " " + humanizeRelative(skipped.CreatedAt)
 	}
 	return "—"
 }
