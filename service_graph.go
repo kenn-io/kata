@@ -81,7 +81,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	}
 	if service == nil {
 		// fx.Populate fills service whenever the graph builds.
-		return nil, errors.New("kata: service graph built no service")
+		return nil, errors.Join(errors.New("kata: service graph built no service"), app.Stop(context.WithoutCancel(ctx)))
 	}
 	// Start only arms the stop hooks; no component does work on start, so the
 	// caller's cancellation cannot fail a service that is already built.

@@ -112,15 +112,16 @@ command that asks for no daemon connection never dials one. Dialing can
 auto-start a daemon, so a check that must fail first belongs in the command's
 `PreRunE`, which runs before the graph exists.
 
-`internal/lifecycle` wraps fx for four cases a process holding a database, a
-file lock, and listeners has to get right:
+fx builds the graph. `internal/lifecycle` runs the start and stop hooks the
+components register, because a process holding a database, a file lock, and
+listeners needs guarantees fx's own hook runner does not give:
 
 - A constructor that fails after earlier ones acquired resources. The stop
   hooks registered so far run before the failure is returned.
 - A start that fails or is canceled by a signal. Every registered stop hook
   runs, including the ones registered after the hook that failed.
-- A start that is canceled while a start hook is running. fx returns at once;
-  kata waits for that hook before it stops anything.
+- Start and stop return only when no hook is running, so nothing is stopped
+  while it is still starting and nothing runs after shutdown has returned.
 - A second interrupt. fx's own signal handler would swallow it; kata keeps the
   CLI's handler, so a second Ctrl-C still forces an exit.
 

@@ -185,6 +185,8 @@ func TestStopSkipsLaterHooksOnceDeadlinePasses(t *testing.T) {
 		synctest.Wait()
 		cancel()
 		err = <-done
+		// Nothing may run once Run has returned.
+		synctest.Wait()
 
 		require.ErrorIs(t, err, unjoined)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -295,5 +297,29 @@ func TestRunWaitsForStartHookInFlightBeforeStopping(t *testing.T) {
 		require.NoError(t, <-done)
 		require.Equal(t, "started", <-events)
 		require.Equal(t, "stopped", <-events)
+	})
+}
+
+// A component can ask for shutdown from a start hook and return. The hooks
+// after it must not start: in the daemon the next one launches every worker.
+func TestRunStartsNoHookAfterShutdownIsRequested(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stopped stopLog
+		started := false
+		app, err := lifecycle.New(t.Context(), nil, fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner) {
+			lc.Append(stopped.hook("store"))
+			lc.Append(fx.Hook{OnStart: func(context.Context) error {
+				return shutdown.Shutdown()
+			}})
+			lc.Append(fx.Hook{OnStart: func(context.Context) error {
+				started = true
+				return nil
+			}})
+		}))
+		require.NoError(t, err)
+
+		require.NoError(t, app.Run(t.Context()))
+		require.False(t, started, "a start hook ran after shutdown was requested")
+		require.Equal(t, stopLog{"store"}, stopped)
 	})
 }

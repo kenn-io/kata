@@ -1,18 +1,19 @@
 // Package lifecycle runs kata's long-lived processes as fx applications.
 //
-// fx orders start and stop hooks by dependency. It leaves four gaps that a
-// process holding a database, a file lock and listeners cannot live with, and
-// App closes them:
+// fx builds the dependency graph. App runs the start and stop hooks the
+// components register, because a process holding a database, a file lock and
+// listeners needs guarantees fx's own hook runner does not give:
 //
 //   - A constructor that fails after earlier constructors acquired resources
-//     leaves fx with nothing to stop, because no hook has started.
-//   - A failed start rolls back with the start context, so a start canceled by
-//     a signal stops nothing, and hooks registered after the failed one are
-//     never stopped.
-//   - A canceled start returns while the start hook fx was running is still
-//     going, so stopping right away would stop a component that is starting.
-//   - Waiting on fx for shutdown installs fx's own signal handler, which would
-//     swallow the second interrupt that kata's CLI uses to force an exit.
+//     still has those resources released. fx stops nothing, because no hook
+//     has started.
+//   - A failed or canceled start stops every registered hook. fx stops only
+//     the hooks before the failed one, and none when the start was canceled.
+//   - Start and Stop return only when no hook is running. fx returns when its
+//     context ends and leaves the hook it was running on another goroutine.
+//   - Nothing installs a signal handler. Waiting on fx for shutdown installs
+//     one, which would swallow the second interrupt that kata's CLI uses to
+//     force an exit.
 package lifecycle
 
 import (
@@ -20,9 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
-	"sync/atomic"
+	"time"
 
 	"go.uber.org/dig"
 	"go.uber.org/fx"
@@ -31,9 +31,12 @@ import (
 
 // App is an fx application whose stop hooks run on every exit path.
 type App struct {
-	app      *fx.App
-	stops    *stopHooks
-	shutdown *shutdowner
+	hooks       *hooks
+	shutdown    *shutdowner
+	stopTimeout time.Duration
+	// running is held while hooks run, so no stop hook runs beside a start
+	// hook.
+	running sync.Mutex
 }
 
 // New builds the application from opts. When a constructor or invoked
@@ -42,23 +45,22 @@ type App struct {
 // values for that unwinding; its cancellation does not cut the unwinding
 // short, the fx stop timeout does.
 //
-// Components request shutdown through fx.Shutdowner. logger receives fx's
-// lifecycle events at debug level; nil discards them.
+// Components register hooks through fx.Lifecycle and request shutdown through
+// fx.Shutdowner. logger receives fx's build events at debug level; nil
+// discards them.
 func New(ctx context.Context, logger *slog.Logger, opts ...fx.Option) (*App, error) {
 	a := &App{
-		stops:    &stopHooks{starting: make(chan struct{}, 1)},
+		hooks:    &hooks{},
 		shutdown: &shutdowner{requested: make(chan struct{})},
 	}
-	a.app = fx.New(
+	app := fx.New(
 		fx.WithLogger(func() fxevent.Logger { return eventLogger(logger) }),
-		fx.Decorate(func(lc fx.Lifecycle) fx.Lifecycle {
-			a.stops.Lifecycle = lc
-			return a.stops
-		}),
+		fx.Decorate(func(fx.Lifecycle) fx.Lifecycle { return a.hooks }),
 		fx.Decorate(func(fx.Shutdowner) fx.Shutdowner { return a.shutdown }),
 		fx.Options(opts...),
 	)
-	if err := a.app.Err(); err != nil {
+	a.stopTimeout = app.StopTimeout()
+	if err := app.Err(); err != nil {
 		return nil, withUnwind(dig.RootCause(err), a.unwind(ctx))
 	}
 	return a, nil
@@ -69,7 +71,7 @@ func eventLogger(logger *slog.Logger) fxevent.Logger {
 		return fxevent.NopLogger
 	}
 	events := &fxevent.SlogLogger{Logger: logger}
-	// Start and Stop return every failure to the caller, which reports it once.
+	// New returns every failure to the caller, which reports it once.
 	events.UseLogLevel(slog.LevelDebug)
 	events.UseErrorLevel(slog.LevelDebug)
 	return events
@@ -78,11 +80,38 @@ func eventLogger(logger *slog.Logger) fxevent.Logger {
 // Start runs the start hooks in registration order. When a hook fails or ctx
 // ends first, Start runs every registered stop hook before it returns.
 func (a *App) Start(ctx context.Context) error {
-	err := a.app.Start(ctx)
+	err := a.start(ctx)
 	if err == nil {
 		return nil
 	}
 	return withUnwind(err, a.unwind(ctx))
+}
+
+// errShutdownRequested ends a start that a component asked to stop.
+var errShutdownRequested = errors.New("lifecycle: shutdown requested during startup")
+
+func (a *App) start(ctx context.Context) error {
+	a.running.Lock()
+	defer a.running.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		start, ok := a.hooks.nextStart()
+		if !ok {
+			return nil
+		}
+		// Only a hook that has yet to start is refused. Once every hook has
+		// started, a stop request is an ordinary shutdown.
+		select {
+		case <-a.shutdown.requested:
+			return errShutdownRequested
+		default:
+		}
+		if err := start(ctx); err != nil {
+			return err
+		}
+	}
 }
 
 // withUnwind adds what the unwinding reported to the failure that caused it.
@@ -94,15 +123,26 @@ func withUnwind(err, unwindErr error) error {
 	return errors.Join(err, unwindErr)
 }
 
-// Stop runs the stop hooks newest first until ctx ends. A hook still running
-// when ctx ends is waited for; hooks after it do not run, because they would
-// close what the unfinished hook may still be using.
+// Stop runs the stop hooks newest first, each at most once, until ctx ends.
+// It waits for a hook that is still running when ctx ends. The hooks after it
+// do not run, because they would close what the unfinished hook may still be
+// using; the error says how many. No start hook runs once Stop has begun.
 func (a *App) Stop(ctx context.Context) error {
-	a.stops.armed.Store(true)
-	// The recorded hook results say more than fx's summary: fx reports only
-	// the context error once the deadline passes.
-	_ = a.app.Stop(ctx)
-	return a.stops.result(ctx)
+	a.running.Lock()
+	defer a.running.Unlock()
+	a.hooks.dropStarts()
+	var errs []error
+	for ctx.Err() == nil {
+		stop, ok := a.hooks.nextStop()
+		if !ok {
+			return errors.Join(errs...)
+		}
+		errs = append(errs, stop(ctx))
+	}
+	if skipped := a.hooks.pendingStops(); skipped > 0 {
+		errs = append(errs, fmt.Errorf("lifecycle: %d stop hooks did not run: %w", skipped, context.Cause(ctx)))
+	}
+	return errors.Join(errs...)
 }
 
 // Done is closed once a component has requested shutdown.
@@ -120,8 +160,8 @@ func (a *App) Run(ctx context.Context) error {
 		case <-startCtx.Done():
 		}
 	}()
-	err := a.app.Start(startCtx)
-	stoppedEarly := startCtx.Err() != nil
+	err := a.start(startCtx)
+	stoppedEarly := startCtx.Err() != nil || errors.Is(err, errShutdownRequested)
 	cancelStart()
 	if err != nil {
 		unwindErr := a.unwind(ctx)
@@ -135,38 +175,16 @@ func (a *App) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	case <-a.Done():
 	}
-	stopCtx, cancel := a.stopContext(ctx)
+	return a.unwind(ctx)
+}
+
+// unwind stops the application within the fx stop timeout. It keeps ctx's
+// values without the cancellation that began the shutdown, which the bounded
+// stop must outlive.
+func (a *App) unwind(ctx context.Context) error {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.stopTimeout)
 	defer cancel()
 	return a.Stop(stopCtx)
-}
-
-// stopContext keeps ctx's values without the cancellation that began the
-// shutdown, which the bounded stop must outlive.
-func (a *App) stopContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), a.app.StopTimeout())
-}
-
-func (a *App) unwind(ctx context.Context) error {
-	stopCtx, cancel := a.stopContext(ctx)
-	defer cancel()
-	a.stops.armed.Store(true)
-	// fx returns from a canceled start while the start hook it was running
-	// is still going. Taking starting waits for that hook, and keeping it
-	// stops any later one, so no component is stopped while it starts.
-	if !a.stops.startsEnded.Swap(true) {
-		select {
-		case a.stops.starting <- struct{}{}:
-		case <-stopCtx.Done():
-			return fmt.Errorf("lifecycle: a start hook is still running: %w", context.Cause(stopCtx))
-		}
-	}
-	a.stops.mu.Lock()
-	hooks := a.stops.hooks
-	a.stops.mu.Unlock()
-	for i := len(hooks) - 1; i >= 0 && stopCtx.Err() == nil; i-- {
-		_ = hooks[i].run(stopCtx)
-	}
-	return a.stops.result(stopCtx)
 }
 
 type shutdowner struct {
@@ -179,93 +197,60 @@ func (s *shutdowner) Shutdown(...fx.ShutdownOption) error {
 	return nil
 }
 
-// stopHooks records every stop hook so App can run the ones fx will not.
-type stopHooks struct {
-	fx.Lifecycle
-	// armed is false while fx rolls back a failed start. fx runs that
-	// rollback under the start context and only for part of the hooks, so the
-	// hooks ignore it and App unwinds all of them afterwards.
-	armed atomic.Bool
-	// starting is held while a start hook runs.
-	starting    chan struct{}
-	startsEnded atomic.Bool
-	mu          sync.Mutex
-	hooks       []*stopHook
+// hooks is the fx.Lifecycle the components see. It only records; App runs
+// what it holds.
+type hooks struct {
+	mu     sync.Mutex
+	starts []func(context.Context) error
+	stops  []func(context.Context) error
 }
 
-func (s *stopHooks) Append(hook fx.Hook) {
-	if start := hook.OnStart; start != nil {
-		hook.OnStart = func(ctx context.Context) error {
-			select {
-			case s.starting <- struct{}{}:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-			defer func() { <-s.starting }()
-			return start(ctx)
-		}
+func (h *hooks) Append(hook fx.Hook) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if hook.OnStart != nil {
+		h.starts = append(h.starts, hook.OnStart)
 	}
 	if hook.OnStop != nil {
-		recorded := &stopHook{stop: hook.OnStop}
-		s.mu.Lock()
-		s.hooks = append(s.hooks, recorded)
-		s.mu.Unlock()
-		hook.OnStop = func(ctx context.Context) error {
-			if !s.armed.Load() {
-				return nil
-			}
-			return recorded.run(ctx)
-		}
+		h.stops = append(h.stops, hook.OnStop)
 	}
-	s.Lifecycle.Append(hook)
 }
 
-// result reports the hooks that failed and how many never ran. It waits for a
-// hook that is still running.
-func (s *stopHooks) result(ctx context.Context) error {
-	s.mu.Lock()
-	hooks := s.hooks
-	s.mu.Unlock()
-	var errs []error
-	skipped := 0
-	for _, hook := range slices.Backward(hooks) {
-		done, err := hook.outcome()
-		if !done {
-			skipped++
-		}
-		errs = append(errs, err)
-	}
-	if skipped > 0 {
-		cause := context.Cause(ctx)
-		if cause == nil {
-			cause = errors.New("stop did not reach them")
-		}
-		errs = append(errs, fmt.Errorf("lifecycle: %d stop hooks did not run: %w", skipped, cause))
-	}
-	return errors.Join(errs...)
-}
-
-type stopHook struct {
-	stop func(context.Context) error
-	mu   sync.Mutex
-	done bool
-	err  error
-}
-
-func (h *stopHook) run(ctx context.Context) error {
+// nextStart removes and returns the oldest start hook that has not run.
+func (h *hooks) nextStart() (func(context.Context) error, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.done {
-		h.err = h.stop(ctx)
-		h.done = true
+	if len(h.starts) == 0 {
+		return nil, false
 	}
-	return h.err
+	start := h.starts[0]
+	h.starts = h.starts[1:]
+	return start, true
 }
 
-func (h *stopHook) outcome() (bool, error) {
+func (h *hooks) dropStarts() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.done, h.err
+	h.starts = nil
+}
+
+// nextStop removes and returns the newest stop hook that has not run.
+func (h *hooks) nextStop() (func(context.Context) error, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	last := len(h.stops) - 1
+	if last < 0 {
+		return nil, false
+	}
+	stop := h.stops[last]
+	h.stops = h.stops[:last]
+	return stop, true
+}
+
+func (h *hooks) pendingStops() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.stops)
 }
 
 // OneShot builds the graph from opts, starts it, calls fn with params filled
@@ -285,9 +270,7 @@ func OneShot[P any](ctx context.Context, fn func(context.Context, P) error, opts
 		return err
 	}
 	runErr := fn(ctx, params)
-	stopCtx, cancel := app.stopContext(ctx)
-	defer cancel()
-	stopErr := app.Stop(stopCtx)
+	stopErr := app.unwind(ctx)
 	if runErr == nil {
 		return stopErr
 	}
