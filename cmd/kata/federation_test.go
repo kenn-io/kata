@@ -368,6 +368,17 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	}
 }
 
+func TestFederationStatusTextRestoredHubError(t *testing.T) {
+	env, project := setupFederationStatusCLIState(t)
+	errText := `hub pull: {"status":409,"error":{"code":"federation_cursor_ahead","message":"hub is behind","hint":"Leave and rejoin.\n\nOr wait for sync."}}`
+	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, errors.New(errText), time.Now()))
+	out := requireCmdOutput(t, env, "federation", "status", "--project", project.Name)
+	assert.Contains(t, out, "federation_cursor_ahead")
+	assert.Contains(t, out, "hub is behind")
+	assert.Contains(t, out, "Leave and rejoin.\n\nOr wait for sync.")
+	assert.NotContains(t, out, `\n\n`)
+}
+
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
 	q, err := env.DB.ActiveFederationQuarantine(

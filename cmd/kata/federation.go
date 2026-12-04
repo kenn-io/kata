@@ -2368,7 +2368,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("push cursor: %d", status.PushCursorEventID),
 			fmt.Sprintf("pending push: %d", status.PendingPushCount),
 			fmt.Sprintf("last successful sync: %s", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
-			fmt.Sprintf("last error: %s", formatFederationStatusError(status.LastErrorAt, status.LastError)),
+			fmt.Sprintf("last error: %s", formatFederationStatusHumanError(status.LastErrorAt, status.LastError)),
 			fmt.Sprintf("live leases: %d", status.LiveClaimCount),
 			fmt.Sprintf("pending leases: %d", status.PendingClaimCount),
 			fmt.Sprintf("enrollments: %d", status.EnrollmentCount),
@@ -2490,6 +2490,27 @@ func formatFederationStatusError(at *time.Time, msg *string) string {
 		return textsafe.Line(*msg)
 	}
 	return at.UTC().Format(time.RFC3339) + " " + textsafe.Line(*msg)
+}
+
+func formatFederationStatusHumanError(at *time.Time, msg *string) string {
+	if msg == nil {
+		return formatFederationStatusError(at, msg)
+	}
+	hubError, ok := hubclient.ParseHubError(*msg)
+	if !ok || hubError.Code != "federation_cursor_ahead" {
+		return formatFederationStatusError(at, msg)
+	}
+	request, _, _ := strings.Cut(*msg, "{")
+	text := textsafe.Line(strings.TrimSpace(request)) + " " + textsafe.Line(hubError.Code) + ": " + textsafe.Line(hubError.Message)
+	for _, paragraph := range strings.Split(hubError.Hint, "\n\n") {
+		if paragraph != "" {
+			text += "\n\n" + textsafe.Line(paragraph)
+		}
+	}
+	if at != nil {
+		text = at.UTC().Format(time.RFC3339) + " " + text
+	}
+	return text
 }
 
 func formatRootSigningKeyStatus(status api.FederationProjectStatus) string {
