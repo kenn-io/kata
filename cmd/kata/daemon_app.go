@@ -51,8 +51,17 @@ import (
 // worker still running when it passes keeps every dependency it might be
 // using open: fx stops running stop hooks once the deadline is gone.
 
-// daemonLaunch is what the command line and the startup preflight decided
-// before the daemon's components are built.
+// daemonFlags is what the command line asked for.
+type daemonFlags struct {
+	listen           string
+	insecureReadonly bool
+	noAutoToken      bool
+	restart          *daemonRestart
+	diagnostics      io.Writer
+}
+
+// daemonLaunch is what the startup preflight decided from the command line
+// and the configuration. Every other component is built from it.
 type daemonLaunch struct {
 	startup          daemonStartupPreflight
 	insecureReadonly bool
@@ -81,20 +90,15 @@ type daemonBase struct {
 func runDaemonProcess(
 	ctx context.Context, listen string, insecureReadonly, noAutoToken bool, restart *daemonRestart, diagnostics io.Writer,
 ) error {
-	startup, err := preflightDaemonStartup(ctx, listen, insecureReadonly, noAutoToken)
-	if err != nil {
-		return err
-	}
-	if startup.Listener != nil {
-		defer func() { _ = startup.Listener.Close() }()
-		restart = nil
-	}
 	lifetime, cancel := context.WithCancel(ctx)
 	defer cancel()
 	app, err := lifecycle.New(ctx, slog.Default(),
 		fx.StopTimeout(daemonShutdownDrainTimeout),
 		fx.Supply(
-			daemonLaunch{startup: startup, insecureReadonly: insecureReadonly, restart: restart, diagnostics: diagnostics},
+			daemonFlags{
+				listen: listen, insecureReadonly: insecureReadonly, noAutoToken: noAutoToken,
+				restart: restart, diagnostics: diagnostics,
+			},
 			&daemonLifetime{ctx: lifetime, cancel: cancel},
 		),
 		daemonComponents,
@@ -107,6 +111,7 @@ func runDaemonProcess(
 
 var daemonComponents = fx.Options(
 	fx.Provide(
+		provideDaemonLaunch,
 		provideDaemonListener,
 		provideDaemonStoreOwner,
 		provideDaemonStore,
@@ -149,6 +154,42 @@ var daemonComponents = fx.Options(
 		serveDaemon,
 	),
 )
+
+// provideDaemonLaunch runs the startup preflight: it reads and validates the
+// configuration, and takes a socket-activated listener when one is
+// configured. It stays one step because its checks change one configuration
+// in a fixed order, and that order decides which error the user sees.
+//
+// A daemon that was handed its listener cannot restart in place, because the
+// replacement would not inherit the listener.
+func provideDaemonLaunch(asked daemonFlags, life *daemonLifetime, lc fx.Lifecycle) (daemonLaunch, error) {
+	startup, err := preflightDaemonStartup(life.ctx, asked.listen, asked.insecureReadonly, asked.noAutoToken)
+	if err != nil {
+		return daemonLaunch{}, err
+	}
+	launch := daemonLaunch{
+		startup: startup, insecureReadonly: asked.insecureReadonly, restart: asked.restart, diagnostics: asked.diagnostics,
+	}
+	if startup.Listener != nil {
+		closeOnStop(lc, startup.Listener.Close)
+		launch.restart = nil
+	}
+	return launch, nil
+}
+
+// checkDaemonStartup runs the startup preflight alone and releases what it
+// took. It reports the error a daemon started with these flags would fail
+// with before it opened its store.
+func checkDaemonStartup(ctx context.Context, listen string, insecureReadonly, noAutoToken bool) error {
+	return lifecycle.OneShot(ctx,
+		func(context.Context, daemonLaunch) error { return nil },
+		fx.Supply(
+			daemonFlags{listen: listen, insecureReadonly: insecureReadonly, noAutoToken: noAutoToken},
+			&daemonLifetime{ctx: ctx, cancel: func() {}},
+		),
+		fx.Provide(provideDaemonLaunch),
+	)
+}
 
 // closeOnStop releases a resource when the daemon stops. A close error is
 // dropped, as it always was: nothing can act on it by then, and it must not

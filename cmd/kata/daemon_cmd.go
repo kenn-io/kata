@@ -268,11 +268,7 @@ func daemonStartCmd() *cobra.Command {
 				}
 			}
 			if checkStartup {
-				startup, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken)
-				if startup.Listener != nil {
-					_ = startup.Listener.Close()
-				}
-				return err
+				return checkDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken)
 			}
 			if foreground {
 				ctx, cancel := context.WithCancel(cmd.Context())
@@ -976,7 +972,7 @@ func daemonRestartCmd() *cobra.Command {
 			pids := make([]int, 0, len(running))
 			var out daemonStartOutput
 			if len(running) == 0 {
-				if _, err := preflightDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken); err != nil {
+				if err := checkDaemonStartup(cmd.Context(), listen, insecureReadonly, noAutoToken); err != nil {
 					return fmt.Errorf("restart: validate replacement: %w", err)
 				}
 				out, err = startDetachedDaemon(cmd.Context(), listen, insecureReadonly, noAutoToken)
