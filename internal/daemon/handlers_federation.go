@@ -1756,16 +1756,8 @@ func readableFederationStatusErrors(stored string) string {
 			lines[i] += ". " + body.Hint
 		}
 		// Keep the original envelope when it contains details the summary omits.
-		var summary struct {
-			Status int `json:"status"`
-			Error  struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-				Hint    string `json:"hint"`
-			} `json:"error"`
-		}
 		raw := line[len(prefix):]
-		if json.Unmarshal([]byte(raw), &summary, json.RejectUnknownMembers(true)) != nil {
+		if len(body.Data) > 0 || json.Unmarshal([]byte(raw), &api.ErrorEnvelope{}, json.RejectUnknownMembers(true)) != nil {
 			lines[i] += " " + raw
 		}
 	}
