@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -656,7 +657,7 @@ func checkWebLocalServerConfig(ctx context.Context, start string, disc config.Di
 	for _, path := range paths {
 		root, _, ok, err := config.FindLocalConfig(ctx, path)
 		if err != nil {
-			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+			return projectConfigReadError(config.LocalConfigFilename, err)
 		}
 		if ok {
 			roots = append(roots, root)
@@ -674,13 +675,26 @@ func checkWebLocalServerConfig(ctx context.Context, start string, disc config.Di
 			return api.NewError(http.StatusConflict, "local_config_server_conflict", ".kata.local.toml cannot be a symbolic link", "", nil)
 		}
 		if err != nil {
-			return api.NewError(http.StatusBadRequest, "validation", "Cannot read or parse .kata.local.toml", "", nil)
+			return projectConfigReadError(config.LocalConfigFilename, err)
 		}
 		if local.Server.URL != "" || local.Server.Daemon != "" {
 			return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
 		}
 	}
 	return checkWebLocalActiveDaemon()
+}
+
+func projectConfigReadError(filename string, err error) error {
+	slog.Error("read project configuration", "error", err)
+	return api.NewError(http.StatusBadRequest, "validation", "Cannot read or parse "+filename, "", nil)
+}
+
+func projectDiscoveryError(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) && filepath.Base(pathErr.Path) == config.ProjectConfigFilename {
+		return projectConfigReadError(config.ProjectConfigFilename, err)
+	}
+	return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 }
 
 func checkWebLocalActiveDaemon() error {
@@ -770,7 +784,7 @@ func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput
 	}
 	disc, err := config.DiscoverPaths(abs)
 	if err != nil {
-		return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, projectDiscoveryError(err)
 	}
 
 	if body, ok, err := resolveByKataToml(ctx, store, disc); err != nil {
@@ -938,7 +952,7 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 		if errors.Is(err, config.ErrProjectConfigMissing) {
 			return nil, false, nil
 		}
-		return nil, false, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, false, projectConfigReadError(config.ProjectConfigFilename, err)
 	}
 	if body, ok, err := resolveByAliasIfAvailable(ctx, store, disc); err != nil {
 		return nil, false, err
@@ -1076,7 +1090,7 @@ func initProject(
 	}
 	disc, err := config.DiscoverPaths(abs)
 	if err != nil {
-		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, projectInitMutation{}, false, projectDiscoveryError(err)
 	}
 	if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
 		if err := checkWebLocalServerConfig(ctx, abs, disc); err != nil {
@@ -1240,7 +1254,7 @@ func readWorkspaceConfig(disc config.DiscoveredPaths) (*config.ProjectConfig, er
 		if errors.Is(err, config.ErrProjectConfigMissing) {
 			return nil, nil
 		}
-		return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, projectConfigReadError(config.ProjectConfigFilename, err)
 	}
 	return cfgFile, nil
 }

@@ -261,6 +261,16 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		return response
 	}
 
+	t.Run("invalid local config", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(checkout, config.LocalConfigFilename), []byte("version = \"sensitive-value\"\n"), 0o600))
+		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+		assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "Cannot read or parse .kata.local.toml")
+		assert.NotContains(t, response.Body.String(), "sensitive-value")
+		assert.NotContains(t, response.Body.String(), checkout)
+	})
+
 	t.Run("symlinked gitignore", func(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
 		target := filepath.Join(t.TempDir(), "outside")
