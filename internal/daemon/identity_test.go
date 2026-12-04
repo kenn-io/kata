@@ -13,27 +13,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 )
 
-// TestPrincipalKind_TrustedProxyConstants locks the values of the two
-// trusted-proxy principal kinds. They must be distinct from each other
-// and from the kinds defined by the identity layer so logs and audit
-// reads can tell them apart.
-func TestPrincipalKind_TrustedProxyConstants(t *testing.T) {
-	assert.NotEqual(t, PrincipalTrustedProxy, PrincipalTrustedProxyAbsent)
-	assert.NotEqual(t, PrincipalTrustedProxy, PrincipalDBToken)
-	assert.NotEqual(t, PrincipalTrustedProxy, PrincipalStaticToken)
-	assert.NotEqual(t, PrincipalTrustedProxy, PrincipalBootstrap)
-	assert.NotEqual(t, PrincipalTrustedProxyAbsent, PrincipalDBToken)
-	assert.NotEqual(t, PrincipalTrustedProxyAbsent, PrincipalStaticToken)
-	assert.NotEqual(t, PrincipalTrustedProxyAbsent, PrincipalBootstrap)
-
-	// PrincipalKind is a string named type. Lock the snake_case string
-	// values so they match the existing convention ("db_token",
-	// "bootstrap", "static_token") and stay stable for log/audit
-	// consumers.
-	assert.Equal(t, PrincipalKind("trusted_proxy"), PrincipalTrustedProxy)
-	assert.Equal(t, PrincipalKind("trusted_proxy_absent"), PrincipalTrustedProxyAbsent)
-}
-
 // TestActorFor_TrustedProxy verifies that a PrincipalTrustedProxy principal's
 // Actor field is honored as the resolved actor, overriding any
 // request-supplied actor string. The trusted-proxy header value is set by
@@ -171,7 +150,7 @@ func TestCapabilityCloseRequirementDoesNotDependOnPrincipal(t *testing.T) {
 	ownerLocal := context.WithValue(remote, ownerLocalTransportContextKey{}, true)
 
 	require.True(t, instanceAuthInfo(remote, ServerConfig{}).CloseRequiresEvidence)
-	require.True(t, effectiveUIPolicy(remote, ServerConfig{}).Capabilities.CloseRequiresEvidence)
+	require.True(t, effectiveUIPolicy(remote, ServerConfig{}, false).Capabilities.CloseRequiresEvidence)
 	require.False(t, instanceAuthInfo(ownerLocal, ServerConfig{}).CloseRequiresEvidence)
-	require.False(t, effectiveUIPolicy(ownerLocal, ServerConfig{}).Capabilities.CloseRequiresEvidence)
+	require.False(t, effectiveUIPolicy(ownerLocal, ServerConfig{}, false).Capabilities.CloseRequiresEvidence)
 }

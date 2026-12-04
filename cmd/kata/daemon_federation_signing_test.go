@@ -2,18 +2,21 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
+	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/telemetry"
 )
 
@@ -93,4 +96,40 @@ enabled = true
 			require.NoError(t, verifier.Close())
 		})
 	}
+}
+
+func TestDaemonStartRejectsKeysSharingOneSecretFile(t *testing.T) {
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("PORT", "")
+	secret := strings.Repeat("k", 64)
+	keyFile := filepath.Join(home, "signing.key")
+	require.NoError(t, os.WriteFile(keyFile, []byte(secret), 0600))
+	body := fmt.Sprintf(`[federation.signing]
+external_url = "https://daemon.example/federation"
+[[federation.signing.key]]
+key_id = "key-a"
+enrollment_id = 1
+key_file = %q
+[[federation.signing.key]]
+key_id = "key-b"
+enrollment_id = 2
+key_file = %q
+`, keyFile, keyFile)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0600))
+	var externalRootStarted atomic.Bool
+	originalRun := runExternalRootRunner
+	runExternalRootRunner = func(ctx context.Context, _ *rootbridge.Runner) error {
+		externalRootStarted.Store(true)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	t.Cleanup(func() { runExternalRootRunner = originalRun })
+	var diagnostics bytes.Buffer
+	err := runDaemonProcess(t.Context(), "", false, false, nil, &diagnostics)
+	require.ErrorIs(t, err, signingpolicy.ErrSharedSecret)
+	require.ErrorContains(t, err, "key-a")
+	require.ErrorContains(t, err, "key-b")
+	require.False(t, externalRootStarted.Load(), "background workers must not start before fallible startup initialization completes")
+	require.NotContains(t, diagnostics.String(), "database is closed")
 }

@@ -14,6 +14,7 @@ func TestReadUIGraphLinksLargeIssueSet(t *testing.T) {
 	store, path := openTestDBWithPath(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
+	//nolint:kennlint // benchtest: exceeds SQLite's 32766 bound-parameter cap (16384 visible issues x 2 allowlist bindings).
 	_, err = store.ExecContext(t.Context(), `
 		WITH RECURSIVE filler(n) AS (
 			SELECT 1 UNION ALL SELECT n + 1 FROM filler WHERE n < 16386
@@ -48,7 +49,7 @@ func TestReadUIGraphLinksLargeIssueSet(t *testing.T) {
 	require.NoError(t, rows.Close())
 	// Keep links with one or both endpoints outside the visible snapshot.
 	for _, id := range []int64{16385, 16386} {
-		_, _, _, err := store.SoftDeleteIssue(t.Context(), id, "user-a")
+		_, _, _, err := store.SoftDeleteIssue(t.Context(), id, "user-a", "")
 		require.NoError(t, err)
 	}
 	// Use one raw connection so page counts cover the whole snapshot.

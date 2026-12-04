@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,17 +21,20 @@ func TestStorageConformance(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	dsns := map[db.Storage]string{}
+	var dsns sync.Map // db.Storage to its DSN; scenarios run in parallel.
 	dbtest.RunStorageConformance(t, dbtest.Backend{
-		Name: "postgres",
+		Name:     "postgres",
+		Parallel: 4,
 		Open: func(t *testing.T) db.Storage {
 			t.Helper()
 			store, dsn := openConformanceStore(t)
-			dsns[store] = dsn
+			dsns.Store(store, dsn)
 			return store
 		},
 		OpenSame: func(t *testing.T, existing db.Storage) db.Storage {
-			other, err := pgstore.OpenWithConfig(t.Context(), dsns[existing], conformanceConfig())
+			dsn, ok := dsns.Load(existing)
+			require.True(t, ok, "OpenSame needs a store from Open")
+			other, err := pgstore.OpenWithConfig(t.Context(), dsn.(string), conformanceConfig())
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = other.Close() })
 			return other
@@ -145,8 +149,9 @@ hlc_physical_ms,hlc_counter,content_hash
 			}
 			return &expiry.String, nil
 		},
-		InstallRelayAckRowCounter: installRelayAckRowCounter,
-		ExpectedFailures:          pgstore.ExpectedConformanceFailures(),
+		InstallRelayAckRowCounter:         installRelayAckRowCounter,
+		InstallImportMappingUpdateCounter: installImportMappingUpdateCounter,
+		ExpectedFailures:                  pgstore.ExpectedConformanceFailures(),
 	})
 }
 
@@ -196,38 +201,6 @@ func installRelayAckRowCounter(ctx context.Context, store db.Storage) (func(cont
 	return count, remove, nil
 }
 
-func TestExternalRootConformance(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires postgres testcontainer")
-	}
-	dbtest.RunExternalRootConformance(t, dbtest.Backend{
-		Name: "postgres",
-		Open: func(t *testing.T) db.Storage {
-			t.Helper()
-			store, _ := openConformanceStore(t)
-			return store
-		},
-		InstallExternalRootClock: func(store db.Storage, now func() time.Time) func() {
-			return pgstore.InstallExternalRootClockForTest(store.(*pgstore.Store), now)
-		},
-		BackdateCommentCreated: backdateCommentCreated,
-	})
-}
-
-func TestExternalRootContentOwned(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires postgres testcontainer")
-	}
-	dbtest.RunExternalRootContentOwnershipConformance(t, dbtest.Backend{
-		Name: "postgres",
-		Open: func(t *testing.T) db.Storage {
-			t.Helper()
-			store, _ := openConformanceStore(t)
-			return store
-		},
-	})
-}
-
 // conformanceTemplate installs the schema under a non-default name, so the
 // suites also cover stores configured with a custom PostgreSQL schema.
 var conformanceTemplate = pgstoretest.NewTemplate("conformance")
@@ -240,7 +213,7 @@ func conformanceConfig() pgstore.Config {
 
 // openConformanceStore opens a store on its own clone of the conformance
 // template and returns the clone's DSN for reopening.
-func openConformanceStore(t *testing.T, opts ...db.OpenOption) (*pgstore.Store, string) {
+func openConformanceStore(t testing.TB, opts ...db.OpenOption) (*pgstore.Store, string) {
 	t.Helper()
 	dsn, cleanup := conformanceTemplate.NewDatabase(t, t.Context())
 	t.Cleanup(cleanup)
@@ -255,4 +228,39 @@ func backdateCommentCreated(ctx context.Context, store db.Storage, commentID int
 		`UPDATE comments SET created_at=$1 WHERE id=$2`,
 		createdAt.UTC(), commentID)
 	return err
+}
+
+func installImportMappingUpdateCounter(ctx context.Context, store db.Storage) (func(context.Context, string) (int64, error), func() error, error) {
+	sqlStore := store.(*pgstore.Store)
+	for _, stmt := range []string{
+		`CREATE TABLE import_mapping_update_counts (object_type TEXT NOT NULL)`,
+		`CREATE FUNCTION count_import_mapping_updates() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO import_mapping_update_counts(object_type) VALUES(NEW.object_type);
+            RETURN NULL;
+        END $$`,
+		`CREATE TRIGGER count_import_mapping_updates AFTER UPDATE ON import_mappings FOR EACH ROW EXECUTE FUNCTION count_import_mapping_updates()`,
+	} {
+		if _, err := sqlStore.ExecContext(ctx, stmt); err != nil {
+			return nil, nil, err
+		}
+	}
+	count := func(ctx context.Context, objectType string) (int64, error) {
+		var n int64
+		err := sqlStore.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_mapping_update_counts WHERE object_type = $1`, objectType).Scan(&n)
+		return n, err
+	}
+	remove := func() error {
+		for _, stmt := range []string{
+			`DROP TRIGGER IF EXISTS count_import_mapping_updates ON import_mappings`,
+			`DROP FUNCTION IF EXISTS count_import_mapping_updates()`,
+			`DROP TABLE IF EXISTS import_mapping_update_counts`,
+		} {
+			if _, err := sqlStore.ExecContext(context.Background(), stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return count, remove, nil
 }

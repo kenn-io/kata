@@ -147,7 +147,7 @@ func newNativeAgentHooksMutationCmd(remove bool) *cobra.Command {
 }
 
 func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal func(io.Reader) bool) *cobra.Command {
-	var all, attention, managed, local, contractOnly, shareInbox bool
+	var all, attention, managed, local, contractOnly, shareInbox, dryRun bool
 	var scope, config, executable, source, api string
 	verb := "install"
 	short := "Install contract and available attention hooks for configured or named agents"
@@ -247,6 +247,10 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		}
 		for _, target := range targets {
 			result := agentHookMutation{Harness: target.capability.Name, ConfigPath: target.path, State: "unchanged", Warnings: []string{}}
+			if dryRun {
+				changes := []agentHookMutationChange{}
+				result.Scope, result.Selected, result.Changes = scope, &agentHookSelection{Contract: target.capability.Contract, Attention: attention}, &changes
+			}
 			if target.skip != "" {
 				result.State = "skipped"
 				result.Reason = target.skip
@@ -292,7 +296,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			}
 			plan, err := planNativeAgentHooks(opts, remove)
 			if !remove && errors.Is(err, errMuseAttentionPermission) {
-				canPrompt := !automatic && len(targets) == 1 && scope == "user" && currentOutputMode() == outputHuman && !flags.Quiet && !cmd.Flags().Changed("managed-attention") && isTerminal(cmd.InOrStdin())
+				canPrompt := !dryRun && !automatic && len(targets) == 1 && scope == "user" && currentOutputMode() == outputHuman && !flags.Quiet && !cmd.Flags().Changed("managed-attention") && isTerminal(cmd.InOrStdin())
 				if canPrompt {
 					if _, promptErr := fmt.Fprint(cmd.ErrOrStderr(), "Muse clears hook environments. Its user-wide managed_hooks_env_vars allowlist is forwarded to every managed hook, including hooks from other tools. Allow all managed hooks to receive Kata issue, routing, identity and authentication variables, including KATA_AUTH_TOKEN when set, from your launching environment? Only variable names are stored; this policy is retained on uninstall. [y/N] "); promptErr != nil {
 						return promptErr
@@ -307,6 +311,9 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 				if !opts.ManagedAttention {
 					opts.Attention = false
 					result.Reason = "contract configured; attention permission needed: kata agent-hook install muse --managed-attention (user scope)"
+					if dryRun {
+						result.Reason = "would configure contract; attention permission needed: kata agent-hook install muse --managed-attention (user scope)"
+					}
 				}
 				plan, err = planNativeAgentHooks(opts, false)
 			}
@@ -314,6 +321,32 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 				return fmt.Errorf("plan %s (%s) config %q: %w", opts.Agent, scope, target.path, err)
 			}
 			result.ConfigPath = plan.Path
+			if dryRun {
+				result.Before = &agentHookConfigured{Contract: plan.CurrentContract, AttentionStart: plan.CurrentAttentionStart, AttentionEnd: plan.CurrentAttentionEnd}
+				result.After = &agentHookConfigured{Contract: plan.Contract, AttentionStart: plan.AttentionStart, AttentionEnd: plan.AttentionEnd}
+				changes := make([]agentHookMutationChange, 0, len(plan.Changes))
+				for _, change := range plan.Changes {
+					action := "unchanged"
+					if change.Remove && change.OriginalExists {
+						action = "remove"
+					} else if !change.Remove && !change.OriginalExists {
+						action = "create"
+					} else if !change.Remove && !bytes.Equal(change.Original, change.Content) {
+						action = "update"
+					}
+					changes = append(changes, agentHookMutationChange{Path: change.Path, Action: action})
+				}
+				result.Changes = &changes
+				if opts.Agent == "opencode" {
+					result.API = opts.API
+					if remove {
+						result.API = plan.CurrentAPI
+					}
+				}
+				if managed && opts.Agent == "muse" && plan.MusePolicyChanged {
+					result.Warnings = append(result.Warnings, "Would configure the user-wide managed_hooks_env_vars allowlist for every managed hook, including hooks from other tools; it may forward KATA_AUTH_TOKEN and is retained on uninstall.")
+				}
+			}
 			result.Warnings = append(result.Warnings, plan.Warnings...)
 			if target.capability.Note != "" {
 				result.Warnings = append(result.Warnings, target.capability.Note)
@@ -321,9 +354,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			if warning != "" {
 				result.Warnings = append(result.Warnings, warning)
 			}
-			for _, change := range plan.Changes {
-				result.Changed = result.Changed || (change.Remove && change.OriginalExists) || (!change.Remove && (!change.OriginalExists || !bytes.Equal(change.Original, change.Content)))
-			}
+			result.Changed = nativeAgentHookPlanChanged(plan)
 			if remove {
 				result.State = "absent"
 				if result.Changed {
@@ -344,10 +375,18 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 					result.Warnings = append(result.Warnings, hint)
 				}
 				if result.Changed && plan.CurrentOwnedContract {
-					result.Warnings = append(result.Warnings, "replaced owned contract hooks; the harness may ask to re-trust")
+					if dryRun {
+						result.Warnings = append(result.Warnings, "would replace owned contract hooks; the harness may ask to re-trust")
+					} else {
+						result.Warnings = append(result.Warnings, "replaced owned contract hooks; the harness may ask to re-trust")
+					}
 				}
 				if result.Changed && opts.Agent == "codex" {
-					result.Warnings = append(result.Warnings, codexAgentHookTrustNote)
+					if dryRun {
+						result.Warnings = append(result.Warnings, "Codex would require trusting new hooks: open Codex and run /hooks.")
+					} else {
+						result.Warnings = append(result.Warnings, codexAgentHookTrustNote)
+					}
 				}
 			}
 			if remove && result.Changed && opts.Agent == "codex" {
@@ -356,11 +395,16 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 			combined.Changes = append(combined.Changes, plan.Changes...)
 			results = append(results, result)
 		}
-		if _, err := publishNativeAgentHookPlan(combined); err != nil {
+		if dryRun {
+			if _, _, err := prepareNativeAgentHookPlan(combined); err != nil {
+				return fmt.Errorf("prepare hook bundle: %w", err)
+			}
+		} else if _, err := publishNativeAgentHookPlan(combined); err != nil {
 			return fmt.Errorf("publish hook bundle: %w", err)
 		}
-		return printAgentHookMutations(cmd, verb, results)
+		return printAgentHookMutations(cmd, verb, dryRun, results)
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry", false, "preview without writing; install may probe opencode --version")
 	cmd.Flags().BoolVar(&all, "all", false, "discover configured harnesses")
 	cmd.Flags().BoolVar(&local, "local", false, "use project scope in the selected workspace")
 	cmd.Flags().BoolVar(&contractOnly, "contract-only", false, "select only contract hooks; preserve existing attention on install")

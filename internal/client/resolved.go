@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/config"
+	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 // DaemonSource names the input that selected a daemon. The source is carried
@@ -53,6 +54,7 @@ type ResolvedDaemon struct {
 	RuntimeDir          string
 	LocalProfile        *LocalProfileIdentity
 	profileConfig       *config.LocalProfileConfig
+	runtime             *kitdaemon.RuntimeRecord
 	Source              DaemonSource
 	Name                string
 	BaseURL             string
@@ -73,6 +75,19 @@ type ResolvedDaemon struct {
 	credentialError error
 	persistedAuth   bool
 	implicitToken   bool
+}
+
+// WithTargetAuth selects an independent credential policy without changing the
+// endpoint. An empty token is anonymous; discarded credential-source errors and
+// implicit owner-token discovery do not survive the replacement.
+func (d ResolvedDaemon) WithTargetAuth(auth TargetAuth) ResolvedDaemon {
+	d.Token = auth.Token
+	d.AllowInsecure = auth.AllowInsecure
+	d.TrustPrivateNetwork = auth.TrustPrivateNetwork
+	d.credentialError = nil
+	d.persistedAuth = false
+	d.implicitToken = false
+	return d
 }
 
 // ConfiguredRemote reports whether resolution selected configured remote
@@ -323,5 +338,36 @@ func localRuntimeResolved(candidate liveDaemon) ResolvedDaemon {
 		DaemonSourceLocalRuntime, "", runningDaemonForLive(candidate),
 	).withGlobalAuth()
 	resolved.UnixSocket = candidate.UnixSocket
+	resolved.runtime = &candidate.Record
 	return resolved
+}
+
+// Unreachable reports cause as a live local daemon failure using the runtime
+// record discovery already selected. Other targets return cause unchanged.
+func (d ResolvedDaemon) Unreachable(ctx context.Context, cause error) error {
+	if errors.Is(ctx.Err(), context.Canceled) || d.runtime == nil {
+		return cause
+	}
+	if cause == nil {
+		cause = errors.New("unexpected ping response")
+	}
+	dataDir := d.RuntimeDir
+	if d.LocalProfile != nil {
+		dataDir = d.LocalProfile.DataDir
+	}
+	e := NewLocalDaemonUnreachable(dataDir, *d.runtime, cause)
+	if d.LocalProfile != nil && d.profileConfig != nil {
+		e.Profile = d.Name
+		e.ProfileAutostart = d.profileConfig.Config.AutostartEnabled()
+		e.ManagedExternally = !e.ProfileAutostart
+	}
+	return e
+}
+
+// WithDiscovered retains the selected credentials and the discovered runtime.
+func (d ResolvedDaemon) WithDiscovered(discovered ResolvedDaemon) ResolvedDaemon {
+	d = d.WithRunning(discovered.Running())
+	d.runtime = discovered.runtime
+	d.RuntimeDir = discovered.RuntimeDir
+	return d
 }

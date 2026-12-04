@@ -56,10 +56,12 @@ func CronDefinitionSnapshots(ctx context.Context, tx *sql.Tx, project Project) (
 	return append(result, runs...), nil
 }
 
+const retainedWorkflowSnapshotSQL = `SELECT uid,type,payload FROM events WHERE project_id=$1 AND type LIKE 'cron.%' AND type LIKE 'cron.workflow.%'`
+
 // A restored event may have no representable projection row. Inspect retained
 // definitions before replacing history with snapshots, including tombstones.
 func checkRetainedWorkflowSnapshots(ctx context.Context, tx *sql.Tx, project Project) error {
-	rows, err := tx.QueryContext(ctx, `SELECT uid,type,payload FROM events WHERE project_id=$1 AND type LIKE 'cron.workflow.%'`, project.ID)
+	rows, err := tx.QueryContext(ctx, retainedWorkflowSnapshotSQL, project.ID)
 	if err != nil {
 		return err
 	}

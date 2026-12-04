@@ -66,6 +66,35 @@ func (s *Store) ProjectAliases(ctx context.Context, projectID int64) ([]db.Proje
 	return aliases, nil
 }
 
+// BatchProjectAliases returns aliases for every active, authorized project,
+// grouped by project ID in creation order.
+func (s *Store) BatchProjectAliases(ctx context.Context) (map[int64][]db.ProjectAlias, error) {
+	query := `SELECT a.id, a.project_id, a.alias_identity, a.alias_kind, a.created_at ` +
+		`FROM project_aliases a ` +
+		`JOIN projects p ON p.id = a.project_id ` +
+		`WHERE p.deleted_at IS NULL AND p.name <> $1`
+	args := []any{db.SystemProjectName}
+	query += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
+	query += ` ORDER BY a.project_id ASC, a.id ASC`
+	rows, err := s.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[int64][]db.ProjectAlias{}
+	for rows.Next() {
+		alias, err := scanAlias(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[alias.ProjectID] = append(out[alias.ProjectID], alias)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	return out, nil
+}
+
 // LatestAliasForProject returns the most recently created alias, if any.
 func (s *Store) LatestAliasForProject(ctx context.Context, projectID int64) (db.AliasRow, bool, error) {
 	var alias db.AliasRow

@@ -445,13 +445,30 @@ WHERE type LIKE 'cron.%' AND (((type LIKE 'cron.job.%' OR type LIKE 'cron.workfl
 	}
 }
 
-// cronRetainedWorkflowRevisionQuery finds only project-scoped definition evidence.
+// cronRetainedWorkflowRevisionQuery finds only project-scoped definition
+// evidence: the revision's own event by UID, and later events for the same
+// workflow (such as snapshots) through the cron UID index. Run observations
+// never need to be read. $2 holds revisions and $3 their workflow UIDs. The
+// unary plus keeps the project filter from steering SQLite off the UID index.
 func cronRetainedWorkflowRevisionQuery(postgres bool) string {
-	versions, reference := "SELECT value FROM json_each($2)", "json_extract(payload,'$.definition_event_uid')"
+	versions, uids := "SELECT value FROM json_each($2)", "SELECT value FROM json_each($3)"
+	reference, workflow := "json_extract(payload,'$.definition_event_uid')", "json_extract(payload,'$.uid')"
 	if postgres {
-		versions, reference = "SELECT jsonb_array_elements_text($2::jsonb) AS value", "(payload::jsonb ->> 'definition_event_uid')"
+		versions, uids = "SELECT jsonb_array_elements_text($2::jsonb) AS value", "SELECT jsonb_array_elements_text($3::jsonb) AS value"
+		reference, workflow = "(payload::jsonb ->> 'definition_event_uid')", "(payload::jsonb ->> 'uid')"
 	}
-	return `WITH requested_versions AS (` + versions + `)
-SELECT uid,type,origin_instance_uid,hlc_physical_ms,hlc_counter,` + reference + `,payload FROM events
-WHERE project_id=$1 AND type LIKE 'cron.%' AND type LIKE 'cron.workflow.%' AND (uid IN (SELECT value FROM requested_versions) OR ` + reference + ` IN (SELECT value FROM requested_versions))`
+	columns := `SELECT uid,type,origin_instance_uid,hlc_physical_ms,hlc_counter,` + reference + `,payload FROM events`
+	return `WITH requested_versions AS (` + versions + `), requested_uids AS (` + uids + `)
+` + columns + ` WHERE uid IN (SELECT value FROM requested_versions) AND +project_id=$1 AND type LIKE 'cron.workflow.%'
+UNION ALL ` + columns + ` WHERE project_id=$1 AND type LIKE 'cron.%' AND type IN (` + cronWorkflowEventTypesSQL() + `) AND ` + workflow + ` IN (SELECT value FROM requested_uids) AND ` + reference + ` IN (SELECT value FROM requested_versions)`
+}
+
+func cronWorkflowEventTypesSQL() string {
+	var names []string
+	for _, declared := range federationEventTypes {
+		if workflowDefinitionEvent(declared.name) {
+			names = append(names, declared.name)
+		}
+	}
+	return sqlStringList(names)
 }

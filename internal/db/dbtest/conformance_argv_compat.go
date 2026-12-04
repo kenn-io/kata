@@ -35,6 +35,11 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend Backend)
 			require.NoError(t, err)
 			_, err = store.CronWorkflow(ctx, project.ID, workflow.UID)
 			require.Error(t, err)
+			meta, err := store.CronWorkflowMetadata(ctx, project.ID, workflow.UID)
+			require.NoError(t, err)
+			require.Equal(t, workflow.UID, meta.UID)
+			require.Equal(t, workflow.Author, meta.Author)
+			require.Equal(t, workflow.DefinitionEventUID, meta.DefinitionEventUID)
 			listed, err := store.ListCronWorkflows(ctx, db.CronList{ProjectID: project.ID, IncludeDeleted: true})
 			require.NoError(t, err)
 			require.Len(t, listed, 1)
@@ -47,6 +52,8 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend Backend)
 			require.Empty(t, snapshot)
 		}
 	}
+	_, err = store.CronWorkflowMetadata(ctx, project.ID, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	require.ErrorIs(t, err, db.ErrNotFound)
 	_, err = q.ExecContext(ctx, `UPDATE cron_workflows SET definition_json=$1 WHERE uid=$2`, `{"version":1,"unexpected":true}`, workflow.UID)
 	require.NoError(t, err)
 	_, err = store.ListCronWorkflows(ctx, db.CronList{ProjectID: project.ID, IncludeDeleted: true})
@@ -394,5 +401,31 @@ func checkArgvDestructiveGuards(t *testing.T, store db.Storage) error {
 			}
 		}
 	}
+	return nil
+}
+
+// An older daemon could accept a workflow tombstone with null steps. Serving a
+// pull page that contains one must fail as invalid federation data, which
+// relays quarantine, rather than as an unclassified internal error.
+func checkArgvCompatPullNullShape(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "first", Kind: "command", Command: "true"}}}
+	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	_, event, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "Legacy", Actor: "worker", Definition: definition})
+	require.NoError(t, err)
+	payload := map[string]jsontext.Value{}
+	require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+	payload["definition"] = jsontext.Value(`{"version":1,"steps":null}`)
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	_, err = store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	}).ExecContext(ctx, `UPDATE events SET payload=$1 WHERE uid=$2`, string(raw), event.UID)
+	require.NoError(t, err)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: event.ID - 1, Limit: 100, Features: db.SupportedEventFeatures})
+	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	return nil
 }

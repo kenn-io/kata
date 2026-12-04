@@ -10,10 +10,12 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/api"
@@ -142,7 +144,7 @@ func TestCronSpokeForwardLifecycle(t *testing.T) {
 }
 
 func forwardingTestConfig(cfg daemon.ServerConfig) daemon.ServerConfig {
-	cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB)
+	cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
 	cfg.FederationHubClient = federation.CredentialHTTPClient
 	return cfg
 }
@@ -153,7 +155,7 @@ func (f *cronForwardFixture) put(t *testing.T, uid, expected string) (*http.Resp
 }
 
 func TestCronSpokeForwardRefusals(t *testing.T) {
-	for _, kind := range []string{"disabled", "push-disabled", "relay", "no-credentials", "credential-target", "credential-project", "unavailable", "old-hub", "revoked-enrollment", "push-failure", "changed-binding", "busy"} {
+	for _, kind := range []string{"disabled", "push-disabled", "relay", "no-credentials", "credential-target", "credential-project", "unavailable", "old-hub", "hub-busy", "revoked-enrollment", "push-failure", "push-busy", "changed-binding", "busy"} {
 		t.Run(kind, func(t *testing.T) {
 			var release func()
 			f := newCronForwardFixture(t, func(f *cronForwardFixture, cfg *daemon.ServerConfig) {
@@ -165,7 +167,7 @@ func TestCronSpokeForwardRefusals(t *testing.T) {
 				case "push-disabled":
 					b.PushEnabled = false
 				case "relay":
-					configureClaimRelayBinding(t, f.hub, f.spoke, f.sp)
+					configureClaimRelayBinding(t, f.spoke.DB, f.sp, f.hub.DB.InstanceUID(), "tester", "tester")
 				case "no-credentials":
 					require.NoError(t, config.DefaultFederationCredentialStore().DeleteFederationCredential(t.Context(), f.sp.UID))
 				case "credential-target":
@@ -180,9 +182,15 @@ func TestCronSpokeForwardRefusals(t *testing.T) {
 					cfg.FederationPushPending = nil
 				case "revoked-enrollment":
 					require.NoError(t, f.hub.DB.RevokeFederationEnrollment(t.Context(), f.enrollmentID))
-				case "old-hub":
+				case "old-hub", "hub-busy":
 					endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						require.Equal(t, http.MethodGet, r.Method)
+						if kind == "hub-busy" {
+							w.Header().Set("Retry-After", "2")
+							w.WriteHeader(http.StatusTooManyRequests)
+							_, _ = w.Write([]byte("Rate exceeded."))
+							return
+						}
 						_, _ = w.Write([]byte(`{}`))
 					}))
 					t.Cleanup(endpoint.Close)
@@ -194,6 +202,10 @@ func TestCronSpokeForwardRefusals(t *testing.T) {
 					cfg.FederationPushPending = func(context.Context, db.FederationBinding, config.FederationCredential) error {
 						return errors.New("push failed")
 					}
+				case "push-busy":
+					cfg.FederationPushPending = func(context.Context, db.FederationBinding, config.FederationCredential) error {
+						return fmt.Errorf("push: %w", &federation.HubStatusError{StatusCode: http.StatusTooManyRequests, Body: `{"error":{"code":"admission_limited","message":"busy"}}`, RetryAfter: 5 * time.Second})
+					}
 				case "changed-binding":
 					cfg.FederationPushPending = func(ctx context.Context, b db.FederationBinding, _ config.FederationCredential) error {
 						b.HubURL = "https://other.example"
@@ -204,7 +216,7 @@ func TestCronSpokeForwardRefusals(t *testing.T) {
 					release, err = federationcoord.BeginRebind(t.Context(), federationcoord.Key(f.spoke.DB.InstanceUID(), f.sp.ID), f.spoke.DB, f.sp.ID)
 					require.NoError(t, err)
 				}
-				if kind == "disabled" || kind == "push-disabled" || kind == "old-hub" {
+				if kind == "disabled" || kind == "push-disabled" || kind == "old-hub" || kind == "hub-busy" {
 					_, err = f.spoke.DB.UpsertFederationBinding(t.Context(), b)
 					require.NoError(t, err)
 				}
@@ -219,6 +231,10 @@ func TestCronSpokeForwardRefusals(t *testing.T) {
 			}
 			if kind == "revoked-enrollment" {
 				want = 403
+			}
+			if kind == "hub-busy" || kind == "push-busy" {
+				want = http.StatusTooManyRequests
+				assertAPIError(t, response.StatusCode, raw, want, "server_busy")
 			}
 			require.Equalf(t, want, response.StatusCode, "%s", raw)
 			require.NotContains(t, string(raw), f.credential.Token)
@@ -489,4 +505,54 @@ func TestCronSpokeForwardPreservesUIDPath(t *testing.T) {
 	current, err := f.hub.DB.CronJob(t.Context(), f.hp.ID, uid)
 	require.NoError(t, err)
 	require.Equal(t, initial.Body.Job.DefinitionEventUID, current.DefinitionEventUID)
+}
+
+// The hub now holds the forwarded write, so the spoke pulls it promptly, but
+// only through the binding of the project that forwarded it.
+func TestCronSpokeForwardWakesOnlyItsProjectBinding(t *testing.T) {
+	wakes := &recordedWakes{}
+	f := newCronForwardFixture(t, func(_ *cronForwardFixture, cfg *daemon.ServerConfig) {
+		cfg.FederationWakeProject = wakes.project
+		cfg.FederationWake = wakes.all
+	})
+	response, raw := f.put(t, cronHTTPUID(t), "")
+	require.Equalf(t, 200, response.StatusCode, "%s", raw)
+	projects, all := wakes.snapshot()
+	assert.Equal(t, []int64{f.sp.ID}, projects)
+	assert.Zero(t, all)
+}
+
+// recordedWakes records the federation wakes a handler requests. The handler
+// runs on a server goroutine, so reads take the same lock.
+type recordedWakes struct {
+	mu       sync.Mutex
+	projects []int64
+	allWakes int
+}
+
+func (w *recordedWakes) project(projectID int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.projects = append(w.projects, projectID)
+}
+
+func (w *recordedWakes) all() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.allWakes++
+}
+
+func (w *recordedWakes) snapshot() ([]int64, int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]int64(nil), w.projects...), w.allWakes
+}
+
+// TestCronSpokeRejectsNotifyInputsBeforeForwarding enforces client validation at the spoke.
+func TestCronSpokeRejectsNotifyInputsBeforeForwarding(t *testing.T) {
+	f := newCronForwardFixture(t, nil)
+	f.definition.Options = []byte(`{"input_values":{"flag":true}}`)
+	response, raw := f.put(t, cronHTTPUID(t), "")
+	require.Equalf(t, http.StatusBadRequest, response.StatusCode, "%s", raw)
+	require.Zero(t, f.writes.Load())
 }

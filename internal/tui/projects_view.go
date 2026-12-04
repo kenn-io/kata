@@ -211,7 +211,9 @@ func (m Model) applyProjectsViewSelection(rows []projectsRow) (Model, tea.Cmd) {
 		}
 	}
 	m.view = viewList
-	m.list = listModel{actor: m.list.actor}
+	// Loading, so a search answer that beats the fetch is not judged against an
+	// empty list that looks complete.
+	m.list = m.resetListModel()
 	m.cache.markStale()
 	// The new scope must not inherit the old scope's detail pane: in
 	// split layout the pane stays visible, and its retained issue +
@@ -286,7 +288,7 @@ type projectsDebounceFireMsg struct{}
 // fetchProjectsWithStats (when viewProjects is still active) or no-ops.
 // Spec §6.3.
 func projectsDebounceCmd() tea.Cmd {
-	return tea.Tick(projectsRefetchDebounce, func(time.Time) tea.Msg {
+	return tickAfter(projectsRefetchDebounce, func(time.Time) tea.Msg {
 		return projectsDebounceFireMsg{}
 	})
 }

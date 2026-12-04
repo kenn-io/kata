@@ -360,6 +360,16 @@ type EditIssueAtomicParams struct {
 	// identities inside the mutation transaction. Missing entries retain the
 	// legacy unrestricted behavior for non-scoped clients.
 	ExpectedLinkProjectUIDs map[int64]string
+
+	// IfMatchRev, when non-nil, must equal the issue's current revision inside
+	// the mutation transaction or nothing is written and *RevisionConflictError
+	// is returned. nil = unconditional.
+	IfMatchRev *int64
+
+	// ExpectedContentRevision, when non-nil, must equal the issue's current
+	// content_revision inside the mutation transaction or nothing is written
+	// and *ContentRevisionConflictError is returned. nil = unconditional.
+	ExpectedContentRevision *int64
 }
 
 // PeerIdentity is the stable identity of a link peer as captured inside
@@ -423,6 +433,7 @@ type LinkEventParams struct {
 	ToShortID    string // payload field; matches the OTHER endpoint's short_id
 	ToUID        string // payload field; canonical pointer to the other endpoint
 	Actor        string
+	IfMatchRev   *int64 // optional optimistic-concurrency check against EventIssueID's revision
 }
 
 // ReplaceParentAndEventsParams atomically swaps one existing parent link for
@@ -433,6 +444,7 @@ type ReplaceParentAndEventsParams struct {
 	Link                  CreateLinkParams
 	UnlinkEvent           LinkEventParams
 	LinkEvent             LinkEventParams
+	IfMatchRev            *int64
 }
 
 // LabelEventParams describes the event-emission side of a label mutation. The
@@ -440,9 +452,43 @@ type ReplaceParentAndEventsParams struct {
 // (label insert/delete) from the event metadata so the handler can emit the
 // matching issue.labeled / issue.unlabeled event without an extra round trip.
 type LabelEventParams struct {
-	EventType string // "issue.labeled" | "issue.unlabeled"
-	Label     string // the label being added/removed (used for both DB op and event payload)
-	Actor     string
+	EventType  string // "issue.labeled" | "issue.unlabeled"
+	Label      string // the label being added/removed (used for both DB op and event payload)
+	Actor      string
+	IfMatchRev *int64 // optional optimistic-concurrency check against issue.revision
+}
+
+// ChangeLabelsParams removes and adds labels on one issue in one transaction.
+// Callers pass disjoint Add and Remove lists.
+type ChangeLabelsParams struct {
+	Add        []string
+	Remove     []string
+	Actor      string
+	IfMatchRev *int64 // optional optimistic-concurrency check against issue.revision
+}
+
+// ReopenIssueParams carries inputs for ReopenIssueGuarded.
+type ReopenIssueParams struct {
+	IssueID    int64
+	Actor      string
+	IfMatchRev *int64
+}
+
+// UpdateOwnerParams carries inputs for UpdateOwnerGuarded (assign and unassign).
+type UpdateOwnerParams struct {
+	IssueID       int64
+	Owner         *string
+	Actor         string
+	ExpectedOwner *string
+	IfMatchRev    *int64
+}
+
+// UpdatePriorityParams carries inputs for UpdatePriorityGuarded.
+type UpdatePriorityParams struct {
+	IssueID    int64
+	Priority   *int64
+	Actor      string
+	IfMatchRev *int64
 }
 
 // AliasRow is the slim view of a project alias the hook resolver needs.
@@ -501,6 +547,11 @@ type PurgeProjectParams struct {
 	ProjectID int64
 	Actor     string
 	Reason    *string
+	// RetireHubBinding lets the purge remove an archived project that is a
+	// federation hub. The purge deletes the hub binding and every enrollment
+	// scoped to the project in the same transaction. A spoke replica is still
+	// refused: it must leave its hub first.
+	RetireHubBinding bool
 }
 
 // DetachAliasParams identifies a single alias to drop. ProjectID scopes the
@@ -855,6 +906,8 @@ type FederationIngestParams struct {
 	// MoveSourceEnrollmentIDs contains supplemental grants authenticated by transport.
 	// A matching spoke/actor enrollment alone does not prove token possession.
 	MoveSourceEnrollmentIDs map[string]int64
+	// AuthorizeReference checks a different actor only for explicit direct link additions.
+	AuthorizeReference func(context.Context, Transaction, FederationEnrollment, Project) error
 	// AuthorizeMove checks supplemental host authority for move sources and the
 	// current owners of fresh events, using a transactionally fenced native grant.
 	AuthorizeMove                    func(context.Context, Transaction, FederationEnrollment, Project) error
@@ -864,9 +917,22 @@ type FederationIngestParams struct {
 	SpokeInstanceUID                 string
 	BoundActor                       string
 	AllowSnapshotAuthorPreservation  bool
+	AllowPartialNotEnrolled          bool
 	AdoptionBaseline                 string
 	AdoptionBaselineEndSourceEventID int64
 	Events                           []FederationIngestEvent
+}
+
+// FederationIngestRefusedEvent describes one event withheld from a partial push
+// batch because an affected issue currently belongs to a project where the
+// spoke lacks push enrollment with the same actor (or because the event
+// causally depends on such a withheld event in the same batch).
+type FederationIngestRefusedEvent struct {
+	SourceEventID int64
+	EventUID      string
+	Code          string
+	IssueUID      string
+	Message       string
 }
 
 // Federation adoption baseline markers describe whether an ingest batch is a
@@ -890,6 +956,13 @@ type FederationIngestResult struct {
 	Duplicates            int
 	PushCursorEventID     int64
 	InsertedEventUIDs     []string
+	// SupersededEventUIDs lists pushed adoption snapshots the hub did not
+	// store because its project already holds the issue. The pushing spoke
+	// deletes them and takes the hub's state.
+	SupersededEventUIDs []string
+	// RefusedEvents lists events withheld from a partial push batch because an
+	// affected issue now belongs to an unenrolled project.
+	RefusedEvents []FederationIngestRefusedEvent
 }
 
 // CreateFederationEnrollmentParams carries the plaintext token at creation

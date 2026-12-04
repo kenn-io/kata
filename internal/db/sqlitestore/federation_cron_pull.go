@@ -25,7 +25,25 @@ func prepareCronFederationMaterialization(ctx context.Context, tx *sql.Tx, proje
 			return federationMaterialization{}, err
 		}
 	}
-	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronAffected: true}, nil
+	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronOnly: true, cronAffected: true}, nil
+}
+
+func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator) error {
+	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+		return err
+	}
+	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id = ?`, projectID))
+	if err != nil {
+		return err
+	}
+	m, err := prepareCronFederationMaterialization(ctx, tx, projectID, binding, nil, true)
+	if err != nil {
+		return err
+	}
+	if validator == nil {
+		validator = db.NewCronReplayValidator(tx, false)
+	}
+	return db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator)
 }
 
 func federationCronFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {
@@ -38,7 +56,7 @@ func federationCronFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) 
 	if err != nil {
 		return nil, fmt.Errorf("list federated cron events: %w", err)
 	}
-	return scanFederationFoldEvents(rows, nil)
+	return scanFederationFoldEvents(rows)
 }
 
 // Cron rows derive only from cron events. A cron-only pull still folds their
@@ -77,7 +95,7 @@ func prepareCronPullMaterialization(ctx context.Context, tx *sql.Tx, projectID i
 	if err != nil {
 		return federationMaterialization{}, fmt.Errorf("list federated cron events: %w", err)
 	}
-	events, err := scanFederationFoldEvents(rows, nil)
+	events, err := scanFederationFoldEvents(rows)
 	if err != nil {
 		return federationMaterialization{}, err
 	}
@@ -86,5 +104,5 @@ func prepareCronPullMaterialization(ctx context.Context, tx *sql.Tx, projectID i
 			return federationMaterialization{}, err
 		}
 	}
-	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronAffected: true}, nil
+	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronOnly: true, cronAffected: true}, nil
 }

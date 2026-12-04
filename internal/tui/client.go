@@ -24,7 +24,6 @@ import (
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/telemetry"
 	katauid "go.kenn.io/kata/internal/uid"
-	"go.kenn.io/kata/internal/version"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/telemetry/posthog"
 	"golang.org/x/mod/semver"
@@ -48,7 +47,7 @@ func suppressIssueActionTelemetry(ctx context.Context) context.Context {
 }
 
 func issueActionSurface(ctx context.Context) *string {
-	if !posthog.Eligible("KATA", version.Version) || ctx.Value(suppressIssueActionTelemetryKey{}) == true {
+	if !telemetry.Eligible() || ctx.Value(suppressIssueActionTelemetryKey{}) == true {
 		return nil
 	}
 	return new("tui")
@@ -165,7 +164,7 @@ func (c *Client) ReportSessionEnded(elapsed time.Duration) {
 }
 
 func (c *Client) reportUsage(ctx context.Context, event string, properties map[string]any) error {
-	if !posthog.Eligible("KATA", version.Version) {
+	if !telemetry.Eligible() {
 		return nil
 	}
 	screen, _ := properties["screen"].(string)
@@ -253,6 +252,39 @@ func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilte
 		err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp)
 	}
 	return resp.Issues, err
+}
+
+// SearchIssues asks the daemon to rank one project's issues for q.Query. The
+// daemon picks words or words and meaning itself.
+func (c *Client) SearchIssues(ctx context.Context, projectID int64, q SearchQuery) (*SearchAnswer, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	params := &generated.SearchIssuesQuery{Q: q.Query}
+	if q.Limit > 0 {
+		params.Limit = new(int64(q.Limit))
+	}
+	wire, callErr := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
+		PathParams: &generated.SearchIssuesPath{ProjectID: projectID}, Query: params,
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	var resp struct {
+		Mode    string `json:"mode"`
+		Results []struct {
+			Issue Issue `json:"issue"`
+		} `json:"results"`
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
+		return nil, err
+	}
+	answer := &SearchAnswer{Issues: make([]Issue, len(resp.Results)), Mode: resp.Mode}
+	for i, hit := range resp.Results {
+		answer.Issues[i] = hit.Issue
+	}
+	return answer, nil
 }
 
 // GetIssueDetail fetches a single issue plus hierarchy metadata by ref.
@@ -661,15 +693,36 @@ func (c *Client) RemoveLink(ctx context.Context, projectID int64, ref string, li
 	return &resp, nil
 }
 
+// contentRevisionAPIVersion is the first daemon API that accepts
+// expected_content_revision on an issue edit.
+const contentRevisionAPIVersion = "0.53.0"
+
 // EditBody replaces issue.body via PATCH. v1 only supports body edits
-// from the TUI; title edits would reuse the same endpoint.
-func (c *Client) EditBody(ctx context.Context, projectID int64, ref, body, actor string) (*MutationResp, error) {
+// from the TUI; title edits would reuse the same endpoint. A non-nil
+// expectedContentRevision is the content_revision the caller read the body
+// at; the daemon refuses the write with 412 revision_conflict when a title
+// or body edit has landed since. nil writes unconditionally, and so does a
+// daemon older than contentRevisionAPIVersion, which would reject the field.
+// A daemon whose version cannot be read fails the save with a
+// mutationPreflightError: the write is never sent without a guard the caller
+// asked for, and nothing was written.
+func (c *Client) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64) (*MutationResp, error) {
 
 	apiClient, err := c.generatedClient()
 	if err != nil {
-		return nil, err
+		return nil, &mutationPreflightError{err}
 	}
-	wire, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{PathParams: &generated.EditIssuePath{ProjectID: fmt.Sprint(projectID), Ref: ref}, Body: &generated.EditIssueBody{Actor: &actor, Body: &body}})
+	if expectedContentRevision != nil {
+		requirement := "guarded body edits require daemon API " + contentRevisionAPIVersion + " or newer"
+		reported, err := daemonAPIVersion(ctx, apiClient, requirement)
+		if err != nil {
+			return nil, &mutationPreflightError{err}
+		}
+		if semver.Compare(reported, "v"+contentRevisionAPIVersion) < 0 {
+			expectedContentRevision = nil
+		}
+	}
+	wire, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{PathParams: &generated.EditIssuePath{ProjectID: fmt.Sprint(projectID), Ref: ref}, Body: &generated.EditIssueBody{Actor: &actor, Body: &body, ExpectedContentRevision: expectedContentRevision}})
 	if wire == nil {
 		return nil, callErr
 	}
@@ -1017,6 +1070,36 @@ func (c *Client) ListFederationEnrollments(ctx context.Context) ([]FederationEnr
 	return resp.Enrollments, nil
 }
 
+// NameFederationSpoke sets a hub-local name, or clears it when name is empty.
+func (c *Client) NameFederationSpoke(ctx context.Context, instanceUID, name string) (string, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return "", err
+	}
+	var result struct {
+		SpokeName string `json:"spoke_name"`
+	}
+	if name == "" {
+		wire, callErr := apiClient.ClearFederationSpokeNameWithResponse(ctx, &generated.ClearFederationSpokeNameRequestOptions{
+			PathParams: &generated.ClearFederationSpokeNamePath{SpokeInstanceUID: instanceUID},
+		})
+		if wire == nil {
+			return "", callErr
+		}
+		err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &result)
+	} else {
+		wire, callErr := apiClient.SetFederationSpokeNameWithResponse(ctx, &generated.SetFederationSpokeNameRequestOptions{
+			PathParams: &generated.SetFederationSpokeNamePath{SpokeInstanceUID: instanceUID},
+			Body:       &generated.SetFederationSpokeNameBody{Name: name},
+		})
+		if wire == nil {
+			return "", callErr
+		}
+		err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &result)
+	}
+	return result.SpokeName, err
+}
+
 // RevokeFederationEnrollment revokes one hub enrollment by ID. Revocation is
 // idempotent at the daemon; an already-revoked row still reports revoked.
 func (c *Client) RevokeFederationEnrollment(ctx context.Context, enrollmentID int64) error {
@@ -1221,17 +1304,15 @@ func (c *Client) setLocalHTTPClientRefresh(fn func(context.Context) (*http.Clien
 func (c *Client) localHTTPClientRefresh() func(context.Context) (*http.Client, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.refreshLocalHTTPClient == nil {
-		return refreshLocalHTTPClientForTUI
-	}
 	return c.refreshLocalHTTPClient
 }
 
 func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.Request, err error) (*http.Response, error) {
 	method, path := original.Method, original.URL.RequestURI()
+	refresh := c.localHTTPClientRefresh()
 	canReplay := canRetryLocalTransport(method, map[string]string{"Idempotency-Key": original.Header.Get("Idempotency-Key")})
 	phase := "request failed"
-	if c.base == clientpkg.UnixBase && ctx.Err() == nil {
+	if c.base == clientpkg.UnixBase && refresh != nil && ctx.Err() == nil {
 		if canReplay {
 			phase = "request failed; retrying local daemon"
 		} else {
@@ -1239,10 +1320,10 @@ func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.
 		}
 	}
 	logTUIClientTransport(phase, method, path, c.base, err)
-	if c.base != clientpkg.UnixBase || ctx.Err() != nil {
+	if c.base != clientpkg.UnixBase || refresh == nil || ctx.Err() != nil {
 		return nil, transportError(method, path, c.base, err)
 	}
-	hc, refreshErr := c.localHTTPClientRefresh()(ctx)
+	hc, refreshErr := refresh(ctx)
 	if refreshErr != nil {
 		logTUIClientTransport("retry refresh failed", method, path, c.base, refreshErr)
 		return nil, transportError(method, path, c.base, err)
@@ -1383,18 +1464,32 @@ func (c *Client) CheckDateFilter(ctx context.Context) error {
 }
 
 func requireAPIVersion(ctx context.Context, apiClient *generated.Client, minimum, requirement string) error {
+	reported, err := daemonAPIVersion(ctx, apiClient, requirement)
+	if err != nil {
+		return err
+	}
+	if semver.Compare(reported, "v"+minimum) < 0 {
+		return fmt.Errorf("%s; upgrade the daemon", requirement)
+	}
+	return nil
+}
+
+// daemonAPIVersion returns the daemon's API schema version as a semver
+// string with the "v" prefix. It errors, naming requirement, when the health
+// probe fails or reports no valid version.
+func daemonAPIVersion(ctx context.Context, apiClient *generated.Client, requirement string) (string, error) {
 	health, err := apiClient.Health(ctx)
 	if err != nil {
-		return fmt.Errorf("%s: %w", requirement, err)
+		return "", fmt.Errorf("%s: %w", requirement, err)
 	}
 	reported := ""
 	if health.APISchemaVersion != nil {
 		reported = *health.APISchemaVersion
 	}
-	if !semver.IsValid("v"+reported) || semver.Compare("v"+reported, "v"+minimum) < 0 {
-		return fmt.Errorf("%s; upgrade the daemon", requirement)
+	if !semver.IsValid("v" + reported) {
+		return "", fmt.Errorf("%s; upgrade the daemon", requirement)
 	}
-	return nil
+	return "v" + reported, nil
 }
 
 // AddCommentReply sends an attributed typed reply with a retry-stable key.

@@ -122,7 +122,14 @@ func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOpt
 	}
 	var terms recurrenceclient.Terms
 	if !stop {
-		zone, err := repeatZone(opts.Timezone, current.Zone(), issue.Metadata)
+		var daemonZone string
+		if strings.TrimSpace(opts.Timezone) == "" && current.Zone() == "" && metadataString(issue.Metadata, "timezone") == "" {
+			daemonZone, err = recurrenceclient.DaemonZone(ctx, api.Client)
+			if err != nil {
+				return err
+			}
+		}
+		zone, err := repeatZone(opts.Timezone, current.Zone(), issue.Metadata, daemonZone)
 		if err != nil {
 			return err
 		}
@@ -212,17 +219,12 @@ func checkIssueIfMatch(raw string, revision int64) error {
 
 // repeatZone picks the zone for the recurrence: --timezone, then the zone the
 // recurrence already has, then the issue's timezone metadata, then the
-// caller's own zone.
-func repeatZone(flagZone, recurrenceZone string, metadata map[string]jsontext.Value) (string, error) {
-	zone, err := recurrenceclient.ResolveZone(flagZone, recurrenceZone, metadataString(metadata, "timezone"), localTimeZoneName)
+// daemon default, the caller's own zone, then UTC.
+func repeatZone(flagZone, recurrenceZone string, metadata map[string]jsontext.Value, daemonZone string) (string, error) {
+	zone, err := recurrenceclient.ResolveZone(flagZone, recurrenceZone, metadataString(metadata, "timezone"), daemonZone, localTimeZoneName)
 	switch {
 	case errors.Is(err, recurrenceclient.ErrLocalZone):
 		return "", &cliError{Message: `"Local" is not an IANA zone; pass --timezone with a name like Europe/Paris`, Kind: kindValidation, ExitCode: ExitValidation}
-	case errors.Is(err, recurrenceclient.ErrNoZone):
-		return "", &cliError{
-			Message: "no timezone known for this recurrence; pass --timezone with an IANA name like Europe/Paris",
-			Kind:    kindValidation, ExitCode: ExitValidation,
-		}
 	}
 	return zone, err
 }

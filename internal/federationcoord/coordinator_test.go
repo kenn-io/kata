@@ -65,10 +65,11 @@ func TestBackendProjectLockCoordinatesDistinctProcessGates(t *testing.T) {
 func TestTrySyncBusyAndShared(t *testing.T) {
 	release, err := BeginRebind(t.Context(), t.Name(), nil, 1)
 	require.NoError(t, err)
-	start := time.Now()
-	_, err = TryBeginSync(t.Context(), t.Name(), nil, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err = TryBeginSync(ctx, t.Name(), nil, 1)
 	require.ErrorIs(t, err, ErrBusy)
-	require.Less(t, time.Since(start), time.Second)
+	require.NoError(t, ctx.Err(), "TryBeginSync must return ErrBusy without blocking")
 	release()
 	a, err := TryBeginSync(t.Context(), t.Name(), nil, 1)
 	require.NoError(t, err)
@@ -93,4 +94,40 @@ func TestTrySyncBackendBusy(t *testing.T) {
 	release, err := TryBeginSync(t.Context(), t.Name(), nil, 1)
 	require.NoError(t, err)
 	release()
+}
+
+func TestRebindCancelsAndWaitsForHeldRequest(t *testing.T) {
+	key := t.Name()
+	finish, err := BeginSync(t.Context(), key, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := BeginHeld(key, cancel)
+	finish()
+	acquired := make(chan func(), 1)
+	go func() {
+		release, err := BeginRebind(t.Context(), key, nil, 1)
+		if err == nil {
+			acquired <- release
+		}
+	}()
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("held request was not canceled")
+	}
+	select {
+	case release := <-acquired:
+		release()
+		t.Fatal("rebind returned before held request ended")
+	default:
+	}
+	done()
+	select {
+	case release := <-acquired:
+		release()
+	case <-time.After(time.Second):
+		t.Fatal("rebind did not finish")
+	}
 }

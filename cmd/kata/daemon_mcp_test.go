@@ -64,7 +64,7 @@ func TestDaemonServesMCPWithSeparateBearer(t *testing.T) {
 		identity                             bool
 	}{
 		{name: "shared TCP", listen: "127.0.0.1:0", web: "public_origin = 'https://daemon.example'\n", host: "daemon.example", contentType: "application/json", checkMountPolicy: true},
-		{name: "identity TCP", listen: "127.0.0.1:0", contentType: "application/json", checkMountPolicy: true, identity: true},
+		{name: "identity TCP", listen: "127.0.0.1:0", web: "public_origin = 'https://daemon.example'\n", host: "daemon.example", contentType: "application/json", checkMountPolicy: true, identity: true},
 		{name: "identity Unix with web listener", web: "listen = '127.0.0.1:0'\n", contentType: "application/json", checkMountPolicy: true, identity: true},
 		{name: "mixed-case JSON", listen: "127.0.0.1:0", web: "public_origin = 'https://daemon.example'\n", host: "daemon.example", contentType: "Application/JSON"},
 		{name: "Unix with web listener", web: "listen = '127.0.0.1:0'\n", contentType: "application/json"},
@@ -183,6 +183,22 @@ all_projects = true
 					require.NoError(t, response.Body.Close())
 					require.Equal(t, http.StatusUnauthorized, response.StatusCode)
 				}
+				if tt.checkMountPolicy {
+					raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": map[string]any{"_meta": map[string]any{"io.modelcontextprotocol/protocolVersion": currentMCPProtocolVersion, "io.modelcontextprotocol/clientCapabilities": map[string]any{}}}})
+					require.NoError(t, err)
+					request, err := http.NewRequestWithContext(callCtx, http.MethodPost, endpoint, bytes.NewReader(raw))
+					require.NoError(t, err)
+					request.Host = tt.host
+					request.Header.Set("Authorization", "Bearer test-mcp-token")
+					request.Header.Set("Content-Type", "application/json")
+					request.Header.Set("Accept", "application/json, text/event-stream")
+					request.Header.Set("Mcp-Protocol-Version", currentMCPProtocolVersion)
+					request.Header.Set("Mcp-Method", "server/discover")
+					response, err := httpClient.Do(request)
+					require.NoError(t, err)
+					require.NoError(t, response.Body.Close())
+					require.Equal(t, http.StatusOK, response.StatusCode)
+				}
 				mcpTransport := newAuthenticatedMCPHTTPTestTransport(endpoint)
 				mcpTransport.HTTPClient.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
 					clone := request.Clone(request.Context())
@@ -193,12 +209,12 @@ all_projects = true
 					}
 					return transport.RoundTrip(clone)
 				})
-				session, err := newMCPHTTPTestClient().Connect(callCtx, mcpTransport, nil)
+				session, err := newMCPHTTPTestClient().Connect(callCtx, mcpTransport, &sdkmcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
 				require.NoError(t, err)
 				defer func() { _ = session.Close() }()
 				assertMCPHTTPPublicIcon(t, httpClient, endpoint, tt.host, session.InitializeResult().ServerInfo)
 				if tt.checkMountPolicy {
-					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.load_tokens"})
+					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_load_tokens"})
 					require.NoError(t, err)
 					require.False(t, loaded.IsError)
 					section := loaded.StructuredContent.(map[string]any)
@@ -208,13 +224,13 @@ all_projects = true
 				tools, err := session.ListTools(callCtx, nil)
 				require.NoError(t, err)
 				if tt.startup != "" {
-					require.True(t, slices.ContainsFunc(tools.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == "kata.create" }))
+					require.True(t, slices.ContainsFunc(tools.Tools, func(tool *sdkmcp.Tool) bool { return tool.Name == "kata_create" }))
 				}
 				if tt.checkMountPolicy {
-					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.load_issue_mutation"})
+					loaded, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_load_issue_mutation"})
 					require.NoError(t, err)
 					require.False(t, loaded.IsError)
-					created, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata.create", Arguments: map[string]any{
+					created, err := session.CallTool(callCtx, &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
 						"project": "example-project", "title": "Gateway issue", "idempotency_key": "gateway-issue",
 					}})
 					require.NoError(t, err)
@@ -304,11 +320,11 @@ func TestDaemonMCPSelfCallsBypassHTTPProxy(t *testing.T) {
 			session, err := newMCPHTTPTestClient().Connect(ctx, newAuthenticatedMCPHTTPTestTransport(gateway.URL+"/mcp"), nil)
 			require.NoError(t, err)
 			defer func() { _ = session.Close() }()
-			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.load_projects"})
+			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_load_projects"})
 			require.NoError(t, err)
 			require.False(t, loaded.IsError, "%v", loaded.Content)
 			before := daemonCalls.Load()
-			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.projects", Arguments: map[string]any{}})
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_projects", Arguments: map[string]any{}})
 			require.NoError(t, err)
 			require.Zero(t, proxyCalls.Load(), "self-call reached proxy")
 			require.False(t, result.IsError, "%v", result.Content)
@@ -368,10 +384,10 @@ func TestDaemonMCPProjectScope(t *testing.T) {
 			session, err := newMCPHTTPTestClient().Connect(ctx, newAuthenticatedMCPHTTPTestTransport(gateway.URL+"/mcp"), nil)
 			require.NoError(t, err)
 			defer func() { _ = session.Close() }()
-			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.load_projects"})
+			loaded, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_load_projects"})
 			require.NoError(t, err)
 			require.False(t, loaded.IsError, "%v", loaded.Content)
-			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata.projects"})
+			result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{Name: "kata_projects"})
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 			var names []string

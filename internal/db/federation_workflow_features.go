@@ -34,7 +34,12 @@ func workflowDefinitionEventTypesSQL() string {
 
 // Classify raw envelopes independently of typed decoding: an unsupported kind
 // must be fenced even when its argument member is missing or malformed.
-func payloadHasArgvWorkflow(kind, payload string) (bool, error) {
+func payloadHasArgvWorkflow(kind, payload string) (argv bool, err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w: invalid workflow event payload: %v", ErrFederationIngestValidation, err)
+		}
+	}()
 	if !workflowDefinitionEvent(kind) || payload == "" {
 		return false, nil
 	}
@@ -69,7 +74,7 @@ func payloadHasArgvWorkflow(kind, payload string) (bool, error) {
 	if err := json.Unmarshal(definition.Steps, &steps); err != nil {
 		return false, err
 	}
-	argv := false
+	argv = false
 	for _, raw := range steps {
 		if raw.Kind() != '{' {
 			return false, fmt.Errorf("workflow step must be an object")

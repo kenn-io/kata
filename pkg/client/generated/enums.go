@@ -211,6 +211,42 @@ func (c CreateLinkRequestBodyType) Validate() error {
 	}
 }
 
+type CronExecutionPolicyMode string
+
+const (
+	CronExecutionModeAll   CronExecutionPolicyMode = "all"
+	CronExecutionModeNone  CronExecutionPolicyMode = "none"
+	CronExecutionModeOwned CronExecutionPolicyMode = "owned"
+)
+
+// Validate checks if the CronExecutionPolicyMode value is valid
+func (c CronExecutionPolicyMode) Validate() error {
+	switch c {
+	case CronExecutionModeAll, CronExecutionModeNone, CronExecutionModeOwned:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CronExecutionPolicyMode value, got: %v", c))
+	}
+}
+
+type CronExecutionPolicySource string
+
+const (
+	CronExecutionSourceLocal          CronExecutionPolicySource = "local"
+	CronExecutionSourceProject        CronExecutionPolicySource = "project"
+	CronExecutionSourceReplicaDefault CronExecutionPolicySource = "replica_default"
+)
+
+// Validate checks if the CronExecutionPolicySource value is valid
+func (c CronExecutionPolicySource) Validate() error {
+	switch c {
+	case CronExecutionSourceLocal, CronExecutionSourceProject, CronExecutionSourceReplicaDefault:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid CronExecutionPolicySource value, got: %v", c))
+	}
+}
+
 // EmbeddingsHealthCredential Embedding credential state; an advisory warning that does not change health.ok.
 type EmbeddingsHealthCredential string
 
@@ -388,6 +424,25 @@ func (f FederationRootKeyRepinResultStatus) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid FederationRootKeyRepinResultStatus value, got: %v", f))
+	}
+}
+
+// FederationSyncRetryReason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+type FederationSyncRetryReason string
+
+const (
+	FederationSyncRetryReasonUnavailable FederationSyncRetryReason = "unavailable"
+	Refused                              FederationSyncRetryReason = "refused"
+	RelayCrossProjectLinks               FederationSyncRetryReason = "relay_cross_project_links"
+)
+
+// Validate checks if the FederationSyncRetryReason value is valid
+func (f FederationSyncRetryReason) Validate() error {
+	switch f {
+	case FederationSyncRetryReasonUnavailable, Refused, RelayCrossProjectLinks:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid FederationSyncRetryReason value, got: %v", f))
 	}
 }
 
@@ -889,6 +944,23 @@ func (o OfferRelayDeliveriesQueryStream) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid OfferRelayDeliveriesQueryStream value, got: %v", o))
+	}
+}
+
+type SearchFederationProjectQueryStatus string
+
+const (
+	SearchFederationProjectQueryStatusClosed SearchFederationProjectQueryStatus = "closed"
+	SearchFederationProjectQueryStatusOpen   SearchFederationProjectQueryStatus = "open"
+)
+
+// Validate checks if the SearchFederationProjectQueryStatus value is valid
+func (s SearchFederationProjectQueryStatus) Validate() error {
+	switch s {
+	case SearchFederationProjectQueryStatusClosed, SearchFederationProjectQueryStatusOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid SearchFederationProjectQueryStatus value, got: %v", s))
 	}
 }
 

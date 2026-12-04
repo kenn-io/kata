@@ -2,7 +2,10 @@ package jsonl
 
 import (
 	"encoding/json/jsontext"
+	"runtime"
+	"strings"
 	"testing"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -259,6 +262,37 @@ func TestKindOrderPlacesGitHubSyncAfterProjectAlias(t *testing.T) {
 	assert.Equal(t, kindOrder[KindIssueSyncStatus]+1, kindOrder[KindRecurrence])
 }
 
+func TestLegacyPendingClaimImportPreservesPossibleAcceptance(t *testing.T) {
+	for _, tc := range []struct {
+		version  int
+		data     jsontext.Value
+		accepted bool
+	}{
+		{56, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z","last_attempt_at":"2026-01-02T00:00:00Z","last_error":"refresh failed"}`), true},
+		{56, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z"}`), false},
+		{57, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z","last_attempt_at":"2026-01-02T00:00:00Z","last_error":"refresh failed"}`), false},
+	} {
+		rec, err := toImportRecord(Envelope{Kind: KindPendingClaimRequest, Data: tc.data}, tc.version, "", nil)
+		require.NoError(t, err)
+		assert.Equal(t, tc.accepted, recordAs[db.PendingClaimRequestExport](t, rec).AcceptedUpstream)
+	}
+}
+
+func TestImportSetsAsidePreUpgradePendingClaims(t *testing.T) {
+	for _, version := range []int{40, 41, 57, db.CurrentSchemaVersion()} {
+		rec, err := toImportRecord(Envelope{Kind: KindPendingClaimRequest, Data: jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z"}`)}, version, "", nil)
+		require.NoError(t, err)
+		request := recordAs[db.PendingClaimRequestExport](t, rec)
+		if version < 58 {
+			require.NotNil(t, request.RejectedAt)
+			require.NotNil(t, request.LastAttemptAt)
+			require.Equal(t, "set aside at upgrade", *request.LastError)
+		} else {
+			require.Nil(t, request.RejectedAt)
+		}
+	}
+}
+
 func stringOf(s string, n int) string {
 	out := ""
 	for range n {
@@ -276,4 +310,25 @@ func recordAs[T any](t *testing.T, rec db.ImportRecord) *T {
 	require.True(t, ok, "record is %T, want *%T", rec, *new(T))
 	require.NotNil(t, got)
 	return got
+}
+
+func TestConvertEnvelopesReleasesPayloadsAndKeepsRecords(t *testing.T) {
+	envs := []Envelope{
+		{Kind: KindMeta, Data: jsontext.Value(`{"key":"kept","value":"` + strings.Repeat("v", 4096) + `"}`)},
+		{Kind: KindMeta, Data: jsontext.Value(`{"key":"` + db.FederationSpokeNamePrefix + `x","value":"` + strings.Repeat("v", 4096) + `"}`)},
+	}
+	kept := weak.Make(&envs[0].Data[0])
+	skipped := weak.Make(&envs[1].Data[0])
+
+	recs, err := convertEnvelopes(envs, 32, "", nil, true)
+	require.NoError(t, err)
+	runtime.GC()
+	assert.Nil(t, kept.Value())
+	assert.Nil(t, skipped.Value())
+	runtime.KeepAlive(envs)
+	require.Len(t, recs, 1)
+	record, ok := recs[0].(*db.MetaKV)
+	require.True(t, ok)
+	assert.Equal(t, "kept", record.Key)
+	runtime.KeepAlive(recs)
 }

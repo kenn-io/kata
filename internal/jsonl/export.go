@@ -140,7 +140,7 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 		if err := exportIssueClaims(ctx, d, enc, opts); err != nil {
 			return err
 		}
-		if err := exportPendingClaimRequests(ctx, d, enc, opts); err != nil {
+		if err := exportPendingClaimRequests(ctx, d, enc, opts, sourceSchemaVersion); err != nil {
 			return err
 		}
 	}
@@ -280,7 +280,7 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		if err := rows.Scan(&rec.Key, &rec.Value); err != nil {
 			return fmt.Errorf("scan meta: %w", err)
 		}
-		if opts.ProjectID != 0 && (strings.HasPrefix(rec.Key, db.FederationSpokeNamePrefix) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
+		if opts.ProjectID != 0 && (db.IsFederationLocalMetaKey(rec.Key) || strings.HasPrefix(rec.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(rec.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(rec.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
 		if opts.ProjectID != 0 && rec.Key == "project_access_revision" {
@@ -1654,6 +1654,7 @@ func exportPendingClaimRequests(
 	d exportQuerier,
 	enc *Encoder,
 	opts ExportOptions,
+	sourceSchemaVersion int,
 ) error {
 	type record struct {
 		ID                int64   `json:"id"`
@@ -1672,6 +1673,11 @@ func exportPendingClaimRequests(
 		LastError         *string `json:"last_error,omitempty"`
 		RejectedAt        *string `json:"rejected_at,omitempty"`
 		ResolvedAt        *string `json:"resolved_at,omitempty"`
+		AcceptedUpstream  bool    `json:"accepted_upstream,omitempty"`
+	}
+	accepted := "0"
+	if sourceSchemaVersion >= 57 {
+		accepted = "pending_claim_requests.accepted_upstream"
 	}
 	query := `SELECT pending_claim_requests.id, pending_claim_requests.request_uid,
 	                 pending_claim_requests.project_id, pending_claim_requests.issue_id,
@@ -1683,7 +1689,7 @@ func exportPendingClaimRequests(
 	                 CAST(pending_claim_requests.last_attempt_at AS TEXT),
 	                 pending_claim_requests.last_error,
 	                 CAST(pending_claim_requests.rejected_at AS TEXT),
-	                 CAST(pending_claim_requests.resolved_at AS TEXT)
+	                 CAST(pending_claim_requests.resolved_at AS TEXT), ` + accepted + `
 	          FROM pending_claim_requests
 	          JOIN issues ON issues.id = pending_claim_requests.issue_id`
 	where, args := issueExportWhere("issues", opts)
@@ -1697,7 +1703,7 @@ func exportPendingClaimRequests(
 		err := rows.Scan(&rec.ID, &rec.RequestUID, &rec.ProjectID, &rec.IssueID,
 			&rec.IssueUID, &rec.Holder, &rec.HolderInstanceUID, &rec.ClientKind,
 			&rec.ClaimKind, &rec.TTLSeconds, &rec.Purpose, &rec.RequestedAt, &rec.LastAttemptAt, &rec.LastError,
-			&rec.RejectedAt, &rec.ResolvedAt)
+			&rec.RejectedAt, &rec.ResolvedAt, &rec.AcceptedUpstream)
 		return rec, err
 	})
 }

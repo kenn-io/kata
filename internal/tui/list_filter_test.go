@@ -42,6 +42,21 @@ type fakeListAPI struct {
 	createErr          error
 	closeErr           error
 	setPriorityErr     error
+	// searchFn answers SearchIssues; the call is recorded first.
+	searchFn    func(SearchQuery) (*SearchAnswer, error)
+	searchCalls []SearchQuery
+	searchPIDs  []int64
+}
+
+func (f *fakeListAPI) SearchIssues(
+	_ context.Context, projectID int64, q SearchQuery,
+) (*SearchAnswer, error) {
+	f.searchCalls = append(f.searchCalls, q)
+	f.searchPIDs = append(f.searchPIDs, projectID)
+	if f.searchFn == nil {
+		return &SearchAnswer{Mode: "lexical"}, nil
+	}
+	return f.searchFn(q)
 }
 
 func (f *fakeListAPI) ListIssues(
@@ -599,6 +614,30 @@ func TestList_ApplyFetched_SetsTruncatedAboveWorkingSetLimitAndTrims(t *testing.
 	}
 }
 
+func TestList_ConfiguredLimitTrimsOrDisablesTruncation(t *testing.T) {
+	issues := make([]Issue, queueWorkingSetLimit+5)
+	for i := range issues {
+		sid := fmt.Sprintf("w%04d", i+1)
+		issues[i] = Issue{UID: "01TEST-" + sid, ShortID: sid}
+	}
+
+	custom := initialModel(Options{Limit: new(3)}).list.applyFetched(initialFetchMsg{issues: issues[:4]})
+	if !custom.truncated {
+		t.Fatal("custom truncated = false, want true")
+	}
+	if len(custom.issues) != 3 {
+		t.Fatalf("custom len(issues) = %d, want 3", len(custom.issues))
+	}
+
+	unlimited := initialModel(Options{Limit: new(0)}).list.applyFetched(initialFetchMsg{issues: issues})
+	if unlimited.truncated {
+		t.Fatal("unlimited truncated = true, want false")
+	}
+	if len(unlimited.issues) != len(issues) {
+		t.Fatalf("unlimited len(issues) = %d, want %d", len(unlimited.issues), len(issues))
+	}
+}
+
 // TestList_Cursor_MovesInFilteredSpace: with a filter active, j/k
 // moves the cursor through filtered rows. Regression for finding 29:
 // previously j moved through all issues and the marker landed on the
@@ -940,26 +979,6 @@ func TestList_SelectionClampsWhenFilterHidesSelectedChild(t *testing.T) {
 	}
 	if lm.selectedUID != "01TEST-aaa1" {
 		t.Fatalf("selectedUID = %q, want 01TEST-aaa1 after clamp", lm.selectedUID)
-	}
-}
-
-// TestList_NewIssue_AllProjectsModeIsNoOp: in cross-project view there
-// is no projectID to create against, so 'n' should not open the prompt
-// and should leave a status hint.
-func TestList_NewIssue_AllProjectsModeIsNoOp(t *testing.T) {
-	api := &fakeListAPI{}
-	km := newKeymap()
-	sc := scope{allProjects: true}
-
-	lm, cmd := lmFromUpdate(listModel{}, runeKey('n'), km, api, sc)
-	if cmd != nil {
-		t.Fatalf("expected no openInputCmd in all-projects mode, got %T", cmd)
-	}
-	if lm.status == "" {
-		t.Fatal("expected status hint explaining the no-op")
-	}
-	if api.createCalls != 0 {
-		t.Fatalf("createCalls = %d, want 0", api.createCalls)
 	}
 }
 

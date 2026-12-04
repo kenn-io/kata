@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/authorname"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -246,7 +247,7 @@ func federationEnrollCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&spokeName, "spoke-name", "", "unique hub-local name for this spoke instance")
 	cmd.Flags().StringVar(&spokeInstance, "spoke-instance", "", "spoke instance UID from `kata federation identity`")
-	cmd.Flags().StringVar(&hubURL, "hub-url", "", "hub URL reachable by the spoke")
+	cmd.Flags().StringVar(&hubURL, "hub-url", "", "hub API URL for enrollment; signing hubs use external_url for join")
 	cmd.Flags().StringVar(&capabilities, "capabilities", "pull,push,lease", "comma-separated capabilities: pull,push,lease (claim is the API name for lease)")
 	cmd.Flags().StringVar(&token, "token", "", "explicit enrollment token (default: generated)")
 	cmd.Flags().StringVar(&hubTokenEnv, "hub-token-env", "", "environment variable containing the hub admin token (highest precedence)")
@@ -394,20 +395,81 @@ func federationSpokeProbePreflight(ctx context.Context, spokeInstance string) er
 	return err
 }
 
-// Legacy enrollment can use a hub token in the caller environment. Only a
-// profile supplies a fully independent selected-home credential snapshot.
+// Spoke requests retain the selected transport, but ambient credentials may
+// belong to the hub. Only selected profiles and catalog credentials belong to
+// the spoke; environment/workspace URL selections deliberately remain anonymous.
 func ensureSpokeDaemonContext(ctx context.Context) (context.Context, string, error) {
 	resolved, err := ensureDaemonResolved(ctx)
 	if err != nil {
 		return ctx, "", err
 	}
-	if resolved.LocalProfile != nil {
-		ctx = context.WithValue(ctx, resolvedDaemonContextKey{}, resolved)
+	if resolved.LocalProfile == nil {
+		auth, err := federationSpokeTargetAuth(ctx, resolved)
+		if err != nil {
+			return ctx, "", err
+		}
+		resolved = resolved.WithTargetAuth(auth)
 	}
+	ctx = context.WithValue(ctx, resolvedDaemonContextKey{}, resolved)
 	return ctx, resolved.BaseURL, nil
 }
 
+func federationSpokeTargetAuth(ctx context.Context, resolved clientpkg.ResolvedDaemon) (clientpkg.TargetAuth, error) {
+	auth := clientpkg.TargetAuth{
+		AllowInsecure:       resolved.AllowInsecure,
+		TrustPrivateNetwork: resolved.TrustPrivateNetwork,
+	}
+	if resolved.Name != "" {
+		cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
+		if err != nil {
+			return auth, err
+		}
+		entry := catalogByName(cfg, resolved.Name)
+		if entry == nil {
+			return auth, nil
+		}
+		// The catalog can change after resolution. Its token goes only to
+		// the endpoint the entry still names.
+		same, err := catalogEntryNamesEndpoint(entry, resolved)
+		if err != nil || !same {
+			return auth, err
+		}
+		auth.Token, err = selectedCatalogToken(entry)
+		return auth, err
+	}
+	if resolved.Source == clientpkg.DaemonSourceLocalRuntime {
+		// Active legacy local entries lose their catalog name during
+		// resolution, but their credential still belongs to this home,
+		// whether its runtime uses TCP or a Unix socket.
+		return federationImplicitSpokeTargetAuth(ctx, resolved.BaseURL)
+	}
+	return auth, nil
+}
+
+func catalogEntryNamesEndpoint(entry *config.CatalogDaemonConfig, resolved clientpkg.ResolvedDaemon) (bool, error) {
+	if entry.Local || !resolved.ConfiguredRemote() {
+		// Without a profile home, a local entry names the current home's daemon.
+		return entry.Local && entry.Home == "" && !resolved.ConfiguredRemote(), nil
+	}
+	if socket, unix, err := clientpkg.UnixSocketPath(entry.URL); err != nil || unix {
+		return err == nil && socket == resolved.UnixSocket, err
+	}
+	entryURL, err := clientpkg.NormalizeRemoteURL(entry.URL, entry.AllowInsecure)
+	if err != nil {
+		return false, err
+	}
+	return resolved.UnixSocket == "" && strings.TrimRight(entryURL, "/") == strings.TrimRight(resolved.BaseURL, "/"), nil
+}
+
 func federationSpokeHTTPClient(ctx context.Context, spokeURL string) (*http.Client, error) {
+	hc, err := federationSpokeHTTPClientForTarget(ctx, spokeURL)
+	if err != nil {
+		return nil, err
+	}
+	return retryingDaemonHTTPClient(spokeURL, hc, false)
+}
+
+func federationSpokeHTTPClientForTarget(ctx context.Context, spokeURL string) (*http.Client, error) {
 	if resolved, ok := ctx.Value(resolvedDaemonContextKey{}).(clientpkg.ResolvedDaemon); ok && resolved.BaseURL == spokeURL {
 		return clientpkg.NewHTTPClientForResolved(ctx, resolved, clientpkg.Opts{Timeout: envHTTPTimeout(defaultHTTPTimeout)})
 	}
@@ -1348,43 +1410,47 @@ func federationStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			callResp, callErr := apiClient.GetFederationStatusWithResponse(a.ctx, &generated.GetFederationStatusRequestOptions{})
+			var callResp *generated.GetFederationStatusResp
+			var callErr error
+			var versionErr error
+			if flags.Project != "" {
+				err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionFederationProjectLookup, "project federation status")
+				if err != nil {
+					var cliErr *cliError
+					if errors.As(err, &cliErr) && cliErr.Code == "daemon_api_too_old" {
+						versionErr = err
+					} else {
+						return err
+					}
+				}
+				if versionErr == nil {
+					project, err := readFederationProjectByName(a, flags.Project)
+					if err != nil {
+						return err
+					}
+					resp, err := apiClient.GetProjectFederationStatusWithResponse(a.ctx, &generated.GetProjectFederationStatusRequestOptions{PathParams: &generated.GetProjectFederationStatusPath{ProjectID: project.ID}})
+					callErr = err
+					if resp != nil {
+						callResp = &generated.GetFederationStatusResp{HTTPResponse: resp.HTTPResponse, StatusCode: resp.StatusCode, Body: resp.Body}
+					}
+				}
+			}
+			// Remove the old-daemon branch and its dedicated tests when the CLI's
+			// documented minimum daemon API reaches 0.49.0.
+			if flags.Project == "" || versionErr != nil {
+				callResp, callErr = apiClient.GetFederationStatusWithResponse(a.ctx, &generated.GetFederationStatusRequestOptions{})
+			}
 			if err := externalCLITransportError(callResp, callErr); err != nil {
 				return err
 			}
 			if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+				if versionErr != nil && (callResp.StatusCode == http.StatusForbidden || callResp.StatusCode == http.StatusNotFound) {
+					return versionErr
+				}
 				return err
 			}
 			if flags.Project != "" {
-				var response map[string]jsontext.Value
-				if err := json.Unmarshal(callResp.Body, &response); err != nil {
-					return err
-				}
-				var statuses []jsontext.Value
-				if err := json.Unmarshal(response["statuses"], &statuses); err != nil {
-					return err
-				}
-				filtered := make([]jsontext.Value, 0, 1)
-				for _, status := range statuses {
-					var project struct {
-						Name string `json:"project_name"`
-					}
-					if err := json.Unmarshal(status, &project); err != nil {
-						return err
-					}
-					if project.Name == flags.Project {
-						filtered = append(filtered, status)
-					}
-				}
-				if len(filtered) == 0 {
-					return &cliError{Message: fmt.Sprintf("no federation status for project %q", flags.Project), Kind: kindNotFound, ExitCode: ExitNotFound}
-				}
-				var err error
-				response["statuses"], err = json.Marshal(filtered)
-				if err != nil {
-					return err
-				}
-				callResp.Body, err = json.Marshal(response)
+				callResp.Body, err = filterFederationStatusProject(callResp.Body, flags.Project, versionErr != nil)
 				if err != nil {
 					return err
 				}
@@ -1404,6 +1470,38 @@ func federationStatusCmd() *cobra.Command {
 			return printFederationStatus(cmd, body)
 		},
 	}
+}
+
+func filterFederationStatusProject(body []byte, name string, filterByName bool) ([]byte, error) {
+	response := make(map[string]jsontext.Value)
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, err
+	}
+	var statuses []jsontext.Value
+	if err := json.Unmarshal(response["statuses"], &statuses); err != nil {
+		return nil, err
+	}
+	filtered := make([]jsontext.Value, 0, 1)
+	for _, status := range statuses {
+		var project struct {
+			Name string `json:"project_name"`
+		}
+		if err := json.Unmarshal(status, &project); err != nil {
+			return nil, err
+		}
+		if !filterByName || project.Name == name {
+			filtered = append(filtered, status)
+		}
+	}
+	if len(filtered) == 0 {
+		return nil, &cliError{Message: fmt.Sprintf("no federation status for project %q", name), Kind: kindNotFound, ExitCode: ExitNotFound}
+	}
+	var err error
+	response["statuses"], err = json.Marshal(filtered)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(response)
 }
 
 type federationJoinBundle struct {
@@ -1426,11 +1524,16 @@ type federationJoinBundle struct {
 
 var fetchFederationJoinMetadata = func(ctx context.Context, bundle federationJoinBundle) (api.ProjectFederationBody, error) {
 	client, err := hubclient.NewClient(ctx, bundle.HubURL, bundle.Token,
-		clientpkg.Opts{Timeout: envHTTPTimeout(defaultHTTPTimeout), AllowInsecure: bundle.AllowInsecure, FederationSigning: bundle.Signing})
+		clientpkg.Opts{Timeout: envHTTPTimeout(BusyRetryBudget), AllowInsecure: bundle.AllowInsecure, FederationSigning: bundle.Signing})
 	if err != nil {
 		return api.ProjectFederationBody{}, err
 	}
-	return client.ProjectFederation(ctx, bundle.HubProjectID)
+	configureBusy(client.HTTPClient(), envHTTPTimeout(BusyRetryBudget), false)
+	metadata, err := client.ProjectFederation(ctx, bundle.HubProjectID)
+	if status, ok := errors.AsType[*hubclient.HubStatusError](err); ok && status.StatusCode == http.StatusTooManyRequests {
+		return api.ProjectFederationBody{}, apiErrFromBody(status.StatusCode, []byte(status.Body))
+	}
+	return metadata, err
 }
 
 func hydrateFederationJoinMetadata(ctx context.Context, bundle *federationJoinBundle) error {
@@ -1505,6 +1608,24 @@ func resolveFederationProjectByName(a daemonAPI, name string) (projectRef, error
 	return projectRef{ID: resp.Project.ID, Name: resp.Project.Name}, nil
 }
 
+func readFederationProjectByName(a daemonAPI, name string) (projectRef, error) {
+	apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
+	if err != nil {
+		return projectRef{}, err
+	}
+	callResp, callErr := apiClient.ReadProjectByNameWithResponse(a.ctx, &generated.ReadProjectByNameRequestOptions{Query: &generated.ReadProjectByNameQuery{Name: name}})
+	if callResp == nil {
+		return projectRef{}, externalCLITransportError(callResp, callErr)
+	}
+	if err := externalCLIResponseError(callResp.StatusCode, callResp.Body, callErr); err != nil {
+		return projectRef{}, err
+	}
+	if callResp.JSON200 == nil {
+		return projectRef{}, errors.New("missing project lookup response")
+	}
+	return projectRef{ID: callResp.JSON200.Project.ID, Name: callResp.JSON200.Project.Name}, nil
+}
+
 func ensureFederationProjectByName(
 	a daemonAPI, name, actor string,
 ) (projectRef, error) {
@@ -1577,7 +1698,13 @@ func printFederationEnrollment(
 	enrollment api.FederationEnrollmentOut,
 	bundle federationJoinBundle,
 ) error {
-	bundle.JoinCommand = federationJoinCommand(bundle)
+	if enrollment.Join != nil && enrollment.Join.JoinCommand != "" {
+		bundle.HubURL = enrollment.Join.HubURL
+		bundle.AllowInsecure = enrollment.Join.AllowInsecure
+		bundle.JoinCommand = joinCommandWithInvokedBinary(enrollment.Join.JoinCommand)
+	} else {
+		bundle.JoinCommand = federationJoinCommand(bundle)
+	}
 	enrollment.Join = nil // The CLI exposes its own join bundle with the invoked binary name.
 	if currentOutputMode() == outputJSON {
 		return emitJSON(cmd.OutOrStdout(), struct {
@@ -1795,10 +1922,14 @@ func federationJoinCommand(bundle federationJoinBundle) string {
 		BaselineThroughEventID: bundle.BaselineThroughEventID, Token: bundle.Token, Actor: bundle.Actor,
 		Capabilities: bundle.Capabilities, PushEnabled: bundle.PushEnabled,
 		AdoptExisting: bundle.AdoptExisting, AllowInsecure: bundle.AllowInsecure,
-	})
+	}, false)
 	if command == "" {
 		return ""
 	}
+	return joinCommandWithInvokedBinary(command)
+}
+
+func joinCommandWithInvokedBinary(command string) string {
 	return shellQuote(invokedKataCommand()) + strings.TrimPrefix(command, "kata")
 }
 
@@ -2268,6 +2399,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		if status.CredentialExpiresAt != nil {
 			lines = append(lines, "access expires: "+formatFederationStatusTime(status.CredentialExpiresAt))
 		}
+		if status.SyncRetry != nil {
+			lines = append(lines, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
+		}
 		for _, line := range lines {
 			if _, err := fmt.Fprintf(out, "  %s\n", line); err != nil {
 				return err
@@ -2277,7 +2411,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			if _, err := fmt.Fprintf(out, "  recent violation: %s %s by %s on spoke %s at %s (%s)\n",
 				textsafe.Line(violation.ShortID),
 				textsafe.Line(violation.OffendingEventType),
-				textsafe.Line(violation.Actor),
+				textsafe.Line(authorname.Display(violation.Actor)),
 				textsafe.Line(violation.OffendingOriginInstanceUID),
 				violation.At.UTC().Format(time.RFC3339),
 				textsafe.Line(violation.Reason)); err != nil {
@@ -2297,6 +2431,39 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		}
 	}
 	return nil
+}
+
+// formatFederationSyncRetry describes a binding's retry schedule. A refused
+// manually joined spoke also learns how to retry at once; a provider-managed
+// spoke's provider line already says what to do.
+func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bool) string {
+	reason := textsafe.Line(retry.Reason)
+	switch retry.Reason {
+	case "refused":
+		reason = "hub refused the credential"
+	case "unavailable":
+		reason = "hub unavailable"
+		if retry.HTTPStatus == 0 {
+			reason = "no answer from hub"
+		}
+	case "relay_cross_project_links":
+		reason = "relay hub refused cross-project links"
+	}
+	attempts := "attempts"
+	if retry.Failures == 1 {
+		attempts = "attempt"
+	}
+	if retry.HTTPStatus != 0 {
+		reason = fmt.Sprintf("%s (%d)", reason, retry.HTTPStatus)
+	}
+	line := fmt.Sprintf("%s on %d %s; next attempt %s",
+		reason, retry.Failures, attempts, retry.NextAttemptAt.UTC().Format(time.RFC3339))
+	if retry.Reason == "refused" && !providerManaged {
+		// A new credential resets the schedule; a hub-side grant waits for
+		// the next attempt.
+		line += "; to retry now, enroll again on the hub and run the join command it prints"
+	}
+	return line
 }
 
 func formatProviderStatus(status string) string {
@@ -2374,6 +2541,11 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
+		var retryReason, retryStatus, retryFailures, retryNext string
+		if retry := status.SyncRetry; retry != nil {
+			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
+			retryNext = retry.NextAttemptAt.UTC().Format(time.RFC3339)
+		}
 		if err := writeAgentKVRow(out,
 			agentRowField("project", status.ProjectName),
 			agentRowField("role", status.Role),
@@ -2391,6 +2563,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			agentRowField("enrollments", strconv.FormatInt(status.EnrollmentCount, 10)),
 			agentRowField("active_quarantine", strconv.FormatInt(status.ActiveQuarantineCount, 10)),
 			agentRowField("reset_blocker", formatFederationResetBlocker(status.ResetBlocker)),
+			agentOptionalRowField("sync_retry", &retryReason),
+			agentOptionalRowField("sync_retry_status", &retryStatus),
+			agentOptionalRowField("sync_retry_failures", &retryFailures),
+			agentOptionalRowField("sync_retry_next_attempt", &retryNext),
 			agentOptionalRowField("root_signing_key", &status.RootSigningKey),
 			agentOptionalRowField("relay_checkpoint_bytes", &checkpointBytes),
 			agentOptionalRowField("relay_checkpoint_capacity_bytes", &checkpointCapacity),
@@ -2428,7 +2604,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			if err := writeAgentKVRow(out,
 				agentRowField("violation_issue", violation.ShortID),
 				agentRowField("event", violation.OffendingEventType),
-				agentRowField("actor", violation.Actor),
+				agentRowField("actor", authorname.Display(violation.Actor)),
 				agentRowField("offending_instance", violation.OffendingOriginInstanceUID),
 				agentRowField("at", violation.At.UTC().Format(time.RFC3339)),
 				agentRowField("reason", violation.Reason),

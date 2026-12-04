@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,11 +16,18 @@ import (
 )
 
 type pruner struct {
-	mu        sync.Mutex
-	dir       string
-	capBytes  int64
-	total     int64
-	daemonLog *log.Logger
+	mu       sync.Mutex
+	dir      string
+	capBytes int64
+	total    int64
+	runSeq   uint64
+	// completedDuringSeed is non-nil while SeedContext is walking p.dir and
+	// maps each group finished during the walk to its remaining on-disk bytes.
+	completedDuringSeed map[groupKey]int64
+	// removedDuringSeed records individual stream paths confirmed gone during
+	// a concurrent SeedContext walk so failed removals stay counted.
+	removedDuringSeed map[string]struct{}
+	daemonLog         *log.Logger
 	// isActive returns true for (event_id, hook_index) pairs that still
 	// have a running worker writing to .out/.err. The dispatcher wires
 	// this to its in-flight registry; tests that don't care can leave
@@ -43,30 +51,90 @@ func (p *pruner) SetActiveCheck(fn func(groupKey) bool) {
 	p.isActive = fn
 }
 
-// Seed walks the output dir once, totaling current bytes. Called at
-// dispatcher startup.
-func (p *pruner) Seed() error {
-	var sum int64
-	err := filepath.WalkDir(p.dir, func(_ string, d fs.DirEntry, err error) error {
+type walkedFile struct {
+	path    string
+	key     groupKey
+	isGroup bool
+	size    int64
+}
+
+// SeedContext walks the output dir once, totaling current bytes while honoring
+// cancellation. Runs that finish during the walk are reconciled by group key,
+// and removals are reconciled per stream path so each remaining file is counted
+// once. If hook runs completed before or during the walk and disk usage exceeds
+// the cap, it triggers a sweep once seeding finishes.
+func (p *pruner) SeedContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("seed pruner: %w", err)
+	}
+	p.mu.Lock()
+	p.completedDuringSeed = make(map[groupKey]int64)
+	p.removedDuringSeed = make(map[string]struct{})
+	isActive := p.isActive
+	p.mu.Unlock()
+
+	var walked []walkedFile
+	err := filepath.WalkDir(p.dir, func(path string, d fs.DirEntry, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		if err != nil {
-			return err
+			if path == p.dir {
+				return err
+			}
+			if !errors.Is(err, fs.ErrNotExist) {
+				p.daemonLog.Printf("hooks: seed pruner %s: %v", path, err)
+			}
+			return nil
 		}
 		if d.IsDir() {
 			return nil
 		}
+		key, _, isGroup := classifyEntry(d.Name())
+		if isGroup && isActive != nil && isActive(key) {
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			if !errors.Is(err, fs.ErrNotExist) {
+				p.daemonLog.Printf("hooks: seed pruner %s: %v", path, err)
+			}
+			return nil
 		}
-		sum += info.Size()
+		walked = append(walked, walkedFile{path: path, key: key, isGroup: isGroup, size: info.Size()})
 		return nil
 	})
+	p.mu.Lock()
+	completed := p.completedDuringSeed
+	removed := p.removedDuringSeed
+	p.completedDuringSeed = nil
+	p.removedDuringSeed = nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p.mu.Unlock()
 		return fmt.Errorf("seed pruner: %w", err)
 	}
-	p.mu.Lock()
-	p.total = sum
+
+	var total int64
+	for _, f := range walked {
+		if _, gone := removed[f.path]; gone {
+			continue
+		}
+		if f.isGroup {
+			if _, finished := completed[f.key]; finished {
+				continue
+			}
+		}
+		total += f.size
+	}
+	for _, size := range completed {
+		total += size
+	}
+	p.total = total
+	shouldSweep := p.runSeq > 0 && p.total > p.capBytes
 	p.mu.Unlock()
+	if shouldSweep {
+		p.MaybeSweep()
+	}
 	return nil
 }
 
@@ -76,11 +144,21 @@ func (p *pruner) Total() int64 {
 	return p.total
 }
 
-// AddRun adds the byte counts produced by one finished run to the
-// running total and, if over cap, triggers MaybeSweep.
-func (p *pruner) AddRun(outBytes, errBytes int64) {
+// AddRun records the byte counts produced by one finished run and, if over cap,
+// triggers MaybeSweep. When clearActive is non-nil, it runs under p.mu so
+// clearing the active marker and updating seed/total accounting happen
+// atomically with respect to SeedContext.
+func (p *pruner) AddRun(key groupKey, outBytes, errBytes int64, clearActive func()) {
+	delta := outBytes + errBytes
 	p.mu.Lock()
-	p.total += outBytes + errBytes
+	if clearActive != nil {
+		clearActive()
+	}
+	p.runSeq++
+	if p.completedDuringSeed != nil {
+		p.completedDuringSeed[key] += delta
+	}
+	p.total += delta
 	over := p.total > p.capBytes
 	p.mu.Unlock()
 	if over {
@@ -141,8 +219,8 @@ func (p *pruner) MaybeSweep() {
 // holds p.mu so total accounting stays consistent. Missing files are
 // silent (already gone is fine); other errors are logged.
 func (p *pruner) deleteGroupLocked(g groupInfo) {
-	p.removeStreamLocked(g.outPath)
-	p.removeStreamLocked(g.errPath)
+	p.removeStreamLocked(g.key, g.outPath)
+	p.removeStreamLocked(g.key, g.errPath)
 }
 
 // removeStreamLocked removes one captured stream file and decrements
@@ -151,24 +229,34 @@ func (p *pruner) deleteGroupLocked(g groupInfo) {
 // double-subtract bytes already removed by a concurrent sweep:
 // ErrNotExist short-circuits with no decrement, and a successful
 // remove subtracts whatever the file weighed at the moment we owned it.
-func (p *pruner) removeStreamLocked(path string) {
+func (p *pruner) removeStreamLocked(key groupKey, path string) {
 	if path == "" {
 		return
 	}
+	var size int64
+	op := "stat"
 	st, err := os.Stat(path)
+	if err == nil {
+		size = st.Size()
+		op = "remove"
+		err = os.Remove(path)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		p.daemonLog.Printf("hooks: prune %s %s: %v", op, path, err)
+		return
+	}
+	if p.removedDuringSeed != nil {
+		p.removedDuringSeed[path] = struct{}{}
+	}
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			p.daemonLog.Printf("hooks: prune stat %s: %v", path, err)
-		}
 		return
 	}
-	if err := os.Remove(path); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			p.daemonLog.Printf("hooks: prune remove %s: %v", path, err)
+	p.total -= size
+	if p.completedDuringSeed != nil {
+		if remaining, ok := p.completedDuringSeed[key]; ok {
+			p.completedDuringSeed[key] = max(0, remaining-size)
 		}
-		return
 	}
-	p.total -= st.Size()
 }
 
 // parseStem splits "<event_id>.<hook_index>" into its key. Returns

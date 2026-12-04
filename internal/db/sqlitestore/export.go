@@ -680,7 +680,7 @@ func (d *Store) ExportPendingClaimRequests(ctx context.Context, f db.ExportFilte
 	                 CAST(pending_claim_requests.last_attempt_at AS TEXT),
 	                 pending_claim_requests.last_error,
 	                 CAST(pending_claim_requests.rejected_at AS TEXT),
-	                 CAST(pending_claim_requests.resolved_at AS TEXT)
+	                 CAST(pending_claim_requests.resolved_at AS TEXT), pending_claim_requests.accepted_upstream
 	          FROM pending_claim_requests
 	          JOIN issues ON issues.id = pending_claim_requests.issue_id` +
 		exportWhere("issues", f) + ` ORDER BY pending_claim_requests.id ASC`
@@ -690,7 +690,7 @@ func (d *Store) ExportPendingClaimRequests(ctx context.Context, f db.ExportFilte
 			if err := rows.Scan(&rec.ID, &rec.RequestUID, &rec.ProjectID, &rec.IssueID,
 				&rec.IssueUID, &rec.Holder, &rec.HolderInstanceUID, &rec.ClientKind,
 				&rec.ClaimKind, &rec.TTLSeconds, &rec.Purpose, &rec.RequestedAt, &rec.LastAttemptAt, &rec.LastError,
-				&rec.RejectedAt, &rec.ResolvedAt); err != nil {
+				&rec.RejectedAt, &rec.ResolvedAt, &rec.AcceptedUpstream); err != nil {
 				return db.PendingClaimRequestExport{}, scanError("pending_claim_request", err)
 			}
 			return rec, nil
@@ -775,6 +775,11 @@ func (d *Store) ExportEvents(ctx context.Context, f db.ExportFilter) iter.Seq2[d
 	// references to a peer in an omitted project.
 	relatedIDScrub := `(peer.id IS NULL AND (events.related_issue_id IS NOT NULL OR events.related_issue_uid IS NOT NULL))`
 	relatedUIDScrub := `(peer.id IS NULL AND (events.related_issue_id IS NOT NULL OR events.related_issue_uid IS NOT NULL) AND events.type NOT IN ('issue.commented', 'issue.links_changed'))`
+	if f.ProjectID == nil {
+		relatedUIDScrub += ` AND NOT (events.type IN ('issue.linked','issue.unlinked')
+ AND events.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid')
+ AND (` + db.FederationHeldEventSQL("events") + ` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=events.project_id AND events.id>b.push_cursor_event_id) AND ` + db.FederationEventReferencesMovedIssueSQL("events", false) + `)))`
+	}
 	// SELECT-list args precede every WHERE-clause arg. Each expression binds
 	// its own project filter when the peer is in an omitted project.
 	var scrubArgs []any

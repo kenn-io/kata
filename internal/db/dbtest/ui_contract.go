@@ -44,7 +44,7 @@ func RunUISnapshotGraphReachContract(t *testing.T, open func(*testing.T) db.Stor
 	} {
 		createCursorLink(ctx, t, store, link.from, link.to, link.kind)
 	}
-	_, _, _, err = store.SoftDeleteIssue(ctx, d.ID, "user-a")
+	_, _, _, err = store.SoftDeleteIssue(ctx, d.ID, "user-a", "")
 	require.NoError(t, err)
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: archived.ID, Actor: "user-a", Force: true})
 	require.NoError(t, err)
@@ -285,7 +285,7 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	createCursorLink(ctx, t, store, child, parent, "parent")
 	createCursorLink(ctx, t, store, blocker, blocked, "blocks")
 	createCursorLink(ctx, t, store, removed, parent, "parent")
-	_, _, changed, err := store.SoftDeleteIssue(ctx, removed.ID, "user-a")
+	_, _, changed, err := store.SoftDeleteIssue(ctx, removed.ID, "user-a", "")
 	require.NoError(t, err)
 	require.True(t, changed)
 
@@ -440,7 +440,7 @@ func RunUISnapshotChildLinkContract(t *testing.T, open func(*testing.T) db.Stora
 	_, _, changed, err := store.CloseIssue(ctx, closedChild.ID, "done", "user-a", "Completed", nil)
 	require.NoError(t, err)
 	require.True(t, changed)
-	_, _, changed, err = store.SoftDeleteIssue(ctx, deletedChild.ID, "user-a")
+	_, _, changed, err = store.SoftDeleteIssue(ctx, deletedChild.ID, "user-a", "")
 	require.NoError(t, err)
 	require.True(t, changed)
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{
@@ -804,11 +804,35 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, "2026-08-31", snapshot.Issues[0].DeadlineOnDate)
 	})
 
-	t.Run("selected issues project timed deadline dates", func(t *testing.T) {
+	t.Run("selected issue keeps bare schedule unprojected", func(t *testing.T) {
+		store := open(t)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "Bare schedule", Author: "user-a",
+			Metadata: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2026-11-12T23:30"`)},
+		})
+		require.NoError(t, err)
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+			ProjectUID: project.UID, View: "all-open", SelectedIssueUID: issue.UID,
+			TimeZone: "Asia/Tokyo", DefaultTimezone: "UTC",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, snapshot.SelectedIssue)
+		require.Empty(t, snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-11-13", snapshot.Issues[0].ScheduledOnDate)
+	})
+
+	t.Run("selected issues project timed planning dates", func(t *testing.T) {
 		for _, test := range []struct {
-			name     string
-			metadata map[string]jsontext.Value
+			name      string
+			metadata  map[string]jsontext.Value
+			scheduled bool
+			timezone  string
 		}{
+			{name: "named zone schedule", scheduled: true, timezone: "America/New_York", metadata: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2027-05-12T08:30[Asia/Tokyo]"`),
+			}},
 			{name: "UTC instant", metadata: map[string]jsontext.Value{
 				"deadline_on": jsontext.Value(`"2026-09-01T00:30:00Z"`),
 			}},
@@ -818,6 +842,9 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 			}},
 		} {
 			t.Run(test.name, func(t *testing.T) {
+				if test.timezone == "" {
+					test.timezone = "America/Los_Angeles"
+				}
 				store := open(t)
 				uiStore := store.(db.UIStore)
 				ctx := t.Context()
@@ -830,11 +857,18 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 
 				snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 					ProjectUID: project.UID, View: "all-open", SelectedIssueUID: issue.UID,
-					TimeZone: "America/Los_Angeles", DefaultTimezone: "UTC",
+					TimeZone: test.timezone, DefaultTimezone: "UTC",
 				})
 				require.NoError(t, err)
 				require.NotNil(t, snapshot.SelectedIssue)
-				require.Equal(t, "2026-08-31", snapshot.SelectedIssue.DeadlineOnDate)
+				require.Len(t, snapshot.Issues, 1)
+				if test.scheduled {
+					require.Equal(t, "2027-05-11", snapshot.SelectedIssue.ScheduledOnDate)
+					require.Equal(t, snapshot.Issues[0].ScheduledOnDate, snapshot.SelectedIssue.ScheduledOnDate)
+				} else {
+					require.Equal(t, "2026-08-31", snapshot.SelectedIssue.DeadlineOnDate)
+					require.Equal(t, snapshot.Issues[0].DeadlineOnDate, snapshot.SelectedIssue.DeadlineOnDate)
+				}
 			})
 		}
 	})
@@ -1105,7 +1139,7 @@ func cursorReopen(ctx context.Context, t *testing.T, store db.Storage) {
 func cursorDelete(ctx context.Context, t *testing.T, store db.Storage) {
 	t.Helper()
 	issue := createCursorFixtureIssue(ctx, t, store)
-	_, _, changed, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a")
+	_, _, changed, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a", "")
 	require.NoError(t, err)
 	require.True(t, changed)
 }
@@ -1113,7 +1147,7 @@ func cursorDelete(ctx context.Context, t *testing.T, store db.Storage) {
 func cursorRestore(ctx context.Context, t *testing.T, store db.Storage) {
 	t.Helper()
 	issue := createCursorFixtureIssue(ctx, t, store)
-	_, _, _, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a")
+	_, _, _, err := store.SoftDeleteIssue(ctx, issue.ID, "user-a", "")
 	require.NoError(t, err)
 	_, _, changed, err := store.RestoreIssue(ctx, issue.ID, "user-a")
 	require.NoError(t, err)

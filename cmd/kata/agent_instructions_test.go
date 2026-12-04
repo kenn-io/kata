@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -19,14 +20,14 @@ import (
 // artifact write fails. Reproduce a partial uninstall with an injected I/O error.
 func TestAgentInstructionsRollbackPreservesDeletedPreimage(t *testing.T) {
 	home := t.TempDir()
-	artifacts, err := planInstructionArtifacts(home, "example-agent", "install")
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	require.NoError(t, applyInstructionArtifacts(artifacts))
 	path := artifacts[0].Path
 	require.NoError(t, os.Chmod(path, 0o640)) //nolint:gosec // G302: exercise preservation of an existing fixture mode.
 	before, err := os.ReadFile(path)          //nolint:gosec // G304: artifact path under TempDir.
 	require.NoError(t, err)
-	artifacts, err = planInstructionArtifacts(home, "", "uninstall")
+	artifacts, err = planInstructionArtifacts(home, "", "", "uninstall")
 	require.NoError(t, err)
 	failed := false
 	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, exists bool, mode os.FileMode) error {
@@ -49,7 +50,7 @@ func TestAgentInstructionsRollbackPreservesDeletedPreimage(t *testing.T) {
 
 func TestAgentInstructionsSnapshotAndPathProtection(t *testing.T) {
 	home := t.TempDir()
-	artifacts, err := planInstructionArtifacts(home, "example-agent", "install")
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	path := artifacts[0].Path
 	require.NoError(t, os.WriteFile(path, []byte("Concurrent edit"), 0o600))
@@ -64,7 +65,7 @@ func TestAgentInstructionsSnapshotAndPathProtection(t *testing.T) {
 	if err := os.Symlink(home, alias); err != nil {
 		t.Skip("symlinks unavailable")
 	}
-	_, err = planInstructionArtifacts(alias, "example-agent", "install")
+	_, err = planInstructionArtifacts(alias, "", "example-agent", "install")
 	require.ErrorContains(t, err, "real directories")
 }
 
@@ -79,20 +80,20 @@ func TestAgentInstructionsAllowsParentAlias(t *testing.T) {
 	if err := os.Symlink(physical, alias); err != nil {
 		t.Skip("symlinks unavailable")
 	}
-	artifacts, err := planInstructionArtifacts(filepath.Join(alias, "muse-home"), "example-agent", "install")
+	artifacts, err := planInstructionArtifacts(filepath.Join(alias, "muse-home"), "", "example-agent", "install")
 	require.NoError(t, err)
 	resolvedHome, err := filepath.EvalSymlinks(home)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(resolvedHome, "AGENTS.md"), artifacts[0].Path)
 	require.NoError(t, applyInstructionArtifacts(artifacts))
-	remove, err := planInstructionArtifacts(filepath.Join(alias, "muse-home"), "", "uninstall")
+	remove, err := planInstructionArtifacts(filepath.Join(alias, "muse-home"), "", "", "uninstall")
 	require.NoError(t, err)
 	require.NoError(t, applyInstructionArtifacts(remove))
 }
 
 func TestAgentInstructionsPublishedFailureRollsBack(t *testing.T) {
 	home := t.TempDir()
-	artifacts, err := planInstructionArtifacts(home, "example-agent", "install")
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	failed := false
 	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, exists bool, mode os.FileMode) error {
@@ -115,7 +116,7 @@ func TestAgentInstructionsRollbackRestoresExistingEmptyFile(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "AGENTS.md")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	artifacts, err := planInstructionArtifacts(home, "example-agent", "install")
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	failed := false
 	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
@@ -138,7 +139,7 @@ func TestAgentInstructionsRollbackRestoresExistingEmptyFile(t *testing.T) {
 
 func TestAgentInstructionsForeignSuffixesAndActorUpdate(t *testing.T) {
 	home := t.TempDir()
-	artifacts, err := planInstructionArtifacts(home, "example-agent", "install")
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
 	require.NoError(t, err)
 	require.NoError(t, applyInstructionArtifacts(artifacts))
 	for _, a := range artifacts {
@@ -148,15 +149,17 @@ func TestAgentInstructionsForeignSuffixesAndActorUpdate(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, file.Close())
 	}
-	updated, err := planInstructionArtifacts(home, "example-agent/worker", "install")
+	updated, err := planInstructionArtifacts(home, "", "example-agent/worker", "install")
 	require.NoError(t, err)
 	require.NoError(t, applyInstructionArtifacts(updated))
 	for _, a := range updated {
-		require.Contains(t, a.Content, "kata inbox --for 'example-agent/worker' --json")
+		if filepath.Base(a.Path) != "skill.yaml" {
+			require.Contains(t, a.Content, "kata inbox --for 'example-agent/worker' --json")
+		}
 		require.Equal(t, 1, strings.Count(a.Content, "BEGIN KATA HOOKLESS MUSE"))
 		require.True(t, strings.HasSuffix(a.Content, "Foreign suffix\r\n"))
 	}
-	uninstall, err := planInstructionArtifacts(home, "", "uninstall")
+	uninstall, err := planInstructionArtifacts(home, "", "", "uninstall")
 	require.NoError(t, err)
 	require.NoError(t, applyInstructionArtifacts(uninstall))
 	for _, a := range uninstall {
@@ -195,10 +198,12 @@ func TestAgentInstructionsMuseLifecycle(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
 	require.False(t, report.NativeAttention)
 	require.True(t, report.DryRun)
-	require.Len(t, report.Artifacts, 3)
+	require.Len(t, report.Artifacts, 4)
 	require.NotContains(t, out, "secret-must-not-appear")
 	for _, a := range report.Artifacts {
-		require.Contains(t, a.Content, agentContractText)
+		if filepath.Base(a.Path) != "skill.yaml" {
+			require.Contains(t, a.Content, agentContractText)
+		}
 		require.True(t, a.Changed)
 	}
 	before, err := os.ReadFile(instructions) //nolint:gosec // G304: fixture under TempDir.
@@ -275,7 +280,7 @@ func TestAgentInstructionsUninstallDryPreviewDoesNotWrite(t *testing.T) {
 		} `json:"artifacts"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(installOut), &installed))
-	require.Len(t, installed.Artifacts, 3)
+	require.Len(t, installed.Artifacts, 4)
 	paths := make([]string, 0, len(installed.Artifacts))
 	before := make(map[string][]byte, len(installed.Artifacts))
 	for _, artifact := range installed.Artifacts {
@@ -323,7 +328,7 @@ func TestAgentInstructionsJSONOmitsContentsOutsideDryRuns(t *testing.T) {
 			Artifacts []map[string]json.RawMessage `json:"artifacts"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(out), &response))
-		require.Len(t, response.Artifacts, 3)
+		require.Len(t, response.Artifacts, 4)
 		for _, artifact := range response.Artifacts {
 			_, hasContent := artifact["content"]
 			require.False(t, hasContent)
@@ -374,7 +379,7 @@ func TestAgentInstructionsRefusesForeignAndMalformedBeforeWriting(t *testing.T) 
 	for _, content := range []string{"Unowned skill\n", "---\n# BEGIN KATA HOOKLESS MUSE\nunfinished"} {
 		t.Run(content, func(t *testing.T) {
 			home := t.TempDir()
-			skill := filepath.Join(home, "workspace", "skills", "kata", "SKILL.md")
+			skill := filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md")
 			require.NoError(t, os.MkdirAll(filepath.Dir(skill), 0o700))
 			require.NoError(t, os.WriteFile(skill, []byte(content), 0o600))
 			out, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
@@ -434,8 +439,8 @@ func TestAgentInstructionsUninstallAfterLineEndingEdits(t *testing.T) {
 			require.NoError(t, os.WriteFile(instructions, []byte("# Existing\n"), 0o600))
 			_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
 			require.NoError(t, err, stderr)
-			skill := filepath.Join(home, "workspace", "skills", "kata", "SKILL.md")
-			poll := filepath.Join(home, "workspace", "skills", "kata", "POLL.md")
+			skill := filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md")
+			poll := filepath.Join(home, "workspace", "custom-skills", "kata", "POLL.md")
 			for _, path := range []string{instructions, skill, poll} {
 				data, err := os.ReadFile(path) //nolint:gosec // G304: artifact path under TempDir.
 				require.NoError(t, err)
@@ -490,13 +495,13 @@ func TestAgentInstructionsActorContainingMarkerPhrase(t *testing.T) {
 				} `json:"artifacts"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(out), &report))
-			require.Len(t, report.Artifacts, 3)
+			require.Len(t, report.Artifacts, 4)
 			for _, a := range report.Artifacts {
 				require.Equal(t, "installed", a.State)
 			}
 			_, stderr, err = executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "uninstall", "muse", "--home", home)
 			require.NoError(t, err, stderr)
-			_, err = os.Stat(filepath.Join(home, "workspace", "skills", "kata", "SKILL.md"))
+			_, err = os.Stat(filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md"))
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
@@ -516,4 +521,629 @@ func TestAgentInstructionsUninstallKeepsEmptyAgentsFile(t *testing.T) {
 	data, err := os.ReadFile(instructions) //nolint:gosec // G304: fixture under TempDir.
 	require.NoError(t, err)
 	require.Empty(t, data)
+}
+
+// refuseRenameOver makes the atomic replacement of files named base fail the
+// way a runtime-managed file does: rename(2) over it returns EPERM.
+func refuseRenameOver(base string) func(string, []byte, os.FileMode) error {
+	return func(path string, data []byte, mode os.FileMode) error {
+		if filepath.Base(path) == base {
+			return fmt.Errorf("atomicfile: commit %s: %w", path, &os.LinkError{Op: "rename", Old: path + ".tmp", New: path, Err: syscall.EPERM})
+		}
+		return atomicReplaceInstruction(path, data, mode)
+	}
+}
+
+// kenn-io/kata#1315: a runtime-managed AGENTS.md cannot be replaced by rename,
+// but can be written. Install must update it in place instead of aborting.
+func TestAgentInstructionsWritesInPlaceWhenRenameOverIsRefused(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the in-place fallback is Unix-only")
+	}
+	home := t.TempDir()
+	instructions := filepath.Join(home, "AGENTS.md")
+	require.NoError(t, os.WriteFile(instructions, []byte("# Runtime managed\n"), 0o600))
+	require.NoError(t, os.Chmod(instructions, 0o640)) //nolint:gosec // G302: exercise preservation of an existing fixture mode, whatever the umask.
+	before, err := os.Stat(instructions)
+	require.NoError(t, err)
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	require.NoError(t, applyInstructionArtifactsWithWriter(artifacts, newInstructionWriter(refuseRenameOver("AGENTS.md"))))
+	for _, a := range artifacts {
+		data, err := os.ReadFile(a.Path) //nolint:gosec // G304: artifact path under TempDir.
+		require.NoError(t, err)
+		require.Equal(t, a.Content, string(data))
+	}
+	after, err := os.Stat(instructions)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after), "AGENTS.md must be written in place")
+	if runtime.GOOS != "windows" {
+		require.Equal(t, os.FileMode(0o640), after.Mode().Perm())
+	}
+}
+
+// Rollback after a later failure must restore an in-place write through the
+// same fallback, leaving the runtime-managed file as it was.
+func TestAgentInstructionsRollbackRestoresInPlaceWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the in-place fallback is Unix-only")
+	}
+	home := t.TempDir()
+	instructions := filepath.Join(home, "AGENTS.md")
+	require.NoError(t, os.WriteFile(instructions, []byte("# Runtime managed\n"), 0o600))
+	before, err := os.Stat(instructions)
+	require.NoError(t, err)
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	write := newInstructionWriter(refuseRenameOver("AGENTS.md"))
+	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
+		if strings.HasSuffix(path, "SKILL.md") && content != "" {
+			return errors.New("injected write failure")
+		}
+		return write(path, content, keepEmpty, mode)
+	})
+	require.ErrorContains(t, err, "injected write failure")
+	data, err := os.ReadFile(instructions) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "# Runtime managed\n", string(data))
+	after, err := os.Stat(instructions)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after))
+}
+
+// errWrittenInPlace means the failing file was already changed, so rollback
+// restores it along with the files written before it.
+func TestAgentInstructionsRollbackRestoresFileMarkedWrittenInPlace(t *testing.T) {
+	home := t.TempDir()
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	failed := false
+	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
+		err := writeInstructionArtifact(path, content, keepEmpty, mode)
+		if !failed && strings.HasSuffix(path, "SKILL.md") && err == nil {
+			failed = true
+			return fmt.Errorf("injected partial in-place write: %w", errWrittenInPlace)
+		}
+		return err
+	})
+	require.ErrorIs(t, err, errWrittenInPlace)
+	for _, a := range artifacts {
+		_, err := os.Stat(a.Path)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
+// atomicfile never writes through a hard link, so neither does the fallback:
+// the other name may belong to a backup or another harness.
+func TestAgentInstructionsInPlaceFallbackRefusesHardLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the in-place fallback is Unix-only")
+	}
+	home := t.TempDir()
+	instructions := filepath.Join(home, "AGENTS.md")
+	require.NoError(t, os.WriteFile(instructions, []byte("# Shared\n"), 0o600))
+	other := filepath.Join(t.TempDir(), "AGENTS-backup.md")
+	require.NoError(t, os.Link(instructions, other))
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	err = applyInstructionArtifactsWithWriter(artifacts, newInstructionWriter(refuseRenameOver("AGENTS.md")))
+	require.ErrorIs(t, err, syscall.EPERM)
+	data, err := os.ReadFile(other) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "# Shared\n", string(data))
+}
+
+// Once a file refused rename-over, rollback restores it in place without
+// staging another copy, which can fail on a full disk.
+func TestAgentInstructionsRollbackRestoresInPlaceWithoutStaging(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the in-place fallback is Unix-only")
+	}
+	home := t.TempDir()
+	instructions := filepath.Join(home, "AGENTS.md")
+	require.NoError(t, os.WriteFile(instructions, []byte("# Runtime managed\n"), 0o600))
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	full := false
+	replace := func(path string, data []byte, mode os.FileMode) error {
+		switch {
+		case full:
+			return fmt.Errorf("atomicfile: create %s: %w", path, syscall.ENOSPC)
+		case filepath.Base(path) == "AGENTS.md":
+			return &os.LinkError{Op: "rename", Old: path + ".tmp", New: path, Err: syscall.EPERM}
+		case filepath.Base(path) == "POLL.md":
+			full = true
+			return fmt.Errorf("atomicfile: create %s: %w", path, syscall.ENOSPC)
+		}
+		return atomicReplaceInstruction(path, data, mode)
+	}
+	err = applyInstructionArtifactsWithWriter(artifacts, newInstructionWriter(replace))
+	require.ErrorIs(t, err, syscall.ENOSPC)
+	data, err := os.ReadFile(instructions) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "# Runtime managed\n", string(data))
+	_, err = os.Stat(artifacts[1].Path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// When the in-place fallback cannot open the file either, the error still
+// explains that rename-over was refused first.
+func TestAgentInstructionsFallbackOpenFailureKeepsRenameError(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions that bind the current user")
+	}
+	home := t.TempDir()
+	instructions := filepath.Join(home, "AGENTS.md")
+	require.NoError(t, os.WriteFile(instructions, []byte("# Read only\n"), 0o400))
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	err = applyInstructionArtifactsWithWriter(artifacts, newInstructionWriter(refuseRenameOver("AGENTS.md")))
+	var linkErr *os.LinkError
+	require.ErrorAs(t, err, &linkErr)
+	require.ErrorIs(t, err, syscall.EACCES)
+}
+
+// Only a refused rename over an existing file falls back. Other failures, and
+// new files, still abort the install with nothing written.
+func TestAgentInstructionsInPlaceFallbackIsNarrow(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		existed bool
+		err     error
+	}{
+		{"rename refused for a new file", false, syscall.EPERM},
+		{"other rename failure", true, syscall.EXDEV},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			instructions := filepath.Join(home, "AGENTS.md")
+			if tc.existed {
+				require.NoError(t, os.WriteFile(instructions, []byte("# Existing\n"), 0o600))
+			}
+			artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+			require.NoError(t, err)
+			replace := func(path string, data []byte, mode os.FileMode) error {
+				if filepath.Base(path) == "AGENTS.md" {
+					return &os.LinkError{Op: "rename", Old: path + ".tmp", New: path, Err: tc.err}
+				}
+				return atomicReplaceInstruction(path, data, mode)
+			}
+			err = applyInstructionArtifactsWithWriter(artifacts, newInstructionWriter(replace))
+			require.ErrorIs(t, err, tc.err)
+			data, readErr := os.ReadFile(instructions) //nolint:gosec // G304: fixture under TempDir.
+			if tc.existed {
+				require.NoError(t, readErr)
+				require.Equal(t, "# Existing\n", string(data))
+			} else {
+				require.ErrorIs(t, readErr, os.ErrNotExist)
+			}
+		})
+	}
+}
+
+// Rollback undoes the newest change first, so removing files the batch
+// created frees space before an earlier file is restored.
+func TestAgentInstructionsRollbackUndoesNewestFirst(t *testing.T) {
+	home := t.TempDir()
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	var restored []string
+	failed := false
+	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
+		if failed {
+			restored = append(restored, filepath.Base(path))
+		}
+		if strings.HasSuffix(path, "POLL.md") && !failed {
+			failed = true
+			return errors.New("injected write failure")
+		}
+		return writeInstructionArtifact(path, content, keepEmpty, mode)
+	})
+	require.ErrorContains(t, err, "injected write failure")
+	require.Equal(t, []string{"SKILL.md", "AGENTS.md"}, restored)
+}
+
+// A hard link made after the first in-place write, for example by a backup,
+// must not be written through when rollback restores the file.
+func TestAgentInstructionsInPlaceRollbackRefusesNewHardLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the in-place fallback is Unix-only")
+	}
+	home := t.TempDir()
+	instructions := filepath.Join(home, "AGENTS.md")
+	require.NoError(t, os.WriteFile(instructions, []byte("# Runtime managed\n"), 0o600))
+	backup := filepath.Join(t.TempDir(), "AGENTS-backup.md")
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	write := newInstructionWriter(refuseRenameOver("AGENTS.md"))
+	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
+		if strings.HasSuffix(path, "SKILL.md") && content != "" {
+			require.NoError(t, os.Link(instructions, backup))
+			return errors.New("injected write failure")
+		}
+		return write(path, content, keepEmpty, mode)
+	})
+	require.ErrorContains(t, err, "injected write failure")
+	require.ErrorContains(t, err, "hard link")
+	data, err := os.ReadFile(backup) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, artifacts[0].Content, string(data))
+}
+
+// A symlink swapped in before rollback must not redirect the in-place restore.
+func TestAgentInstructionsInPlaceRollbackRefusesSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the in-place fallback is Unix-only")
+	}
+	home := t.TempDir()
+	instructions := filepath.Join(home, "AGENTS.md")
+	require.NoError(t, os.WriteFile(instructions, []byte("# Runtime managed\n"), 0o600))
+	elsewhere := filepath.Join(t.TempDir(), "unrelated.md")
+	require.NoError(t, os.WriteFile(elsewhere, []byte("Unrelated\n"), 0o600))
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	write := newInstructionWriter(refuseRenameOver("AGENTS.md"))
+	err = applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
+		if strings.HasSuffix(path, "SKILL.md") && content != "" {
+			require.NoError(t, os.Remove(instructions))
+			require.NoError(t, os.Symlink(elsewhere, instructions))
+			return errors.New("injected write failure")
+		}
+		return write(path, content, keepEmpty, mode)
+	})
+	require.ErrorContains(t, err, "injected write failure")
+	data, err := os.ReadFile(elsewhere) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "Unrelated\n", string(data))
+}
+
+// Once overwriting starts, any failure is marked errWrittenInPlace. A
+// read-only descriptor makes the real truncate fail.
+func TestOverwriteInstructionFileMarksFailures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "AGENTS.md")
+	require.NoError(t, os.WriteFile(path, []byte("# Existing\n"), 0o600))
+	file, err := os.Open(path) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.ErrorIs(t, overwriteInstructionFile(file, []byte("new")), errWrittenInPlace)
+}
+
+type instructionsReport struct {
+	Artifacts []struct {
+		Path    string `json:"path"`
+		Changed bool   `json:"changed"`
+		State   string `json:"state"`
+	} `json:"artifacts"`
+}
+
+func runInstructions(t *testing.T, args ...string) instructionsReport {
+	t.Helper()
+	out, stderr, err := executeAgentHook(t, unreadableHookInput{}, append(append([]string{"agent-hook", "instructions"}, args...), "--json")...)
+	require.NoError(t, err, stderr)
+	var report instructionsReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	return report
+}
+
+func artifactStates(report instructionsReport, home string) map[string]string {
+	states := map[string]string{}
+	for _, a := range report.Artifacts {
+		rel, _ := filepath.Rel(home, a.Path)
+		states[filepath.ToSlash(rel)] = a.State
+	}
+	return states
+}
+
+func realTempHome(t *testing.T) string {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return home
+}
+
+func TestAgentInstructionsSkillsDirOverride(t *testing.T) {
+	for _, tc := range []struct{ dir, rel string }{
+		{"", "workspace/custom-skills"}, {"workspace/skills", "workspace/skills"}, {"skills", "skills"},
+	} {
+		t.Run(tc.rel, func(t *testing.T) {
+			resetFlags(t)
+			home := realTempHome(t)
+			want := map[string]string{
+				"AGENTS.md": "installed", tc.rel + "/kata/SKILL.md": "installed",
+				tc.rel + "/kata/POLL.md": "installed", tc.rel + "/kata/skill.yaml": "installed",
+			}
+			args := []string{"muse", "--home", home}
+			if tc.dir != "" {
+				args = append(args, "--skills-dir", tc.dir)
+			}
+			install := append([]string{"install"}, args...)
+			install = append(install, "--actor", "example-agent")
+			require.Equal(t, want, artifactStates(runInstructions(t, install...), home))
+			require.Equal(t, want, artifactStates(runInstructions(t, append([]string{"status"}, args...)...), home))
+			for path := range want {
+				want[path] = "removed"
+			}
+			require.Equal(t, want, artifactStates(runInstructions(t, append([]string{"uninstall"}, args...)...), home))
+		})
+	}
+}
+
+// Every managed file stays inside the harness home.
+func TestAgentInstructionsSkillsDirMustStayInsideHome(t *testing.T) {
+	home := realTempHome(t)
+	for _, dir := range []string{"../outside", filepath.Join(filepath.Dir(home), "outside"), filepath.Join(home, "skills")} {
+		t.Run(dir, func(t *testing.T) {
+			resetFlags(t)
+			for _, verb := range []string{"install", "status", "uninstall"} {
+				args := []string{"agent-hook", "instructions", verb, "muse", "--home", home, "--skills-dir", dir}
+				if verb == "install" {
+					args = append(args, "--actor", "example-agent")
+				}
+				out, _, err := executeAgentHook(t, unreadableHookInput{}, args...)
+				require.Error(t, err)
+				require.Empty(t, out)
+				require.Equal(t, ExitUsage, exitCodeForErr(err, runEEntered))
+			}
+			_, err := os.Stat(filepath.Join(home, "AGENTS.md"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	}
+}
+
+// installLegacyBundle reproduces an install made before the custom-skills
+// default, which wrote no skill.yaml, with foreign text added to its POLL.md.
+func installLegacyBundle(t *testing.T, home string) (skill, poll string) {
+	t.Helper()
+	skill = filepath.Join(home, "workspace", "skills", "kata", "SKILL.md")
+	poll = filepath.Join(home, "workspace", "skills", "kata", "POLL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(skill), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "AGENTS.md"), []byte("\n<!-- BEGIN KATA HOOKLESS MUSE -->\nLegacy instructions\n<!-- END KATA HOOKLESS MUSE -->\n"), 0o600))
+	require.NoError(t, os.WriteFile(skill, []byte("---\n# BEGIN KATA HOOKLESS MUSE\nname: kata\n---\n\nLegacy instructions\n<!-- END KATA HOOKLESS MUSE -->\n"), 0o600)) //nolint:gosec // G703: fixture under TempDir.
+	require.NoError(t, os.WriteFile(poll, []byte("\n<!-- BEGIN KATA HOOKLESS MUSE -->\nLegacy poll\n<!-- END KATA HOOKLESS MUSE -->\nForeign poll notes\n"), 0o600))     //nolint:gosec // G703: fixture under TempDir.
+	return skill, poll
+}
+
+func TestAgentInstructionsMigratesLegacySkills(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	skill, poll := installLegacyBundle(t, home)
+	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(skill, append(data, "Custom skill notes\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
+	require.NoError(t, err, stderr)
+	require.Contains(t, stderr, "moved legacy Muse instructions")
+	_, err = os.Stat(skill)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(poll)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	for name, note := range map[string]string{"SKILL.md": "Custom skill notes\n", "POLL.md": "Foreign poll notes\n"} {
+		data, err := os.ReadFile(filepath.Join(home, "workspace", "custom-skills", "kata", name)) //nolint:gosec // G304: fixture under TempDir.
+		require.NoError(t, err)
+		require.Equal(t, note, string(data))
+	}
+}
+
+func TestAgentInstructionsLegacyMigrationCollision(t *testing.T) {
+	for _, name := range []string{"SKILL.md", "POLL.md"} {
+		t.Run(name, func(t *testing.T) {
+			resetFlags(t)
+			home := realTempHome(t)
+			runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
+			skill, poll := installLegacyBundle(t, home)
+			old := filepath.Join(home, "workspace", "skills", "kata", name)
+			if name == "SKILL.md" {
+				data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(skill, append(data, "Old instructions\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
+			}
+			active := filepath.Join(home, "workspace", "custom-skills", "kata", name)
+			data, err := os.ReadFile(old) //nolint:gosec // G304: fixture under TempDir.
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Dir(active), 0o700))
+			require.NoError(t, os.WriteFile(active, append(data, "Active instructions\n"...), 0o600)) //nolint:gosec // G703: fixture under TempDir.
+			before := map[string][]byte{}
+			modes := map[string]os.FileMode{}
+			for _, path := range []string{filepath.Join(home, "AGENTS.md"), skill, poll, filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md"), filepath.Join(home, "workspace", "custom-skills", "kata", "POLL.md"), filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")} {
+				before[path], err = os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+				require.NoError(t, err)
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				modes[path] = info.Mode().Perm()
+			}
+			_, _, err = executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "new-agent")
+			require.ErrorContains(t, err, old)
+			require.ErrorContains(t, err, active)
+			for path, want := range before {
+				got, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+				require.NoError(t, err)
+				require.Equal(t, want, got)
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				require.Equal(t, modes[path], info.Mode().Perm())
+			}
+			states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
+			require.Equal(t, "installed", states["workspace/skills/kata/"+name])
+			require.Equal(t, "installed", states["workspace/custom-skills/kata/"+name])
+			runInstructions(t, "uninstall", "muse", "--home", home)
+			left, err := os.ReadFile(old) //nolint:gosec // G304: fixture under TempDir.
+			require.NoError(t, err)
+			require.Contains(t, string(left), map[string]string{"SKILL.md": "Old instructions\n", "POLL.md": "Foreign poll notes\n"}[name])
+			left, err = os.ReadFile(active) //nolint:gosec // G304: fixture under TempDir.
+			require.NoError(t, err)
+			require.Contains(t, string(left), "Active instructions\n")
+		})
+	}
+}
+
+func TestAgentInstructionsRemovesManagedOnlyDuplicate(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	skill, _ := installLegacyBundle(t, home)
+	active := filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md")
+	data, err := os.ReadFile(skill) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(active), 0o700))
+	require.NoError(t, os.WriteFile(active, data, 0o600)) //nolint:gosec // G703: fixture under TempDir.
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
+	_, err = os.Stat(skill)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestAgentInstructionsReadOnlyLegacyStillInstalls(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires Unix permission checks")
+	}
+	resetFlags(t)
+	home := realTempHome(t)
+	skill, _ := installLegacyBundle(t, home)
+	dir := filepath.Dir(skill)
+	require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // G302: reproduce a read-only fixture directory.
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: restore the fixture for cleanup.
+	_, stderr, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
+	require.NoError(t, err, stderr)
+	require.Contains(t, stderr, skill)
+	_, err = os.Stat(skill)
+	require.NoError(t, err)
+	_, err = os.Stat(filepath.Join(home, "workspace", "custom-skills", "kata", "SKILL.md"))
+	require.NoError(t, err)
+}
+
+func TestAgentInstructionsLegacyAccessibleWithSymlinkedDestination(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		t.Run(fmt.Sprintf("legacy_alias=%t", alias), func(t *testing.T) {
+			resetFlags(t)
+			home := realTempHome(t)
+			skill, poll := installLegacyBundle(t, home)
+			shared := filepath.Join(t.TempDir(), "shared")
+			if alias {
+				shared = filepath.Join(home, "workspace", "skills")
+			} else {
+				require.NoError(t, os.MkdirAll(shared, 0o700))
+			}
+			if err := os.Symlink(shared, filepath.Join(home, "workspace", "custom-skills")); err != nil {
+				t.Skip("symlinks unavailable")
+			}
+			if !alias {
+				_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent-hook", "instructions", "install", "muse", "--home", home, "--actor", "example-agent")
+				require.Error(t, err)
+			}
+			states := artifactStates(runInstructions(t, "status", "muse", "--home", home), home)
+			require.Equal(t, "installed", states["workspace/skills/kata/SKILL.md"])
+			runInstructions(t, "uninstall", "muse", "--home", home)
+			_, err := os.Stat(skill)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
+			require.NoError(t, err)
+			require.Equal(t, "Foreign poll notes\n", string(data))
+			if !alias {
+				entries, err := os.ReadDir(shared)
+				require.NoError(t, err)
+				require.Empty(t, entries)
+			}
+		})
+	}
+}
+
+func TestAgentInstructionsSkillYAMLKeepsForeignKeys(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent")
+	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
+	data, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &fields))
+	require.Equal(t, map[string]any{"name": "kata", "title": "Kata", "description": museSkillDescription, "category": "Work and knowledge", "include_in_prompt": true}, fields)
+	edited := "owner: example-team\n\n" + string(data) + "notes: keep me\n"
+	require.NoError(t, os.WriteFile(path, []byte(edited), 0o600)) //nolint:gosec // G703: fixture under TempDir.
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent/worker")
+	data, err = os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, edited, string(data))
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	data, err = os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "owner: example-team\n\nnotes: keep me\n", string(data))
+}
+
+// Install publishes the new copies before removing the old ones, so an
+// interrupted install never loses the only copy.
+func TestAgentInstructionsLegacyMigrationWritesDestinationsFirst(t *testing.T) {
+	home := realTempHome(t)
+	skill, poll := installLegacyBundle(t, home)
+	artifacts, err := planInstructionArtifacts(home, "", "example-agent", "install")
+	require.NoError(t, err)
+	var written []string
+	require.NoError(t, applyInstructionArtifactsWithWriter(artifacts, func(path, content string, keepEmpty bool, mode os.FileMode) error {
+		written = append(written, path)
+		return writeInstructionArtifact(path, content, keepEmpty, mode)
+	}))
+	dir := filepath.Join(home, "workspace", "custom-skills", "kata")
+	require.Equal(t, []string{filepath.Join(home, "AGENTS.md"), filepath.Join(dir, "SKILL.md"), filepath.Join(dir, "POLL.md"), filepath.Join(dir, "skill.yaml"), skill, poll}, written)
+}
+
+func TestAgentInstructionsIgnoresUnsafeLegacySkills(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		t.Run(fmt.Sprintf("symlink=%t", symlink), func(t *testing.T) {
+			resetFlags(t)
+			home := realTempHome(t)
+			legacy := filepath.Join(home, "workspace", "skills")
+			require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+			foreign := legacy
+			want := "not a directory\n"
+			if symlink {
+				shared := filepath.Join(t.TempDir(), "shared-skills")
+				require.NoError(t, os.MkdirAll(filepath.Join(shared, "kata"), 0o700))
+				foreign = filepath.Join(shared, "kata", "SKILL.md")
+				want = "Shared skill\n"
+				if err := os.Symlink(shared, legacy); err != nil {
+					t.Skip("symlinks unavailable")
+				}
+			}
+			require.NoError(t, os.WriteFile(foreign, []byte(want), 0o600))
+			for _, verb := range []string{"status", "install", "uninstall"} {
+				args := []string{verb, "muse", "--home", home}
+				if verb == "install" {
+					args = append(args, "--actor", "example-agent")
+				}
+				require.Len(t, runInstructions(t, args...).Artifacts, 4, verb)
+			}
+			data, err := os.ReadFile(foreign) //nolint:gosec // G304: fixture under TempDir.
+			require.NoError(t, err)
+			require.Equal(t, want, string(data))
+		})
+	}
+}
+
+// An existing skill.yaml without Kata's markers belongs to someone else:
+// install leaves it untouched, reports it, and still installs the rest.
+func TestAgentInstructionsLeavesUnmanagedSkillYAML(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	path := filepath.Join(home, "workspace", "custom-skills", "kata", "skill.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("name: kata\ntitle: Hand written\n"), 0o600))
+	states := artifactStates(runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent"), home)
+	require.Equal(t, "unmanaged", states["workspace/custom-skills/kata/skill.yaml"])
+	require.Equal(t, "installed", states["workspace/custom-skills/kata/SKILL.md"])
+	runInstructions(t, "uninstall", "muse", "--home", home)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Equal(t, "name: kata\ntitle: Hand written\n", string(data))
+}
+
+// On a case-insensitive file system, another spelling of workspace/skills is
+// the legacy directory itself and must not be migrated onto itself.
+func TestAgentInstructionsLegacySpellingIsNotMigratedOntoItself(t *testing.T) {
+	resetFlags(t)
+	home := realTempHome(t)
+	_, poll := installLegacyBundle(t, home)
+	if _, err := os.Stat(filepath.Join(home, "workspace", "Skills")); err != nil {
+		t.Skip("case-sensitive file system")
+	}
+	runInstructions(t, "install", "muse", "--home", home, "--actor", "example-agent", "--skills-dir", "workspace/Skills")
+	data, err := os.ReadFile(poll) //nolint:gosec // G304: fixture under TempDir.
+	require.NoError(t, err)
+	require.Contains(t, string(data), "BEGIN KATA HOOKLESS MUSE")
 }

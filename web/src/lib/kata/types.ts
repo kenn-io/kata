@@ -66,6 +66,7 @@ export interface KataTaskSummary extends KataCreationAttributionWire {
   deadline_on_date?: string | undefined
   metadata: KataTaskMetadata
   revision: number
+  content_revision?: number | undefined
   owner?: string | undefined
   assignment_expires_on?: string | undefined
   author: string
@@ -91,6 +92,7 @@ export interface KataTaskGroup {
   id: string
   title: string
   issues: KataTaskSummary[]
+  handoff?: { teammate: string; author: string }
 }
 
 export interface KataTaskViewResponse {
@@ -191,6 +193,7 @@ export interface KataTaskDetail {
   comments: KataComment[]
   labels: KataTaskLabel[]
   links: KataTaskLink[]
+  effective_close_event?: KataTaskEvent | undefined
   parent?: KataTaskRef | undefined
   children?: KataTaskSummary[] | undefined
   // Accepted snapshot enrichment carries the workspace action atomically
@@ -260,7 +263,10 @@ export interface KataCreateRecurrenceInput {
   initialIssueRef: string
   rrule: string
   dtstart: string
-  timezone: string
+  /** Omitted for System default, so the daemon's default zone applies. */
+  timezone?: string | undefined
+  /** This browser's zone, used when the daemon has no default. */
+  fallbackTimezone?: string | undefined
   template: KataRecurrenceTemplateInput
 }
 
@@ -280,6 +286,8 @@ export interface KataPatchRecurrenceInput {
   rrule?: string | undefined
   dtstart?: string | undefined
   timezone?: string | undefined
+  /** Sent without timezone to move to the daemon's default zone; this browser's applies when it has none. */
+  fallbackTimezone?: string | undefined
   template?: KataRecurrenceTemplateUpdateInput | undefined
 }
 
@@ -307,6 +315,7 @@ export interface KataTaskCreateDraft {
 export interface KataTaskEditPatch {
   title?: string | undefined
   body?: string | undefined
+  expected_content_revision?: number | undefined
   links_delta?: KataTaskLinkDelta | undefined
 }
 
@@ -352,7 +361,7 @@ export interface KataTaskAPI {
     actor: string,
     draft: KataTaskCreateDraft,
     options: KataPinnedDaemonOptions,
-    idempotencyKey?: string | undefined,
+    idempotencyKey?: string,
   ): Promise<KataTaskMutationResponse>
   addComment(
     target: KataTaskMutationTarget,

@@ -76,6 +76,26 @@ func (Inspector) PeekCurrentSchema(ctx context.Context) (int, bool, error) {
 // CurrentSchemaVersion is the schema version this binary's daemon serves.
 func (Inspector) CurrentSchemaVersion() int { return db.CurrentSchemaVersion() }
 
+// PostgresMigrationLocked reports whether another process holds PostgreSQL's
+// schema migration advisory lock for the current home's storage.
+func (Inspector) PostgresMigrationLocked(ctx context.Context) (bool, error) {
+	dsn, err := config.KataDSN(ctx)
+	if err != nil || !isPostgres(dsn) {
+		return false, err
+	}
+	return storeopen.PostgresMigrationLockHeld(ctx, dsn)
+}
+
+// ProfilePostgresMigrationLocked reports whether another process holds
+// PostgreSQL's schema migration advisory lock for profile's storage.
+func (Inspector) ProfilePostgresMigrationLocked(ctx context.Context, profile config.LocalProfileConfig) (bool, error) {
+	if !isPostgres(profile.DSN) {
+		return false, nil
+	}
+	pg := profile.Config.Storage.Postgres
+	return pgstore.MigrationLockHeldWithConfig(ctx, profile.DSN, pgstore.ConfigFromValues(pg.Schema, pg.Mode, pg.SchemaOwner, pg.AllowInsecure))
+}
+
 // OpenProfileReadOnly opens a selected profile's existing storage without
 // preparation.
 func OpenProfileReadOnly(ctx context.Context, profile config.LocalProfileConfig) (db.Storage, error) {

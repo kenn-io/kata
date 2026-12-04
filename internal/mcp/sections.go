@@ -8,6 +8,38 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// LoadedSections retains section selections across servers with the same
+// principal and options. Its zero value is ready to use; it holds no servers.
+type LoadedSections struct {
+	mu  sync.Mutex
+	ids map[string]bool
+}
+
+func (s *LoadedSections) selectSection(id string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ids == nil {
+		s.ids = make(map[string]bool)
+	}
+	s.ids[id] = true
+}
+
+func (s *LoadedSections) snapshot() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := make([]string, 0, len(s.ids))
+	for id := range s.ids {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // ToolSectionInput loads one section's typed tools into the MCP catalog.
 type ToolSectionInput struct{}
 
@@ -66,9 +98,16 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 				mutex.Lock()
 				defer mutex.Unlock()
 				load(definition)
+				if loaded[definition.section] {
+					options.LoadedSections.selectSection(definition.section)
+				}
+				tools := make([]string, len(definition.tools))
+				for i, name := range definition.tools {
+					tools[i] = publicToolName(name)
+				}
 				return successResult(), ToolSectionOutput{
 					Section: definition.section, Available: definition.available,
-					Loaded: loaded[definition.section], Tools: append([]string(nil), definition.tools...),
+					Loaded: loaded[definition.section], Tools: tools,
 				}, nil
 			})
 	}
@@ -84,6 +123,11 @@ func registerSectionLoaders(server *sdkmcp.Server, options Options) error {
 			return fmt.Errorf("MCP startup section %q is unavailable", id)
 		}
 		load(definition)
+	}
+	for _, id := range options.LoadedSections.snapshot() {
+		if definition, ok := byID[id]; ok {
+			load(definition)
+		}
 	}
 	return nil
 }
@@ -103,7 +147,7 @@ func toolSections(storageAvailable, tokenAdminAvailable bool) []toolSection {
 		{
 			loader: "kata.load_cron", section: "cron", title: "Load cron tools",
 			description: "Load native recurring notification jobs and external-adapter execution definitions. Run evidence does not launch work. Distinct from RRULE recurrence tools; refresh the MCP tool list.",
-			tools:       []string{"kata.cron_capabilities", "kata.cron_new_uid", "kata.cron_jobs", "kata.cron_job", "kata.cron_job_create", "kata.cron_job_update", "kata.cron_job_delete", "kata.cron_job_restore", "kata.cron_workflows", "kata.cron_workflow", "kata.cron_workflow_create", "kata.cron_workflow_update", "kata.cron_workflow_delete", "kata.cron_workflow_restore", "kata.cron_runs", "kata.cron_run", "kata.cron_run_observe"},
+			tools:       []string{"kata.cron_capabilities", "kata.cron_new_uid", "kata.cron_jobs", "kata.cron_job", "kata.cron_job_inputs", "kata.cron_job_create", "kata.cron_job_update", "kata.cron_job_delete", "kata.cron_job_restore", "kata.cron_workflows", "kata.cron_workflow", "kata.cron_workflow_create", "kata.cron_workflow_update", "kata.cron_workflow_delete", "kata.cron_workflow_restore", "kata.cron_runs", "kata.cron_run", "kata.cron_run_observe"},
 			available:   true, register: registerCronTools,
 		},
 		{

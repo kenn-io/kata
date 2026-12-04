@@ -18,12 +18,13 @@ import (
 type Storage interface {
 	// Shared definitions, native recurring delivery and independently attributed execution evidence.
 	ObserveCronRun(context.Context, ObserveCronRun) (CronRunObservationResult, error)
-	CronRun(context.Context, int64, string) (CronRun, error)
-	ListCronRuns(context.Context, CronRunList) ([]CronRun, error)
+	CronRun(context.Context, int64, string) (CronRunView, error)
+	ListCronRuns(context.Context, CronRunList) ([]CronRunView, error)
 	PutCronJob(context.Context, PutCronJob) (CronJob, []Event, error)
 	PutCronWorkflow(context.Context, PutCronWorkflow) (CronWorkflow, Event, error)
 	CronJob(context.Context, int64, string) (CronJob, error)
 	CronWorkflow(context.Context, int64, string) (CronWorkflow, error)
+	CronWorkflowMetadata(context.Context, int64, string) (CronDefinition, error)
 	ListCronJobs(context.Context, CronList) ([]CronJob, error)
 	ListRecurringCronJobs(context.Context, string, int) ([]RecurringCronCandidate, error)
 	DispatchRecurringCron(context.Context, DispatchRecurringCronIn) (DispatchRecurringCronOut, error)
@@ -121,6 +122,8 @@ type Storage interface {
 	ProjectAccessPolicy(ctx context.Context, projectUID string) (ProjectAccessPolicy, error)
 	SetProjectAccessPolicy(ctx context.Context, policy ProjectAccessPolicy, adminActor string) (ProjectAccessPolicy, Event, error)
 	AccessibleProjectUIDs(ctx context.Context, actor string) ([]string, error)
+	ProjectAccessibleToActor(ctx context.Context, actor, projectUID string) (bool, error)
+	AnonymousProjectAccess(ctx context.Context, projectID int64) (projectUID string, accessible bool, err error)
 	AnonymousAccessibleProjectUIDs(ctx context.Context) ([]string, error)
 	ProjectAccessRevision(ctx context.Context) (int64, error)
 	ProjectAccessTransactionFence(actor string, projectUIDs []string) TransactionFence
@@ -134,6 +137,7 @@ type Storage interface {
 	ClaimScreenView(ctx context.Context, screen, day string) (bool, error)
 	ReleaseScreenView(ctx context.Context, screen, day string) error
 	InstanceUID() string
+	FormerInstanceUIDs(context.Context) ([]string, error)
 	RefreshInstanceUID(ctx context.Context) error
 	// InstanceCreatedAt reports when InstanceUID was generated, or zero when
 	// the instance predates recording it.
@@ -152,6 +156,7 @@ type Storage interface {
 	ProjectByName(ctx context.Context, name string) (Project, error)
 	ProjectByNameIncludingArchived(ctx context.Context, name string) (Project, error)
 	ProjectByUID(ctx context.Context, uid string) (Project, error)
+	ProjectByUIDTx(ctx context.Context, tx Transaction, uid string) (Project, error)
 	ListProjects(ctx context.Context) ([]Project, error)
 	ListProjectsIncludingArchived(ctx context.Context) ([]Project, error)
 	RenameProject(ctx context.Context, id int64, name string) (Project, error)
@@ -171,6 +176,7 @@ type Storage interface {
 	PatchProjectMetadata(ctx context.Context, in PatchProjectMetadataIn) (PatchProjectMetadataOut, error)
 	DesignateInboxProject(ctx context.Context, in DesignateInboxProjectIn) (DesignateInboxProjectOut, error)
 	BatchProjectStats(ctx context.Context) (map[int64]ProjectStats, error)
+	BatchProjectAliases(ctx context.Context) (map[int64][]ProjectAlias, error)
 	AliasByID(ctx context.Context, id int64) (ProjectAlias, error)
 	AliasByIdentity(ctx context.Context, identity string) (ProjectAlias, error)
 	AttachAlias(ctx context.Context, projectID int64, identity, kind string) (ProjectAlias, error)
@@ -206,19 +212,24 @@ type Storage interface {
 	// idempotency lock can compare those events with the persisted receipt.
 	CloseIssueGuarded(ctx context.Context, p CloseIssueParams) (Issue, []Event, bool, error)
 	ReopenIssue(ctx context.Context, issueID int64, actor string) (Issue, *Event, bool, error)
-	SoftDeleteIssue(ctx context.Context, issueID int64, actor string) (Issue, *Event, bool, error)
+	ReopenIssueGuarded(ctx context.Context, p ReopenIssueParams) (Issue, *Event, bool, error)
+	// SoftDeleteIssue records a non-empty reason on its issue.soft_deleted event.
+	SoftDeleteIssue(ctx context.Context, issueID int64, actor, reason string) (Issue, *Event, bool, error)
 	RestoreIssue(ctx context.Context, issueID int64, actor string) (Issue, *Event, bool, error)
 	PurgeIssue(ctx context.Context, issueID int64, actor string, reason *string) (PurgeLog, error)
 	// PurgeProject permanently deletes an archived project and all its
 	// project-scoped rows, writing a project_purge_log tombstone. Refuses
 	// active (ErrProjectNotArchived) or federated (*ProjectFederatedError)
-	// projects; ErrNotFound if the project does not exist.
+	// projects; ErrNotFound if the project does not exist. With
+	// RetireHubBinding it also accepts a hub project and removes its binding.
 	PurgeProject(ctx context.Context, p PurgeProjectParams) (ProjectPurgeLog, error)
 	ClaimOwner(ctx context.Context, p ClaimOwnerParams) (ClaimResult, error)
 	ExpireAssignments(ctx context.Context, p ExpireAssignmentsParams) ([]Event, error)
 	UpdateOwner(ctx context.Context, issueID int64, newOwner *string, actor string) (Issue, *Event, bool, error)
 	UnassignOwner(ctx context.Context, issueID int64, actor string, expectedOwner *string) (Issue, *Event, bool, error)
+	UpdateOwnerGuarded(ctx context.Context, p UpdateOwnerParams) (Issue, *Event, bool, error)
 	UpdatePriority(ctx context.Context, issueID int64, newPriority *int64, actor string) (Issue, *Event, bool, error)
+	UpdatePriorityGuarded(ctx context.Context, p UpdatePriorityParams) (Issue, *Event, bool, error)
 	PatchIssueMetadata(ctx context.Context, in PatchIssueMetadataIn) (PatchIssueMetadataOut, error)
 	// ListDueNotificationIssueIDs returns live open issues that may be due at now,
 	// or hold an automatic inbox entry that may need cleanup.
@@ -244,6 +255,14 @@ type Storage interface {
 	AddLabelAndEvent(ctx context.Context, issueID int64, ev LabelEventParams) (IssueLabel, Event, error)
 	RemoveLabel(ctx context.Context, issueID int64, label string) error
 	RemoveLabelAndEvent(ctx context.Context, issueID int64, ev LabelEventParams) (Event, error)
+	// ChangeLabelsAndEvents removes p.Remove, then adds p.Add, in one transaction.
+	// Each label that actually changes emits one issue.unlabeled or issue.labeled
+	// event; absent removes and already-attached adds are skipped silently. An
+	// invalid add label returns ErrLabelInvalid and rolls back every change;
+	// remove labels are not validated, so callers check them with ValidLabel.
+	// Returns the issue's labels after the change (sorted, non-nil) and the
+	// emitted events in order.
+	ChangeLabelsAndEvents(ctx context.Context, issueID int64, p ChangeLabelsParams) ([]string, []Event, error)
 	HasLabel(ctx context.Context, issueID int64, label string) (bool, error)
 	LabelByEndpoints(ctx context.Context, issueID int64, label string) (IssueLabel, error)
 	LabelCounts(ctx context.Context, projectID int64) ([]LabelCount, error)
@@ -385,11 +404,14 @@ type Storage interface {
 	EnqueuePendingClaim(ctx context.Context, p PendingClaimParams) (PendingClaimRequest, error)
 	ResolvePendingClaim(ctx context.Context, requestUID string, claim IssueClaim) error
 	RejectPendingClaim(ctx context.Context, requestUID, reason string, now time.Time) error
+	ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error)
+	FinishClaimCleanup(ctx context.Context, requests []string) error
 	ListPendingClaimRequests(ctx context.Context, projectID int64, limit int) ([]PendingClaimRequest, error)
 	ListPendingClaimRequestsForIssue(ctx context.Context, projectID int64, issueUID string, limit int) ([]PendingClaimRequest, error)
 	CountLiveClaims(ctx context.Context, projectID int64) (int64, error)
 	CountPendingClaims(ctx context.Context, projectID int64) (int64, error)
 	MarkPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time) error
+	MarkPendingClaimAccepted(ctx context.Context, requestUID, lastError string, now time.Time) error
 	ClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string) (ClaimStatusRefreshError, error)
 	MarkClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string, statusCode int, lastError string, now time.Time) error
 	ClearClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string) error
@@ -408,6 +430,7 @@ type Storage interface {
 	FederationSyncStatusByProject(ctx context.Context, projectID int64) (FederationSyncStatus, error)
 	RecordFederationSyncPullStarted(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationSyncPullSuccess(ctx context.Context, projectID int64, at time.Time) error
+	RecordFederationHeldPullSuccess(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationSyncPushStarted(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationSyncPushSuccess(ctx context.Context, projectID int64, at time.Time) error
 	RecordFederationSyncReset(ctx context.Context, projectID int64, at time.Time) error
@@ -420,6 +443,7 @@ type Storage interface {
 	SkipFederationQuarantine(ctx context.Context, p SkipFederationQuarantineParams) (FederationQuarantine, error)
 	RetryFederationQuarantine(ctx context.Context, p RetryFederationQuarantineParams) (FederationQuarantine, error)
 	UpsertFederationBinding(ctx context.Context, b FederationBinding) (FederationBinding, error)
+	IsFederationRetainedProject(ctx context.Context, uid string) (bool, error)
 	LeaveFederationReplica(ctx context.Context, projectID int64) (LeaveFederationResult, error)
 	AdoptProjectIntoFederation(ctx context.Context, p AdoptProjectIntoFederationParams) (AdoptProjectIntoFederationResult, error)
 	AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error
@@ -473,9 +497,47 @@ type Storage interface {
 
 	// federation: push + ingest
 	PendingFederationPushEvents(ctx context.Context, projectID int64, originInstanceUID string, afterID int64, limit int) ([]Event, error)
+	KeepFederationEventLocal(ctx context.Context, projectID, eventID int64) (bool, error)
+	KeepFederationDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error)
+	HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error)
+	KeepFederationCommentDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error)
+	FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error)
 	PendingFederationPushStats(ctx context.Context, projectID int64, originInstanceUID string, afterID int64) (int64, int64, error)
 	AdvanceFederationPushCursor(ctx context.Context, projectID, nextCursor int64) error
+	// AcknowledgeFederationPush advances the push cursor. It also deletes this
+	// home's own adoption snapshots that the hub acknowledged without storing
+	// and rebuilds the project from the remaining history, all in one
+	// transaction. It changes nothing and returns ErrFederationPushAwaitsPull
+	// while the home has no other history of one of those issues.
+	AcknowledgeFederationPush(ctx context.Context, projectID, nextCursor int64, supersededEventUIDs []string) error
+	// AcknowledgeFederationPushEvents records specific local-origin events as
+	// accepted by the hub and advances the monotonic push cursor only through
+	// consecutive acknowledged events, keeping any earlier unresolved events
+	// pending.
+	AcknowledgeFederationPushEvents(ctx context.Context, projectID int64, eventUIDs []string) error
+	// IsFederationEventAcknowledged reports whether an event in projectID is
+	// already accepted on the hub (through the push cursor, an out-of-order
+	// acknowledgement marker, or a pulled remote event), excluding locally
+	// retained events and unpushed former-instance events.
+	IsFederationEventAcknowledged(ctx context.Context, projectID int64, eventUID string) (bool, error)
 	EnableFederationPush(ctx context.Context, projectID int64, cursor int64) (FederationBinding, error)
+	// DisableFederationPushWhenSettled turns push off for a direct spoke
+	// binding in the same transaction that proves no local-origin event above
+	// the push cursor, no live claim held by this replica, no open claim
+	// request, and no cron run still running as the bound actor remains.
+	// Otherwise it changes nothing and returns ErrFederationPushPending,
+	// ErrFederationClaimsHeld, or ErrFederationRunsActive. An enabled binding
+	// whose project has an active external root binding returns
+	// ErrExternalRootFederationConflict, as UpsertFederationBinding does for a
+	// read-only spoke. A binding whose push is already off is returned
+	// unchanged once the same claim and cron run checks pass.
+	DisableFederationPushWhenSettled(ctx context.Context, projectID int64, originInstanceUID string) (FederationBinding, error)
+	// ReplaceFederationBoundActorWhenSettled changes a direct spoke binding's
+	// bound actor from fromActor to toActor under the same settled checks,
+	// with pending push checked only while push is on. It returns the binding
+	// unchanged when it already has toActor and ErrFederationBoundActorChanged
+	// when it has neither actor.
+	ReplaceFederationBoundActorWhenSettled(ctx context.Context, projectID int64, originInstanceUID, fromActor, toActor string) (FederationBinding, error)
 	ResetFederatedProjectIfNoPendingPush(ctx context.Context, projectID, replayHorizonEventID, pullCursorEventID int64, originInstanceUID string, pushCursorEventID int64) error
 	IngestFederationEvents(ctx context.Context, p FederationIngestParams) (FederationIngestResult, error)
 }

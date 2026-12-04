@@ -29,6 +29,37 @@ func stubDaemonExecutable(t *testing.T, resolve func() (string, error)) {
 	t.Cleanup(func() { resolveDaemonExecutable = original })
 }
 
+func TestSelectRestartGeneration(t *testing.T) {
+	first := kitdaemon.RuntimeRecord{PID: 9, StartedAt: time.Unix(1, 0)}
+	second := kitdaemon.RuntimeRecord{PID: 10, StartedAt: time.Unix(2, 0)}
+	got, err := selectRestartGeneration([]kitdaemon.RuntimeRecord{first, second}, restartGeneration(second))
+	require.NoError(t, err)
+	require.Equal(t, second, got)
+	reused := kitdaemon.RuntimeRecord{PID: 9, StartedAt: time.Unix(2, 0)}
+	_, err = selectRestartGeneration([]kitdaemon.RuntimeRecord{reused}, restartGeneration(first))
+	require.ErrorContains(t, err, "no longer running")
+}
+
+func TestRestartLockDeadline(t *testing.T) {
+	ordinary, cancelOrdinary := restartLockContext(t.Context(), "")
+	defer cancelOrdinary()
+	_, bounded := ordinary.Deadline()
+	require.False(t, bounded)
+	setupKataEnv(t)
+	ns, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	release, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).AcquireStartLock(t.Context())
+	require.NoError(t, err)
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 34*time.Second)
+	defer cancel()
+	cmd := daemonRestartCmd()
+	cmd.SetArgs([]string{"--generation", "123.456"})
+	err = cmd.ExecuteContext(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoError(t, ctx.Err(), "restart lock must enforce its own deadline before the caller timeout")
+}
+
 func TestNewDaemonRestart_UnresolvableExecutableDisablesRestart(t *testing.T) {
 	stubDaemonExecutable(t, func() (string, error) { return "", errors.New("procfs unavailable") })
 	var stderr bytes.Buffer
@@ -297,5 +328,29 @@ func TestDaemonRestartWatch_RefusalReleasesIdleHold(t *testing.T) {
 		}
 		cancel()
 		<-done
+	})
+}
+
+func TestDaemonRestart_ReportsShutdownFailureToWaitingCaller(t *testing.T) {
+	dir := t.TempDir()
+	reply := filepath.Join(dir, "restart-reply-caller")
+	require.NoError(t, os.WriteFile(reply, nil, 0o600))
+	identity, ok := kitdaemon.ReadProcessIdentity(os.Getpid())
+	require.True(t, ok)
+	restart := &daemonRestart{dir: dir, reply: filepath.Base(reply)}
+	restart.requested.Store(true)
+
+	synctest.Test(t, func(t *testing.T) {
+		previous := kitdaemon.RuntimeRecord{PID: os.Getpid(), ProcessIdentityV2: identity, StartedAt: time.Now()}
+		result := make(chan error, 1)
+		go func() {
+			_, err := waitForDaemonReplacement(t.Context(), kitdaemon.RuntimeStore{Dir: dir}, previous, reply)
+			result <- err
+		}()
+		synctest.Wait()
+
+		restart.reportShutdownFailure(errors.New("background workers did not stop within 25s"))
+
+		require.ErrorContains(t, <-result, "background workers did not stop within 25s")
 	})
 }

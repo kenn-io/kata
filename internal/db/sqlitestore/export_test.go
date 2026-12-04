@@ -2,7 +2,10 @@ package sqlitestore
 
 import (
 	"context"
+	"database/sql/driver"
 	"time"
+
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 // LinksChangedPayloadForTest exposes linksChangedPayload to external tests so
@@ -45,3 +48,29 @@ func MaterializeFederatedProjectOnceForTest(ctx context.Context, store *Store, p
 const EventSelectForTest = eventSelect
 
 var ScanEventForTest = scanEvent
+
+// CountStatementsForTest wraps the SQLite driver used by stores opened after
+// this call, so they count statements run under a sqlcount.Counter context.
+func CountStatementsForTest() func() {
+	previous := registeredSQLiteDriver
+	registeredSQLiteDriver = func() (driver.Driver, error) {
+		inner, err := previous()
+		if err != nil {
+			return nil, err
+		}
+		return sqlcount.WrapDriver(inner), nil
+	}
+	return func() { registeredSQLiteDriver = previous }
+}
+
+// SetLookalikeLargeStoreThresholdForTest overrides the issue-count threshold
+// that activates large-store title prefiltering in SearchFTSAny.
+func SetLookalikeLargeStoreThresholdForTest(store *Store, threshold int) {
+	store.lookalikeLargeStoreThreshold = threshold
+}
+
+// SetLabelsByIssuesChunkSizeForTest overrides the IN-clause chunk size used by
+// LabelsByIssues so tests can exercise multi-chunk merging with small fixtures.
+func SetLabelsByIssuesChunkSizeForTest(store *Store, chunkSize int) {
+	store.labelsByIssuesChunkSize = chunkSize
+}

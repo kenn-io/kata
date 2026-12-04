@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,6 +73,97 @@ func TestOpen_IsIdempotentAfterBootstrap(t *testing.T) {
 	assert.Equal(t, uid1, d2.InstanceUID())
 }
 
+func TestClaimAcceptanceMigrationUpgradesVersion53(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	d, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	project, err := d.CreateProject(ctx, "claim-upgrade")
+	require.NoError(t, err)
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim", Author: "tester"})
+	require.NoError(t, err)
+	pending, err := d.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
+	require.NoError(t, err)
+	require.NoError(t, d.MarkPendingClaimAttempt(ctx, pending.RequestUID, "refresh failed", time.Now()))
+	_, err = d.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "other", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='53' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
+	d, err = sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	version, err := d.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, db.CurrentSchemaVersion(), version)
+	requests, err := d.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Empty(t, requests)
+}
+
+func TestPendingClaimUpgradeSetsAsideExistingRequests(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	d, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	project, err := d.CreateProject(ctx, "claim-upgrade")
+	require.NoError(t, err)
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim", Author: "tester"})
+	require.NoError(t, err)
+	params := db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"}
+	_, err = d.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='57' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
+	d, err = sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	requests, err := d.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Empty(t, requests)
+	for row, exportErr := range d.ExportPendingClaimRequests(ctx, db.ExportFilter{}) {
+		require.NoError(t, exportErr)
+		require.NotNil(t, row.RejectedAt)
+		_, err = time.Parse(time.RFC3339Nano, *row.RejectedAt)
+		require.NoError(t, err)
+	}
+	_, err = d.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	requests, err = d.ListPendingClaimRequests(ctx, project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+}
+
+func TestPendingClaimReaskPreservesOrReplacesRequest(t *testing.T) {
+	ctx := t.Context()
+	d := openTestDB(t)
+	project, err := d.CreateProject(ctx, "claim-reask")
+	require.NoError(t, err)
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim", Author: "tester"})
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	params := db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: d.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard", Now: now}
+	first, err := d.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	params.ClaimKind, params.TTL, params.Now = "timed", 5*time.Minute, now.Add(23*time.Hour)
+	repeat, err := d.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	require.Equal(t, first.RequestUID, repeat.RequestUID)
+	require.Equal(t, "hard", repeat.ClaimKind)
+	require.Equal(t, first.RequestedAt, repeat.RequestedAt)
+	params.Now = now.Add(25 * time.Hour)
+	replacement, err := d.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	require.NotEqual(t, first.RequestUID, replacement.RequestUID)
+	require.Equal(t, "timed", replacement.ClaimKind)
+	require.Equal(t, params.Now, replacement.RequestedAt)
+}
+
 func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -87,61 +179,6 @@ func TestOpen_RejectsVersionZeroExistingTables(t *testing.T) {
 	assert.Nil(t, reopened)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, sqlitestore.ErrSchemaCutoverRequired)
-}
-
-func TestSchema_IssuesHasShortIDColumn(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var typ string
-	err := d.QueryRowContext(t.Context(),
-		`SELECT type FROM pragma_table_info('issues') WHERE name='short_id'`,
-	).Scan(&typ)
-	require.NoError(t, err)
-	assert.Equal(t, "TEXT", typ)
-}
-
-func TestSchema_IssuesNumberColumnGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('issues') WHERE name='number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_ProjectsNextIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name='next_issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_EventsIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('events') WHERE name='issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
-}
-
-func TestSchema_PurgeLogIssueNumberGone(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	err := d.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM pragma_table_info('purge_log') WHERE name='issue_number'`,
-	).Scan(&n)
-	require.NoError(t, err)
-	assert.Equal(t, 0, n)
 }
 
 func TestSchema_ProjectNameRejectsHash(t *testing.T) {

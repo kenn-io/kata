@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 const (
@@ -325,7 +326,7 @@ func TestStdioConnectionCloseUnblocksWrite(t *testing.T) {
 }
 
 func TestStdioConnectionSerializesConcurrentWrites(t *testing.T) {
-	var output lockedBuffer
+	var output testenv.SyncBuffer
 	conn := connectStdio(t, "", &output)
 	const count = 32
 	var group sync.WaitGroup
@@ -401,11 +402,6 @@ func testResponse(t *testing.T, idValue int, result any) *jsonrpc.Response {
 	return &jsonrpc.Response{ID: id, Result: encoded}
 }
 
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
 type shortWriter struct{}
 
 func (shortWriter) Write(data []byte) (int, error) {
@@ -434,16 +430,4 @@ func (w *blockingWriter) Close() error {
 		close(w.unblock)
 	}
 	return nil
-}
-
-func (b *lockedBuffer) Write(data []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(data)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
 }

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { UIIssueReference } from '../lib/api/generated'
@@ -10,6 +10,19 @@ type Reference = UIIssueReference
 describe('Comments', () => {
   afterEach(cleanup)
 
+  it('explains the evidence limit for a confirmation reply', async () => {
+    renderComments({ initialReply: { replyTo: 'target-one', kind: 'confirm', force: false } })
+    await fireEvent.input(screen.getByLabelText('Reply evidence'), {
+      target: { value: 'Too short' },
+    })
+    expect(
+      screen.getByText('Confirm and refute replies need at least 40 characters of evidence. 9/40'),
+    ).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+      true,
+    )
+  })
+
   it('submits comments and preserves an uncertain draft until accepted authority replaces it', async () => {
     const onAddComment = vi.fn(async () => false)
     const view = renderComments({ onAddComment, draftResetGeneration: 0 })
@@ -20,30 +33,30 @@ describe('Comments', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
 
     expect(onAddComment).toHaveBeenCalledWith('issue-1', 'Keep this reply')
-    expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).value).toBe('Keep this reply')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Keep this reply')
 
     await view.rerender({
       onAddComment: vi.fn(async () => true),
       draftResetGeneration: 1,
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
-    expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).value).toBe('Keep this reply')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('Keep this reply')
 
     await view.rerender({ draftResetGeneration: 2 })
-    expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).value).toBe('')
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Comment').value).toBe('')
   })
 
   it('fences an old-authority draft until the user edits it under current authority', async () => {
     const onAddComment = vi.fn(async () => true)
     const view = renderComments({ onAddComment, draftFenceGeneration: 0 })
 
-    const composer = screen.getByLabelText('Comment') as HTMLTextAreaElement
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
     await fireEvent.input(composer, { target: { value: 'Old authority draft' } })
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(
-      (screen.getByRole('button', { name: 'Add comment' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+      true,
+    )
 
     await fireEvent.input(composer, { target: { value: 'Old authority draft, reviewed' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
@@ -53,16 +66,16 @@ describe('Comments', () => {
 
   it('does not accept draft edits made while replacement authority is pending', async () => {
     const view = renderComments({ draftFenceGeneration: 0 })
-    const composer = screen.getByLabelText('Comment') as HTMLTextAreaElement
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
 
     await fireEvent.input(composer, { target: { value: 'Old authority draft' } })
     await view.rerender({ actionsDisabled: true, draftFenceGeneration: 1 })
     await fireEvent.input(composer, { target: { value: 'Edited during renewal' } })
     await view.rerender({ actionsDisabled: false })
 
-    expect(
-      (screen.getByRole('button', { name: 'Add comment' }) as HTMLButtonElement).disabled,
-    ).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add comment' }).disabled).toBe(
+      true,
+    )
   })
 
   it('inserts short references and qualifies duplicate names', async () => {
@@ -79,7 +92,7 @@ describe('Comments', () => {
     )
     renderComments({ searchReferences })
 
-    const composer = screen.getByLabelText('Comment') as HTMLTextAreaElement
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
     await fireEvent.input(composer, { target: { value: 'see #shared' } })
     await waitFor(() =>
       expect(screen.getByRole('listbox', { name: 'Insert reference' })).not.toBeNull(),
@@ -91,11 +104,64 @@ describe('Comments', () => {
   })
 
   it('renders accepted comments newest first', async () => {
-    renderComments()
+    const task = issue()
+    task.comments[0]!.uid = 'comment-one'
+    task.comments[0]!.handle = 'c:abc123'
+    task.comments[0]!.teammate = 'worker-a'
+    task.comments[1]!.uid = 'comment-two'
+    task.comments[1]!.handle = 'c:def456'
+    renderComments({ issue: task, selfActor: 'user-a' })
 
     const comments = screen.getAllByRole('article')
     await waitFor(() => expect(comments[0]?.textContent).toContain('Newest comment'))
     expect(comments[1]?.textContent).toContain('First comment')
+    expect(comments[0]?.textContent).toContain('c:def456')
+    expect(comments[1]?.textContent).toContain('c:abc123')
+    expect(comments[1]?.textContent).toContain('You / worker-a')
+  })
+
+  it('keeps a reply draft on its target until the draft is cleared', async () => {
+    const task = issue()
+    task.comments[0]!.uid = 'comment-one'
+    task.comments[0]!.handle = 'c:first'
+    task.comments[1]!.uid = 'comment-two'
+    task.comments[1]!.handle = 'c:second'
+    renderComments({ issue: task })
+    const first = (await screen.findByText('First comment')).closest('article')!
+    const second = (await screen.findByText('Newest comment')).closest('article')!
+    await fireEvent.click(within(first).getByRole('button', { name: 'Reply' }))
+    await fireEvent.input(within(first).getByLabelText('Reply evidence'), {
+      target: { value: 'For first' },
+    })
+    expect(within(second).getByRole<HTMLButtonElement>('button', { name: 'Reply' }).disabled).toBe(
+      true,
+    )
+    expect(within(first).getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe(
+      'For first',
+    )
+    await fireEvent.input(within(first).getByLabelText('Reply evidence'), { target: { value: '' } })
+    await fireEvent.click(within(second).getByRole('button', { name: 'Reply' }))
+    expect(within(second).getByLabelText<HTMLTextAreaElement>('Reply evidence').value).toBe('')
+  })
+
+  it('shows a federated author by name', () => {
+    const id = '11111111-1111-4111-8111-111111111111'
+    const detail = issue()
+    detail.comments = [
+      {
+        id: 3,
+        issue_id: 1,
+        author: `Ana [member:${id}; enrollment:${id}]`,
+        teammate: 'worker',
+        body: 'Federated comment',
+        created_at: '2026-08-01T13:00:00Z',
+      },
+    ]
+    renderComments({ issue: detail })
+
+    const comment = screen.getByRole('article')
+    expect(comment.querySelector('.author')?.textContent).toBe('Ana / worker')
+    expect(comment.textContent).not.toContain('member:')
   })
 
   it('offers force only for the draft that received a duplicate refusal', async () => {
@@ -231,7 +297,7 @@ describe('comment evidence navigation', () => {
     })
     const row = view.container.querySelector('[data-comment-uid="destination"]') as HTMLElement
     await waitFor(() => expect(document.activeElement).toBe(row))
-    const composer = screen.getByLabelText('Comment') as HTMLTextAreaElement
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
     composer.focus()
     await view.rerender({
       issue: {

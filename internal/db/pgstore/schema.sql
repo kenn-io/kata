@@ -154,6 +154,7 @@ CREATE INDEX idx_issues_project_created
   ON issues(project_id, created_at, id) WHERE deleted_at IS NULL;
 CREATE INDEX idx_issues_created
   ON issues(created_at, id) WHERE deleted_at IS NULL;
+CREATE INDEX idx_issues_metadata ON issues USING GIN ((metadata::jsonb));
 CREATE INDEX idx_issues_project_ready_priority
   ON issues(project_id, COALESCE(priority, 5), updated_at DESC, id DESC)
   WHERE status = 'open' AND deleted_at IS NULL;
@@ -346,12 +347,10 @@ CREATE INDEX idx_events_project ON events(project_id, id);
 CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NULL;
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
-CREATE INDEX idx_events_resolved_issue_uid ON events (
-    (CASE WHEN type LIKE 'issue.%' THEN COALESCE(NULLIF(issue_uid,''),payload::jsonb->>'issue_uid',payload::jsonb->>'uid') ELSE NULLIF(issue_uid,'') END),
-    id
-);
+CREATE INDEX idx_events_issue_uid_id ON events(issue_uid, id) WHERE issue_uid IS NOT NULL;
 CREATE INDEX idx_events_moved_from ON events((payload::jsonb->>'from_project_uid'), (payload::jsonb->>'from_short_id')) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_moved_from_id ON events((payload::jsonb->>'from_project_uid'), id) WHERE type = 'issue.moved';
+CREATE INDEX idx_events_project_moves ON events(project_id, id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_reset_from ON events((payload::jsonb->>'from_project_uid'), (payload::jsonb->>'from_short_id')) WHERE type = 'sync.reset_required';
 CREATE INDEX idx_events_reply_to ON events((payload::jsonb->>'reply_to_uid')) WHERE type = 'issue.commented' AND (payload::jsonb->>'reply_to_uid') IS NOT NULL;
 CREATE INDEX idx_events_related_issue_uid ON events(related_issue_uid) WHERE related_issue_uid IS NOT NULL;
@@ -662,6 +661,7 @@ CREATE TABLE pending_claim_requests (
   last_error      TEXT,
   rejected_at     TEXT,
   resolved_at     TEXT,
+  accepted_upstream BOOLEAN NOT NULL DEFAULT FALSE,
   CHECK (length(request_uid) = 26),
   CHECK (length(issue_uid) = 26),
   CHECK (length(trim(holder)) > 0)

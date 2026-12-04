@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,7 +17,16 @@ const (
 	hooklessBeginComment = "<!-- BEGIN KATA HOOKLESS MUSE -->"
 	hooklessBeginYAML    = "# BEGIN KATA HOOKLESS MUSE"
 	hooklessEndMarker    = "<!-- END KATA HOOKLESS MUSE -->"
+	hooklessEndYAML      = "# END KATA HOOKLESS MUSE"
 	hooklessAddedNewline = "<!-- KATA HOOKLESS MUSE ADDED PREFIX NEWLINE -->"
+
+	// The reported Muse deployment discovers custom skills here (kenn-io/kata#1315).
+	museSkillsDir = "workspace/custom-skills"
+	// Kata 0.19.0 through 0.24.0 installed the skill here by default.
+	legacyMuseSkillsDir = "workspace/skills"
+
+	// Consumer Muse reads the shared skill description from skill.yaml.
+	museSkillDescription = "Use at conversation start and before claiming completion for Kata issue work."
 )
 
 type instructionArtifact struct {
@@ -24,13 +35,24 @@ type instructionArtifact struct {
 	Changed     bool
 	State       string
 	beginMarker string
+	// endMarker defaults to hooklessEndMarker.
+	endMarker string
 	// fence is the line install writes before beginMarker, if any.
 	fence string
 	// retainEmpty keeps the file when uninstall leaves it empty.
 	retainEmpty bool
-	before      string
-	exists      bool
-	mode        os.FileMode
+	// legacy marks a pre-custom-skills copy that install migrates away.
+	legacy  bool
+	cleanup bool
+	warning error
+	// keepUnmanaged leaves an existing unmarked file alone instead of
+	// refusing the install.
+	keepUnmanaged bool
+	// bare blocks start at their begin marker and own no separator line.
+	bare   bool
+	before string
+	exists bool
+	mode   os.FileMode
 }
 
 func newAgentInstructionsCmd() *cobra.Command {
@@ -45,7 +67,7 @@ func newAgentInstructionsCmd() *cobra.Command {
 }
 
 func newAgentInstructionsActionCmd(verb string) *cobra.Command {
-	var home, actor string
+	var home, skillsDir, actor string
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use: verb + " muse", Short: verb + " a hookless instruction bundle (e.g. Muse)",
@@ -74,7 +96,10 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			artifacts, err := planInstructionArtifacts(root, actor, verb)
+			if skillsDir != "" && !filepath.IsLocal(skillsDir) {
+				return agentHookUsage("--skills-dir must name a relative directory inside --home")
+			}
+			artifacts, err := planInstructionArtifacts(root, skillsDir, actor, verb)
 			if err != nil {
 				return err
 			}
@@ -83,10 +108,14 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 					return err
 				}
 			}
+			if err := reportInstructionNotes(cmd, artifacts, dryRun); err != nil {
+				return err
+			}
 			return printInstructionArtifacts(cmd, verb, dryRun, artifacts)
 		},
 	}
-	cmd.Flags().StringVar(&home, "home", "", "required harness home containing AGENTS.md and workspace/skills")
+	cmd.Flags().StringVar(&home, "home", "", "required harness home containing AGENTS.md and the skills directory")
+	cmd.Flags().StringVar(&skillsDir, "skills-dir", "", "skills directory relative to --home (default workspace/custom-skills)")
 	if verb == "install" {
 		cmd.Flags().StringVar(&actor, "actor", "", "required exact actor or actor/teammate inbox address")
 	}
@@ -96,9 +125,27 @@ func newAgentInstructionsActionCmd(verb string) *cobra.Command {
 	return cmd
 }
 
+func reportInstructionNotes(cmd *cobra.Command, artifacts []instructionArtifact, dryRun bool) error {
+	moved := false
+	for _, a := range artifacts {
+		if a.warning != nil {
+			if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not remove old instructions %s: %v\n", a.Path, a.warning); err != nil {
+				return err
+			}
+		} else if a.cleanup && a.Changed && !dryRun {
+			moved = true
+		}
+	}
+	if moved && !flags.Quiet {
+		_, err := fmt.Fprintln(cmd.ErrOrStderr(), "note: moved legacy Muse instructions to the selected directory")
+		return err
+	}
+	return nil
+}
+
 // All artifacts consume the same contract as native prompt injection. Only
 // hookless setup and delivery instructions differ between them.
-func museInstructionArtifacts(home, actor string) []instructionArtifact {
+func museInstructionArtifacts(home, skillsDir, actor string) []instructionArtifact {
 	start := "\n" + hooklessBeginComment + "\n"
 	skillStart := "---\n" + hooklessBeginYAML + "\n"
 	end := hooklessEndMarker + "\n"
@@ -121,12 +168,21 @@ native attention support, automatic idle wakeup, or guaranteed session-end hook.
 	return []instructionArtifact{
 		{Path: filepath.Join(home, "AGENTS.md"), beginMarker: hooklessBeginComment, retainEmpty: true,
 			Content: start + briefing + agentContractText + end},
-		{Path: filepath.Join(home, "workspace", "skills", "kata", "SKILL.md"), beginMarker: hooklessBeginYAML, fence: "---",
-			Content: skillStart + "name: kata\ndescription: Use at conversation start and before claiming completion for Kata issue work.\n---\n\n" + briefing + agentContractText + end},
-		{Path: filepath.Join(home, "workspace", "skills", "kata", "POLL.md"), beginMarker: hooklessBeginComment,
+		{Path: filepath.Join(home, skillsDir, "kata", "SKILL.md"), beginMarker: hooklessBeginYAML, fence: "---",
+			Content: skillStart + "name: kata\ndescription: " + museSkillDescription + "\n---\n\n" + briefing + agentContractText + end},
+		{Path: filepath.Join(home, skillsDir, "kata", "POLL.md"), beginMarker: hooklessBeginComment,
 			Content: start + musePollSpec(actor) + briefing + agentContractText + end},
+		{Path: filepath.Join(home, skillsDir, "kata", "skill.yaml"), beginMarker: hooklessBeginYAML, endMarker: hooklessEndYAML, keepUnmanaged: true, bare: true,
+			Content: hooklessBeginYAML + "\n" + museSkillYAML + hooklessEndYAML + "\n"},
 	}
 }
+
+var museSkillYAML = fmt.Sprintf(`name: kata
+title: "Kata"
+description: %q
+category: "Work and knowledge"
+include_in_prompt: true
+`, museSkillDescription)
 
 func musePollSpec(actor string) string {
 	return fmt.Sprintf(`# Recurring task specification for consumer Muse
@@ -202,15 +258,50 @@ func resolveInstructionHome(home string) (string, error) {
 	}
 }
 
-func planInstructionArtifacts(home, actor, verb string) ([]instructionArtifact, error) {
+// sameSkillsDir reports whether two skills directories under home are one,
+// including different spellings on a case-insensitive file system.
+func sameSkillsDir(home, a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	infoA, errA := os.Stat(filepath.Join(home, a))
+	infoB, errB := os.Stat(filepath.Join(home, b))
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
+}
+
+// planInstructionArtifacts plans the bundle under skillsDir, relative to home;
+// empty selects the default. Unless skillsDir is the legacy directory, it also
+// plans removal of a managed legacy copy, so install moves it and status and
+// uninstall find it.
+func planInstructionArtifacts(home, skillsDir, actor, verb string) ([]instructionArtifact, error) {
 	home, err := resolveInstructionHome(home)
 	if err != nil {
 		return nil, err
 	}
-	artifacts := museInstructionArtifacts(home, actor)
+	if skillsDir == "" {
+		skillsDir = museSkillsDir
+	}
+	migrate := !sameSkillsDir(home, skillsDir, legacyMuseSkillsDir) || (verb != "install" && errors.Is(checkInstructionPath(filepath.Join(home, skillsDir, "kata", "SKILL.md"), home), errUnsafeInstructionPath))
+	artifacts := museInstructionArtifacts(home, skillsDir, actor)
+	if migrate {
+		legacy := make([]instructionArtifact, 0, 2)
+		for _, a := range artifacts[1:3] {
+			a.Path = filepath.Join(home, legacyMuseSkillsDir, "kata", filepath.Base(a.Path))
+			a.legacy = true
+			a.cleanup = verb == "install"
+			legacy = append(legacy, a)
+		}
+		artifacts = append(append(artifacts[:1:1], legacy...), artifacts[1:]...)
+	}
+	moved := make(map[string]instructionArtifact)
+	planned := artifacts[:0]
+	var legacyPlanned []instructionArtifact
 	for i := range artifacts {
 		a := &artifacts[i]
 		if err := checkInstructionPath(a.Path, home); err != nil {
+			if (a.legacy || (i > 0 && verb != "install")) && errors.Is(err, errUnsafeInstructionPath) {
+				continue // Kata never wrote through a link, so nothing is managed there.
+			}
 			return nil, err
 		}
 		var err error
@@ -226,25 +317,66 @@ func planInstructionArtifacts(home, actor, verb string) ([]instructionArtifact, 
 			}
 			a.mode = info.Mode().Perm()
 		}
-		begin, end, err := instructionBlockSpan(a.before, a.beginMarker, a.fence)
+		if a.endMarker == "" {
+			a.endMarker = hooklessEndMarker
+		}
+		begin, end, err := instructionBlockSpan(a.before, a.beginMarker, a.endMarker, a.fence, a.bare)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", a.Path, err)
+		}
+		if a.legacy && begin < 0 {
+			continue // Only a managed legacy copy is reported or migrated.
+		}
+		if a.legacy && verb == "install" {
+			destination := filepath.Join(home, skillsDir, "kata", filepath.Base(a.Path))
+			if err := checkInstructionPath(destination, home); err != nil {
+				return nil, err
+			}
+			_, exists, err := readIfExists(destination)
+			if err != nil {
+				return nil, err
+			}
+			if exists && a.before[:begin]+a.before[end:] != "" {
+				return nil, fmt.Errorf("reconcile custom instructions in %s and %s before installing", a.Path, destination)
+			}
+			if !exists {
+				moved[filepath.Base(a.Path)] = *a
+			}
+		}
+		input := a.before
+		if source, ok := moved[filepath.Base(a.Path)]; ok && !a.legacy {
+			if a.exists {
+				return nil, fmt.Errorf("instruction file changed during planning: %s", a.Path)
+			}
+			input = source.before
+			a.mode = source.mode
+			begin, end, err = instructionBlockSpan(input, a.beginMarker, a.endMarker, a.fence, a.bare)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", source.Path, err)
+			}
 		}
 		a.State = "absent"
 		if begin >= 0 {
 			a.State = "installed"
 		}
-		switch verb {
+		action := verb
+		if a.legacy && verb == "install" {
+			action = "uninstall"
+		}
+		switch action {
 		case "status":
 			a.Content = "" // Status reports ownership on disk, never runtime loading.
 		case "uninstall":
 			a.Content = a.before
 			if begin >= 0 {
 				a.Content = a.before[:begin] + a.before[end:]
+				if _, ok := moved[filepath.Base(a.Path)]; ok && a.legacy {
+					a.Content = ""
+				}
 				a.State = "removed"
 			}
 		case "install":
-			prefix := a.before
+			prefix := input
 			if begin >= 0 {
 				prefix = prefix[:begin]
 			}
@@ -254,26 +386,35 @@ func planInstructionArtifacts(home, actor, verb string) ([]instructionArtifact, 
 				a.Content = strings.Replace(a.Content, a.beginMarker+"\n", a.beginMarker+"\n"+hooklessAddedNewline+"\n", 1)
 			}
 			if begin >= 0 {
-				a.Content = a.before[:begin] + a.Content + a.before[end:]
+				a.Content = input[:begin] + a.Content + input[end:]
 			} else if i == 0 {
 				a.Content = a.before + a.Content
-			} else if a.exists && a.before != "" {
+			} else if a.exists && a.before != "" && !a.keepUnmanaged {
 				return nil, fmt.Errorf("refusing to replace unowned %s", a.Path)
 			}
 			a.State = "installed"
 		}
+		if a.keepUnmanaged && begin < 0 && a.exists {
+			a.Content, a.State = a.before, "unmanaged"
+		}
 		a.Changed = verb != "status" && a.Content != a.before
+		if a.legacy {
+			legacyPlanned = append(legacyPlanned, *a)
+			continue
+		}
+		planned = append(planned, *a)
 	}
-	return artifacts, nil
+	// Publish destinations before removing old copies, even if the process stops mid-batch.
+	return append(planned, legacyPlanned...), nil
 }
 
 // instructionBlockSpan locates the managed block by complete marker lines. It
 // accepts LF and CRLF line endings and a final line without a newline, so
 // marker phrases inside other text, such as an actor name, are not markers.
 // It returns -1, -1 when the content has no markers.
-func instructionBlockSpan(content, beginMarker, fence string) (int, int, error) {
+func instructionBlockSpan(content, beginMarker, endMarker, fence string, bare bool) (int, int, error) {
 	begins := markerLines(content, beginMarker)
-	ends := markerLines(content, hooklessEndMarker)
+	ends := markerLines(content, endMarker)
 	if len(begins) == 0 && len(ends) == 0 {
 		return -1, -1, nil
 	}
@@ -282,6 +423,9 @@ func instructionBlockSpan(content, beginMarker, fence string) (int, int, error) 
 	}
 	if ends[0].start < begins[0].end {
 		return 0, 0, errors.New("misplaced hookless end marker")
+	}
+	if bare {
+		return begins[0].start, ends[0].end, nil
 	}
 	addedNewline := len(markerLines(content[begins[0].end:ends[0].start], hooklessAddedNewline)) > 0
 	begin, err := managedBlockStart(content, begins[0].start, fence, addedNewline)
@@ -325,28 +469,39 @@ func managedBlockStart(content string, marker int, fence string, addedNewline bo
 	return lineStart, nil
 }
 
+var errUnsafeInstructionPath = errors.New("instruction path must use regular files and real directories")
+
 func checkInstructionPath(path, home string) error {
+	var chain []string
 	for p := path; ; p = filepath.Dir(p) {
-		info, err := os.Lstat(p)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err == nil && (info.Mode()&os.ModeSymlink != 0 || (p == path && !info.Mode().IsRegular()) || (p != path && !info.IsDir())) {
-			return fmt.Errorf("instruction path must use regular files and real directories: %s", p)
-		}
+		chain = append(chain, p)
 		if p == home || filepath.Dir(p) == p {
-			return nil
+			break
 		}
 	}
+	for _, p := range slices.Backward(chain) {
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (p == path && !info.Mode().IsRegular()) || (p != path && !info.IsDir()) {
+			return fmt.Errorf("%w: %s", errUnsafeInstructionPath, p)
+		}
+	}
+	return nil
 }
 
 func applyInstructionArtifacts(artifacts []instructionArtifact) error {
-	return applyInstructionArtifactsWithWriter(artifacts, writeInstructionArtifact)
+	return applyInstructionArtifactsWithWriter(artifacts, newInstructionWriter(atomicReplaceInstruction))
 }
 
 func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write func(string, string, bool, os.FileMode) error) error {
-	// Check every preimage before mutating any file. Each file write is atomic;
-	// restore completed writes if a later artifact fails.
+	// Check every preimage before mutating any file. Each file write is atomic
+	// unless rename-over is refused; if a later artifact fails, restore
+	// completed writes newest first, so removing created files frees space.
 	home := filepath.Dir(artifacts[0].Path)
 	for _, a := range artifacts {
 		if err := checkInstructionPath(a.Path, home); err != nil {
@@ -365,12 +520,16 @@ func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write 
 			continue
 		}
 		if err := write(a.Path, a.Content, a.retainEmpty, a.mode); err != nil {
+			if a.cleanup { // Removing an old copy never decides the install.
+				artifacts[i].warning, artifacts[i].State, artifacts[i].Changed = err, "retained", false
+				continue
+			}
 			rollbackEnd := i
-			if errors.Is(err, atomicfile.ErrPublished) {
+			if errors.Is(err, atomicfile.ErrPublished) || errors.Is(err, errWrittenInPlace) {
 				rollbackEnd++
 			}
-			for _, previous := range artifacts[:rollbackEnd] {
-				if previous.Changed {
+			for j := rollbackEnd - 1; j >= 0; j-- {
+				if previous := artifacts[j]; previous.Changed {
 					err = errors.Join(err, write(previous.Path, previous.before, previous.exists, previous.mode))
 				}
 			}
@@ -380,20 +539,108 @@ func applyInstructionArtifactsWithWriter(artifacts []instructionArtifact, write 
 	return nil
 }
 
-// keepEmpty writes an empty file instead of removing it. Rollback uses it to
-// restore an existing empty preimage; uninstall uses it to retain AGENTS.md.
+// errWrittenInPlace marks an in-place write that failed after truncating the
+// file. Like atomicfile.ErrPublished, it means the file needs restoring.
+var errWrittenInPlace = errors.New("instruction file partially written in place")
+
 func writeInstructionArtifact(path, content string, keepEmpty bool, mode os.FileMode) error {
-	if content == "" && !keepEmpty {
-		err := os.Remove(path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
+	return newInstructionWriter(atomicReplaceInstruction)(path, content, keepEmpty, mode)
+}
+
+func atomicReplaceInstruction(path string, data []byte, mode os.FileMode) error {
+	return atomicfile.WriteFile(path, data, atomicfile.WithPerm(mode))
+}
+
+// newInstructionWriter returns a writer for one batch. It replaces files
+// through replace, falling back to an in-place write where rename-over is
+// refused, and keeps writing those files in place, so rollback restores them
+// without staging another copy. keepEmpty writes an empty file instead of
+// removing it. Rollback uses it to restore an existing empty preimage;
+// uninstall uses it to retain AGENTS.md.
+func newInstructionWriter(replace func(string, []byte, os.FileMode) error) func(string, string, bool, os.FileMode) error {
+	inPlace := map[string]bool{}
+	return func(path, content string, keepEmpty bool, mode os.FileMode) error {
+		if content == "" && !keepEmpty {
+			err := os.Remove(path)
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
 		}
+		if inPlace[path] {
+			return writeInstructionInPlace(path, []byte(content))
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		err := replace(path, []byte(content), mode)
+		if !renameOverRefused(path, err) {
+			return err
+		}
+		inPlace[path] = true
+		if inPlaceErr := writeInstructionInPlace(path, []byte(content)); inPlaceErr != nil {
+			return errors.Join(err, inPlaceErr)
+		}
+		return nil
+	}
+}
+
+// renameOverRefused reports a permission error from renaming over an existing
+// regular file. Runtime-managed files such as consumer Muse's AGENTS.md can be
+// written but not replaced (kenn-io/kata#1315); atomicfile leaves the target
+// untouched. Only Unix reports this as a rename error, and only Unix reports
+// link counts, so the fallback is Unix-only.
+func renameOverRefused(path string, err error) bool {
+	var linkErr *os.LinkError
+	if !errors.As(err, &linkErr) || linkErr.Op != "rename" || !errors.Is(err, fs.ErrPermission) {
+		return false
+	}
+	info, statErr := os.Lstat(path)
+	if statErr != nil {
+		return false
+	}
+	return info.Mode().IsRegular()
+}
+
+// writeInstructionInPlace overwrites an existing file without replacing it, so
+// its inode, owner and mode stay. Like atomicfile, it never writes through a
+// hard link, whose other names may belong to a backup or another harness, or
+// follows a symlink; it checks the opened file before truncating it, so
+// rollback rechecks too. It is
+// not atomic: a failure after truncation wraps errWrittenInPlace so the caller
+// restores the preimage.
+func writeInstructionInPlace(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|openNoFollow, 0) //nolint:gosec // G304: path passed checkInstructionPath and renameOverRefused.
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+	info, err := file.Stat()
+	if err == nil && (!info.Mode().IsRegular() || !singleLinkFile(info)) {
+		err = fmt.Errorf("refusing to write %s in place: not a regular file without other hard links", path)
 	}
-	return atomicfile.WriteFile(path, []byte(content), atomicfile.WithPerm(mode))
+	if err != nil {
+		return errors.Join(err, file.Close())
+	}
+	return overwriteInstructionFile(file, data)
+}
+
+// overwriteInstructionFile replaces the contents of an open file and closes
+// it. Any failure wraps errWrittenInPlace, since the file may be truncated.
+func overwriteInstructionFile(file *os.File, data []byte) error {
+	err := file.Truncate(0)
+	if err == nil {
+		_, err = file.Write(data)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errWrittenInPlace, err)
+	}
+	return nil
 }
 
 func printInstructionArtifacts(cmd *cobra.Command, verb string, dryRun bool, artifacts []instructionArtifact) error {

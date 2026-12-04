@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -37,9 +38,19 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		total += len(envelope.Body)
 	}
 	var result db.RelayAcceptance
-	err := d.relayTx(ctx, func(tx *sql.Tx) error {
-		result = db.RelayAcceptance{}
-		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "push")
+	original := ctx
+	run := func(exclusive bool) error {
+		runCtx := original
+		if exclusive {
+			runCtx = withProjectAccessFence(original, true)
+		}
+		return d.relayTx(runCtx, func(tx *sql.Tx) error {
+			ctx := runCtx
+			if !exclusive {
+				ctx = pgWithSharedProjectAccessLock(ctx)
+			}
+			result = db.RelayAcceptance{}
+			grant, err := d.relayGrantTx(ctx, tx, bindingUID, "push")
 		if err != nil {
 			return err
 		}
@@ -86,10 +97,8 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				}
 			}
 		}
-		known, err := currentFederatedIssueUIDSet(ctx, tx, projectID)
-		if err != nil {
-			return err
-		}
+		known := map[string]struct{}{}
+		checkedKnown := map[string]struct{}{}
 		// Relay ingress applies the same cron replay identity checks as legacy
 		// ingest: a definition version or run reference must not name an
 		// unrelated event or another project's definition.
@@ -139,6 +148,9 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				}
 				if grant.ID > 0 && !grant.RelayServeDownstream && (source.OriginInstanceUID != grant.SpokeInstanceUID || len(envelope.Path) != 1) {
 					return fmt.Errorf("%w: leaf enrollment cannot forward another instance's source", db.ErrFederationIngestValidation)
+				}
+				if err := ensureRelayKnownIssueUIDs(ctx, tx, projectID, source, known, checkedKnown); err != nil {
+					return err
 				}
 				// The project/event validator is reused after the hop authenticates origin;
 				// the legacy direct-spoke actor/origin contract remains unchanged.
@@ -251,7 +263,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			result.Digest = envelope.Digest
 		}
 		if len(result.InsertedEventUIDs) > 0 {
-			if err := d.materializeFederatedProjectRelayTx(ctx, tx, projectID, linksAffected, result.InsertedEventUIDs, cronValidator); err != nil {
+			if err := d.materializeRelayAcceptedEventsTx(ctx, tx, projectID, result.InsertedEvents, result.InsertedEventUIDs, linksAffected, cronValidator); err != nil {
 				return err
 			}
 			// Relayed rows are stored by issue UID; name the local issues the
@@ -273,11 +285,103 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		// retain credential, binding and membership authority for this transaction.
 		_, err = d.relayGrantTx(ctx, tx, bindingUID, "push")
 		return err
-	})
+		})
+	}
+	err := run(false)
+	if errors.Is(err, errNeedsExclusiveOwnershipLock) {
+		err = run(true)
+	}
 	if err != nil {
 		return db.RelayAcceptance{}, err
 	}
 	return result, nil
+}
+
+func ensureRelayKnownIssueUIDs(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	source db.RemoteEvent,
+	known map[string]struct{},
+	checked map[string]struct{},
+) error {
+	if !strings.HasPrefix(source.Type, "issue.") {
+		return nil
+	}
+	var missing []string
+	add := func(uid string) {
+		if uid == "" {
+			return
+		}
+		if _, ok := known[uid]; ok {
+			return
+		}
+		if _, ok := checked[uid]; ok {
+			return
+		}
+		checked[uid] = struct{}{}
+		missing = append(missing, uid)
+	}
+	add(db.EventIssueUID(source.IssueUID))
+	if refs, err := payloadReferencedIssueUIDs(source, db.PayloadMap(source.Payload)); err == nil {
+		for _, ref := range refs {
+			add(ref)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	found, err := currentFederatedIssueUIDSet(ctx, tx, projectID, missing...)
+	if err != nil {
+		return err
+	}
+	for uid := range found {
+		known[uid] = struct{}{}
+	}
+	return nil
+}
+
+func (d *Store) materializeRelayAcceptedEventsTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	insertedEvents []db.Event,
+	insertedEventUIDs []string,
+	linksAffected bool,
+	cronValidator *db.CronReplayValidator,
+) error {
+	var issueScope []string
+	seen := map[string]struct{}{}
+	cronAffected := false
+	full := false
+	for _, ev := range insertedEvents {
+		if db.EventRequiredFeatures(ev.Type) == db.CronEventFeature {
+			cronAffected = true
+			continue
+		}
+		uid := db.EventIssueUID(ev.IssueUID)
+		if uid == "" || strings.HasPrefix(ev.Type, "project.") {
+			full = true
+			break
+		}
+		if _, ok := seen[uid]; !ok {
+			seen[uid] = struct{}{}
+			issueScope = append(issueScope, uid)
+		}
+	}
+	if full || (len(issueScope) == 0 && !cronAffected) {
+		return d.materializeFederatedProjectTx(ctx, tx, projectID, linksAffected, insertedEventUIDs, cronValidator)
+	}
+	if len(issueScope) == 0 && cronAffected {
+		return d.materializeCronOnlyTx(ctx, tx, projectID, cronValidator)
+	}
+	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
+		issueScope:        issueScope,
+		reconcileLinks:    linksAffected,
+		reconcileCron:     cronAffected,
+		acceptedEventUIDs: insertedEventUIDs,
+		validator:         cronValidator,
+	})
 }
 
 func validateRelaySourceSequence(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, sequence int64, sourceUID string) error {

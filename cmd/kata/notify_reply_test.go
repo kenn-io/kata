@@ -34,6 +34,10 @@ func TestNotifyAdvancedFlagValidation(t *testing.T) {
 		{"--teammates", "--to", "reader", "--message", "inspect"},
 		{"--clear", "--to", "reader", "--re", "c:abc123"},
 		{"--clear", "--broadcast"},
+		{"--to", "reader", "--message", "m", "--if-from", "a"},
+		{"--to", "reader", "--clear", "--no-replace"},
+		{"--broadcast", "--message", "m", "--no-replace"},
+		{"--to", "reader", "--clear", "--if-from", " "},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			resetFlags(t)

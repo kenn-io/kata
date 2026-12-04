@@ -23,6 +23,14 @@ func reserveAttributionUIResetTx(ctx context.Context, tx db.Transaction, project
 	return err
 }
 
+func reserveFederationResetTx(ctx context.Context, tx db.Transaction, projectID int64) error {
+	var uid string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, projectID).Scan(&uid); err != nil {
+		return err
+	}
+	return reserveAttributionUIResetTx(ctx, tx, uid)
+}
+
 func (d *Store) attributionUIResetAfter(ctx context.Context, afterID, projectID int64) (int64, error) {
 	args := []any{afterID}
 	// PostgreSQL may evaluate a WHERE cast before discarding nonmatching

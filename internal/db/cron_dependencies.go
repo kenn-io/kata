@@ -58,7 +58,11 @@ func workflowRevisionSupport(ctx context.Context, q interface {
 	if err != nil || len(versions) == 0 {
 		return held, err
 	}
-	rows, err := q.QueryContext(ctx, cronRetainedWorkflowRevisionQuery(postgres), projectID, string(raw))
+	workflows, err := json.Marshal(slices.Collect(maps.Values(revisions)))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, cronRetainedWorkflowRevisionQuery(postgres), projectID, string(raw), string(workflows))
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,6 +30,7 @@ type undoTestAPI struct {
 	reopenCalls   int
 	reopenAfter   *Issue
 	reopenErr     error
+	bodyErr       error
 	links         []LinkEntry
 	removedLinkID int64
 	writes        []string
@@ -119,9 +121,9 @@ func (f *undoTestAPI) RemoveLabel(_ context.Context, _ int64, _, label, _ string
 	return f.completeResponse(f.writeResp), nil
 }
 
-func (f *undoTestAPI) EditBody(_ context.Context, _ int64, _, body, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) EditBody(_ context.Context, _ int64, _, body, _ string, _ *int64) (*MutationResp, error) {
 	f.writes = append(f.writes, "body "+body)
-	return f.completeResponse(f.writeResp), nil
+	return f.completeResponse(f.writeResp), f.bodyErr
 }
 
 func (f *undoTestAPI) CloseWithEvidence(_ context.Context, _ int64, _ string, _ CloseInput) (*MutationResp, error) {
@@ -244,8 +246,11 @@ func TestUndoClientRecordsSupportedFieldChanges(t *testing.T) {
 		{"label remove", Issue{Status: "open", Labels: []string{"urgent"}}, Issue{Status: "open"}, "label.remove", func(c *undoClient) (*MutationResp, error) {
 			return c.RemoveLabel(t.Context(), 7, "abc4", "urgent", "bob")
 		}},
+		{"priority label remove", Issue{Status: "open", Labels: []string{"p2"}}, Issue{Status: "open"}, "", func(c *undoClient) (*MutationResp, error) {
+			return c.RemoveLabel(t.Context(), 7, "abc4", "p2", "bob")
+		}},
 		{"body", Issue{Status: "open", Body: "before"}, Issue{Status: "open", Body: "after"}, "body.edit", func(c *undoClient) (*MutationResp, error) {
-			return c.EditBody(t.Context(), 7, "abc4", "after", "bob")
+			return c.EditBody(t.Context(), 7, "abc4", "after", "bob", nil)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -256,6 +261,11 @@ func TestUndoClientRecordsSupportedFieldChanges(t *testing.T) {
 			f := &undoTestAPI{issue: tc.before, writeResp: &MutationResp{Issue: &tc.after, Changed: true}}
 			resp, err := tc.call(newConnectedUndoClient(t, f))
 			require.NoError(t, err)
+			if tc.kind == "" {
+				require.Nil(t, resp.undo.entry)
+				require.Equal(t, "removing a priority label cannot be undone", resp.undo.boundary)
+				return
+			}
 			require.NotNil(t, resp.undo.entry)
 			require.Equal(t, tc.kind, resp.undo.entry.kind)
 			require.Equal(t, tc.before.Body, resp.undo.entry.before.Body)
@@ -899,4 +909,87 @@ func TestUndoClientPreservesWaitingWriteOrder(t *testing.T) {
 		require.NoError(t, <-results)
 		require.Equal(t, []*int64{new(int64(1)), new(int64(2)), new(int64(3))}, f.priorities)
 	})
+}
+
+// A body undo the daemon refuses because another client edited the body in
+// the meantime is reported as a changed body, not as a raw API error.
+func TestUndoClientBodyRefusedByContentRevisionSaysBodyChanged(t *testing.T) {
+	uid := "01JZ0000000000000000000001"
+	current := Issue{UID: uid, ProjectID: 7, Body: "after", Revision: 4}
+	entry := undoEntry{kind: "body.edit", uid: uid, projectID: 7, revision: 4, instanceUID: "instance-1", actor: "bob",
+		before: Issue{Body: "before"}, after: Issue{Body: "after"}}
+	f := &undoTestAPI{issue: current, bodyErr: &APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict"}}
+	outcome := newConnectedUndoClient(t, f).undo(t.Context(), entry, undoOptions{})
+	require.NoError(t, outcome.err)
+	require.False(t, outcome.changed)
+	require.Equal(t, "issue body changed since the action", outcome.conflict)
+}
+
+func TestUndoClientRevisionOnlyChangeUsesGenericConflictMessage(t *testing.T) {
+	uid := "01JZ0000000000000000000002"
+	p1, p2, p3 := int64(1), int64(2), int64(3)
+	entry := undoEntry{
+		kind: "priority.set", uid: uid, projectID: 7, revision: 4, instanceUID: "instance-1", actor: "bob",
+		before: Issue{Priority: &p1}, after: Issue{Priority: &p2},
+	}
+
+	// Only revision moved (e.g. another issue linked to this one): report generic issue change.
+	revOnly := newConnectedUndoClient(t, &undoTestAPI{
+		issue: Issue{UID: uid, ProjectID: 7, Priority: &p2, Revision: 5},
+	}).undo(t.Context(), entry, undoOptions{})
+	require.NoError(t, revOnly.err)
+	require.False(t, revOnly.changed)
+	require.Equal(t, "issue changed since the action", revOnly.conflict)
+
+	// Priority itself changed: preserve field-specific conflict message.
+	fieldChanged := newConnectedUndoClient(t, &undoTestAPI{
+		issue: Issue{UID: uid, ProjectID: 7, Priority: &p3, Revision: 5},
+	}).undo(t.Context(), entry, undoOptions{})
+	require.NoError(t, fieldChanged.err)
+	require.False(t, fieldChanged.changed)
+	require.Equal(t, "issue priority changed since the action", fieldChanged.conflict)
+}
+
+func TestUndoHistoryRebasesRevisionAdvancingPriorityLabelAndLinkEntries(t *testing.T) {
+	for _, kind := range []string{"priority.set", "label.add", "label.remove", "link.add"} {
+		t.Run(kind+"/new-daemon", func(t *testing.T) {
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+				},
+				&MutationResp{Issue: &Issue{Revision: 6}},
+			)
+			require.Equal(t, int64(6), m.undoHistory.entries[0].revision)
+		})
+
+		t.Run(kind+"/old-daemon-concurrent-jump", func(t *testing.T) {
+			// A concurrent revision jump on an older daemon must not rebase.
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 4}, revision: 4,
+				},
+				&MutationResp{Issue: &Issue{Revision: 5}},
+			)
+			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
+		})
+
+		t.Run(kind+"/unexpected-jump", func(t *testing.T) {
+			m := initialModel(Options{})
+			m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
+			m.rebaseUndoRevisions(
+				undoEntry{
+					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
+					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+				},
+				&MutationResp{Issue: &Issue{Revision: 7}},
+			)
+			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
+		})
+	}
 }

@@ -5,11 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,31 +22,21 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
-	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kata/internal/db/storeopen"
+	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kit/embedlocal"
 )
 
 var localEmbeddingsEndpoint = embedlocal.Endpoint
 var localEmbeddingsInstall = embedlocal.Install
+var localEmbeddingsInspect = embedlocal.Inspect
 
 func resolveLocalEmbeddings(ctx context.Context, confirm func(context.Context, int64) (bool, error)) (string, error) {
-	endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true})
-	if !errors.Is(err, embedlocal.ErrNotFound) {
-		return endpoint, err
-	}
-	installed, err := installLocalEmbeddings(ctx, confirm, nil)
-	if err != nil {
-		return "", err
-	}
-	return localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true, Executable: installed.Executable})
+	return embedding.ResolveLocal(ctx, localEmbeddingsEndpoint, localEmbeddingsInstall, confirm)
 }
 
 func installLocalEmbeddings(ctx context.Context, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (embedlocal.Installation, error) {
-	dir, err := embedlocal.DefaultDir()
-	if err != nil {
-		return embedlocal.Installation{}, err
-	}
-	return localEmbeddingsInstall(ctx, embedlocal.InstallOptions{DataDir: dir, Confirm: confirm, Progress: progress})
+	return embedding.InstallLocal(ctx, localEmbeddingsInstall, confirm, progress)
 }
 
 func daemonLocalEmbeddingsCmd() *cobra.Command {
@@ -181,46 +171,66 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	}
 	applied := false
 	err = run.restart(ctx, func() error {
-		latest, err := os.ReadFile(path) // #nosec G304 -- same config snapshot read before installation
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("read configuration before writing: %w", err)
-		}
-		if (err == nil) != originalExists || !bytes.Equal(latest, original) {
-			return fmt.Errorf("configuration %q changed during setup; rerun the command", path)
-		}
-		if !bytes.Equal(original, proposed) {
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return err
-			}
-			if err := atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink()); err != nil {
-				return err
-			}
+		if err := writeConfigSnapshot(path, original, originalExists, proposed); err != nil {
+			return err
 		}
 		applied = true
 		return nil
 	})
 	if err != nil {
-		if applied && !bytes.Equal(original, proposed) {
-			latest, readErr := os.ReadFile(path) // #nosec G304 -- compare the snapshot before restoring it
-			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-				return "", errors.Join(err, readErr)
+		if applied {
+			restored, restoreErr := restoreConfigSnapshot(path, original, originalExists, proposed)
+			if restoreErr != nil {
+				return "", errors.Join(err, restoreErr)
 			}
-			if readErr == nil && bytes.Equal(latest, proposed) {
-				var restoreErr error
-				if originalExists {
-					restoreErr = atomicfile.WriteFile(path, original, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink())
-				} else {
-					restoreErr = os.Remove(path)
-				}
-				if restoreErr != nil {
-					return "", errors.Join(err, restoreErr)
-				}
+			if restored {
 				return "", fmt.Errorf("%w; configuration restored", err)
 			}
 		}
 		return "", err
 	}
+	if next.Embeddings.UsesLocal() {
+		if err := embedlocal.RecordChoice(); err != nil {
+			slog.Warn("could not confirm that the shared search by meaning choice was saved", "err", err)
+		}
+	}
 	return index, nil
+}
+
+// applySharedEmbeddingChoice derives the active provider without changing the config file.
+func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, error) {
+	if current.Enabled() {
+		return current, nil
+	}
+	backend, err := storeopen.BackendForDSN(dsn)
+	if err != nil {
+		return current, err
+	}
+	if backend != storeopen.BackendSQLite {
+		return current, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return current, err
+	}
+	chosen, err := embedlocal.ChoiceRecorded()
+	if err != nil || !chosen {
+		return current, err
+	}
+	next := current
+	next.Local = true
+	next.Model = "nomic-embed-text"
+	if localEmbeddingRecipeNeedsReset(current, current) {
+		next.Dims = 768
+		next.DocumentPrefix, next.DocumentSuffix = "", ""
+		next.QueryPrefix, next.QuerySuffix = "", ""
+		next.FingerprintSalt = ""
+		next.RequestDimensions = false
+	}
+	return next, nil
+}
+
+func localEmbeddingRecipeNeedsReset(written, current config.EmbeddingsConfig) bool {
+	return !written.LocalRecipeCompatible() || current.FingerprintSalt != "" && !current.UsesLocal()
 }
 
 type preparedLocalEmbeddingsConfig struct {
@@ -300,8 +310,9 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 	}
 	previous := maps.Clone(fields)
 	delete(fields, "base_url")
+	delete(fields, "api")
 	// Environment overrides don't persist, so the written recipe must suit the built-in server.
-	if !written.Embeddings.LocalRecipeCompatible() || current.FingerprintSalt != "" && !current.UsesLocal() {
+	if localEmbeddingRecipeNeedsReset(written.Embeddings, current) {
 		for _, key := range []string{"model", "dims", "document_prefix", "document_suffix", "query_prefix", "query_suffix", "fingerprint_salt", "request_dimensions"} {
 			delete(fields, key)
 		}
@@ -330,72 +341,17 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 		}
 		encoded.WriteString("# " + strings.ReplaceAll(strings.TrimSuffix(saved.String(), "\n"), "\n", "\n# ") + "\n")
 	}
-	type edit struct {
-		start, end int
-		text       []byte
-	}
-	var edits []edit
-	var table []string
-	inserted, rootSearch := false, false
-	parser := unstable.Parser{KeepComments: true}
-	parser.Reset(data)
-	for parser.NextExpression() {
-		node := parser.Expression()
-		if node.Kind == unstable.Table || node.Kind == unstable.ArrayTable {
-			table = localTOMLKey(node)
-			if slices.Equal(table, []string{"search", "embeddings"}) && !inserted {
-				key := node.Key()
-				key.Next()
-				end := int(key.Node().Raw.Offset)
-				if newline := bytes.IndexByte(data[end:], '\n'); newline >= 0 {
-					end += newline + 1
-				} else {
-					end = len(data)
-				}
-				text := bytes.Clone(encoded.Bytes())
-				if end > 0 && data[end-1] != '\n' {
-					text = append([]byte("\n"), text...)
-				}
-				edits = append(edits, edit{end, end, text})
-				inserted = true
-			}
-		}
-		if node.Kind != unstable.KeyValue {
-			continue
-		}
-		path := append(slices.Clone(table), localTOMLKey(node)...)
+	rootSearch := false
+	rewrittenText, inserted, err := rewriteTOMLKeys(data, []string{"search", "embeddings"}, encoded.Bytes(), func(path []string, node *unstable.Node) bool {
 		isRoot := slices.Equal(path, []string{"search"}) && node.Value().Kind == unstable.InlineTable
-		if !isRoot && (len(path) < 2 || path[0] != "search" || path[1] != "embeddings") {
-			continue
-		}
 		rootSearch = rootSearch || isRoot
-		var comments bytes.Buffer
-		localTOMLComments(node.Value(), &comments)
-		start := int(node.Raw.Offset)
-		end := start + int(node.Raw.Length)
-		if trailing := node.Next(); trailing != nil && trailing.Kind == unstable.Comment {
-			commentEnd := int(trailing.Raw.Offset + trailing.Raw.Length)
-			comments.Write(data[end:commentEnd])
-			comments.WriteByte('\n')
-			end = commentEnd
-		}
-		if newline := bytes.IndexByte(data[end:], '\n'); newline >= 0 {
-			end += newline + 1
-		}
-		start = bytes.LastIndexByte(data[:start], '\n') + 1
-		edits = append(edits, edit{start, end, comments.Bytes()})
-	}
-	if err := parser.Error(); err != nil {
-		return nil, fmt.Errorf("parse config text: %w", err)
+		return isRoot || len(path) >= 2 && path[0] == "search" && path[1] == "embeddings"
+	})
+	if err != nil {
+		return nil, err
 	}
 	var result bytes.Buffer
-	position := 0
-	for _, edit := range edits {
-		result.Write(data[position:edit.start])
-		result.Write(edit.text)
-		position = edit.end
-	}
-	result.Write(data[position:])
+	result.Write(rewrittenText)
 	if !inserted {
 		if result.Len() > 0 && result.Bytes()[result.Len()-1] != '\n' {
 			result.WriteByte('\n')
@@ -464,8 +420,10 @@ type localEmbeddingsSetup struct {
 	idle        daemon.IdleForegroundAdmission
 	start       func(func(context.Context)) bool
 	vectorReady func(context.Context) error
+	restart     func() error
 	mu          sync.Mutex
 	job         *api.LocalEmbeddingsJob
+	restarting  bool
 }
 
 func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
@@ -482,7 +440,7 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	}
 	// Only an unconfigured daemon depends on the shared installation files.
 	if status.Provider == "none" {
-		inspected, err := embedlocal.Inspect(ctx, embedlocal.Options{})
+		inspected, err := localEmbeddingsInspect(ctx, embedlocal.Options{})
 		if err != nil {
 			return status, err
 		}
@@ -493,9 +451,42 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 		job := *s.job
 		status.Job = &job
 	}
+	status.CanRestart, status.RestartInProgress = s.restart != nil && s.job != nil && s.job.State == "restart" && !s.restarting, s.restarting
 	s.mu.Unlock()
 	status.CanChange = status.Provider == "none" && (status.Job == nil || status.Job.State == "failed")
 	return status, nil
+}
+
+func (s *localEmbeddingsSetup) Restart(_ context.Context) error {
+	s.mu.Lock()
+	if s.restarting {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.restart == nil || s.job == nil || s.job.State != "restart" {
+		s.mu.Unlock()
+		return daemon.ErrLocalEmbeddingsBusy
+	}
+	s.restarting, s.job.Error = true, ""
+	s.mu.Unlock()
+	if err := s.restart(); err != nil {
+		s.mu.Lock()
+		s.restarting, s.job.Error = false, err.Error()
+		s.mu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (s *localEmbeddingsSetup) restartExited(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.job != nil && s.restarting {
+		s.restarting, s.job.Error = false, err.Error()
+	}
 }
 
 func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {

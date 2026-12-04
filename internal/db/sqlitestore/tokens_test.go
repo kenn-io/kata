@@ -12,18 +12,6 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
-func TestAPITokensTableExists(t *testing.T) {
-	t.Parallel()
-	d := openTestDB(t)
-	var n int
-	require.NoError(t, d.QueryRowContext(t.Context(), `
-		SELECT COUNT(*) FROM pragma_table_info('api_tokens')
-		WHERE name IN ('id','token_hash','actor','name','scope_kind','scope_project_uid',
-		               'scope_root_issue_uid','expires_at','created_at','last_used_at','revoked_at')
-	`).Scan(&n))
-	assert.Equal(t, 11, n)
-}
-
 func TestHashTokenSHA256Hex(t *testing.T) {
 	t.Parallel()
 	got := sqlitestore.HashTokenForTest("secret")
@@ -74,6 +62,20 @@ func TestBatchProjectStatsHidesSystemProject(t *testing.T) {
 	stats, err := d.BatchProjectStats(ctx)
 	require.NoError(t, err)
 	assert.NotContains(t, stats, sys.ID)
+}
+
+func TestBatchProjectAliasesHidesSystemProject(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	sys, err := d.SystemProject(ctx)
+	require.NoError(t, err)
+	_, err = d.AttachAlias(ctx, sys.ID, "github.com/example/system", "git")
+	require.NoError(t, err)
+
+	aliases, err := d.BatchProjectAliases(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, aliases, sys.ID)
 }
 
 func TestCreateAPITokenStoresHashAndEmitsEvent(t *testing.T) {
@@ -315,14 +317,12 @@ func TestResolveAPITokenDoesNotRetryBestEffortLastUsedUpdate(t *testing.T) { //n
 	// t.Context() is already canceled when cleanup runs.
 	t.Cleanup(func() { _, _ = conn.ExecContext(context.WithoutCancel(t.Context()), "COMMIT") })
 
-	deadlineCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	deadlineCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	started := time.Now()
 	got, err := d.ResolveAPIToken(deadlineCtx, "secret-token")
-	elapsed := time.Since(started)
 	require.NoError(t, err)
+	require.NoError(t, deadlineCtx.Err(), "token read must not block on an active SQLite writer")
 	assert.Equal(t, tok.ID, got.ID)
-	assert.Less(t, elapsed, 250*time.Millisecond)
 }
 
 func TestResolveAPITokenRejectsRevokedToken(t *testing.T) {

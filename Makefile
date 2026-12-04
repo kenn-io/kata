@@ -1,4 +1,4 @@
-.PHONY: build install homebrew test test-short test-stress test-federation-docker lint vet clean fmt nilaway openapi api-generate api-check api-breaking tui tui-demo docs-install docs-build docs-serve docs-preview docs-check docs-deploy docs-screenshots docs-assets-branch kata-ui-check kata-ui-test kata-ui-pack-check web-install web-generate web-check web-audit web-test web-test-browser web-e2e web-build web-embed web-assets-check web-release-check web-dev
+.PHONY: build install homebrew test test-short test-stress test-federation-docker lint vet clean fmt nilaway openapi api-generate api-check api-breaking tui tui-demo docs-install docs-build docs-serve docs-preview docs-check docs-deploy docs-screenshots docs-assets-branch kata-ui-check kata-ui-test kata-ui-pack-check web-install web-generate web-check web-audit web-test web-test-unit web-test-browser web-e2e web-build web-embed web-assets-check web-release-check web-dev
 
 GOFLAGS_TEST := -shuffle=on
 FEDERATION_STRESS_TIMEOUT ?= 2m
@@ -58,7 +58,9 @@ api-check:
 # Fail when the committed OpenAPI contract introduces breaking changes for
 # existing clients relative to BASE_REF (default origin/main).
 api-breaking:
+	API_VERSION_BASE_REF="$(if $(BASE_REF),$(BASE_REF),origin/main)" go test ./internal/daemon -run '^TestAPIVersionBaseRecords$$' -count=1
 	bash scripts/openapi-breaking.sh $(BASE_REF)
+	SCHEMA_VERSION_BASE_REF=$(or $(BASE_REF),origin/main) go test ./internal/db/pgstore -run '^TestSchemaVersionContract$$'
 
 web-install:
 	cd web && bun install --frozen-lockfile
@@ -84,11 +86,14 @@ web-audit:
 web-test: kata-ui-test kata-ui-pack-check
 	cd web && bun run test
 
+web-test-unit:
+	cd web && bun run test $(WEB_TEST_ARGS)
+
 web-test-browser:
 	cd web && bun run test:e2e -- tests/dev-proxy.spec.ts $(if $(WEB_TEST_GREP),--grep "$(WEB_TEST_GREP)",)
 
 web-e2e:
-	cd web && bun run test:e2e
+	cd web && bun run test:e2e $(WEB_TEST_ARGS)
 
 web-e2e-firefox:
 	cd web && bun run test:e2e:firefox
@@ -138,8 +143,14 @@ docs-preview:
 docs-check:
 	bash scripts/check-docs.sh
 
+# With DOCS_SCREENSHOTS_OUTPUT set, build the complete docs-assets tree into
+# $(DOCS_SCREENSHOTS_OUTPUT)/assets using only Docker on the host.
 docs-screenshots:
+ifdef DOCS_SCREENSHOTS_OUTPUT
+	bash docs/screenshots/generate-in-docker.sh "$(DOCS_SCREENSHOTS_OUTPUT)"
+else
 	bash docs/screenshots/generate.sh
+endif
 
 docs-assets-branch:
 	bash docs/screenshots/update-assets-branch.sh
@@ -156,23 +167,25 @@ else
 LINT_NEW_FLAGS ?= --new-from-merge-base=origin/main
 endif
 
-$(CURDIR)/.cache/golangci-lint/custom-gcl: .custom-gcl.yml go.mod
-	golangci-lint custom --destination "$(CURDIR)/.cache/golangci-lint" --name custom-gcl --version v2.14.0
+# custom-gcl is golangci-lint built with the plugins in .custom-gcl.yml. Its
+# directory also holds the per-package results that lint and nilaway reuse.
+GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
+CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
 
-lint: $(CURDIR)/.cache/golangci-lint/custom-gcl lint-workflow-retries
+$(CUSTOM_GCL): .custom-gcl.yml go.mod
+	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.14.0
+
+lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
 	fi
-	GOLANGCI_LINT_CACHE="$(CURDIR)/.cache/golangci-lint" "$(CURDIR)/.cache/golangci-lint/custom-gcl" run --config .golangci.yml $(LINT_NEW_FLAGS)
+	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS)
 
 vet:
 	go vet ./...
 
-# Without a soft heap limit, NilAway's heap outgrows 8 GB runners; 5 GiB keeps it under 6 GB with no slowdown.
-nilaway:
-	@module_path="$$(go list -m)"; \
-		GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" nilaway -include-pkgs="$$module_path" \
-			-exclude-pkgs="$$module_path/web/node_modules" -test=false ./...
+nilaway: $(CUSTOM_GCL)
+	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.nilaway.yml ./...
 
 fmt:
 	gofmt -w .

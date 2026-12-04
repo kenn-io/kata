@@ -22,6 +22,7 @@ type nativeAgentHookOptions struct {
 	API                                                     string
 	ManagedAttention                                        bool
 	SourceSet, Contract, Attention                          bool
+	OwnershipMarkers                                        map[agentHookKind]agentHookOwnership
 	ConfigPathExplicit                                      bool
 	ShareInbox, ShareInboxSet                               bool
 }
@@ -36,8 +37,9 @@ type nativeAgentHookPlan struct {
 	Changes                                                     []nativeAgentHookChange
 	Contract, AttentionStart, AttentionEnd                      bool
 	CurrentContract, CurrentAttentionStart, CurrentAttentionEnd bool
-	CurrentOwnedContract                                        bool
+	CurrentOwnedContract, CurrentOwnedAttention                 bool
 	CurrentAPI                                                  string
+	MusePolicyChanged                                           bool
 	Warnings                                                    []string
 }
 
@@ -122,6 +124,12 @@ func verifyNativeAgentHookChange(change nativeAgentHookChange) error {
 	return nil
 }
 
+func nativeAgentHookPlanChanged(plan nativeAgentHookPlan) bool {
+	return slices.ContainsFunc(plan.Changes, func(change nativeAgentHookChange) bool {
+		return (change.Remove && change.OriginalExists) || (!change.Remove && (!change.OriginalExists || !bytes.Equal(change.Original, change.Content)))
+	})
+}
+
 func publishNativeAgentHookPlan(plan nativeAgentHookPlan) (bool, error) {
 	return publishNativeAgentHookPlanWithRename(plan, atomicfile.Replace)
 }
@@ -130,46 +138,57 @@ func publishNativeAgentHookPlanWithRename(plan nativeAgentHookPlan, rename func(
 	return publishNativeAgentHookPlanWithFileOps(plan, stageNativeAgentHookFile, rename)
 }
 
-func publishNativeAgentHookPlanWithFileOps(plan nativeAgentHookPlan, stage func(string, []byte, os.FileMode) (string, error), rename func(string, string) error) (changed bool, err error) {
+func prepareNativeAgentHookPlan(plan nativeAgentHookPlan) ([]nativeAgentHookChange, []nativeAgentHookChange, error) {
 	projectRoot := ""
+	var err error
 	if plan.ProjectRoot != "" {
 		projectRoot, err = resolveNativeAgentHookPath(plan.ProjectRoot)
 		if err != nil {
-			return false, err
+			return nil, nil, err
 		}
 	}
 	preimages := make([]nativeAgentHookChange, 0, len(plan.Changes))
 	changes := make([]nativeAgentHookChange, 0, len(plan.Changes))
-	paths := make([]string, 0, len(plan.Changes))
 	seen := map[string]bool{}
 	for _, change := range plan.Changes {
 		path, e := resolveNativeAgentHookPath(change.Path)
 		if e != nil {
-			return false, e
+			return nil, nil, e
 		}
 		if projectRoot != "" {
 			relative, relErr := filepath.Rel(projectRoot, path)
 			if relErr != nil {
-				return false, relErr
+				return nil, nil, relErr
 			}
 			if filepath.IsAbs(relative) || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-				return false, fmt.Errorf("native project hook path %q resolves outside project root %q", change.Path, projectRoot)
+				return nil, nil, fmt.Errorf("native project hook path %q resolves outside project root %q", change.Path, projectRoot)
 			}
 		}
 		change.Path = path
 		if seen[path] {
-			return false, fmt.Errorf("duplicate native hook artifact %q", path)
+			return nil, nil, fmt.Errorf("duplicate native hook artifact %q", path)
 		}
 		seen[path] = true
 		if e := verifyNativeAgentHookChange(change); e != nil {
-			return false, e
+			return nil, nil, e
 		}
 		preimages = append(preimages, change)
-		paths = append(paths, path)
 		if (!change.Remove && change.OriginalExists && bytes.Equal(change.Content, change.Original)) || (change.Remove && !change.OriginalExists) {
 			continue
 		}
 		changes = append(changes, change)
+	}
+	return preimages, changes, nil
+}
+
+func publishNativeAgentHookPlanWithFileOps(plan nativeAgentHookPlan, stage func(string, []byte, os.FileMode) (string, error), rename func(string, string) error) (changed bool, err error) {
+	preimages, changes, err := prepareNativeAgentHookPlan(plan)
+	if err != nil {
+		return false, err
+	}
+	paths := make([]string, 0, len(preimages))
+	for _, change := range preimages {
+		paths = append(paths, change.Path)
 	}
 	if len(changes) == 0 {
 		return false, nil

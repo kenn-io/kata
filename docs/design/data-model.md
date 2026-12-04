@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-07
+last_edited: 2026-12-04
 ---
 
 # Data model and durability
@@ -96,6 +96,17 @@ Two details make this correct rather than merely plausible:
   predicate when searching for reset boundaries, so a purge in one project cannot
   invalidate a client following another. The cross-project stream omits the
   predicate and sees every boundary.
+
+Saving daemon settings with a timezone also sends `sync.reset_required` to active
+streams, including project-filtered streams, so clients refresh dates computed
+with the default timezone. The frame keeps each stream's last cursor and closes
+the stream. This notification is transient: it creates no purge boundary and is
+neither replayed on reconnect nor returned by polling.
+
+An SSE stream whose cursor sits past the daemon's current event and reset-cursor
+head sends `sync.reset_required` carrying that head and closes, so a client
+reconnecting after a daemon reset or restore drops stale state and resumes from
+the current head.
 
 ## Polling and streaming stay in parity
 
@@ -218,12 +229,17 @@ partial import writes or replaces the destination's key check. See
 
 ## Schema evolution
 
-SQLite upgrades that only add indexes, or add a table that starts empty, register
-a complete version chain in `inPlaceUpgrades` in
+SQLite upgrades that only advance the version, add or drop indexes, or add an
+empty table register a complete version chain in `inPlaceUpgrades` in
 `internal/db/sqlitestore/schema_upgrade.go`. Startup applies the canonical
-tables and indexes and the schema-version stamp in one transaction under the
-cutover lock. Schemas 41 through 49 can reach schema 50 this way; the 49→50
-step adds the empty `mcp_event_subscriptions` table and its indexes.
+tables and indexes, drops retired indexes, and stamps the schema version in one
+transaction under the cutover lock. Schemas 41 and later reach the current
+schema this way. The 49 to 50 step adds the empty `mcp_event_subscriptions`
+table and its indexes. The 50 to 51 step drops `idx_events_resolved_issue_uid`
+and adds `idx_events_issue_uid_id`; an upgrade that starts before schema 43
+skips creating the index it would drop. The 52 to 53 step adds
+`idx_events_project_moves`. Schemas 54 through 56 advance only the schema
+version in place on SQLite, without changing tables or indexes.
 
 Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

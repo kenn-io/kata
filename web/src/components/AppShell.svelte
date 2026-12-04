@@ -6,29 +6,27 @@
     EmptyState,
     MEDIA,
     IconButton,
-    PageHeader,
+    SidebarToggle,
+    SplitResizeHandle,
+    type SplitResizeEvent,
     Tooltip,
     TopBar,
     type TypeaheadOption,
   } from '@kenn-io/kit-ui'
   import LayoutPanelLeftIcon from '@lucide/svelte/icons/layout-panel-left'
   import LayoutPanelTopIcon from '@lucide/svelte/icons/layout-panel-top'
-  import MonitorIcon from '@lucide/svelte/icons/monitor'
   import MenuIcon from '@lucide/svelte/icons/menu'
-  import MoonIcon from '@lucide/svelte/icons/moon'
   import PlusIcon from '@lucide/svelte/icons/plus'
-  import SettingsIcon from '@lucide/svelte/icons/settings'
-  import SunIcon from '@lucide/svelte/icons/sun'
 
   import type { TokenOut, UIIssueReference } from '../lib/api/generated'
   import type { WebDaemonInfo } from '../lib/daemons/client'
-  import type { KataRoute, ShareableFilters, SystemView } from '../lib/router'
+  import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
   import {
     deriveKataAreas,
     defaultKataTaskSearchFilters,
     projectKataWorkspaceView,
   } from '../lib/kata/authority'
-  import { createKataLinkFilters } from '../lib/kata/linkFilters'
+  import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
   import type {
@@ -37,7 +35,9 @@
     KataTaskCloseRequest,
     KataTaskEditPatch,
     KataTaskSearchFilters,
+    KataTaskDetail,
     KataTaskStatusFilter,
+    KataTaskSummary,
     KataTaskViewName,
   } from '../lib/kata/types'
   import {
@@ -45,19 +45,27 @@
     snapshotIntentForRoute,
     type UISnapshot,
   } from '../lib/state/snapshot'
-  import { defaultPreferences, type Preferences } from '../lib/state/preferences'
+  import {
+    defaultPreferences,
+    maxSidebarWidth,
+    minSidebarWidth,
+    type Preferences,
+  } from '../lib/state/preferences'
   import AccessManagement from './AccessManagement.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
+  import type { IssueNavigationTarget } from './issueEditorProps'
   import IssueFilters from './IssueFilters.svelte'
   import IssueGraph from './IssueGraph.svelte'
-  import InboxProjectChooser from './InboxProjectChooser.svelte'
   import KataDaemonSwitcher from './KataDaemonSwitcher.svelte'
   import QuickCapture from './QuickCapture.svelte'
+  import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
+  import SettingsView from './SettingsView.svelte'
+  import DaemonSettings from './DaemonSettings.svelte'
   import Sidebar from './Sidebar.svelte'
   import SplitLayout from './SplitLayout.svelte'
 
@@ -65,9 +73,11 @@
   type ChildParent = { projectID: number; projectUID: string; issueUID: string }
 
   interface Props {
+    syncRefreshGeneration?: number
     route: AppRoute
     requestedRoute?: AppRoute | undefined
     snapshot: UISnapshot
+    selfActor?: string | undefined
     loading: boolean
     canMutate: boolean
     mutationPending: boolean
@@ -88,8 +98,12 @@
     credentialError?: string | undefined
     searchSettingsPostFetch?: typeof fetch | undefined
     canAdministerDaemon?: boolean | undefined
+    /** The page's own daemon is selected and signed in, even while its authority refreshes. */
+    daemonSettingsSelected?: boolean | undefined
+    onDaemonSettingsSaved?: (() => void) | undefined
     onPreferencesChange?: ((preferences: Preferences) => void) | undefined
     onSelectDaemon?: ((id: string) => void) | undefined
+    onOpenDaemon?: (() => void) | undefined
     onAccessMutation?:
       | ((
           draft: unknown,
@@ -97,12 +111,14 @@
         ) => Promise<boolean>)
       | undefined
     onRefreshCredentials?: (() => void | Promise<void>) | undefined
-    onBackFromCredentials?: (() => void | Promise<void>) | undefined
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
-    onDesignateInbox: (projectUID: string) => Promise<void>
-    onCreateIssue: (title: string, parent?: ChildParent) => void | Promise<void>
+    onCreateIssue: (
+      title: string,
+      parent?: ChildParent,
+      projectUID?: string,
+    ) => void | Promise<void>
     searchReferences: (query: string) => Promise<UIIssueReference[]>
     onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
     onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>
@@ -123,23 +139,25 @@
     onRemoveLabel: (uid: string, label: string) => void | Promise<void>
     onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
     onReopenIssue: () => void | Promise<void>
-    onDeleteIssue: () => boolean | Promise<boolean>
+    recurrenceRevision?: number
     onCreateRecurrence: (
       projectID: number,
       input: import('../lib/kata/types').KataCreateRecurrenceInput,
     ) => Promise<void>
     onPatchRecurrence: (
-      id: number,
+      recurrence: import('../lib/kata/types').KataRecurrence,
       input: import('../lib/kata/types').KataPatchRecurrenceInput,
       etag: string,
     ) => Promise<void>
-    onDeleteRecurrence: (recurrence: import('../lib/kata/types').KataRecurrence) => Promise<boolean>
+    onDeleteRecurrence: (recurrence: import('../lib/kata/types').KataRecurrence) => Promise<void>
   }
 
   let {
+    syncRefreshGeneration = 0,
     route: acceptedRoute,
     requestedRoute = undefined,
     snapshot,
+    selfActor = undefined,
     loading,
     canMutate,
     mutationPending,
@@ -160,15 +178,16 @@
     credentialError = undefined,
     searchSettingsPostFetch = fetch,
     canAdministerDaemon = false,
+    daemonSettingsSelected = false,
+    onDaemonSettingsSaved = () => {},
     onPreferencesChange = () => {},
     onSelectDaemon = () => {},
+    onOpenDaemon = () => {},
     onAccessMutation = undefined,
     onRefreshCredentials = () => {},
-    onBackFromCredentials = () => {},
     onSearchEmpty = undefined,
     onNavigate,
     onCreateProject,
-    onDesignateInbox,
     onCreateIssue,
     searchReferences,
     onMoveIssue,
@@ -184,7 +203,7 @@
     onRemoveLabel,
     onCloseIssue,
     onReopenIssue,
-    onDeleteIssue,
+    recurrenceRevision = 0,
     onCreateRecurrence,
     onPatchRecurrence,
     onDeleteRecurrence,
@@ -247,8 +266,8 @@
                   : 'Connected',
   )
   const actorlessConnectionLabels: Record<string, string> = {
-    none: 'Local connection',
-    web_local: 'Local connection',
+    none: 'Local, no sign-in',
+    web_local: 'Local, no sign-in',
     static_token: 'Shared daemon token',
     bootstrap: 'Bootstrap token',
     insecure_readonly: 'Anonymous (read-only)',
@@ -265,15 +284,13 @@
   )
 
   let captureOpen = $state(false)
-  let inboxChooserOpen = $state(false)
   let mobileNavigationOpen = $state(false)
+  let detailBeside = $state(false)
   let creationIntent = $state<'project' | 'task' | null>(null)
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
-  let credentialRoute = $derived(route.view === 'credentials')
-  let settingsRoute = $derived(route.view === 'settings')
-  let daemonRoute = $derived(credentialRoute || settingsRoute)
+  let daemonRoute = $derived(route.view === 'credentials' || route.view === 'settings')
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
@@ -288,14 +305,24 @@
       !daemonSwitching &&
       (!activeDaemonID || activeConnection?.local === true),
   )
-  let graphSelectedUID = $derived<string | null>(
-    route.issueUID && route.graph ? route.issueUID : null,
+  let credentialAuditAvailable = $derived(snapshot.capabilities.token_audit_read === true)
+  // Settings stay through a brief loss of authority so drafts survive; saves
+  // wait for canAdministerDaemon.
+  let daemonSettingsAvailable = $derived(
+    daemonSettingsSelected && snapshot.capabilities.daemon_settings === true,
   )
-
+  // An unavailable section falls back to General without reading its data.
+  let settingsSection = $derived.by<SettingsSectionID>(() => {
+    if (route.view === 'credentials') return credentialAuditAvailable ? 'credentials' : 'appearance'
+    const section = route.section ?? 'search'
+    return (section === 'access' && !accessAdministrationAvailable) ||
+      (section === 'backups' && !daemonSettingsAvailable)
+      ? 'appearance'
+      : section
+  })
   let inboxProject = $derived(
     projection.projects.find((project) => project.metadata.role === 'inbox'),
   )
-  let hasInbox = $derived(inboxProject !== undefined)
   let viewName = $derived(viewNameForRoute(route))
   let searchFilters = $derived(searchFiltersForRoute(route, viewName))
   let filterRoute = $derived(
@@ -342,6 +369,7 @@
       ? projection.projects.find((project) => project.uid === scope.project_uid)
       : undefined
   })
+  let projectView = $derived(Boolean(route.projectUID && !route.view))
   let selectedCommentUID = $state<string | undefined>()
   let returnComment = $state<{ issueUID: string; commentUID: string } | undefined>()
   let selectedIssueUID = $derived(route.issueUID ?? null)
@@ -363,7 +391,7 @@
     canMutate
       ? undefined
       : stale
-        ? 'Changes are paused while the snapshot may be out of date.'
+        ? 'Editing is paused while workspace data may be out of date.'
         : readOnly || !snapshot.capabilities.writable
           ? 'This credential is read-only.'
           : 'Changes are paused while Kata connects.',
@@ -397,6 +425,10 @@
     creationIntent = null
   }
 
+  $effect(() => {
+    if (!mediumScreen.current) closeNavigation()
+  })
+
   function openView(name: KataTaskViewName): void {
     closeNavigation()
     navigate({
@@ -417,20 +449,30 @@
     })
   }
 
-  function openCredentials(): void {
+  function openSettings(): void {
     closeNavigation()
     navigate({
       kind: 'kata',
-      view: 'credentials',
+      view: 'settings',
       graph: false,
       filters: emptyShareableFilters(),
     })
   }
 
-  function openSettings(): void {
+  // Credentials keeps its own address; every other section is a Settings one.
+  function openSettingsSection(section: SettingsSectionID): void {
+    if (
+      section === settingsSection &&
+      (section === 'credentials'
+        ? route.view === 'credentials'
+        : route.view === 'settings' && (route.section ?? 'search') === section)
+    )
+      return
     navigate({
       kind: 'kata',
-      view: 'settings',
+      ...(section === 'credentials'
+        ? { view: 'credentials' as const }
+        : { view: 'settings' as const, section }),
       graph: false,
       filters: emptyShareableFilters(),
     })
@@ -466,12 +508,21 @@
   }
 
   function selectIssue(issueUID: string): void {
+    statusRequest = null
     navigate({
       ...withResolvedView(filterRoute),
       issueUID,
       graph: false,
     })
   }
+
+  let statusRequest = $state<{ uid: string; generation: number } | null>(null)
+  let statusRequestGeneration = 0
+
+  $effect(() => {
+    if (!canMutate || (requestedRoute && requestedRoute.issueUID !== statusRequest?.uid))
+      statusRequest = null
+  })
 
   function openGraph(issueUID: string): void {
     navigate({
@@ -493,18 +544,57 @@
     })
   }
 
-  function resizeSplit(size: number): void {
-    onPreferencesChange({ ...preferences, splitSize: size })
+  function setSplitDirection(direction: 'horizontal' | 'vertical'): void {
+    onPreferencesChange({ ...preferences, splitDirection: direction })
   }
 
-  function cycleTheme(): void {
-    const theme =
-      preferences.theme === 'system' ? 'light' : preferences.theme === 'light' ? 'dark' : 'system'
-    onPreferencesChange({ ...preferences, theme })
+  // A drag shows its width at once and saves it when the pointer lets go.
+  let sidebarDragWidth = $state<number | null>(null)
+  let sidebarWidth = $derived(sidebarDragWidth ?? preferences.sidebarWidth)
+  let sidebarResizeStart = 0
+
+  function sidebarWidthAfter(event: SplitResizeEvent): number {
+    return Math.max(minSidebarWidth, Math.min(maxSidebarWidth, sidebarResizeStart + event.delta))
   }
+
+  function finishSidebarResize(event: SplitResizeEvent): void {
+    onPreferencesChange({ ...preferences, sidebarWidth: sidebarWidthAfter(event) })
+    sidebarDragWidth = null
+  }
+
+  // The toggle a person pressed disappears, so focus moves to the one that replaces it.
+  let navigationElement = $state<HTMLDivElement | null>(null)
+  let sidebarToggleFocus = $state<boolean | null>(null)
+
+  function setSidebarCollapsed(collapsed: boolean): void {
+    sidebarToggleFocus = collapsed
+    onPreferencesChange({ ...preferences, sidebarCollapsed: collapsed })
+  }
+
+  $effect(() => {
+    if (sidebarToggleFocus === null || preferences.sidebarCollapsed !== sidebarToggleFocus) return
+    const pane = sidebarToggleFocus ? '.navigation-strip' : '.navigation-pane'
+    navigationElement?.querySelector<HTMLElement>(`${pane} .kit-sidebar-toggle`)?.focus()
+    sidebarToggleFocus = null
+  })
+
+  function resizeSplit(size: number): void {
+    if (route.graph) graphSize = size
+    else onPreferencesChange({ ...preferences, splitSize: size })
+  }
+
+  let graphSize = $state<number | null>(null)
+  $effect(() => {
+    if (!route.graph) graphSize = null
+  })
+  $effect(() => {
+    void detailBeside
+    graphSize = null
+  })
 
   function beginNewTask(): void {
     if (newTaskBlockedReason) return
+    closeNavigation()
     if (scopedAuthority) {
       captureOpen = true
       return
@@ -513,13 +603,14 @@
       beginProjectCreation('task')
       return
     }
-    if (hasInbox) captureOpen = true
-    else inboxChooserOpen = true
+    captureOpen = true
   }
 
   function beginProjectCreation(intent: 'project' | 'task' = 'project'): void {
     if (projectCreationBlockedReason) return
     if (mediumScreen.current) mobileNavigationOpen = true
+    else if (preferences.sidebarCollapsed)
+      onPreferencesChange({ ...preferences, sidebarCollapsed: false })
     creationIntent = intent
   }
 
@@ -533,18 +624,10 @@
     return result
   }
 
-  async function chooseInbox(projectUID: string): Promise<void> {
-    await onDesignateInbox(projectUID)
-    inboxChooserOpen = false
-    captureOpen = true
-  }
-
-  function submitCapture(title: string): void | Promise<void> {
-    return scopedAuthority && childParent ? onCreateIssue(title, childParent) : onCreateIssue(title)
-  }
-
-  function themeLabel(): string {
-    return preferences.theme[0]!.toUpperCase() + preferences.theme.slice(1)
+  function submitCapture(title: string, projectUID?: string): void | Promise<void> {
+    return scopedAuthority && childParent
+      ? onCreateIssue(title, childParent)
+      : onCreateIssue(title, undefined, projectUID)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
@@ -622,31 +705,53 @@
 
   function scopeLabel(): string {
     if (selectedProject) return selectedProject.name
+    return viewLabel()
+  }
+
+  function viewLabel(): string {
     return (
       [
         { name: 'inbox', label: 'Inbox' },
         { name: 'today', label: 'Today' },
         { name: 'delegated', label: 'Delegated' },
         { name: 'scheduled', label: 'Scheduled' },
-        { name: 'all', label: 'All Open' },
+        { name: 'all', label: 'All open' },
         { name: 'logbook', label: 'Logbook' },
       ].find((view) => view.name === viewName)?.label ?? 'Kata'
     )
   }
+
+  function tabTitle(): string {
+    if (route.view === 'settings') return 'Settings'
+    if (route.view === 'credentials') return 'Credentials'
+    if (route.issueUID) {
+      if (projection.selected_state === 'archived') return `Archived issue ${route.issueUID}`
+      if (projection.selected_state === 'missing') return `Issue unavailable ${route.issueUID}`
+      const issue = projection.selected_detail?.issue
+      if (issue?.uid === route.issueUID) return `${issue.title} (${issue.qualified_id})`
+      return 'Issue'
+    }
+    if (selectedProject && viewName !== 'all') return `${viewLabel()} · ${selectedProject.name}`
+    return scopeLabel()
+  }
 </script>
+
+<svelte:head>
+  <title>{tabTitle()} · Kata</title>
+</svelte:head>
 
 {#snippet newTaskButton()}
   <!-- aria-disabled keeps the blocked button focusable so keyboard users reach its reason. -->
   <button
     type="button"
-    class="accent-button header-action"
+    class="quiet-button header-action"
     aria-disabled={newTaskBlockedReason ? 'true' : undefined}
     aria-describedby={newTaskBlockedReason ? newTaskReasonID : undefined}
     title={newTaskBlockedReason ? undefined : 'New task'}
     onclick={beginNewTask}
   >
-    <PlusIcon size={13} strokeWidth={1.9} aria-hidden="true" />
-    <span>New task</span>
+    <PlusIcon size={16} aria-hidden="true" />
+    <span class="kit-sr-only">New task</span>
   </button>
 {/snippet}
 
@@ -664,7 +769,7 @@
 {/snippet}
 
 {#snippet noProjects()}
-  <EmptyState title="No projects yet" description="Create a project, or run kata init in a repo.">
+  <EmptyState title="No projects yet" class="no-projects">
     {#if projectCreationBlockedReason}
       <Tooltip text={projectCreationBlockedReason}>
         {@render createProjectButton()}
@@ -673,10 +778,11 @@
     {:else}
       {@render createProjectButton()}
     {/if}
+    <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
   </EmptyState>
 {/snippet}
 
-{#snippet navigationSidebar()}
+{#snippet navigationSidebar(collapsible: boolean)}
   <Sidebar
     {areas}
     currentView={{
@@ -688,16 +794,51 @@
     {projectCreationBlockedReason}
     bind:creationIntent
     {draftFenceGeneration}
-    credentialAuditAvailable={snapshot.capabilities.token_audit_read === true}
-    credentialAuditActive={credentialRoute}
+    settingsActive={daemonRoute}
+    onOpenSettings={openSettings}
     onOpenView={openView}
     onOpenProject={openProject}
     onCreateProject={createProject}
-    onOpenCredentials={openCredentials}
-  />
+  >
+    {#snippet header()}
+      <div class="header-server">
+        {#if daemons.length > 0}
+          <KataDaemonSwitcher
+            {daemons}
+            account={connectionAccount}
+            credential={connectionStatus === 'Connected' ? undefined : connectionStatus}
+            activeId={activeDaemonID}
+            activeStatusLabel={daemonError ?? (reconnecting ? 'Reconnecting…' : undefined)}
+            activeStatusTone={daemonError ? 'error' : undefined}
+            disabled={daemonSwitching || mutationPending}
+            onSelect={onSelectDaemon}
+            onOpen={onOpenDaemon}
+          />
+        {:else}
+          <strong>Kata</strong>
+          {#if daemonError || reconnecting}<span class="daemon-fallback-status" role="status"
+              >{daemonError ?? 'Reconnecting…'}</span
+            >{/if}
+        {/if}
+      </div>
+      <div class="header-task">
+        {#if newTaskBlockedReason}
+          <Tooltip text={newTaskBlockedReason}>{@render newTaskButton()}</Tooltip>
+        {:else}
+          {@render newTaskButton()}
+        {/if}
+        {#if collapsible}
+          <SidebarToggle state="expanded" onclick={() => setSidebarCollapsed(true)} />
+        {/if}
+      </div>
+    {/snippet}
+  </Sidebar>
 {/snippet}
 
 <section class="kata-feature" aria-label="Kata workspace">
+  {#if newTaskBlockedReason}
+    <span id={newTaskReasonID} class="kit-sr-only">{newTaskBlockedReason}</span>
+  {/if}
   {#if connectionStatus !== 'Connected'}
     <div class="active-connection" role="status" aria-label="Active connection">
       <span
@@ -707,145 +848,134 @@
       <span>Account: <strong>{connectionAccount}</strong></span>
       <span>Credential: <strong>{connectionStatus}</strong></span>
       {#if stale}
-        <span>Snapshot may be out of date. Changes are paused.</span>
+        <span>Workspace data may be out of date. Editing is paused.</span>
       {/if}
     </div>
   {/if}
-  <TopBar class="kata-header" ariaLabel="Kata workspace">
-    {#snippet left()}
-      <h1 class="kata-brand">Kata</h1>
-      {#if daemons.length > 0}
-        <KataDaemonSwitcher
-          {daemons}
-          activeId={activeDaemonID}
-          activeStatusLabel={daemonError ?? (reconnecting ? 'Reconnecting…' : undefined)}
-          activeStatusTone={daemonError ? 'error' : undefined}
-          disabled={daemonSwitching || mutationPending}
-          onSelect={onSelectDaemon}
-        />
-      {:else if daemonError || reconnecting}
-        <span
-          class="daemon-fallback-status"
-          class:error={daemonError}
-          role="status"
-          aria-label="Kata daemon status"
+  <div class="mobile-navigation-trigger">
+    <TopBar ariaLabel="Kata workspace">
+      {#snippet left()}
+        <IconButton
+          ariaLabel="Open navigation"
+          onclick={() => {
+            mobileNavigationOpen = true
+          }}><MenuIcon size={18} /></IconButton
         >
-          {daemonError ?? 'Reconnecting…'}
-        </span>
-      {/if}
-    {/snippet}
-    {#snippet right()}
-      <div class="kata-header-actions">
-        <span class="mobile-navigation-trigger">
-          <IconButton
-            ariaLabel="Open navigation"
-            title="Open navigation"
-            onclick={() => {
-              mobileNavigationOpen = true
-            }}
-          >
-            <MenuIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-          </IconButton>
-        </span>
-        <IconButton ariaLabel={`Theme: ${themeLabel()}`} title="Change theme" onclick={cycleTheme}>
-          {#if preferences.theme === 'light'}
-            <SunIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-          {:else if preferences.theme === 'dark'}
-            <MoonIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-          {:else}
-            <MonitorIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-          {/if}
-        </IconButton>
-        <IconButton ariaLabel="Settings" title="Settings" onclick={openSettings}>
-          <SettingsIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-        </IconButton>
-        {#if !daemonRoute}
-          <IconButton
-            ariaLabel={preferences.splitDirection === 'vertical'
-              ? 'Switch to side-by-side layout'
-              : 'Switch to stacked layout'}
-            title={preferences.splitDirection === 'vertical'
-              ? 'Side-by-side (list left, detail right)'
-              : 'Stacked (list top, detail bottom)'}
-            onclick={toggleSplitDirection}
-          >
-            {#if preferences.splitDirection === 'vertical'}
-              <LayoutPanelLeftIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-            {:else}
-              <LayoutPanelTopIcon size={15} strokeWidth={1.8} aria-hidden="true" />
-            {/if}
-          </IconButton>
+        <strong>{daemonRoute ? 'Settings' : scopeLabel()}</strong>
+      {/snippet}
+      {#snippet right()}
+        {#if mediumScreen.current}
           {#if newTaskBlockedReason}
-            <Tooltip text={newTaskBlockedReason} align="end">
-              {@render newTaskButton()}
-            </Tooltip>
-            <span id={newTaskReasonID} class="kit-sr-only">{newTaskBlockedReason}</span>
+            <Tooltip text={newTaskBlockedReason}>{@render newTaskButton()}</Tooltip>
           {:else}
             {@render newTaskButton()}
           {/if}
         {/if}
-      </div>
-    {/snippet}
-  </TopBar>
-  {#if selectedProject && !daemonRoute && !stale && !daemonSwitching && !reconnecting && !credentialExpired && !daemonError && !scopedAuthority && (!activeDaemonID || activeConnection?.local === true)}
-    {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}:${selectedProject.uid}`}
-      <ProjectSyncStatus projectID={selectedProject.id} projectUID={selectedProject.uid} />
-    {/key}
-  {/if}
+      {/snippet}
+    </TopBar>
+  </div>
   <div class="kata-layout" aria-busy={loading}>
-    <div class="desktop-navigation">
-      {@render navigationSidebar()}
-    </div>
-
-    <div class="kata-main">
-      {#if credentialRoute}
-        <div class="credential-scene">
-          <CredentialAudit
-            tokens={credentialTokens}
-            loading={credentialLoading}
-            error={snapshot.capabilities.token_audit_read
-              ? credentialError
-              : 'Credential inventory is unavailable for this session.'}
-            onRefresh={onRefreshCredentials}
-            onBack={onBackFromCredentials}
+    <div class="desktop-navigation" bind:this={navigationElement}>
+      <!-- Hidden rather than unmounted, so collapsing keeps the sidebar's own state. -->
+      <div
+        class="navigation-pane"
+        hidden={preferences.sidebarCollapsed}
+        style:width={`${sidebarWidth}px`}
+      >
+        {@render navigationSidebar(true)}
+      </div>
+      {#if preferences.sidebarCollapsed}
+        <div class="navigation-strip">
+          <SidebarToggle
+            state="collapsed"
+            class="kit-sidebar-toggle--compact"
+            onclick={() => setSidebarCollapsed(false)}
           />
-          {#if accessAdministrationAvailable}
-            <section class="access-administration" aria-label="Teams and visibility">
-              <PageHeader level={2} title="Teams and visibility" />
-              {#if onAccessMutation}
-                {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
-                  <AccessManagement
-                    projects={snapshot.catalog}
-                    pending={mutationPending || loading || !accessAdministrationAvailable}
-                    message={mutationMessage}
-                    onMutation={onAccessMutation}
-                  />
-                {/key}
-              {/if}
-            </section>
-          {/if}
         </div>
-      {:else if settingsRoute}
-        {#key activeDaemonID ?? 'direct'}
-          <SearchSettings
-            postFetch={searchSettingsPostFetch}
-            {canAdministerDaemon}
-            onback={onBackFromCredentials}
-            remoteHost={settingsHost}
-          />
-        {/key}
       {:else}
-        {#if mutationMessage}
-          <p class="mutation-message" role="alert">{mutationMessage}</p>
+        <SplitResizeHandle
+          ariaLabel="Resize sidebar"
+          orientation="horizontal"
+          ariaValueMin={minSidebarWidth}
+          ariaValueMax={maxSidebarWidth}
+          ariaValueNow={sidebarWidth}
+          onResizeStart={() => (sidebarResizeStart = sidebarWidth)}
+          onResize={(event) => (sidebarDragWidth = sidebarWidthAfter(event))}
+          onResizeEnd={finishSidebarResize}
+        />
+      {/if}
+    </div>
+    <div class="kata-main">
+      {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
+        <p class="mutation-message" role="alert">{mutationMessage}</p>
+      {/if}
+      {#snippet daemonSettings(part: 'general' | 'backups')}
+        {#if daemonSettingsAvailable}
+          {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+            <DaemonSettings
+              {part}
+              postFetch={searchSettingsPostFetch}
+              authorized={canAdministerDaemon}
+              onSaved={onDaemonSettingsSaved}
+            />
+          {/key}
         {/if}
+      {/snippet}
+      {#if daemonRoute}
+        <SettingsView
+          active={settingsSection}
+          theme={preferences.theme}
+          onThemeChange={(theme: Preferences['theme']) =>
+            onPreferencesChange({ ...preferences, theme })}
+          credentialsAvailable={credentialAuditAvailable}
+          accessAvailable={accessAdministrationAvailable}
+          backupsAvailable={daemonSettingsAvailable}
+          onSelect={openSettingsSection}
+        >
+          {#snippet general()}{@render daemonSettings('general')}{/snippet}
+          {#snippet backups()}{@render daemonSettings('backups')}{/snippet}
+          {#snippet search()}
+            {#key activeDaemonID ?? 'direct'}
+              <SearchSettings
+                postFetch={searchSettingsPostFetch}
+                {canAdministerDaemon}
+                originStable={snapshot.origin_stable}
+                remoteHost={settingsHost}
+              />
+            {/key}
+          {/snippet}
+          {#snippet credentials()}
+            <CredentialAudit
+              tokens={credentialTokens}
+              loading={credentialLoading}
+              error={credentialError}
+              onRefresh={onRefreshCredentials}
+            />
+          {/snippet}
+          {#snippet access()}
+            {#if onAccessMutation}
+              {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+                <AccessManagement
+                  projects={snapshot.catalog}
+                  pending={mutationPending || loading || !accessAdministrationAvailable}
+                  message={captureOpen ? undefined : mutationMessage}
+                  onMutation={onAccessMutation}
+                />
+              {/key}
+            {/if}
+          {/snippet}
+        </SettingsView>
+      {:else}
         <SplitLayout
           orientation={preferences.splitDirection}
-          primarySize={preferences.splitSize}
+          primarySize={route.graph ? graphSize : preferences.splitSize}
+          defaultShare={route.graph ? 2 / 3 : undefined}
           minPrimary={preferences.splitDirection === 'vertical' ? 220 : 320}
           minSecondary={preferences.splitDirection === 'vertical' ? 220 : 360}
           responsiveBreakpoint={700}
           ariaLabel="Resize Kata panes"
           onResize={resizeSplit}
+          bind:secondaryBeside={detailBeside}
           primary={listPane}
           secondary={route.issueUID ? detailPane : undefined}
         />
@@ -855,27 +985,52 @@
 </section>
 
 {#if mobileNavigationOpen}
-  <DetailDrawer
-    title="Kata navigation"
-    width="min(320px, calc(100vw - 40px))"
-    onclose={closeNavigation}
-  >
-    {@render navigationSidebar()}
+  <DetailDrawer title="Navigation" width="min(320px, calc(100vw - 40px))" onclose={closeNavigation}>
+    {@render navigationSidebar(false)}
   </DetailDrawer>
 {/if}
+
+{#snippet paneDirection()}
+  <IconButton
+    ariaLabel={preferences.splitDirection === 'vertical'
+      ? 'Switch to side-by-side layout'
+      : 'Switch to stacked layout'}
+    onclick={toggleSplitDirection}
+  >
+    {#if preferences.splitDirection === 'vertical'}<LayoutPanelLeftIcon
+        size={15}
+      />{:else}<LayoutPanelTopIcon size={15} />{/if}
+  </IconButton>
+{/snippet}
+
+{#snippet projectSync()}
+  {#if selectedProject && !daemonRoute && !stale && !daemonSwitching && !reconnecting && !credentialExpired && !daemonError && !scopedAuthority && (!activeDaemonID || activeConnection?.local === true)}
+    {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}:${selectedProject.uid}`}
+      <ProjectSyncStatus
+        projectID={selectedProject.id}
+        projectUID={selectedProject.uid}
+        refreshGeneration={syncRefreshGeneration}
+      />
+    {/key}
+  {/if}
+{/snippet}
 
 {#snippet listPane()}
   <div class="list-column kata-list">
     {#if route.issueUID && route.graph}
       {#if projection.selected_graph && projection.selected_detail}
+        {#snippet graphActions()}
+          {@render projectSync()}
+          {@render paneDirection()}
+        {/snippet}
         <IssueGraph
+          headerActions={graphActions}
           graph={projection.selected_graph}
           sourceIssue={projection.selected_detail.issue}
-          selectedUID={graphSelectedUID}
           layoutDirection={preferences.splitDirection === 'horizontal' ? 'LR' : 'TB'}
           onBack={closeGraph}
-          onSelectIssue={(uid) => {
-            graphSelectedUID = uid
+          onSelectIssue={(uid: string) => {
+            if (uid !== route.issueUID) openGraph(uid)
           }}
         />
       {:else}
@@ -884,13 +1039,36 @@
         </section>
       {/if}
     {:else}
-      <IssueFilters
-        filters={inputFilters}
-        projects={projection.projects}
-        onChange={updateFilters}
-        onSubmitSearch={submitSearch}
-      />
+      {#snippet filtersToolbar()}
+        <IssueFilters
+          filters={inputFilters}
+          projects={projection.projects}
+          {projectView}
+          showStatus={currentView.view !== 'logbook'}
+          onChange={updateFilters}
+          onSubmitSearch={submitSearch}
+        />
+      {/snippet}
+      {#snippet projectRecurrences()}
+        {@render projectSync()}
+        {#if selectedProject && !scopedAuthority}
+          {#key selectedProject.uid}
+            <ProjectRecurrences
+              projectID={selectedProject.id}
+              actor={selfActor ?? 'kata-web'}
+              disabled={!projectWideMutationAllowed || mutationPending}
+              {draftFenceGeneration}
+              refreshKey={`${recurrenceRevision}:${draftResetGeneration}`}
+              onCreate={onCreateRecurrence}
+              onPatch={onPatchRecurrence}
+              onDelete={onDeleteRecurrence}
+            />
+          {/key}
+        {/if}
+      {/snippet}
       <IssueCollection
+        toolbar={filtersToolbar}
+        headerAccessory={projectRecurrences}
         now={connectionNow}
         resultsKey={JSON.stringify([route.projectUID ?? null, route.filters])}
         {navigationGeneration}
@@ -902,12 +1080,22 @@
         issueCatalog={projection.issues}
         scopeLabel={scopeLabel()}
         scopedProjectName={selectedProject?.name ?? null}
+        {projectView}
+        {detailBeside}
+        splitDirection={preferences.splitDirection}
+        onSplitDirectionChange={setSplitDirection}
         {selectedIssueUID}
         {loading}
         statusFilter={searchFilters.status}
         readyIssueUIDs={projection.member_issue_uid_set}
-        onSelect={(issue) => selectIssue(issue.uid)}
-        onOpenGraph={(issue) => openGraph(issue.uid)}
+        onSelect={(issue: KataTaskSummary) => selectIssue(issue.uid)}
+        onStatusAction={canMutate && !mutationPending
+          ? (issue: KataTaskSummary) => {
+              selectIssue(issue.uid)
+              statusRequest = { uid: issue.uid, generation: ++statusRequestGeneration }
+            }
+          : undefined}
+        onOpenGraph={(issue: KataTaskSummary) => openGraph(issue.uid)}
         empty={!loading && projection.projects.length === 0 ? noProjects : undefined}
       />
     {/if}
@@ -919,20 +1107,28 @@
     {#if projection.selected_state === 'available' && projection.selected_detail}
       <IssueDetail
         issue={projection.selected_detail}
+        {today}
+        {selfActor}
         events={[...projection.selected_history]}
         issueCatalog={projection.issues}
         {searchReferences}
         {linkFilters}
-        onLinkFiltersChange={(next) => {
+        onLinkFiltersChange={(next: KataLinkFilters) => {
           linkFilters = next
         }}
         projects={[...projection.projects]}
         {ownerOptions}
         selectedRecurrences={[...projection.selected_recurrences]}
         actionsDisabled={!canMutate || mutationPending || projection.selected_pending === true}
-        authorityBlocked={!canMutate || projection.selected_pending === true}
+        authorityBlocked={stale || projection.selected_pending === true}
         pending={projection.selected_pending === true}
-        attachmentsEnabled={snapshot.capabilities.attachments ?? false}
+        {statusRequest}
+        onStatusRequestConsumed={() => {
+          statusRequest = null
+        }}
+        graphOpen={route.graph}
+        onCloseGraph={closeGraph}
+        attachmentsEnabled={Boolean(snapshot.capabilities.attachments)}
         {onUploadAttachment}
         administrativeActionsAllowed={!scopedAuthority}
         {draftResetGeneration}
@@ -941,7 +1137,7 @@
         {onMoveIssue}
         {onPatchMetadata}
         {onAddComment}
-        commentError={mutationMessage}
+        mutationError={captureOpen ? undefined : mutationMessage}
         {selectedCommentUID}
         {returnComment}
         {onEditIssue}
@@ -953,16 +1149,13 @@
         {onRemoveLabel}
         {onCloseIssue}
         {onReopenIssue}
-        {onDeleteIssue}
-        onSelectIssue={(target) => {
+        onSelectIssue={(target: IssueNavigationTarget) => {
           returnComment = target.returnComment
           selectedCommentUID = target.commentUID
           selectIssue(target.uid)
         }}
-        onOpenGraph={(issue) => openGraph(issue.uid)}
+        onOpenGraph={(issue: KataTaskDetail['issue']) => openGraph(issue.uid)}
         {onCreateRecurrence}
-        {onPatchRecurrence}
-        {onDeleteRecurrence}
       />
     {:else}
       <section class="detail-unavailable" role="status" aria-label="Selected issue status">
@@ -978,26 +1171,14 @@
   open={captureOpen}
   disabled={newTaskBlockedReason !== undefined}
   {draftFenceGeneration}
-  inboxName={scopedAuthority ? undefined : inboxProject?.name}
+  projects={projectWideMutationAllowed
+    ? projection.projects.map((project) => ({ uid: project.uid, name: project.name }))
+    : undefined}
+  inboxUID={inboxProject?.uid}
   onClose={() => {
     captureOpen = false
   }}
   onSubmit={submitCapture}
-  onChangeInbox={projectWideMutationAllowed
-    ? () => {
-        captureOpen = false
-        inboxChooserOpen = true
-      }
-    : undefined}
-/>
-
-<InboxProjectChooser
-  open={inboxChooserOpen}
-  projects={projection.projects.map((project) => ({ uid: project.uid, name: project.name }))}
-  onClose={() => {
-    inboxChooserOpen = false
-  }}
-  onSelect={chooseInbox}
 />
 
 <style>
@@ -1018,19 +1199,28 @@
     padding: 0.375rem 0.75rem;
     border-start-start-radius: 0;
     border-end-start-radius: 0;
-    border-inline-start: 0.25rem solid var(--accent-yellow);
-    background: var(--bg-connection);
-    color: var(--text-connection);
+    border-inline-start: 0.25rem solid var(--accent-amber);
+    background: color-mix(in srgb, var(--accent-amber) 15%, var(--bg-surface));
+    color: var(--text-primary);
     font-size: var(--font-size-xs);
     overflow-wrap: anywhere;
   }
 
-  .kata-brand {
+  :global(.no-projects .kit-empty-state__title) {
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  /* The kata init line sits under New project, not beside it. */
+  :global(.no-projects .kit-empty-state__actions) {
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-4);
+  }
+  .no-projects-hint {
     margin: 0;
-    font-size: var(--font-size-lg);
-    font-weight: 650;
-    line-height: 1.2;
-    white-space: nowrap;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .daemon-fallback-status {
@@ -1039,34 +1229,42 @@
     white-space: nowrap;
   }
 
-  .daemon-fallback-status.error {
-    color: var(--accent-red);
-  }
-
-  .kata-header-actions {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    flex: 0 0 auto;
-  }
-
-  .header-action {
+  .quiet-button.header-action {
     display: inline-flex;
+    flex: 0 0 auto;
     align-items: center;
-    gap: var(--space-2);
-    white-space: nowrap;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+
+  .quiet-button.header-action:hover:not([aria-disabled='true']) {
+    background: var(--bg-surface-hover);
+    color: var(--text-primary);
+  }
+
+  .quiet-button[aria-disabled='true'] {
+    color: var(--text-muted);
+    cursor: not-allowed;
   }
 
   .accent-button {
     border: 1px solid var(--accent-blue);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: var(--accent-blue);
     color: var(--bg-surface);
-    min-height: 28px;
-    padding: 4px 10px;
+    height: 28px;
+    padding: 0 var(--space-5);
     font: inherit;
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-md);
     font-weight: 600;
+    line-height: 16px;
   }
 
   .accent-button:hover:not([aria-disabled='true']) {
@@ -1081,43 +1279,59 @@
   .kata-layout {
     min-height: 0;
     flex: 1;
-    display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
+    display: flex;
   }
 
   .desktop-navigation {
+    flex: none;
+    min-height: 0;
+    display: flex;
+  }
+
+  .navigation-pane {
     min-width: 0;
     min-height: 0;
     display: flex;
   }
 
-  .mobile-navigation-trigger {
+  .navigation-pane[hidden] {
     display: none;
   }
 
+  .navigation-strip {
+    width: 28px;
+    display: flex;
+    justify-content: center;
+    padding-top: var(--space-3);
+    border-right: 1px solid var(--border-muted);
+    background: var(--bg-primary);
+  }
+
+  .header-task {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  /* The slim bar and the drawer's header take the sidebar header's 48px. */
+  .mobile-navigation-trigger {
+    display: none;
+    --header-height: var(--layout-header-h);
+  }
+
+  :global(.kit-detail-drawer:has(.kata-sidebar) > .kit-detail-drawer__header) {
+    box-sizing: border-box;
+    height: var(--layout-header-h);
+    padding-block: 0;
+  }
+
   .kata-main {
+    flex: 1;
     min-width: 0;
     min-height: 0;
     display: flex;
     position: relative;
     overflow: hidden;
-  }
-
-  .credential-scene {
-    min-width: 0;
-    flex: 1;
-    overflow: auto;
-    /* Reserve the scrollbar's width so controls do not shift when a search
-       changes whether the credential table overflows. */
-    scrollbar-gutter: stable;
-  }
-
-  .access-administration {
-    display: grid;
-    gap: var(--space-4);
-    padding: var(--space-5);
-    background: var(--bg-primary);
-    border-top: 1px solid var(--border-default);
   }
 
   .list-column {
@@ -1163,16 +1377,12 @@
   }
 
   @media (max-width: 760px) {
-    .kata-layout {
-      grid-template-columns: 1fr;
-    }
-
     .desktop-navigation {
       display: none;
     }
 
     .mobile-navigation-trigger {
-      display: inline-flex;
+      display: block;
     }
   }
 </style>

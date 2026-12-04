@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net"
@@ -22,17 +23,28 @@ import (
 // statementTimeout bounds each ordinary statement on a store connection.
 var statementTimeout = "30s"
 
-// Default connection pool sizing. Conservative for v1 single-daemon
-// deployments. Future phases may expose these through DSN params or
-// [storage] config.
+// Default connection pool sizing. Callers may override primary, idempotency,
+// and federation-lock ceilings via Config; event-clock and poll-wake pools
+// remain fixed at their minimal two-connection sizes.
 const (
-	defaultMaxOpenConns        = 25
-	defaultMaxIdleConns        = 5
-	idempotencyMaxOpenConns    = 4
-	idempotencyMaxIdleConns    = 1
+	defaultMaxOpenConns     = 25
+	defaultMaxIdleConns     = 5
+	// Serving stores hold one primary connection for the serving lease and a
+	// second when the federation runner holds leadership, leaving at least one
+	// connection for ordinary queries.
+	minServingMaxOpenConns  = 3
+	idempotencyMaxOpenConns = 4
+	idempotencyMaxIdleConns = 1
+	// Only the holder of the event sequence lock reads the clock, so one
+	// connection serves a store; the second absorbs a replacement.
+	eventClockMaxOpenConns     = 2
+	eventClockMaxIdleConns     = 1
 	federationLockMaxOpenConns = 25
 	federationLockMaxIdleConns = 1
-	defaultConnMaxIdleTime     = 5 * time.Minute
+	// One connection listens for poll wakeups while it is serving; the other
+	// publishes them.
+	pollWakeMaxOpenConns   = 2
+	defaultConnMaxIdleTime = 5 * time.Minute
 )
 
 // Open opens a PG connection pool against dsn using pgx's database/sql
@@ -80,6 +92,13 @@ func openInternal(
 	if !bypassLifecycle && pgConfig.SchemaMode == SchemaModeValidate && pgConfig.SchemaOwner == "" {
 		return nil, fmt.Errorf("postgres schema owner is required in validation mode")
 	}
+	pools := pgConfig.resolvePoolSizes()
+	if !bypassLifecycle && serving && pools.maxOpen < minServingMaxOpenConns {
+		return nil, fmt.Errorf(
+			"invalid postgres max_open_conns %d: serving mode requires at least %d connections",
+			pools.maxOpen, minServingMaxOpenConns,
+		)
+	}
 	connConfig, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		// pgx.ParseConfig errors can echo DSN fragments — a quoted bad
@@ -118,7 +137,7 @@ func openInternal(
 		connConfig.RuntimeParams["default_transaction_read_only"] = "on"
 	}
 
-	sdb := newPostgresPool(*connConfig, defaultMaxOpenConns, defaultMaxIdleConns)
+	sdb := newPostgresPool(*connConfig, pools.maxOpen, pools.maxIdle)
 	if err := sdb.PingContext(ctx); err != nil {
 		_ = sdb.Close()
 		return nil, fmt.Errorf("ping pgx: %w", err)
@@ -142,7 +161,7 @@ func openInternal(
 	s := &Store{
 		DB: sdb, dsn: dsn, schema: pgConfig.Schema, schemaOwner: schemaOwner, readOnly: readOnly,
 		federationLease:     &federationRunnerLeaseState{},
-		federationLockSlots: make(chan struct{}, federationLockMaxOpenConns),
+		federationLockSlots: make(chan struct{}, pools.federationLockMaxOpen),
 		relayHistoryCache:   newRelayHistoryValidationCache(),
 	}
 	if bypassLifecycle {
@@ -171,14 +190,23 @@ func openInternal(
 		return nil, err
 	}
 	s.installedFreshSchema = installedFresh
-	s.idempotencyDB = newPostgresPool(*connConfig, idempotencyMaxOpenConns, idempotencyMaxIdleConns)
+	s.idempotencyDB = newPostgresPool(*connConfig, pools.idempotencyMaxOpen, pools.idempotencyMaxIdle)
 	if err := s.idempotencyDB.PingContext(ctx); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("ping postgres idempotency coordinator: %w", err)
 	}
+	s.eventClockDB = newPostgresPool(*connConfig, eventClockMaxOpenConns, eventClockMaxIdleConns)
+	if err := s.eventClockDB.PingContext(ctx); err != nil {
+		_ = s.Close()
+		return nil, fmt.Errorf("ping postgres event clock reader: %w", err)
+	}
 	s.federationLockDB = newPostgresPool(
-		*connConfig, federationLockMaxOpenConns, federationLockMaxIdleConns,
+		*connConfig, pools.federationLockMaxOpen, pools.federationLockMaxIdle,
 	)
+	// Opened lazily: only a serving hub listens or publishes poll wakeups.
+	s.pollWakeDB = newPostgresPool(*connConfig, pollWakeMaxOpenConns, pollWakeMaxOpenConns)
+	// The store owns this context's lifetime; Close cancels it.
+	s.pollWakeCtx, s.stopPollWake = context.WithCancel(context.Background())
 	if err := s.federationLockDB.PingContext(ctx); err != nil {
 		_ = s.Close()
 		return nil, fmt.Errorf("ping postgres federation lock coordinator: %w", err)
@@ -200,8 +228,11 @@ func openInternal(
 	return s, nil
 }
 
+// wrapPostgresConnector lets a test observe the statements every pool runs.
+var wrapPostgresConnector = func(connector driver.Connector) driver.Connector { return connector }
+
 func newPostgresPool(connConfig pgx.ConnConfig, maxOpen, maxIdle int) *sql.DB {
-	pool := sql.OpenDB(stdlib.GetConnector(connConfig))
+	pool := sql.OpenDB(wrapPostgresConnector(stdlib.GetConnector(connConfig)))
 	pool.SetMaxOpenConns(maxOpen)
 	pool.SetMaxIdleConns(maxIdle)
 	pool.SetConnMaxIdleTime(defaultConnMaxIdleTime)
@@ -469,9 +500,11 @@ func recordSchemaVersion(ctx context.Context, tx *sql.Tx, version int, source st
 	return nil
 }
 
+const schemaMigrationLockKey = "kata:pgstore:migrations"
+
 func acquireSchemaMigrationLock(ctx context.Context, tx *sql.Tx) error {
 	_, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('kata:pgstore:migrations', 0))`)
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, schemaMigrationLockKey)
 	return err
 }
 

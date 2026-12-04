@@ -51,6 +51,7 @@ func (m Model) recordUndoAttempt(mut mutationDoneMsg) Model {
 		m.undoHistory.clear(attempt.boundary)
 	case mut.err == nil && attempt.entry != nil:
 		m.advanceMutationEpoch()
+		m.rebasePeerUndoRevision(*attempt.entry, attempt.entry.after.Revision-attempt.entry.before.Revision)
 		m.undoHistory.push(*attempt.entry)
 	}
 	return m
@@ -276,7 +277,7 @@ func (m Model) undoNotice(message string, level toastLevel) (Model, tea.Cmd) {
 
 func (m Model) openUndoCloseForm() Model {
 	entry := m.undoHistory.entries[len(m.undoHistory.entries)-1]
-	m = m.openCloseForm(formTarget{projectID: entry.projectID, issueShortID: entry.uid, origin: "undo"})
+	m = m.openCloseForm(formTarget{projectID: entry.projectID, issueShortID: entry.uid, origin: "undo"}, entry.after.attachments())
 	m.undoCloseEntryID = entry.id
 	m.input.title = "undo reopen — complete as done"
 	for i := range m.input.fields {
@@ -313,15 +314,54 @@ func (m Model) dispatchUndoEvidenceClose(in CloseInput) (Model, tea.Cmd) {
 	}
 }
 
+func undoExpectedRevision(entry undoEntry) (int64, bool) {
+	switch entry.kind {
+	case "close", "reopen", "owner.assign", "dates":
+		return entry.revision + 1, true
+	case "priority.set", "label.add", "label.remove", "link.add":
+		delta := entry.after.Revision - entry.before.Revision
+		return entry.revision + delta, delta == 0 || delta == 1
+	default:
+		return entry.revision, true
+	}
+}
+
+func linkPeerUID(entry undoEntry) string {
+	if entry.link == nil {
+		return ""
+	}
+	if entry.link.From.UID == entry.uid {
+		return entry.link.To.UID
+	}
+	if entry.link.To.UID == entry.uid {
+		return entry.link.From.UID
+	}
+	return ""
+}
+
+func (m *Model) rebasePeerUndoRevision(entry undoEntry, delta int64) {
+	if entry.kind != "link.add" || delta != 1 {
+		return
+	}
+	peerUID := linkPeerUID(entry)
+	if peerUID == "" || peerUID == entry.uid {
+		return
+	}
+	for i := len(m.undoHistory.entries) - 1; i >= 0; i-- {
+		older := &m.undoHistory.entries[i]
+		if older.instanceUID == entry.instanceUID && older.uid == peerUID {
+			older.revision += delta
+			return
+		}
+	}
+}
+
 func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *MutationResp) {
 	if resp == nil || resp.Issue == nil {
 		return
 	}
-	wantRevision := entry.revision
-	if entry.kind == "close" || entry.kind == "reopen" || entry.kind == "owner.assign" || entry.kind == "dates" {
-		wantRevision++
-	}
-	if resp.Issue.Revision != wantRevision {
+	wantRevision, ok := undoExpectedRevision(entry)
+	if !ok || resp.Issue.Revision != wantRevision {
 		return
 	}
 	for i := range m.undoHistory.entries {
@@ -330,4 +370,5 @@ func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *MutationResp) {
 			older.revision = resp.Issue.Revision
 		}
 	}
+	m.rebasePeerUndoRevision(entry, resp.Issue.Revision-entry.revision)
 }

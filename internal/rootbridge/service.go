@@ -59,20 +59,21 @@ func NewServiceWithEventSink(
 	reconcile ImmediateClaimedReconcileFunc,
 	eventSink func(db.Event),
 ) *Service {
-	return NewServiceWithEventSinkAndDefaultTimezone(store, registry, reconcile, eventSink, "")
+	return NewServiceWithEventSinkAndDefaultTimezone(store, registry, reconcile, eventSink, nil)
 }
 
 // NewServiceWithEventSinkAndDefaultTimezone constructs the lifecycle service
-// with the daemon's civil-time fallback for planning-field synchronization.
+// with the daemon's civil-time fallback for planning-field synchronization,
+// read at each operation. Nil means UTC.
 func NewServiceWithEventSinkAndDefaultTimezone(
 	store db.Storage,
 	registry *Registry,
 	reconcile ImmediateClaimedReconcileFunc,
 	eventSink func(db.Event),
-	defaultTimezone string,
+	defaultTimezone func() string,
 ) *Service {
 	codecs := fieldCodecs
-	if strings.TrimSpace(defaultTimezone) != "" {
+	if defaultTimezone != nil {
 		codecs = fieldCodecsForTimezone(defaultTimezone)
 	}
 	return &Service{
@@ -669,18 +670,12 @@ func (s *Service) ResolveFieldConflict(
 		return resolved, events, ErrFieldConflictChanged
 	}
 	selected := storedKata
-	coordinatedTimezone := ""
 	if use == "external" {
 		selected = storedExternal
-		coordinatedTimezone = coordinatedConflictTimezone(
-			s.fieldCodecs, issue, mapping, claimedMappings, claimedStates, selected,
-		)
 	}
 	kataCandidateStable := fieldValuesEqual(kataValue, storedKata)
 	if use == "external" && !kataCandidateStable {
-		kataCandidateStable = fieldValuesEqual(kataValue, selected) || coordinatedConflictKataDriftAllowed(
-			s.fieldCodecs, issue, mapping, claimedMappings, claimedStates, storedKata, kataValue, storedExternal,
-		)
+		kataCandidateStable = fieldValuesEqual(kataValue, selected)
 	}
 	externalCandidateStable := fieldValuesEqual(externalValue, storedExternal)
 	if use == "kata" && !externalCandidateStable {
@@ -691,7 +686,7 @@ func (s *Service) ResolveFieldConflict(
 	}
 	projected := issue
 	if !fieldValuesEqual(kataValue, selected) {
-		patch, patchErr := kataPatchWithCoordinatedTimezone(codec, issue, selected, coordinatedTimezone)
+		patch, patchErr := codec.KataPatch(issue, selected)
 		if patchErr != nil {
 			return resolved, events, patchErr
 		}
@@ -761,104 +756,6 @@ func (s *Service) ResolveFieldConflict(
 	s.emitEvents(resolvedEvent)
 	events = append(events, resolvedEvent)
 	return resolved, events, nil
-}
-
-func coordinatedConflictTimezone(
-	codecs map[string]FieldCodec,
-	issue db.Issue,
-	mapping db.ExternalFieldMapping,
-	mappings []db.ExternalFieldMapping,
-	states []db.ExternalFieldState,
-	selected connector.FieldValue,
-) string {
-	if selected.Kind != fieldKindLocalDateTime || selected.Timezone == "" {
-		return ""
-	}
-	codec, ok := codecs[mapping.KataField]
-	if !ok {
-		return ""
-	}
-	current, err := readCanonicalKataField(codec, issue, mapping)
-	if err != nil || current.Kind != fieldKindLocalDateTime || current.Timezone == selected.Timezone {
-		return ""
-	}
-	stateByMapping := make(map[int64]db.ExternalFieldState, len(states))
-	for _, state := range states {
-		stateByMapping[state.MappingID] = state
-	}
-	foundSibling := false
-	for _, sibling := range mappings {
-		if !sibling.Active || sibling.ID == mapping.ID {
-			continue
-		}
-		siblingCodec, ok := codecs[sibling.KataField]
-		if !ok {
-			return ""
-		}
-		siblingKata, err := readCanonicalKataField(siblingCodec, issue, sibling)
-		if err != nil || siblingKata.Kind != fieldKindLocalDateTime || siblingKata.Timezone != current.Timezone {
-			return ""
-		}
-		siblingState, ok := stateByMapping[sibling.ID]
-		if !ok || !siblingState.Conflicted {
-			return ""
-		}
-		siblingExternal, ok, err := decodeCanonicalStoredFieldValue(siblingState.ConflictExternal, sibling)
-		if err != nil || !ok || siblingExternal.Kind != fieldKindLocalDateTime || siblingExternal.Timezone != selected.Timezone {
-			return ""
-		}
-		foundSibling = true
-	}
-	if !foundSibling {
-		return ""
-	}
-	return selected.Timezone
-}
-
-func coordinatedConflictKataDriftAllowed(
-	codecs map[string]FieldCodec,
-	issue db.Issue,
-	mapping db.ExternalFieldMapping,
-	mappings []db.ExternalFieldMapping,
-	states []db.ExternalFieldState,
-	storedKata connector.FieldValue,
-	currentKata connector.FieldValue,
-	selectedExternal connector.FieldValue,
-) bool {
-	if storedKata.Kind != fieldKindLocalDateTime || currentKata.Kind != fieldKindLocalDateTime ||
-		selectedExternal.Kind != fieldKindLocalDateTime || storedKata.Value != currentKata.Value ||
-		storedKata.Timezone == currentKata.Timezone || currentKata.Timezone != selectedExternal.Timezone {
-		return false
-	}
-	stateByMapping := make(map[int64]db.ExternalFieldState, len(states))
-	for _, state := range states {
-		stateByMapping[state.MappingID] = state
-	}
-	foundSibling := false
-	for _, sibling := range mappings {
-		if !sibling.Active || sibling.ID == mapping.ID {
-			continue
-		}
-		siblingCodec, ok := codecs[sibling.KataField]
-		if !ok {
-			return false
-		}
-		siblingKata, err := readCanonicalKataField(siblingCodec, issue, sibling)
-		if err != nil || siblingKata.Kind != fieldKindLocalDateTime || siblingKata.Timezone != selectedExternal.Timezone {
-			return false
-		}
-		siblingState, ok := stateByMapping[sibling.ID]
-		if !ok || siblingState.Conflicted {
-			return false
-		}
-		siblingBaseline, ok, err := decodeCanonicalStoredFieldValue(siblingState.Baseline, sibling)
-		if err != nil || !ok || siblingBaseline.Kind != fieldKindLocalDateTime ||
-			siblingBaseline.Timezone != selectedExternal.Timezone || !fieldValuesEqual(siblingBaseline, siblingKata) {
-			return false
-		}
-		foundSibling = true
-	}
-	return foundSibling
 }
 
 func (s *Service) requireInstance(id string) (Instance, error) {

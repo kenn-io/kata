@@ -43,7 +43,7 @@ func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.E
 		args = append(args, p.ThroughID)
 	}
 	if p.IssueUID != "" {
-		conds = append(conds, db.FederationReadIssueUIDExpr(false)+" = ?")
+		conds = append(conds, "e.issue_uid = ?")
 		args = append(args, p.IssueUID)
 	}
 	if len(p.Types) > 0 {
@@ -167,6 +167,38 @@ func eventsByUIDs(ctx context.Context, q interface {
 			args = append(args, uid)
 		}
 		query := eventSelect + ` WHERE e.project_id = ? AND e.uid IN (?` + strings.Repeat(",?", len(chunk)-1) + `)`
+		if err := scanEventsByUID(ctx, q, query, args, found); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]db.Event, 0, len(uids))
+	for _, uid := range uids {
+		event, ok := found[uid]
+		if !ok {
+			return nil, db.ErrNotFound
+		}
+		out = append(out, event)
+	}
+	return out, nil
+}
+
+// eventsByUIDsAnyProject resolves stored event UIDs across project boundaries.
+// Pulled pages for a destination project can carry foreign-project envelopes
+// stored under their source project ID.
+func eventsByUIDsAnyProject(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, uids []string) ([]db.Event, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	found := make(map[string]db.Event, len(uids))
+	for chunk := range slices.Chunk(uids, eventsByUIDsChunk) {
+		args := make([]any, 0, len(chunk))
+		for _, uid := range chunk {
+			args = append(args, uid)
+		}
+		//nolint:gosec // Only generated ? placeholders enter SQL; UIDs are bound.
+		query := eventSelect + ` WHERE e.uid IN (?` + strings.Repeat(",?", len(chunk)-1) + `)`
 		if err := scanEventsByUID(ctx, q, query, args, found); err != nil {
 			return nil, err
 		}

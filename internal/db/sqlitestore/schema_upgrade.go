@@ -8,22 +8,34 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// inPlaceUpgrades add canonical tables, then canonical indexes. A table is
-// added only when it starts empty, so no existing row needs converting.
+// inPlaceUpgrades run additive statements, drop retired indexes, then add
+// canonical tables and indexes. A table is added only when it starts empty, so no existing row
+// needs converting. An index that a later step drops is no longer canonical,
+// so an upgrade that runs both steps never creates it.
 var inPlaceUpgrades = []struct {
-	From, To int
-	Tables   []string
-	Indexes  []string
+	From, To    int
+	Tables      []string
+	Indexes     []string
+	DropIndexes []string
+	Statements  []string
 }{
-	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}},
-	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}},
-	{43, 44, nil, []string{"idx_events_reset_from"}},
-	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}},
-	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}},
-	{46, 47, nil, []string{"idx_issues_ready_updated"}},
-	{47, 48, nil, []string{"idx_events_moved_from_id"}},
-	{48, 49, nil, []string{"idx_events_cron_run_uid"}},
-	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}},
+	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil, nil},
+	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil, nil},
+	{43, 44, nil, []string{"idx_events_reset_from"}, nil, nil},
+	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}, nil, nil},
+	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}, nil, nil},
+	{46, 47, nil, []string{"idx_issues_ready_updated"}, nil, nil},
+	{47, 48, nil, []string{"idx_events_moved_from_id"}, nil, nil},
+	{48, 49, nil, []string{"idx_events_cron_run_uid"}, nil, nil},
+	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}, nil, nil},
+	{50, 51, nil, []string{"idx_events_issue_uid_id"}, []string{"idx_events_resolved_issue_uid"}, nil},
+	{51, 52, nil, nil, nil, nil},
+	{52, 53, nil, []string{"idx_events_project_moves"}, nil, nil},
+	{53, 54, nil, nil, nil, nil},
+	{54, 55, nil, nil, nil, nil},
+	{55, 56, nil, nil, nil, nil},
+	{56, 57, nil, nil, nil, []string{`ALTER TABLE pending_claim_requests ADD COLUMN accepted_upstream INTEGER NOT NULL DEFAULT 0`, `UPDATE pending_claim_requests SET accepted_upstream = 1 WHERE last_attempt_at IS NOT NULL AND rejected_at IS NULL AND resolved_at IS NULL`}},
+	{57, 58, nil, nil, nil, []string{`UPDATE pending_claim_requests SET rejected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = 'set aside at upgrade' WHERE rejected_at IS NULL AND resolved_at IS NULL`}},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -43,8 +55,7 @@ func UpgradesInPlace(version int) bool {
 	return version == current
 }
 
-// UpgradeInPlace adds canonical tables and indexes and stamps their version
-// atomically.
+// UpgradeInPlace applies the registered changes and stamps their version atomically.
 // The caller must hold the source's cutover lock.
 func UpgradeInPlace(ctx context.Context, path string) error {
 	sdb, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_txlock=immediate&_pragma=busy_timeout(%d)", sqliteURIPath(path), sqliteBusyTimeout.Milliseconds()))
@@ -73,9 +84,34 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		if err != nil {
 			return err
 		}
+		// retired holds every index any remaining step drops, regardless of
+		// order. This assumes no step re-adds a name an earlier step dropped;
+		// such a step would be skipped here and the index never created.
+		retired := map[string]bool{}
+		for _, step := range inPlaceUpgrades {
+			if step.From >= version {
+				for _, name := range step.DropIndexes {
+					retired[name] = true
+				}
+			}
+		}
+		skipped := map[string]bool{}
 		for _, step := range inPlaceUpgrades {
 			if step.From < version {
 				continue
+			}
+			for _, statement := range step.Statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
+				}
+			}
+			for _, name := range step.DropIndexes {
+				if skipped[name] {
+					continue
+				}
+				if _, err := tx.ExecContext(ctx, `DROP INDEX `+name); err != nil {
+					return fmt.Errorf("drop index %s: %w", name, err)
+				}
 			}
 			for _, name := range step.Tables {
 				ddl, ok := tables[name]
@@ -87,6 +123,10 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 				}
 			}
 			for _, name := range step.Indexes {
+				if retired[name] {
+					skipped[name] = true
+					continue
+				}
 				ddl, ok := indexes[name]
 				if !ok {
 					return fmt.Errorf("canonical index %s is missing", name)

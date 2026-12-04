@@ -43,6 +43,7 @@ const (
 // *sql.DB. Each method that lands a real query gets added here, and
 // the generator's output for that method disappears on the next regenerate.
 var alreadyImplemented = map[string]bool{
+	"FormerInstanceUIDs":               true,
 	"DispatchRecurringCron":            true, // cron.go
 	"ListRecurringCronJobs":            true, // cron.go
 	"ActivateMCPEventSubscription":     true, // mcp_event_subscriptions.go
@@ -86,6 +87,7 @@ var alreadyImplemented = map[string]bool{
 	"PutCronWorkflow":     true,
 	"CronJob":             true,
 	"CronWorkflow":        true,
+	"CronWorkflowMetadata": true,
 	"ListCronJobs":        true,
 	"ListCronWorkflows":   true,
 	"ExportCronJobs":      true,
@@ -109,6 +111,8 @@ var alreadyImplemented = map[string]bool{
 	"AttributionReceiptsAfter": true, // federation_provenance.go
 	"ExportAttribution":        true, // federation_provenance.go
 
+	"ReplaceFederationBoundActorWhenSettled": true, // federation_control.go
+
 	"CreateTeam":                           true, // project_access.go
 	"TeamByUID":                            true, // project_access.go
 	"ListTeams":                            true, // project_access.go
@@ -119,8 +123,11 @@ var alreadyImplemented = map[string]bool{
 	"ProjectAccessPolicy":                  true, // project_access.go
 	"SetProjectAccessPolicy":               true, // project_access.go
 	"AccessibleProjectUIDs":                true, // project_access.go
+	"ProjectAccessibleToActor":             true, // project_access.go
+	"AnonymousProjectAccess":               true, // project_access.go
 	"AnonymousAccessibleProjectUIDs":       true, // project_access.go
 	"ProjectAccessRevision":                true, // project_access.go
+	"ProjectByUIDTx":                       true, // projects.go
 	"ProjectAccessTransactionFence":        true, // project_access.go
 	"ExportProjectAccess":                  true, // project_access.go
 	"ApplyExternalFieldProjection":         true, // external_roots.go
@@ -129,6 +136,9 @@ var alreadyImplemented = map[string]bool{
 	"AdoptProjectIntoFederation":           true, // federation_adoption.go
 	"AdvanceFederationPullCursor":          true, // federation_control.go
 	"AdvanceFederationPushCursor":          true, // federation_control.go
+	"AcknowledgeFederationPush":            true, // federation_control.go
+	"AcknowledgeFederationPushEvents":      true, // federation_control.go
+	"IsFederationEventAcknowledged":        true, // federation_control.go
 	"AuthorizeFederationToken":             true, // federation_control.go
 	"ClearFederationSyncError":             true, // federation_control.go
 	"CountActiveFederationEnrollments":     true, // federation_control.go
@@ -136,14 +146,21 @@ var alreadyImplemented = map[string]bool{
 	"CreateProjectFederationEnrollment":    true, // federation_control.go
 	"RotateFederationEnrollment":           true, // federation_control.go
 	"EnableFederationPush":                 true, // federation_control.go
+	"DisableFederationPushWhenSettled":     true, // federation_control.go
 	"EnableProjectFederation":              true, // federation_projection.go
 	"ExportFederationBindings":             true, // export.go
+	"KeepFederationEventLocal":             true, // federation_control.go
+	"KeepFederationDependentLocal":         true, // federation_control.go
+	"KeepFederationCommentDependentLocal":  true, // federation_control.go
+	"HasKeptFederationEvents":              true, // federation_control.go
+	"FederationKeptIssue":                  true, // federation_control.go
 	"ExportFederationEnrollments":          true, // export.go
 	"ExportFederationQuarantine":           true, // export.go
 	"ExportFederationSyncStatus":           true, // export.go
 	"FederationBindingByProject":           true, // federation_control.go
 	"FederationEnrollmentTransactionFence": true, // federation_control.go
 	"FederationSyncStatusByProject":        true, // federation_control.go
+	"FinishClaimCleanup":                   true, // claims_pending.go
 	"FindActiveFederationEnrollment":       true, // federation_control.go
 	"ListFederationBindings":               true, // federation_control.go
 	"ListFederationSpokeNames":             true, // spoke_names.go
@@ -156,6 +173,7 @@ var alreadyImplemented = map[string]bool{
 	"RecordFederationSyncError":            true, // federation_control.go
 	"RecordFederationSyncPullStarted":      true, // federation_control.go
 	"RecordFederationSyncPullSuccess":      true, // federation_control.go
+	"RecordFederationHeldPullSuccess":      true, // federation_control.go
 	"RecordFederationSyncPushStarted":      true, // federation_control.go
 	"RecordFederationSyncPushSuccess":      true, // federation_control.go
 	"RecordFederationSyncReset":            true, // federation_control.go
@@ -169,12 +187,15 @@ var alreadyImplemented = map[string]bool{
 	"AliasByIdentity":                      true, // aliases.go
 	"AddLabel":                             true, // labels.go
 	"AddLabelAndEvent":                     true, // labels.go
+	"ClaimCleanupRequests":                 true, // claims_pending.go
 	"AcquireClaim":                         true, // claims_core.go
 	"AcquireIdempotencyLock":               true, // idempotency_lock.go
 	"ApplyClaimStatus":                     true, // claims_pending.go
 	"ApplyExternalRootProjection":          true, // external_roots.go
 	"AttachAlias":                          true, // aliases.go
+	"BatchProjectAliases":                  true, // aliases.go
 	"BatchProjectStats":                    true, // project_lifecycle.go
+	"ChangeLabelsAndEvents":                true, // labels.go
 	"ChildrenOfIssue":                      true, // relationship_queries.go
 	"ClaimIssueSyncBinding":                true, // issue_sync.go
 	"ClaimExternalRootBinding":             true, // external_roots.go
@@ -266,6 +287,7 @@ var alreadyImplemented = map[string]bool{
 	"IngestFederationEvents":               true, // federation_ingest.go
 	"InsertRemoteEvent":                    true, // federation_events.go
 	"InsertRemoteEvents":                   true, // federation_events.go
+	"IsFederationRetainedProject":          true, // projects.go
 	"IssueByID":                            true, // issues.go
 	"IssueByShortID":                       true, // issues.go
 	"IssueByUID":                           true, // issues.go
@@ -312,6 +334,7 @@ var alreadyImplemented = map[string]bool{
 	"MaxFederationBaselineEventID":         true, // events.go
 	"MaxLocalOriginEventID":                true, // events.go
 	"MarkClaimStatusRefreshError":          true, // claims_pending.go
+	"MarkPendingClaimAccepted":             true, // claims_pending.go
 	"MarkPendingClaimAttempt":              true, // claims_pending.go
 	"MaterializeNext":                      true, // recurrences.go
 	"MergeProjects":                        true, // project_merge.go
@@ -359,6 +382,7 @@ var alreadyImplemented = map[string]bool{
 	"RenameProjectAndEvent":                true, // projects.go
 	"RelationshipsByIssues":                true, // relationship_queries.go
 	"ReopenIssue":                          true, // issue_lifecycle.go
+	"ReopenIssueGuarded":                   true, // issue_lifecycle.go
 	"ResolveAPIToken":                      true, // tokens.go
 	"ResolveExternalFieldConflict":         true, // external_roots.go
 	"ResolvePendingClaim":                  true, // claims_pending.go
@@ -384,8 +408,10 @@ var alreadyImplemented = map[string]bool{
 	"UnresolvedClaimViolationsForIssue":    true, // claim_violations.go
 	"UnresolvedClaimViolationsForProject":  true, // claim_violations.go
 	"UpdateOwner":                          true, // issue_lifecycle.go
+	"UpdateOwnerGuarded":                   true, // issue_lifecycle.go
 	"UnassignOwner":                        true, // issue_lifecycle.go
 	"UpdatePriority":                       true, // issue_lifecycle.go
+	"UpdatePriorityGuarded":                true, // issue_lifecycle.go
 	"UpsertClaimCache":                     true, // claims_pending.go
 	"UpsertImportMapping":                  true, // import_mappings.go
 	"UpsertExternalCommentProjection":      true, // external_roots.go

@@ -26,6 +26,7 @@ type EmbeddingArtifactStorage interface {
 	RetainEmbeddingArtifact(context.Context, embedding.EmbeddingArtifact) (bool, error)
 	StoredEmbeddingArtifact(context.Context, string, string) (embedding.EmbeddingArtifact, error)
 	EmbeddingArtifactManifests(context.Context, string, int) ([]embedding.ArtifactManifest, error)
+	EmbeddingArtifactCandidates(context.Context, embedding.ArtifactIdentity) iter.Seq2[embedding.ArtifactManifest, error]
 }
 
 // RelayArtifactStorage serves exact misses from already emitted artifact offers

@@ -23,8 +23,7 @@ type StreamKind string
 const (
 	// StreamKindEvent carries a durable event wakeup; Event is non-nil.
 	StreamKindEvent StreamKind = "event"
-	// StreamKindReset carries a purge reset signal; ResetID is non-zero and
-	// Event is nil.
+	// StreamKindReset carries a reset signal; Event is nil.
 	StreamKindReset StreamKind = "reset"
 )
 
@@ -34,7 +33,7 @@ const (
 type StreamMsg struct {
 	Kind                StreamKind
 	Event               *db.Event // non-nil iff Kind == StreamKindEvent
-	ResetID             int64     // non-zero iff Kind == StreamKindReset
+	ResetID             int64     // reset cursor; 0 uses the stream's last cursor
 	ProjectID           int64     // 0 = cross-project; used for filter matching
 	movedFromProjectUID string
 }
@@ -55,8 +54,8 @@ func NewEventMsg(projectID int64, ev db.Event) StreamMsg {
 	return msg
 }
 
-// NewResetMsg builds a purge-reset envelope. Resets are terminal for an SSE
-// subscriber: the handler writes the frame and returns.
+// NewResetMsg builds a reset envelope. A zero resetAfterID uses the stream's
+// last cursor, which can also be zero. Resets are terminal for an SSE subscriber.
 func NewResetMsg(projectID, resetAfterID int64) StreamMsg {
 	return StreamMsg{Kind: StreamKindReset, ResetID: resetAfterID, ProjectID: projectID}
 }
@@ -68,9 +67,30 @@ type SubFilter struct {
 	// ProjectUID additionally matches moves departing this project, whose
 	// durable event and numeric ProjectID belong to the destination.
 	ProjectUID string
+	// Projects, when set, matches messages for any of these projects, a map of
+	// project ID to UID, each matched as ProjectID and ProjectUID are. It
+	// replaces those two fields.
+	Projects map[int64]string
 }
 
 func (f SubFilter) matches(msg StreamMsg) bool {
+	if msg.Kind == StreamKindReset && msg.ProjectID == 0 {
+		return true
+	}
+	if f.Projects != nil {
+		if _, watched := f.Projects[msg.ProjectID]; watched {
+			return true
+		}
+		if msg.Kind != StreamKindEvent || msg.movedFromProjectUID == "" {
+			return false
+		}
+		for _, uid := range f.Projects {
+			if uid == msg.movedFromProjectUID {
+				return true
+			}
+		}
+		return false
+	}
 	if f.ProjectID == 0 {
 		return true
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/testenv"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
@@ -21,7 +22,7 @@ import (
 func TestMultiProjectListWithoutProjectReturnsBothProjects(t *testing.T) {
 	session, _ := connectMultiProjectServer(t, nil)
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.list", Arguments: map[string]any{"limit": 20}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_list", Arguments: map[string]any{"limit": 20}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	issues := result.StructuredContent.(map[string]any)["issues"].([]any)
@@ -34,7 +35,7 @@ func TestMultiProjectListWithoutProjectReturnsBothProjects(t *testing.T) {
 func TestMultiProjectReadyWithoutProjectReturnsBothProjects(t *testing.T) {
 	session, _ := connectMultiProjectServer(t, nil)
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.ready", Arguments: map[string]any{"limit": 20}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_ready", Arguments: map[string]any{"limit": 20}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	issues := result.StructuredContent.(map[string]any)["issues"].([]any)
@@ -44,7 +45,7 @@ func TestMultiProjectReadyWithoutProjectReturnsBothProjects(t *testing.T) {
 func TestMultiProjectIssueWritesRequireQualifiedReference(t *testing.T) {
 	session, requests := connectMultiProjectServer(t, nil)
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.claim", Arguments: map[string]any{"ref": "spk1"}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_claim", Arguments: map[string]any{"ref": "spk1"}})
 	require.NoError(t, err)
 	require.True(t, result.IsError)
 	require.Empty(t, *requests)
@@ -57,7 +58,7 @@ func TestMultiProjectCreateRequiresExplicitInScopeProject(t *testing.T) {
 		{"title": "Unscoped", "idempotency_key": "unscoped"},
 		{"project": "spoke-project", "title": "Bad relationship", "blocked_by": []any{"other-project#abcd"}, "idempotency_key": "outside"},
 	} {
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.create", Arguments: arguments})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_create", Arguments: arguments})
 		require.NoError(t, err)
 		require.True(t, result.IsError)
 	}
@@ -67,7 +68,7 @@ func TestMultiProjectCreateRequiresExplicitInScopeProject(t *testing.T) {
 func TestMultiProjectShowRoutesQualifiedReference(t *testing.T) {
 	session, requests := connectMultiProjectServer(t, nil)
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.show", Arguments: map[string]any{"ref": "hub-project#hbb1"}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_show", Arguments: map[string]any{"ref": "hub-project#hbb1"}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	require.Contains(t, *requests, "/api/v1/projects/2/issues/hbb1")
@@ -102,7 +103,7 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 			if status != "" {
 				arguments["status"] = status
 			}
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.search", Arguments: arguments})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: arguments})
 			require.NoError(t, err)
 			require.False(t, result.IsError)
 			hits := result.StructuredContent.(map[string]any)["results"].([]any)
@@ -112,27 +113,79 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 	}
 }
 
-func TestSearchFanoutReturnsNoPartialResultWhenOneProjectFails(t *testing.T) {
-	session, _ := connectMultiProjectServer(t, func(writer http.ResponseWriter, request *http.Request) bool {
-		if !strings.HasSuffix(request.URL.Path, "/search") {
-			return false
-		}
-		if strings.Contains(request.URL.Path, "/projects/2/") {
-			writer.WriteHeader(http.StatusServiceUnavailable)
-			writeJSON(writer, map[string]any{"status": 503, "error": map[string]any{"code": "unavailable", "message": "search unavailable"}})
-			return true
-		}
-		writeJSON(writer, map[string]any{
-			"query": "shared", "mode": "lexical",
-			"results": []any{map[string]any{"issue": issueJSON(1, "spoke-project", "spk1"), "score": 2.0, "matched_in": []string{"title"}}},
+func TestSearchFanoutWhenOneProjectFails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		code     string
+		message  string
+		allFail  bool
+		project  string
+		retained bool
+		empty    bool
+	}{
+		{name: "local unavailable", status: 503, code: "unavailable", message: "vector index unavailable", retained: true},
+		{name: "hub search failed", status: 503, code: "hub_search_failed", message: "invalid hub search response", retained: true},
+		{name: "hub unavailable", status: 503, code: "hub_unreachable", message: "hub unreachable: connection refused", retained: true},
+		{name: "retained semantic", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, retained: true},
+		{name: "retained hybrid", status: 400, message: `mode "hybrid" is unavailable: embeddings are not configured`, retained: true},
+		{name: "empty successful project", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, retained: true, empty: true},
+		{name: "other validation", status: 400, message: "invalid search"},
+		{name: "all missing embeddings", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, allFail: true},
+		{name: "single project missing embeddings", status: 400, message: `mode "semantic" is unavailable: embeddings are not configured`, project: "hub-project"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mode := "semantic"
+			if strings.Contains(tc.message, `mode "hybrid"`) {
+				mode = "hybrid"
+			}
+			session, _ := connectMultiProjectServer(t, func(writer http.ResponseWriter, request *http.Request) bool {
+				if !strings.HasSuffix(request.URL.Path, "/search") {
+					return false
+				}
+				if tc.allFail || strings.Contains(request.URL.Path, "/projects/2/") {
+					code := "validation"
+					if tc.code != "" {
+						code = tc.code
+					}
+					writer.WriteHeader(tc.status)
+					writeJSON(writer, map[string]any{"status": tc.status, "error": map[string]any{"code": code, "message": tc.message}})
+					return true
+				}
+				issue := issueJSON(1, "spoke-project", "spk1")
+				if tc.empty {
+					writeJSON(writer, map[string]any{"query": "shared", "mode": mode, "complete": true, "results": []any{}})
+					return true
+				}
+				writeJSON(writer, map[string]any{
+					"query": "shared", "mode": mode, "complete": true,
+					"results": []any{map[string]any{"issue": issue, "score": 0.9, "matched_in": []string{"semantic"}}},
+				})
+				return true
+			})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "shared", "mode": mode, "project": tc.project}})
+			require.NoError(t, err)
+			if !tc.retained {
+				require.True(t, result.IsError)
+				require.Nil(t, result.StructuredContent)
+				return
+			}
+			require.False(t, result.IsError, "%+v", result.Content)
+			output := result.StructuredContent.(map[string]any)
+			hits := output["results"].([]any)
+			if tc.empty {
+				require.Empty(t, hits)
+			} else {
+				require.Len(t, hits, 1)
+				hit := hits[0].(map[string]any)
+				issue := hit["issue"].(map[string]any)
+				require.Equal(t, "spoke-project#spk1", issue["qualified_ref"])
+			}
+			require.Equal(t, true, output["degraded"])
+			require.Equal(t, false, output["complete"])
+			require.Equal(t, "hub-project: "+tc.message, output["degraded_reason"])
 		})
-		return true
-	})
-
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.search", Arguments: map[string]any{"query": "shared"}})
-	require.NoError(t, err)
-	require.True(t, result.IsError)
-	require.Nil(t, result.StructuredContent)
+	}
 }
 
 func TestSchedulingAndForceInputsAreFirstClass(t *testing.T) {
@@ -164,6 +217,8 @@ func TestSchedulingMetadataAcceptsCivilTimeFormatsAndSomeday(t *testing.T) {
 		require.NoError(t, err, scheduledOn)
 		require.Equal(t, true, metadata["someday"])
 	}
+	_, err := createMetadata(CreateInput{Metadata: map[string]any{"work.attention": "working"}})
+	require.ErrorIs(t, err, metadata.ErrInvalidValue)
 
 	patch, err := editMetadata(EditInput{Metadata: map[string]any{"someday": nil}, ClearScheduledOn: true})
 	require.NoError(t, err)
@@ -192,7 +247,7 @@ func TestCreateRejectsNumericScheduleOffsetAndDedicatedCollision(t *testing.T) {
 		{"title": "Collision", "scheduled_on": "2026-09-01", "metadata": map[string]any{"scheduled_on": "2026-09-02"}, "idempotency_key": "collision"},
 		{"title": "Bad zone", "timezone": "Not/AZone", "idempotency_key": "bad-zone"},
 	} {
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.create", Arguments: arguments})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_create", Arguments: arguments})
 		require.NoError(t, err)
 		require.True(t, result.IsError, "%s", mustJSON(t, result))
 	}
@@ -211,7 +266,7 @@ func TestCreateSendsSchedulingSomedayAndForceNew(t *testing.T) {
 	require.NoError(t, err)
 	session := connectTestServerWithClient(t, client)
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.create", Arguments: map[string]any{
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
 		"title": "Timed work", "scheduled_on": "2026-09-01T15:00", "timezone": "America/Los_Angeles",
 		"metadata": map[string]any{"someday": true}, "force_new": true, "idempotency_key": "timed-work",
 	}})
@@ -239,7 +294,7 @@ func TestEditSchedulingClearUsesOneMetadataPatch(t *testing.T) {
 	require.NoError(t, err)
 	session := connectTestServerWithClient(t, client)
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.edit", Arguments: map[string]any{
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_edit", Arguments: map[string]any{
 		"ref": "abc1", "scheduled_on": "2026-09-01T22:00:00Z", "clear_timezone": true,
 	}})
 	require.NoError(t, err)
@@ -266,7 +321,7 @@ func TestForceClaimReportsPreviousOwner(t *testing.T) {
 	require.NoError(t, err)
 	session := connectTestServerWithClient(t, client)
 
-	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.claim", Arguments: map[string]any{"ref": "abc1", "force": true}})
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_claim", Arguments: map[string]any{"ref": "abc1", "force": true}})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
 	require.Equal(t, "other-agent", result.StructuredContent.(map[string]any)["previous_owner"])
@@ -287,7 +342,7 @@ func TestClaimReportsAssignmentExpiry(t *testing.T) {
 	session := connectTestServerWithClient(t, client)
 
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{
-		Name: "kata.claim", Arguments: map[string]any{"ref": "abc1", "ttl_seconds": 3600},
+		Name: "kata_claim", Arguments: map[string]any{"ref": "abc1", "ttl_seconds": 3600},
 	})
 	require.NoError(t, err)
 	require.False(t, result.IsError, "%s", mustJSON(t, result))
@@ -325,7 +380,7 @@ func TestClaimForwardsTTLAndIfUnowned(t *testing.T) {
 	session := connectTestServerWithClient(t, client)
 
 	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{
-		Name: "kata.claim",
+		Name: "kata_claim",
 		Arguments: map[string]any{
 			"ref": "abc1", "if_unowned": true, "ttl_seconds": 7200,
 		},
@@ -343,7 +398,7 @@ func TestClaimRejectsOutOfRangeTTL(t *testing.T) {
 	session := connectTestServer(t)
 	for _, ttl := range []int{59, 86401} {
 		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{
-			Name: "kata.claim", Arguments: map[string]any{"ref": "abc1", "ttl_seconds": ttl},
+			Name: "kata_claim", Arguments: map[string]any{"ref": "abc1", "ttl_seconds": ttl},
 		})
 		require.NoError(t, err)
 		assert.True(t, result.IsError, "ttl=%d result=%s", ttl, mustJSON(t, result))
@@ -450,14 +505,14 @@ func TestSearchEmptyMultiWordHints(t *testing.T) {
 	require.NoError(t, err)
 	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"})
 	want := []any{map[string]any{"code": "every_word_required", "message": "no issue contains every word; search again with fewer words"}}
-	assert.Equal(t, want, callWorkflowTool(t, session, "kata.search", map[string]any{"query": "paginate inventory"})["hints"])
+	assert.Equal(t, want, callWorkflowTool(t, session, "kata_search", map[string]any{"query": "paginate inventory"})["hints"])
 
-	single := callWorkflowTool(t, session, "kata.search", map[string]any{"query": "absent"})
+	single := callWorkflowTool(t, session, "kata_search", map[string]any{"query": "absent"})
 	assert.Empty(t, single["results"])
 	assert.NotContains(t, single, "hints")
 
 	page := map[string]any{"query": "inventory export", "mode": "lexical", "project": "example-project", "limit": 1}
-	first := callWorkflowTool(t, session, "kata.search", page)
+	first := callWorkflowTool(t, session, "kata_search", page)
 	require.Len(t, first["results"], 1)
 	require.NotEmpty(t, first["next_cursor"])
 	for _, id := range ids {
@@ -465,7 +520,7 @@ func TestSearchEmptyMultiWordHints(t *testing.T) {
 		require.NoError(t, err)
 	}
 	page["cursor"] = first["next_cursor"]
-	continued := callWorkflowTool(t, session, "kata.search", page)
+	continued := callWorkflowTool(t, session, "kata_search", page)
 	assert.Empty(t, continued["results"])
 	assert.NotContains(t, continued, "hints")
 }
@@ -475,7 +530,7 @@ func TestSearchEmptyCatalogHasNoEveryWordHint(t *testing.T) {
 	client, err := kataclient.NewWithHTTPClient(env.URL, env.HTTP)
 	require.NoError(t, err)
 	session := connectTestServerWithOptions(t, Options{Client: client, Scope: NewAllScope(), Actor: "example-agent", Version: "test"})
-	out := callWorkflowTool(t, session, "kata.search", map[string]any{"query": "paginate inventory"})
+	out := callWorkflowTool(t, session, "kata_search", map[string]any{"query": "paginate inventory"})
 	assert.Empty(t, out["results"])
 	assert.NotContains(t, out, "hints")
 }

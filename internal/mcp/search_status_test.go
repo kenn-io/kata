@@ -35,7 +35,7 @@ func TestMCPSearchStatusCompatibilityAndForwarding(t *testing.T) {
 			client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
 			require.NoError(t, err)
 			session := connectTestServerWithClient(t, client)
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.search", Arguments: map[string]any{"query": "work", "status": "closed", "limit": 3, "labels": []string{"bug"}}})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "work", "status": "closed", "limit": 3, "labels": []string{"bug"}}})
 			require.NoError(t, err)
 			if version == "0.20.0" {
 				require.False(t, result.IsError, "%s", mustJSON(t, result))
@@ -63,7 +63,7 @@ func TestMCPSearchStatusRejectsInvalidExplicitValues(t *testing.T) {
 	require.NoError(t, err)
 	session := connectTestServerWithClient(t, client)
 	for _, status := range []string{"", " ", "OPEN", "all", "pending"} {
-		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata.search", Arguments: map[string]any{"query": "work", "status": status}})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_search", Arguments: map[string]any{"query": "work", "status": status}})
 		require.NoError(t, err)
 		require.True(t, result.IsError, "status=%q", status)
 	}

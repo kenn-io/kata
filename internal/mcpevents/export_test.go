@@ -3,6 +3,7 @@ package mcpevents
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"time"
 )
 
@@ -55,9 +56,6 @@ func padID(id int64) string {
 	return string(out)
 }
 
-// PadID renders an event id as a seven digit ULID tail for fixtures.
-var PadID = padID
-
 // EffectiveRenewInterval reports the renew interval a service built from cfg
 // would use, with the constants that bound it.
 func EffectiveRenewInterval(cfg ServiceConfig) (interval, ceiling time.Duration) {
@@ -66,3 +64,8 @@ func EffectiveRenewInterval(cfg ServiceConfig) (interval, ceiling time.Duration)
 
 // Rematch runs one rematch pass, as another daemon's worker would.
 func (s *Service) Rematch(ctx context.Context) error { return s.rematch(ctx) }
+
+// SetResolverForTest installs a resolver before a fixture starts serving calls.
+func (w *WebhookClient) SetResolverForTest(resolve func(context.Context, string, string) ([]netip.Addr, error)) {
+	w.resolve = resolve
+}

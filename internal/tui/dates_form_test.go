@@ -389,11 +389,12 @@ func TestDatesUndoRestoresDatesSetOnAnIssueWithNone(t *testing.T) {
 
 func TestDatesUndoRefusesWhenTheIssueMovedOn(t *testing.T) {
 	for _, tt := range []struct {
-		name  string
-		other map[string]string
+		name         string
+		other        map[string]string
+		wantConflict string
 	}{
-		{"the dates changed", map[string]string{"scheduled_on": "2026-12-25"}},
-		{"another key changed the revision", map[string]string{"example_note": "x"}},
+		{"the dates changed", map[string]string{"scheduled_on": "2026-12-25"}, "issue dates changed since the action"},
+		{"another key changed the revision", map[string]string{"example_note": "x"}, "issue changed since the action"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newDatesHarness(t, map[string]string{"scheduled_on": "2026-11-02"}, viewDetail)
@@ -407,7 +408,7 @@ func TestDatesUndoRefusesWhenTheIssueMovedOn(t *testing.T) {
 
 			assert.Equal(t, want, h.stored(), "the daemon is left as it is")
 			require.NotNil(t, h.m.toast)
-			assert.Contains(t, h.m.toast.text, "issue dates changed since the action")
+			assert.Contains(t, h.m.toast.text, tt.wantConflict)
 		})
 	}
 }

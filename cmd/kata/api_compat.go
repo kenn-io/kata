@@ -19,14 +19,20 @@ const (
 	apiVersionMoveDryRun                = "0.23.0"
 	apiVersionMoveSubtree               = "0.35.0"
 	apiVersionCloseTranscript           = "0.26.0"
+	apiVersionTranscriptSelection       = "0.52.0"
 	apiVersionOtherAgentCloseTranscript = "0.34.0"
 	apiVersionDocbankAttachmentLink     = "0.38.0"
+	apiVersionDocbankAttachmentReuse    = "0.47.0"
 	apiVersionDocbankKeyHealth          = "0.44.0"
+	apiVersionDocbankProbe              = "0.54.0"
+	apiVersionFederationProjectLookup   = "0.49.0"
 	apiVersionEffectiveCloseEventUID    = "0.40.0"
 	apiVersionCommentLinks              = "0.28.0"
+	apiVersionNotifyGuards              = "0.78.0"
 	apiVersionReadyAndSearchFilters     = "0.8.0"
 	apiVersionReadyPrioritySort         = "0.41.0"
 	apiVersionGlobalListFilters         = "0.9.0"
+	apiVersionDeleteReason              = "0.73.0"
 	// apiVersionMCPServer is the oldest daemon the native MCP server can
 	// drive: it pins relationship targets with to_project_uid and
 	// expected_project_uids and pages audit rows by event_id.

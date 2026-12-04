@@ -54,7 +54,7 @@ func TestInboxPagesPastOversizedImportedRequests(t *testing.T) {
 		if cursor != "" {
 			arguments["cursor"] = cursor
 		}
-		page := callAdministrationTool(t, session, "kata.inbox", arguments)
+		page := callAdministrationTool(t, session, "kata_inbox", arguments)
 		for _, raw := range page["requests"].([]any) {
 			got = append(got, raw.(map[string]any)["issue_uid"].(string))
 		}
@@ -85,7 +85,7 @@ func TestInboxPagesPastAnIssueWithAHugeBody(t *testing.T) {
 	for i, body := range []string{"short", strings.Repeat("a", 9<<20)} {
 		issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprint("Imported ", i), Body: body, Author: "importer"})
 		require.NoError(t, err)
-		callAdministrationTool(t, session, "kata.set_metadata", map[string]any{"ref": issue.ShortID, "patch": request})
+		callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": issue.ShortID, "patch": request})
 		want = append(want, issue.UID)
 	}
 
@@ -96,7 +96,7 @@ func TestInboxPagesPastAnIssueWithAHugeBody(t *testing.T) {
 		if cursor != "" {
 			arguments["cursor"] = cursor
 		}
-		page := callAdministrationTool(t, session, "kata.inbox", arguments)
+		page := callAdministrationTool(t, session, "kata_inbox", arguments)
 		for _, raw := range page["requests"].([]any) {
 			got = append(got, raw.(map[string]any)["issue_uid"].(string))
 		}
@@ -110,22 +110,22 @@ func TestInboxPagesPastAnIssueWithAHugeBody(t *testing.T) {
 func TestInboxPaginationPreservesEmptyCandidatePage(t *testing.T) {
 	session, _ := newCoordinationSession(t)
 	for i := range 25 {
-		created := callAdministrationTool(t, session, "kata.create", map[string]any{"title": fmt.Sprint("Attention issue ", i), "idempotency_key": fmt.Sprint("page-", i)})
+		created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": fmt.Sprint("Attention issue ", i), "idempotency_key": fmt.Sprint("page-", i)})
 		ref := created["issue"].(map[string]any)["ref"].(string)
 		from := "example-agent"
 		if i == 24 {
 			from = ""
 		}
-		callAdministrationTool(t, session, "kata.set_metadata", map[string]any{"ref": ref, "patch": map[string]any{notification.MetadataKey("reader/worker"): map[string]any{"from": from, "message": "Review"}}})
+		callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": ref, "patch": map[string]any{notification.MetadataKey("reader/worker"): map[string]any{"from": from, "message": "Review"}}})
 	}
-	first := callAdministrationTool(t, session, "kata.inbox", map[string]any{"for": "reader/worker", "limit": 1})
+	first := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "reader/worker", "limit": 1})
 	require.Empty(t, first["requests"])
 	cursor, ok := first["next_cursor"].(string)
 	require.True(t, ok, "an empty filtered page must preserve the candidate continuation")
 	seen := map[string]bool{}
 	for pages := 0; cursor != ""; pages++ {
 		require.Less(t, pages, 30)
-		page := callAdministrationTool(t, session, "kata.inbox", map[string]any{"for": "reader/worker", "limit": 3, "cursor": cursor})
+		page := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "reader/worker", "limit": 3, "cursor": cursor})
 		for _, raw := range page["requests"].([]any) {
 			item := raw.(map[string]any)
 			uid := item["issue_uid"].(string)
@@ -141,14 +141,14 @@ func TestInboxPaginationPreservesEmptyCandidatePage(t *testing.T) {
 func TestInboxCursorScopeMismatch(t *testing.T) {
 	session, _ := newCoordinationSession(t)
 	for i := range 2 {
-		created := callAdministrationTool(t, session, "kata.create", map[string]any{"title": fmt.Sprint("Request ", i), "idempotency_key": fmt.Sprint("scope-", i)})
+		created := callAdministrationTool(t, session, "kata_create", map[string]any{"title": fmt.Sprint("Request ", i), "idempotency_key": fmt.Sprint("scope-", i)})
 		ref := created["issue"].(map[string]any)["ref"].(string)
-		callAdministrationTool(t, session, "kata.set_metadata", map[string]any{"ref": ref, "patch": map[string]any{notification.MetadataKey("reader"): map[string]any{"from": "example-agent", "message": "Review"}}})
+		callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": ref, "patch": map[string]any{notification.MetadataKey("reader"): map[string]any{"from": "example-agent", "message": "Review"}}})
 	}
-	first := callAdministrationTool(t, session, "kata.inbox", map[string]any{"for": "reader", "limit": 1})
+	first := callAdministrationTool(t, session, "kata_inbox", map[string]any{"for": "reader", "limit": 1})
 	cursor, ok := first["next_cursor"].(string)
 	require.True(t, ok)
-	callToolError(t, session, "kata.inbox", map[string]any{"for": "reader/other", "limit": 1, "cursor": cursor})
+	callToolError(t, session, "kata_inbox", map[string]any{"for": "reader/other", "limit": 1, "cursor": cursor})
 }
 
 func TestInboxResponseBoundBeforeDecode(t *testing.T) {

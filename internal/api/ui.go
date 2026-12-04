@@ -9,12 +9,13 @@ import (
 )
 
 // UISnapshotContractVersion identifies the browser snapshot wire contract.
-const UISnapshotContractVersion = "2"
+const UISnapshotContractVersion = "3"
 
 // UICapabilities describes the browser behavior authorized for this request.
 type UICapabilities struct {
 	Attachments           bool           `json:"attachments,omitempty,omitzero"`
 	AccessAdmin           bool           `json:"access_admin,omitempty,omitzero"`
+	DaemonSettings        bool           `json:"daemon_settings,omitempty,omitzero"`
 	Writable              bool           `json:"writable"`
 	Updates               string         `json:"updates" enum:"sse,poll"`
 	ActorPolicy           string         `json:"actor_policy"`
@@ -61,13 +62,14 @@ func (in *UISnapshotRequest) Resolve(ctx huma.Context) []error {
 
 // UISelectedAuthority is the selected issue and its authoritative detail.
 type UISelectedAuthority struct {
-	State       string          `json:"state"`
-	Issue       *db.UIIssue     `json:"issue,omitempty"`
-	Comments    []CommentOut    `json:"comments"`
-	Labels      []db.IssueLabel `json:"labels"`
-	Links       []db.UILink     `json:"links"`
-	Recurrences []db.Recurrence `json:"recurrences"`
-	History     []db.Event      `json:"history"`
+	EffectiveCloseEvent *db.Event       `json:"effective_close_event,omitempty"`
+	State               string          `json:"state"`
+	Issue               *db.UIIssue     `json:"issue,omitempty"`
+	Comments            []CommentOut    `json:"comments"`
+	Labels              []db.IssueLabel `json:"labels"`
+	Links               []db.UILink     `json:"links"`
+	Recurrences         []db.Recurrence `json:"recurrences"`
+	History             []db.Event      `json:"history"`
 }
 
 // UIGraph is the optional relationship projection for the selected intent.
@@ -145,14 +147,16 @@ type UIReferencesResponse struct {
 // UIIssueReferenceRequest resolves one active issue for browser routing
 // without exposing the issue-detail projection.
 type UIIssueReferenceRequest struct {
-	ProjectID int64  `query:"project_id" required:"true"`
+	ProjectID int64  `query:"project_id"`
+	Project   string `query:"project"`
 	Ref       string `query:"ref" required:"true"`
 }
 
 // UIIssueReferenceResponse contains only the canonical route identity.
 type UIIssueReferenceResponse struct {
 	Body struct {
-		Issue struct {
+		ScopeProjectUID string `json:"scope_project_uid,omitempty"`
+		Issue           struct {
 			UID        string `json:"uid"`
 			ProjectUID string `json:"project_uid"`
 		} `json:"issue"`

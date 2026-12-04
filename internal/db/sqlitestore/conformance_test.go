@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestStorageConformance(t *testing.T) {
@@ -23,7 +24,7 @@ func TestStorageConformance(t *testing.T) {
 		SearchIndexesEmoji: true,
 		Open: func(t *testing.T) db.Storage {
 			t.Helper()
-			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+			store, err := testfix.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 			require.NoError(t, err)
 			return store
 		},
@@ -131,7 +132,8 @@ hlc_physical_ms,hlc_counter,content_hash
 			}
 			return &expiry.String, nil
 		},
-		InstallRelayAckRowCounter: installRelayAckRowCounter,
+		InstallRelayAckRowCounter:         installRelayAckRowCounter,
+		InstallImportMappingUpdateCounter: installImportMappingUpdateCounter,
 	})
 }
 
@@ -171,40 +173,42 @@ func installRelayAckRowCounter(ctx context.Context, store db.Storage) (func(cont
 	return count, remove, nil
 }
 
-func TestExternalRootConformance(t *testing.T) {
-	t.Parallel()
-	dbtest.RunExternalRootConformance(t, dbtest.Backend{
-		Name: "sqlite",
-		Open: func(t *testing.T) db.Storage {
-			t.Helper()
-			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-			require.NoError(t, err)
-			return store
-		},
-		InstallExternalRootClock: func(store db.Storage, now func() time.Time) func() {
-			return sqlitestore.InstallExternalRootClockForTest(store.(*sqlitestore.Store), now)
-		},
-		BackdateCommentCreated: backdateCommentCreated,
-	})
-}
-
-func TestExternalRootContentOwned(t *testing.T) {
-	t.Parallel()
-	dbtest.RunExternalRootContentOwnershipConformance(t, dbtest.Backend{
-		Name: "sqlite",
-		Open: func(t *testing.T) db.Storage {
-			t.Helper()
-			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-			require.NoError(t, err)
-			return store
-		},
-	})
-}
-
 func backdateCommentCreated(ctx context.Context, store db.Storage, commentID int64, createdAt time.Time) error {
 	sqlStore := store.(*sqlitestore.Store)
 	_, err := sqlStore.ExecContext(ctx,
 		`UPDATE comments SET created_at=? WHERE id=?`,
 		createdAt.UTC().Format(time.RFC3339Nano), commentID)
 	return err
+}
+
+func installImportMappingUpdateCounter(ctx context.Context, store db.Storage) (func(context.Context, string) (int64, error), func() error, error) {
+	sqlStore := store.(*sqlitestore.Store)
+	for _, stmt := range []string{
+		`CREATE TABLE import_mapping_update_counts (object_type TEXT NOT NULL)`,
+		`CREATE TRIGGER count_import_mapping_updates AFTER UPDATE ON import_mappings
+        BEGIN
+            INSERT INTO import_mapping_update_counts(object_type) VALUES(NEW.object_type);
+        END`,
+	} {
+		if _, err := sqlStore.ExecContext(ctx, stmt); err != nil {
+			return nil, nil, err
+		}
+	}
+	count := func(ctx context.Context, objectType string) (int64, error) {
+		var n int64
+		err := sqlStore.QueryRowContext(ctx, `SELECT COUNT(*) FROM import_mapping_update_counts WHERE object_type = ?`, objectType).Scan(&n)
+		return n, err
+	}
+	remove := func() error {
+		for _, stmt := range []string{
+			`DROP TRIGGER IF EXISTS count_import_mapping_updates`,
+			`DROP TABLE IF EXISTS import_mapping_update_counts`,
+		} {
+			if _, err := sqlStore.ExecContext(context.Background(), stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return count, remove, nil
 }

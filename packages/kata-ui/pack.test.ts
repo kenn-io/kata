@@ -22,8 +22,10 @@ test("published tarball contains only the shared UI runtime", () => {
   });
   const archives = readdirSync(destination).filter((name) => name.endsWith(".tgz"));
   expect(archives).toHaveLength(1);
+  const [archive] = archives;
+  if (archive === undefined) throw new Error("bun pm pack wrote no archive");
 
-  const entries = execFileSync("tar", ["-tf", join(destination, archives[0])], {
+  const entries = execFileSync("tar", ["-tf", join(destination, archive)], {
     encoding: "utf8",
   })
     .trim()

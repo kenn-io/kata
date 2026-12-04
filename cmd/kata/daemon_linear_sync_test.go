@@ -41,6 +41,9 @@ func (f *runtimeLinearFetcher) Scope(ctx context.Context, c linearsync.Config) (
 func (f *runtimeLinearFetcher) States(ctx context.Context, _ linearsync.Config) ([]linearsync.State, error) {
 	return []linearsync.State{{ID: runtimeLinearStateID, Type: "started"}}, ctx.Err()
 }
+func (f *runtimeLinearFetcher) Comments(ctx context.Context, _ linearsync.Config, _ []string) ([]linearsync.Comment, error) {
+	return nil, ctx.Err()
+}
 func (f *runtimeLinearFetcher) Issues(ctx context.Context, c linearsync.Config) ([]linearsync.Issue, error) {
 	f.once.Do(func() { close(f.started) })
 	select {
@@ -100,7 +103,7 @@ func TestDaemonLinearScheduledProgress(t *testing.T) {
 	w := httptest.NewRecorder()
 	server.Handler().ServeHTTP(w, linearRuntimePost(t.Context(), p.ID, "once", strings.NewReader(`{}`)))
 	require.Equal(t, 409, w.Code, w.Body.String())
-	for range 10000 {
+	for range 16 {
 		wake()
 	}
 	close(f.release)

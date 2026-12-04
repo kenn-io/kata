@@ -4,6 +4,32 @@ import type { UISnapshot } from '../state/snapshot'
 import { normalizeKataUISnapshot } from './projection'
 
 describe('normalizeKataUISnapshot', () => {
+  test('projects the effective close independently of history', () => {
+    const wire = snapshot()
+    wire.selected!.history = []
+    wire.selected!.effective_close_event = {
+      id: 4,
+      uid: 'close-4',
+      origin_instance_uid: '',
+      project_id: 1,
+      project_uid: 'project-example',
+      project_name: 'example-project',
+      type: 'issue.closed',
+      actor: 'user-a',
+      payload: '{"reason":"done","message":"Finished"}',
+      hlc_counter: 0,
+      hlc_physical_ms: 1,
+      content_hash: '',
+      created_at: '2026-06-01T12:00:00Z',
+    }
+    const detail = normalizeKataUISnapshot(wire).selected_detail!
+    expect(detail.effective_close_event).toMatchObject({
+      event_uid: 'close-4',
+      actor: 'user-a',
+      payload: { message: 'Finished' },
+    })
+  })
+
   test.each([
     ['blocks hub', 4000, 16000],
     ['hub with back-link', 1000, 8000],
@@ -170,15 +196,22 @@ describe('normalizeKataUISnapshot', () => {
         source_actor: 'source-agent',
         teammate: 'example-worker',
       }
-      Object.assign(wire.collection![0]!, attribution)
+      Object.assign(wire.collection[0]!, attribution)
       Object.assign(wire.selected!.issue!, attribution)
-      Object.assign(wire.selected!.comments![0]!, attribution)
+      Object.assign(wire.selected!.comments[0]!, attribution)
       const projection = normalizeKataUISnapshot(wire, '2026-08-01T12:30:00.000Z')
       expect(projection.issues[0]).toMatchObject(attribution)
       expect(projection.selected_detail?.issue).toMatchObject(attribution)
       expect(projection.selected_detail?.comments[0]).toMatchObject(attribution)
     },
   )
+
+  test('keeps the selected task content revision for guarded edits', () => {
+    const wire = snapshot()
+    wire.selected!.issue!.content_revision = 7
+
+    expect(normalizeKataUISnapshot(wire).selected_detail?.issue.content_revision).toBe(7)
+  })
 
   test('selects only open blockers for the collection column', () => {
     const wire = snapshot()
@@ -242,7 +275,7 @@ describe('normalizeKataUISnapshot', () => {
         nodes: expect.arrayContaining([
           expect.objectContaining({ uid: 'issue-child', status: 'open' }),
           expect.objectContaining({ uid: 'issue-closed', status: 'closed' }),
-        ]),
+        ]) as unknown,
         edges: expect.arrayContaining([
           {
             from_uid: 'issue-child',
@@ -256,7 +289,7 @@ describe('normalizeKataUISnapshot', () => {
             kind: 'blocks',
             layout: true,
           },
-        ]),
+        ]) as unknown,
         unresolved_refs: [
           {
             uid: 'issue-missing',
@@ -269,7 +302,7 @@ describe('normalizeKataUISnapshot', () => {
     )
     expect(projection.selected_detail).toEqual(
       expect.objectContaining({
-        issue: expect.objectContaining({ uid: 'issue-child', body: 'Selected body' }),
+        issue: expect.objectContaining({ uid: 'issue-child', body: 'Selected body' }) as unknown,
         comments: [expect.objectContaining({ author: 'user-a', body: 'Selected comment' })],
         labels: [expect.objectContaining({ label: 'review' })],
         links: [
@@ -298,7 +331,7 @@ describe('normalizeKataUISnapshot', () => {
 
   test('rejects issue states outside the ported open and closed contract', () => {
     const invalid = snapshot()
-    invalid.collection![0]!.status = 'unknown'
+    invalid.collection[0]!.status = 'unknown'
 
     expect(() => normalizeKataUISnapshot(invalid)).toThrow(
       'Invalid Kata snapshot collection issue status',
@@ -307,8 +340,8 @@ describe('normalizeKataUISnapshot', () => {
 
   test('preserves the server-projected browser date for timed deadlines', () => {
     const source = snapshot()
-    source.collection![0]!.metadata = { deadline_on: '2026-09-01T00:30:00Z' }
-    source.collection![0]!.deadline_on_date = '2026-08-31'
+    source.collection[0]!.metadata = { deadline_on: '2026-09-01T00:30:00Z' }
+    source.collection[0]!.deadline_on_date = '2026-08-31'
 
     const projection = normalizeKataUISnapshot(source)
 
@@ -322,7 +355,7 @@ describe('normalizeKataUISnapshot', () => {
 
   test('preserves selected-link endpoint authority outside the filtered collection', () => {
     const authority = snapshot()
-    authority.collection = authority.collection!.filter((issue) => issue.uid !== 'issue-parent')
+    authority.collection = authority.collection.filter((issue) => issue.uid !== 'issue-parent')
     authority.selected!.links = [
       {
         ...link('issue-child', 'c1', 'open', 'issue-parent', 'p1', 'closed', 'parent'),
@@ -482,6 +515,7 @@ function issue(
     status: 'open',
     metadata: {},
     revision: 1,
+    content_revision: 0,
     author: 'user-a',
     labels: [],
     created_at: '2026-08-01T09:00:00.000Z',

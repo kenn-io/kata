@@ -49,7 +49,7 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	definition, err := json.Marshal(cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review open work"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "skip"})
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	cronEvent := func(target db.Project, kind, jobUID string, versionEventUID string) db.RemoteEvent {
+	cronEventWithDefinition := func(target db.Project, kind, jobUID string, versionEventUID string, definition []byte) db.RemoteEvent {
 		document := db.CronDefinitionEvent{UID: jobUID, ProjectUID: target.UID, Name: "Nightly review", Definition: definition, Author: "source-assistant", CreatedAt: now, UpdatedAt: now}
 		if versionEventUID != "" {
 			document.DefinitionEventUID = versionEventUID
@@ -60,9 +60,13 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 		return newRemoteEvent(t, target, nil, kind, "source-assistant", downstream, 310, jsontext.Value(payload))
 	}
 
+	cronEvent := func(target db.Project, kind, jobUID string, versionEventUID string) db.RemoteEvent {
+		return cronEventWithDefinition(target, kind, jobUID, versionEventUID, definition)
+	}
+
 	issueUID, err := uid.New()
 	require.NoError(t, err)
-	issue := newRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", downstream, 300, jsontext.Value(`{"uid":"`+issueUID+`","title":"Relayed task","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`))
+	issue := newRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", downstream, 300, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Relayed task","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 	accepted, err := store.AcceptRelayDeliveries(ctx, binding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{seal(issue, 1)}})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), accepted.Through)
@@ -97,6 +101,33 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Equal(t, "Nightly review", job.Name)
 	require.Equal(t, created.EventUID, job.DefinitionEventUID)
+
+	// An older peer may have used options.inputs for a different shape.
+	legacyDefinition, err := json.Marshal(cron.JobDefinition{Version: 1, Kind: "job", Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "skip", Options: jsontext.Value(`{"inputs":42}`)})
+	require.NoError(t, err)
+	legacyUID, err := uid.New()
+	require.NoError(t, err)
+	legacyReplica, err := store.CreateProject(ctx, "legacy-replica")
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: legacyReplica.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example", HubProjectID: legacyReplica.ID, HubProjectUID: legacyReplica.UID, Enabled: true})
+	require.NoError(t, err)
+	legacyInput := cronEventWithDefinition(legacyReplica, "cron.job.created", legacyUID, "", legacyDefinition)
+	inserted, err := store.InsertRemoteEvent(ctx, legacyReplica.ID, legacyInput)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.NoError(t, store.MaterializeFederatedProject(ctx, legacyReplica.ID))
+	legacyStored, err := store.CronJob(ctx, legacyReplica.ID, legacyUID)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"inputs":42}`, string(legacyStored.Definition.Options))
+
+	relayUID, err := uid.New()
+	require.NoError(t, err)
+	relayInput := cronEventWithDefinition(project, "cron.job.created", relayUID, "", legacyDefinition)
+	_, err = store.AcceptRelayDeliveries(ctx, binding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{seal(relayInput, 3)}})
+	require.NoError(t, err)
+	relayed, err := store.CronJob(ctx, project.ID, relayUID)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"inputs":42}`, string(relayed.Definition.Options))
 
 	// Admission must compare pending run history before a projection exists.
 	jobUID, err = uid.New()

@@ -153,6 +153,11 @@ type FederationBinding struct {
 	LastSyncAt    *time.Time
 }
 
+// IsDirectSpoke reports whether the binding is a spoke without a relay.
+func (b FederationBinding) IsDirectSpoke() bool {
+	return b.Role == FederationRoleSpoke && b.RelayConfig == nil
+}
+
 // RebindFederationBindingParams conditionally moves one spoke binding to a
 // replacement endpoint without changing its hub identity or sync state.
 type RebindFederationBindingParams struct {
@@ -233,6 +238,9 @@ type IssueClaim struct {
 	UpdatedAt         time.Time
 }
 
+// PendingClaimAcceptedPrefix marks a claim accepted by the hub.
+const PendingClaimAcceptedPrefix = "claim request remains pending upstream"
+
 // PendingClaimRequest mirrors pending_claim_requests for offline claim
 // requests awaiting hub resolution.
 type PendingClaimRequest struct {
@@ -250,6 +258,7 @@ type PendingClaimRequest struct {
 	RequestedAt       time.Time
 	LastAttemptAt     *time.Time
 	LastError         *string
+	AcceptedUpstream  bool
 	RejectedAt        *time.Time
 	ResolvedAt        *time.Time
 }
@@ -274,6 +283,7 @@ type PendingClaimParams struct {
 	TTL       time.Duration
 	Purpose   string
 	Now       time.Time
+	QueuedAge time.Duration
 }
 
 // ClaimPrincipal identifies the federation client tuple that owns a live
@@ -353,10 +363,12 @@ type ClaimStatus struct {
 // ClaimGateParams checks whether a local mutation can proceed using the
 // cached authoritative claim state available to this database.
 type ClaimGateParams struct {
-	ProjectID int64
-	IssueRef  string
-	Principal ClaimPrincipal
-	Now       time.Time
+	// ApplyTransactionFence admits external effects even without a local mutation.
+	ApplyTransactionFence bool
+	ProjectID             int64
+	IssueRef              string
+	Principal             ClaimPrincipal
+	Now                   time.Time
 }
 
 // ProjectAlias mirrors a row in project_aliases.
@@ -397,6 +409,7 @@ type Issue struct {
 	Author              string     `json:"author"`
 	Metadata            JSONBlob   `json:"metadata"`
 	Revision            int64      `json:"revision"`
+	ContentRevision     int64      `json:"content_revision"`
 	RecurrenceID        *int64     `json:"recurrence_id,omitempty"`
 	OccurrenceKey       *string    `json:"occurrence_key,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
@@ -445,6 +458,7 @@ type Comment struct {
 // merge, federation merge) — UIDs remain canonical, short_ids are display
 // snapshots resolved on every read.
 type Event struct {
+	ReadyParentID       int64     `json:"-"` // Close-time advisory, never persisted or replicated.
 	OriginSpokeName     string    `json:"-"` // Hub-local response label; never persisted or replicated.
 	ID                  int64     `json:"id"`
 	UID                 string    `json:"uid"`

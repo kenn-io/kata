@@ -257,7 +257,12 @@ func TestAgentHooksContractUsage(t *testing.T) {
 			assert.Empty(t, stdout)
 			assert.Equal(t, 1, strings.Count(stderr, "\n"))
 			if name == "unknown harness" {
+				// omp native support is its own pending series; remove it here when that lands.
+				unsupported := map[agenthook.Agent]bool{agenthook.AgentOmp: true}
 				for _, profile := range agenthook.Profiles() {
+					if unsupported[profile.Agent] {
+						continue
+					}
 					assert.Contains(t, stderr, string(profile.Agent))
 				}
 			}

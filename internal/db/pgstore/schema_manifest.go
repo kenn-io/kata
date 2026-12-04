@@ -11,12 +11,12 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "2c573a26533e056618e458d7addc7836bf7d95e98b0ad258b6b7c2a50725186d"
+	canonicalColumnFingerprint     = "53ce24528206f78bd1d2fc9381fe0fbe4e4431bf941c51b44583d5930c3a1467"
 	canonicalConstraintFingerprint = "21a6429d8b06093928339598c69f71d48d65330c78e3274cbe8bcabc9fd5ed14"
-	canonicalIndexFingerprint      = "49e4ef892933e98de9171cc6932d8137221b410d3caba1486c5bcbe3f8aca876"
-	vectorColumnFingerprint        = "b8c7cb5e43f3c17502fc3e1deba77a772c3e9a486be623a96729de8866381c31"
-	vectorConstraintFingerprint    = "3a39a82331175295586fb3399dff2221fe511171f21e31a88410dd091c3a3cf4"
-	vectorIndexFingerprint         = "7868c4a815ebee6451cef203509dcedcd21401c76f49fb666e9facaad2f7aef3"
+	canonicalIndexFingerprint      = "c71a6e68fe6090dd53610c47f87e68c6c70a953a2961de1f59f0473af887edfa"
+	vectorColumnFingerprint        = "fee1ce70eef6dbbf6bb0bb4bc609d03ddbdedde3b7450b34968a146ff1a58502"
+	vectorConstraintFingerprint    = "f6b16cccad4298a1b9c6ee173c3795c08b2c1f9d92a6ede2f51da4ea53318bd7"
+	vectorIndexFingerprint         = "5c1dfd69d86bac3e4936fdf3ac3197ba3107684a2dff560649110c9b6df47f67"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
 	canonicalFunctionFingerprint   = "be74ea17e4c0192144ab7f75740b168dc1eb7cc45de15a34aaf3a69c1ffdb7f8"
 	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
@@ -58,7 +58,7 @@ var canonicalTableColumns = map[string]string{
 	"issues_search":                  "issue_id,tsv",
 	"links":                          "id,from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author,created_at",
 	"meta":                           "key,value",
-	"pending_claim_requests":         "id,request_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,claim_kind,ttl_seconds,purpose,requested_at,last_attempt_at,last_error,rejected_at,resolved_at",
+	"pending_claim_requests":         "id,request_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,claim_kind,ttl_seconds,purpose,requested_at,last_attempt_at,last_error,rejected_at,resolved_at,accepted_upstream",
 	"project_aliases":                "id,project_id,alias_identity,alias_kind,created_at",
 	"project_purge_log":              "id,uid,origin_instance_uid,project_id,project_uid,project_name,issue_count,event_count,alias_count,comment_count,link_count,label_count,claim_count,pending_claim_request_count,events_deleted_min_id,events_deleted_max_id,purge_reset_after_event_id,actor,reason,purged_at",
 	"projects":                       "id,uid,name,created_at,deleted_at,metadata,revision",
@@ -67,10 +67,10 @@ var canonicalTableColumns = map[string]string{
 }
 
 var optionalVectorTableColumns = map[string]string{
-	"issue_vector_chunks":      "gen_key,issue_uid,chunk_index,embedding",
-	"issue_vector_generations": "ordinal,gen_key,model,dimensions,state",
-	"issue_vector_mirror":      "issue_uid,project_uid,content,content_revision,embed_gen",
-	"issue_vector_stamps":      "gen_key,issue_uid,revision",
+	"issue_vector_chunks":      "generation_id,doc_key,chunk_index,embedding",
+	"issue_vector_generations": "id,gen_key,fingerprint,dimension,state",
+	"issue_vector_mirror":      "issue_uid,project_uid,content,content_revision",
+	"issue_vector_stamps":      "generation_id,doc_key,revision",
 }
 
 var canonicalIndexes = strings.Fields(`
@@ -86,7 +86,7 @@ idx_issues_project_created idx_issues_created idx_issues_uid_prefix idx_issues_p
 uniq_issues_project_short_id issues_recurrence_occurrence_uniq idx_comments_issue idx_comments_reply_to idx_comments_uid_handle
 uniq_one_parent_per_child idx_links_from idx_links_to idx_links_from_uid idx_links_to_uid
 idx_issue_labels_label idx_events_project idx_events_issue idx_events_related
-idx_events_issue_uid idx_events_resolved_issue_uid idx_events_moved_from idx_events_moved_from_id idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
+idx_events_issue_uid idx_events_issue_uid_id idx_events_moved_from idx_events_moved_from_id idx_events_project_moves idx_events_reset_from idx_events_reply_to idx_events_related_issue_uid idx_events_origin_instance
 idx_events_origin_project_id idx_events_hlc idx_events_content_hash idx_events_idempotency
 idx_purge_log_reset idx_purge_log_project_reset idx_purge_log_issue idx_purge_log_issue_uid
 idx_purge_log_project_uid idx_purge_log_origin_instance idx_purge_log_short_id

@@ -1,6 +1,7 @@
 package storeopen_test
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -45,10 +46,11 @@ func TestSQLiteConfiguredBusyTimeout(t *testing.T) {
 	_, err = hold.ExecContext(ctx, "BEGIN IMMEDIATE")
 	require.NoError(t, err)
 	defer func() { _, _ = hold.ExecContext(ctx, "ROLLBACK") }()
-	started := time.Now()
-	_, err = raw.ExecContext(ctx, "INSERT INTO contention_test VALUES (1)")
+	execCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, err = raw.ExecContext(execCtx, "INSERT INTO contention_test VALUES (1)")
 	require.True(t, sqlitestore.IsTransient(err), "short configured timeout should report busy: %v", err)
-	require.Less(t, time.Since(started), 500*time.Millisecond)
+	require.NoError(t, execCtx.Err(), "1ms busy_timeout must return busy before the caller deadline")
 	// Open before taking the second lock: startup itself writes.
 	_, err = hold.ExecContext(ctx, "ROLLBACK")
 	require.NoError(t, err)

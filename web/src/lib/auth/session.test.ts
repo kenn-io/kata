@@ -9,6 +9,7 @@ import {
   openTrustedProxySession,
   selectAuthenticationMode,
 } from './session'
+import { requestURL } from '../../test/fetch'
 
 describe('browser session bootstrap', () => {
   beforeEach(() => {
@@ -18,7 +19,7 @@ describe('browser session bootstrap', () => {
 
   it('bootstraps a direct local tab without a launch fragment', async () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(String(input)).toBe('/api/v1/ui/session/local')
+      expect(requestURL(input)).toBe('/api/v1/ui/session/local')
       expect(init?.credentials).toBe('same-origin')
       expect(init?.redirect).toBe('error')
       expect(init?.body).toBe(JSON.stringify({ return_path: '/kata' }))
@@ -57,7 +58,7 @@ describe('browser session bootstrap', () => {
 
   it('exchanges a trusted proxy principal for a browser session', async () => {
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      expect(String(input)).toBe('/api/v1/ui/session/proxy')
+      expect(requestURL(input)).toBe('/api/v1/ui/session/proxy')
       expect(init?.credentials).toBe('same-origin')
       expect(init?.redirect).toBe('error')
       return new Response(
@@ -153,6 +154,19 @@ describe('browser session bootstrap', () => {
       returnPath: '/kata?scope=01HZNQ7VFPK1XGD8R5MABCD4EX&owner=user-a',
     })
     expect(window.location.hash).toBe('')
+  })
+
+  it.each([
+    ['/kata?issue=example#abc4', '/kata?issue=example%23abc4'],
+    ['/kata?issue=01J00000000000000000000001#comments', '/kata?issue=01J00000000000000000000001'],
+    ['/kata?scope=example&issue=abc4#top', '/kata?scope=example&issue=abc4'],
+  ])('handles issue fragment in %s', (url, expected) => {
+    history.replaceState(null, '', url)
+    expect(consumeLaunchFragment(window.location, history.replaceState.bind(history))).toEqual({
+      kind: 'none',
+      returnPath: expected,
+    })
+    expect(window.location.pathname + window.location.search).toBe(expected)
   })
 
   it('consumes an explicit daemon launch target before routing', () => {

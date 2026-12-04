@@ -2,9 +2,18 @@ package db
 
 import (
 	"context"
+	"encoding/json/v2"
 
 	"go.kenn.io/kata/internal/metadata"
 )
+
+// UIEventCursorSQL reads the latest visible event or retained reset cursor.
+const UIEventCursorSQL = `SELECT MAX(cursor) FROM (
+ SELECT COALESCE(MAX(id),0) AS cursor FROM events
+ UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM purge_log
+ UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM project_purge_log
+ UNION ALL SELECT COALESCE(MAX(CAST(value AS BIGINT)),0) FROM meta WHERE substr(key,1,length('attribution_ui_reset.'))='attribution_ui_reset.'
+) AS cursors`
 
 // UIStore is the narrow coherent-read contract used by the browser API.
 type UIStore interface {
@@ -91,17 +100,29 @@ func MatchUICalendarView(
 	}
 }
 
-// ProjectUIDeadlineDate gives a selected issue the same browser-calendar
-// deadline projection as collection rows.
-func ProjectUIDeadlineDate(issue *UIIssue, query UISnapshotQuery) error {
-	deadlineDate, _, err := metadata.DeadlineOnCalendarDate(
-		string(issue.Metadata), query.TimeZone, query.DefaultTimezone,
-	)
-	if err != nil {
-		return err
+// ProjectUIPlanningDates gives a selected issue the same dates as collection rows.
+func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery) error {
+	dates := resolvePlanningCalendarDates(string(issue.Metadata), &query.TimeZone, query.DefaultTimezone, query.DefaultTimezone)
+	// A legacy schedule may be unreadable; it must not hide the selected issue.
+	if dates.deadlineErr != nil {
+		return dates.deadlineErr
 	}
-	issue.DeadlineOnDate = deadlineDate
+	issue.ScheduledOnDate = selectedZonedScheduleDate(issue.Metadata, dates.scheduledOn)
+	issue.DeadlineOnDate = dates.deadlineOn
 	return nil
+}
+
+func selectedZonedScheduleDate(raw JSONBlob, date string) string {
+	var value struct {
+		ScheduledOn string `json:"scheduled_on"`
+	}
+	if json.Unmarshal([]byte(raw), &value) != nil {
+		return ""
+	}
+	if _, zone := metadata.SplitScheduleZone(value.ScheduledOn); zone != "" {
+		return date
+	}
+	return ""
 }
 
 // UILink enriches a stored link with stable display references for each end.

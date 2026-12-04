@@ -58,17 +58,17 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 
 	var selectedProjectUID string
 	if opts.ProjectID > 0 {
-		project, err := store.ProjectByID(ctx, opts.ProjectID)
+		uid, err := selectedExportProjectUID(ctx, store, f)
 		if err != nil {
 			return err
 		}
-		selectedProjectUID = project.UID
+		selectedProjectUID = uid
 	}
 	for record, err := range store.ExportMeta(ctx) {
 		if err != nil {
 			return err
 		}
-		if opts.ProjectID > 0 && (strings.HasPrefix(record.Key, db.FederationSpokeNamePrefix) || strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix)) {
+		if opts.ProjectID > 0 && (db.IsFederationLocalMetaKey(record.Key) || strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) || strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) || strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) || strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix)) {
 			continue
 		}
 		if opts.ProjectID > 0 && record.Key == "project_access_revision" {
@@ -196,6 +196,21 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 		return streamExport(enc, KindMCPEventSubscription, store.ExportMCPEventSubscriptions(ctx, f))
 	}
 	return nil
+}
+
+// selectedExportProjectUID resolves the scoped project through ExportProjects so
+// the lookup stays inside the active export snapshot transaction.
+func selectedExportProjectUID(ctx context.Context, store db.Storage, filter db.ExportFilter) (string, error) {
+	for project, err := range store.ExportProjects(ctx, filter) {
+		if err != nil {
+			return "", err
+		}
+		if project.Name == db.SystemProjectName || project.UID == db.SystemProjectUID {
+			return "", db.ErrNotFound
+		}
+		return project.UID, nil
+	}
+	return "", db.ErrNotFound
 }
 
 // streamExport ranges seq and writes each row as a kind-tagged envelope to enc.

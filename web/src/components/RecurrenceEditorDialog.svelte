@@ -3,24 +3,25 @@
 
   import Modal from './Modal.svelte'
   import RecurrenceEditor from './RecurrenceEditor.svelte'
+  import type { RecurrenceEditorMode } from './recurrenceEditorMode'
   import type {
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
     KataRecurrence,
   } from '../lib/kata/types'
 
-  type Mode =
-    | { kind: 'create'; projectID: number; initialIssueRef: string }
-    | { kind: 'edit'; recurrence: KataRecurrence; etag: string }
-
   interface Props {
     open: boolean
-    mode: Mode
+    mode: RecurrenceEditorMode
     actor: string
     disabled?: boolean | undefined
     onClose: () => void
     onCreate: (projectID: number, input: KataCreateRecurrenceInput) => Promise<void>
-    onPatch: (id: number, input: KataPatchRecurrenceInput, etag: string) => Promise<void>
+    onPatch: (
+      recurrence: KataRecurrence,
+      input: KataPatchRecurrenceInput,
+      etag: string,
+    ) => Promise<void>
   }
 
   let { open, mode, actor, disabled = false, onClose, onCreate, onPatch }: Props = $props()
@@ -42,7 +43,7 @@
 
 <Modal
   {open}
-  title={mode.kind === 'create' ? 'New recurrence' : 'Edit recurrence'}
+  title={mode.kind === 'create' ? 'Repeat' : 'Edit recurrence'}
   onClose={busy ? () => {} : onClose}
   width={560}
 >

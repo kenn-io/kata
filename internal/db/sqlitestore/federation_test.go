@@ -3,6 +3,7 @@ package sqlitestore_test
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -632,6 +633,10 @@ func TestResetFederatedProjectIgnoresRejectedPendingClaims(t *testing.T) {
 	dbtest.RunFederationResetIgnoresRejectedPendingClaims(t, d)
 }
 
+func TestFederationClaimCleanupUpdatesSnapshot(t *testing.T) {
+	dbtest.RunFederationClaimCleanupUpdatesSnapshot(t, openTestDB(t))
+}
+
 func TestResetFederatedProjectIfNoPendingPushIgnoresUnsupportedLocalEvents(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
@@ -737,7 +742,7 @@ func TestResetFederatedProjectIfNoPendingPushAllowsAckedLocalEvents(t *testing.T
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
-func TestResetFederatedProjectClearsClaimProjectionState(t *testing.T) {
+func TestResetFederatedProjectPreservesPendingClaims(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
 	other, err := d.CreateProject(ctx, "other")
@@ -759,15 +764,15 @@ func TestResetFederatedProjectClearsClaimProjectionState(t *testing.T) {
 	err = d.ResetFederatedProject(ctx, p.ID, 20, 19)
 
 	require.NoError(t, err)
-	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 0)
+	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 1)
 	assertClaimProjectionCounts(ctx, t, d, other.ID, 1, 1)
 	_, err = d.IssueByUID(ctx, targetIssue.UID, db.IncludeDeletedYes)
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	require.NoError(t, err)
 	_, err = d.IssueByUID(ctx, otherIssue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 }
 
-func TestResetFederatedProjectIfNoPendingPushClearsClaimProjectionState(t *testing.T) {
+func TestResetFederatedProjectIfNoPendingPushPreservesPendingClaims(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
 	other, err := d.CreateProject(ctx, "other")
@@ -798,10 +803,10 @@ func TestResetFederatedProjectIfNoPendingPushClearsClaimProjectionState(t *testi
 	err = d.ResetFederatedProjectIfNoPendingPush(ctx, p.ID, 20, 19, d.InstanceUID(), evt.ID)
 
 	require.NoError(t, err)
-	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 0)
+	assertClaimProjectionCounts(ctx, t, d, p.ID, 0, 1)
 	assertClaimProjectionCounts(ctx, t, d, other.ID, 1, 1)
 	_, err = d.IssueByUID(ctx, targetIssue.UID, db.IncludeDeletedYes)
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	require.NoError(t, err)
 	_, err = d.IssueByUID(ctx, otherIssue.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
 }
@@ -1623,7 +1628,7 @@ func TestEnableProjectFederationEmitsBaselineSnapshotsAtHorizon(t *testing.T) {
 	})
 	require.NoError(t, err)
 	p = projectMetaOut.Project
-	deleted, _, _, err = d.SoftDeleteIssue(ctx, deleted.ID, "bob")
+	deleted, _, _, err = d.SoftDeleteIssue(ctx, deleted.ID, "bob", "")
 	require.NoError(t, err)
 
 	binding, err := d.EnableProjectFederation(ctx, p.ID, "federation")
@@ -2327,6 +2332,119 @@ func TestEnableProjectFederationReconcilesDeferredGroupLinks(t *testing.T) {
 		`SELECT count(*) FROM links
 		  WHERE from_issue_uid = ? AND to_issue_uid = ? AND type = 'blocks'`,
 		firstIssue.UID, secondIssue.UID)
+}
+
+func TestEnableProjectFederationPreservesLinkCreatedAtAndIssueRevisions(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	project := createProject(ctx, t, d, "spoke-project")
+
+	root, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "root", Author: "worker",
+	})
+	require.NoError(t, err)
+	child, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "child", Author: "worker",
+		Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}},
+	})
+	require.NoError(t, err)
+	peer, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "peer", Author: "worker",
+		Links: []db.InitialLink{
+			{Type: "blocks", ToNumber: root.ID},
+			{Type: "related", ToNumber: child.ID},
+		},
+	})
+	require.NoError(t, err)
+
+	// Trailing-zero milliseconds (.120Z, .000Z) are produced by SQLite's
+	// strftime('%Y-%m-%dT%H:%M:%fZ','now') default on 10% of rows; nanoseconds
+	// come from historical imports/snapshots.
+	wantDates := map[string]string{
+		"parent":  "2026-05-23T12:00:00.120Z",
+		"blocks":  "2026-05-23T12:00:00.000Z",
+		"related": "2026-04-01T09:10:11.123456789Z",
+	}
+	for typ, ts := range wantDates {
+		res, execErr := d.ExecContext(ctx, `UPDATE links SET created_at = ? WHERE type = ?`, ts, typ)
+		require.NoError(t, execErr)
+		affected, affErr := res.RowsAffected()
+		require.NoError(t, affErr)
+		require.Equal(t, int64(1), affected)
+	}
+
+	rootBefore, err := d.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
+	childBefore, err := d.IssueByID(ctx, child.ID)
+	require.NoError(t, err)
+	peerBefore, err := d.IssueByID(ctx, peer.ID)
+	require.NoError(t, err)
+
+	binding, err := d.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+
+	rootAfter, err := d.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
+	childAfter, err := d.IssueByID(ctx, child.ID)
+	require.NoError(t, err)
+	peerAfter, err := d.IssueByID(ctx, peer.ID)
+	require.NoError(t, err)
+	assert.Equal(t, rootBefore.Revision, rootAfter.Revision, "EnableProjectFederation must not bump root revision")
+	assert.Equal(t, childBefore.Revision, childAfter.Revision, "EnableProjectFederation must not bump child revision")
+	assert.Equal(t, peerBefore.Revision, peerAfter.Revision, "EnableProjectFederation must not bump peer revision")
+
+	// Stored links.created_at text and snapshot link created_at must remain exact.
+	for typ, want := range wantDates {
+		var stored string
+		require.NoError(t, d.QueryRowContext(ctx, `SELECT CAST(created_at AS TEXT) FROM links WHERE type = ?`, typ).Scan(&stored))
+		assert.Equal(t, want, stored, "stored %s link created_at", typ)
+	}
+	events, err := d.EventsAfter(ctx, db.EventsAfterParams{
+		ProjectID: project.ID, AfterID: binding.ReplayHorizonEventID, Limit: 100,
+	})
+	require.NoError(t, err)
+	gotSnapshotDates := map[string]string{}
+	for _, ev := range events {
+		if ev.Type != "issue.snapshot" {
+			continue
+		}
+		var doc db.IssueDocumentPayload
+		require.NoError(t, json.Unmarshal([]byte(ev.Payload), &doc))
+		for _, lk := range doc.Links {
+			gotSnapshotDates[lk.Type] = lk.CreatedAt
+		}
+	}
+	assert.Equal(t, wantDates, gotSnapshotDates, "snapshot links must preserve exact created_at text")
+
+	// Re-enabling and materializing must also leave revisions untouched.
+	_, err = d.EnableProjectFederation(ctx, project.ID, "worker")
+	require.NoError(t, err)
+	require.NoError(t, d.MaterializeFederatedProject(ctx, project.ID))
+	rootFinal, err := d.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
+	assert.Equal(t, rootBefore.Revision, rootFinal.Revision)
+}
+
+func TestEnableProjectFederationRejectsUnparseableLinkCreatedAt(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	ctx := t.Context()
+	project := createProject(ctx, t, d, "spoke-project")
+	root, _, err := d.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "root", Author: "worker",
+	})
+	require.NoError(t, err)
+	_, _, err = d.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "child", Author: "worker",
+		Links: []db.InitialLink{{Type: "parent", ToNumber: root.ID}},
+	})
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `UPDATE links SET created_at = 'garbage' WHERE type = 'parent'`)
+	require.NoError(t, err)
+
+	_, err = d.EnableProjectFederation(ctx, project.ID, "worker")
+	require.ErrorContains(t, err, `"garbage"`)
 }
 
 func TestFederationMembershipDestinationFirstPreservesIncomingLink(t *testing.T) {
@@ -4968,7 +5086,7 @@ func TestFederatedSpokeWriteGatePushDisabledRejectsAndPushEnabledPermits(t *test
 			return err
 		},
 		"soft delete": func(ctx context.Context, d *sqlitestore.Store, _ db.Project, issue, _ db.Issue) error {
-			_, _, _, err := d.SoftDeleteIssue(ctx, issue.ID, "tester")
+			_, _, _, err := d.SoftDeleteIssue(ctx, issue.ID, "tester", "")
 			return err
 		},
 		"issue metadata": func(ctx context.Context, d *sqlitestore.Store, _ db.Project, issue, _ db.Issue) error {

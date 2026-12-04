@@ -22,6 +22,7 @@ type importIssueState struct {
 	healed              bool
 	presentationUpdated bool
 	sourceCurrent       bool
+	revisionBumped      bool
 }
 
 // ImportBatch atomically reconciles one normalized external issue batch.
@@ -59,6 +60,8 @@ func (s *Store) ImportBatch(
 		}
 
 		states := make(map[string]*importIssueState, len(attemptParams.Items))
+		bumpedRevisions := map[int64]struct{}{}
+		pendingRevisions := map[int64]struct{}{}
 		for _, item := range attemptParams.Items {
 			state, event, err := s.importIssue(ctx, tx, attemptParams, item, project)
 			if err != nil {
@@ -68,6 +71,9 @@ func (s *Store) ImportBatch(
 				events = append(events, *event)
 			}
 			states[item.ExternalID] = state
+			if state.created || state.revisionBumped {
+				bumpedRevisions[state.issue.ID] = struct{}{}
+			}
 			status := "unchanged"
 			switch {
 			case state.created:
@@ -100,6 +106,9 @@ func (s *Store) ImportBatch(
 				if err != nil {
 					return err
 				}
+				if len(labelEvents) > 0 {
+					pendingRevisions[state.issue.ID] = struct{}{}
+				}
 				events = append(events, labelEvents...)
 			}
 		}
@@ -121,8 +130,27 @@ func (s *Store) ImportBatch(
 			if err != nil {
 				return err
 			}
+			for _, ev := range linkEvents {
+				if ev.IssueID != nil {
+					pendingRevisions[*ev.IssueID] = struct{}{}
+				}
+				if ev.RelatedIssueID != nil {
+					pendingRevisions[*ev.RelatedIssueID] = struct{}{}
+				}
+			}
 			events = append(events, linkEvents...)
 			result.Links += count
+		}
+		if len(pendingRevisions) > 0 {
+			toBump := make([]int64, 0, len(pendingRevisions))
+			for id := range pendingRevisions {
+				if _, already := bumpedRevisions[id]; !already {
+					toBump = append(toBump, id)
+				}
+			}
+			if err := bumpIssueRevisionsTx(ctx, tx, toBump); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -190,17 +218,10 @@ func normalizeBoundFederationImportActorTx(
 	tx *sql.Tx,
 	params db.ImportBatchParams,
 ) (db.ImportBatchParams, error) {
-	var actor string
-	err := tx.QueryRowContext(ctx, `SELECT bound_actor FROM federation_bindings
-WHERE project_id=$1 AND role=$2 AND enabled=1 AND push_enabled=1`,
-		params.ProjectID, string(db.FederationRoleSpoke)).Scan(&actor)
-	if errors.Is(err, sql.ErrNoRows) {
-		return params, nil
-	}
+	actor, err := effectiveLocalMutationActorTx(ctx, tx, params.ProjectID, "")
 	if err != nil {
-		return params, fmt.Errorf("lookup bound federation actor: %w", mapSQLError(err, nil))
+		return params, fmt.Errorf("lookup bound federation actor: %w", err)
 	}
-	actor = strings.TrimSpace(actor)
 	if actor == "" {
 		return params, nil
 	}
@@ -307,42 +328,48 @@ func (s *Store) importIssue(
 		(mapping.SourceUpdatedAt.After(sourceUpdatedAt) || (params.ReconcileLabelsForUnchanged != nil && !observedPresentation)) {
 		sourceUpdatedAt = *mapping.SourceUpdatedAt
 	}
+	updateMapping := func(issueID int64) error {
+		mappingParams := db.ImportMappingParams{
+			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
+			ProjectID: params.ProjectID, IssueID: &issueID, SourceUpdatedAt: &sourceUpdatedAt,
+		}
+		if mapping.IssueID != nil && *mapping.IssueID == issueID && mapping.CommentID == nil && mapping.LinkID == nil && mapping.Label == nil &&
+			mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.Equal(sourceUpdatedAt) {
+			return validateImportMappingAccessTx(ctx, tx, mappingParams, false)
+		}
+		_, err := upsertImportMappingTx(ctx, tx, mappingParams)
+		return err
+	}
 	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent}, &event, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if item.UpdatedAt.After(existing.UpdatedAt) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, item, existing, project)
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt,
-		}); err != nil {
+		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true}, &event, nil
+		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent}, &event, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {
 		healed, event, err := s.healImportedCreatedAt(ctx, tx, params, item, existing, project)
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &healed.ID, SourceUpdatedAt: &sourceUpdatedAt,
-		}); err != nil {
+		if err := updateMapping(healed.ID); err != nil {
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
@@ -352,18 +379,12 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-			Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-			ProjectID: params.ProjectID, IssueID: &updated.ID, SourceUpdatedAt: &sourceUpdatedAt,
-		}); err != nil {
+		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
 		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
-	if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
-		Source: params.Source, ExternalID: item.ExternalID, ObjectType: "issue",
-		ProjectID: params.ProjectID, IssueID: &existing.ID, SourceUpdatedAt: &sourceUpdatedAt,
-	}); err != nil {
+	if err := updateMapping(existing.ID); err != nil {
 		return nil, nil, err
 	}
 	return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, nil, nil
@@ -403,7 +424,7 @@ created_at,updated_at,closed_at,priority
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("insert imported issue: %w", mapSQLError(err, nil))
 	}
-	payload, err := json.Marshal(issueCreatedPayload{
+	payload, err := json.Marshal(db.IssueDocumentPayload{
 		UID: issueUID, ShortID: shortID, Title: item.Title, Body: item.Body,
 		Author: item.Author, Owner: db.NormalizeImportOwner(item.Owner), Priority: item.Priority,
 		Status: item.Status, ClosedReason: item.ClosedReason, ClosedAt: optionalStoredTime(item.ClosedAt),
@@ -445,7 +466,7 @@ func (s *Store) updateImportedIssue(
 		bump = `,content_revision=content_revision+1`
 	}
 	owner := db.NormalizeImportOwner(item.Owner)
-	if item.Status != existing.Status || !equalStringPointers(owner, existing.Owner) || (item.Status == "closed" && existing.AssignmentExpiresOn != nil) {
+	if item.Status != existing.Status || !equalStringPointers(owner, existing.Owner) || !equalIntPointers(item.Priority, existing.Priority) || (item.Status == "closed" && existing.AssignmentExpiresOn != nil) {
 		bump += `,revision=revision+1`
 	}
 	var closedAt any

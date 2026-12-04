@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -12,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 func registerCronDefinitionHandlers(h huma.API, cfg ServerConfig) {
@@ -137,9 +139,25 @@ func checkEnrollmentCronJob(ctx context.Context, cfg ServerConfig, projectID int
 	return nil
 }
 
+// cronInputWorkflow returns the retained row for event identity and a live
+// definition only when it can supply input declarations.
+func cronInputWorkflow(ctx context.Context, cfg ServerConfig, projectID int64, uid string) (*db.CronWorkflow, *cron.WorkflowDefinition, error) {
+	w, err := cfg.DB.CronWorkflow(ctx, projectID, uid)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if w.DeletedAt != nil {
+		return &w, nil, nil
+	}
+	return &w, &w.Definition, nil
+}
+
 func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 	path := "/api/v1/projects/{project_id}/cron/jobs"
-	put := func(ctx context.Context, projectID int64, id string, body api.PutCronJobBody, deleted, enrollment bool) (*api.CronJobResponse, error) {
+	put := func(ctx context.Context, projectID int64, id string, body api.PutCronJobBody, deleted, enrollment, validate bool) (*api.CronJobResponse, error) {
 		if enrollment {
 			if err := checkEnrollmentCronJob(ctx, cfg, projectID, id, body.Definition.Native()); err != nil {
 				return nil, err
@@ -147,6 +165,46 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		if _, err := activeProjectByID(ctx, cfg.DB, projectID); err != nil {
 			return nil, err
+		}
+		if validate {
+			definition := body.Definition.Native()
+			disableOnly := false
+			if id != "" && !definition.Enabled {
+				current, err := cfg.DB.CronJob(ctx, projectID, id)
+				if err != nil && !errors.Is(err, db.ErrNotFound) {
+					return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
+				}
+				if err == nil && current.DeletedAt == nil && current.Name == body.Name {
+					previous := current.Definition
+					previous.Enabled = false
+					before, beforeErr := json.Marshal(previous)
+					after, afterErr := json.Marshal(definition)
+					disableOnly = beforeErr == nil && afterErr == nil && bytes.Equal(metadata.NormalizeJSON(before), metadata.NormalizeJSON(after))
+					// This candidate stores the existing definition with Enabled false.
+					// The store checks the expected event atomically, including stale retries.
+				}
+			}
+			if !disableOnly {
+				if err := cron.ValidateJobInputEligibility(definition); err != nil {
+					return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
+				}
+				var options []byte
+				if definition.Action.WorkflowUID != "" && cron.HasFixedInputs(definition.Options) {
+					_, workflow, err := cronInputWorkflow(ctx, cfg, projectID, definition.Action.WorkflowUID)
+					if err != nil {
+						return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
+					}
+					if workflow != nil {
+						options = workflow.Options
+						if options == nil {
+							options = []byte(`{}`)
+						}
+					}
+				}
+				if err := cron.ValidateInputs(definition.Options, definition.Action.WorkflowUID, options); err != nil {
+					return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
+				}
+			}
 		}
 		value, events, err := cfg.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: body.Definition.Native(), Actor: body.Actor, Deleted: deleted})
 		if err != nil {
@@ -168,7 +226,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		if out, handled, err := forwardCronJob(ctx, cfg, in.ProjectID, "", http.MethodPost, "", &in.Body, nil, enrollment); handled {
 			return out, err
 		}
-		return put(ctx, in.ProjectID, "", in.Body, false, enrollment)
+		return put(ctx, in.ProjectID, "", in.Body, false, enrollment, true)
 	})
 	huma.Register(h, huma.Operation{OperationID: "replaceCronJob", Method: http.MethodPut, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.ReplaceCronJobRequest) (*api.CronJobResponse, error) {
 		ctx, actor, enrollment, err := cronJobWriteContext(ctx, cfg, in.ProjectID, in.Authorization, in.Body.Actor, "replaceCronJob")
@@ -179,7 +237,7 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		if out, handled, err := forwardCronJob(ctx, cfg, in.ProjectID, in.UID, http.MethodPut, "", &in.Body, nil, enrollment); handled {
 			return out, err
 		}
-		return put(ctx, in.ProjectID, in.UID, in.Body, false, enrollment)
+		return put(ctx, in.ProjectID, in.UID, in.Body, false, enrollment, true)
 	})
 	huma.Register(h, huma.Operation{OperationID: "showCronJob", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
@@ -191,6 +249,38 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		out := &api.CronJobResponse{}
 		out.Body.Job = api.CronJobFrom(value)
+		return out, nil
+	})
+	huma.Register(h, huma.Operation{OperationID: "getCronJobInputs", Method: http.MethodGet, Path: path + "/{cron_uid}/inputs"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobInputsResponse, error) {
+		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			return nil, err
+		}
+		job, err := cfg.DB.CronJob(ctx, in.ProjectID, in.UID)
+		if err != nil {
+			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
+		}
+		var workflow *cron.WorkflowDefinition
+		out := &api.CronJobInputsResponse{}
+		out.Body.JobUID = job.UID
+		out.Body.DefinitionEventUID = job.DefinitionEventUID
+		if job.Definition.Action.WorkflowUID != "" {
+			w, live, err := cronInputWorkflow(ctx, cfg, in.ProjectID, job.Definition.Action.WorkflowUID)
+			if err != nil {
+				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, job.Definition.Action.WorkflowUID, false)
+			}
+			out.Body.WorkflowUID = job.Definition.Action.WorkflowUID
+			if w != nil {
+				out.Body.WorkflowDefinitionEventUID = w.DefinitionEventUID
+			}
+			workflow = live
+		}
+		result := cron.ResolveInputs(job.Definition, workflow)
+		out.Body.DeclaredBy = result.DeclaredBy
+		out.Body.Inputs = make([]api.CronResolvedInput, 0, len(result.Inputs))
+		for _, input := range result.Inputs {
+			out.Body.Inputs = append(out.Body.Inputs, api.CronResolvedInput(input))
+		}
+		out.Body.Errors = result.Errors
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronDefinitionsRequest) (*api.ListCronJobsResponse, error) {
@@ -233,20 +323,25 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 			if err := checkCronLifecycleState(value.CronDefinition, in.Body.ExpectedEventUID, action.deleted); err != nil {
 				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
 			}
-			return put(ctx, in.ProjectID, in.UID, api.PutCronJobBody{Actor: actor, Name: value.Name, Definition: api.CronJobDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, enrollment)
+			return put(ctx, in.ProjectID, in.UID, api.PutCronJobBody{Actor: actor, Name: value.Name, Definition: api.CronJobDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, enrollment, false)
 		})
 	}
 }
 
 func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 	path := "/api/v1/projects/{project_id}/cron/workflows"
-	put := func(ctx context.Context, projectID int64, id string, body api.PutCronWorkflowBody, deleted bool) (*api.CronWorkflowResponse, error) {
+	put := func(ctx context.Context, projectID int64, id string, body api.PutCronWorkflowBody, deleted, validate bool) (*api.CronWorkflowResponse, error) {
 		ctx, actor, err := cronWriteContext(ctx, body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		if _, err := activeProjectByID(ctx, cfg.DB, projectID); err != nil {
 			return nil, err
+		}
+		if validate {
+			if err := cron.ValidateWorkflowInputs(body.Definition.Native().Options); err != nil {
+				return nil, cronAPIError(ctx, cfg, err, projectID, id, false)
+			}
 		}
 		value, event, err := cfg.DB.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: body.Definition.Native(), Actor: actor, Deleted: deleted})
 		if err != nil {
@@ -263,13 +358,13 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		if err := decodeCronWorkflowBody(in.RawBody, &in.Body); err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", false)
 		}
-		return put(ctx, in.ProjectID, "", in.Body, false)
+		return put(ctx, in.ProjectID, "", in.Body, false, true)
 	})
 	huma.Register(h, huma.Operation{OperationID: "replaceCronWorkflow", Method: http.MethodPut, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.ReplaceCronWorkflowRequest) (*api.CronWorkflowResponse, error) {
 		if err := decodeCronWorkflowBody(in.RawBody, &in.Body); err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false)
 		}
-		return put(ctx, in.ProjectID, in.UID, in.Body, false)
+		return put(ctx, in.ProjectID, in.UID, in.Body, false, true)
 	})
 	huma.Register(h, huma.Operation{OperationID: "showCronWorkflow", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronWorkflowResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
@@ -316,7 +411,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 			if err := checkCronLifecycleState(value.CronDefinition, in.Body.ExpectedEventUID, action.deleted); err != nil {
 				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false)
 			}
-			return put(ctx, in.ProjectID, in.UID, api.PutCronWorkflowBody{Actor: in.Body.Actor, Name: value.Name, Definition: api.CronWorkflowDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted)
+			return put(ctx, in.ProjectID, in.UID, api.PutCronWorkflowBody{Actor: in.Body.Actor, Name: value.Name, Definition: api.CronWorkflowDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, false)
 		})
 	}
 }

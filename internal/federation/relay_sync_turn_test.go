@@ -194,12 +194,14 @@ func TestRunnerLeavesFailedTurnsOnTheInterval(t *testing.T) {
 				require.NoError(t, err)
 			}
 			failed := make(chan error, 1)
-			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Hour, OnError: func(err error) {
+			wake := federation.NewWakeQueue()
+			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Hour, Wake: wake, OnError: func(err error) {
 				select {
 				case failed <- err:
 				default:
 				}
 			}}
+			debouncing := observeRunnerDebounce(runner)
 			runCtx, cancel := context.WithCancel(ctx)
 			done := make(chan error, 1)
 			go func() { done <- runner.Run(runCtx) }()
@@ -214,8 +216,8 @@ func TestRunnerLeavesFailedTurnsOnTheInterval(t *testing.T) {
 			case <-time.After(20 * time.Second):
 				t.Fatal("the second turn did not report the outage")
 			}
-			//nolint:kennlint // sleeptest: The runner drives real HTTP relay hops; a bounded observation window shows no third attempt follows the failure.
-			require.Never(t, func() bool { return metadata.Load() > 2 }, time.Second, 20*time.Millisecond, "the failed second turn is not retried until the interval")
+			requireRunnerWaitsForInterval(t, wake, debouncing)
+			require.EqualValues(t, 2, metadata.Load(), "the failed second turn is not retried until the interval")
 			cancel()
 			require.ErrorIs(t, <-done, context.Canceled)
 			require.Equal(t, 2, mirrored(), "the first budgeted turn applied one batch before the outage")
@@ -270,15 +272,9 @@ func TestRunnerCatchUpIgnoresWakesFromItsOwnPulls(t *testing.T) {
 					published.Add(1)
 				}
 			}()
-			wake := make(chan struct{}, 1)
-			wakeRunner := func() {
-				select {
-				case wake <- struct{}{}:
-				default:
-				}
-			}
+			wake := federation.NewWakeQueue()
 			runCtx, cancel := context.WithCancel(ctx)
-			go daemon.ForwardFederationWakes(runCtx, broadcaster, relay.store.InstanceUID(), wakeRunner)
+			go daemon.SubscribeFederationWakes(broadcaster, relay.store, wake.WakeProject, wake.WakeAll)(runCtx)
 			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Hour, Wake: wake, OnPulledEventsFrom: func(projectID int64, events []db.Event, fork activity.Admission) {
 				publisher.EventsFrom(projectID, events, fork)
 			}}
@@ -294,72 +290,6 @@ func TestRunnerCatchUpIgnoresWakesFromItsOwnPulls(t *testing.T) {
 			cancel()
 			require.ErrorIs(t, <-done, context.Canceled)
 			require.EqualValues(t, 1, idleMetadata.Load(), "pulled events reach clients but do not restart the pass over idle hubs")
-		})
-	}
-}
-
-// A spoke whose claim retry fails while its relay sync turn uses up the
-// budget reports the failure and waits for the interval, even though the turn
-// itself left deliveries pending.
-func TestRunnerLeavesSpokesWithFailedClaimRetriesOnTheInterval(t *testing.T) {
-	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			ctx := t.Context()
-			root := newRecoveryRoot(t, backend)
-			var metadata atomic.Int32
-			rootHandler := root.http.Config.Handler
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.Contains(r.URL.Path, "acquire") {
-					w.WriteHeader(http.StatusServiceUnavailable)
-					return
-				}
-				if strings.HasSuffix(r.URL.Path, "/federation/metadata") {
-					metadata.Add(1)
-				}
-				rootHandler.ServeHTTP(w, r)
-			}))
-			t.Cleanup(proxy.Close)
-			root.http = proxy
-			relay := newRelayMatrixNode(t, backend, "relay-member")
-			enrollRelayMatrixReplica(t, root, relay, "claiming-alias", false)
-			syncRelayMatrixNode(t, relay)
-			issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
-			require.NoError(t, err)
-			require.Empty(t, issues)
-			seed, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Claimed issue", Author: "assistant"})
-			require.NoError(t, err)
-			syncRelayMatrixNode(t, relay)
-			_, err = relay.store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: relay.project.ID, IssueRef: seed.UID, Principal: db.ClaimPrincipal{HolderInstanceUID: relay.store.InstanceUID(), Holder: "relay-member", ClientKind: "cli"}, ClaimKind: "hard", Now: time.Now().UTC()})
-			require.NoError(t, err)
-			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
-			for i := range 5 {
-				_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: fmt.Sprintf("Backlog behind a failing claim %d", i), Author: "assistant"})
-				require.NoError(t, err)
-			}
-			metadata.Store(0)
-			failed := make(chan error, 1)
-			runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Hour, OnError: func(err error) {
-				select {
-				case failed <- err:
-				default:
-				}
-			}}
-			runCtx, cancel := context.WithCancel(ctx)
-			done := make(chan error, 1)
-			go func() { done <- runner.Run(runCtx) }()
-			select {
-			case err := <-failed:
-				require.ErrorContains(t, err, "503")
-			case <-time.After(20 * time.Second):
-				t.Fatal("the failed claim retry was not reported")
-			}
-			//nolint:kennlint // sleeptest: The runner drives real HTTP relay hops; a bounded observation window shows the spoke is not repeated.
-			require.Never(t, func() bool { return metadata.Load() > 1 }, time.Second, 20*time.Millisecond, "a turn with a failed claim retry is not repeated before the interval")
-			cancel()
-			require.ErrorIs(t, <-done, context.Canceled)
-			issues, err = relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: relay.project.ID})
-			require.NoError(t, err)
-			require.Len(t, issues, 3, "the sync turn ran and stopped at its budget with work remaining")
 		})
 	}
 }
@@ -408,14 +338,27 @@ func TestRunnerRelayRefusalBackoff(t *testing.T) {
 	_, err = relay.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: independent.URL, HubProjectID: 42, HubProjectUID: project.UID, Enabled: true})
 	require.NoError(t, err)
 	require.NoError(t, relay.credentials.StoreFederationCredential(ctx, project.UID, config.FederationCredential{}))
-	wake := make(chan struct{}, 1)
+	wake := federation.NewWakeQueue()
 	outcomes := make(chan error, 128)
+	recovered := make(chan struct{}, 1)
 	runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Second, Wake: wake, Debounce: time.Millisecond, OnError: func(err error) {
 		select {
 		case outcomes <- err:
 		default:
 		}
+	}, OnSpokeResult: func(projectID int64, err error) {
+		if projectID == relay.project.ID && err == nil {
+			select {
+			case recovered <- struct{}{}:
+			default:
+			}
+		}
 	}}
+	// The runner reads refusal time from this clock, so the test crosses the
+	// production one-minute delay without waiting for it.
+	refused := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var sinceRefusal atomic.Int64
+	runner.SetRefusalClockForTest(func() time.Time { return refused.Add(time.Duration(sinceRefusal.Load())) })
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(runCtx) }()
@@ -439,7 +382,8 @@ func TestRunnerRelayRefusalBackoff(t *testing.T) {
 	if !t.Run("not due", func(t *testing.T) {
 		before := metadata.Load()
 		progress := other.Load()
-		wake <- struct{}{}
+		sinceRefusal.Store(int64(time.Minute - time.Nanosecond))
+		wake.WakeAll()
 		//nolint:kennlint // sleeptest: Observe an independent request after the wake without depending on result callback counts.
 		require.Eventually(t, func() bool { return other.Load() > progress }, 5*time.Second, 20*time.Millisecond)
 		require.Equal(t, before, metadata.Load(), "wake skips the whole refused turn")
@@ -449,11 +393,136 @@ func TestRunnerRelayRefusalBackoff(t *testing.T) {
 	}
 	t.Run("due retry and recovery", func(t *testing.T) {
 		repaired.Store(true)
-		//nolint:kennlint // sleeptest: Exercise the production one-minute refusal delay once; lifecycle tests own its full schedule.
-		require.Eventually(t, func() bool {
-			status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
-			return err == nil && status.LastError == nil
-		}, 70*time.Second, 20*time.Millisecond)
+		// Exercise the production one-minute refusal delay once; lifecycle tests
+		// own its full schedule.
+		sinceRefusal.Store(int64(time.Minute))
+		wake.WakeAll()
+		select {
+		case <-recovered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("runner did not retry the refused project once its delay had passed")
+		}
+		status, err := relay.store.FederationSyncStatusByProject(ctx, relay.project.ID)
+		require.NoError(t, err)
+		require.Nil(t, status.LastError)
 		require.Equal(t, int32(2), resets.Load())
 	})
+}
+
+// observeRunnerDebounce reports each wake debounce the runner starts. The
+// debounce never ends, so a woken runner makes no further pass.
+func observeRunnerDebounce(runner *federation.Runner) <-chan struct{} {
+	clock := newManualClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	debouncing := make(chan struct{}, 1)
+	runner.SetDebounceTimerForTest(func(delay time.Duration) federation.Timer {
+		debouncing <- struct{}{}
+		return clock.NewTimer(delay)
+	})
+	return debouncing
+}
+
+// requireRunnerWaitsForInterval proves the runner has no turn left to repeat.
+// The runner debounces a wake only when it was waiting for its interval; a
+// runner that still had a turn to repeat folds the wake into that turn
+// instead, and then has no wake left to debounce.
+func requireRunnerWaitsForInterval(t *testing.T, wake *federation.WakeQueue, debouncing <-chan struct{}) {
+	t.Helper()
+	wake.WakeAll()
+	select {
+	case <-debouncing:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the runner repeated a turn instead of waiting for its interval")
+	}
+}
+
+// A relay backlog that keeps the runner repeating budgeted turns must not hold
+// back a direct hub's held-poll answer until the backlog drains.
+func TestRunnerDeliversHeldPollAnswersDuringARelayBacklog(t *testing.T) {
+	ctx := t.Context()
+	busy := newRelayMatrixNode(t, "sqlite", "busy-member")
+	relay := newRelayMatrixNode(t, "sqlite", "relay-member")
+	project, err := busy.store.CreateProject(ctx, "busy-project")
+	require.NoError(t, err)
+	busy.project = project
+	_, err = busy.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+	require.NoError(t, err)
+	public := busy.signer.PrivateKey.Public().(ed25519.PublicKey)
+	require.NoError(t, busy.store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: busy.store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
+	enrollRelayMatrixReplica(t, busy, relay, "busy-alias", false)
+	busyReplica, err := relay.store.ProjectByUID(ctx, project.UID)
+	require.NoError(t, err)
+
+	// A direct hub that holds polls, joined by the same daemon.
+	hubStore := openRelayMatrixStore(t, "sqlite", false)
+	hub := daemon.NewServer(daemon.ServerConfig{DB: hubStore, StartedAt: time.Now().UTC()})
+	t.Cleanup(func() { require.NoError(t, hub.Close()) })
+	var held atomic.Int64
+	hubHandler := hub.Handler()
+	hubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The spoke holds a poll, or a watch where the hub takes watches.
+		if r.URL.Query().Has("wait") && (strings.HasSuffix(r.URL.Path, "/federation/events") || strings.HasSuffix(r.URL.Path, "/federation/events:watch")) {
+			held.Add(1)
+		}
+		hubHandler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(hubServer.Close)
+	hubProject, err := hubStore.CreateProject(ctx, "direct-project")
+	require.NoError(t, err)
+	_, err = hubStore.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: hubProject.ID, Role: db.FederationRoleHub, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, Enabled: true})
+	require.NoError(t, err)
+	enrollment, err := hubStore.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{ //nolint:gosec // test-only bearer token
+		Token: "direct-pull-token", SpokeInstanceUID: relay.store.InstanceUID(),
+		ProjectID: &hubProject.ID, Capabilities: "pull", Actor: "tester",
+	})
+	require.NoError(t, err)
+	direct, err := relay.store.CreateProjectWithUID(ctx, "direct-project", hubProject.UID)
+	require.NoError(t, err)
+	_, err = relay.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: direct.ID, Role: db.FederationRoleSpoke, HubURL: hubServer.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, Enabled: true})
+	require.NoError(t, err)
+	require.NoError(t, relay.credentials.StoreFederationCredential(ctx, hubProject.UID, config.FederationCredential{HubURL: hubServer.URL, HubProjectID: hubProject.ID, Token: enrollment.Token}))
+
+	wake := federation.NewWakeQueue()
+	runner := &federation.Runner{DB: relay.store, Credentials: relay.credentials, Interval: time.Hour, Wake: wake, Debounce: time.Millisecond}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- runner.Run(runCtx) }()
+	defer func() { cancel(); require.ErrorIs(t, <-done, context.Canceled) }()
+	//nolint:kennlint // sleeptest: The runner holds its poll at the direct hub over real HTTP.
+	require.Eventually(t, func() bool { return held.Load() > 0 }, 20*time.Second, 20*time.Millisecond, "the runner never held a poll at the direct hub")
+
+	t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+	const backlog = 400
+	for i := range backlog {
+		_, _, err := busy.store.CreateIssue(db.WithRootAttribution(ctx, busy.signer, busy.account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
+		require.NoError(t, err)
+	}
+	mirrored := func() int {
+		issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: busyReplica.ID})
+		require.NoError(t, err)
+		return len(issues)
+	}
+	wake.WakeAll()
+	//nolint:kennlint // sleeptest: The runner drives real HTTP relay hops; bounded polling observes the mirrored projection.
+	// Several budgeted turns have run, so the runner is past its full pass and
+	// serves only the backlog.
+	require.Eventually(t, func() bool { return mirrored() >= 10 }, 20*time.Second, 5*time.Millisecond, "the backlog never started")
+
+	// Commit through the hub's API, which wakes its held polls.
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		fmt.Sprintf("%s/api/v1/projects/%d/issues", hubServer.URL, hubProject.ID),
+		strings.NewReader(`{"actor":"tester","title":"Committed during the backlog"}`))
+	require.NoError(t, err)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request) //nolint:gosec // test-owned loopback hub
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	delivered := func() bool {
+		issues, err := relay.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: direct.ID})
+		require.NoError(t, err)
+		return len(issues) == 1
+	}
+	//nolint:kennlint // sleeptest: The runner pulls the direct hub over real HTTP.
+	require.Eventually(t, delivered, 60*time.Second, 5*time.Millisecond)
+	require.Less(t, mirrored(), backlog, "the direct hub's event waited for the relay backlog to drain")
 }

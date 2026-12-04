@@ -206,6 +206,10 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if reuse != nil {
 			return reuse, nil
 		}
+		// A successful create from before this rule must remain retryable.
+		if err := rejectPriorityLabels(in.Body.Labels, "kata create --priority N or kata_create with priority"); err != nil {
+			return nil, err
+		}
 
 		// Fresh create (no reuse): now run the state-dependent link-target
 		// gates. A target in an archived project (link_target_archived) or a
@@ -343,7 +347,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			page.Total = &count
 		}
-		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.DefaultTimezone, in.ProjectID, issues)
+		issueOuts, err := hydrateIssueOuts(ctx, cfg.DB, cfg.defaultTimezone(), in.ProjectID, issues)
 		out := &api.ListIssuesResponse{}
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
@@ -450,7 +454,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 			page.Total = &count
 		}
 
-		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.DefaultTimezone, issues)
+		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), issues)
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
 		}
@@ -556,6 +560,10 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 		if err != nil {
 			return nil, err
 		}
+		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		if err != nil {
+			return nil, err
+		}
 		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
@@ -609,6 +617,9 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 			Owner:         in.Body.Owner,
 			SetPriority:   in.Body.SetPriority,
 			ClearPriority: in.Body.ClearPriority,
+
+			IfMatchRev:              ifMatchRev,
+			ExpectedContentRevision: in.Body.ExpectedContentRevision,
 		}
 		if hasLinkChange {
 			if err := fillLinksDeltaParams(ctx, cfg.DB, in.ProjectID, in.Body.LinksDelta, &params); err != nil {
@@ -711,7 +722,15 @@ func linksDeltaRequestsAnyOp(d *api.LinksDelta) bool {
 func mapAtomicEditError(err error, issueShortID string, delta *api.LinksDelta) error {
 	var lt *db.LinkTargetNotFoundError
 	var archivedTarget *db.LinkTargetArchivedError
+	var revisionConflict *db.RevisionConflictError
+	var contentConflict *db.ContentRevisionConflictError
 	switch {
+	case errors.As(err, &revisionConflict):
+		return issueRevisionConflictError(revisionConflict.CurrentRevision)
+	case errors.As(err, &contentConflict):
+		return api.NewError(412, "revision_conflict",
+			fmt.Sprintf("issue content revision is %d", contentConflict.CurrentContentRevision),
+			"reload the issue and reapply the edit", nil)
 	case errors.As(err, &lt):
 		return api.NewError(404, "issue_not_found",
 			"link target not found", "", nil)
@@ -1066,7 +1085,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 	// storage v16), so hydrate each child against its OWN project rather than
 	// the parent's — otherwise a cross-project child gets the parent's project
 	// prefix in qualified_id and its labels resolved against the wrong project.
-	childOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.DefaultTimezone, children)
+	childOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.defaultTimezone(), children)
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
@@ -1075,7 +1094,7 @@ func hydrateShowIssueResponse(ctx context.Context, cfg ServerConfig, issue db.Is
 		labelNames = append(labelNames, label.Label)
 	}
 	out := &api.ShowIssueResponse{}
-	scheduledOnDate, deadlineOnDate, err := newPlanningDateResolver(cfg.DB, cfg.DefaultTimezone).resolve(ctx, issue)
+	scheduledOnDate, deadlineOnDate, err := newPlanningDateResolver(cfg.DB, cfg.defaultTimezone()).resolve(ctx, issue)
 	if err != nil {
 		return nil, internalAPIError(err)
 	}
@@ -1191,7 +1210,11 @@ func loadParentRef(ctx context.Context, store db.Storage, issue db.Issue) (*api.
 	if err != nil {
 		return nil, err
 	}
-	parent, err := store.IssueByID(ctx, link.ToIssueID)
+	return loadParentByID(ctx, store, link.ToIssueID)
+}
+
+func loadParentByID(ctx context.Context, store db.Storage, id int64) (*api.IssueRef, error) {
+	parent, err := store.IssueByID(ctx, id)
 	if errors.Is(err, db.ErrNotFound) {
 		return nil, nil
 	}

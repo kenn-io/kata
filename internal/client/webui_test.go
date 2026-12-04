@@ -4,20 +4,65 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/version"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
+
+func TestPrepareWebUIRequiresAssetsDuringDaemonSelection(t *testing.T) {
+	home := setupKataEnv(t)
+	t.Setenv("KATA_SKIP_DAEMON_VERSION_CHECK", "")
+	t.Setenv("KATA_SERVER", "")
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	uid := store.InstanceUID()
+	require.NoError(t, store.Close())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/ping" {
+			_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, uid)
+	}))
+	t.Cleanup(server.Close)
+	ns, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	require.NoError(t, ns.EnsureDirs())
+	identity, ok := kitdaemon.ReadProcessIdentity(os.Getpid())
+	require.True(t, ok)
+	record := kitdaemon.RuntimeRecord{PID: os.Getpid(), ProcessIdentityV2: identity, Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://"), StartedAt: time.Now(), Metadata: map[string]string{daemonruntime.RuntimeRestartExecutableKey: "1", "web_origin": server.URL, "web_origin_stable": "true", "web_capabilities": "loopback,sse,placeholder-assets"}}
+	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(record)
+	require.NoError(t, err)
+	oldRestart := RestartLocalDaemon
+	t.Cleanup(func() { RestartLocalDaemon = oldRestart })
+	restarts := 0
+	RestartLocalDaemon = func(_ context.Context, target *daemonruntime.Namespace, old kitdaemon.RuntimeRecord) (kitdaemon.RuntimeRecord, error) {
+		restarts++
+		assert.Equal(t, ns.DataDir, target.DataDir)
+		assert.Equal(t, record.PID, old.PID)
+		record.Metadata["web_capabilities"] = "loopback,sse"
+		_, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(record)
+		return record, err
+	}
+	_, err = PrepareWebUI(t.Context(), PrepareWebUIOptions{RequireWebAssets: true})
+	require.NoError(t, err)
+	assert.Equal(t, 1, restarts)
+}
 
 func TestOpenWebUILocalLoopbackOpensDirectly(t *testing.T) {
 	var opened WebUILaunch
@@ -61,6 +106,68 @@ func TestResolveWebUIHostTargetUsesLocalGatewayDespiteRemoteOverride(t *testing.
 	assert.Equal(t, "http://127.0.0.1:27123", resolved.BaseURL)
 	assert.False(t, resolved.ConfiguredRemote())
 	assert.False(t, resolved.AllowInsecure)
+}
+
+func TestUnixConsumerWebUIRejectsSelectedSocketBeforeLocalGateway(t *testing.T) {
+	testUnixConsumerWebUIRejectsSelectedSocket(t, "environment")
+}
+
+func testUnixConsumerWebUIRejectsSelectedSocket(t *testing.T, selection string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix sockets are unsupported on Windows")
+	}
+	t.Run(selection, func(t *testing.T) {
+		home := setupKataEnv(t)
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		// Keep the test-owned socket below the Unix path limit even on macOS.
+		socketDir, err := os.MkdirTemp("/tmp", "kata-web-")
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, os.RemoveAll(socketDir)) })
+		socket := filepath.Join(socketDir, "api.sock")
+		listener, err := new(net.ListenConfig).Listen(t.Context(), "unix", socket)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = listener.Close() })
+		var requests atomic.Int32
+		server := &http.Server{
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
+			}),
+			ReadHeaderTimeout: time.Second,
+		}
+		go func() { _ = server.Serve(listener) }()
+		t.Cleanup(func() { _ = server.Close() })
+
+		root := t.TempDir()
+		writeNeutralWorkspaceMarker(t, root)
+		socketURL := "unix://" + socket
+		body := fmt.Sprintf("[[daemon]]\nname = \"socket\"\nurl = %q\n", socketURL)
+		opts := PrepareWebUIOptions{WorkspaceStart: root}
+		switch selection {
+		case "environment":
+			t.Setenv("KATA_SERVER", socketURL)
+		case "named":
+			opts.DaemonName = "socket"
+		case "active":
+			body = "active_daemon = \"socket\"\n" + body
+		default:
+			t.Fatalf("unknown selection %q", selection)
+		}
+		require.NoError(t, writeRawConfig(home, body))
+		// An injected local gateway must not bypass the selected Unix policy.
+		ctx := context.WithValue(t.Context(), BaseURLKey{}, "http://127.0.0.1:27123")
+		_, err = resolveWebUIHostTarget(ctx, opts)
+
+		assert.Zero(t, requests.Load(), "browser policy must refuse before contacting the Unix API")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "browser access")
+		assert.Contains(t, err.Error(), "Unix API socket")
+		assert.Contains(t, err.Error(), "not supported")
+		assert.Contains(t, err.Error(), "kata ui --daemon NAME")
+	})
 }
 
 // TestPrepareWebUIBuildsAnonymousClientWithResolvedPolicy covers the actual

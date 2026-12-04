@@ -26,7 +26,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		OperationID: "closeIssue",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issues/{ref}/actions/close",
-	}, func(ctx context.Context, in *api.CloseActionRequest) (*api.MutationResponse, error) {
+	}, withParentReady(cfg, func(ctx context.Context, in *api.CloseActionRequest) (*api.MutationResponse, error) {
 		if (in.IdempotencyKey != "" || in.IfMatch != "") &&
 			in.Body.RetryProtocol != api.CloseRetryProtocol {
 			return nil, api.NewError(400, "retry_protocol_required",
@@ -39,6 +39,11 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if in.Body.Transcript != nil {
 			if err := in.Body.Transcript.Validate(); err != nil {
 				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
+		}
+		if selection := in.Body.TranscriptSelection; selection != nil {
+			if (in.Body.Transcript == nil && selection.Record) || (selection.ProjectID == 0 && in.Body.Transcript != nil && in.Body.Transcript.URL != "") {
+				return nil, api.NewError(400, "validation", "a recorded transcript selection requires a candidate and an unknown project requires an empty URL", "", nil)
 			}
 		}
 		// Owner-local TUI closes bypass substance / evidence validation:
@@ -107,6 +112,9 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			idempotencyFingerprint = closeIdempotencyFingerprint(
 				issue.UID, in.Ref, actor, in.Body.Reason, in.Body.Message, in.Body.Source,
 				in.Body.Evidence, in.Body.DryRun, ifMatchRev, in.Body.Transcript)
+		}
+		if selection := in.Body.TranscriptSelection; selection != nil && selection.ProjectID > 0 && selection.ProjectID != issue.ProjectID {
+			return nil, api.NewError(409, "issue_moved", "issue moved to another project before the close", "resolve the issue in its current project and retry", nil)
 		}
 		if ifMatchRev != nil && issue.Revision != *ifMatchRev {
 			return nil, api.NewError(412, "revision_conflict",
@@ -199,6 +207,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			out.Body.Issue = issue
 			return out, nil
 		}
+		recordedTranscript := in.Body.Transcript
+		if selection := in.Body.TranscriptSelection; selection != nil && !selection.Record {
+			recordedTranscript = nil
+		}
 		var updated db.Issue
 		var evt *db.Event
 		var events []db.Event
@@ -211,7 +223,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				IssueID: issue.ID, ExpectedProjectID: issue.ProjectID,
 				Reason: in.Body.Reason, Actor: actor,
 				Message: in.Body.Message, Evidence: dbEvidence, IfMatchRev: ifMatchRev,
-				Transcript:     in.Body.Transcript,
+				Transcript:     recordedTranscript,
 				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
 			})
@@ -267,7 +279,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if errors.Is(err, db.ErrIssueProjectChanged) {
 				return nil, api.NewError(409, "issue_moved",
 					"issue moved to another project before the close committed",
-					"resolve the issue in its current project and retry with a fresh idempotency key", nil)
+					"resolve the issue in its current project and retry", nil)
 			}
 			if errors.Is(err, db.ErrRecurrenceEffectsForbidden) {
 				return nil, api.NewError(409, "scoped_effect_forbidden",
@@ -306,7 +318,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Event = evt
 		out.Body.Changed = changed
 		return out, nil
-	})
+	}))
 
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "reopenIssue",
@@ -317,9 +329,16 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
+		ifMatchRev, err := parseOptionalIfMatchRevision(in.IfMatch)
+		if err != nil {
+			return nil, err
+		}
 		issue, err := activeIssueByRef(ctx, cfg.DB, in.ProjectID, in.Ref, db.IncludeDeletedNo)
 		if err != nil {
 			return nil, err
+		}
+		if ifMatchRev != nil && issue.Revision != *ifMatchRev {
+			return nil, issueRevisionConflictError(issue.Revision)
 		}
 		if issue.Status == "open" {
 			out := &api.MutationResponse{}
@@ -334,10 +353,15 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		var changed bool
 		err = cfg.DB.RetryTransient(ctx, func() error {
 			var err error
-			updated, evt, changed, err = cfg.DB.ReopenIssue(ctx, issue.ID, actor)
+			updated, evt, changed, err = cfg.DB.ReopenIssueGuarded(ctx, db.ReopenIssueParams{
+				IssueID: issue.ID, Actor: actor, IfMatchRev: ifMatchRev,
+			})
 			return err
 		})
 		if err != nil {
+			if conflict, ok := errors.AsType[*db.RevisionConflictError](err); ok {
+				return nil, issueRevisionConflictError(conflict.CurrentRevision)
+			}
 			if apiErr := federationReadOnlyError(err); apiErr != nil {
 				return nil, apiErr
 			}
@@ -356,6 +380,19 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Changed = changed
 		return out, nil
 	})
+}
+
+func withParentReady(cfg ServerConfig, handler func(context.Context, *api.CloseActionRequest) (*api.MutationResponse, error)) func(context.Context, *api.CloseActionRequest) (*api.MutationResponse, error) {
+	return func(ctx context.Context, in *api.CloseActionRequest) (*api.MutationResponse, error) {
+		out, err := handler(ctx, in)
+		if err != nil || out == nil || !out.Body.Changed || out.Body.Event == nil || out.Body.Event.ReadyParentID == 0 {
+			return out, err
+		}
+		if parent, err := loadParentByID(ctx, cfg.DB, out.Body.Event.ReadyParentID); err == nil {
+			out.Body.ParentReady = parent
+		}
+		return out, nil
+	}
 }
 
 func tryCloseIdempotencyMatch(

@@ -358,7 +358,14 @@ func (d *Store) EnqueuePendingClaim(ctx context.Context, p db.PendingClaimParams
 		}
 		out, err = activePendingClaimRequestForPrincipalTx(ctx, conn, issue.UID, p.Principal)
 		if err == nil {
-			return nil
+			if !db.PendingClaimExpired(out, now) {
+				return nil
+			}
+			stamp := now.UTC().Format(sqliteTimeFormat)
+			if _, err := conn.ExecContext(ctx, `UPDATE pending_claim_requests SET rejected_at = ?, last_attempt_at = ?, last_error = ? WHERE request_uid = ?`, stamp, stamp, "set aside: waited past limit", out.RequestUID); err != nil {
+				return err
+			}
+			err = db.ErrNotFound
 		}
 		if !errors.Is(err, db.ErrNotFound) {
 			return err
@@ -375,7 +382,7 @@ func (d *Store) EnqueuePendingClaim(ctx context.Context, p db.PendingClaimParams
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			requestUID, issue.ProjectID, issue.ID, issue.UID, p.Principal.Holder,
 			p.Principal.HolderInstanceUID, p.Principal.ClientKind, p.ClaimKind, ttlSeconds,
-			p.Purpose, now.UTC().Format(sqliteTimeFormat))
+			p.Purpose, now.Add(-p.QueuedAge).UTC().Format(sqliteTimeFormat))
 		if err != nil {
 			return fmt.Errorf("insert pending claim request: %w", err)
 		}
@@ -531,6 +538,15 @@ func (d *Store) ListPendingClaimRequestsForIssue(
 
 // MarkPendingClaimAttempt records a retry attempt and latest retry error.
 func (d *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time) error {
+	return d.markPendingClaimAttempt(ctx, requestUID, lastError, now, false)
+}
+
+// MarkPendingClaimAccepted records that the hub accepted a pending request.
+func (d *Store) MarkPendingClaimAccepted(ctx context.Context, requestUID, lastError string, now time.Time) error {
+	return d.markPendingClaimAttempt(ctx, requestUID, lastError, now, true)
+}
+
+func (d *Store) markPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time, accepted bool) error {
 	requestUID = strings.TrimSpace(requestUID)
 	if requestUID == "" {
 		return db.ErrNotFound
@@ -539,9 +555,9 @@ func (d *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastErr
 	return d.withImmediateClaimTx(ctx, func(conn *sql.Conn) error {
 		res, err := conn.ExecContext(ctx, `
 			UPDATE pending_claim_requests
-			   SET last_attempt_at = ?, last_error = ?
+			   SET last_attempt_at = ?, last_error = ?, accepted_upstream = accepted_upstream OR ?
 			 WHERE request_uid = ? AND rejected_at IS NULL AND resolved_at IS NULL`,
-			stamp, lastError, requestUID)
+			stamp, lastError, accepted, requestUID)
 		if err != nil {
 			return fmt.Errorf("mark pending claim attempt: %w", err)
 		}
@@ -689,29 +705,35 @@ func (d *Store) CheckClaimGate(ctx context.Context, p db.ClaimGateParams) error 
 	if err := validateClaimPrincipal(p.Principal); err != nil {
 		return err
 	}
-	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: !p.ApplyTransactionFence})
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	finish := func() error {
+		if p.ApplyTransactionFence {
+			return tx.Commit()
+		}
+		return nil
+	}
 	issue, err := resolveClaimGateIssueTx(ctx, tx, p.ProjectID, p.IssueRef)
 	if err != nil {
 		return err
 	}
 	live, err := liveClaimForIssueTx(ctx, tx, issue.UID)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil
+		return finish()
 	}
 	if err != nil {
 		return err
 	}
 	if live.ClaimKind == "timed" && live.ExpiresAt != nil && !live.ExpiresAt.After(now) {
-		return nil
+		return finish()
 	}
 	if !sameClaimGateHolder(live, p.Principal) {
 		return db.ErrClaimDenied
 	}
-	return nil
+	return finish()
 }
 
 func resolveClaimGateIssueTx(ctx context.Context, tx claimStore, projectID int64, issueRef string) (db.Issue, error) {
@@ -722,7 +744,7 @@ func resolveClaimGateIssueTx(ctx context.Context, tx claimStore, projectID int64
 	const q = `
 		SELECT i.id, i.uid, i.project_id, p.uid, i.short_id, i.title, i.body, i.status,
 		       i.closed_reason, i.owner, i.assignment_expires_on, i.priority, i.author,
-		       i.metadata, i.revision,
+		       i.metadata, i.revision, i.content_revision,
 		       i.recurrence_id, i.occurrence_key,
 		       i.created_at, i.updated_at, i.closed_at, i.deleted_at
 		  FROM issues i
@@ -734,7 +756,7 @@ func resolveClaimGateIssueTx(ctx context.Context, tx claimStore, projectID int64
 		&issue.ID, &issue.UID, &issue.ProjectID, &issue.ProjectUID, &issue.ShortID,
 		&issue.Title, &issue.Body, &issue.Status, &issue.ClosedReason, &issue.Owner,
 		&issue.AssignmentExpiresOn, &issue.Priority, &issue.Author, &issue.Metadata,
-		&issue.Revision,
+		&issue.Revision, &issue.ContentRevision,
 		&issue.RecurrenceID, &issue.OccurrenceKey, &issue.CreatedAt, &issue.UpdatedAt,
 		&issue.ClosedAt, &issue.DeletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1250,32 +1272,10 @@ func federationIngestClaimAuditIssueUIDs(ev db.RemoteEvent) ([]federationIngestC
 		out = append(out, issue)
 	}
 	if claimWorkMutationRequiresClaim(ev.Type) && !attentionOnlyMetadataEvent(ev.Type, ev.Payload) {
-		issueUID := ""
-		if ev.IssueUID != nil {
-			issueUID = *ev.IssueUID
-		}
-		if issueUID == "" {
-			uid, err := payloadIssueUID(ev, payload)
-			if err != nil {
-				return nil, err
-			}
-			issueUID = uid
-		}
-		add(federationIngestClaimAuditIssue{UID: issueUID, RequireClaim: true})
+		add(federationIngestClaimAuditIssue{UID: db.EventIssueUID(ev.IssueUID), RequireClaim: true})
 	}
 	if ev.Type == "issue.snapshot" {
-		issueUID := ""
-		if ev.IssueUID != nil {
-			issueUID = *ev.IssueUID
-		}
-		if issueUID == "" {
-			uid, err := payloadIssueUID(ev, payload)
-			if err != nil {
-				return nil, err
-			}
-			issueUID = uid
-		}
-		add(federationIngestClaimAuditIssue{UID: issueUID, RequireClaim: true})
+		add(federationIngestClaimAuditIssue{UID: db.EventIssueUID(ev.IssueUID), RequireClaim: true})
 	}
 	if ev.Type == "issue.created" || ev.Type == "issue.snapshot" || claimWorkMutationRequiresPeerClaim(ev.Type) {
 		refs, err := payloadReferencedIssueUIDs(ev, payload)
@@ -1359,7 +1359,7 @@ func (d *Store) annotateClaimWorkMutationTx(
 
 func claimWorkMutationRequiresClaim(eventType string) bool {
 	switch eventType {
-	case "issue.moved", "issue.updated", "issue.assigned", "issue.unassigned", "issue.assignment_renewed",
+	case "issue.moved", "issue.updated", db.RepeatedImportEventType, "issue.assigned", "issue.unassigned", "issue.assignment_renewed",
 		"issue.assignment_expired",
 		"issue.priority_set", "issue.priority_cleared",
 		"issue.closed", "issue.reopened", "issue.soft_deleted", "issue.restored",
@@ -1659,7 +1659,7 @@ func (d *Store) UnresolvedClaimViolationsForProject(
 }
 
 const claimViolationSelect = `
-	SELECT e.id, e.uid, COALESCE(e.issue_uid, json_extract(e.payload, '$.issue_uid'), ''),
+	SELECT e.id, e.uid, COALESCE(e.issue_uid, ''),
 	       COALESCE(i.short_id, ''),
 	       COALESCE(json_extract(e.payload, '$.offending_event_uid'),
 	                json_extract(e.payload, '$.event_uid'), ''),
@@ -1768,7 +1768,7 @@ func resolveClaimIssueTx(ctx context.Context, tx claimStore, projectID int64, is
 	const q = `
 		SELECT i.id, i.uid, i.project_id, p.uid, i.short_id, i.title, i.body, i.status,
 		       i.closed_reason, i.owner, i.assignment_expires_on, i.priority, i.author,
-		       i.metadata, i.revision,
+		       i.metadata, i.revision, i.content_revision,
 		       i.recurrence_id, i.occurrence_key,
 		       i.created_at, i.updated_at, i.closed_at, i.deleted_at, p.name
 		  FROM issues i
@@ -1781,7 +1781,7 @@ func resolveClaimIssueTx(ctx context.Context, tx claimStore, projectID int64, is
 		&issue.ID, &issue.UID, &issue.ProjectID, &issue.ProjectUID, &issue.ShortID,
 		&issue.Title, &issue.Body, &issue.Status, &issue.ClosedReason, &issue.Owner,
 		&issue.AssignmentExpiresOn, &issue.Priority, &issue.Author, &issue.Metadata,
-		&issue.Revision,
+		&issue.Revision, &issue.ContentRevision,
 		&issue.RecurrenceID, &issue.OccurrenceKey, &issue.CreatedAt, &issue.UpdatedAt,
 		&issue.ClosedAt, &issue.DeletedAt, &projectName)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1809,7 +1809,7 @@ func claimByIDTx(ctx context.Context, tx claimStore, id int64) (db.IssueClaim, e
 
 const pendingClaimRequestSelect = `SELECT id, request_uid, project_id, issue_id, issue_uid,
        holder, holder_instance_uid, client_kind, claim_kind, ttl_seconds, purpose, requested_at,
-       last_attempt_at, last_error, rejected_at, resolved_at
+       last_attempt_at, last_error, rejected_at, resolved_at, accepted_upstream
   FROM pending_claim_requests`
 
 func pendingClaimRequestByIDTx(ctx context.Context, tx claimStore, id int64) (db.PendingClaimRequest, error) {
@@ -1997,7 +1997,7 @@ func scanPendingClaimRequest(r rowScanner) (db.PendingClaimRequest, error) {
 	)
 	err := r.Scan(&p.ID, &p.RequestUID, &p.ProjectID, &p.IssueID, &p.IssueUID,
 		&p.Holder, &p.HolderInstanceUID, &p.ClientKind, &p.ClaimKind, &ttlSeconds,
-		&p.Purpose, &p.RequestedAt, &lastAttemptAt, &lastError, &rejectedAt, &resolvedAt)
+		&p.Purpose, &p.RequestedAt, &lastAttemptAt, &lastError, &rejectedAt, &resolvedAt, &p.AcceptedUpstream)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.PendingClaimRequest{}, db.ErrNotFound
 	}
@@ -2091,4 +2091,14 @@ func (d *Store) CountPendingClaims(ctx context.Context, projectID int64) (int64,
 		return 0, fmt.Errorf("count pending claims: %w", err)
 	}
 	return count, nil
+}
+
+// ClaimCleanupRequests lists rejected claims whose issues need rebuilding.
+func (d *Store) ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error) {
+	return db.ClaimCleanupRequests(ctx, d, projectID)
+}
+
+// FinishClaimCleanup acknowledges the requests included in a rebuild.
+func (d *Store) FinishClaimCleanup(ctx context.Context, requests []string) error {
+	return db.FinishClaimCleanup(ctx, d, requests)
 }

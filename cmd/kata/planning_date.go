@@ -24,6 +24,8 @@ func newDeadlineCmd() *cobra.Command {
 	cmd.Long = `Set deadline_on. A deadline does not park the issue; use kata schedule for that.
 "-" clears it. Formats: YYYY-MM-DD, local YYYY-MM-DDTHH:MM[:SS], or RFC 3339
 UTC ending in Z. Relative words like "monday" are rejected; compute the date.
+Append [IANA/Zone] to a date or local time to select its zone. Otherwise Kata
+uses the issue timezone, daemon timezone, or UTC when resolving it.
 When it is reached, the owner (or author if unowned) gets an inbox request.`
 	cmd.Example = `  kata deadline abc4 2026-11-15 --agent
   kata deadline abc4 - --agent`
@@ -56,15 +58,17 @@ kata next. "-" clears it. For no date at all: kata meta set <ref> someday
 true --json-value.
 Formats: YYYY-MM-DD, local YYYY-MM-DDTHH:MM[:SS], or RFC 3339 UTC ending
 in Z. Relative words like "monday" are rejected; compute the date.
+Append [IANA/Zone] to a date or local time to select its zone. Otherwise Kata
+uses the issue timezone, daemon timezone, or UTC when resolving it.
 When it is reached, the owner (or author if unowned) gets an inbox request.
 
 --repeat '<rrule>' makes the issue the first occurrence of a recurrence that
 starts on <date>, or changes the rule, start and zone of the one it already
 belongs to. The rule is sent as written and the daemon validates it. The
 zone is --timezone, else the recurrence's own zone when changing, else the
-issue's timezone metadata, else your own IANA zone (TZ, then the
-/etc/localtime link; an empty TZ means UTC); with none of those, pass
---timezone.
+issue's timezone metadata, else the daemon's default timezone, else your
+own IANA zone (TZ, then the /etc/localtime link; an empty TZ means UTC),
+else UTC.
 Starting rewrites scheduled_on to the first occurrence, so a future date
 takes the issue out of kata ready until then. --repeat - stops the
 recurrence; occurrences already created stay, and the issue cannot start a

@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/testenv"
@@ -103,6 +106,15 @@ func TestEvents_OneShotAgentResetRequired(t *testing.T) {
 	out := runCLI(t, env, dir, "--agent", "events", "--after", "0")
 
 	assert.Regexp(t, `^OK events reset_required=true reset_after_id=\d+\n?$`, out)
+}
+
+func TestEvents_OneShotHumanResetRequired(t *testing.T) {
+	env, dir := setupCLIEnv(t)
+	short := createIssueViaHTTP(t, env, dir, "doomed")
+	runCLI(t, env, dir, "purge", short, "--force", "--confirm", "PURGE kata#"+short)
+
+	out := runCLI(t, env, dir, "events", "--after", "0")
+	assert.Regexp(t, `^reset_required: reload your data, then resume with --after \d+\n?$`, out)
 }
 
 func TestEvents_OneShotAllProjectsHitsCrossProject(t *testing.T) {
@@ -364,4 +376,128 @@ func TestEvents_PayloadShape(t *testing.T) {
 	assert.True(t, hasShort, "issue_short_id missing from event row: %v", ev)
 	assert.True(t, hasUID, "issue_uid missing from event row: %v", ev)
 	assert.False(t, hasNumber, "issue_number still present in event row: %v", ev)
+}
+
+// Federated event actors carry a connection suffix; event labels show the name.
+func TestEventsFederatedActorDisplay(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	const actor = "Ana [member:" + id + "; enrollment:" + id + "]"
+	wire := []byte(`{"events":[{"event_id":7,"type":"issue.created","project_id":1,"project_name":"example-project","issue_short_id":"abc4","actor":"` + actor + `","created_at":"2026-01-02T03:04:05Z"}],"next_after_id":7}`)
+
+	t.Run("human", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&out)
+		require.NoError(t, printEventsHuman(cmd, wire))
+		assert.Contains(t, out.String(), "by Ana  2026-01-02T03:04:05Z")
+		assert.NotContains(t, out.String(), "member:")
+	})
+	t.Run("agent", func(t *testing.T) {
+		var out bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&out)
+		require.NoError(t, printEventsAgent(cmd, wire))
+		assert.Contains(t, out.String(), "- id=7 type=issue.created project=example-project issue=abc4 actor=Ana\n")
+	})
+	t.Run("stream", func(t *testing.T) {
+		input := "id: 7\nevent: issue.created\n" +
+			`data: {"event_id":7,"type":"issue.created","issue_short_id":"abc4","actor":"` + actor + `"}` + "\n\n"
+		var out bytes.Buffer
+		_, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, outputAgent)
+		require.NoError(t, err)
+		assert.Equal(t, "OK event id=7 type=issue.created issue=abc4 actor=Ana\n", out.String())
+	})
+	t.Run("stream_json_stays_raw", func(t *testing.T) {
+		input := "id: 7\nevent: issue.created\n" +
+			`data: {"event_id":7,"type":"issue.created","actor":"` + actor + `"}` + "\n\n"
+		var out bytes.Buffer
+		_, err := parseSSEStream(bufio.NewReader(strings.NewReader(input)), 0, &out, outputJSON)
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), actor)
+	})
+}
+
+func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
+	var calls atomic.Int32
+	connected := make(chan struct{}, 1)
+	// Three full BusyRetry cycles (12 busy responses) guarantee that falling
+	// back to exponential backoff (1s+2s+4s, min 3.5s with jitter) would miss
+	// the 3s caller deadline while honoring Retry-After: 0 reconnects at once.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= 12 {
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(429)
+			_, _ = w.Write([]byte("Rate exceeded."))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(200)
+		w.(http.Flusher).Flush()
+		connected <- struct{}{}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	resetFlags(t)
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, _, err := executeRootCapture(t, ctx, "events", "--tail", "--project-id", "1"); done <- err }()
+	select {
+	case <-connected:
+		assert.EqualValues(t, 13, calls.Load())
+		cancel()
+	case <-ctx.Done():
+		t.Error("stream did not reconnect after busy retries")
+	}
+	err := <-done
+	assert.NotErrorIs(t, err, errTerminalHTTP)
+}
+
+func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.T) {
+	t.Run("agent", func(t *testing.T) {
+		env := testenv.New(t)
+		dir := initBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
+		head, err := env.DB.MaxEventID(t.Context())
+		require.NoError(t, err)
+		require.Positive(t, head)
+
+		ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+		defer cancel()
+		a := startAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id", itoa(head+1000))
+		defer a.stop()
+
+		wantReset := "OK events reset_required=true reset_after_id=" + itoa(head)
+		out := a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, wantReset+"\n")
+		}, 2*time.Second)
+		assert.Contains(t, out, wantReset)
+
+		probe := createIssueViaHTTP(t, env, dir, "probe")
+		out = a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, "issue="+probe)
+		}, 2*time.Second)
+		assert.Contains(t, out, "OK event id="+itoa(head+1)+" type=issue.created issue="+probe)
+	})
+
+	t.Run("json_empty_daemon", func(t *testing.T) {
+		env := testenv.New(t)
+
+		ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+		defer cancel()
+		a := startAsyncCLI(t, ctx, "events", "--all", "--tail", "--json", "--last-event-id", "1000")
+		defer a.stop()
+
+		out := a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, `"reset_required":true,"reset_after_id":0`)
+		}, 2*time.Second)
+		assert.Contains(t, out, `"reset_required":true,"reset_after_id":0`)
+
+		dir := initBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
+		probe := createIssueViaHTTP(t, env, dir, "probe")
+		out = a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, `"issue_short_id":"`+probe+`"`)
+		}, 2*time.Second)
+		assert.Contains(t, out, `"type":"issue.created"`)
+		assert.Contains(t, out, `"issue_short_id":"`+probe+`"`)
+	})
 }
