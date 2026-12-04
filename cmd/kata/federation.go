@@ -2402,6 +2402,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		if status.SyncRetry != nil {
 			lines = append(lines, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
 		}
+		if status.Reconciliation != nil {
+			lines = append(lines, "reconciliation: "+formatFederationReconciliation(*status.Reconciliation))
+		}
 		for _, line := range lines {
 			if _, err := fmt.Fprintf(out, "  %s\n", line); err != nil {
 				return err
@@ -2436,6 +2439,21 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 // formatFederationSyncRetry describes a binding's retry schedule. A refused
 // manually joined spoke also learns how to retry at once; a provider-managed
 // spoke's provider line already says what to do.
+func formatFederationReconciliation(rec api.FederationConfigReconciliationStatus) string {
+	parts := []string{textsafe.Line(rec.State)}
+	if category := strings.TrimSpace(rec.LastErrorCategory); category != "" {
+		if rec.LastErrorStatus != 0 {
+			parts = append(parts, fmt.Sprintf("%s (%d)", textsafe.Line(category), rec.LastErrorStatus))
+		} else {
+			parts = append(parts, textsafe.Line(category))
+		}
+	}
+	if rec.NextAttemptAt != nil {
+		parts = append(parts, "next attempt "+rec.NextAttemptAt.UTC().Format(time.RFC3339))
+	}
+	return strings.Join(parts, "; ")
+}
+
 func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bool) string {
 	reason := textsafe.Line(retry.Reason)
 	switch retry.Reason {

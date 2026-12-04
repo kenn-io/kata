@@ -208,6 +208,11 @@ type ServerConfig struct {
 	// /health. Nil means no mappings are configured, so the block is omitted.
 	FederationConfigHealth func() api.FederationConfigHealth
 
+	// FederationConfigProjectStatus reports one configured project's pending or
+	// conflicted reconciliation state for federation status. Nil means no
+	// reconciler is configured.
+	FederationConfigProjectStatus func(projectName string) (api.FederationConfigReconciliationStatus, bool)
+
 	// FederationSyncRetry reports a spoke binding's automatic retry schedule
 	// for federation status. Nil means this server has no federation runner.
 	FederationSyncRetry func(projectID int64) (api.FederationSyncRetry, bool)

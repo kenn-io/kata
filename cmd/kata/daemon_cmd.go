@@ -1702,7 +1702,7 @@ func runDaemonProcess(
 		ctx, workers, waitableDrainAdmission, store, publisher, settings.Timezone, daemonLog,
 	)
 	startAssignmentSweeper(ctx, workers, waitableDrainAdmission, store, publisher, daemonLog)
-	federationConfigHealth := startFederationConfigReconciler(
+	federationConfigHealth, federationConfigProjectStatus := startFederationConfigReconciler(
 		ctx, workers, waitableDrainAdmission, dcfg, store, federationWake, func(event db.Event, fork activity.Admission) {
 			publisher.EventFrom(event.ProjectID, event, fork)
 		}, publisher.Reset, daemonLog,
@@ -1909,20 +1909,21 @@ func runDaemonProcess(
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
 		},
-		Auth:                   dcfg.Auth,
-		WebSessions:            webSessions,
-		Telemetry:              telemetryReporter,
-		WebHandler:             webHandler,
-		InsecureReadonly:       insecureReadonly,
-		Embedder:               embedder,
-		Docbank:                docbankClient,
-		DocbankFolder:          dcfg.Docbank.Folder,
-		VectorIndex:            vectorIndex,
-		ReconcilerHealth:       reconcilerHealth,
-		FederationConfigHealth: federationConfigHealth,
-		FederationSyncRetry:    federationRetries.FederationSyncRetry,
-		IdleAdmission:          idleAdmission,
-		IdleShutdownHealth:     idleHealth,
+		Auth:                          dcfg.Auth,
+		WebSessions:                   webSessions,
+		Telemetry:                     telemetryReporter,
+		WebHandler:                    webHandler,
+		InsecureReadonly:              insecureReadonly,
+		Embedder:                      embedder,
+		Docbank:                       docbankClient,
+		DocbankFolder:                 dcfg.Docbank.Folder,
+		VectorIndex:                   vectorIndex,
+		ReconcilerHealth:              reconcilerHealth,
+		FederationConfigHealth:        federationConfigHealth,
+		FederationConfigProjectStatus: federationConfigProjectStatus,
+		FederationSyncRetry:           federationRetries.FederationSyncRetry,
+		IdleAdmission:                 idleAdmission,
+		IdleShutdownHealth:            idleHealth,
 	})
 	defer func() { _ = srv.Close() }()
 	var stopAdmission func()

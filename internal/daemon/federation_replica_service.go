@@ -2285,6 +2285,50 @@ func replicaBindingConflictDetails(
 	return details
 }
 
+// FederationProviderReplicaConverged reports whether projectName's spoke
+// binding already matches a ready provider reservation. Reconciling such a
+// mapping again would read the same hub metadata and rewrite the same binding.
+// Any difference reports false so the full path applies or rejects it.
+func FederationProviderReplicaConverged(
+	ctx context.Context,
+	store db.Storage,
+	projectName string,
+	reservation config.FederationManagedCredentialReservation,
+) (bool, error) {
+	credential := reservation.Credential
+	decision := credential.Provider
+	if decision == nil || decision.Status != federationprovider.StatusReady ||
+		decision.HubProjectUID == "" || reservation.ProjectUID != decision.HubProjectUID {
+		return false, nil
+	}
+	project, err := store.ProjectByName(ctx, projectName)
+	if errors.Is(err, db.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if project.UID != decision.HubProjectUID {
+		return false, nil
+	}
+	binding, err := store.FederationBindingByProject(ctx, project.ID)
+	if errors.Is(err, db.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p := EnsureFederationReplicaParams{
+		HubURL: credential.HubURL, HubProjectID: credential.HubProjectID, HubProjectUID: decision.HubProjectUID,
+		Credential: credential, PushEnabled: federationCapabilitiesContain(credential.Capabilities, "push"),
+	}
+	actor := strings.TrimSpace(credential.Actor)
+	return binding.Enabled && binding.RelayConfig == nil &&
+		len(replicaBindingConflictDetails(binding, p)) == 0 &&
+		binding.PushEnabled == p.PushEnabled &&
+		actor != "" && strings.TrimSpace(binding.Actor) == actor, nil
+}
+
 func federationReplicaError(kind error, message, hint string) *FederationReplicaError {
 	return &FederationReplicaError{kind: kind, message: message, hint: hint}
 }

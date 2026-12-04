@@ -371,6 +371,24 @@ func (f FederationBridgeStatusBodyState) Validate() error {
 	}
 }
 
+// FederationConfigReconciliationStatusState pending: awaiting an attempt or retrying a runtime failure. conflict: incompatible configuration, credentials, local binding, or terminal provider decision.
+type FederationConfigReconciliationStatusState string
+
+const (
+	Conflict                                         FederationConfigReconciliationStatusState = "conflict"
+	FederationConfigReconciliationStatusStatePending FederationConfigReconciliationStatusState = "pending"
+)
+
+// Validate checks if the FederationConfigReconciliationStatusState value is valid
+func (f FederationConfigReconciliationStatusState) Validate() error {
+	switch f {
+	case Conflict, FederationConfigReconciliationStatusStatePending:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid FederationConfigReconciliationStatusState value, got: %v", f))
+	}
+}
+
 type FederationProjectStatusRootSigningKey string
 
 const (
