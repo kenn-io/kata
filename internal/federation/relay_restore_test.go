@@ -192,7 +192,7 @@ func TestRelayRootRestoreKeepsQuarantine(t *testing.T) {
 			var reject atomic.Bool
 			upstream := root.http
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if reject.Load() && strings.HasSuffix(r.URL.Path, "/relay:accept") {
+				if strings.HasSuffix(r.URL.Path, "/relay:accept") && reject.CompareAndSwap(true, false) {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusBadRequest)
 					_, _ = w.Write([]byte(`{"status":400,"error":{"code":"relay_invalid","message":"rejected"}}`))
@@ -225,6 +225,54 @@ func TestRelayRootRestoreKeepsQuarantine(t *testing.T) {
 			require.ErrorIs(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), db.ErrFederationPushQuarantined)
 			_, err = restored.IssueByUID(ctx, held.UID, db.IncludeDeletedNo)
 			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
+}
+
+func TestRelayRestoreProbeErrorRetries(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			var failures atomic.Int32
+			upstream := root.http.Config.Handler
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/relay:accept") {
+					switch failures.Load() {
+					case 2:
+						failures.Add(-1)
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = w.Write([]byte(`{"status":400,"error":{"code":"relay_invalid","message":"rejected"}}`))
+						return
+					case 1:
+						failures.Add(-1)
+						http.Error(w, "probe unavailable", http.StatusServiceUnavailable)
+						return
+					}
+				}
+				upstream.ServeHTTP(w, r)
+			}))
+			t.Cleanup(proxy.Close)
+			root.http = proxy
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			_, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "First edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			held, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Held edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			failures.Store(2)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "probe unavailable")
+			active, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Empty(t, active)
+			syncRelayMatrixNode(t, relay)
+			_, err = root.store.IssueByUID(ctx, held.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
 		})
 	}
 }

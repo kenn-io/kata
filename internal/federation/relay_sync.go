@@ -277,7 +277,10 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 					body, parsed := federationQuarantineHubError(status.Body)
 					if parsed && body.Code == "relay_invalid" {
 						probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
-						if probeErr == nil && probe.Through < after {
+						if probeErr != nil {
+							return probeErr
+						}
+						if probe.Through < after {
 							if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 								return leaseErr
 							}
