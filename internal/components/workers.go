@@ -28,11 +28,11 @@ const (
 
 // IndexWorkers provides the workers that keep the semantic-search index
 // current. They are empty when the graph's reconciler is nil.
-var IndexWorkers = fx.Provide(workers(newEmbeddingWorkers))
+var IndexWorkers = fx.Module("index-workers", fx.Provide(workers(newEmbeddingWorkers)))
 
 // SyncWorkers provides hub synchronization, the seven integrations, the
 // sweepers, and MCP Events delivery.
-var SyncWorkers = fx.Provide(
+var SyncWorkers = fx.Module("sync-workers", fx.Provide(
 	workers(newFederationWorkers),
 	worker(NewGitHubSyncWorker),
 	worker(NewNotionSyncWorker),
@@ -43,7 +43,7 @@ var SyncWorkers = fx.Provide(
 	worker(NewTickTickSyncWorker),
 	workers(newSweeperWorkers),
 	workers(newMCPEventsWorkers),
-)
+))
 
 func worker(constructor any) any {
 	return fx.Annotate(constructor, fx.ResultTags(`group:"workers"`))

@@ -145,7 +145,7 @@ type Integrations struct {
 // Federation provides the hub synchronization state that outlives a run: the
 // wake queue the handlers and the runner share, and the retry schedules a
 // status reader shows.
-var Federation = fx.Provide(federation.NewWakeQueue, federation.NewSyncRetries)
+var Federation = fx.Module("federation", fx.Provide(federation.NewWakeQueue, federation.NewSyncRetries))
 
 // ServerParams is what the shared part of the server configuration is built
 // from.

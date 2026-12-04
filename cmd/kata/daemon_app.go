@@ -109,7 +109,7 @@ func runDaemonProcess(
 	return app.Run(ctx)
 }
 
-var daemonComponents = fx.Options(
+var daemonComponents = fx.Module("daemon",
 	fx.Provide(
 		provideDaemonLaunch,
 		provideDaemonListener,
