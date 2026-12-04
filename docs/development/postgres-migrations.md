@@ -558,3 +558,25 @@ Existing table grants remain sufficient, and runtime credentials cannot
 migrate. SQLite upgrades in place. Start the matching schema 56 binary after
 migration. Older binaries cannot open schema 56; rollback requires the
 pre-upgrade backup and matching older binary.
+
+## Schema 57: unchecked cron run status
+
+Cron runs gain a `skipped` status. The 56→57 migration drops the
+`cron_runs_status_check` constraint, which listed the five earlier statuses.
+Kata validates the status in Go for native writes, JSONL import and federation
+ingest, so the migration adds no replacement constraint. Existing runs are
+unchanged. Fresh PostgreSQL and SQLite databases have no status constraint.
+
+Stop serving daemons and imports, back up the database, and run
+`kata storage postgres migrate` with schema-owner credentials. Dropping the
+constraint takes a brief exclusive lock on `cron_runs` and does not rescan its
+rows. Existing table grants remain sufficient, and runtime credentials cannot
+migrate. SQLite upgrades in place: it rebuilds `cron_runs` without the
+constraint, keeping every row, the id sequence and both indexes, in the
+transaction that stamps the version.
+
+A federated project that holds a skipped run requires the
+`cron_run_skipped_v1` event feature; peers without it refuse that project.
+Upgrade every peer before skipped runs are recorded. Start the matching schema
+57 binary after migration. Older binaries cannot open schema 57; rollback
+requires the pre-upgrade backup and matching older binary.

@@ -48,7 +48,7 @@ type ObserveCronRunBody struct {
 	IssueUID                   *string      `json:"issue_uid,omitempty"`
 	Teammate                   *string      `json:"teammate,omitempty" nullable:"true"`
 	ExecutorLabel              *string      `json:"executor_label,omitempty"`
-	Status                     string       `json:"status" enum:"running,succeeded,failed,cancelled,unknown"`
+	Status                     string       `json:"status" enum:"running,succeeded,failed,cancelled,unknown,skipped"`
 	Summary                    cron.Summary `json:"summary"`
 	StartedAt                  *time.Time   `json:"started_at,omitempty"`
 	EndedAt                    *time.Time   `json:"ended_at,omitempty"`
@@ -92,6 +92,7 @@ type ObserveCronRunResponse struct {
 type CronRunsRequest struct {
 	CronProjectRequest
 	JobUID    string `query:"job_uid"`
+	Status    string `query:"status" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with this status"`
 	Limit     int    `query:"limit" minimum:"0" maximum:"100"`
 	BeforeUID string `query:"before_uid"`
 }

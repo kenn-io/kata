@@ -56,7 +56,28 @@ func TestRecurringFeaturesCachePositiveProject(t *testing.T) {
 	require.Equal(t, 1, state.probeQueries, "a retained native projection is scanned once per process")
 }
 
-type featureProbeState struct{ probeQueries int }
+// A project holding a skipped run requires its feature on top of cron.
+func TestProjectRequiredFeaturesSkippedRun(t *testing.T) {
+	projectUID, err := uid.New()
+	require.NoError(t, err)
+	for _, skipped := range []bool{false, true} {
+		state := &featureProbeState{skippedRun: skipped}
+		database := sql.OpenDB(featureProbeConnector{state: state})
+		t.Cleanup(func() { require.NoError(t, database.Close()) })
+		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID)
+		require.NoError(t, err)
+		if skipped {
+			require.Equal(t, "cron_run_skipped_v1,cron_v1", features)
+		} else {
+			require.Equal(t, db.CronEventFeature, features)
+		}
+	}
+}
+
+type featureProbeState struct {
+	probeQueries int
+	skippedRun   bool
+}
 
 type featureProbeConnector struct{ state *featureProbeState }
 
@@ -80,7 +101,7 @@ func (*featureProbeConn) Close() error              { return nil }
 func (*featureProbeConn) Begin() (driver.Tx, error) { return nil, errors.New("unused begin") }
 func (c *featureProbeConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	if strings.Contains(query, "SELECT EXISTS") {
-		return &featureProbeRows{presence: true}, nil
+		return &featureProbeRows{presence: true, state: c.state}, nil
 	}
 	if strings.Contains(query, "'projection.job'") {
 		c.state.probeQueries++
@@ -89,11 +110,14 @@ func (c *featureProbeConn) QueryContext(_ context.Context, query string, _ []dri
 	return nil, errors.New("unexpected feature probe query")
 }
 
-type featureProbeRows struct{ presence, seen bool }
+type featureProbeRows struct {
+	presence, seen bool
+	state          *featureProbeState
+}
 
 func (r *featureProbeRows) Columns() []string {
 	if r.presence {
-		return []string{"cron_present", "issue_moved"}
+		return []string{"cron_present", "issue_moved", "skipped_run"}
 	}
 	return []string{"kind", "payload"}
 }
@@ -109,6 +133,7 @@ func (r *featureProbeRows) Next(values []driver.Value) error {
 	if r.presence {
 		values[0] = true
 		values[1] = false
+		values[2] = r.state.skippedRun
 		return nil
 	}
 	values[0] = "projection.job"

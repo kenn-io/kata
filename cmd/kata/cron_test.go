@@ -848,3 +848,39 @@ func TestCronCLIJobInputsRequiresAPI076(t *testing.T) {
 	_, _, err := executeCronCLI(t, server.URL, nil, "job", "inputs", "01J00000000000000000000010")
 	require.ErrorContains(t, err, "requires daemon API 0.76.0 or newer")
 }
+
+func TestCronCLIRunListStatus(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Definition: cronCLIJob(t).Definition.Native(), Actor: "worker"})
+	require.NoError(t, err)
+	ended := time.Now().UTC()
+	skipped, other := cronCLIUID(t), cronCLIUID(t)
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: skipped, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "skipped", EndedAt: &ended, Summary: cron.Summary{Version: 1, Message: "reason: overlap"}})
+	require.NoError(t, err)
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: other, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", StartedAt: &ended, Summary: cron.Summary{Version: 1}})
+	require.NoError(t, err)
+	raw, _, err := executeCronCLI(t, env.URL, nil, "run", "list", "--status", "skipped")
+	require.NoError(t, err)
+	var page struct {
+		Runs []api.CronRun `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &page))
+	require.Len(t, page.Runs, 1)
+	require.Equal(t, skipped, page.Runs[0].UID)
+}
+
+func TestCronCLIRunListStatusRequiresAPI082(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.81.0"}`))
+			return
+		}
+		t.Errorf("unexpected request: %s", r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+	_, _, err := executeCronCLI(t, server.URL, nil, "run", "list", "--status", "skipped")
+	require.ErrorContains(t, err, "requires daemon API 0.82.0 or newer")
+}

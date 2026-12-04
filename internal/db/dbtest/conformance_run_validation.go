@@ -31,6 +31,12 @@ func checkRunObservationValidation(t *testing.T, store db.Storage) error {
 		{name: "executor label over 256 bytes", mutate: func(in *db.ObserveCronRun) { in.ExecutorLabel = &longLabel }},
 		{name: "teammate over 256 bytes", mutate: func(in *db.ObserveCronRun) { in.Teammate = &longLabel }},
 		{name: "unknown status", mutate: func(in *db.ObserveCronRun) { in.Status = "paused" }},
+		{name: "skipped without end time", mutate: func(in *db.ObserveCronRun) { in.Status = "skipped" }},
+		{name: "skipped with start time", mutate: func(in *db.ObserveCronRun) { in.Status, in.StartedAt, in.EndedAt = "skipped", &started, &started }},
+		{name: "skipped with issue", mutate: func(in *db.ObserveCronRun) {
+			issueUID := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+			in.Status, in.IssueUID, in.EndedAt = "skipped", &issueUID, &started
+		}},
 		{name: "job without definition event", mutate: func(in *db.ObserveCronRun) { in.DefinitionEventUID = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

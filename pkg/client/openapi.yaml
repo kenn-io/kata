@@ -5113,6 +5113,7 @@ components:
             - failed
             - cancelled
             - unknown
+            - skipped
           type: string
         summary:
           $ref: "#/components/schemas/Summary"
@@ -7779,7 +7780,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.81.0
+  version: 0.82.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -9570,6 +9571,20 @@ paths:
           in: query
           name: job_uid
           schema:
+            type: string
+        - description: List only runs with this status
+          explode: false
+          in: query
+          name: status
+          schema:
+            description: List only runs with this status
+            enum:
+              - running
+              - succeeded
+              - failed
+              - cancelled
+              - unknown
+              - skipped
             type: string
         - explode: false
           in: query

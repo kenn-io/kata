@@ -35,7 +35,7 @@ const RepeatedAdoptionEventFeature = "repeated_adoption_v1"
 const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature
+const SupportedEventFeatures = CronEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -68,13 +68,14 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	native, nativeErr := payloadHasNativeRecurringState(kind, payload)
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
-	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr); err != nil {
+	skipped, skippedErr := payloadCronRunSkippedFeature(kind, payload)
+	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr); err != nil {
 		return "", err
 	}
 	if native {
 		zone = MergeEventFeatures(zone, CronEventFeature)
 	}
-	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin)
+	required := MergeEventFeatures(EventRequiredFeatures(kind), zone, origin, skipped)
 	if argv {
 		required = MergeEventFeatures(required, CronWorkflowArgvEventFeature)
 	}
@@ -227,20 +228,24 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, projectUID string) (string, error) {
-	var cronPresent, issueMoved bool
+	var cronPresent, issueMoved, skippedRun bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND (
  EXISTS(SELECT 1 FROM cron_jobs WHERE project_id=p.id) OR
  EXISTS(SELECT 1 FROM cron_workflows WHERE project_id=p.id) OR
  EXISTS(SELECT 1 FROM cron_runs WHERE project_id=p.id) OR
 	 EXISTS(SELECT 1 FROM events WHERE project_id=p.id AND type LIKE 'cron.%'))),
  EXISTS(SELECT 1 FROM projects p WHERE p.uid=$1 AND p.name<>$2 AND EXISTS(
-  SELECT 1 FROM events e WHERE e.project_id=p.id AND e.type='issue.moved'))`, projectUID, SystemProjectName).Scan(&cronPresent, &issueMoved)
+  SELECT 1 FROM events e WHERE e.project_id=p.id AND e.type='issue.moved')),
+ EXISTS(SELECT 1 FROM cron_runs r JOIN projects p ON p.id=r.project_id WHERE p.uid=$1 AND r.status='skipped')`, projectUID, SystemProjectName).Scan(&cronPresent, &issueMoved, &skippedRun)
 	if err != nil {
 		return "", err
 	}
 	required := ""
 	if issueMoved {
 		required = MergeEventFeatures(required, IssueMoveEventFeature)
+	}
+	if skippedRun {
+		required = MergeEventFeatures(required, CronRunSkippedEventFeature)
 	}
 	if cronPresent {
 		required = MergeEventFeatures(required, CronEventFeature)

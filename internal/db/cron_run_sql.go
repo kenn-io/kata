@@ -50,9 +50,19 @@ func validateCronRun(value CronRun) error {
 		}
 	}
 	switch value.Status {
-	case "running", "succeeded", "failed", "cancelled", "unknown":
+	case "running", "succeeded", "failed", "cancelled", "unknown", "skipped":
 	default:
 		return fmt.Errorf("%w: unknown run status", cron.ErrInvalid)
+	}
+	if value.Status == "skipped" {
+		switch {
+		case value.IssueUID != nil:
+			return fmt.Errorf("%w: a skipped run cannot reference an issue", cron.ErrInvalid)
+		case value.StartedAt != nil:
+			return fmt.Errorf("%w: a skipped run cannot have started", cron.ErrInvalid)
+		case value.EndedAt == nil:
+			return fmt.Errorf("%w: a skipped run requires an end time", cron.ErrInvalid)
+		}
 	}
 	summary, err := json.Marshal(value.Summary)
 	if err != nil {
@@ -111,6 +121,10 @@ func (a CronSQL) Runs(ctx context.Context, in CronRunList) ([]CronRunView, error
 		}
 		args = append(args, in.JobUID)
 		query += fmt.Sprintf(" AND job_uid=$%d", len(args))
+	}
+	if in.Status != "" {
+		args = append(args, in.Status)
+		query += fmt.Sprintf(" AND status=$%d", len(args))
 	}
 	if in.BeforeUID != "" {
 		if !cronUID(in.BeforeUID) {

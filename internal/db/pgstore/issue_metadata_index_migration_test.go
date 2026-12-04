@@ -16,11 +16,27 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// dropSchema56IssueMetadataIndex returns a fresh schema's issue indexes to
-// their schema 55 shape.
+// dropSchema56IssueMetadataIndex returns a fresh schema to its schema 55
+// shape: no issue metadata index, and the cron run status constraint that
+// migration 57 drops.
 func dropSchema56IssueMetadataIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_issues_metadata`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+	restoreCronRunStatusCheck(ctx, t, admin, schema)
+}
+
+// restoreCronRunStatusCheck adds the schema 56 cron_runs status constraint
+// that a fresh schema no longer has. Older drop helpers chain through here, so
+// it does nothing when the constraint exists or the table is already gone.
+func restoreCronRunStatusCheck(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+	t.Helper()
+	var present bool
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT to_regclass(quote_ident($1)||'.cron_runs') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=(quote_ident($1)||'.cron_runs')::regclass AND conname='cron_runs_status_check')`, schema).Scan(&present))
+	if !present {
+		return
+	}
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.cron_runs ADD CONSTRAINT cron_runs_status_check CHECK (status IN ('running','succeeded','failed','cancelled','unknown'))`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 

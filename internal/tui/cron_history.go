@@ -42,10 +42,10 @@ func cronObservationSummary(runs []generated.CronRun) string {
 		}
 		return cmp.Compare(a.UID, b.UID)
 	})
-	var counts [5]int
+	var counts [6]int
 	var strip strings.Builder
 	for _, r := range ordered {
-		i := 4
+		i := 5
 		switch r.Status {
 		case "succeeded":
 			i = 0
@@ -55,10 +55,12 @@ func cronObservationSummary(runs []generated.CronRun) string {
 			i = 2
 		case "running":
 			i = 3
+		case "skipped":
+			i = 4
 		}
 		counts[i]++
-		strip.WriteByte("SFCR?"[i])
+		strip.WriteByte("SFCRK?"[i])
 	}
-	return fmt.Sprintf("%s\nsucceeded %d · failed %d · cancelled %d · running %d · unknown %d\nOrder: %s\nOldest left, newest right; S succeeded, F failed, C cancelled, R running, ? unknown",
-		sample, counts[0], counts[1], counts[2], counts[3], counts[4], strip.String())
+	return fmt.Sprintf("%s\nsucceeded %d · failed %d · cancelled %d · running %d · skipped %d · unknown %d\nOrder: %s\nOldest left, newest right; S succeeded, F failed, C cancelled, R running, K skipped, ? unknown",
+		sample, counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], strip.String())
 }

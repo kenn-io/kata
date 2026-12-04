@@ -144,3 +144,19 @@ func TestCronRunProjectSelectionAndInvalidEvidence(t *testing.T) {
 	}
 	require.Empty(t, cronOK(t, f.session, "cron_runs", map[string]any{})["runs"])
 }
+
+func TestCronRunsStatusFilter(t *testing.T) {
+	f := newCronFixture(t)
+	ended := time.Now().UTC().Format(time.RFC3339Nano)
+	job := cronTestJob(t, f)
+	skippedID := cronNewUID(t, f.session)
+	skip := cronObservation(skippedID, job)
+	skip["status"], skip["ended_at"] = "skipped", ended
+	cronOK(t, f.session, "cron_run_observe", skip)
+	cronOK(t, f.session, "cron_run_observe", cronObservation(cronNewUID(t, f.session), job))
+	runs := cronOK(t, f.session, "cron_runs", map[string]any{"status": "skipped"})["runs"].([]any)
+	require.Len(t, runs, 1)
+	require.Equal(t, skippedID, runs[0].(map[string]any)["uid"])
+	require.Len(t, cronOK(t, f.session, "cron_runs", map[string]any{})["runs"].([]any), 2)
+	require.True(t, cronCall(t, f.session, "cron_runs", map[string]any{"status": "bogus"}).IsError)
+}

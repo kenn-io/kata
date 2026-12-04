@@ -75,6 +75,7 @@ type CronRunObservationResult struct {
 type CronRunList struct {
 	ProjectID int64
 	JobUID    string
+	Status    string
 	Limit     int
 	BeforeUID string
 }

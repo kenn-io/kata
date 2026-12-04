@@ -163,13 +163,32 @@ type ListCronJobsQuery struct {
 }
 
 type ListCronRunsQuery struct {
-	JobUID    *string `json:"job_uid,omitempty"`
-	Limit     *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
-	BeforeUID *string `json:"before_uid,omitempty"`
+	JobUID *string `json:"job_uid,omitempty"`
+
+	// Status List only runs with this status
+	Status    *ListCronRunsQueryStatus `json:"status,omitempty"`
+	Limit     *int64                   `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeUID *string                  `json:"before_uid,omitempty"`
 }
 
 func (l ListCronRunsQuery) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+	var errors runtime.ValidationErrors
+	if l.Status != nil {
+		if v, ok := any(l.Status).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Status", err)
+			}
+		}
+	}
+	if l.Limit != nil {
+		if err := typesValidator.Var(l.Limit, "omitempty,gte=0,lte=100"); err != nil {
+			errors = errors.Append("Limit", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ListCronWorkflowsQuery struct {

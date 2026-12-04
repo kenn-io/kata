@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-03
+last_edited: 2026-12-04
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Record cron runs that were due but deliberately not run with the new `skipped` status, and list them with `kata cron run list --status skipped`. `kata tui` counts skipped runs separately and does not show one as a job's last run. Adapters check for `cron_run_skipped_v1` in `kata cron capabilities` first; peers without it refuse skipped runs. This is schema 57: SQLite upgrades in place, and PostgreSQL needs `kata storage postgres migrate`; see the [schema 57 notes](development/postgres-migrations.md#schema-57-skipped-cron-runs).
 - Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
 - Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
 
