@@ -103,6 +103,13 @@ and sync intervals. The daemon logs a worker that fails and keeps running. The
 Service ends its `Run` and returns the failure. A new background worker goes in
 `internal/components` so both hosts get it.
 
+A CLI command that runs once builds a small graph through `lifecycle.OneShot`
+(`cmd/kata/cli_graph.go`). The command body asks for what it needs, such as a
+`daemonCall`, a `projectCall`, or an `issueCall`, and fx builds only that. A
+command that asks for no daemon connection never dials one. Dialing can
+auto-start a daemon, so a check that must fail first belongs in the command's
+`PreRunE`, which runs before the graph exists.
+
 `internal/lifecycle` wraps fx for four cases a process holding a database, a
 file lock, and listeners has to get right:
 
