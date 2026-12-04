@@ -2174,10 +2174,11 @@ describe('AppShell', () => {
   })
 
   test.each([
-    ['a token session', 'static_token', undefined, true],
-    ['a remote daemon', 'web_local', 'team', true],
-    ['the page daemon', 'web_local', 'local', false],
-  ])('offers Add repository only on owner-local sessions: %s', (_, authKind, daemonID, hidden) => {
+    ['a token session', 'static_token', undefined, 'local', true],
+    ['a remote daemon', 'web_local', 'team', 'local', true],
+    ['the page daemon', 'web_local', 'local', 'local', false],
+    ['the page daemon under a remote default', 'web_local', 'local', 'team', true],
+  ])('offers Add repository only on owner-local sessions: %s', (_, authKind, daemonID, defaultID, hidden) => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
@@ -2196,7 +2197,7 @@ describe('AppShell', () => {
           {
             id: 'local',
             url: 'http://127.0.0.1:7777',
-            default: true,
+            default: defaultID === 'local',
             local: true,
             auth: 'none',
             health: 'connected',
@@ -2204,7 +2205,7 @@ describe('AppShell', () => {
           {
             id: 'team',
             url: 'https://kata.example.com',
-            default: false,
+            default: defaultID === 'team',
             auth: 'token',
             health: 'connected',
           },

@@ -422,6 +422,7 @@
   let repositoryLinkAvailable = $derived(
     snapshot.capabilities.auth_kind === 'web_local' &&
       (!activeDaemonID || activeConnection?.local === true) &&
+      !daemons.some((daemon) => daemon.default && daemon.local !== true) &&
       onListFolders !== undefined &&
       onLinkRepository !== undefined,
   )
