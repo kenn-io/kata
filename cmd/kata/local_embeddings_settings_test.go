@@ -392,6 +392,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			var mu sync.Mutex
 			roles := map[string]bool{}
 			documentSeen := make(chan struct{})
+			var documentOnce sync.Once
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					Inputs []struct {
@@ -403,16 +404,18 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 					return
 				}
 				data := make([]map[string]any, len(req.Inputs))
+				var document bool
 				mu.Lock()
 				for i, input := range req.Inputs {
-					if input.Role == "document" && !roles[input.Role] {
-						close(documentSeen)
-					}
+					document = document || input.Role == "document"
 					roles[input.Role] = true
 					data[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
 				}
 				mu.Unlock()
 				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": data}))
+				if document {
+					documentOnce.Do(func() { close(documentSeen) })
+				}
 			}))
 			t.Cleanup(provider.Close)
 			apps := []string{"other"}
