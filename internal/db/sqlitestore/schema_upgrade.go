@@ -184,7 +184,7 @@ func rebuildTable(ctx context.Context, tx *sql.Tx, name string, tables, indexes 
 	if _, err := tx.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("rebuild table %s: %w", name, err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+name+` SELECT * FROM `+old); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+name+` SELECT * FROM `+old); err != nil { //nolint:gosec // name comes from the fixed inPlaceUpgrades list; no value enters SQL.
 		return fmt.Errorf("copy rows of %s: %w", name, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name=?`, name); err != nil {
