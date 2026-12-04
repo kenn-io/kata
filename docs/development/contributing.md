@@ -66,7 +66,36 @@ make lint
 make nilaway
 ```
 
+`make lint` and `make nilaway` build a custom golangci-lint, `custom-gcl`, with
+the plugins listed in
+[.custom-gcl.yml](https://github.com/kenn-io/kata/blob/main/.custom-gcl.yml):
+Kit's analyzers and [NilAway](https://github.com/uber-go/nilaway). The binary
+lands in `.cache/golangci-lint/` and is rebuilt only when `.custom-gcl.yml` or
+`go.mod` is newer than it. `make nilaway` runs it with
+[.golangci.nilaway.yml](https://github.com/kenn-io/kata/blob/main/.golangci.nilaway.yml),
+which enables NilAway alone. Both targets cache each package's results in the
+same directory, so a later run analyzes only the packages your edits affect.
+Delete `.cache/golangci-lint/` to start from scratch.
+
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check.
+
+### CI runners
+
+CI test jobs use GitHub-hosted runners: `ubuntu-latest` for Linux and `windows-2025` for Windows. Pull requests call the reusable test workflow (`test-pr.yml` → `test.yml`) from the same commit so workflow changes are exercised before merge.
+
+Lightweight coordination jobs (`CI gate` in `test-pr.yml`, `changes` in `test.yml`, and `sibling-pins.yml`) run on the Namespace profile `namespace-profile-linux-1cpu` so they do not wait in the GitHub-hosted queue. That profile uses Namespace's [Restricted access level](https://namespace.so/docs/solutions/github-actions/runner-controls/access-levels), which disables workload access to Namespace features and APIs. GitHub fork approvals, token permissions, and secrets are separate controls.
+
+### Repository-writer trust model
+
+Repository write access is trusted maintainer authority. A hostile party who can push branches or tags, replace generated asset branches, or modify workflow definitions is outside Kata's threat model: that authority can already alter product source, release processes, and published artifacts directly. Do not add operator ceremony or block normal release and deployment workflows solely to defend against a malicious repository writer.
+
+In particular, `docs-assets` is intentionally mutable generated storage maintained by trusted repository writers. Fetching its current value for a standalone docs deployment is not a security finding merely because a writer could replace it. Concrete boundaries that remain real defects include:
+
+- untrusted fork or pull-request code receiving secrets or write credentials;
+- external input executing before its provenance is established;
+- credentials crossing origins;
+- benign races that publish stale or mismatched artifacts; and
+- ignored or private local files entering a public build.
 
 ### Git hooks
 
@@ -181,11 +210,16 @@ make web-dev
 
 `web-dev` builds the repository binary without installing it and creates an
 owned temporary home, workspace, and database beneath the ignored
-`.kata-web-dev/` directory. Vite serves `http://127.0.0.1:5173` and proxies API
-and event-stream requests to that isolated daemon using the same configured
-origin, browser-session, CSRF, and SSE policy as production. It does not add a
-development authentication or Origin bypass. Set `KATA_WEB_DEV_PORT` to use a
-different Vite port.
+`.kata-web-dev/` directory. Development launchers and browser tooling construct
+child environments from an explicit OS/toolchain allowlist before applying those
+temporary paths so daemon, database, server, config, credential, proxy, and
+hosted `PORT` variables are never inherited. On Windows, `web-dev` explicitly
+binds the daemon's shared TCP listener to the selected temporary backend port
+because the separate web listener is unused. Vite serves `http://127.0.0.1:5173`
+and proxies API and event-stream requests to that isolated daemon using the same
+configured origin, browser-session, CSRF, and SSE policy as production. It does
+not add a development authentication or Origin bypass. Set `KATA_WEB_DEV_PORT` to
+use a different Vite port.
 
 Run the static, unit, and browser checks with:
 
@@ -307,6 +341,18 @@ requests since the previous release.
 When simplifying an older changelog, preserve its release date, behavior at
 that version, limits, and contributor credits. Do not describe a later feature
 as part of the older release.
+
+Update documentation as behavior lands whenever practical: CLI flags, config
+keys, operator workflows, installation paths, and user-facing contracts should
+not wait for a release-only sweep when they can be documented with the code.
+
+After a release is tagged and confirmed available, run a normal post-release
+documentation pass using the tagged changelog to add or refresh release notes,
+check overview and navigation paths, and verify that public docs describe the
+shipped state accurately. Frame post-release docs pull requests as standard
+release finalization (for example, "Finalizes the public docs for the 0.6.0
+release using the tagged changelog"), not as a surprising docs gap, a failure of
+prior work, or a problem caused by the release tag.
 
 ### Pages and publication
 

@@ -167,23 +167,25 @@ else
 LINT_NEW_FLAGS ?= --new-from-merge-base=origin/main
 endif
 
-$(CURDIR)/.cache/golangci-lint/custom-gcl: .custom-gcl.yml go.mod
-	golangci-lint custom --destination "$(CURDIR)/.cache/golangci-lint" --name custom-gcl --version v2.14.0
+# custom-gcl is golangci-lint built with the plugins in .custom-gcl.yml. Its
+# directory also holds the per-package results that lint and nilaway reuse.
+GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
+CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
 
-lint: $(CURDIR)/.cache/golangci-lint/custom-gcl lint-workflow-retries
+$(CUSTOM_GCL): .custom-gcl.yml go.mod
+	golangci-lint custom --destination "$(GOLANGCI_LINT_DIR)" --name custom-gcl --version v2.14.0
+
+lint: $(CUSTOM_GCL) lint-workflow-retries
 	@if [ "$${GITHUB_ACTIONS:-}" = true ] && [ "$$(git rev-parse --is-shallow-repository)" = true ]; then \
 		git fetch --no-tags --unshallow origin main:refs/remotes/origin/main; \
 	fi
-	GOLANGCI_LINT_CACHE="$(CURDIR)/.cache/golangci-lint" "$(CURDIR)/.cache/golangci-lint/custom-gcl" run --config .golangci.yml $(LINT_NEW_FLAGS)
+	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.yml $(LINT_NEW_FLAGS)
 
 vet:
 	go vet ./...
 
-# Without a soft heap limit, NilAway's heap outgrows 8 GB runners; 5 GiB keeps it under 6 GB with no slowdown.
-nilaway:
-	@module_path="$$(go list -m)"; \
-		GOMEMLIMIT="$${GOMEMLIMIT:-5GiB}" nilaway -include-pkgs="$$module_path" \
-			-exclude-pkgs="$$module_path/web/node_modules" -test=false ./...
+nilaway: $(CUSTOM_GCL)
+	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.nilaway.yml ./...
 
 fmt:
 	gofmt -w .

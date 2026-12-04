@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-01
+last_edited: 2026-12-03
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -30,6 +30,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   (you can turn this off), cards show their comment count, and the most
   discussed card leads among cards of the same priority. See
   [Work on a board](guide/web-ui.md#work-on-a-board).
+- Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
 - Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
 
 ## 0.25.0
@@ -42,6 +43,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata init --with-agents --agent-mode=mcp` again to refresh them. Assistants
   without a shell can request `setup` through `kata_skills` and follow the
   [installation instructions](reference/mcp.md#install-mcp-only-instructions).
+- A spoke reports when its hub is behind its cursor after a restore. See [reconnecting spokes](operations/backup-restore.md#reconnect-spokes-after-restoring-a-hub).
 - Members can now choose which company cron jobs their own adapters execute.
   Spoke and relay daemons default to `none`; operators who execute jobs locally
   must upgrade the daemon, set `[[cron.project]] execute = "owned"` or `"all"`,

@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -8,6 +9,36 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
+
+func checkFederationResetAdvancesSnapshotCursor(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	for _, conditional := range []bool{false, true} {
+		t.Run(fmt.Sprintf("conditional=%t", conditional), func(t *testing.T) {
+			project, err := store.CreateProject(ctx, fmt.Sprintf("reset-replica-%t", conditional))
+			require.NoError(t, err)
+			_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Replica event", Author: "tester"})
+			require.NoError(t, err)
+			_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
+			require.NoError(t, err)
+			ui := store.(db.UIStore)
+			before, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", ProjectUID: project.UID})
+			require.NoError(t, err)
+			require.Len(t, before.Issues, 1)
+			if conditional {
+				err = store.ResetFederatedProjectIfNoPendingPush(ctx, project.ID, 0, 0, store.InstanceUID(), before.Cursor)
+			} else {
+				err = store.ResetFederatedProject(ctx, project.ID, 0, 0)
+			}
+			require.NoError(t, err)
+			after, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", ProjectUID: project.UID, ReuseAuthorityCursor: &before.Cursor})
+			require.NoError(t, err)
+			require.Greater(t, after.Cursor, before.Cursor)
+			require.False(t, after.AuthorityReused)
+			require.Empty(t, after.Issues)
+		})
+	}
+	return nil
+}
 
 func checkReplyOnlyPurgeAdvancesSnapshotCursor(t *testing.T, store db.Storage) error {
 	t.Helper()

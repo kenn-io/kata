@@ -10,6 +10,14 @@ import (
 	"go.kenn.io/kata/internal/metadata"
 )
 
+// UIEventCursorSQL reads the latest visible event or retained reset cursor.
+const UIEventCursorSQL = `SELECT MAX(cursor) FROM (
+ SELECT COALESCE(MAX(id),0) AS cursor FROM events
+ UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM purge_log
+ UNION ALL SELECT COALESCE(MAX(purge_reset_after_event_id),0) FROM project_purge_log
+ UNION ALL SELECT COALESCE(MAX(CAST(value AS BIGINT)),0) FROM meta WHERE substr(key,1,length('attribution_ui_reset.'))='attribution_ui_reset.'
+) AS cursors`
+
 // UIStore is the narrow coherent-read contract used by the browser API.
 type UIStore interface {
 	UIEventCursor(context.Context) (int64, error)

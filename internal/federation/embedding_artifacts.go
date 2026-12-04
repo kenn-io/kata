@@ -71,6 +71,9 @@ func syncRelayPushArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 	return nil
 }
 
+// Sixteen digests keep a typical download URL below 2,048 bytes.
+const relayArtifactPullLimit = 16
+
 func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	if _, ok := store.(db.RelayArtifactStorage); !ok {
 		return db.ErrTransactionFinalizationFailed
@@ -80,7 +83,7 @@ func syncRelayPullArtifacts(ctx context.Context, store db.Storage, binding db.Fe
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		batch, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamArtifact, relayArtifactBatchLimit, c.ResetEpoch)
+		batch, err := client.OfferRelayDeliveries(ctx, remoteProjectID, db.RelayStreamArtifact, relayArtifactPullLimit, c.ResetEpoch)
 		if err != nil {
 			return err
 		}

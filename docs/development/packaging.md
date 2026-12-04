@@ -2,7 +2,8 @@
 
 ## Release ownership
 
-Releases happen externally. This repository keeps build and packaging tools
+Releases happen externally. Do not add local release scripts or workflows that
+create tags or publish releases. This repository keeps build and packaging tools
 and checks snapshot builds in pull requests. Pushing a tag here does not
 publish a release. Release operators should use the external release process.
 
@@ -102,7 +103,10 @@ make web-install web-embed
 go run ./cmd/kata _web-assets-check
 ```
 
-The hidden `_web-assets-check` command is suitable for package tests. Kata's
+The hidden `_web-assets-check` command is suitable for package tests. Every
+GoReleaser entry point runs `make web-release-check`, so release publishers must
+provision the pinned Node and Bun toolchain plus frozen web dependencies
+(`make web-install`) before creating or uploading a release. Kata's
 dedicated source archive includes vendored Go dependencies as well as the
 production assets, so package builds need neither Node/Bun nor network access.
 Build that archive with `-mod=vendor`; release verification enforces this path

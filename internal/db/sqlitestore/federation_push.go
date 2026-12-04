@@ -623,6 +623,9 @@ func (d *Store) resetFederatedProjectIfNoPendingPush(
 		}
 		return db.ErrFederationResetBlockedByPendingPush
 	}
+	if err := reserveFederationResetTx(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if err := db.ClearFederatedMovedIssueHistory(ctx, tx, projectID, d.instanceUID, false); err != nil {
 		return err
 	}

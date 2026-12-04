@@ -781,6 +781,21 @@ to exchange. Project policy does not turn a personal spoke into an adversarial
 sandbox or provide a global identity directory. Daemon-owner authority controls
 local policy, credentials and backup restore.
 
+When triaging security findings against this boundary:
+
+- **Out of scope: a hostile federated hub already trusted with that project.**
+  For example, a hub "forging" a project UID it already knows is not a defended
+  attack—UIDs are unguessable ULIDs, so UID equality means the same project.
+  Document the boundary inline where reviews re-flag it (see the rejoin note in
+  `internal/daemon/federation_replica_service.go`).
+- **In scope (fix these): credential misrouting and partial/stranded state.**
+  A bearer token must reach only the origin it was configured for: the local
+  daemon's global token must never go to a hub, and a catalog entry's admin
+  token must never go to a different hub origin (`--hub-token-env` is the only
+  deliberate cross-origin path). Teardown and retry paths must not strand state
+  (archive before detach; `leave`'s idempotent resume must still run daemon-side
+  credential cleanup).
+
 ## Historical Design Context
 
 This file is the canonical description of implemented federation behavior, its

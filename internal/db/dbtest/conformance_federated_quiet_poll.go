@@ -105,6 +105,33 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend Bac
 		drained = len(poll().Events) == 0
 	}
 	quietPoll()
+	purged, err := writer.CreateProject(ctx, fmt.Sprintf("purged-project-%d", extraIssues))
+	require.NoError(t, err)
+	_, _, err = writer.CreateIssue(ctx, db.CreateIssueParams{ProjectID: purged.ID, Title: "Purged", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = writer.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: purged.ID, Actor: "tester", Force: true})
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	_, err = writer.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: purged.ID, Actor: "tester"})
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	replica, err := writer.CreateProject(ctx, fmt.Sprintf("replica-%d", extraIssues))
+	require.NoError(t, err)
+	_, _, err = writer.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.ID, Title: "Replica event", Author: "tester"})
+	require.NoError(t, err)
+	_, err = writer.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: replica.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: replica.ID, HubProjectUID: replica.UID, Enabled: true})
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	beforeReset := cursor
+	if extraIssues == 0 {
+		err = writer.ResetFederatedProject(ctx, replica.ID, 0, 0)
+	} else {
+		err = writer.ResetFederatedProjectIfNoPendingPush(ctx, replica.ID, 0, 0, writer.InstanceUID(), beforeReset)
+	}
+	require.NoError(t, err)
+	require.Empty(t, poll().Events)
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, AfterID: cursor + 100, Limit: 1000})
+	require.ErrorIs(t, err, db.ErrFederationCursorAhead)
 
 	// An event stamped to another project about an issue the project owns,
 	// arriving after the hub wrote more than one page window past the cursor.

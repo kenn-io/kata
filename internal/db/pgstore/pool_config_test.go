@@ -262,7 +262,7 @@ func TestOpenWithConfigPoolSizing(t *testing.T) {
 		assert.Equal(t, 4, cap(store.federationLockSlots))
 		assert.Equal(t, 2, store.idempotencyDB.Stats().MaxOpenConnections)
 
-		releaseRunner, err := store.AcquireFederationRunnerLease(ctx)
+		releaseRunner, _, err := store.AcquireFederationRunnerLease(ctx)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, releaseRunner()) }()
 		assert.GreaterOrEqual(t, store.DB.Stats().InUse, 2)
