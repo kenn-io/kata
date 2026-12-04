@@ -66,6 +66,17 @@ make lint
 make nilaway
 ```
 
+`make lint` and `make nilaway` build a custom golangci-lint, `custom-gcl`, with
+the plugins listed in
+[.custom-gcl.yml](https://github.com/kenn-io/kata/blob/main/.custom-gcl.yml):
+Kit's analyzers and [NilAway](https://github.com/uber-go/nilaway). The binary
+lands in `.cache/golangci-lint/` and is rebuilt only when `.custom-gcl.yml` or
+`go.mod` is newer than it. `make nilaway` runs it with
+[.golangci.nilaway.yml](https://github.com/kenn-io/kata/blob/main/.golangci.nilaway.yml),
+which enables NilAway alone. Both targets cache each package's results in the
+same directory, so a later run analyzes only the packages your edits affect.
+Delete `.cache/golangci-lint/` to start from scratch.
+
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check.
 
 ### CI runners
