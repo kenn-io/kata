@@ -21,7 +21,7 @@ Rely on linters and hooks (`prek`, `make lint`, `make nilaway`, `make docs-check
 | --- | --- |
 | Repo layout, local checks, hooks, CI runners, native agent plugins | [Contributing](docs/development/contributing.md) |
 | Core architecture principles, event/purge durability, embedding | [Architecture](docs/design/architecture.md), [Data model](docs/design/data-model.md) |
-| Daemon, service, `kata mcp`, or TUI startup and shutdown; background workers | [Startup and shutdown order](docs/design/architecture.md#startup-and-shutdown-order) |
+| Daemon or embedded Service startup and shutdown; background workers; one-shot CLI commands | [Startup and shutdown order](docs/design/architecture.md#startup-and-shutdown-order) |
 | HTTP API, OpenAPI schema & generated Go client (`make api-generate`) | [API contracts](docs/development/contributing.md#api-contract-changes) |
 | Schema changes, PostgreSQL migrations & markers, SQLite upgrades | [PostgreSQL migrations](docs/development/postgres-migrations.md), [Schema evolution](docs/design/data-model.md#schema-evolution) |
 | Web UI dev (`make web-dev`), Playwright E2E, asset validation | [Web UI dev](docs/development/contributing.md#browser-ui-development) |

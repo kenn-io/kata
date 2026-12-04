@@ -10,14 +10,11 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/shortid"
-	"go.uber.org/fx"
 	"golang.org/x/term"
 )
 
@@ -104,145 +101,36 @@ type Options struct {
 // Returns nil on clean exit. Returns errNotATTY when stdin or the
 // active output stream is not a terminal so callers can print a
 // friendly message.
-//
-// Run is an fx application: constructors validate the options, boot the
-// daemon connection and build the model and program; hooks start the event
-// stream and the program and stop them again on every exit path.
 func Run(ctx context.Context, opts Options) error {
-	app, err := lifecycle.New(ctx, nil,
-		fx.Supply(opts),
-		fx.Provide(
-			checkRunOptions,
-			func(opts checkedOptions) (daemonConnection, error) { return bootClient(ctx, opts.Options) },
-			newRunWorkers,
-			func(workers *lifecycle.Workers) *sseRestartState {
-				return newSSERestartState(ctx, func() {}, sseWorkerStarter(workers))
-			},
-			newRunModel,
-			newProgram,
-		),
-		fx.Invoke(subscribeSSE, reportSession, func(lc fx.Lifecycle, sd fx.Shutdowner, workers *lifecycle.Workers, p *tea.Program) {
-			runProgram(ctx, lc, sd, workers, p)
-		}),
-	)
-	if err != nil {
-		return err
-	}
-	return app.Run(ctx)
-}
-
-// checkedOptions are Options that passed checkRunOptions.
-type checkedOptions struct{ Options }
-
-func checkRunOptions(opts Options) (checkedOptions, error) {
 	if opts.Limit != nil {
 		if err := config.ValidateTUILimit(*opts.Limit); err != nil {
-			return checkedOptions{}, fmt.Errorf("tui limit %w", err)
+			return fmt.Errorf("tui limit %w", err)
 		}
 	}
 	if !isTerminal(os.Stdin) || !outputIsTerminal(opts.Stdout) {
-		return checkedOptions{}, errNotATTY
+		return errNotATTY
 	}
-	return checkedOptions{opts}, nil
-}
-
-// newRunWorkers owns the event-stream and program goroutines. Its stop hook
-// runs last, so it joins them after every other hook has stopped them.
-func newRunWorkers(lc fx.Lifecycle) *lifecycle.Workers {
-	workers := lifecycle.NewWorkers()
-	workers.Attach(lc)
-	return workers
-}
-
-func sseWorkerStarter(workers *lifecycle.Workers) sseStarter {
-	return func(ctx context.Context, hc *http.Client, endpoint string, projectID *int64, ch chan tea.Msg, gen uint64) {
-		workers.Go("event stream", func() { startSSEForConnection(ctx, hc, endpoint, projectID, ch, gen) })
+	c, sseHC, bi, endpoint, conn, err := bootClient(ctx, opts)
+	if err != nil {
+		return err
 	}
-}
-
-func newRunModel(opts checkedOptions, conn daemonConnection, sse *sseRestartState) Model {
-	m := buildRunModel(opts.Options, conn.api, conn.init, conn)
+	m := buildRunModel(opts, c, bi, conn)
+	sseCtx, cancelSSE := context.WithCancel(ctx)
+	startSSE := func(ctx context.Context, hc *http.Client, endpoint string, projectID *int64, ch chan tea.Msg, gen uint64) {
+		go startSSEForConnection(ctx, hc, endpoint, projectID, ch, gen)
+	}
+	sseRestart := newSSERestartState(ctx, cancelSSE, startSSE)
+	defer sseRestart.cancelCurrent()
 	m.connGen = 1
-	m.sseRestart = sse.restart
-	return m
-}
-
-func newProgram(opts checkedOptions, m Model) *tea.Program {
-	return tea.NewProgram(m, programOpts(opts.Options)...)
-}
-
-// subscribeSSE opens the booted connection's event stream at startup and
-// cancels whichever stream is current at shutdown.
-func subscribeSSE(lc fx.Lifecycle, sse *sseRestartState, conn daemonConnection, m Model) {
-	lc.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			sse.restart(conn, m.connGen, m.sseCh)()
-			return nil
-		},
-		OnStop: func(context.Context) error {
-			sse.cancelCurrent()
-			return nil
-		},
-	})
-}
-
-// reportSession reports how long the program ran. It is registered before
-// runProgram, so it starts just before the program and stops just after it.
-func reportSession(lc fx.Lifecycle, conn daemonConnection) {
-	var started atomic.Pointer[time.Time]
-	lc.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			now := time.Now()
-			started.Store(&now)
-			return nil
-		},
-		OnStop: func(context.Context) error {
-			if at := started.Load(); at != nil {
-				conn.api.ReportSessionEnded(time.Since(*at))
-			}
-			return nil
-		},
-	})
-}
-
-// runProgram runs the Bubble Tea program until the user quits, then asks the
-// application to shut down. Its stop hook quits the program and returns the
-// program's error, which Run returns.
-func runProgram(ctx context.Context, lc fx.Lifecycle, sd fx.Shutdowner, workers *lifecycle.Workers, p *tea.Program) {
-	var (
-		done   atomic.Pointer[chan struct{}]
-		runErr error
-	)
-	lc.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			finished := make(chan struct{})
-			if !workers.Go("program", func() {
-				defer close(finished)
-				_, runErr = p.Run()
-				_ = sd.Shutdown()
-			}) {
-				return errors.New("tui program not started: shutdown already began")
-			}
-			done.Store(&finished)
-			return nil
-		},
-		// The stop context's deadline is ignored: Bubble Tea restores the
-		// terminal before Run returns, and stopping must not finish first.
-		OnStop: func(context.Context) error {
-			finished := done.Load()
-			if finished == nil {
-				return nil
-			}
-			p.Quit()
-			<-*finished
-			if runErr == nil && ctx.Err() != nil {
-				// A cancelled caller context ends the program as Bubble Tea
-				// reports a context that kills it.
-				return fmt.Errorf("%w: %w", tea.ErrProgramKilled, ctx.Err())
-			}
-			return runErr
-		},
-	})
+	m.sseRestart = sseRestart.restart
+	if !bi.scope.empty && sseHC != nil {
+		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
+	}
+	started := time.Now()
+	_, err = tea.NewProgram(m, programOpts(ctx, opts)...).Run()
+	elapsed := time.Since(started)
+	c.ReportSessionEnded(elapsed)
+	return err
 }
 
 // buildRunModel seeds the initial model with the resolved client,
@@ -291,14 +179,14 @@ func buildRunModel(opts Options, c *Client, bi bootInit, conns ...daemonConnecti
 // Alt screen and mouse mode are no longer options here — Bubble Tea v2
 // moved them to declarative tea.View fields, set on every frame by
 // Model.View.
-//
-// The program gets no context: runProgram's stop hook quits it, so Bubble Tea
-// shuts down gracefully and joins its input reader before Run returns.
-func programOpts(opts Options) []tea.ProgramOption {
-	if opts.Stdout == nil {
-		return nil
+func programOpts(ctx context.Context, opts Options) []tea.ProgramOption {
+	out := []tea.ProgramOption{
+		tea.WithContext(ctx),
 	}
-	return []tea.ProgramOption{tea.WithOutput(opts.Stdout)}
+	if opts.Stdout != nil {
+		out = append(out, tea.WithOutput(opts.Stdout))
+	}
+	return out
 }
 
 // sseProjectScope picks the project_id pointer to thread into startSSE.
@@ -311,28 +199,30 @@ func sseProjectScope(_ scope) *int64 {
 	return nil
 }
 
-// bootClient discovers the daemon and returns the connection: the typed HTTP
-// client, the streaming-only client used for SSE, and the resolved initial
-// scope.
+// bootClient discovers the daemon, constructs the typed HTTP client, the
+// streaming-only client used for SSE, and resolves the initial scope.
+// Splitting this off Run keeps Run's cyclomatic complexity inside the
+// project's ≤8 hard limit and isolates the network preflight from the
+// Bubble Tea wiring.
 //
 // The SSE client is built with no overall Client.Timeout (only a 10s
 // response-header ceiling) so a long-lived stream isn't reaped after 5s.
 // We re-use NewHTTPClient with ResponseHeaderTimeout instead of building
 // a bespoke transport so unix-socket dialing stays in one place.
-func bootClient(ctx context.Context, opts Options) (daemonConnection, error) {
+func bootClient(ctx context.Context, opts Options) (*Client, *http.Client, bootInit, string, daemonConnection, error) {
 	conn, err := bootDaemonConnectionForTUI(ctx, opts)
 	if err != nil {
-		return daemonConnection{}, err
+		return nil, nil, bootInit{}, "", daemonConnection{}, err
 	}
 	conn.init, err = applyInitialScopeSelectors(ctx, conn.api, conn.init, opts)
 	if err != nil {
-		return daemonConnection{}, err
+		return nil, nil, bootInit{}, "", daemonConnection{}, err
 	}
 	conn.init, err = resolveInitialIssue(ctx, conn.api, conn.init, opts.InitialIssueRef)
 	if err != nil {
-		return daemonConnection{}, err
+		return nil, nil, bootInit{}, "", daemonConnection{}, err
 	}
-	return conn, nil
+	return conn.api, conn.sseHC, conn.init, conn.endpoint, conn, nil
 }
 
 var bootDaemonConnectionForTUI = bootDaemonConnection

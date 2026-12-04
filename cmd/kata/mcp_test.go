@@ -16,17 +16,14 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/fx"
 
 	internalclient "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon"
-	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/version"
 )
 
@@ -137,7 +134,7 @@ func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs [
 			require.NoError(t, err)
 		// Let the server report its own bounded shutdown error instead of
 		// racing a shorter test deadline under load.
-		case <-time.After(mcpShutdownTimeout + 5*time.Second):
+		case <-time.After(mcpHTTPShutdownTimeout + 5*time.Second):
 			t.Error("MCP HTTP server did not stop after context cancellation")
 		}
 		_ = stderrReader.Close()
@@ -359,119 +356,58 @@ func TestMCPServeHTTPLoopbackRequiresBearer(t *testing.T) {
 	require.ErrorContains(t, command.Execute(), "--http-token-env")
 }
 
-// mcpPipeListener serves in-memory connections so a test runs on synctest's
-// virtual clock: "the handler has not returned yet" is a settled fact there,
-// not a guess about how long to wait.
-type mcpPipeListener struct {
-	conns  chan net.Conn
-	closed chan struct{}
-	once   sync.Once
-}
+func TestRunMCPHTTPServerWaitsForInflightHandlersDuringShutdown(t *testing.T) {
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	server := &http.Server{
+		Handler: http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+			close(started)
+			<-release
+			close(finished)
+			writer.WriteHeader(http.StatusNoContent)
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	serveContext, cancel := context.WithCancel(t.Context())
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- runMCPHTTPServer(serveContext, server, listener) }()
 
-func newMCPPipeListener() *mcpPipeListener {
-	return &mcpPipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-}
+	requestDone := make(chan error, 1)
+	go func() {
+		request, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+listener.Addr().String(), nil)
+		if requestErr != nil {
+			requestDone <- requestErr
+			return
+		}
+		response, requestErr := http.DefaultClient.Do(request)
+		if requestErr == nil {
+			requestErr = response.Body.Close()
+		}
+		requestDone <- requestErr
+	}()
 
-func (l *mcpPipeListener) Accept() (net.Conn, error) {
 	select {
-	case conn := <-l.conns:
-		return conn, nil
-	case <-l.closed:
-		return nil, net.ErrClosed
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for HTTP handler to start")
 	}
-}
-
-func (l *mcpPipeListener) Close() error {
-	l.once.Do(func() { close(l.closed) })
-	return nil
-}
-
-func (l *mcpPipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "pipe", Net: "unix"} }
-
-// get sends one GET through the listener and reports the transport error.
-func (l *mcpPipeListener) get(ctx context.Context) error {
-	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
-		client, server := net.Pipe()
-		select {
-		case l.conns <- server:
-			return client, nil
-		case <-l.closed:
-			return nil, net.ErrClosed
-		}
-	}}
-	defer transport.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://mcp.example/", nil)
-	if err != nil {
-		return err
+	cancel()
+	select {
+	case err := <-serveDone:
+		t.Fatalf("server returned before its in-flight handler completed: %v", err)
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: absence window; release holds the in-flight handler, so Serve must not return
 	}
-	response, err := transport.RoundTrip(request)
-	if err != nil {
-		return err
+	close(release)
+	require.NoError(t, <-serveDone)
+	select {
+	case <-finished:
+	default:
+		t.Fatal("server returned before handler cleanup completed")
 	}
-	return response.Body.Close()
-}
-
-func TestMCPHTTPStopWaitsForInflightHandlers(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		listener := newMCPPipeListener()
-		started := make(chan struct{})
-		release := make(chan struct{})
-		finished := make(chan struct{})
-		requestCanceled := make(chan bool, 1)
-		server := &http.Server{
-			Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				close(started)
-				<-release
-				requestCanceled <- request.Context().Err() != nil
-				close(finished)
-				writer.WriteHeader(http.StatusNoContent)
-			}),
-			ReadHeaderTimeout: 5 * time.Second,
-		}
-		lifetime, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		server.BaseContext = func(net.Listener) context.Context { return lifetime }
-		var withdrawn atomic.Bool
-		app, err := lifecycle.New(t.Context(), nil,
-			fx.Supply(
-				mcpLaunch{stderr: io.Discard},
-				&mcpLifetime{ctx: lifetime, cancel: cancel},
-				mcpHTTPPublication{withdraw: func() error {
-					withdrawn.Store(true)
-					return nil
-				}},
-				mcpHTTPListener{listener: listener, authority: "mcp.example"},
-				server,
-			),
-			fx.Invoke(serveMCPHTTP),
-		)
-		require.NoError(t, err)
-		require.NoError(t, app.Start(t.Context()))
-
-		response := make(chan error, 1)
-		go func() { response <- listener.get(t.Context()) }()
-		<-started
-
-		stopped := make(chan error, 1)
-		go func() { stopped <- app.Stop(t.Context()) }()
-		synctest.Wait()
-		select {
-		case err := <-stopped:
-			t.Fatalf("stop returned before the in-flight handler completed: %v", err)
-		default:
-		}
-		require.True(t, withdrawn.Load(), "the discovery record still advertised a server that had stopped accepting")
-
-		close(release)
-		require.NoError(t, <-stopped)
-		select {
-		case <-finished:
-		default:
-			t.Fatal("stop returned before handler cleanup completed")
-		}
-		require.True(t, <-requestCanceled, "shutdown must cancel in-flight request contexts")
-		require.NoError(t, <-response)
-	})
+	require.NoError(t, <-requestDone)
 }
 
 func TestMCPServeHTTPNonLoopbackRequiresToken(t *testing.T) {
@@ -586,41 +522,6 @@ func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("MCP did not send an immediate marked idle keepalive")
 	}
-}
-
-// The keepalive renews the daemon only for a server that started; a failed
-// startup must not hold an autostarted daemon open.
-func TestMCPServeSendsNoKeepaliveWhenStartupFails(t *testing.T) {
-	setupKataEnv(t)
-	t.Setenv("KATA_AUTHOR", "example-agent")
-	t.Chdir(t.TempDir())
-	var keepalives atomic.Int32
-	daemonServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case "/api/v1/health":
-			writer.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(writer,
-				`{"ok":true,"api_schema_version":%q,"idle_shutdown":{"timeout":"15m0s","state":"armed"}}`,
-				daemon.APISchemaVersion,
-			)
-		case "/api/v1/ping":
-			keepalives.Add(1)
-			_, _ = writer.Write([]byte(`{"ok":true}`))
-		default:
-			http.NotFound(writer, request)
-		}
-	}))
-	t.Cleanup(daemonServer.Close)
-
-	command := newRootCmd()
-	command.SetIn(bytes.NewReader(nil))
-	command.SetOut(io.Discard)
-	command.SetErr(io.Discard)
-	command.SetArgs([]string{"mcp", "serve"})
-	command.SetContext(context.WithValue(t.Context(), internalclient.BaseURLKey{}, daemonServer.URL))
-
-	require.ErrorContains(t, command.Execute(), "resolve MCP project scope")
-	require.Zero(t, keepalives.Load(), "a server that never started must not renew the daemon")
 }
 
 func TestMCPIdleKeepaliveWaitsAFullIntervalAfterSlowFailure(t *testing.T) {

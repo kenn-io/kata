@@ -85,8 +85,10 @@ Kata tables or loop back through the mounted HTTP handler.
 
 ## Startup and shutdown order
 
-Every long-lived kata process is an [fx](https://uber-go.github.io/fx/)
-application: the daemon, the embedded `kata.Service`, `kata mcp`, and the TUI.
+The daemon and the embedded `kata.Service` are
+[fx](https://uber-go.github.io/fx/) applications. `kata mcp` and the TUI are
+not: each starts in a few fixed steps with nothing to order, so plain code is
+shorter and clearer there.
 Each component is a constructor that takes what it uses. A component that owns
 a resource registers the release next to the acquisition, so fx stops
 components in reverse dependency order and nothing is released before what

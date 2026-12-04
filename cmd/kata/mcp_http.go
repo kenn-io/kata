@@ -9,20 +9,18 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/lifecycle"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/mcpdiscovery"
 	"go.kenn.io/kata/internal/mcpicon"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-	"go.uber.org/fx"
 )
+
+const mcpHTTPShutdownTimeout = 10 * time.Second
 
 func resolveMCPHTTPToken(address, tokenFile, tokenEnv string, trustPrivateNetwork bool) (string, error) {
 	address = strings.TrimSpace(address)
@@ -94,163 +92,91 @@ func mcpHTTPHostAllowsTrustedPrivateNetwork(host string) bool {
 
 var mcpHTTPCGNATPrefix = netip.MustParsePrefix("100.64.0.0/10")
 
-var mcpHTTPComponents = fx.Options(
-	fx.Provide(
-		provideMCPHTTPDiscovery,
-		provideMCPHTTPListener,
-		provideMCPHTTPPublication,
-		provideMCPHTTPServer,
-	),
-	fx.Invoke(serveMCPHTTP),
-)
-
-// mcpHTTPDiscovery is where the listener is advertised to local clients and
-// the daemon those clients reach through it.
-type mcpHTTPDiscovery struct {
-	directory  string
-	backendURL string
-}
-
-func provideMCPHTTPDiscovery(d mcpDaemon) (mcpHTTPDiscovery, error) {
-	home, err := config.KataHome()
+func serveMCPHTTP(
+	ctx context.Context,
+	status io.Writer,
+	address string,
+	token string,
+	legacyServer, currentServer *sdkmcp.Server,
+	discoveryDirectory, backendURL string,
+) (result error) {
+	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", strings.TrimSpace(address))
 	if err != nil {
-		return mcpHTTPDiscovery{}, err
+		return fmt.Errorf("listen for MCP HTTP: %w", err)
 	}
-	backendURL := d.resolved.BaseURL
-	if d.resolved.Network == "unix" {
-		backendURL = "unix://" + d.resolved.UnixSocket
-	}
-	return mcpHTTPDiscovery{directory: filepath.Join(home, "mcp"), backendURL: backendURL}, nil
-}
+	defer func() { _ = listener.Close() }()
 
-// mcpHTTPListener is the bound listener and the authority clients use to
-// reach it. checkHost is set when requests must name that authority.
-type mcpHTTPListener struct {
-	listener  net.Listener
-	authority string
-	checkHost bool
-}
-
-// The servers parameter orders the steps: nothing listens for a server that
-// failed to build.
-func provideMCPHTTPListener(launch mcpLaunch, life *mcpLifetime, _ mcpServers, lc fx.Lifecycle) (mcpHTTPListener, error) {
-	listener, err := new(net.ListenConfig).Listen(life.ctx, "tcp", strings.TrimSpace(launch.httpAddress))
-	if err != nil {
-		return mcpHTTPListener{}, fmt.Errorf("listen for MCP HTTP: %w", err)
-	}
-	closeOnStop(lc, listener.Close)
-	result := mcpHTTPListener{listener: listener, authority: listener.Addr().String()}
-	configuredHost, _, err := net.SplitHostPort(strings.TrimSpace(launch.httpAddress))
-	if err != nil {
-		return mcpHTTPListener{}, fmt.Errorf("resolve MCP HTTP authority: %w", err)
-	}
-	if !mcpHTTPHostRequiresToken(configuredHost) {
-		result.authority, err = mcpHTTPConfiguredAuthority(launch.httpAddress, listener.Addr())
-		if err != nil {
-			return mcpHTTPListener{}, err
-		}
-		result.checkHost = true
-	}
-	return result, nil
-}
-
-// mcpHTTPPublication is the listener's record in the discovery directory.
-// withdraw removes it and is safe to call more than once.
-type mcpHTTPPublication struct{ withdraw func() error }
-
-func provideMCPHTTPPublication(
-	discovery mcpHTTPDiscovery, listener mcpHTTPListener, launch mcpLaunch, lc fx.Lifecycle,
-) (mcpHTTPPublication, error) {
-	cleanup, err := mcpdiscovery.Publish(discovery.directory, listener.authority, launch.httpToken, discovery.backendURL)
-	if err != nil {
-		return mcpHTTPPublication{}, err
-	}
-	withdraw := sync.OnceValue(cleanup)
-	lc.Append(fx.StopHook(withdraw))
-	return mcpHTTPPublication{withdraw: withdraw}, nil
-}
-
-func provideMCPHTTPServer(
-	launch mcpLaunch, life *mcpLifetime, d mcpDaemon, servers mcpServers, listener mcpHTTPListener,
-) *http.Server {
 	mux := http.NewServeMux()
 	mcpicon.RegisterRoutes(mux)
 	// The 2026-07-28 path serves Events; legacy sessions do not.
 	mcpHandler := http.NewCrossOriginProtection().Handler(mcpserver.NewHTTPHandler(
-		func(*http.Request) *sdkmcp.Server { return servers.legacy },
-		func(*http.Request) *sdkmcp.Server { return servers.current },
+		func(*http.Request) *sdkmcp.Server { return legacyServer },
+		func(*http.Request) *sdkmcp.Server { return currentServer },
 		mcpserver.HTTPOptions{},
 	))
-	mux.Handle("/mcp", requireMCPHTTPBearer(launch.httpToken, mcpHandler))
+	mux.Handle("/mcp", requireMCPHTTPBearer(token, mcpHandler))
 	mux.HandleFunc("/healthz", serveMCPHTTPHealth)
 	var handler http.Handler = mux
-	if listener.checkHost {
-		handler = requireMCPHTTPHost(listener.authority, handler)
+	reportedAuthority := listener.Addr().String()
+	configuredHost, _, splitErr := net.SplitHostPort(strings.TrimSpace(address))
+	if splitErr != nil {
+		return fmt.Errorf("resolve MCP HTTP authority: %w", splitErr)
 	}
-	requestContext := d.bind(life.ctx)
-	return &http.Server{
+	if !mcpHTTPHostRequiresToken(configuredHost) {
+		reportedAuthority, err = mcpHTTPConfiguredAuthority(address, listener.Addr())
+		if err != nil {
+			return err
+		}
+		handler = requireMCPHTTPHost(reportedAuthority, handler)
+	}
+
+	cleanup, err := mcpdiscovery.Publish(discoveryDirectory, reportedAuthority, token, backendURL)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, cleanup()) }()
+
+	serveContext, cancel := context.WithCancel(ctx)
+	defer cancel()
+	httpServer := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
-		// Requests end when shutdown begins: serving cancels the lifetime
-		// before it waits for them.
-		BaseContext: func(net.Listener) context.Context { return requestContext },
+		BaseContext:       func(net.Listener) context.Context { return serveContext },
 	}
+
+	if _, err := fmt.Fprintf(status, "kata mcp: listening on http://%s/mcp\n", reportedAuthority); err != nil {
+		return fmt.Errorf("report MCP HTTP listener: %w", err)
+	}
+	return runMCPHTTPServer(serveContext, httpServer, listener)
 }
 
-type mcpHTTPServeParams struct {
-	fx.In
-	Lifecycle fx.Lifecycle
-	Shutdown  fx.Shutdowner
-	Launch    mcpLaunch
-	Life      *mcpLifetime
-	// Publication precedes Listener so the discovery directory is resolved
-	// before anything listens.
-	Publication mcpHTTPPublication
-	Listener    mcpHTTPListener
-	Server      *http.Server
-}
+func runMCPHTTPServer(ctx context.Context, server *http.Server, listener net.Listener) error {
+	shutdownSignal, signalShutdown := context.WithCancel(ctx)
+	defer signalShutdown()
+	shutdownDone := make(chan error, 1)
+	go func() {
+		<-shutdownSignal.Done()
+		shutdownContext, stopShutdown := context.WithTimeout(
+			context.WithoutCancel(shutdownSignal), mcpHTTPShutdownTimeout,
+		)
+		defer stopShutdown()
+		shutdownDone <- server.Shutdown(shutdownContext)
+	}()
 
-// serveMCPHTTP serves the listener once every component is built. A listener
-// that stops serving on its own stops the application. The stop hook ends
-// request contexts, stops accepting, and waits for in-flight requests until
-// the shutdown deadline.
-func serveMCPHTTP(in mcpHTTPServeParams) {
-	workers := lifecycle.NewWorkers()
-	var serveErr error
-	in.Lifecycle.Append(fx.Hook{
-		OnStart: func(context.Context) error {
-			if _, err := fmt.Fprintf(in.Launch.stderr, "kata mcp: listening on http://%s/mcp\n", in.Listener.authority); err != nil {
-				return fmt.Errorf("report MCP HTTP listener: %w", err)
-			}
-			workers.Go("MCP HTTP listener", func() {
-				serveErr = in.Server.Serve(in.Listener.listener)
-				_ = in.Shutdown.Shutdown()
-			})
-			return nil
-		},
-		OnStop: func(ctx context.Context) error {
-			in.Life.cancel()
-			// Stop advertising before draining: handlers that outlive the
-			// deadline must not leave a record pointing at a stopped server. The
-			// publication's own stop hook reports the result.
-			_ = in.Publication.withdraw()
-			shutdownErr := in.Server.Shutdown(ctx)
-			// Serve returns as soon as Shutdown closes the listener, before
-			// the handlers drain, so this wait needs no deadline of its own.
-			_ = workers.Wait(context.WithoutCancel(ctx))
-			if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-				if shutdownErr != nil {
-					return fmt.Errorf("serve MCP HTTP: %w (shutdown also failed: %v)", serveErr, shutdownErr)
-				}
-				return fmt.Errorf("serve MCP HTTP: %w", serveErr)
-			}
-			if shutdownErr != nil {
-				return fmt.Errorf("shut down MCP HTTP: %w", shutdownErr)
-			}
-			return nil
-		},
-	})
+	serveErr := server.Serve(listener)
+	signalShutdown()
+	shutdownErr := <-shutdownDone
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		if shutdownErr != nil {
+			return fmt.Errorf("serve MCP HTTP: %w (shutdown also failed: %v)", serveErr, shutdownErr)
+		}
+		return fmt.Errorf("serve MCP HTTP: %w", serveErr)
+	}
+	if shutdownErr != nil {
+		return fmt.Errorf("shut down MCP HTTP: %w", shutdownErr)
+	}
+	return nil
 }
 
 func mcpHTTPConfiguredAuthority(address string, listenerAddress net.Addr) (string, error) {

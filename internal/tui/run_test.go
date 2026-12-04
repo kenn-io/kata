@@ -347,11 +347,11 @@ func TestBootClient_ResolvesRequestedIssueBeforeReturning(t *testing.T) {
 	}
 	t.Cleanup(func() { bootDaemonConnectionForTUI = old })
 
-	conn, err := bootClient(t.Context(), Options{InitialIssueRef: "abc4"})
+	_, _, bi, _, _, err := bootClient(t.Context(), Options{InitialIssueRef: "abc4"})
 
 	require.NoError(t, err)
-	require.NotNil(t, conn.init.initialIssue)
-	assert.Equal(t, "abc4", conn.init.initialIssue.ShortID)
+	require.NotNil(t, bi.initialIssue)
+	assert.Equal(t, "abc4", bi.initialIssue.ShortID)
 }
 
 func TestBootClient_QualifiedRefUsesNamedProjectOverWorkspace(t *testing.T) {
@@ -388,7 +388,7 @@ func TestBootClient_QualifiedRefUsesNamedProjectOverWorkspace(t *testing.T) {
 	}
 	t.Cleanup(func() { bootDaemonConnectionForTUI = old })
 
-	conn, err := bootClient(
+	_, _, bi, _, _, err := bootClient(
 		t.Context(), Options{
 			ProjectName:     "missing-project",
 			InitialIssueRef: "other-project#abc4",
@@ -396,10 +396,10 @@ func TestBootClient_QualifiedRefUsesNamedProjectOverWorkspace(t *testing.T) {
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), conn.init.scope.projectID)
-	assert.Equal(t, "other-project", conn.init.scope.projectName)
-	require.NotNil(t, conn.init.initialIssue)
-	assert.Equal(t, int64(9), conn.init.initialIssue.ProjectID)
+	assert.Equal(t, int64(9), bi.scope.projectID)
+	assert.Equal(t, "other-project", bi.scope.projectName)
+	require.NotNil(t, bi.initialIssue)
+	assert.Equal(t, int64(9), bi.initialIssue.ProjectID)
 }
 
 func TestBootClient_ProjectSelectorScopesBareRef(t *testing.T) {
@@ -431,15 +431,15 @@ func TestBootClient_ProjectSelectorScopesBareRef(t *testing.T) {
 	}
 	t.Cleanup(func() { bootDaemonConnectionForTUI = old })
 
-	conn, err := bootClient(t.Context(), Options{
+	_, _, bi, _, _, err := bootClient(t.Context(), Options{
 		ProjectName:     "project-b",
 		InitialIssueRef: "abc4",
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), conn.init.scope.projectID)
-	require.NotNil(t, conn.init.initialIssue)
-	assert.Equal(t, int64(9), conn.init.initialIssue.ProjectID)
+	assert.Equal(t, int64(9), bi.scope.projectID)
+	require.NotNil(t, bi.initialIssue)
+	assert.Equal(t, int64(9), bi.initialIssue.ProjectID)
 }
 
 func TestBootClient_WorkspaceSelectorScopesBareRef(t *testing.T) {
@@ -466,15 +466,15 @@ func TestBootClient_WorkspaceSelectorScopesBareRef(t *testing.T) {
 	}
 	t.Cleanup(func() { bootDaemonConnectionForTUI = old })
 
-	conn, err := bootClient(t.Context(), Options{
+	_, _, bi, _, _, err := bootClient(t.Context(), Options{
 		Workspace:       workspace,
 		InitialIssueRef: "abc4",
 	})
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), conn.init.scope.projectID)
-	require.NotNil(t, conn.init.initialIssue)
-	assert.Equal(t, int64(9), conn.init.initialIssue.ProjectID)
+	assert.Equal(t, int64(9), bi.scope.projectID)
+	require.NotNil(t, bi.initialIssue)
+	assert.Equal(t, int64(9), bi.initialIssue.ProjectID)
 }
 
 func TestBootClient_QualifiedRefWorksFromUnboundWorkspace(t *testing.T) {
@@ -507,15 +507,15 @@ func TestBootClient_QualifiedRefWorksFromUnboundWorkspace(t *testing.T) {
 	}
 	t.Cleanup(func() { bootDaemonConnectionForTUI = old })
 
-	conn, err := bootClient(
+	_, _, bi, _, _, err := bootClient(
 		t.Context(), Options{InitialIssueRef: "other-project#abc4"},
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, int64(9), conn.init.scope.projectID)
-	assert.Equal(t, viewList, conn.init.view)
-	require.NotNil(t, conn.init.initialIssue)
-	assert.Equal(t, "abc4", conn.init.initialIssue.ShortID)
+	assert.Equal(t, int64(9), bi.scope.projectID)
+	assert.Equal(t, viewList, bi.view)
+	require.NotNil(t, bi.initialIssue)
+	assert.Equal(t, "abc4", bi.initialIssue.ShortID)
 }
 
 // TestOutputIsTerminal_RejectsNonFile confirms a non-*os.File writer
