@@ -60,6 +60,11 @@ url = "http://198.51.100.1:7777"
 	assert.True(t, determined, "a working git query must yield a determined result")
 	assert.True(t, tracked,
 		"a committed case-variant .kata.local.toml must be treated as tracked")
+
+	stubGitRunner(t, fixedGitRunner{out: "workspaces/app/.kata.local.toml\x00"})
+	tracked, determined = localConfigTrackState(t.Context(), dir)
+	assert.True(t, determined)
+	assert.True(t, tracked, "repo-relative git output must identify the tracked local config")
 }
 
 // TestLocalConfigTracked_SubdirSameNameNotRoot pins the scoping contract of the
@@ -88,12 +93,17 @@ func TestLocalConfigTracked_SubdirSameNameNotRoot(t *testing.T) {
 // hangs past the timeout. It never inspects args; the point is the error.
 type failingGitRunner struct{ err error }
 
+type fixedGitRunner struct{ out string }
+
+func (f fixedGitRunner) Output(_ context.Context, _ string, _ ...string) ([]byte, error) {
+	return []byte(f.out), nil
+}
+
 func (f failingGitRunner) Output(_ context.Context, _ string, _ ...string) ([]byte, error) {
 	return nil, f.err
 }
 
-// stubGitRunner swaps the package git runner for the duration of the test so
-// the fail-closed path is exercised without a real 5s timeout or a broken git.
+// stubGitRunner supplies git output or an error for the duration of the test.
 func stubGitRunner(t *testing.T, r gitOutputRunner) {
 	t.Helper()
 	saved := localConfigGitRunner
