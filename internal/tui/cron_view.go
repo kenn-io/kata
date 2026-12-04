@@ -41,6 +41,7 @@ type cronData struct {
 	jobsErr             error
 	workflowsErr        error
 	runsErr             error
+	runsFiltered        bool
 }
 type cronLoadedMsg cronData
 
@@ -92,7 +93,8 @@ func (m Model) fetchCron() tea.Cmd {
 	return func() tea.Msg {
 		data.jobs, data.jobsErr = cronRead(reader.ListCronJobs, id)
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
-		data.runs, data.runsErr = cronRead(reader.ListCronRuns, id)
+		list, err := cronRead(reader.ListCronRuns, id)
+		data.runs, data.runsFiltered, data.runsErr = list.runs, list.filtered, err
 		data.progress, data.parentOpen = cronReadParents(reader, id, data.jobs)
 		return cronLoadedMsg(data)
 	}

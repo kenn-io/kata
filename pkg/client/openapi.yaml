@@ -9587,6 +9587,7 @@ paths:
                 - unknown
                 - skipped
               type: string
+            maxItems: 6
             type: array
         - explode: false
           in: query

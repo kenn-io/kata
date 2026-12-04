@@ -186,7 +186,7 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 			}
 		}
 	}
-	summary := strings.Split(cronObservationSummary(p.runs), "\n")
+	summary := strings.Split(cronObservationSummary(p.runs, false), "\n")
 	require.Equal(t, "Sample: 100 observations", summary[0])
 	require.Equal(t, "succeeded 17 · failed 17 · cancelled 17 · running 17 · skipped 16 · unknown 16", summary[1])
 	require.Equal(t, "Order: "+strings.Repeat("SFCRK?", 16)+"SFCR", summary[2])
@@ -254,10 +254,13 @@ func TestCronSkippedRunsCountSeparatelyAndNeverShowAsLast(t *testing.T) {
 		{UID: "old", JobUID: new("job"), Status: "failed", CreatedAt: at},
 		{UID: "only", JobUID: new("lone"), Status: "skipped", CreatedAt: at},
 	}
-	summary := cronObservationSummary(runs[:2])
+	summary := cronObservationSummary(runs[:2], false)
 	require.Contains(t, summary, "failed 1 · cancelled 0 · running 0 · skipped 1 · unknown 0")
 	require.Contains(t, summary, "Order: FK")
 	require.Contains(t, summary, "K skipped")
+	filtered := cronObservationSummary(runs[1:2], true)
+	require.Contains(t, filtered, "failed 1 · cancelled 0 · running 0 · unknown 0")
+	require.NotContains(t, filtered, "skipped")
 	require.True(t, strings.HasPrefix(cronLast(runs, "job", false), "failed "))
 	require.Equal(t, "—", cronLast(runs, "lone", false))
 }

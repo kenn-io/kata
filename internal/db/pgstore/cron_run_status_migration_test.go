@@ -33,14 +33,13 @@ func TestCronRunStatusMigrationUpgradesVersion56(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	restoreCronRunStatusCheck(ctx, t, admin, schema)
+	stampSchemaVersion(ctx, t, admin, schema, "56")
 	const insert = `INSERT INTO cron_run_status_upgrade.cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status,ended_at) VALUES($1,$2,'01ARZ3NDEKTSV4RRFFQ69G5FAV','01ARZ3NDEKTSV4RRFFQ69G5FAW','worker',$3,'2026-01-01T00:00:00Z')`
 	_, err = admin.ExecContext(ctx, insert, "01ARZ3NDEKTSV4RRFFQ69G5FAX", project.ID, "failed")
 	require.NoError(t, err)
 	_, err = admin.ExecContext(ctx, insert, "01ARZ3NDEKTSV4RRFFQ69G5FAY", project.ID, "skipped")
 	require.Error(t, err, "schema 56 rejects skipped")
-	_, err = admin.ExecContext(ctx, `UPDATE cron_run_status_upgrade.meta SET value='56' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "cron_run_status_upgrade", "56")
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)

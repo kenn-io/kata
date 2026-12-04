@@ -92,7 +92,7 @@ type ObserveCronRunResponse struct {
 type CronRunsRequest struct {
 	CronProjectRequest
 	JobUID    string   `query:"job_uid"`
-	Statuses  []string `query:"status,explode" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`
+	Statuses  []string `query:"status,explode" maxItems:"6" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`
 	Limit     int      `query:"limit" minimum:"0" maximum:"100"`
 	BeforeUID string   `query:"before_uid"`
 }

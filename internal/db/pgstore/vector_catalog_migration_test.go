@@ -66,9 +66,7 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 		DROP INDEX idx_events_project_moves;
 		DROP INDEX idx_issues_metadata`)
 	require.NoError(t, err)
-	restoreCronRunStatusCheck(ctx, t, admin, "vector_upgrade")
-	_, err = admin.ExecContext(ctx, `UPDATE vector_upgrade.meta SET value='51' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "vector_upgrade", "51")
 	for i, issue := range issues {
 		embedGen := key
 		if i == 1 {

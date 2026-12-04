@@ -85,6 +85,9 @@ func TestCronRunListStatusFilter(t *testing.T) {
 	status, _, _ = listed("?status=skipped&status=bogus")
 	require.Equal(t, http.StatusBadRequest, status)
 
+	status, _, _ = listed("?status=running&status=succeeded&status=failed&status=cancelled&status=unknown&status=skipped&status=skipped")
+	require.Equal(t, http.StatusBadRequest, status, "more statuses than exist are refused before the query")
+
 	both := "?job_uid=" + job.UID + "&status=skipped&status=running"
 	status, all, _ := listed("")
 	require.Equal(t, http.StatusOK, status)

@@ -30,7 +30,7 @@ func cronProjectObservations(runs []generated.CronRun, ref cronRef) []generated.
 
 // cronObservationSummary describes observations, not occurrences or a complete
 // time window. Sort a copy for the strip so navigation keeps its existing order.
-func cronObservationSummary(runs []generated.CronRun) string {
+func cronObservationSummary(runs []generated.CronRun, skippedLeftOut bool) string {
 	if len(runs) == 0 {
 		return "no matching runs in the latest project runs"
 	}
@@ -60,6 +60,10 @@ func cronObservationSummary(runs []generated.CronRun) string {
 		}
 		counts[i]++
 		strip.WriteByte("SFCRK?"[i])
+	}
+	if skippedLeftOut {
+		return fmt.Sprintf("%s\nsucceeded %d · failed %d · cancelled %d · running %d · unknown %d\nOrder: %s\nOldest left, newest right; S succeeded, F failed, C cancelled, R running, ? unknown",
+			sample, counts[0], counts[1], counts[2], counts[3], counts[5], strip.String())
 	}
 	return fmt.Sprintf("%s\nsucceeded %d · failed %d · cancelled %d · running %d · skipped %d · unknown %d\nOrder: %s\nOldest left, newest right; S succeeded, F failed, C cancelled, R running, K skipped, ? unknown",
 		sample, counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], strip.String())

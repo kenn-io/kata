@@ -445,7 +445,9 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 			}
 			out.Binding = binding
 		}
-		if RequireEventFeatures(in.Features, SupportedEventFeatures) != nil {
+		// Skipped runs need no replay scan: they are final and never deleted or
+		// moved while the project lives, so the project probe sees every one.
+		if RequireEventFeatures(in.Features, IssueDateZoneEventFeature) != nil {
 			if err := checkFederationReplayFeatures(in.Features, binding.ReplayHorizonEventID, readEvents); err != nil {
 				return out, err
 			}

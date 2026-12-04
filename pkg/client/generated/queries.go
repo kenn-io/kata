@@ -173,6 +173,9 @@ type ListCronRunsQuery struct {
 
 func (l ListCronRunsQuery) Validate() error {
 	var errors runtime.ValidationErrors
+	if len(l.Status) > 6 {
+		errors = errors.Add("Status", fmt.Sprintf("must have at most 6 items, got %d", len(l.Status)))
+	}
 	for i, item := range l.Status {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {

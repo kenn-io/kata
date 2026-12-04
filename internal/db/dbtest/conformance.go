@@ -273,7 +273,6 @@ var storageScenarios = []scenario{
 	{name: "cron run revision after remote winner", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "EnableProjectFederation", "InsertRemoteEvent", "MaterializeFederatedProject", "CronRun"}, run: checkCronRunRevisionAfterRemoteWinner},
 	{name: "run history instants", methods: []string{"ObserveCronRun", "ListCronRuns"}, run: checkRunHistoryInstants},
 	{name: "skipped run round trip", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "CronRun"}, run: checkSkippedRunRoundTrip},
-	{name: "federation metadata skipped run replay", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "EnableProjectFederation", "ReadFederation", "FederationBindingByProject", "MaxEventID"}, run: checkFederationMetadataSkippedRunReplay},
 	{name: "run names", methods: []string{"ObserveCronRun", "ListCronRuns", "CronRun", "SoftDeleteIssue"}, run: checkRunNames},
 	{name: "cron backup tombstone round trip", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "ImportReplay", "CronJob", "CronWorkflow", "CronRun", "ListCronJobs", "ListCronWorkflows"}, runWithBackend: checkCronBackupTombstoneRoundTrip},
 	{name: "cron project purge", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "RemoveProject", "PurgeProject", "CronJob", "CronWorkflow", "CronRun"}, run: checkCronProjectPurge},

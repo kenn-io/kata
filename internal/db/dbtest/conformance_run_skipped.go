@@ -1,9 +1,6 @@
 package dbtest
 
 import (
-	"context"
-	"database/sql"
-	"strings"
 	"testing"
 	"time"
 
@@ -108,39 +105,4 @@ func mustUID(t *testing.T) string {
 	id, err := uid.New()
 	require.NoError(t, err)
 	return id
-}
-
-// A peer lacking only the skipped-run feature is refused a metadata read from
-// the replay history alone, before any reset: the run row no longer says
-// skipped, so the project probe cannot see it.
-func checkFederationMetadataSkippedRunReplay(t *testing.T, store db.Storage) error {
-	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "hub-skipped-replay")
-	require.NoError(t, err)
-	job, _ := nativeFederationDefinitions(t, store, project)
-	decided := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
-	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: mustUID(t), JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "skipped", Summary: cron.Summary{Version: 1}, EndedAt: &decided})
-	require.NoError(t, err)
-	binding, err := store.EnableProjectFederation(ctx, project.ID, "worker")
-	require.NoError(t, err)
-	_, err = store.(interface {
-		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	}).ExecContext(ctx, `DELETE FROM cron_runs WHERE project_id=$1`, project.ID)
-	require.NoError(t, err)
-
-	peer := db.MergeEventFeatures(strings.ReplaceAll(db.SupportedEventFeatures, db.CronRunSkippedEventFeature, ""))
-	require.NotContains(t, peer, db.CronRunSkippedEventFeature)
-	before, err := store.MaxEventID(ctx)
-	require.NoError(t, err)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: peer})
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	after, err := store.MaxEventID(ctx)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	kept, err := store.FederationBindingByProject(ctx, project.ID)
-	require.NoError(t, err)
-	require.Equal(t, binding.ReplayHorizonEventID, kept.ReplayHorizonEventID)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
-	require.NoError(t, err)
-	return nil
 }

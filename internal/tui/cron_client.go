@@ -23,7 +23,7 @@ type cronAPI interface {
 	ListCronWorkflows(context.Context, int64) ([]generated.CronWorkflow, error)
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
-	ListCronRuns(context.Context, int64) ([]generated.CronRun, error)
+	ListCronRuns(context.Context, int64) (cronRunList, error)
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
@@ -84,15 +84,47 @@ func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64) ([]gene
 // of the 100-run window.
 var cronRealRunStatuses = []generated.ListCronRunsQueryStatus{"running", "succeeded", "failed", "cancelled", "unknown"}
 
+// cronRunList is the loaded runs and whether skipped runs were left out of the
+// request, in which case a skipped count would always read zero.
+type cronRunList struct {
+	runs     []generated.CronRun
+	filtered bool
+}
+
+// cronAPIVersion returns the daemon's API version, asking /health once per
+// connection. A failed probe is not cached and fails the read, so the run list
+// never flips between filtered and unfiltered across refreshes.
+func (c *Client) cronAPIVersion(ctx context.Context, client *generated.Client) (string, error) {
+	c.mu.RLock()
+	version := c.apiVersion
+	c.mu.RUnlock()
+	if version != "" {
+		return version, nil
+	}
+	version, err := daemonAPIVersion(ctx, client, "reading cron runs")
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	c.apiVersion = version
+	c.mu.Unlock()
+	return version, nil
+}
+
 // ListCronRuns reads the newest 100 observations, leaving out skipped runs when
 // the daemon can filter by status.
-func (c *Client) ListCronRuns(ctx context.Context, projectID int64) ([]generated.CronRun, error) {
+func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (cronRunList, error) {
 	client, err := c.generatedClient()
 	if err != nil {
-		return nil, err
+		return cronRunList{}, err
 	}
 	query := &generated.ListCronRunsQuery{Limit: new(int64(100))}
-	if reported, err := daemonAPIVersion(ctx, client, "reading cron runs"); err == nil && semver.Compare(reported, "v"+cron.APIVersionRunStatusFilter) >= 0 {
+	version, err := c.cronAPIVersion(ctx, client)
+	if err != nil {
+		return cronRunList{}, err
+	}
+	filtered := semver.Compare(version, "v"+cron.APIVersionRunStatusFilter) >= 0
+	if filtered {
 		query.Status = cronRealRunStatuses
 	}
 	wire, callErr := client.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{
@@ -100,12 +132,12 @@ func (c *Client) ListCronRuns(ctx context.Context, projectID int64) ([]generated
 		Query:      query,
 	})
 	if wire == nil {
-		return nil, callErr
+		return cronRunList{}, callErr
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return nil, err
+		return cronRunList{}, err
 	}
-	return wire.JSON200.Runs, nil
+	return cronRunList{runs: wire.JSON200.Runs, filtered: filtered}, nil
 }
 
 // cronParent is what a native job's parent issue tells the Jobs tab: whether

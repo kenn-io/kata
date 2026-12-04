@@ -7,6 +7,7 @@ export type ListCronRunsParams = {
   job_uid?: string
   /**
    * List only runs with any of these statuses; repeat the parameter for several
+   * @maxItems 6
    */
   status?: ListCronRunsStatusItem[]
   /**

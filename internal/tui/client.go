@@ -38,6 +38,7 @@ type Client struct {
 	mu                     sync.RWMutex
 	telemetry              *telemetryGate
 	telemetryTarget        string
+	apiVersion             string // daemon API version, learned once per connection
 }
 
 type suppressIssueActionTelemetryKey struct{}

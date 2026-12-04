@@ -394,7 +394,7 @@ func cronHistory(d *cronDoc, p cronData, ref cronRef) {
 		return
 	}
 	runs := cronProjectObservations(p.runs, ref)
-	d.text(cronObservationSummary(runs), cronRef{})
+	d.text(cronObservationSummary(runs, p.runsFiltered), cronRef{})
 	d.section("Loaded run links · newest 100")
 	for _, r := range runs {
 		d.text(r.Status+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+deref(r.Summary.Message), cronRef{cronRuns, r.UID})

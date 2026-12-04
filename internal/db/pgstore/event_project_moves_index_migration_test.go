@@ -67,8 +67,7 @@ func TestEventProjectMovesIndexMigrationUpgradesVersion52(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	dropSchema53ProjectMovesIndex(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE project_moves_index_upgrade.meta SET value='52' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "project_moves_index_upgrade", "52")
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)

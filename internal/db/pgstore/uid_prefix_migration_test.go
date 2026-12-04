@@ -36,9 +36,9 @@ func TestIssueUIDPrefixIndexMigrationUpgradesVersion44(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	dropLaterReadyAndEventIndexes(ctx, t, admin, schema)
 	_, err = admin.ExecContext(ctx, `DROP INDEX uid_prefix_upgrade.idx_issues_uid_prefix;
-DROP INDEX uid_prefix_upgrade.idx_issues_project_uid_prefix;
-UPDATE uid_prefix_upgrade.meta SET value='44' WHERE key='schema_version'`)
+DROP INDEX uid_prefix_upgrade.idx_issues_project_uid_prefix`)
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "uid_prefix_upgrade", "44")
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upgraded.Close() })

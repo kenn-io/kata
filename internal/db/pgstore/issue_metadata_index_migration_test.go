@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,16 +24,23 @@ func dropSchema56IssueMetadataIndex(ctx context.Context, t *testing.T, admin *sq
 	t.Helper()
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_issues_metadata`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
-	restoreCronRunStatusCheck(ctx, t, admin, schema)
 }
 
-// restoreCronRunStatusCheck returns cron_runs to its schema 56 shape: the
-// status constraint that a fresh schema no longer has, and without the
-// skipped-run index that migration 57 creates. Only the helper above chains
-// through here; a downgrade fixture that does not call it must call this
-// directly before stamping a version below 57. It does nothing when the table
-// is already gone.
-func restoreCronRunStatusCheck(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+// stampSchemaVersion marks schema as at version. Below 57 it first returns
+// cron_runs to its schema 56 shape (the status constraint a fresh schema no
+// longer has, and no skipped-run index), so a fixture cannot leave a newer
+// shape behind an older stamp. Every fixture that downgrades a schema stamps
+// through here. The cron_runs step is skipped when the table is gone.
+func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
+	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 57 {
+		restoreCronRunsSchema56(ctx, t, admin, schema)
+	}
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`UPDATE %s.meta SET value=$1 WHERE key='schema_version'`, schema), version) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+}
+
+func restoreCronRunsSchema56(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	var present bool
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT to_regclass(quote_ident($1)||'.cron_runs') IS NOT NULL`, schema).Scan(&present))
@@ -90,8 +98,7 @@ func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	dropSchema56IssueMetadataIndex(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE issue_metadata_index_upgrade.meta SET value='55' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "issue_metadata_index_upgrade", "55")
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
