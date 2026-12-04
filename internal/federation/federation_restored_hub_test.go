@@ -6,10 +6,61 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 )
+
+func TestSyncFederationRestoredHubAfterOtherSpokeRepush(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "hub-project")
+	project := projects[0]
+	receiver := newMoveDeliverySpoke(t, hub, projects)
+	sender := newMoveDeliverySpoke(t, hub, projects)
+	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Shared", Author: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, receiver.sync(t, 0))
+	require.NoError(t, sender.sync(t, 0))
+	records, err := dbtest.CollectImportRecords(ctx, hub.DB, db.ExportFilter{IncludeDeleted: true})
+	require.NoError(t, err)
+	_, _, err = hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "Old hub comment", Author: "worker"})
+	require.NoError(t, err)
+	senderIssue, err := sender.env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, event, err := sender.env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: senderIssue.ID, Body: "Sender comment", Author: "worker"})
+	require.NoError(t, err)
+	require.NoError(t, sender.sync(t, 0))
+	require.NoError(t, receiver.sync(t, 0))
+	before, err := receiver.env.DB.FederationBindingByProject(ctx, receiver.projects[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, event.UID, before.PullCursorEventUID)
+	require.NoError(t, hub.DB.ImportReplay(ctx, records, db.ImportOptions{}))
+	_, skipped, err := hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "Skipped hub comment", Author: "worker"})
+	require.NoError(t, err)
+	require.Less(t, skipped.ID, before.PullCursorEventID)
+	client, err := NewClient(ctx, hub.URL, sender.credentials[project.UID].Token, clientpkg.Opts{})
+	require.NoError(t, err)
+	_, err = client.IngestProjectEvents(ctx, project.ID, []api.FederationIngestEventEnvelope{federationIngestEnvelope(event)})
+	require.NoError(t, err)
+	repushed, err := hub.DB.EventsByUIDs(ctx, project.ID, []string{event.UID})
+	require.NoError(t, err)
+	require.Len(t, repushed, 1)
+	require.Equal(t, before.PullCursorEventID, repushed[0].ID)
+	_, later, err := hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "Later hub comment", Author: "worker"})
+	require.NoError(t, err)
+	require.Greater(t, later.ID, before.PullCursorEventID)
+	syncErr := receiver.sync(t, 0)
+	receiverIssue, err := receiver.env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	comments, err := receiver.env.DB.CommentsByIssue(ctx, receiverIssue.ID)
+	require.NoError(t, err)
+	require.False(t, slices.ContainsFunc(comments, func(c db.Comment) bool { return c.Body == "Skipped hub comment" }))
+	if syncErr == nil {
+		require.True(t, slices.ContainsFunc(comments, func(c db.Comment) bool { return c.Body == "Later hub comment" }))
+	}
+	require.ErrorContains(t, syncErr, "hub history this spoke already read has been replaced")
+}
 
 func TestSyncFederationRestoredHub(t *testing.T) {
 	testSyncFederationRestoredHub(t, false, false)
