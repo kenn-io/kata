@@ -126,18 +126,24 @@ func Run(ctx context.Context, opts Options) error {
 	if !bi.scope.empty && sseHC != nil {
 		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
 	}
+	started := time.Now()
+	err = runProgram(ctx, m, programOpts(ctx, opts)...)
+	elapsed := time.Since(started)
+	c.ReportSessionEnded(elapsed)
+	return err
+}
+
+// runProgram runs the program with attachment transfers tied to ctx. Once the
+// program returns, by quit or by ctx ending (SIGTERM), it stops any transfer
+// still running and waits, bounded, for its cleanup such as a save's temp-file
+// removal.
+func runProgram(ctx context.Context, m Model, opts ...tea.ProgramOption) error {
 	lifeCtx, cancelLife := context.WithCancel(ctx)
 	defer cancelLife()
 	m.transfers = newTransferTracker(lifeCtx)
-	started := time.Now()
-	_, err = tea.NewProgram(m, programOpts(ctx, opts)...).Run()
-	// The program has returned, by quit or by ctx ending (SIGTERM). Stop any
-	// transfer still running and let its cleanup, such as a save's temp-file
-	// removal, finish before the process exits.
+	_, err := tea.NewProgram(m, opts...).Run()
 	cancelLife()
 	m.transfers.shutdown(transferQuitWait)
-	elapsed := time.Since(started)
-	c.ReportSessionEnded(elapsed)
 	return err
 }
 
