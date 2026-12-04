@@ -321,6 +321,9 @@ Guarded close requests check compatibility in the request itself rather than
 with a separate health probe. Whenever you send `Idempotency-Key` or `If-Match`,
 also send `retry_protocol: "close-v1"`. Current daemons require that marker, and
 older daemons reject the unknown field before the close can run.
+Choose a unique key for each close request. The key identifies the request, not
+the host principal subject, so different principals must not reuse a key for
+different requests.
 
 Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
@@ -1003,8 +1006,9 @@ An `issue.closed` event includes exactly one of `actor_subject` or
 `actor_subject_b64` when an embedding host supplied a nonempty closing principal
 subject. The latter is standard padded base64 of the exact subject bytes, used
 when the subject is invalid UTF-8 or contains a NUL byte. Both fields are absent
-for other principals, empty subjects, and older events. Scoped event readers get
-neither field. Federation carries the payload to peers, so consumers must check
+for other principals, empty subjects, and older events. Issue-scoped readers get
+neither field; project-scoped readers can read them in project history.
+Federation carries the payload to peers, so consumers must check
 the event's origin before treating the subject as an identity from their own
 host.
 

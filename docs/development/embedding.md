@@ -268,6 +268,13 @@ mounted identity handling.
 `Principal.Actor` remains the human-readable audit snapshot for replica setup
 and other mutations.
 
+When a host principal closes an issue, Kata records its nonempty
+`Principal.Subject` in the close event. Issue-scoped readers cannot see the
+subject fields, while project-scoped readers can read them in project history.
+Use a unique idempotency key for each close request. The key identifies the
+request, not the subject, so different principals must not reuse a key for
+different requests.
+
 An embedding host typically mounts the service behind its ordinary session or
 credential middleware:
 

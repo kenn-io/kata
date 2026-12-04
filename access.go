@@ -16,7 +16,8 @@ var ErrAccessDenied = errors.New("kata: access denied")
 // Subject is a stable opaque identifier and also anchors lease ownership. Its
 // exact bytes are significant; callers must supply the same canonical value
 // on every request. A close records a nonempty Subject in exactly one of
-// actor_subject or actor_subject_b64. Scoped readers get neither field.
+// actor_subject or actor_subject_b64. Issue-scoped readers get neither field;
+// project-scoped readers can read them in project history.
 // Hosts should keep Subject short; Kata copies it into each close event unbounded.
 // Actor is the display snapshot Kata records on mutations instead of accepting
 // an actor from request data.
