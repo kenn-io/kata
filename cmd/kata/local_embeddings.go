@@ -445,14 +445,8 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 			status.Provider = "ollama"
 		}
 	}
-	if status.Provider != "none" {
-		status.Model, status.Dimensions = s.embeddings.Model, s.embeddings.Dims
-		if status.Dimensions <= 0 {
-			status.Dimensions = embedding.DefaultDims
-		}
-		if s.embedder != nil {
-			status.Model, status.Dimensions = s.embedder.Space().Model.Name, s.embedder.Dims()
-		}
+	if s.embedder != nil {
+		status.Model, status.Dimensions = s.embedder.Space().Model.Name, s.embedder.Dims()
 	}
 	// Only an unconfigured daemon depends on the shared installation files.
 	if status.Provider == "none" {
