@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -49,12 +50,40 @@ func (c *Client) transferClient() (*http.Client, error) {
 	return &long, nil
 }
 
+// doTransfer sends a transfer request with the local-daemon recovery and error
+// wrapping sendRequest gives every other request. Only the save GET is replayed
+// after a restart: retryLocalTransportFailure never replays an upload body.
+// Errors name the path alone, because the upload's query carries the actor and
+// the file name.
+func (c *Client) doTransfer(ctx context.Context, hc *http.Client, req *http.Request) (*http.Response, error) {
+	resp, err := hc.Do(req) //nolint:gosec // G704: the request targets the daemon selected by the local TUI.
+	if err == nil {
+		return resp, nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	if _, profileTransport := hc.Transport.(localProfileTransport); profileTransport {
+		return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
+	}
+	bare := req.Clone(ctx)
+	bare.URL.RawQuery = ""
+	return c.retryLocalTransportFailure(ctx, bare, err, true)
+}
+
 func (c *Client) attachmentsURL(projectID int64, ref string) string {
 	return fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/attachments", c.base, projectID, url.PathEscape(ref))
 }
 
 // UploadAttachment streams the file to the daemon with its Content-Length set.
 func (c *Client) UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error) {
+	// Stat before opening: opening a FIFO blocks until a writer appears.
+	if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
 	file, err := os.Open(path) //nolint:gosec // The operator selects the source file.
 	if err != nil {
 		return nil, err
@@ -80,7 +109,7 @@ func (c *Client) UploadAttachment(ctx context.Context, projectID int64, ref, act
 	}
 	req.ContentLength = info.Size()
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := hc.Do(req) //nolint:gosec // G704: the request targets the daemon selected by the local TUI.
+	resp, err := c.doTransfer(ctx, hc, req)
 	if err != nil {
 		return nil, err
 	}
@@ -89,8 +118,17 @@ func (c *Client) UploadAttachment(ctx context.Context, projectID int64, ref, act
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode >= 400 {
-		return nil, decodeError(raw, resp.StatusCode, req.Method, req.URL.RequestURI())
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, decodeError(raw, resp.StatusCode, req.Method, req.URL.Path)
+	}
+	var out struct {
+		ID string `json:"attachment_id"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode upload response: %w", err)
+	}
+	if out.ID == "" {
+		return nil, errors.New("upload response named no attachment")
 	}
 	return &MutationResp{Changed: true}, nil
 }
@@ -114,14 +152,14 @@ func (c *Client) SaveAttachment(ctx context.Context, projectID int64, ref, attac
 	if err != nil {
 		return err
 	}
-	resp, err := hc.Do(req) //nolint:gosec // G704: the request targets the daemon selected by the local TUI.
+	resp, err := c.doTransfer(ctx, hc, req)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return decodeError(raw, resp.StatusCode, req.Method, req.URL.RequestURI())
+		return decodeError(raw, resp.StatusCode, req.Method, req.URL.Path)
 	}
 	temp, err := os.CreateTemp(filepath.Dir(dest), ".kata-attachment-*")
 	if err != nil {

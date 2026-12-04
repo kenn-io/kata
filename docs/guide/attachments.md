@@ -275,7 +275,8 @@ Paths accept a leading `~/`; a relative path starts from the directory where you
 ran `kata tui`. Uploads and saves stream the file, so size is limited only by
 the daemon's 256 MiB upload limit. Daemon errors, such as `attachment_too_large`
 or `docbank_unreachable`, appear in the prompt, which stays open for another
-path.
+path. Press `esc` while a transfer runs to cancel it; a cancelled save leaves no
+partial file. `ctrl+c` and `q` still quit, and cancel the transfer first.
 
 Saving refuses a destination that already exists and leaves it untouched. Kata
 writes the content to a temporary file beside the destination, checks that its
