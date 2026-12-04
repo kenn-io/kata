@@ -42,7 +42,7 @@ func TestRunProgramContextCancelRemovesStalledSaveTempFile(t *testing.T) {
 	progCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	in, keys := io.Pipe()
-	defer keys.Close()
+	defer func() { _ = keys.Close() }()
 	done := make(chan error, 1)
 	go func() {
 		done <- runProgram(ctx, m, tea.WithContext(progCtx), tea.WithInput(in), tea.WithOutput(io.Discard), tea.WithWindowSize(120, 40), tea.WithFilter(dropStartupFetches))
