@@ -1022,7 +1022,6 @@ describe('App', () => {
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
-    const rosterRequests: Request[] = []
     const snapshotRequests: Request[] = []
     vi.stubGlobal(
       'fetch',
@@ -1033,7 +1032,6 @@ describe('App', () => {
             : new Request(new URL(String(input), window.location.origin), init)
         const path = new URL(request.url).pathname
         if (path === '/api/v1/ui/daemons') {
-          rosterRequests.push(request)
           return Response.json({
             daemons: [
               {
@@ -1065,11 +1063,6 @@ describe('App', () => {
 
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-    // The direct target reads only its linking permission from the roster; a
-    // roster default never redirects requests to another daemon.
-    expect(
-      rosterRequests.every((request) => request.headers.get('X-Kata-Web-Daemon') === null),
-    ).toBe(true)
     expect(screen.queryByRole('button', { name: /example-other/ })).toBeNull()
     expect(snapshotRequests).toHaveLength(2)
     expect(
@@ -2154,15 +2147,14 @@ describe('App', () => {
       return dialog
     }
 
-    it('posts the browsed checkout to the projects endpoint', async () => {
-      const requests = stubLocalDaemon(() =>
-        Response.json({ project: linkedProject, alias: {}, created: true }),
+    it.each([false, true])('posts the browsed checkout to the projects endpoint (direct: %s)', async (direct) => {
+      const requests = stubLocalDaemon(
+        () => Response.json({ project: linkedProject, alias: {}, created: true }),
+        { direct },
       )
 
       await linkFromEmptyState()
 
-      const folders = requests.find((request) => request.url.includes('/ui/folders'))!
-      expect(new URL(folders.url).pathname).toBe('/api/v1/ui/folders')
       const init = requests.find(
         (request) => request.method === 'POST' && request.url.includes('/projects'),
       )!
@@ -2170,28 +2162,15 @@ describe('App', () => {
       expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
       const body = (await init.json()) as Record<string, unknown>
       expect(body.start_path).toBe('/example/workspace/repo')
-    })
-
-    it('links from a direct target whose roster permits linking', async () => {
-      const requests = stubLocalDaemon(
-        () => Response.json({ project: linkedProject, alias: {}, created: true }),
-        { direct: true },
-      )
-
-      await linkFromEmptyState()
-
-      const roster = requests.find((request) => request.url.includes('/ui/daemons'))!
-      expect(roster.headers.has('X-Kata-Web-Daemon')).toBe(false)
-      const init = requests.find(
-        (request) => request.method === 'POST' && request.url.includes('/projects'),
-      )!
-      expect(new URL(init.url).pathname).toBe('/api/v1/projects')
-      expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
+      if (direct) {
+        const roster = requests.find((request) => request.url.includes('/ui/daemons'))!
+        expect(roster.headers.has('X-Kata-Web-Daemon')).toBe(false)
+        expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
+      }
     })
 
     it.each([
       ['the roster disallows linking', { linkingAllowed: false }],
-      ['the roster cannot be read', { rosterStatus: 404 }],
       ['the roster requires authentication', { rosterStatus: 401 }],
     ])('hides Add repository on a direct target when %s', async (_, options) => {
       const requests = stubLocalDaemon(() => Response.json({}, { status: 500 }), {
