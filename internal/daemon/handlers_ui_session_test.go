@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -268,6 +269,25 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		content, err := os.ReadFile(filepath.Join(checkout, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
 		require.NoError(t, err)
 		assert.Contains(t, string(content), ".kata.local.toml")
+	})
+
+	t.Run("symlinked project config", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		target := filepath.Join(t.TempDir(), "outside.toml")
+		link := filepath.Join(checkout, config.ProjectConfigFilename)
+		if err := os.Symlink(target, link); err != nil && runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable: %v", err)
+		} else {
+			require.NoError(t, err)
+		}
+		response := post(t, map[string]any{"start_path": checkout, "name": "symlink-project", "actor": "user-a"})
+		assert.NoFileExists(t, target)
+		assert.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		_, err := store.ProjectByName(t.Context(), "symlink-project")
+		assert.ErrorIs(t, err, db.ErrNotFound)
+		info, err := os.Lstat(link)
+		require.NoError(t, err)
+		assert.NotZero(t, info.Mode()&os.ModeSymlink)
 	})
 
 	t.Run("local server override", func(t *testing.T) {

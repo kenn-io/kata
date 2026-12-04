@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/fslink"
 )
 
 // ErrProjectConfigMissing is returned by ReadProjectConfig when the workspace
@@ -117,7 +118,15 @@ func WriteProjectConfig(workspaceRoot, name string) error {
 	if err := ValidateProjectName(name); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(workspaceRoot, ProjectConfigFilename), projectConfigBytes(name), 0o644) //nolint:gosec // committed project file, world-readable by design
+	file, err := fslink.OpenFile(filepath.Join(workspaceRoot, ProjectConfigFilename), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(projectConfigBytes(name))
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 // ReplaceProjectConfig replaces the file at path without following a final link.
