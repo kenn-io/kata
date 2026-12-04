@@ -531,16 +531,15 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 				p.signal(projectID)
 			}
 			var sleep time.Duration
-			if hubAskedToWait(err) {
+			reason, _, retryAfter := classifySyncRetry(err)
+			if reason == syncRetryUnavailable {
 				p.retries.recordSchedule(projectID, identity, identity, true, err, p.interval, p.now(), &version, binding.UpdatedAt)
 				if held.sleep > 0 {
 					sleep = held.sleep
 				} else if hubCapacityUnavailable(err) {
-					_, _, retryAfter := classifySyncRetry(err)
 					hubWait := p.retries.recordHubUnavailable(credential.HubURL, 0, retryAfter, p.interval, p.now())
 					sleep = max(p.jitteredDelay(backoff), hubWait)
 				} else {
-					_, _, retryAfter := classifySyncRetry(err)
 					sleep = max(p.jitteredDelay(backoff), min(retryAfter, maxHonoredRetryAfter))
 				}
 			} else {

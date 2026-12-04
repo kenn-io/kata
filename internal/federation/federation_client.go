@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/kata/internal/federationsigning"
@@ -411,10 +413,31 @@ func (c *Client) AckRelayDeliveries(ctx context.Context, projectID, epoch int64,
 // Keep the replication error body bounded before the generated runtime reads it.
 type replicationDoer struct{ client *http.Client }
 
+type replicationBody struct {
+	io.ReadCloser
+	ctx context.Context
+}
+
+func (b replicationBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && b.ctx.Err() == nil {
+		return n, fmt.Errorf("%w: %w", errIncompleteHubResponse, err)
+	}
+	return n, err
+}
+
 func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
-	resp, err := d.client.Do(req.WithContext(ctx)) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
+	var sent atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GotConn:              func(httptrace.GotConnInfo) { sent.Store(true) },
+		GotFirstResponseByte: func() { sent.Store(false) },
+	}
+	resp, err := d.client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace))) //nolint:gosec // G704: generated replication routes use the explicitly configured trusted federation hub.
 	if err != nil {
+		if sent.Load() && ctx.Err() == nil {
+			return nil, fmt.Errorf("%w: %w", errIncompleteHubResponse, err)
+		}
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -435,8 +458,11 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 		_ = resp.Body.Close()
 		return nil, err
 	}
+	resp.Body = replicationBody{ReadCloser: resp.Body, ctx: ctx}
 	return resp, nil
 }
+
+var errIncompleteHubResponse = errors.New("incomplete hub response")
 
 func decodeReplicationResponse(resp *http.Response, body []byte, out any) error {
 	if err := json.Unmarshal(body, out); err != nil {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
 
 const authInvalidBody = `{"error":{"code":"auth_invalid","message":"federation token is not valid for this project"}}`
@@ -167,8 +170,10 @@ func TestSyncRetryClassification(t *testing.T) {
 	}{
 		{"success", nil, "", 0},
 		{"local failure", errors.New("disk full"), "", 0},
-		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, "", 0},
-		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, "", 0},
+		{"bad gateway", &HubStatusError{StatusCode: http.StatusBadGateway}, syncRetryUnavailable, http.StatusBadGateway},
+		{"server error", &HubStatusError{StatusCode: http.StatusInternalServerError}, syncRetryUnavailable, http.StatusInternalServerError},
+		{"gateway timeout", &HubStatusError{StatusCode: http.StatusGatewayTimeout}, syncRetryUnavailable, http.StatusGatewayTimeout},
+		{"signing", &url.Error{Op: "Post", URL: "https://hub.example", Err: signingpolicy.ErrKey}, "", 0},
 		{"forbidden", refusedSyncError(http.StatusForbidden), syncRetryRefused, http.StatusForbidden},
 		{"unauthorized", refusedSyncError(http.StatusUnauthorized), syncRetryRefused, http.StatusUnauthorized},
 		// The hub refused one pushed issue; the pull still runs and the
@@ -184,6 +189,41 @@ func TestSyncRetryClassification(t *testing.T) {
 			reason, status, _ := classifySyncRetry(tc.err)
 			require.Equal(t, tc.reason, reason)
 			require.Equal(t, tc.status, status)
+		})
+	}
+}
+
+func TestReplicationBodyIncompleteBacksOff(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		beforeHeaders bool
+	}{
+		{name: "HTTP2 reset after headers"},
+		{name: "HTTP2 reset before headers", beforeHeaders: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if !tc.beforeHeaders {
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+				}
+				panic(http.ErrAbortHandler)
+			}))
+			hub.EnableHTTP2 = true
+			hub.StartTLS()
+			t.Cleanup(hub.Close)
+			client := hub.Client()
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
+			require.NoError(t, err)
+			resp, err := (replicationDoer{client: client}).Do(t.Context(), req)
+			if err == nil {
+				defer func() { _ = resp.Body.Close() }()
+				_, err = io.ReadAll(resp.Body)
+			}
+			require.ErrorIs(t, err, errIncompleteHubResponse)
+			reason, status, _ := classifySyncRetry(err)
+			require.Equal(t, syncRetryUnavailable, reason, "%T: %v", err, err)
+			require.Zero(t, status)
 		})
 	}
 }

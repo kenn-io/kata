@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -63,6 +64,7 @@ type spokeFleet struct {
 	throttleClaims atomic.Bool
 	// beforeAnswer, when set, runs before the hub answers each request.
 	beforeAnswer func()
+	failureMode  atomic.Int32
 	runner       *Runner
 	now          time.Time
 }
@@ -80,6 +82,7 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		now:         time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	projectsByHubID := map[int64]string{}
+	stopHub := make(chan struct{})
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fleet.requests.Add(1)
 		if r.Method == http.MethodPost {
@@ -89,6 +92,23 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		_, _ = fmt.Sscanf(r.URL.Path, "/api/v1/projects/%d/", &hubProjectID)
 		if fleet.beforeAnswer != nil {
 			fleet.beforeAnswer()
+		}
+		switch fleet.failureMode.Load() {
+		case 1:
+			http.Error(w, "hub failure", http.StatusInternalServerError)
+			return
+		case 2:
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		case 3:
+			select {
+			case <-r.Context().Done():
+			case <-stopHub:
+			}
+			return
 		}
 		if fleet.throttleClaims.Load() && strings.Contains(r.URL.Path, "/lease/") {
 			w.Header().Set("Retry-After", "120")
@@ -116,6 +136,7 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 		_, _ = w.Write([]byte(`{"events":[],"next_after_id":0}`))
 	}))
 	tb.Cleanup(hub.Close)
+	tb.Cleanup(func() { close(stopHub) })
 	for i := range count {
 		project, err := store.CreateProject(ctx, fmt.Sprintf("spoke-project-%02d", i))
 		require.NoError(tb, err)
@@ -142,6 +163,38 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 	}
 	fleet.runner = &Runner{DB: store, Credentials: fleet.credentials, Interval: 30 * time.Second, refusalClock: func() time.Time { return fleet.now }}
 	return fleet
+}
+
+func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   int32
+		status int
+	}{{"500", 1, http.StatusInternalServerError}, {"drop", 2, 0}, {"no response", 3, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			fleet := newSpokeFleet(t, 1)
+			project := fleet.projects[0]
+			fleet.refuse.Delete(project.UID)
+			fleet.failureMode.Store(tc.mode)
+			if tc.mode == 3 {
+				fleet.runner.Opts = clientpkg.Opts{Timeout: 50 * time.Millisecond} //nolint:kennlint // deadlinetest: the stalled hub must exceed the client timeout.
+			}
+			retries := newSyncRetries(noJitter)
+			fleet.pass(t.Context(), retries)
+			status, ok := retries.FederationSyncRetry(project.ID)
+			require.True(t, ok)
+			require.Equal(t, api.FederationSyncRetry{Reason: syncRetryUnavailable, HTTPStatus: tc.status, Failures: 1, NextAttemptAt: fleet.now.Add(30 * time.Second)}, status)
+			before := fleet.requests.Load()
+			fleet.now = status.NextAttemptAt.Add(-time.Second)
+			fleet.pass(t.Context(), retries)
+			require.Equal(t, before, fleet.requests.Load())
+			fleet.now = status.NextAttemptAt
+			fleet.failureMode.Store(0)
+			fleet.pass(t.Context(), retries)
+			_, ok = retries.FederationSyncRetry(project.ID)
+			require.False(t, ok)
+		})
+	}
 }
 
 // pass runs one automatic runner pass at the fleet's current time.
@@ -344,30 +397,50 @@ func TestRefusedSpokeRetriesAtOnceAfterTokenReplacedMidRequest(t *testing.T) {
 	require.False(t, ok)
 }
 
-// When the hub asks a binding to wait, the turn stops: the remaining pending
-// claims stay queued and the turn sends no pull or push.
 func TestThrottledClaimEndsTheTurn(t *testing.T) {
-	ctx := t.Context()
-	fleet := newSpokeFleet(t, 1)
-	project := fleet.projects[0]
-	fleet.refuse.Delete(project.UID)
-	fleet.throttleClaims.Store(true)
-	for i := range 2 {
-		issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
-		require.NoError(t, err)
-		_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
-		require.NoError(t, err)
+	for _, tc := range []struct {
+		name      string
+		throttled bool
+		requests  int64
+	}{
+		{"503", true, 1},
+		{"500", false, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fleet := newSpokeFleet(t, 1)
+			project := fleet.projects[0]
+			fleet.refuse.Delete(project.UID)
+			fleet.throttleClaims.Store(tc.throttled)
+			if !tc.throttled {
+				fleet.beforeAnswer = func() {
+					if fleet.requests.Load() == 1 {
+						fleet.failureMode.Store(1)
+					} else {
+						fleet.failureMode.Store(0)
+					}
+				}
+			}
+			for i := range 2 {
+				issue, _, err := fleet.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("claimed %d", i), Author: "worker"})
+				require.NoError(t, err)
+				_, err = fleet.store.EnqueuePendingClaim(ctx, pendingClaimParams(fleet.store, project.ID, issue.ShortID, "worker"))
+				require.NoError(t, err)
+			}
+			retries := newSyncRetries(noJitter)
+			fleet.pass(ctx, retries)
+			require.Equal(t, tc.requests, fleet.requests.Load())
+			pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
+			require.NoError(t, err)
+			require.Len(t, pending, 2)
+			if tc.throttled {
+				retry, ok := retries.FederationSyncRetry(project.ID)
+				require.True(t, ok)
+				require.Equal(t, syncRetryUnavailable, retry.Reason)
+				require.Equal(t, fleet.now.Add(2*time.Minute), retry.NextAttemptAt)
+			}
+		})
 	}
-	retries := newSyncRetries(noJitter)
-	fleet.pass(ctx, retries)
-	require.Equal(t, int64(1), fleet.requests.Load(), "only the first claim reaches the hub")
-	retry, ok := retries.FederationSyncRetry(project.ID)
-	require.True(t, ok)
-	require.Equal(t, syncRetryUnavailable, retry.Reason)
-	require.Equal(t, fleet.now.Add(2*time.Minute), retry.NextAttemptAt)
-	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, pending, 2, "both claims stay queued")
 }
 
 // failingClaimAttemptStore cannot record a pending claim attempt.
