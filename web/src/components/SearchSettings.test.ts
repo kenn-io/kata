@@ -376,7 +376,7 @@ describe('SearchSettings', () => {
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     await vi.advanceTimersByTimeAsync(2000)
-    await fireEvent.click(screen.getByText('Show details'))
+    await fireEvent.click(screen.getByText('Details'))
     expect(screen.getByText('The restart helper failed. Check the server logs for details.')).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).toHaveBeenCalledTimes(2)
@@ -391,7 +391,7 @@ describe('SearchSettings', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     await settle()
     expect(screen.getByRole('alert').textContent).toContain("Couldn't turn on search by meaning. Try again.")
-    expect(screen.queryByText('Show details')).toBeNull()
+    expect(screen.queryByText('Details')).toBeNull()
   })
 
   test.each([
@@ -450,9 +450,10 @@ describe('SearchSettings', () => {
       .closest('[role="status"]')
     expect((warning as HTMLElement | null)?.dataset.tone).toBe('warning')
     if (!cause) {
-      expect(screen.queryByText('Show details')).toBeNull()
+      expect(screen.queryByText('Details')).toBeNull()
     } else {
-      await fireEvent.click(screen.getByText('Show details'))
+      await fireEvent.click(screen.getByText('Details'))
+      expect(screen.getByText('Details').closest('details')?.open).toBe(true)
       expect(screen.getByText(cause)).not.toBeNull()
     }
   })
@@ -464,7 +465,7 @@ describe('SearchSettings', () => {
     renderSettings({ canAdministerDaemon: false })
     await settle()
     expect(screen.getByRole('alert').textContent).toContain(error)
-    expect(screen.queryByText('Show details')).toBeNull()
+    expect(screen.queryByText('Details')).toBeNull()
   })
 
   test.each([undefined, 'daemon.example'])(
@@ -497,7 +498,7 @@ describe('SearchSettings', () => {
             : 'Downloads 290 MB once, shared by all Kenn apps',
         ),
       ).not.toBeNull()
-      await fireEvent.click(screen.getByText('Show details'))
+      await fireEvent.click(screen.getByText('Details'))
       expect(
         screen.getByText(
           "Couldn't prepare the database for search. Check database access and pgvector.",
