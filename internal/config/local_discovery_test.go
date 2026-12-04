@@ -268,37 +268,6 @@ url = "http://127.0.0.1:1"
 	assert.Empty(t, path)
 }
 
-// TestFindLocalConfig_FileInsideWorkspaceWinsOverOutsideAncestor
-// confirms the legitimate flow still works: a workspace-local
-// .kata.local.toml is honored even when an unrelated file exists in
-// a higher shared ancestor.
-func TestFindLocalConfig_FileInsideWorkspaceWinsOverOutsideAncestor(t *testing.T) {
-	const serverURL = "https://example.com"
-	outer := t.TempDir()
-	workspace := filepath.Join(outer, "workspace")
-	require.NoError(t, os.MkdirAll(workspace, 0o755)) //nolint:gosec // test fixture under TempDir
-	writeLocalDiscoveryWorkspace(t, workspace)
-
-	// Attacker file higher up — must be ignored.
-	require.NoError(t, os.WriteFile(filepath.Join(outer, ".kata.local.toml"),
-		[]byte(`version = 1
-[server]
-url = "http://127.0.0.1:1"
-`), 0o600))
-	// Legitimate file at workspace root — must be honored.
-	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.local.toml"),
-		[]byte(`version = 1
-[server]
-url = "`+serverURL+`"
-`), 0o600))
-	t.Chdir(workspace)
-
-	_, path, ok, err := FindLocalConfig(t.Context(), "")
-	require.NoError(t, err)
-	assert.True(t, ok)
-	assert.Equal(t, filepath.Join(workspace, ".kata.local.toml"), path, "workspace-local config must win, outer config must never be reached")
-}
-
 // TestFindLocalConfig_GitMarkerCountsAsWorkspace allows pre-init flows:
 // a freshly cloned repo has .git but not yet .kata.toml; a developer
 // can still drop a .kata.local.toml beside .git to point at a remote

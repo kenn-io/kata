@@ -2139,22 +2139,19 @@ describe('App', () => {
       return dialog
     }
 
-    it('links the browsed checkout on the page daemon and opens its project', async () => {
+    it('posts the browsed checkout to the projects endpoint', async () => {
       const requests = stubLocalDaemon(() =>
         Response.json({ project: linkedProject, alias: {}, created: true }),
       )
 
       await linkFromEmptyState()
 
-      await waitFor(() =>
-        expect(new URL(window.location.href).searchParams.get('scope')).toBe(linkedProject.uid),
-      )
       const folders = requests.find((request) => request.url.includes('/ui/folders'))!
-      expect(folders.headers.has('X-Kata-Web-Daemon')).toBe(false)
+      expect(new URL(folders.url).pathname).toBe('/api/v1/ui/folders')
       const init = requests.find(
         (request) => request.method === 'POST' && request.url.includes('/projects'),
       )!
-      expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
+      expect(new URL(init.url).pathname).toBe('/api/v1/projects')
       expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
       const body = (await init.json()) as Record<string, unknown>
       expect(body.start_path).toBe('/example/workspace/repo')

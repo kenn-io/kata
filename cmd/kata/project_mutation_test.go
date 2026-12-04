@@ -45,6 +45,7 @@ func TestCreateFromBrowserLinkedCheckout(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	testfix.RunGit(t, checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml")
 	project, err := env.DB.ProjectByName(t.Context(), "linked-project")
 	require.NoError(t, err)
 

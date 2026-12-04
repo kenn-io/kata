@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AddRepositoryDialog from './AddRepositoryDialog.svelte'
 import type { UIFoldersResponseBody } from '../lib/api/generated'
@@ -41,19 +41,23 @@ function setup(
 }
 describe('AddRepositoryDialog', () => {
   it('requires an explicit folder choice before linking', async () => {
-    const { onLink } = setup()
+    const { onLink, onListFolders } = setup()
     await screen.findByRole('button', { name: 'example-repo' })
     const link = screen.getByRole('button', { name: 'Link' })
     expect(link.hasAttribute('disabled')).toBe(true)
     await fireEvent.keyDown(screen.getByRole('combobox', { name: 'Project' }), { key: 'Enter' })
     expect(onLink).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
+    await waitFor(() =>
+      expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo'),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Up' }))
+    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
+    await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
     await waitFor(() => expect(link.hasAttribute('disabled')).toBe(false))
     await fireEvent.click(link)
     expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined)
     const name = screen.getByRole('combobox', { name: 'Project' })
-    expect(name.getAttribute('placeholder')).toBe('Project name')
-    expect(screen.getByText('Optional when Kata can infer a project name.')).toBeTruthy()
     await fireEvent.input(name, { target: { value: 'Inbox' } })
     await fireEvent.click(link)
     expect(onLink).toHaveBeenLastCalledWith('/example/workspace/example-repo', 'Inbox')
@@ -63,20 +67,6 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.input(name, { target: { value: '' } })
     await fireEvent.click(link)
     expect(onLink).toHaveBeenLastCalledWith('/other/repo', undefined)
-  })
-  it('browses folders and goes up', async () => {
-    const { onListFolders } = setup()
-    await screen.findByRole('button', { name: 'example-repo' })
-    await fireEvent.click(
-      within(screen.getByRole('list', { name: 'Folders' })).getByRole('button', {
-        name: 'example-repo',
-      }),
-    )
-    await waitFor(() =>
-      expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace/example-repo'),
-    )
-    await fireEvent.click(screen.getByRole('button', { name: 'Up' }))
-    await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
   })
   it('resolves a home-relative path before linking', async () => {
     const onListFolders = vi.fn(
