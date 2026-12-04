@@ -63,6 +63,7 @@
     fetchWebDaemons,
     rosterUnavailable,
     type WebDaemonInfo,
+    type WebDaemonRoster,
   } from './lib/daemons/client'
   import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
   import {
@@ -198,6 +199,7 @@
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
   let daemonInfos = $state<WebDaemonInfo[]>([])
+  let repositoryLinkingAllowed = $state(false)
   let activeDaemonID = $state<string | undefined>()
   let explicitDaemonID = launchDaemonID
   let daemonRosterLoaded = false
@@ -1456,7 +1458,7 @@
     return accepted
   }
 
-  function readDaemonRoster(signal: AbortSignal): Promise<WebDaemonInfo[]> {
+  function readDaemonRoster(signal: AbortSignal): Promise<WebDaemonRoster> {
     return fetchWebDaemons(browserFetch, signal, explicitDaemonID)
   }
 
@@ -1465,6 +1467,8 @@
     if (directDaemonTarget) {
       daemonRosterLoaded = true
       daemonInfos = []
+      // A direct target has no gateway roster; the page daemon owns linking.
+      repositoryLinkingAllowed = true
       activeDaemonID = undefined
       return true
     }
@@ -1472,8 +1476,9 @@
     daemonRosterAbort?.abort()
     const abort = (daemonRosterAbort = new AbortController())
     try {
-      const loadedDaemons = await readDaemonRoster(abort.signal)
+      const roster = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return false
+      const loadedDaemons = roster.daemons
       const nextDaemonID =
         loadedDaemons.find(
           (daemon) => daemon.id === retainedDaemonID && daemon.health !== 'upgrade_required',
@@ -1493,6 +1498,7 @@
         mode = 'loading'
       }
       daemonInfos = loadedDaemons
+      repositoryLinkingAllowed = roster.repositoryLinkingAllowed
       daemonRosterLoaded = true
       activeDaemonID = nextDaemonID
       if (!activeDaemonID) {
@@ -1540,7 +1546,8 @@
     try {
       const loaded = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return
-      daemonInfos = loaded
+      daemonInfos = loaded.daemons
+      repositoryLinkingAllowed = loaded.repositoryLinkingAllowed
     } catch {
       // Keep the current roster when refresh fails.
     } finally {
@@ -1851,6 +1858,7 @@
         {draftFenceGeneration}
         {preferences}
         daemons={daemonInfos}
+        {repositoryLinkingAllowed}
         {activeDaemonID}
         {daemonSwitching}
         reconnecting={liveUpdatesReconnecting}
