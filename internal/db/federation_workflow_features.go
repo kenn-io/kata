@@ -127,6 +127,11 @@ AND (e.payload LIKE '%argv%' OR e.payload LIKE '%null%' OR e.payload LIKE '%\u%'
 		if kind == "projection" {
 			kind, payload = "cron.workflow.snapshot", `{"definition":`+payload+`}`
 		}
+		if kind != "cron.workflow.snapshot" {
+			if _, err := payloadHasArgvWorkflow(kind, payload); err != nil {
+				return "", errors.Join(ErrHeldWorkflowEvidence, err)
+			}
+		}
 		argv, held := retainedWorkflowEvidence(kind, payload)
 		if held {
 			return "", ErrHeldWorkflowEvidence

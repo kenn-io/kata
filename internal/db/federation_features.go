@@ -400,6 +400,13 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, false, err
 	}
 	if highWater < in.AfterID {
+		required, featureErr := ProjectWorkflowRequiredFeatures(ctx, q, uid)
+		if featureErr != nil {
+			return out, true, featureErr
+		}
+		if featureErr = RequireEventFeatures(in.Features, required); featureErr != nil {
+			return out, true, featureErr
+		}
 		return out, true, ErrFederationCursorAhead
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}
