@@ -39,12 +39,12 @@ describe('AddRepositoryDialog', () => {
   it('requires an explicit folder choice before linking', async () => {
     const { onLink } = setup()
     await screen.findByRole('button', { name: 'example-repo' })
-    const link = screen.getByRole('button', { name: 'Link' }) as HTMLButtonElement
-    expect(link.disabled).toBe(true)
+    const link = screen.getByRole('button', { name: 'Link' })
+    expect(link.hasAttribute('disabled')).toBe(true)
     await fireEvent.keyDown(screen.getByRole('combobox', { name: 'Project' }), { key: 'Enter' })
     expect(onLink).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'example-repo' }))
-    await waitFor(() => expect(link.disabled).toBe(false))
+    await waitFor(() => expect(link.hasAttribute('disabled')).toBe(false))
     await fireEvent.click(link)
     expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined)
     const name = screen.getByRole('combobox', { name: 'Project' })
