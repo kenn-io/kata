@@ -6,6 +6,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/kit/fslink"
 )
 
 // HasGitignoreEntry reports whether the file contains an exact entry.
@@ -21,6 +23,7 @@ func HasGitignoreEntry(data []byte, entry string) bool {
 func lastGitignoreEntry(data []byte, entry string) bool {
 	found := false
 	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimRight(line, " \r")
 		if line == entry {
 			found = true
 		} else if pattern, ok := strings.CutPrefix(line, "!"); ok {
@@ -28,7 +31,8 @@ func lastGitignoreEntry(data []byte, entry string) bool {
 			for strings.HasPrefix(pattern, "**/") {
 				pattern = strings.TrimPrefix(pattern, "**/")
 			}
-			if matches, _ := path.Match(pattern, entry); matches {
+			matches, _ := path.Match(strings.ReplaceAll(pattern, "[!", "[^"), entry)
+			if matches {
 				found = false
 			}
 		}
@@ -41,7 +45,7 @@ func lastGitignoreEntry(data []byte, entry string) bool {
 // whether the file changed.
 func EnsureGitignoreEntry(dir, entry string) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")
-	existing, err := os.ReadFile(path) //nolint:gosec
+	existing, err := fslink.ReadFile(path)
 	switch {
 	case err == nil:
 		if lastGitignoreEntry(existing, entry) {
@@ -54,7 +58,7 @@ func EnsureGitignoreEntry(dir, entry string) (bool, error) {
 		if len(existing) > 0 && existing[len(existing)-1] != '\n' {
 			prefix = "\n"
 		}
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // .gitignore is world-readable by convention; mode is unused by O_APPEND on existing files but golangci-lint flags it
+		f, err := fslink.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
 			return false, err
 		}
@@ -64,7 +68,12 @@ func EnsureGitignoreEntry(dir, entry string) (bool, error) {
 		}
 		return true, nil
 	case errors.Is(err, os.ErrNotExist):
-		if err := os.WriteFile(path, []byte(entry+"\n"), 0o644); err != nil { //nolint:gosec
+		f, err := fslink.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return false, err
+		}
+		defer func() { _ = f.Close() }()
+		if _, err := f.WriteString(entry + "\n"); err != nil {
 			return false, err
 		}
 		return true, nil

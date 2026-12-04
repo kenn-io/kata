@@ -4145,6 +4145,8 @@ components:
           type: boolean
         project:
           $ref: "#/components/schemas/ProjectOut"
+        warning:
+          type: string
         workspace_root:
           type: string
       required:

@@ -211,12 +211,12 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := finishProjectInit(cfg, mutation, initErr); err != nil {
 			return nil, err
 		}
+		resp := &api.InitProjectResponse{}
 		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal && in.Body.StartPath != "" {
 			if _, err := config.EnsureGitignoreEntry(out.WorkspaceRoot, ".kata.local.toml"); err != nil {
-				return nil, api.NewError(http.StatusConflict, "gitignore_update_failed", fmt.Sprintf("The repository is linked, but .kata.local.toml could not be added to .gitignore: %v", err), "Fix .gitignore, then retry.", nil)
+				resp.Body.Warning = "Add .kata.local.toml to .gitignore manually."
 			}
 		}
-		resp := &api.InitProjectResponse{}
 		resp.Body.ProjectResolveBody = *out
 		resp.Body.Created = created
 		return resp, nil
@@ -1218,8 +1218,11 @@ func pickInitName(ctx context.Context, req *api.InitProjectRequest, disc config.
 	choice, err := config.PickInitName(ctx, disc, tomlCfg, req.Body.Name, req.Body.Replace)
 	switch {
 	case errors.Is(err, config.ErrNameConflict):
-		return "", api.NewError(http.StatusConflict, "project_binding_conflict",
-			err.Error(), "pass replace=true to overwrite", nil)
+		hint := "pass replace=true to overwrite"
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+			hint = ""
+		}
+		return "", api.NewError(http.StatusConflict, "project_binding_conflict", err.Error(), hint, nil)
 	case errors.Is(err, config.ErrNoNameSource):
 		return "", api.NewError(400, "validation",
 			err.Error(), `pass name or run inside a workspace`, nil)
