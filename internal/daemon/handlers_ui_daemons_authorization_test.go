@@ -1081,8 +1081,16 @@ func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T)
 }
 
 func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
-	for _, administrator := range []bool{false, true} {
-		t.Run(fmt.Sprintf("viewer administrator=%t", administrator), func(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		administrator bool
+		readonly      bool
+	}{
+		{name: "member"},
+		{name: "administrator", administrator: true},
+		{name: "readonly administrator", administrator: true, readonly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			fixture := &localEmbeddingsFixture{}
 			targetDaemon := NewServer(ServerConfig{
 				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
@@ -1095,11 +1103,11 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			t.Cleanup(func() { _ = targetDaemon.Close() })
 			target := httptest.NewServer(targetDaemon.Handler())
 			t.Cleanup(target.Close)
-			handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
+			handler, manager := newAuthorizedWebDaemonGateway(t, tc.readonly, !tc.readonly, config.CatalogDaemonConfig{
 				Name: "example-remote", URL: target.URL, Token: "target-token", AllowInsecure: true,
 			})
 			principal := Principal{Kind: PrincipalBootstrap}
-			if !administrator {
+			if !tc.administrator {
 				token, _, err := manager.db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 					PlaintextToken: "member-token", Actor: "member", AdminActor: db.BootstrapActor,
 				})
@@ -1120,7 +1128,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &restartStatus))
 			assert.False(t, restartStatus.CanRestart)
 			require.NotNil(t, got.Indexing)
-			if administrator {
+			if tc.administrator && !tc.readonly {
 				assert.Equal(t, "https://embeddings.example/v1", got.Endpoint)
 				assert.Equal(t, "example-model", got.Model)
 				assert.Equal(t, 768, got.Dimensions)

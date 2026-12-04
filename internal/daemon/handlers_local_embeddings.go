@@ -66,7 +66,11 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 		}
 		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
+			endpoint, model, dimensions := snapshot.Endpoint, snapshot.Model, snapshot.Dimensions
 			redactLocalEmbeddingsStatus(&snapshot)
+			if cfg.InsecureReadonly && ownerLocalTransport(ctx) && !webSessionAuthenticated(ctx) && ensureTokenAdminAllowed(ctx) == nil {
+				snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = endpoint, model, dimensions
+			}
 		}
 		return &api.LocalEmbeddingsResponse{Body: snapshot}, nil
 	}

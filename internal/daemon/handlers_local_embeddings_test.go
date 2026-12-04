@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json/v2"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -39,6 +40,46 @@ func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 }
 
 func (f *localEmbeddingsFixture) Restart(context.Context) error { f.restarts++; return f.restartErr }
+
+func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
+	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	for _, tc := range []struct {
+		name, remote, forwarded string
+		local                   net.Addr
+		visible                 bool
+	}{
+		{name: "unix", local: &net.UnixAddr{Name: "/tmp/daemon-test.sock", Net: "unix"}, visible: true},
+		{name: "loopback", local: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 7777}, remote: "127.0.0.1:54321", visible: true},
+		{name: "remote", local: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 7777}, remote: "192.0.2.2:54321"},
+		{name: "forwarded", local: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 7777}, remote: "127.0.0.1:54321", forwarded: "192.0.2.2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/embeddings/local", nil)
+			req.RemoteAddr = tc.remote
+			req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, tc.local))
+			if tc.forwarded != "" {
+				req.Header.Set("X-Forwarded-For", tc.forwarded)
+			}
+			rec := httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var status api.LocalEmbeddingsStatus
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &status))
+			if tc.visible {
+				require.Equal(t, "https://embeddings.example/v1", status.Endpoint)
+				require.Equal(t, "example-model", status.Model)
+				require.Equal(t, 768, status.Dimensions)
+			} else {
+				require.Empty(t, status.Endpoint)
+				require.Empty(t, status.Model)
+				require.Zero(t, status.Dimensions)
+			}
+			require.False(t, status.CanChange)
+			require.NotContains(t, status.Job.Error, "setup provider detail")
+		})
+	}
+}
 
 func TestLocalEmbeddingsAdministration(t *testing.T) {
 	for _, tc := range []struct {
