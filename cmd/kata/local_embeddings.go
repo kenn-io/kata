@@ -197,6 +197,9 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	return index, nil
 }
 
+// sharedServerApp is the name a shared embedding server lists to let Kata use it.
+const sharedServerApp = "kata"
+
 // applySharedEmbeddingChoice derives the active provider without changing the config file.
 func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, error) {
 	if current.Enabled() {
@@ -211,6 +214,17 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	if err := ctx.Err(); err != nil {
 		return current, err
+	}
+	server, listed, err := embedlocal.ServerFor(sharedServerApp)
+	if err != nil {
+		slog.Warn("could not read shared embedding server", "err", err)
+	} else if listed {
+		next := current
+		next.API, next.BaseURL, next.Model, next.Dims = "", server.URL, server.Model, server.Dimensions
+		next.APIKey, next.APIKeyFile, next.APIKeyEnv = "", "", ""
+		next.DocumentPrefix, next.DocumentSuffix, next.QueryPrefix, next.QuerySuffix = "", "", "", ""
+		next.FingerprintSalt, next.RequestDimensions = "", false
+		return next, nil
 	}
 	chosen, err := embedlocal.ChoiceRecorded()
 	if err != nil || !chosen {

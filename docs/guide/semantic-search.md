@@ -66,7 +66,10 @@ choose **Turn on** again.
 
 The built-in server choice is shared with supported apps on the same computer.
 When another supported app enables it, a SQLite daemon starts indexing on its
-next start unless Kata already has a configured provider. PostgreSQL requires
+next start unless Kata already has a configured provider. Another app can also
+name an embedding server for Kata to use; a SQLite daemon uses it on its next
+start when the server's app list includes Kata, ahead of the built-in choice.
+A provider configured in Kata takes precedence over both. PostgreSQL requires
 explicit setup in Kata. A saved built-in setting also starts with installed
 files; if those files are missing, SQLite accepts a shared choice to download
 them, and otherwise you can run `kata daemon local-embeddings` to approve the

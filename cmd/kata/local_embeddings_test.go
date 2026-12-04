@@ -36,6 +36,25 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	require.Equal(t, config.EmbeddingsConfig{}, got)
 }
 
+func TestSharedEmbeddingServerChoice(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	server := embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}
+	require.NoError(t, embedlocal.RecordServer(server))
+	current := config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key"}
+	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, config.EmbeddingsConfig{BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
+	configured := config.EmbeddingsConfig{BaseURL: "https://example.com/v1", Model: "own"}
+	got, err = applySharedEmbeddingChoice(t.Context(), configured, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, configured, got)
+	server.Apps = []string{"other"}
+	require.NoError(t, embedlocal.RecordServer(server))
+	got, err = applySharedEmbeddingChoice(t.Context(), current, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, current, got)
+}
+
 func TestLocalEmbeddingsSetup(t *testing.T) {
 	t.Run("recorded", func(t *testing.T) {
 		clearLocalEmbeddingsEnv(t)

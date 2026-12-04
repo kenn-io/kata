@@ -486,6 +486,58 @@ describe('SearchSettings', () => {
     expect(screen.queryByText(/Downloads 290 MB/)).toBeNull()
   })
 
+  test('shows the endpoint, model, and dimensions under On', async () => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn(async () =>
+        Response.json(
+          status({
+            provider: 'other',
+            endpoint: 'http://127.0.0.1:4600/v1',
+            model: 'shared-model',
+            dimensions: 768,
+            can_change: false,
+            download_bytes: 0,
+          }),
+        ),
+      ),
+    )
+    renderSettings()
+    await settle()
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+    expect(
+      screen.getByText('http://127.0.0.1:4600/v1 · shared-model · 768 dimensions', { exact: true }),
+    ).not.toBeNull()
+  })
+
+  test.each([
+    { done: 1, total: 3, failed: false },
+    { done: 1, total: 3, failed: true },
+    { done: 0, total: 0, failed: false },
+  ])('keeps the server details while rebuilding tasks: %o', async (indexing) => {
+    vi.useFakeTimers()
+    setGeneratedFetch(
+      vi.fn(async () =>
+        Response.json(
+          status({
+            provider: 'other',
+            endpoint: 'http://127.0.0.1:4600/v1',
+            model: 'shared-model',
+            dimensions: 768,
+            can_change: false,
+            download_bytes: 0,
+            indexing,
+          }),
+        ),
+      ),
+    )
+    renderSettings()
+    await settle()
+    expect(
+      screen.getByText('http://127.0.0.1:4600/v1 · shared-model · 768 dimensions', { exact: true }),
+    ).not.toBeNull()
+  })
+
   test.each([undefined, 'daemon.example'])(
     'shows the manual restart step for host=%s after download',
     async (remoteHost) => {

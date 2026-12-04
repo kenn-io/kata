@@ -376,3 +376,47 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedServerDaemonStartup(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("listed=%t", listed), func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			resetFlags(t)
+			setupKataEnv(t)
+			t.Setenv("PORT", "")
+			t.Setenv("KATA_DSN", "")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+			var requests atomic.Int32
+			provider := testenv.NewEmbeddingServer(t, nil, func() { requests.Add(1) })
+			apps := []string{"other"}
+			if listed {
+				apps = append(apps, "kata")
+			}
+			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
+			baseURL := launchDaemon(t)
+			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
+			project := postJSON[struct {
+				Project struct {
+					ID int64 `json:"id"`
+				} `json:"project"`
+			}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
+			projectURL := fmt.Sprintf("%s/api/v1/projects/%d", baseURL, project.Project.ID)
+			postJSONOK(t, projectURL+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
+			result := getJSON[struct {
+				Mode string `json:"mode"`
+			}](t, projectURL+"/search?q=bicycle")
+			if listed {
+				require.Equal(t, provider.URL+"/v1", status.Endpoint)
+				require.Equal(t, "shared-model", status.Model)
+				require.Equal(t, 2, status.Dimensions)
+				require.Equal(t, "hybrid", result.Mode)
+				require.Positive(t, requests.Load())
+			} else {
+				require.Empty(t, status.Endpoint)
+				require.Equal(t, "lexical", result.Mode)
+				require.Zero(t, requests.Load())
+			}
+		})
+	}
+}
