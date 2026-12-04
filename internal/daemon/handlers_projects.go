@@ -666,12 +666,19 @@ func checkWebLocalServerConfig(ctx context.Context, start string, disc config.Di
 		roots = append(roots, config.WriteDestination(disc, start))
 	}
 	for _, root := range roots {
+		linked, err := fslink.IsLink(filepath.Join(root, config.LocalConfigFilename))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return internalAPIError(err)
+		}
+		if linked {
+			return api.NewError(http.StatusConflict, "local_config_server_conflict", ".kata.local.toml cannot be a symbolic link", "", nil)
+		}
 		local, err := config.ReadLocalConfig(root)
 		if errors.Is(err, config.ErrLocalConfigMissing) {
 			continue
 		}
 		if err != nil {
-			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+			return api.NewError(http.StatusBadRequest, "validation", "Cannot read or parse .kata.local.toml", "", nil)
 		}
 		if local.Server.URL != "" || local.Server.Daemon != "" {
 			return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)

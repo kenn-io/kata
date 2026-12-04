@@ -298,6 +298,23 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		assert.NotZero(t, info.Mode()&os.ModeSymlink)
 	})
 
+	t.Run("symlinked local config", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		target := filepath.Join(t.TempDir(), "outside.toml")
+		require.NoError(t, os.WriteFile(target, []byte("version = \"private content\"\n"), 0o600))
+		if err := os.Symlink(target, filepath.Join(checkout, config.LocalConfigFilename)); err != nil && runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable: %v", err)
+		} else {
+			require.NoError(t, err)
+		}
+		response := post(t, map[string]any{"start_path": checkout, "name": "local-link-project", "actor": "user-a"})
+		assert.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.NotContains(t, response.Body.String(), "private content")
+		assert.NoFileExists(t, filepath.Join(checkout, config.ProjectConfigFilename))
+		_, err := store.ProjectByName(t.Context(), "local-link-project")
+		assert.ErrorIs(t, err, db.ErrNotFound)
+	})
+
 	t.Run("local server override", func(t *testing.T) {
 		for _, tc := range []struct {
 			name, server string
