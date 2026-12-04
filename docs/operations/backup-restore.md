@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-03
+last_edited: 2026-12-04
 ---
 
 # Backup and restore
@@ -300,7 +300,7 @@ split-role upgrade and restore ordering, see
 
 ### Reconnect spokes after restoring a hub
 
-A relay directly connected to a restored root hub resends acknowledged edits the backup lost when its next edit is pushed. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync.
+A relay directly connected to a restored root hub resends acknowledged edits the backup lost when its next edit is pushed. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync. A downstream replica may retain an older signed receipt or lose an attribution for an edit if the restored root reuses a receipt position. The edit remains on the replica and sync continues, but the replacement receipt is not sent downstream.
 
 After restoring a hub, [leave and rejoin](federation.md#rejoining-after-a-leave) every legacy direct spoke with fresh enrollment authority, even if it shows no error. A spoke whose cursor is ahead of the restored hub reports `federation_cursor_ahead` until the hub catches up. The same error appears while a hub finishes replaying an interrupted replica reset from an older release; there, let the hub complete a successful sync, then retry. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore without reporting an error. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
 
