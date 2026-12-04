@@ -33,12 +33,13 @@ aliases or filesystem paths.
 `GET /api/v1/embeddings/local` returns the configured provider, missing download
 bytes, Ollama availability, setup job, indexing progress, `can_change`, and
 `can_restart`. While the daemon keeps retrying after an indexing error,
-`indexing.failed` reports that error. Only daemon owners can see aggregate
-indexing counts, time estimates, detailed setup errors, and the provider's
-endpoint, model, and dimensions. Issue-scoped credentials can read this status
-with progress and failure state, without those details.
-For the built-in provider, `endpoint` is omitted until a local server is running;
-reading status does not start one.
+`indexing.failed` reports that error. Daemon administrators also see aggregate
+indexing counts, time estimates, and detailed setup errors. The provider's
+endpoint, model, and dimensions are shown to administrators and to the local
+owner of a read-only daemon. Issue-scoped credentials and remote daemon views
+get progress and failure state without provider details. For the built-in
+provider, `endpoint` is omitted until its local server is running; reading
+status does not start a server.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
