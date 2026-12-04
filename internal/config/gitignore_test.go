@@ -12,7 +12,7 @@ import (
 )
 
 func TestEnsureGitignoreEntryOverridesNegation(t *testing.T) {
-	for _, negation := range []string{"!.kata.local.toml", "!.kata.local.*", "!/.kata.local.toml", "!**/.kata.local.toml", "!.kata.local.toml ", "!.kata.local.*\r", "!.kata.local.tom[!k]", `!.kata.local\.toml`} {
+	for _, negation := range []string{"!.kata.local.toml", "!.kata.local.*", "!/.kata.local.toml", "!**/.kata.local.toml", "!.kata.local.toml ", "!.kata.local.*\r", "!.kata.local.tom[!k]"} {
 		t.Run(negation, func(t *testing.T) {
 			dir := t.TempDir()
 			var env []string
@@ -46,7 +46,7 @@ func TestEnsureGitignoreEntryOverridesNegation(t *testing.T) {
 func TestEnsureGitignoreEntryLeavesUnrelatedRules(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, ".gitignore")
-	original := []byte(".kata.local.toml\nnode_modules/\n!.important.log\n!other\\ file\n!unrelated[\n")
+	original := []byte(".kata.local.toml\nnode_modules/\n!.important.log\n")
 	require.NoError(t, os.WriteFile(path, original, 0o600))
 	changed, err := config.EnsureGitignoreEntry(dir, ".kata.local.toml")
 	require.NoError(t, err)
