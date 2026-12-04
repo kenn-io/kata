@@ -364,7 +364,13 @@ describe('SearchSettings', () => {
         .fn<typeof fetch>()
         .mockResolvedValueOnce(Response.json(waiting))
         .mockResolvedValue(
-          Response.json({ ...waiting, job: { ...waiting.job, error: 'The restart helper failed. Check the server logs for details.' } }),
+          Response.json({
+            ...waiting,
+            job: {
+              ...waiting.job,
+              error: 'The restart helper failed. Check the server logs for details.',
+            },
+          }),
         ),
     )
     vi.stubGlobal(
@@ -377,20 +383,26 @@ describe('SearchSettings', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     await vi.advanceTimersByTimeAsync(2000)
     await fireEvent.click(screen.getByText('Details'))
-    expect(screen.getByText('The restart helper failed. Check the server logs for details.')).not.toBeNull()
+    expect(
+      screen.getByText('The restart helper failed. Check the server logs for details.'),
+    ).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).toHaveBeenCalledTimes(2)
   })
 
   test('does not show stale setup details after a retry request fails', async () => {
     vi.useFakeTimers()
-    const failed = status({ job: { state: 'failed', downloaded: 0, total: 0, error: 'Previous failure details' } })
+    const failed = status({
+      job: { state: 'failed', downloaded: 0, total: 0, error: 'Previous failure details' },
+    })
     setGeneratedFetch(vi.fn(async () => Response.json(failed)))
     renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 503 })) })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
     await settle()
-    expect(screen.getByRole('alert').textContent).toContain("Couldn't turn on search by meaning. Try again.")
+    expect(screen.getByRole('alert').textContent).toContain(
+      "Couldn't turn on search by meaning. Try again.",
+    )
     expect(screen.queryByText('Details')).toBeNull()
   })
 
@@ -460,8 +472,15 @@ describe('SearchSettings', () => {
 
   test('asks a viewer to contact an administrator when setup fails', async () => {
     vi.useFakeTimers()
-    const error = 'Search by meaning could not be turned on. Ask a daemon administrator for details.'
-    setGeneratedFetch(vi.fn(async () => Response.json(status({ can_change: false, job: { state: 'failed', downloaded: 0, total: 0, error } }))))
+    const error =
+      'Search by meaning could not be turned on. Ask a daemon administrator for details.'
+    setGeneratedFetch(
+      vi.fn(async () =>
+        Response.json(
+          status({ can_change: false, job: { state: 'failed', downloaded: 0, total: 0, error } }),
+        ),
+      ),
+    )
     renderSettings({ canAdministerDaemon: false })
     await settle()
     expect(screen.getByRole('alert').textContent).toContain(error)
