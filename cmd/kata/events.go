@@ -42,7 +42,7 @@ line. The stream reconnects with exponential backoff on disconnect and
 runs until SIGINT/SIGTERM.`,
 		Example: `  kata events --after 0 --limit 100 --agent
   kata events --tail --agent`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if allProjects && strings.TrimSpace(flags.Workspace) != "" {
 				return &cliError{Message: "--all and --workspace are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
 			}
@@ -66,11 +66,7 @@ runs until SIGINT/SIGTERM.`,
 				if lastEventID < 0 {
 					return &cliError{Message: "--last-event-id must be a non-negative integer", Kind: kindUsage, ExitCode: ExitUsage}
 				}
-				return runEventsTail(cmd, eventsTailOptions{
-					ProjectIDArg: projectIDArg,
-					AllProjects:  allProjects,
-					LastEventID:  lastEventID,
-				})
+				return nil
 			}
 			if cmd.Flags().Changed("last-event-id") {
 				return &cliError{Message: "--last-event-id applies only to --tail mode (use --after for one-shot)", Kind: kindUsage, ExitCode: ExitUsage}
@@ -81,13 +77,23 @@ runs until SIGINT/SIGTERM.`,
 			if limit <= 0 {
 				return &cliError{Message: "--limit must be a positive integer", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			return runEventsPoll(cmd, eventsPollOptions{
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			if tail {
+				return runEventsTail(c, eventsTailOptions{
+					ProjectIDArg: projectIDArg,
+					AllProjects:  allProjects,
+					LastEventID:  lastEventID,
+				})
+			}
+			return runEventsPoll(c, eventsPollOptions{
 				ProjectIDArg: projectIDArg,
 				AllProjects:  allProjects,
 				AfterID:      afterID,
 				Limit:        limit,
 			})
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&tail, "tail", false, "stream events live over SSE")
 	cmd.Flags().Int64Var(&projectIDArg, "project-id", 0, "scope to a specific project id")
@@ -105,21 +111,13 @@ type eventsPollOptions struct {
 	Limit        int
 }
 
-func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
-	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
+func runEventsPoll(c daemonCall, opts eventsPollOptions) error {
+	cmd := c.cmd
+	bs, err := pollEvents(c.api.ctx, c.api.client, c.api.baseURL, opts)
 	if err != nil {
 		return err
 	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
-	bs, err := pollEvents(ctx, client, baseURL, opts)
-	if err != nil {
-		return err
-	}
-	mode := currentOutputMode()
+	mode := c.mode
 	if mode == outputJSON {
 		var buf bytes.Buffer
 		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
@@ -279,16 +277,12 @@ type resetEnvelope struct {
 // terminal classification.
 var errTerminalHTTP = errors.New("terminal HTTP status")
 
-func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
-	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
-	if err != nil {
-		return err
-	}
-	// SSE bodies are long-lived; httpClientFor's 5s overall timeout would
-	// terminate a healthy stream on every quiet period. Use a streaming
-	// client and rely on ctx cancellation.
-	client, err := streamingClientFor(ctx, baseURL)
+func runEventsTail(c daemonCall, opts eventsTailOptions) error {
+	cmd, ctx, baseURL := c.cmd, c.api.ctx, c.api.baseURL
+	// SSE bodies are long-lived; the standard client's 5s overall timeout
+	// would terminate a healthy stream on every quiet period. Use a
+	// streaming client and rely on ctx cancellation.
+	client, err := streamingClientForResolved(ctx, c.api.resolved)
 	if err != nil {
 		return err
 	}
@@ -301,7 +295,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
-	mode := currentOutputMode()
+	mode := c.mode
 	cursor := opts.LastEventID
 	bo := backoff.NewExponentialBackOff()
 	bo.InitialInterval = tailBackoffStart
@@ -336,7 +330,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		return struct{}{}, sErr
 	}, backoff.WithBackOff(bo), backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(0),
 		backoff.WithNotify(func(_ error, delay time.Duration) {
-			if streamErr != nil && !flags.Quiet {
+			if streamErr != nil && !c.flags.Quiet {
 				fmt.Fprintln(os.Stderr, "kata: stream error:", streamErr, "(reconnecting in", delay.Round(time.Second), ")")
 			}
 		}))

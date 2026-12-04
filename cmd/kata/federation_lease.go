@@ -34,17 +34,21 @@ func newFederationLeaseCmd() *cobra.Command {
 
 func newFederationLeaseAcquireCmd() *cobra.Command {
 	var ttlRaw string
+	var ttl time.Duration
+	var timed bool
 	cmd := &cobra.Command{
 		Use:   "acquire <issue-ref>",
 		Short: "acquire the federation write lease for an issue",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ttl, timed, err := parseClaimTTL(ttlRaw)
-			if err != nil {
+		PreRunE: func(*cobra.Command, []string) (err error) {
+			if ttl, timed, err = parseClaimTTL(ttlRaw); err != nil {
 				return err
 			}
-			return runClaimAction(cmd, args[0], "acquire", ttl, timed)
+			return nil
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runClaimAction(c, "acquire", ttl, timed)
+		}),
 	}
 	cmd.Flags().StringVar(&ttlRaw, "ttl", "", "timed lease duration (for example 30m or 2h)")
 	return cmd
@@ -52,20 +56,24 @@ func newFederationLeaseAcquireCmd() *cobra.Command {
 
 func newFederationLeaseRenewCmd() *cobra.Command {
 	var ttlRaw string
+	var ttl time.Duration
+	var timed bool
 	cmd := &cobra.Command{
 		Use:   "renew <issue-ref>",
 		Short: "renew a timed federation write lease",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ttl, timed, err := parseClaimTTL(ttlRaw)
-			if err != nil {
+		PreRunE: func(*cobra.Command, []string) (err error) {
+			if ttl, timed, err = parseClaimTTL(ttlRaw); err != nil {
 				return err
 			}
 			if !timed {
 				return &cliError{Message: "--ttl is required", Kind: kindUsage, ExitCode: ExitUsage}
 			}
-			return runClaimAction(cmd, args[0], "renew", ttl, true)
+			return nil
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runClaimAction(c, "renew", ttl, timed)
+		}),
 	}
 	cmd.Flags().StringVar(&ttlRaw, "ttl", "", "new timed lease duration (for example 30m or 2h)")
 	return cmd
@@ -76,9 +84,9 @@ func newFederationLeaseReleaseCmd() *cobra.Command {
 		Use:   "release <issue-ref>",
 		Short: "release your federation write lease on an issue",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runClaimAction(cmd, args[0], "release", 0, false)
-		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runClaimAction(c, "release", 0, false)
+		}),
 	}
 }
 
@@ -95,44 +103,42 @@ func newFederationLeaseStealCmd() *cobra.Command {
 }
 
 func newClaimForceReleaseCmd() *cobra.Command {
-	var reason string
+	var reason, actor, adminReason string
 	cmd := &cobra.Command{
 		Use:   "force-release <issue-ref>",
 		Short: "force-release any federation write lease on an issue as an administrator",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			actor, err := explicitClaimAdminActor(cmd)
-			if err != nil {
+		PreRunE: func(cmd *cobra.Command, _ []string) (err error) {
+			if actor, err = explicitClaimAdminActor(cmd); err != nil {
 				return err
 			}
-			reason, err := explicitClaimAdminReason(cmd, reason)
-			if err != nil {
-				return err
-			}
-			return runClaimForceRelease(cmd, args[0], actor, reason)
+			adminReason, err = explicitClaimAdminReason(cmd, reason)
+			return err
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runClaimForceRelease(c, actor, adminReason)
+		}),
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "force-release reason")
 	return cmd
 }
 
 func newClaimStealCmd() *cobra.Command {
-	var reason string
+	var reason, actor, adminReason string
 	cmd := &cobra.Command{
 		Use:   "steal <issue-ref>",
 		Short: "force-release an issue lease and acquire it as the current actor",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			actor, err := explicitClaimAdminActor(cmd)
-			if err != nil {
+		PreRunE: func(cmd *cobra.Command, _ []string) (err error) {
+			if actor, err = explicitClaimAdminActor(cmd); err != nil {
 				return err
 			}
-			reason, err := explicitClaimAdminReason(cmd, reason)
-			if err != nil {
-				return err
-			}
-			return runClaimSteal(cmd, args[0], actor, reason)
+			adminReason, err = explicitClaimAdminReason(cmd, reason)
+			return err
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runClaimSteal(c, actor, adminReason)
+		}),
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "force-release reason")
 	return cmd
@@ -196,9 +202,8 @@ func parseWholeClaimTTL(s string) (int64, error) {
 	return strconv.ParseInt(s, 10, 64)
 }
 
-func runClaimAction(cmd *cobra.Command, rawRef, action string, ttl time.Duration, timed bool) error {
-	ctx := cmd.Context()
-	actor, _ := resolveActor(ctx, flags.As, nil)
+func runClaimAction(c issueCall, action string, ttl time.Duration, timed bool) error {
+	actor := c.actor
 	body := map[string]any{
 		"holder":      actor,
 		"client_kind": "cli",
@@ -214,35 +219,28 @@ func runClaimAction(cmd *cobra.Command, rawRef, action string, ttl time.Duration
 	case "renew":
 		body["ttl_seconds"] = int64(ttl / time.Second)
 	}
-	bs, ref, err := postClaimAction(cmd, rawRef, action, body)
+	bs, err := postClaimAction(c, action, body)
 	if err != nil {
 		return err
 	}
-	return printLeaseMutation(cmd, bs, action, ref, actor)
+	return printLeaseMutation(c.cmd, bs, action, c.ref.RefForAPI, actor)
 }
 
-func runClaimForceRelease(cmd *cobra.Command, rawRef, actor, reason string) error {
+func runClaimForceRelease(c issueCall, actor, reason string) error {
 	body := map[string]any{
 		"actor":       actor,
 		"reason":      reason,
 		"client_kind": "cli",
 	}
-	bs, ref, err := postClaimAction(cmd, rawRef, "force_release", body)
+	bs, err := postClaimAction(c, "force_release", body)
 	if err != nil {
 		return err
 	}
-	return printLeaseMutation(cmd, bs, "force_release", ref, actor)
+	return printLeaseMutation(c.cmd, bs, "force_release", c.ref.RefForAPI, actor)
 }
 
-func runClaimSteal(cmd *cobra.Command, rawRef, actor, reason string) error {
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, rawRef)
-	if err != nil {
-		return err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
+func runClaimSteal(c issueCall, actor, reason string) error {
+	cmd, ctx, baseURL, client, pid, issue := c.cmd, c.api.ctx, c.api.baseURL, c.api.client, c.projectID, c.ref
 
 	releasedBS, err := postClaimActionResolved(ctx, client, baseURL, pid, issue.RefForAPI, "force_release", map[string]any{
 		"actor":       actor,
@@ -275,20 +273,8 @@ func runClaimSteal(cmd *cobra.Command, rawRef, actor, reason string) error {
 	return printClaimSteal(cmd, issue.RefForAPI, releasedBS, claimedBS, released, claimed)
 }
 
-func postClaimAction(cmd *cobra.Command, rawRef, action string, body map[string]any) ([]byte, string, error) {
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, rawRef)
-	if err != nil {
-		return nil, "", err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return nil, "", err
-	}
-	bs, err := postClaimActionResolved(ctx, client, baseURL, pid, issue.RefForAPI, action, body)
-	if err != nil {
-		return nil, "", err
-	}
-	return bs, issue.RefForAPI, nil
+func postClaimAction(c issueCall, action string, body map[string]any) ([]byte, error) {
+	return postClaimActionResolved(c.api.ctx, c.api.client, c.api.baseURL, c.projectID, c.ref.RefForAPI, action, body)
 }
 
 func postClaimActionResolved(ctx context.Context, client *http.Client, baseURL string, pid int64, ref, action string, body map[string]any) ([]byte, error) {

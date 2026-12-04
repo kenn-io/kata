@@ -2,12 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
 
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"github.com/spf13/cobra"
@@ -36,29 +36,9 @@ evidence, or reusing the same prose across siblings.
 The default JSON shape is stable; pipe it through jq for ad-hoc
 analysis. The text output is a wide table; pass --json for tooling.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			start, err := resolveStartPath(flags.Workspace)
-			if err != nil {
-				return err
-			}
-			ctx, baseURL, err := ensureDaemonContext(ctx)
-			if err != nil {
-				return err
-			}
-			pid, err := resolveProjectID(ctx, baseURL, start)
-			if err != nil {
-				return err
-			}
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.AuditClosesWithResponse(ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{ProjectID: pid, Since: &since, Until: &until, Actor: &actor, Parent: &parent, Reason: &reason, NoEvidence: &noEvidence}})
+		RunE: oneShot(func(_ context.Context, c projectCall) error {
+			cmd, ctx, pid := c.cmd, c.api.ctx, c.projectID
+			response, callErr := c.client.AuditClosesWithResponse(ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{ProjectID: pid, Since: &since, Until: &until, Actor: &actor, Parent: &parent, Reason: &reason, NoEvidence: &noEvidence}})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
 			}
@@ -66,7 +46,7 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 				return err
 			}
 			bs := response.Body
-			mode := currentOutputMode()
+			mode := c.mode
 			if mode == outputJSON {
 				var buf bytes.Buffer
 				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
@@ -79,7 +59,7 @@ analysis. The text output is a wide table; pass --json for tooling.`,
 				return printAuditClosesAgent(cmd, bs)
 			}
 			return printAuditClosesTable(cmd, bs)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&since, "since", "",
 		"RFC3339 timestamp; default = beginning of time")

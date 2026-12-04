@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"strings"
@@ -9,7 +10,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -29,7 +29,7 @@ func federationRootKeyRepinCmd() *cobra.Command {
 			"file when it is missing. Without --previous-key-file, downstream relays that pinned the old key " +
 			"can no longer sync the project. With it, the replacement is a signed rotation that downstream relays accept.",
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			project := strings.TrimSpace(flags.Project)
 			if project == "" {
 				return federationRebindSelectorError("root-key repin requires --project")
@@ -37,6 +37,10 @@ func federationRootKeyRepinCmd() *cobra.Command {
 			if err := config.ValidateProjectName(project); err != nil {
 				return federationRebindSelectorError(err.Error())
 			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, a, project := c.cmd, c.api, strings.TrimSpace(c.flags.Project)
 			body := &generated.RepinFederationRootKeyBody{Preflight: &preflight}
 			if strandRelays {
 				body.StrandRelays = &strandRelays
@@ -45,15 +49,7 @@ func federationRootKeyRepinCmd() *cobra.Command {
 				// The path names a file on the daemon host; the daemon validates it.
 				body.PreviousKeyFile = &previousKeyFile
 			}
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.RepinFederationRootKeyWithResponse(a.ctx, &generated.RepinFederationRootKeyRequestOptions{PathParams: &generated.RepinFederationRootKeyPath{ProjectName: project}, Body: body})
+			response, callErr := c.client.RepinFederationRootKeyWithResponse(a.ctx, &generated.RepinFederationRootKeyRequestOptions{PathParams: &generated.RepinFederationRootKeyPath{ProjectName: project}, Body: body})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
 			}
@@ -69,7 +65,7 @@ func federationRootKeyRepinCmd() *cobra.Command {
 				return err
 			}
 			return printRootKeyRepin(cmd, result)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&preflight, "preflight", false, "show the planned repin and its consequences without changing state")
 	cmd.Flags().StringVar(&previousKeyFile, "previous-key-file", "", "absolute path of the previous federation-root.key on the daemon host; signs a rotation downstream relays accept")

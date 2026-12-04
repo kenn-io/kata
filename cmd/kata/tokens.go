@@ -64,7 +64,7 @@ func tokensCreateCmd() *cobra.Command {
 		Use:   "create --actor <actor> [--name <name>] [--expires-in <duration>] [--issue <ref> --token-file <path>]",
 		Short: "create an identity token",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			actor = strings.TrimSpace(actor)
 			if actor == "" {
 				return &cliError{Message: "actor is required", Kind: kindUsage, ExitCode: ExitUsage}
@@ -83,38 +83,34 @@ func tokensCreateCmd() *cobra.Command {
 				seconds := int64(duration / time.Second)
 				lifetimeSeconds = &seconds
 			}
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
-			payload := &generated.CreateTokenBody{Actor: actor, ExpiresInSeconds: lifetimeSeconds}
-			payload.TeamUids, err = resolveInitialTeamUIDs(a.ctx, apiClient, teamNames)
-			if err != nil {
-				return err
-			}
-			if trimmed := strings.TrimSpace(name); trimmed != "" {
-				payload.Name = &trimmed
-			}
-			response, callErr := apiClient.CreateTokenWithResponse(a.ctx, &generated.CreateTokenRequestOptions{Body: payload})
-			if err := externalCLITransportError(response, callErr); err != nil {
-				return err
-			}
-			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-				return err
-			}
-			bs, emitted, err := emitPassthrough(cmd, response.Body)
-			if err != nil || emitted {
-				return err
-			}
-			var out createTokenCLIResponse
-			if err := json.Unmarshal(bs, &out); err != nil {
-				return err
-			}
-			return printTokenCreated(cmd, out)
+			return oneShot(func(_ context.Context, c daemonCall) error {
+				cmd, a, apiClient := c.cmd, c.api, c.client
+				payload := &generated.CreateTokenBody{Actor: actor, ExpiresInSeconds: lifetimeSeconds}
+				var err error
+				payload.TeamUids, err = resolveInitialTeamUIDs(a.ctx, apiClient, teamNames)
+				if err != nil {
+					return err
+				}
+				if trimmed := strings.TrimSpace(name); trimmed != "" {
+					payload.Name = &trimmed
+				}
+				response, callErr := apiClient.CreateTokenWithResponse(a.ctx, &generated.CreateTokenRequestOptions{Body: payload})
+				if err := externalCLITransportError(response, callErr); err != nil {
+					return err
+				}
+				if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+					return err
+				}
+				bs, emitted, err := emitPassthrough(cmd, response.Body)
+				if err != nil || emitted {
+					return err
+				}
+				var out createTokenCLIResponse
+				if err := json.Unmarshal(bs, &out); err != nil {
+					return err
+				}
+				return printTokenCreated(cmd, out)
+			})(cmd, args)
 		},
 	}
 	cmd.Flags().StringVar(&actor, "actor", "", "actor this token identifies")
@@ -346,15 +342,8 @@ func tokensListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "list identity tokens",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, a, apiClient := c.cmd, c.api, c.client
 			response, callErr := apiClient.ListTokensWithResponse(a.ctx)
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -371,28 +360,22 @@ func tokensListCmd() *cobra.Command {
 				return err
 			}
 			return printTokensList(cmd, out)
-		},
+		}),
 	}
 }
 
 func tokensRevokeCmd() *cobra.Command {
+	var id int64
 	return &cobra.Command{
 		Use:   "revoke <id>",
 		Short: "revoke an identity token",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseTokenID(args[0])
-			if err != nil {
-				return err
-			}
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
+		PreRunE: func(_ *cobra.Command, args []string) (err error) {
+			id, err = parseTokenID(args[0])
+			return err
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, a, apiClient := c.cmd, c.api, c.client
 			response, callErr := apiClient.RevokeTokenWithResponse(a.ctx, &generated.RevokeTokenRequestOptions{
 				PathParams: &generated.RevokeTokenPath{ID: id},
 			})
@@ -411,7 +394,7 @@ func tokensRevokeCmd() *cobra.Command {
 				return err
 			}
 			return printTokenRevoked(cmd, out)
-		},
+		}),
 	}
 }
 

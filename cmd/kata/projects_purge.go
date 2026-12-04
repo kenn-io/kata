@@ -2,12 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"fmt"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -22,7 +22,7 @@ func projectsPurgeCmd() *cobra.Command {
 		Use:   "purge <project>",
 		Short: "permanently delete an archived project (irreversible; frees the name)",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			if !force {
 				return &cliError{
 					Message:  "purge requires --force; this is irreversible",
@@ -31,11 +31,10 @@ func projectsPurgeCmd() *cobra.Command {
 					ExitCode: ExitValidation,
 				}
 			}
-			ctx := cmd.Context()
-			a, err := dialDaemon(ctx)
-			if err != nil {
-				return err
-			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, a, ctx, apiClient, actor := c.cmd, c.args, c.api, c.api.ctx, c.client, c.actor
 			project, err := resolveProjectSelectorIncludingArchived(a, args[0])
 			if err != nil {
 				return err
@@ -43,11 +42,6 @@ func projectsPurgeCmd() *cobra.Command {
 			expected := fmt.Sprintf("PURGE %s", project.Name)
 			confirm, err = resolveConfirm(cmd, confirm, expected,
 				fmt.Sprintf("Type %q to confirm: ", expected))
-			if err != nil {
-				return err
-			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
 			if err != nil {
 				return err
 			}
@@ -67,7 +61,7 @@ func projectsPurgeCmd() *cobra.Command {
 			}
 			bs := response.Body
 			return printProjectPurge(cmd, project.Name, bs)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "required to perform the purge")
 	cmd.Flags().StringVar(&confirm, "confirm", "", `exact confirmation string ("PURGE <project>")`)

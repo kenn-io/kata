@@ -31,15 +31,8 @@ func teamsCreateCmd() *cobra.Command {
 		Long:    "Create a team. Add members with teams members add, then grant it projects with projects access set.",
 		Example: "  kata teams create reviewers --agent",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, a, client := c.cmd, c.args, c.api, c.client
 			wire, callErr := client.CreateTeamWithResponse(a.ctx, &generated.CreateTeamRequestOptions{Body: &generated.CreateTeamBody{Name: args[0]}})
 			if err := externalCLITransportError(wire, callErr); err != nil {
 				return err
@@ -55,12 +48,12 @@ func teamsCreateCmd() *cobra.Command {
 				return fmt.Errorf("daemon returned no team")
 			}
 			team := wire.JSON200.Team
-			if currentOutputMode() == outputAgent {
+			if c.mode == outputAgent {
 				return writeAgentOKLine(cmd.OutOrStdout(), "teams-create", agentRowField("team", team.Name), agentRowField("uid", team.UID))
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "created team %s uid=%s\n", textsafe.Line(team.Name), team.UID)
 			return err
-		},
+		}),
 	}
 }
 
@@ -71,15 +64,8 @@ func teamsListCmd() *cobra.Command {
 		Long:    "List the project-access teams on this daemon.",
 		Example: "  kata teams list --agent",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, a, client := c.cmd, c.api, c.client
 			wire, callErr := client.ListTeamsWithResponse(a.ctx)
 			if err := externalCLITransportError(wire, callErr); err != nil {
 				return err
@@ -94,7 +80,7 @@ func teamsListCmd() *cobra.Command {
 			if wire.JSON200 == nil {
 				return fmt.Errorf("daemon returned no team list")
 			}
-			agent := currentOutputMode() == outputAgent
+			agent := c.mode == outputAgent
 			if agent {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK teams count=%d\n", len(wire.JSON200.Teams)); err != nil {
 					return err
@@ -112,7 +98,7 @@ func teamsListCmd() *cobra.Command {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 }
 
@@ -123,15 +109,8 @@ func teamsShowCmd() *cobra.Command {
 		Long:    "Show one team and its members.",
 		Example: "  kata teams show reviewers --agent",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-			if err != nil {
-				return err
-			}
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, a, client := c.cmd, c.args, c.api, c.client
 			uid, err := resolveTeamUID(a.ctx, client, args[0])
 			if err != nil {
 				return err
@@ -150,7 +129,7 @@ func teamsShowCmd() *cobra.Command {
 			if wire.JSON200 == nil {
 				return fmt.Errorf("daemon returned no team")
 			}
-			if currentOutputMode() == outputAgent {
+			if c.mode == outputAgent {
 				return writeAgentOKLine(cmd.OutOrStdout(), "teams-show", agentRowField("team", wire.JSON200.Team.Name), agentRowField("uid", uid), agentRowField("revision", fmt.Sprint(wire.JSON200.Team.Revision)), agentRowListField("members", wire.JSON200.Members))
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "team %s uid=%s revision=%d\n", textsafe.Line(wire.JSON200.Team.Name), uid, wire.JSON200.Team.Revision); err != nil {
@@ -162,7 +141,7 @@ func teamsShowCmd() *cobra.Command {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 }
 
@@ -178,54 +157,50 @@ func teamsMembershipCmd(present bool) *cobra.Command {
 		long = "Add a canonical account actor to a team. tokens create --team does the same when issuing a token."
 		example = "  kata teams members add reviewers --actor alice --agent"
 	}
-	cmd := &cobra.Command{Use: action + " <team> --actor <actor>", Short: action + " a canonical actor's team membership", Long: long, Example: example, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: action + " <team> --actor <actor>", Short: action + " a canonical actor's team membership", Long: long, Example: example, Args: cobra.ExactArgs(1), PreRunE: func(*cobra.Command, []string) error {
 		actor = strings.TrimSpace(actor)
 		if actor == "" {
 			return &cliError{Message: "--actor is required", Kind: kindValidation, ExitCode: ExitValidation}
 		}
-		a, err := dialDaemon(cmd.Context())
-		if err != nil {
+		return nil
+	},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			cmd, args, a, client := c.cmd, c.args, c.api, c.client
+			uid, err := resolveTeamUID(a.ctx, client, args[0])
+			if err != nil {
+				return err
+			}
+			if present {
+				wire, callErr := client.AddTeamMemberWithResponse(a.ctx, &generated.AddTeamMemberRequestOptions{PathParams: &generated.AddTeamMemberPath{TeamUID: uid, Actor: actor}})
+				if err := externalCLITransportError(wire, callErr); err != nil {
+					return err
+				}
+				if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
+					return err
+				}
+				_, emitted, err := emitPassthrough(cmd, wire.Body)
+				if err != nil || emitted {
+					return err
+				}
+			} else {
+				wire, callErr := client.RemoveTeamMemberWithResponse(a.ctx, &generated.RemoveTeamMemberRequestOptions{PathParams: &generated.RemoveTeamMemberPath{TeamUID: uid, Actor: actor}})
+				if err := externalCLITransportError(wire, callErr); err != nil {
+					return err
+				}
+				if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
+					return err
+				}
+				_, emitted, err := emitPassthrough(cmd, wire.Body)
+				if err != nil || emitted {
+					return err
+				}
+			}
+			if c.mode == outputAgent {
+				return writeAgentOKLine(cmd.OutOrStdout(), "teams-members-"+action, agentRowField("team", uid), agentRowField("actor", actor))
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s team membership uid=%s actor=%s\n", action, uid, textsafe.Line(actor))
 			return err
-		}
-		client, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
-		if err != nil {
-			return err
-		}
-		uid, err := resolveTeamUID(a.ctx, client, args[0])
-		if err != nil {
-			return err
-		}
-		if present {
-			wire, callErr := client.AddTeamMemberWithResponse(a.ctx, &generated.AddTeamMemberRequestOptions{PathParams: &generated.AddTeamMemberPath{TeamUID: uid, Actor: actor}})
-			if err := externalCLITransportError(wire, callErr); err != nil {
-				return err
-			}
-			if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
-				return err
-			}
-			_, emitted, err := emitPassthrough(cmd, wire.Body)
-			if err != nil || emitted {
-				return err
-			}
-		} else {
-			wire, callErr := client.RemoveTeamMemberWithResponse(a.ctx, &generated.RemoveTeamMemberRequestOptions{PathParams: &generated.RemoveTeamMemberPath{TeamUID: uid, Actor: actor}})
-			if err := externalCLITransportError(wire, callErr); err != nil {
-				return err
-			}
-			if err := externalCLIResponseError(wire.StatusCode, wire.Body, callErr); err != nil {
-				return err
-			}
-			_, emitted, err := emitPassthrough(cmd, wire.Body)
-			if err != nil || emitted {
-				return err
-			}
-		}
-		if currentOutputMode() == outputAgent {
-			return writeAgentOKLine(cmd.OutOrStdout(), "teams-members-"+action, agentRowField("team", uid), agentRowField("actor", actor))
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s team membership uid=%s actor=%s\n", action, uid, textsafe.Line(actor))
-		return err
-	}}
+		})}
 	cmd.Flags().StringVar(&actor, "actor", "", "canonical account actor")
 	return cmd
 }

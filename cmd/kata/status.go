@@ -51,7 +51,7 @@ Use it before claim or unassign; kata show's "by <name>" line is the author,
 not the owner. Schedules, someday, and blockers appear in kata show.`,
 		Example: `  kata status abc4 --agent`,
 		Args:    cobra.ExactArgs(1),
-		RunE: oneShot(runIssueStatus),
+		RunE:    oneShot(runIssueStatus),
 	}
 }
 
