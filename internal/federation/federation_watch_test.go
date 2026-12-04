@@ -600,9 +600,10 @@ func TestWatchPacingWaitReturnsImmediatelyToCaller(t *testing.T) {
 
 	// A second member joining while nextPollAt is 30s away must get an immediate
 	// pace-sleep reply instead of parking inside the group holding its endpoint gate.
-	start := time.Now()
-	second := group.hold(t.Context(), member)
-	require.Less(t, time.Since(start), time.Second, "pacing join must not block caller inside watch group")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	second := group.hold(ctx, member)
+	require.NoError(t, ctx.Err(), "pacing join must not block caller inside watch group")
 	require.NoError(t, second.err)
 	require.True(t, second.again)
 	require.Equal(t, 30*time.Second, second.sleep)

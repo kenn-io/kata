@@ -3062,7 +3062,8 @@ func TestSyncFederationOncePushesAllPendingBatchesBeforePull(t *testing.T) {
 		Enabled:              true,
 	})
 	require.NoError(t, err)
-	for i := range 1001 {
+	const pageLimit = 3
+	for i := range pageLimit + 1 {
 		_, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID,
 			Title:     "pending batch " + strconv.Itoa(i),
@@ -3097,13 +3098,27 @@ func TestSyncFederationOncePushesAllPendingBatchesBeforePull(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 
-	err = SyncFederationOnce(ctx, spoke.DB, binding, config.FederationCredential{
+	store := cappedPendingPushStore{Storage: spoke.DB, t: t, limit: pageLimit}
+	err = SyncFederationOnce(ctx, store, binding, config.FederationCredential{
 		HubURL:       hub.URL,
 		HubProjectID: 42,
 		Token:        "token",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []int{1000, 1}, batchSizes)
+	assert.Equal(t, []int{pageLimit, 1}, batchSizes)
+}
+
+type cappedPendingPushStore struct {
+	db.Storage
+	t     *testing.T
+	limit int
+}
+
+func (s cappedPendingPushStore) PendingFederationPushEvents(
+	ctx context.Context, projectID int64, originInstanceUID string, afterEventID int64, limit int,
+) ([]db.Event, error) {
+	require.Equal(s.t, federationPollLimit, limit)
+	return s.Storage.PendingFederationPushEvents(ctx, projectID, originInstanceUID, afterEventID, min(limit, s.limit))
 }
 
 func TestSyncFederationOnceSplitsLargePushRequestsBeforePull(t *testing.T) {
@@ -3364,13 +3379,13 @@ func TestFederationRunnerUsesClientTimeout(t *testing.T) {
 	}))
 	runner := &Runner{DB: spoke.DB, Opts: clientpkg.Opts{Timeout: 50 * time.Millisecond}} //nolint:kennlint // deadlinetest: the hub delays its response past the client budget; RunOnce must report timeout
 
-	start := time.Now()
-	err = runner.RunOnce(ctx)
-	elapsed := time.Since(start)
+	runCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	err = runner.RunOnce(runCtx)
 	close(gaveUp)
 
 	require.Error(t, err)
-	assert.Less(t, elapsed, 300*time.Millisecond)
+	require.NoError(t, runCtx.Err(), "runner must honor its client timeout before the caller deadline")
 }
 
 func TestFederationRunnerSkipsArchivedSpokeBindings(t *testing.T) {

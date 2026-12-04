@@ -246,11 +246,9 @@ func TestWaitAlreadyClosedReturnsImmediately(t *testing.T) {
 	ref := createIssue(t, env, pid, "finished work")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	start := time.Now()
 	stdout, _, err := runCLIWithErr(t, env, dir,
-		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-	assert.Less(t, time.Since(start), 2*time.Second, "already-closed should not enter the poll loop")
+		"wait", ref, "--poll-interval", "10m", "--timeout", "1s")
+	require.NoError(t, err, "already-closed should not enter the poll loop")
 	assert.Contains(t, stdout, ref)
 	assert.Contains(t, stdout, "closed")
 }
@@ -460,6 +458,7 @@ func TestWaitUsageBareTimeoutSuggestsUnit(t *testing.T) {
 // GET hangs; the command must still return an ExitWaitTimeout well before the
 // server's hard cap rather than blocking on the stuck request.
 func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
+	var canceled atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/projects/resolve":
@@ -469,6 +468,7 @@ func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 			// only trips if the fetch was never bounded.
 			select {
 			case <-r.Context().Done():
+				canceled.Store(true)
 			case <-time.After(5 * time.Second):
 			}
 		default:
@@ -478,14 +478,16 @@ func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	resetFlags(t)
-	start := time.Now()
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), srv.URL), 2*time.Second)
+	defer cancel()
+	_, _, err := executeRootCapture(t, ctx,
 		"wait", "kata#abcd", "--timeout", "300ms", "--poll-interval", "50ms")
-	elapsed := time.Since(start)
 
 	_ = requireCLIError(t, err, ExitWaitTimeout)
-	assert.Less(t, elapsed, 2*time.Second,
+	require.NoError(t, ctx.Err(),
 		"a hung daemon fetch must be bounded by --timeout, not block on the stuck request")
+	srv.Close()
+	assert.True(t, canceled.Load(), "the hung daemon fetch must be canceled when --timeout expires")
 }
 
 // TestWaitTimeoutBoundsRefResolution: --timeout is the whole command's
@@ -493,6 +495,7 @@ func TestWaitTimeoutBoundsHungFetch(t *testing.T) {
 // resolution stalls, the command must return ExitWaitTimeout promptly instead
 // of waiting for the default per-request HTTP timeout.
 func TestWaitTimeoutBoundsRefResolution(t *testing.T) {
+	var canceled atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/projects/resolve":
@@ -500,6 +503,7 @@ func TestWaitTimeoutBoundsRefResolution(t *testing.T) {
 			_, _ = io.Copy(io.Discard, r.Body)
 			select {
 			case <-r.Context().Done():
+				canceled.Store(true)
 			case <-time.After(5 * time.Second):
 				_, _ = w.Write([]byte(`{"project":{"id":1,"name":"kata"}}`))
 			}
@@ -510,14 +514,16 @@ func TestWaitTimeoutBoundsRefResolution(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	resetFlags(t)
-	start := time.Now()
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), srv.URL),
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), srv.URL), 2*time.Second)
+	defer cancel()
+	_, _, err := executeRootCapture(t, ctx,
 		"wait", "kata#abcd", "--timeout", "300ms", "--poll-interval", "50ms")
-	elapsed := time.Since(start)
 
 	_ = requireCLIError(t, err, ExitWaitTimeout)
-	assert.Less(t, elapsed, 2*time.Second,
+	require.NoError(t, ctx.Err(),
 		"a stalled ref resolution must be bounded by --timeout, not the default HTTP timeout")
+	srv.Close()
+	assert.True(t, canceled.Load(), "the stalled ref resolution must be canceled when --timeout expires")
 }
 
 // TestWaitTimeoutAfterTransientFailsReportsTimeout: a fetch cut short by the
@@ -631,12 +637,10 @@ func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 func TestWaitBadRefFailsFast(t *testing.T) {
 	env, dir, _ := setupCLIWorkspace(t)
 
-	start := time.Now()
 	_, err := runCLICapture(t, env, dir,
-		"wait", "zzzz", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
+		"wait", "zzzz", "--poll-interval", "10m", "--timeout", "1s")
 	require.Error(t, err)
 	_ = requireCLIError(t, err, ExitNotFound)
-	assert.Less(t, time.Since(start), 2*time.Second, "bad ref must fail before entering the poll loop")
 }
 
 func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
@@ -644,11 +648,9 @@ func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefLast(t *testing.T) {
 	ref := createIssue(t, env, pid, "already closed, bad ref last")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	start := time.Now()
 	stdout, _, err := runCLIWithErr(t, env, dir,
-		"wait", ref, "zzzz", "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-	assert.Less(t, time.Since(start), 2*time.Second, "already-satisfied --any join should not enter the poll loop")
+		"wait", ref, "zzzz", "--any", "--poll-interval", "10m", "--timeout", "1s")
+	require.NoError(t, err, "already-satisfied --any join should not enter the poll loop")
 	assert.Contains(t, stdout, ref)
 	assert.Contains(t, stdout, "closed")
 }
@@ -658,11 +660,9 @@ func TestWaitAnySucceedsWhenOtherRefAlreadySatisfiedBadRefFirst(t *testing.T) {
 	ref := createIssue(t, env, pid, "already closed, bad ref first")
 	require.NoError(t, closeIssueHTTP(t.Context(), env, pid, ref))
 
-	start := time.Now()
 	stdout, _, err := runCLIWithErr(t, env, dir,
-		"wait", "zzzz", ref, "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
-	require.NoError(t, err)
-	assert.Less(t, time.Since(start), 2*time.Second, "already-satisfied --any join should not enter the poll loop")
+		"wait", "zzzz", ref, "--any", "--poll-interval", "10m", "--timeout", "1s")
+	require.NoError(t, err, "already-satisfied --any join should not enter the poll loop")
 	assert.Contains(t, stdout, ref)
 	assert.Contains(t, stdout, "closed")
 }
@@ -671,12 +671,10 @@ func TestWaitAnyStillFailsFastOnBadRefWhenJoinUnsatisfied(t *testing.T) {
 	env, dir, pid := setupCLIWorkspace(t)
 	ref := createIssue(t, env, pid, "still open, never closes")
 
-	start := time.Now()
 	_, err := runCLICapture(t, env, dir,
-		"wait", ref, "zzzz", "--any", "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
+		"wait", ref, "zzzz", "--any", "--poll-interval", "10m", "--timeout", "1s")
 	require.Error(t, err)
 	_ = requireCLIError(t, err, ExitNotFound)
-	assert.Less(t, time.Since(start), 2*time.Second, "bad ref must fail before entering the poll loop")
 }
 
 func TestWaitAllStillFailsOnBadRefEvenWhenOtherRefAlreadySatisfied(t *testing.T) {
@@ -733,11 +731,12 @@ func TestWaitAllAbortsOnDeletedRefMidWait(t *testing.T) {
 
 	waitURL := deleteAfterWaitRead(t, env, pid, ref, "")
 
-	start := time.Now()
-	_, _, err := executeRootCapture(t, contextWithBaseURL(t.Context(), waitURL), "--workspace", dir,
+	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), waitURL), 3*time.Second)
+	defer cancel()
+	_, _, err := executeRootCapture(t, ctx, "--workspace", dir,
 		"wait", ref, "--poll-interval", waitFastPoll, "--timeout", waitSafetyNet)
 	_ = requireCLIError(t, err, ExitNotFound)
-	assert.Less(t, time.Since(start), 3*time.Second,
+	require.NoError(t, ctx.Err(),
 		"a permanent 404 should abort promptly, not burn the whole timeout")
 }
 

@@ -51,14 +51,13 @@ func TestRestartLockDeadline(t *testing.T) {
 	release, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).AcquireStartLock(t.Context())
 	require.NoError(t, err)
 	defer release()
-	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 34*time.Second)
 	defer cancel()
 	cmd := daemonRestartCmd()
 	cmd.SetArgs([]string{"--generation", "123.456"})
-	started := time.Now()
 	err = cmd.ExecuteContext(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.Less(t, time.Since(started), 34*time.Second)
+	require.NoError(t, ctx.Err(), "restart lock must enforce its own deadline before the caller timeout")
 }
 
 func TestNewDaemonRestart_UnresolvableExecutableDisablesRestart(t *testing.T) {

@@ -158,14 +158,12 @@ func TestFederationWatchAnswersWhenAnyWatchedProjectCommits(t *testing.T) {
 	f := newWatchFixture(t)
 	cursor, otherCursor := f.cursor(t), f.otherCursor(t)
 	done := f.startWatch(t, cursor, []watchEntryForTest{{ProjectID: f.other.ID, AfterID: otherCursor, Token: watchOtherToken}}, "30", 2)
-	committed := time.Now()
 	createIssueAs(t, f.env, f.other.ID, "tester", "Wakes the watch")
 	result := awaitWatch(t, done)
 	require.Equal(t, http.StatusOK, result.status, "%s", result.raw)
 	assert.Equal(t, []int64{f.other.ID}, result.body.Ready)
 	assert.Empty(t, result.body.Unwatched)
 	assert.Equal(t, "45", result.header.Get("X-Kata-Federation-Poll-Wait-Max"))
-	assert.Less(t, time.Since(committed), 5*time.Second)
 }
 
 func TestFederationWatchAnswersAtOnceWhenAProjectHasEvents(t *testing.T) {

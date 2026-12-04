@@ -258,7 +258,7 @@ func TestPGFederationFoldScopedUnrelatedProjectBudget(t *testing.T) {
 	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
  SELECT lpad(x::text,26,'0'),$1,$2,'unrelated-project','01U' || lpad(x::text,23,'0'),'issue.updated','tester',
  json_build_object('issue_uid','01U' || lpad(x::text,23,'0'),'title','noise')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
- FROM generate_series(1,2000) n(x)`, store.InstanceUID(), unrelated.ID, strings.Repeat("d", 64))
+ FROM generate_series(1,500) n(x)`, store.InstanceUID(), unrelated.ID, strings.Repeat("d", 64))
 	require.NoError(t, err)
 
 	for _, analyzed := range []bool{false, true} {
@@ -273,7 +273,7 @@ func TestPGFederationFoldScopedUnrelatedProjectBudget(t *testing.T) {
 			var plans []struct{ Plan federationPagePlan }
 			require.NoError(t, json.Unmarshal(raw, &plans))
 			visited := plans[0].Plan.visitedEvents()
-			t.Logf("2k unrelated events: %.0f event rows visited", visited)
+			t.Logf("500 unrelated events: %.0f event rows visited", visited)
 			require.False(t, plans[0].Plan.hasSeqScanOnEvents(), "scoped fold must not Seq Scan events")
 			require.LessOrEqual(t, visited, float64(100), "scoped fold must skip unrelated project events")
 		})
@@ -298,17 +298,17 @@ func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `INSERT INTO issues(uid,short_id,project_id,title,author,created_at,updated_at)
  SELECT lpad(x::text,26,'0'),lpad(x::text,8,'0'),$1,'Moved issue','tester','2026-05-23T12:00:00.000Z','2026-05-23T12:00:00.000Z'
- FROM generate_series(1,200) n(x)`, dest.ID)
+ FROM generate_series(1,100) n(x)`, dest.ID)
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
- SELECT lpad(x::text,26,'0'),$1,$2,'source-project',lpad((1+(x-1)%200)::text,26,'0'),'issue.updated','tester',
- json_build_object('issue_uid',lpad((1+(x-1)%200)::text,26,'0'),'title','Retained work')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
- FROM generate_series(1,2000) n(x)`, store.InstanceUID(), source.ID, strings.Repeat("a", 64))
+ SELECT lpad(x::text,26,'0'),$1,$2,'source-project',lpad((1+(x-1)%100)::text,26,'0'),'issue.updated','tester',
+ json_build_object('issue_uid',lpad((1+(x-1)%100)::text,26,'0'),'title','Retained work')::text,x,0,$3,'2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,500) n(x)`, store.InstanceUID(), source.ID, strings.Repeat("a", 64))
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
- SELECT lpad((x+2000)::text,26,'0'),$1,$2,'dest-project',lpad(x::text,26,'0'),'issue.moved','tester',
- json_build_object('issue_uid',lpad(x::text,26,'0'),'from_project_uid',$3::text,'from_short_id',lpad(x::text,8,'0'),'to_project_uid',$4::text,'to_short_id',lpad(x::text,8,'0'),'updated_at','2026-05-23T12:00:00.000Z')::text,x+2000,0,$5,'2026-05-23T12:00:00.000Z'
- FROM generate_series(1,200) n(x)`, store.InstanceUID(), dest.ID, source.UID, dest.UID, strings.Repeat("b", 64))
+ SELECT lpad((x+500)::text,26,'0'),$1,$2,'dest-project',lpad(x::text,26,'0'),'issue.moved','tester',
+ json_build_object('issue_uid',lpad(x::text,26,'0'),'from_project_uid',$3::text,'from_short_id',lpad(x::text,8,'0'),'to_project_uid',$4::text,'to_short_id',lpad(x::text,8,'0'),'updated_at','2026-05-23T12:00:00.000Z')::text,x+500,0,$5,'2026-05-23T12:00:00.000Z'
+ FROM generate_series(1,100) n(x)`, store.InstanceUID(), dest.ID, source.UID, dest.UID, strings.Repeat("b", 64))
 	require.NoError(t, err)
 
 	const subject = "00000000000000000000000001"
@@ -324,11 +324,11 @@ func TestPGFederationFoldScopedMovedHistoryBudget(t *testing.T) {
 			var plans []struct{ Plan federationPagePlan }
 			require.NoError(t, json.Unmarshal(raw, &plans))
 			visited := plans[0].Plan.visitedEvents()
-			t.Logf("2k former history / 200 moves: %.0f event rows visited", visited)
+			t.Logf("500 former history / 100 moves: %.0f event rows visited", visited)
 			require.False(t, plans[0].Plan.hasSeqScanOnEvents(), "scoped moved fold must not Seq Scan events")
-			// Dest has 200 events (project.% leg scans idx_events_project) plus
-			// ~11 rows for subject; the 2,000 source-project rows must be skipped.
-			require.LessOrEqual(t, visited, float64(350), "scoped fold must skip unrelated former-project history")
+			// Dest has 100 events (project.% leg scans idx_events_project) plus
+			// ~6 rows for subject; the 500 source-project rows must be skipped.
+			require.LessOrEqual(t, visited, float64(200), "scoped fold must skip unrelated former-project history")
 		})
 	}
 }

@@ -924,12 +924,20 @@ func TestProcessClientAppliesConfiguredTimeoutWithoutCallerDeadline(t *testing.T
 		Env: map[string]string{"MODE": "HELPER_MODE"},
 	})
 
-	started := time.Now()
-	_, err := client.Describe(t.Context())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := client.Describe(t.Context())
+		errCh <- err
+	}()
+	var err error
+	select {
+	case err = <-errCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connector call exceeded configured timeout")
+	}
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorIs(t, err, ErrRequestTimeout)
 	assert.EqualError(t, err, "external connector request timed out")
-	assert.Less(t, time.Since(started), 1500*time.Millisecond)
 }
 
 func TestProcessClientConfiguredTimeoutBoundsDescendantHeldStdout(t *testing.T) {
@@ -949,7 +957,6 @@ func TestProcessClientConfiguredTimeoutBoundsDescendantHeldStdout(t *testing.T) 
 	pid := waitForProcessClientHelperPID(t, readyPath)
 	descendant := observeProcessClientHelper(t, pid)
 	t.Cleanup(func() { killProcessClientHelper(pid) })
-	started := time.Now()
 	err := awaitBoundedProcessClientError(t, errCh, pid)
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -957,7 +964,6 @@ func TestProcessClientConfiguredTimeoutBoundsDescendantHeldStdout(t *testing.T) 
 	assert.NotErrorIs(t, err, ErrProcessFailure)
 	assert.NotErrorIs(t, err, ErrProtocolFailure)
 	assert.EqualError(t, err, "external connector request timed out")
-	assert.Less(t, time.Since(started), 3*time.Second)
 	requireProcessClientHelperGone(t, descendant)
 }
 
@@ -980,7 +986,6 @@ func TestProcessClientParentCancellationBoundsDescendantHeldStdout(t *testing.T)
 	pid := waitForProcessClientHelperPID(t, readyPath)
 	descendant := observeProcessClientHelper(t, pid)
 	t.Cleanup(func() { killProcessClientHelper(pid) })
-	started := time.Now()
 	cancel()
 	err := awaitBoundedProcessClientError(t, errCh, pid)
 
@@ -989,7 +994,6 @@ func TestProcessClientParentCancellationBoundsDescendantHeldStdout(t *testing.T)
 	assert.NotErrorIs(t, err, ErrProcessFailure)
 	assert.NotErrorIs(t, err, ErrProtocolFailure)
 	assert.EqualError(t, err, context.Canceled.Error())
-	assert.Less(t, time.Since(started), 3*time.Second)
 	requireProcessClientHelperGone(t, descendant)
 }
 

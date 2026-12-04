@@ -18,19 +18,37 @@ import (
 func TestRunner_KillTree_OrphanedChildrenDieToo(t *testing.T) {
 	rs := newRunnerSetup(t)
 	rs.deps.GraceWindow = 100 * time.Millisecond
-	start := time.Now()
-	got := rs.runProbe(func(h *ResolvedHook) {
-		h.Index = 11
-		h.Args = []string{"spawn-orphan", "30s"}
-		h.Timeout = 100 * time.Millisecond //nolint:kennlint // deadlinetest: the helper leaves a child running; timeout must terminate the process group
-	})
-	if got.Result != "timed_out" {
-		t.Fatalf("result = %q, want timed_out (rs log: %s)", got.Result, rs.logBuf.String())
+	cmdPath := hookprobePath(t)
+	hook := ResolvedHook{
+		Index:      11,
+		Command:    cmdPath,
+		Args:       []string{"spawn-orphan", "30s"},
+		Timeout:    100 * time.Millisecond, //nolint:kennlint // deadlinetest: the helper leaves a child running; timeout must terminate the process group
+		WorkingDir: rs.dir,
 	}
+	job := HookJob{
+		Event:      sampleEvent("issue.created"),
+		Hook:       hook,
+		EnqueuedAt: rs.deps.Now(),
+	}
+	doneRun := make(chan runRecord, 1)
+	go func() {
+		var rec runRecord
+		deps := rs.deps
+		deps.AppendRun = func(r runRecord) { rec = r }
+		runJob(t.Context(), make(chan struct{}), job, deps)
+		doneRun <- rec
+	}()
 	// Bound: full kill sequence (SIGTERM + 100ms grace + SIGKILL +
 	// reap) must finish well before the 30s child sleep. If the group
 	// SIGKILL regressed, this would block until the 30s child exits.
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("runJob took %s, suggests orphan not killed", elapsed)
+	var got runRecord
+	select {
+	case got = <-doneRun:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("runJob did not finish within 5s, suggests orphan not killed (rs log: %s)", rs.logBuf.String())
+	}
+	if got.Result != "timed_out" {
+		t.Fatalf("result = %q, want timed_out (rs log: %s)", got.Result, rs.logBuf.String())
 	}
 }

@@ -12,12 +12,13 @@ func TestFederationMoveHistoryFillsPageAcrossCoveredHistory(t *testing.T) {
 	pool := sql.OpenDB(referenceConnector{&referenceWork{}})
 	pool.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	const candidateLimit = 5
 	for _, query := range []string{
 		`CREATE TABLE events(id INTEGER PRIMARY KEY,issue_uid TEXT,type TEXT,payload TEXT)`,
 		`CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL`,
-		`WITH RECURSIVE sequence(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM sequence WHERE id<1005)
+		`WITH RECURSIVE sequence(id) AS (VALUES(1) UNION ALL SELECT id+1 FROM sequence WHERE id<10)
  INSERT INTO events SELECT id,'01M40000000000000000000004',
- CASE id WHEN 2 THEN 'issue.moved' WHEN 1003 THEN 'issue.snapshot' WHEN 1005 THEN 'issue.snapshot' ELSE 'issue.updated' END,
+ CASE id WHEN 2 THEN 'issue.moved' WHEN 8 THEN 'issue.snapshot' WHEN 10 THEN 'issue.snapshot' ELSE 'issue.updated' END,
  '{}' FROM sequence`,
 	} {
 		_, err := pool.ExecContext(t.Context(), query)
@@ -42,15 +43,15 @@ func TestFederationMoveHistoryFillsPageAcrossCoveredHistory(t *testing.T) {
 		}
 		return events, rows.Err()
 	}
-	page, err := ReadFederationMoveHistory(t.Context(), tx, 0, 2, readPage)
+	page, err := readFederationMoveHistory(t.Context(), tx, 0, 2, candidateLimit, readPage)
 	require.NoError(t, err)
 	require.Len(t, page, 2)
-	require.Equal(t, int64(1003), page[0].ID, "the first baseline supersedes more than one candidate page")
-	require.Equal(t, int64(1004), page[1].ID, "a later snapshot must not hide the intervening delta")
-	page, err = ReadFederationMoveHistory(t.Context(), tx, page[1].ID, 1, readPage)
+	require.Equal(t, int64(8), page[0].ID, "the first baseline supersedes more than one candidate page")
+	require.Equal(t, int64(9), page[1].ID, "a later snapshot must not hide the intervening delta")
+	page, err = readFederationMoveHistory(t.Context(), tx, page[1].ID, 1, candidateLimit, readPage)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
-	require.Equal(t, int64(1005), page[0].ID, "the returned cursor resumes without skipping later events")
+	require.Equal(t, int64(10), page[0].ID, "the returned cursor resumes without skipping later events")
 }
 
 func TestFederationMoveHistoryUsesLaterCoveringBaseline(t *testing.T) {

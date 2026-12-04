@@ -62,3 +62,15 @@ func CountStatementsForTest() func() {
 	}
 	return func() { registeredSQLiteDriver = previous }
 }
+
+// SetLookalikeLargeStoreThresholdForTest overrides the issue-count threshold
+// that activates large-store title prefiltering in SearchFTSAny.
+func SetLookalikeLargeStoreThresholdForTest(store *Store, threshold int) {
+	store.lookalikeLargeStoreThreshold = threshold
+}
+
+// SetLabelsByIssuesChunkSizeForTest overrides the IN-clause chunk size used by
+// LabelsByIssues so tests can exercise multi-chunk merging with small fixtures.
+func SetLabelsByIssuesChunkSizeForTest(store *Store, chunkSize int) {
+	store.labelsByIssuesChunkSize = chunkSize
+}

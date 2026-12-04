@@ -135,7 +135,7 @@ func doPollEvents(
 		return out, nil
 	}
 
-	rows, nextCursor, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, afterID, projectID, 0, limit)
+	rows, nextCursor, scopedResetTo, err := readVisibleEventsWithScanLimit(ctx, cfg.DB, afterID, projectID, 0, limit, cfg.scopedPollScanLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,11 @@ func doPollEvents(
 
 // Resolve hub-local labels once per visible response batch, including SSE.
 func readVisibleEvents(ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit int) ([]db.Event, int64, int64, error) {
-	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, afterID, projectID, throughID, limit)
+	return readVisibleEventsWithScanLimit(ctx, store, afterID, projectID, throughID, limit, 0)
+}
+
+func readVisibleEventsWithScanLimit(ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit, scanBudget int) ([]db.Event, int64, int64, error) {
+	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, afterID, projectID, throughID, limit, scanBudget)
 	if err != nil || len(rows) == 0 {
 		return rows, next, reset, err
 	}
@@ -172,7 +176,7 @@ func readVisibleEvents(ctx context.Context, store db.Storage, afterID, projectID
 }
 
 func readVisibleEventsWithoutNames(
-	ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit int,
+	ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit, scanBudget int,
 ) ([]db.Event, int64, int64, error) {
 	scope := issueScopeFromContext(ctx)
 	if scope == nil {
@@ -210,12 +214,15 @@ func readVisibleEventsWithoutNames(
 	// Count hidden rows against each scan budget. Polling returns a partial
 	// cursor; an exhausted SSE window resets to its captured high-water mark.
 	scanLimit := pollLimitMax
+	if scanBudget > 0 {
+		scanLimit = scanBudget
+	}
 	if throughID > 0 {
 		scanLimit = limit
 	}
 	scanned := 0
 	for len(visible) < limit && scanned < scanLimit {
-		batchLimit := min(pollLimitMax, max(limit-len(visible), 100), scanLimit-scanned)
+		batchLimit := min(scanLimit, max(limit-len(visible), 100), scanLimit-scanned)
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
 			AfterID: cursor, ProjectID: scanProjectID, ThroughID: throughID, Limit: batchLimit,
 		})
