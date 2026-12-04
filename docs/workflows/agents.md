@@ -211,8 +211,8 @@ stays in place. Fix the error and rerun `init`; its
 completed project result separately from the hook failure.
 
 Most contract hooks use SessionStart, while Hermes uses first-turn
-`pre_llm_call`, Kimi Code uses UserPromptSubmit, and Antigravity uses its first
-PreInvocation. Pi, Amp, OpenCode, and OpenClaw use native code extensions. The
+`pre_llm_call` and Kimi Code uses UserPromptSubmit. Pi, Amp, OpenCode, and
+OpenClaw use native code extensions. The
 contract loads only when the session starts inside a Kata workspace, which is a
 directory under a `.kata.toml` written by `kata init`. Sessions in other
 directories receive no Kata context, so agents are not told to track work in a
@@ -234,7 +234,7 @@ environment policy can still stop a configured hook from running.
 | `qwen` | Yes | Yes | Yes | User/project |
 | `hermes` | Yes | Yes | Yes | User only; `on_session_finalize` ends a session, `on_session_reset` starts its replacement |
 | `droid` (`factory`) | Yes | Yes | Yes | User/project; native hooks.json with settings.json fallback |
-| `antigravity` (`agy`) | Yes | Launcher | Launcher | User/project; first-invocation context |
+| `antigravity` (`agy`) | Yes | Yes | Launcher | User/project; SessionStart does not fire on `--conversation` resume |
 | `amp` | Yes | Yes | Launcher | User or project installations; simultaneous owned user/project configurations rejected |
 | `opencode` | Yes | Yes | Launcher | User/project; runtime version selects the matching v1/v2 API |
 | `pi` | Yes | Yes | Yes | User/project; Pi 0.99.1 or newer; graceful quit only |

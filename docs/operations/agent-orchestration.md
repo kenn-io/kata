@@ -182,8 +182,9 @@ Older runtimes and targets without native terminal events need launcher cleanup.
 Use one tracked session per issue with the compatible bare-hook wrapper, run
 cleanup synchronously in an `EXIT` trap, and propagate the agent's exit status.
 Native hook failures stay silent, and abrupt launcher death cannot execute a
-trap. Amp, OpenCode, and ZCode can supply their native start half, while
-Antigravity needs launcher start as well. For example:
+trap. Amp, OpenCode, ZCode, and Antigravity can supply their native start half.
+Antigravity also needs launcher start when resuming with `--conversation`,
+because `SessionStart` does not fire on resume. For example:
 ```sh
 export KATA_REF=abc4
 kata attention-hook start

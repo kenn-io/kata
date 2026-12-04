@@ -28,7 +28,7 @@ func agentHookCapabilities() []agentHookCapability {
 		{Name: "qwen", Contract: true, AttentionStart: true, AttentionEnd: true, Project: true},
 		{Name: "hermes", Contract: true, AttentionStart: true, AttentionEnd: true, Note: "Terminal cleanup uses on_session_finalize, not the per-turn on_session_end; approve shell hooks in Hermes."},
 		{Name: "droid", Contract: true, AttentionStart: true, AttentionEnd: true, Project: true},
-		{Name: "antigravity", Contract: true, Project: true, Note: "First-invocation contract only; use launcher attention start/end."},
+		{Name: "antigravity", Contract: true, AttentionStart: true, Project: true, Note: "No native SessionEnd, and SessionStart does not fire on --conversation resume; use launcher attention for terminal cleanup and resumed sessions."},
 		{Name: "amp", Contract: true, AttentionStart: true, Project: true, Note: "Use user scope or project scopes; simultaneous owned user/project installs are rejected because Amp plugins run in separate processes. No native session-end event; use launcher attention end. Hidden context requires the May 26 2026 plugin SDK or later."},
 		{Name: "opencode", Contract: true, AttentionStart: true, Project: true, Note: "Setup detects stable OpenCode v1 (>=1.0.154) or v2 (>=2.0.0); no native session-close event, so use launcher attention end."},
 		{Name: "pi", Contract: true, AttentionStart: true, AttentionEnd: true, Project: true, Note: "Pi >=0.99.1; reload and complete native project trust. Offline status cannot confirm runtime loading."},

@@ -123,7 +123,7 @@ func TestExtraPlansNeverClaimUnsupportedPreexistingDirections(t *testing.T) {
 		case "grok":
 			input = `{"hooks":{"SessionStart":[{"hooks":[{"command":"kata agent-hook contract grok"}]}]}}`
 		case "antigravity":
-			input = `{"old":{"PreInvocation":[{"command":"kata agent-hook attention-native antigravity start"}]}}`
+			input = `{"old":{"Stop":[{"command":"kata agent-hook attention-native antigravity end"}]}}`
 		case "zcode":
 			input = `{"hooks":{"events":{"SessionEnd":[{"hooks":[{"type":"process","command":"kata","args":["agent-hook","attention-native","zcode","end"]}]}]}}}`
 		}
@@ -135,7 +135,8 @@ func TestExtraPlansNeverClaimUnsupportedPreexistingDirections(t *testing.T) {
 			require.False(t, plan.CurrentContract)
 		}
 		if target == "antigravity" {
-			require.False(t, plan.AttentionStart)
+			require.False(t, plan.AttentionEnd)
+			require.False(t, plan.CurrentAttentionEnd)
 		}
 		if target == "zcode" {
 			require.False(t, plan.AttentionEnd)
