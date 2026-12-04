@@ -24,7 +24,6 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -440,10 +439,8 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	} else if s.embeddings.Enabled() {
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.
-		var err error
-		status.Endpoint, err = embedconfig.CanonicalEndpoint(s.embeddings.BaseURL, s.embeddings.TrustPrivateNetwork)
-		if err != nil {
-			return status, fmt.Errorf("embedding endpoint: %w", err)
+		if s.embedder != nil {
+			status.Endpoint = s.embedder.Space().Deployment.BaseURL
 		}
 		endpoint, err := url.Parse(status.Endpoint)
 		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {

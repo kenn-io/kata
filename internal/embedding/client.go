@@ -80,6 +80,10 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("embedding: configure client: %w", err)
 	}
+	parts.Deployment.BaseURL, err = parts.Deployment.Canonical()
+	if err != nil {
+		return nil, fmt.Errorf("embedding: configure client: %w", err)
+	}
 	if cfg.API == embedconfig.APIVertex && parts.Model.Name == "gemini-embedding-001" {
 		parts.Batch.Items = 1
 	}

@@ -37,7 +37,9 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
 			require.NoError(t, err)
-			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings}
+			client, err := embedding.New(embedding.ClientConfig(cfg.Embeddings))
+			require.NoError(t, err)
+			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, embedder: client}
 			status, err := setup.Status(t.Context())
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
@@ -45,26 +47,6 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 			require.False(t, status.CanChange)
 		})
 	}
-}
-
-func TestLocalEmbeddingsStatusEffectiveClient(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	previous := localEmbeddingsEndpoint
-	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:11434/v1", nil }
-	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
-	cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\nlocal = true\n"))
-	require.NoError(t, err)
-	clientConfig := embedding.ClientConfig(cfg.Embeddings)
-	clientConfig.Endpoint = func(context.Context) (string, error) { return "http://127.0.0.1:11434", nil }
-	client, err := embedding.New(clientConfig)
-	require.NoError(t, err)
-	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, embedder: client}
-	status, err := setup.Status(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "built_in", status.Provider)
-	require.Equal(t, "http://127.0.0.1:11434/v1", status.Endpoint)
-	require.Equal(t, "nomic-embed-text", status.Model)
-	require.Equal(t, 768, status.Dimensions)
 }
 
 func TestLocalEmbeddingsStatusLocalServerNotRunning(t *testing.T) {
@@ -371,6 +353,8 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
 				require.Equal(t, providerURL, status.Endpoint)
+				require.Equal(t, "nomic-embed-text", status.Model)
+				require.Equal(t, 768, status.Dimensions)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}
