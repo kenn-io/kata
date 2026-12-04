@@ -23,7 +23,7 @@ type cronAPI interface {
 	ListCronWorkflows(context.Context, int64) ([]generated.CronWorkflow, error)
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
-	ListCronRuns(context.Context, int64) (cronRunList, error)
+	ListCronRuns(context.Context, int64) (CronRunPage, error)
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
@@ -84,9 +84,9 @@ func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64) ([]gene
 // of the 100-run window.
 var cronRealRunStatuses = []generated.ListCronRunsQueryStatus{"running", "succeeded", "failed", "cancelled", "unknown"}
 
-// cronRunList is the loaded runs and whether skipped runs were left out of the
+// CronRunPage is the loaded runs and whether skipped runs were left out of the
 // request, in which case a skipped count would always read zero.
-type cronRunList struct {
+type CronRunPage struct {
 	runs     []generated.CronRun
 	filtered bool
 }
@@ -113,15 +113,15 @@ func (c *Client) cronAPIVersion(ctx context.Context, client *generated.Client) (
 
 // ListCronRuns reads the newest 100 observations, leaving out skipped runs when
 // the daemon can filter by status.
-func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (cronRunList, error) {
+func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (CronRunPage, error) {
 	client, err := c.generatedClient()
 	if err != nil {
-		return cronRunList{}, err
+		return CronRunPage{}, err
 	}
 	query := &generated.ListCronRunsQuery{Limit: new(int64(100))}
 	version, err := c.cronAPIVersion(ctx, client)
 	if err != nil {
-		return cronRunList{}, err
+		return CronRunPage{}, err
 	}
 	filtered := semver.Compare(version, "v"+cron.APIVersionRunStatusFilter) >= 0
 	if filtered {
@@ -132,12 +132,12 @@ func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (cronRunList
 		Query:      query,
 	})
 	if wire == nil {
-		return cronRunList{}, callErr
+		return CronRunPage{}, callErr
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return cronRunList{}, err
+		return CronRunPage{}, err
 	}
-	return cronRunList{runs: wire.JSON200.Runs, filtered: filtered}, nil
+	return CronRunPage{runs: wire.JSON200.Runs, filtered: filtered}, nil
 }
 
 // cronParent is what a native job's parent issue tells the Jobs tab: whether
