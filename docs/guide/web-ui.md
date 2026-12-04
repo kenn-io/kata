@@ -286,6 +286,10 @@ combine the resulting tab-local credential with an HttpOnly instance cookie,
 and later mutations also require exact-origin CSRF validation. Restarting the
 daemon invalidates its browser sessions.
 
+On a shared host, any local user who can reach the browser listener can list
+and link paths as the daemon owner. Use identity or proxy authentication to
+disable the local-web session mint.
+
 Non-loopback, identity-authenticated, and proxied deployments do not receive
 local-web authority automatically. They require the configured login mechanism
 and an exact public origin. A static daemon token does not disable the direct

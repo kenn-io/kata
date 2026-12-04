@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -134,6 +135,20 @@ func TestCreateRepairsRenamedWorkspaceAfterInlineResolution(t *testing.T) {
 	cfg, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "renamed-project", cfg.Project.Name)
+}
+
+func TestMergeRepairsSymlinkedWorkspaceBinding(t *testing.T) {
+	resetFlags(t)
+	dir := testfix.InitGitRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "binding.toml"), []byte("version = 1\n[project]\nname = \"old\"\n"), 0o600))
+	if err := os.Symlink("binding.toml", filepath.Join(dir, config.ProjectConfigFilename)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	t.Chdir(dir)
+	require.NoError(t, repairMergedWorkspaceBinding(projectRef{Name: "old"}, projectRef{Name: "new"}))
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "new", cfg.Project.Name)
 }
 
 func TestBareIssueMutationsFollowWorkspaceAlias(t *testing.T) {

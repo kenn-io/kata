@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -567,6 +568,31 @@ func TestResolve_AliasHitReturnsCanonicalName(t *testing.T) {
 	})
 	require.Equal(t, 200, resp.StatusCode, string(bs))
 	assert.Contains(t, string(bs), `"name":"new-name"`)
+}
+
+func TestResolve_RepairsSymlinkedKataToml(t *testing.T) {
+	h := newServerWithGitWorkspace(t, "https://github.com/example/repo.git")
+	ts := h.ts.(*httptest.Server)
+	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir, "name": "old"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	var body struct {
+		Project struct {
+			ID int64 `json:"id"`
+		} `json:"project"`
+	}
+	require.NoError(t, json.Unmarshal(bs, &body))
+	resp, bs = patchJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(body.Project.ID, 10), map[string]any{"name": "new", "actor": "user-a"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	path := filepath.Join(h.dir, config.ProjectConfigFilename)
+	require.NoError(t, os.Rename(path, filepath.Join(h.dir, "binding.toml")))
+	if err := os.Symlink("binding.toml", path); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": h.dir})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	cfg, err := config.ReadProjectConfig(h.dir)
+	require.NoError(t, err)
+	assert.Equal(t, "new", cfg.Project.Name)
 }
 
 // TestResolve_ByAliasInput_RejectsArchivedProject guards the

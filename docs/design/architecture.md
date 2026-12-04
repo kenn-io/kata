@@ -138,7 +138,9 @@ value and exact Origin. A static daemon token does not disable this path;
 identity authentication, proxy authentication, a proxy origin, or a non-loopback
 listener does. Other processes or users able to connect from the same host are
 inside this ordinary browser-UI boundary; local-web authority does not include
-token administration.
+token administration. On a shared host, any local user who can reach the browser
+listener can list and link paths as the daemon owner; use identity or proxy
+authentication to disable the local-web session mint.
 
 **Shared and remote modes** add a network boundary. They require a bearer token
 and an explicit trust opt-in before the daemon will put credentials on a

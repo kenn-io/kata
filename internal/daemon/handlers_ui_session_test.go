@@ -338,6 +338,21 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		}
 	})
 
+	t.Run("server config through symlinked subdirectory", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		subdir := filepath.Join(checkout, "sub")
+		require.NoError(t, os.Mkdir(subdir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(checkout, config.LocalConfigFilename), []byte("version = 1\n[server]\nurl = \"https://example.com\"\n"), 0o600))
+		link := filepath.Join(t.TempDir(), "checkout-subdir")
+		if err := os.Symlink(subdir, link); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+		response := post(t, map[string]any{"start_path": link, "actor": "user-a"})
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "local_config_server_conflict")
+		assert.NoFileExists(t, filepath.Join(checkout, config.ProjectConfigFilename))
+	})
+
 	t.Run("active remote daemon", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("KATA_HOME", home)
