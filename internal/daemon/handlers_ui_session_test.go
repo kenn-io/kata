@@ -434,6 +434,18 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(checkout, ".kata.toml"))
 	})
 
+	t.Run("malformed active daemon config", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("KATA_HOME", home)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("token = secretvalue\n"), 0o600))
+		checkout := testfix.InitGitRepo(t)
+		response := post(t, map[string]any{"start_path": checkout, "name": "test-project", "actor": "user-a"})
+		require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "Cannot read or parse config.toml")
+		assert.NotContains(t, response.Body.String(), "secretvalue")
+		assert.NoFileExists(t, filepath.Join(checkout, config.ProjectConfigFilename))
+	})
+
 	t.Run("same remote preserves existing binding", func(t *testing.T) {
 		first := testfix.InitGitRepo(t)
 		second := testfix.InitGitRepo(t)

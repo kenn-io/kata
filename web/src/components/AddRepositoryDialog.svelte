@@ -28,6 +28,7 @@
   let linkError = $state<string>()
   let listFrame: HTMLDivElement | undefined = $state()
   let loadGeneration = 0
+  let linkGeneration = 0
   const projectName = $derived(name.trim())
 
   $effect(() => {
@@ -39,9 +40,14 @@
       path = ''
       name = ''
       chosen = false
+      linking = false
       listing = undefined
       void load()
     })
+    return () => {
+      loadGeneration++
+      linkGeneration++
+    }
   })
   async function load(nextPath?: string): Promise<void> {
     if (nextPath !== undefined) {
@@ -69,16 +75,19 @@
   async function link(): Promise<void> {
     if (!chosen || !path.trim() || linking) return
     linking = true
+    const generation = ++linkGeneration
     linkError = undefined
     try {
       const homeRelative = path === '~' || path.startsWith('~/') || path.startsWith('~\\')
       const selectedPath = homeRelative ? (await onListFolders(path)).path : path
+      if (generation !== linkGeneration) return
       await onLink(selectedPath, projectName || undefined)
     } catch (err) {
-      linkError =
-        err instanceof Error && err.message ? err.message : 'Could not link this repository.'
+      if (generation === linkGeneration)
+        linkError =
+          err instanceof Error && err.message ? err.message : 'Could not link this repository.'
     } finally {
-      linking = false
+      if (generation === linkGeneration) linking = false
     }
   }
 </script>
