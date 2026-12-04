@@ -396,6 +396,15 @@
     setTimeout(() => justMoved.delete(uid), highlightMs)
   }
 
+  // Why a close from the board did not finish, shown in the completion form.
+  function refusedCompletionMessage(): string {
+    const reason = mutationMessage ? `: ${mutationMessage}` : '.'
+    if (!completeUnavailable) return `Could not complete this task${reason}`
+    // The refreshed board no longer has the task. A close whose response was
+    // lost may still have gone through, so keep the app's warning and say so.
+    return `${mutationMessage ? `${mutationMessage} ` : ''}This task is no longer on the board. Your close may have gone through, or the task changed so the current filters hide it. Check Logbook, or clear the filters.`
+  }
+
   async function complete(request: KataTaskCloseRequest): Promise<boolean> {
     // Close the revision the form opened with, even if the board has
     // refreshed since: the person decided on that one. If anyone changed it,
@@ -420,11 +429,7 @@
     completeUnavailable = !closed && !latest
     if (closed) completing = null
     else if (latest) completing = latest
-    completeError = closed
-      ? null
-      : completeUnavailable
-        ? 'This task changed and the current filters no longer show it. Clear the filters to see it, or cancel.'
-        : `Could not complete this task${mutationMessage ? `: ${mutationMessage}` : '.'}`
+    completeError = closed ? null : refusedCompletionMessage()
     announcement = closed ? `Completed ${issue.title}.` : `Could not complete ${issue.title}.`
     return closed
   }

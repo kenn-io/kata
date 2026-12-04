@@ -570,7 +570,13 @@ describe('IssueBoard moves', () => {
       })
       return false
     })
-    board.view = render(IssueBoard, { props: baseProps({ onCompleteIssue }) })
+    board.view = render(IssueBoard, {
+      props: baseProps({
+        onCompleteIssue,
+        mutationMessage:
+          'The write result is uncertain. Kata refreshed current authority before retry.',
+      }),
+    })
 
     await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
@@ -580,7 +586,10 @@ describe('IssueBoard moves', () => {
     const alert = await within(screen.getByRole('dialog', { name: 'Complete task' })).findByRole(
       'alert',
     )
-    expect(alert.textContent).toContain('the current filters no longer show it')
+    // A lost response can hide a close that went through; say so, and keep the app's warning.
+    expect(alert.textContent).toContain('The write result is uncertain.')
+    expect(alert.textContent).toContain('Your close may have gone through')
+    expect(alert.textContent).toContain('Logbook')
     const complete = await within(screen.getByRole('dialog', { name: 'Complete task' })).findByRole(
       'button',
       { name: 'Complete' },
