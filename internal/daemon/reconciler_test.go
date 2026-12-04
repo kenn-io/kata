@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"database/sql"
@@ -8,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -915,6 +917,18 @@ func TestReconcilerFailureCause(t *testing.T) {
 	r.markError(errors.New("failed"))
 	r.markSuccess()
 	require.Empty(t, r.Health().FailureCause)
+}
+
+func TestReconcilerLogsIndexingFailure(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	r := &Reconciler{}
+	r.markError(errors.New("unexpected index failure"))
+	require.Contains(t, logs.String(), "unexpected index failure")
+	require.Equal(t, "Kata couldn't finish preparing search for an unknown reason.", r.Health().FailureCause)
 }
 
 func TestReconcilerStorageAndQuotaCauses(t *testing.T) {

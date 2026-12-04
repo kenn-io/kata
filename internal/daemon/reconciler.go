@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"net/http"
@@ -442,6 +443,7 @@ func (r *Reconciler) markSuccess() {
 }
 
 func (r *Reconciler) markError(err error) {
+	slog.Error("search indexing failed", "err", err)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.health.LastError = err.Error()
