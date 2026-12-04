@@ -1457,7 +1457,7 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
 	require.NoError(t, err)
-	push := &federation.HubStatusError{Path: "/push", StatusCode: 409, Body: `{"status":409,"error":{"code":"schema_refusal","message":"upgrade required"}}`}
+	push := &federation.HubStatusError{Path: "/push", StatusCode: 409, Body: `{"status":409,"error":{"code":"schema_refusal","message":"upgrade required","data":{"features":["cron"]}},"trace":"abc"}`}
 	proxy := &federation.HubStatusError{Path: "/proxy", StatusCode: 413, Body: `{"message":"request too large"}`}
 	pull := &federation.HubStatusError{Path: "/pull", StatusCode: poll.status, Body: string(poll.raw)}
 	joined := errors.Join(push, proxy, pull)
@@ -1468,6 +1468,7 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	require.NotNil(t, got.Statuses[0].LastError)
 	message := *got.Statuses[0].LastError
 	assert.Contains(t, message, "schema_refusal: upgrade required")
+	assert.Contains(t, message, push.Body)
 	assert.Contains(t, message, proxy.Error())
 	assert.Contains(t, message, "federation_cursor_ahead: ")
 	assert.Contains(t, message, "kata federation leave")

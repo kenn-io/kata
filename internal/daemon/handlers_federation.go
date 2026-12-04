@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1753,6 +1754,19 @@ func readableFederationStatusErrors(stored string) string {
 		lines[i] = prefix + body.Code + ": " + body.Message
 		if body.Hint != "" {
 			lines[i] += ". " + body.Hint
+		}
+		// Keep the original envelope when it contains details the summary omits.
+		var summary struct {
+			Status int `json:"status"`
+			Error  struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+				Hint    string `json:"hint"`
+			} `json:"error"`
+		}
+		raw := line[len(prefix):]
+		if json.Unmarshal([]byte(raw), &summary, json.RejectUnknownMembers(true)) != nil {
+			lines[i] += " " + raw
 		}
 	}
 	return strings.Join(lines, "\n")
