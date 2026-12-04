@@ -338,6 +338,10 @@
     width: 100%;
   }
 
+  .filters :global(.kit-search-input) {
+    height: 26px;
+  }
+
   .audit-message {
     margin: 0;
     color: var(--text-secondary);
