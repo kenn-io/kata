@@ -460,7 +460,6 @@ func scanIssueIDsByUID(rows *sql.Rows) (map[string]int64, error) {
 	return local, rows.Close()
 }
 
-// replaceRelayReceiptsTx accepts root proof when a restored root reuses a position.
 func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.AttributionReceipt) error {
 	rows, err := tx.QueryContext(ctx, `SELECT event_uid, receipt FROM federation_event_provenance WHERE project_uid=? AND (event_uid=? OR (reset_epoch=? AND sequence=?))`, receipt.ProjectUID, receipt.EventUID, receipt.ResetEpoch, receipt.Sequence)
 	if err != nil {
@@ -520,7 +519,6 @@ func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.Attribut
 	return nil
 }
 
-// relayIncomingConflictTx finds the first position where upstream history diverges.
 func relayIncomingConflictTx(ctx context.Context, tx *sql.Tx, bindingUID string, batch db.RelayBatch, epoch, through int64) (int64, error) {
 	var first int64
 	for _, envelope := range batch.Envelopes {
@@ -549,7 +547,6 @@ func relayIncomingConflictTx(ctx context.Context, tx *sql.Tx, bindingUID string,
 	return first, nil
 }
 
-// rewindRelayIncomingTx retains the accepted prefix and other streams.
 func rewindRelayIncomingTx(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND sequence>=?`, bindingUID, stream, epoch, from); err != nil {
 		return err

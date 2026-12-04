@@ -76,8 +76,6 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		if err != nil {
 			return err
 		}
-		// Only the upstream event stream may resume the immediately preceding
-		// epoch after a root restore. Downstream grants retain their own fence.
 		requested := db.RelayRequestedEpoch(ctx)
 		if grant.ID == 0 && stream == db.RelayStreamEvent && requested > 0 && requested == grant.RelayResetEpoch-1 {
 			grant.RelayResetEpoch = requested

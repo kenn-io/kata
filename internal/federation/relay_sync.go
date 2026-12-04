@@ -165,8 +165,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 }
 
-// Drain the previous namespace before activating a prepared checkpoint. A
-// restored upstream can have lost acknowledgements made after its backup.
+// Drain the previous namespace before activating a checkpoint after restore.
 func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error, turn *relaySyncTurn) error {
 	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
 	if err != nil {
@@ -358,7 +357,11 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 								return rewindErr
 							}
 							if n > 0 {
-								return relayRootRestored(n)
+								noun := "edits"
+								if n == 1 {
+									noun = "edit"
+								}
+								return fmt.Errorf("root hub lost %d acknowledged relay %s; resending", n, noun)
 							}
 						}
 					}
@@ -475,12 +478,4 @@ func hubSignatureRejection(status *HubStatusError) bool {
 		return false
 	}
 	return envelope.Error.Code == "signature_invalid" || envelope.Error.Code == "signing_unavailable" || envelope.Error.Code == "hub_signing_required"
-}
-
-func relayRootRestored(count int) error {
-	noun := "edits"
-	if count == 1 {
-		noun = "edit"
-	}
-	return fmt.Errorf("root hub lost %d acknowledged relay %s; resending", count, noun)
 }

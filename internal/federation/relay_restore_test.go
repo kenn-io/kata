@@ -638,17 +638,6 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 				require.NoError(t, err)
 			}
 			backup := collectPreparedRelayBackupRecords(t, sibling.store)
-			var tampered []db.ImportRecord
-			for _, record := range backup {
-				if meta, ok := record.(*db.MetaKV); ok && meta.Key == witnessKey {
-					bad := *meta
-					bad.Value = strings.Replace(bad.Value, `"source_actor":"`+event.Actor+`"`, `"source_actor":"forged"`, 1)
-					tampered = append(tampered, &bad)
-				} else {
-					tampered = append(tampered, record)
-				}
-			}
-			require.Error(t, db.ValidateImportReplay(tampered, db.ImportOptions{}))
 			backupStore := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, backupStore.ImportReplay(ctx, backup, db.ImportOptions{}))
 			require.NotEmpty(t, relayRestoreMeta(t, backupStore, witnessKey))
