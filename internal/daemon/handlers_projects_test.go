@@ -30,6 +30,25 @@ func TestResolve_FailsOutsideKataTomlAndWithoutAlias(t *testing.T) {
 	assert.Empty(t, envelope.Error.Data, string(bs))
 }
 
+func TestProjectConfigErrorsDoNotExposeContents(t *testing.T) {
+	ts := newTestServer(t)
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, config.ProjectConfigFilename), []byte("version = \"sensitive-value\"\n"), 0o600))
+	for _, endpoint := range []string{"/api/v1/projects", "/api/v1/projects/resolve"} {
+		t.Run(endpoint, func(t *testing.T) {
+			payload := map[string]any{"start_path": workspace}
+			if endpoint == "/api/v1/projects" {
+				payload["actor"] = "user-a"
+			}
+			resp, body := postJSON(t, ts, endpoint, payload)
+			envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+			assert.Equal(t, "Cannot read or parse .kata.toml", envelope.Error.Message)
+			assert.NotContains(t, string(body), "sensitive-value")
+			assert.NotContains(t, string(body), workspace)
+		})
+	}
+}
+
 func TestInit_FromGitRemoteCreatesProject(t *testing.T) {
 	h := newServerWithGitWorkspace(t, "https://github.com/wesm/kata.git")
 	ts := h.ts.(*httptest.Server)
