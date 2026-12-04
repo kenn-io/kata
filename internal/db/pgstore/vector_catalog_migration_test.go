@@ -65,6 +65,7 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 		CREATE INDEX idx_issue_vector_chunks_generation ON issue_vector_chunks(gen_key);
 		DROP INDEX idx_events_project_moves;
 		DROP INDEX idx_issues_metadata;
+		ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream;
 		UPDATE meta SET value='51' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	for i, issue := range issues {

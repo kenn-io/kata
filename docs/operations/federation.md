@@ -769,12 +769,25 @@ Each per-project wait doubles after a failure of the same kind, and Kata
 subtracts up to a quarter at random so spokes spread out their retries. A
 `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
 capped at one hour. When a turn gets several hints, the longest one counts, even
-when a refusal in the same turn sets the reason. A `429` or `503` ends the turn,
-so queued lease requests and the pull and push wait for the next attempt. A
-success clears the schedule. A wait never shortens the sync interval, and a wake
-from a local write does not bring a waiting project forward. A refused move of
-one pushed issue, `403 federation_project_not_enrolled`, does not count as a
-refused credential.
+when a refusal in the same turn sets the reason. A success clears the
+schedule. A wait never shortens the sync interval, and a wake from a local write
+does not bring a waiting project forward. A refused move of one pushed issue,
+`403 federation_project_not_enrolled`, does not count as a refused credential.
+
+Queued lease requests retry at most once every 15 minutes after a credential
+refusal, a `404`, a pending response, or a hub or connection failure. A
+credential or hub fix normally takes up to 15 minutes to take effect. A failed lease
+request leaves the project's pull running. A hub's `Retry-After` pauses that
+lease request for up to one hour. A fresh `401`,
+`403 auth_invalid`, `404`, or another client error besides `403`, `409`, or
+`429` sets aside a request after seven days if this client has no recorded
+acceptance. Other client errors also appear in sync status. Claims attempted
+before upgrading to schema 57 remain queued because older versions could lose
+the hub's acceptance. A pending response keeps the request queued
+until the hub grants or denies it. Hub and connection failures do not set a
+request aside. Setting aside a request is local and does not cancel it: a
+forwarding hub may still hold a request it accepted before a lost response and
+may later grant it.
 
 When a pull or watch receives `429` or `503`, Kata also applies a shared
 pull/watch cooldown for that hub address (starting at the sync interval,

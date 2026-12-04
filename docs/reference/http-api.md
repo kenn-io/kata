@@ -140,6 +140,10 @@ returns `403 auth_invalid` without the hint. `federation/relay:disconnect` is an
 exception: whenever the presented relay token matches, it revokes that token
 even in an archived project, and otherwise it returns `404 not_found`.
 
+When a spoke or relay forwards a lease action and the upstream rejects its
+credential with `401` or `403 auth_invalid`, the client receives
+`502 hub_credential_rejected`.
+
 ## Editing an issue safely
 
 Issue rows track two independent revision counters:

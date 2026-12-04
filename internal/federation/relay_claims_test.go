@@ -93,6 +93,44 @@ func TestRelayClaimHolderMappingSupportsLeafMutationAndPendingRetry(t *testing.T
 	})
 }
 
+func TestRelayPendingClaimRetriesDuringBacklog(t *testing.T) {
+	ctx := t.Context()
+	root, relay, leaf, issue := newRelayClaimChain(t)
+	binding, err := leaf.store.FederationBindingByProject(ctx, leaf.project.ID)
+	require.NoError(t, err)
+	const offlineURL = "http://127.0.0.1:1"
+	binding, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: leaf.project.ID, ExpectedHubURL: binding.HubURL, HubProjectID: binding.HubProjectID, HubProjectUID: binding.HubProjectUID, TargetHubURL: offlineURL})
+	require.NoError(t, err)
+	credential := leaf.credential
+	credential.HubURL = offlineURL
+	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, credential))
+	statusCode, pending := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
+	require.Equal(t, http.StatusOK, statusCode)
+	require.True(t, pending.Pending)
+	_, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: leaf.project.ID, ExpectedHubURL: offlineURL, HubProjectID: binding.HubProjectID, HubProjectUID: binding.HubProjectUID, TargetHubURL: relay.http.URL})
+	require.NoError(t, err)
+	credential.HubURL = relay.http.URL
+	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, credential))
+	for i := range 6 {
+		_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Author: root.account, Title: fmt.Sprintf("backlog %d", i)})
+		require.NoError(t, err)
+	}
+	syncRelayMatrixNode(t, relay)
+	t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+	runner := &federation.Runner{DB: leaf.store, Credentials: leaf.credentials}
+	require.NoError(t, leaf.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "waiting for hub: unavailable", time.Now().Add(-16*time.Minute)))
+	require.NoError(t, runner.RunOnce(ctx))
+	issues, err := leaf.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: leaf.project.ID})
+	require.NoError(t, err)
+	require.Less(t, len(issues), 7, "deliveries remain after the retry turn")
+	requests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
+	require.NoError(t, err)
+	require.Empty(t, requests, "a due claim resolves while deliveries remain")
+	status, err := root.store.ClaimStatusReadOnly(ctx, root.project.ID, issue.UID, time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, status.Held)
+}
+
 func TestRelayPendingClaimRetainsIncomingLeafHolder(t *testing.T) {
 	root, relay, leaf, issue := newRelayClaimChain(t)
 	ctx := t.Context()
