@@ -1545,12 +1545,18 @@ func federationStatusBody(
 				continue
 			}
 			if projectReconciler != nil {
-				if rec, ok := projectReconciler(project.Name); ok {
+				if _, ok := projectReconciler(project.Name); ok {
 					out.Statuses = append(out.Statuses, api.FederationProjectStatus{
 						ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Role: "standalone",
-						Reconciliation: &rec,
 					})
 				}
+			}
+		}
+	}
+	if projectReconciler != nil {
+		for i := range out.Statuses {
+			if rec, ok := projectReconciler(out.Statuses[i].ProjectName); ok {
+				out.Statuses[i].Reconciliation = &rec
 			}
 		}
 	}
@@ -1591,7 +1597,6 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 // browser must not receive.
 func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody, compact, omitErrors bool) error {
 	addFederationSyncRetryStatus(cfg, body)
-	addFederationReconciliationStatus(cfg, body)
 	if !compact {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, body); err != nil {
 			return err
@@ -1616,23 +1621,6 @@ func addFederationSyncRetryStatus(cfg ServerConfig, body *api.FederationStatusBo
 		}
 		if retry, ok := cfg.FederationSyncRetry(status.ProjectID); ok {
 			status.SyncRetry = &retry
-		}
-	}
-}
-
-// addFederationReconciliationStatus attaches the declarative config reconciler's
-// pending or conflicted state to each matching project.
-func addFederationReconciliationStatus(cfg ServerConfig, body *api.FederationStatusBody) {
-	if cfg.FederationConfigProjectStatus == nil {
-		return
-	}
-	for i := range body.Statuses {
-		status := &body.Statuses[i]
-		if status.Reconciliation != nil {
-			continue
-		}
-		if rec, ok := cfg.FederationConfigProjectStatus(status.ProjectName); ok {
-			status.Reconciliation = &rec
 		}
 	}
 }
