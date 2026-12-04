@@ -30,13 +30,12 @@
   interface Props {
     projects: readonly UIProject[]
     pending: boolean
-    message?: string | undefined
     onMutation: (
       draft: unknown,
       mutate: (context: MutationContext) => Promise<MutationResult>,
     ) => Promise<boolean>
   }
-  let { projects, pending, message, onMutation }: Props = $props()
+  let { projects, pending, onMutation }: Props = $props()
   let teams = $state<Team[]>([])
   let name = $state('')
   let naming = $state(false)
@@ -285,8 +284,6 @@
 {#snippet errorIcon()}<CircleAlertIcon />{/snippet}
 
 <div class="access-management">
-  {#if message}<Notice variant="inline" live tone="error" icon={errorIcon} {message} />{/if}
-
   <SettingsSection title="Teams">
     <div class="settings-title-action">
       <Button
@@ -585,63 +582,6 @@
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-
-  .text-action,
-  .add-row {
-    border: 0;
-    background: none;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--font-size-md);
-    cursor: pointer;
-  }
-
-  .text-action {
-    padding: 2px var(--space-3);
-    border-radius: var(--radius-sm);
-  }
-
-  .text-action:hover:not(:disabled) {
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
-  }
-
-  .text-action:disabled,
-  .add-row:disabled {
-    cursor: wait;
-    opacity: var(--opacity-disabled);
-  }
-
-  .add-row {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    width: fit-content;
-    min-height: 32px;
-    padding: 0;
-  }
-
-  .add-row:hover:not(:disabled) {
-    color: var(--text-primary);
-  }
-
-  .inline-field {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-  }
-
-  .inline-field input {
-    box-sizing: border-box;
-    width: var(--layout-settings-select-w);
-    max-width: 100%;
-    padding: 6px 10px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    font: inherit;
   }
 
   /* A settings row: a 160px label column with its control right after it. */

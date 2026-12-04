@@ -1594,7 +1594,7 @@ by status or age and receive inbox requests when planning dates arrive.
   complete that work and create children under an accessible parent. They
   cannot access unrelated issues or create more credentials.
 - Inspect credential scope, expiry, revocation, and last observed use in the
-  TUI and the web app's [Credentials view](guide/web-ui.md#audit-provisioned-credentials).
+  TUI and the web app's [Access section](guide/web-ui.md#manage-access).
   Recorded use is best-effort, not a complete access log.
 - Find open teammate work grouped by author and teammate in the web app's
   [Delegated view](guide/web-ui.md#navigate-projects-and-collections).
