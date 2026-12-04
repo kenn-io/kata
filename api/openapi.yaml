@@ -6586,6 +6586,7 @@ components:
         source_hash:
           type: string
         source_uid:
+          description: A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
           type: string
         stream:
           type: string
@@ -6639,6 +6640,7 @@ components:
         source_hash:
           type: string
         source_uid:
+          description: A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
           type: string
         stream:
           type: string

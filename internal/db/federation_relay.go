@@ -62,7 +62,7 @@ type RelayEnvelope struct {
 	Sequence            int64    `json:"sequence"`
 	Stream              string   `json:"stream"`
 	Path                []string `json:"path"`
-	SourceUID           string   `json:"source_uid"`
+	SourceUID           string   `json:"source_uid" doc:"A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1."`
 	SourceHash          string   `json:"source_hash"`
 	Body                []byte   `json:"body"`
 	Digest              string   `json:"digest"`
