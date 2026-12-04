@@ -11,6 +11,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/kit/fslink"
+	"go.kenn.io/kit/pathresolve"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -648,17 +649,23 @@ func ensureWebLocalProjectInitAllowed(ctx context.Context, in *api.InitProjectRe
 }
 
 func checkWebLocalServerConfig(ctx context.Context, start string) error {
-	root, _, ok, err := config.FindLocalConfig(ctx, start)
+	resolved, err := pathresolve.EvalSymlinks(start)
 	if err != nil {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	}
-	if ok {
-		local, err := config.ReadLocalConfig(root)
+	for _, path := range []string{start, resolved} {
+		root, _, ok, err := config.FindLocalConfig(ctx, path)
 		if err != nil {
 			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 		}
-		if local.Server.URL != "" || local.Server.Daemon != "" {
-			return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
+		if ok {
+			local, err := config.ReadLocalConfig(root)
+			if err != nil {
+				return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+			}
+			if local.Server.URL != "" || local.Server.Daemon != "" {
+				return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
+			}
 		}
 	}
 	catalog, err := config.ReadDaemonCatalogAndAuthPolicy()
@@ -924,7 +931,7 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 			return nil, false, api.NewError(500, "internal", "alias resolver returned no project", "", nil)
 		}
 		if cfgFile.Project.Name != "" && body.Project.Name != cfgFile.Project.Name {
-			if err := config.WriteProjectConfig(disc.WorkspaceRoot, body.Project.Name); err != nil {
+			if err := config.RepairProjectConfig(disc.WorkspaceRoot, body.Project.Name); err != nil {
 				return nil, false, internalAPIError(err)
 			}
 		}

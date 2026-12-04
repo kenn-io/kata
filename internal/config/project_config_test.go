@@ -57,6 +57,20 @@ func TestWriteProjectConfigRejectsSymlink(t *testing.T) {
 	}
 }
 
+func TestRepairProjectConfigRejectsOutsideWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	target := filepath.Join(t.TempDir(), "binding.toml")
+	original := []byte("version = 1\n[project]\nname = \"old\"\n")
+	require.NoError(t, os.WriteFile(target, original, 0o600))
+	if err := os.Symlink(target, filepath.Join(workspace, config.ProjectConfigFilename)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	require.Error(t, config.RepairProjectConfig(workspace, "new"))
+	got, err := os.ReadFile(target) //nolint:gosec // The target is a temporary test fixture.
+	require.NoError(t, err)
+	assert.Equal(t, original, got)
+}
+
 func TestReadProjectConfig_Roundtrip(t *testing.T) {
 	dir := setupKataProjectDir(t, `version = 1
 

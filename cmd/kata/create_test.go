@@ -728,6 +728,25 @@ func TestResolveProjectID_RewritesStaleKataToml(t *testing.T) {
 		"stale .kata.toml must be rewritten to the daemon's canonical project name")
 }
 
+func TestResolveProjectID_RewritesSymlinkedKataToml(t *testing.T) {
+	resetFlags(t)
+	dir := testfix.InitGitRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "binding.toml"), []byte("version = 1\n[project]\nname = \"old\"\n"), 0o600))
+	if err := os.Symlink("binding.toml", filepath.Join(dir, config.ProjectConfigFilename)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"project":{"id":42,"name":"new"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	_, err := resolveProjectID(t.Context(), srv.URL, dir)
+	require.NoError(t, err)
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "new", cfg.Project.Name)
+}
+
 // GH #640: capture the wire body so absent priority is distinct from zero.
 func TestCreateDefaultPriorityRequest(t *testing.T) {
 	cases := []struct {

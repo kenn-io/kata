@@ -1570,6 +1570,24 @@ func TestClient_ResolveProject_RewritesStaleKataToml(t *testing.T) {
 		"stale .kata.toml must be rewritten to the daemon's canonical name")
 }
 
+func TestClient_ResolveProject_RewritesSymlinkedKataToml(t *testing.T) {
+	dir := testfix.InitGitRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "binding.toml"), []byte("version = 1\n[project]\nname = \"old\"\n"), 0o600))
+	if err := os.Symlink("binding.toml", filepath.Join(dir, config.ProjectConfigFilename)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"project":{"id":42,"name":"new"}}`))
+	}))
+	defer srv.Close()
+	_, err := NewClient(srv.URL, srv.Client()).ResolveProject(t.Context(), dir)
+	require.NoError(t, err)
+	cfg, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "new", cfg.Project.Name)
+}
+
 func TestTelemetrySkipsLocalDaemonRecovery(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	var refreshed bool
