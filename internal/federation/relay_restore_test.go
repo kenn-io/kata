@@ -631,6 +631,66 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 	}
 }
 
+func TestRelayRestoreForwardsReissuedReceipt(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			author := newRelayMatrixNode(t, backend, "author-member")
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			child := newRelayMatrixNode(t, backend, "child-member")
+			enrollRelayMatrixReplica(t, root, author, "author-project", true)
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, author)
+			syncRelayMatrixNode(t, relay)
+			enrollRelayMatrixReplica(t, relay, child, "child-project", true)
+			syncRelayMatrixNode(t, child)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			first, event, err := author.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.project.ID, Title: "Retained edit", Author: author.account})
+			require.NoError(t, err)
+			for _, node := range []*relayMatrixNode{author, relay, child} {
+				syncRelayMatrixNode(t, node)
+			}
+			childBinding, err := child.store.FederationBindingByProject(ctx, child.project.ID)
+			require.NoError(t, err)
+			queryer := relay.store.(interface {
+				QueryRowContext(context.Context, string, ...any) *sql.Row
+			})
+			var original string
+			require.NoError(t, queryer.QueryRowContext(ctx, `SELECT envelope FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND source_uid=$3`, childBinding.RelayConfig.BindingUID, db.RelayStreamReceipt, event.UID).Scan(&original))
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			_, _, err = restored.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "New root edit", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, child)
+			_, _, err = author.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.project.ID, Title: "Trigger recovery", Author: author.account})
+			require.NoError(t, err)
+			binding, err := author.store.FederationBindingByProject(ctx, author.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, author.store, binding, author.credential), "root hub lost")
+			for _, node := range []*relayMatrixNode{author, relay, child} {
+				syncRelayMatrixNode(t, node)
+			}
+			proof, err := child.store.EntityAttribution(ctx, root.project.UID, "issue", first.UID)
+			require.NoError(t, err)
+			require.Equal(t, event.Actor, proof.SourceActor)
+			pin, err := child.store.RootAuthority(ctx, root.project.UID)
+			require.NoError(t, err)
+			require.NoError(t, db.VerifyRootReceipt(pin, proof))
+			require.NoError(t, relay.store.ApplyUpstreamAttribution(ctx, pin, proof))
+			var retained string
+			var count int
+			require.NoError(t, queryer.QueryRowContext(ctx, `SELECT envelope FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND source_uid=$3`, childBinding.RelayConfig.BindingUID, db.RelayStreamReceipt, event.UID).Scan(&retained))
+			require.Equal(t, original, retained)
+			require.NoError(t, queryer.QueryRowContext(ctx, `SELECT count(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND (source_uid=$3 OR source_uid LIKE $4)`, childBinding.RelayConfig.BindingUID, db.RelayStreamReceipt, event.UID, event.UID+":%").Scan(&count))
+			require.Equal(t, 2, count)
+		})
+	}
+}
+
 func relayRestoreMeta(t *testing.T, store db.Storage, key string) string {
 	t.Helper()
 	for record, err := range store.ExportMeta(t.Context()) {

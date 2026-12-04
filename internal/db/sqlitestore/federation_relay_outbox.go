@@ -1,6 +1,7 @@
 package sqlitestore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
@@ -377,6 +378,7 @@ func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, p
 		}
 	}
 	baseSourceUID := sourceUID
+grantLoop:
 	for _, grant := range grants {
 		if slices.Contains(path, grant.SpokeInstanceUID) {
 			continue
@@ -397,14 +399,17 @@ func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, p
 			}
 		}
 		var id int64
-		if _, err := tx.ExecContext(ctx, `INSERT INTO federation_relay_outbox(project_uid,binding_uid,stream,reset_epoch,source_uid,source_hash,envelope) VALUES(?,?,?,?,?,?,'') ON CONFLICT(binding_uid,stream,reset_epoch,source_uid) DO NOTHING`, projectUID, grant.RelayBindingUID, stream, grant.RelayResetEpoch, sourceUID, sourceHash); err != nil {
-			return err
-		}
-		var retained string
-		if err := tx.QueryRowContext(ctx, `SELECT id,envelope FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND source_uid=?`, grant.RelayBindingUID, stream, grant.RelayResetEpoch, sourceUID).Scan(&id, &retained); err != nil {
-			return err
-		}
-		if retained != "" {
+		for {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO federation_relay_outbox(project_uid,binding_uid,stream,reset_epoch,source_uid,source_hash,envelope) VALUES(?,?,?,?,?,?,'') ON CONFLICT(binding_uid,stream,reset_epoch,source_uid) DO NOTHING`, projectUID, grant.RelayBindingUID, stream, grant.RelayResetEpoch, sourceUID, sourceHash); err != nil {
+				return err
+			}
+			var retained string
+			if err := tx.QueryRowContext(ctx, `SELECT id,envelope FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND source_uid=?`, grant.RelayBindingUID, stream, grant.RelayResetEpoch, sourceUID).Scan(&id, &retained); err != nil {
+				return err
+			}
+			if retained == "" {
+				break
+			}
 			var old db.RelayEnvelope
 			if err := json.Unmarshal([]byte(retained), &old); err != nil {
 				return err
@@ -412,7 +417,21 @@ func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, p
 			if old.SourceHash != sourceHash {
 				return fmt.Errorf("conflicting relay source %s", sourceUID)
 			}
-			continue
+			if stream != db.RelayStreamReceipt || bytes.Equal(old.Body, body) {
+				continue grantLoop
+			}
+			var receipt db.AttributionReceipt
+			if err := json.Unmarshal(body, &receipt); err != nil {
+				return err
+			}
+			revisionUID, err := db.RelayReceiptRevisionUID(receipt)
+			if err != nil {
+				return err
+			}
+			if sourceUID == revisionUID {
+				return fmt.Errorf("conflicting relay receipt %s", sourceUID)
+			}
+			sourceUID = revisionUID
 		}
 		authority := db.RelayHopAuthority{BindingUID: grant.RelayBindingUID, ProjectUID: projectUID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: instanceUID, ReceiverInstanceUID: grant.SpokeInstanceUID, Epoch: grant.RelayResetEpoch}
 		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: id, Stream: stream, Path: path, SourceUID: sourceUID, SourceHash: sourceHash, Body: body})

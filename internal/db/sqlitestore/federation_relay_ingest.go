@@ -229,7 +229,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err := json.Unmarshal(envelope.Body, &receipt, json.RejectUnknownMembers(true)); err != nil {
 					return fmt.Errorf("%w: invalid relay receipt", db.ErrFederationIngestValidation)
 				}
-				if receipt.ProjectUID != projectUID || receipt.EventUID != envelope.SourceUID || receipt.ContentHash != envelope.SourceHash {
+				if receipt.ProjectUID != projectUID || !db.ValidRelayReceiptSourceUID(envelope.SourceUID, receipt) || receipt.ContentHash != envelope.SourceHash {
 					return fmt.Errorf("%w: relay receipt differs from hop commitment", db.ErrFederationIngestValidation)
 				}
 				historical, err := rootPinTx(ctx, tx, projectUID, receipt.KeyID)

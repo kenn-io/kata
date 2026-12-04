@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"database/sql"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,12 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 		require.NoError(t, err)
 		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: proof.EventUID, SourceHash: proof.ContentHash, Body: body})
 		require.NoError(t, err)
+		bad := envelope
+		bad.SourceUID = proof.EventUID + ":" + strings.Repeat("0", 64)
+		bad, err = db.SealRelayEnvelope(bad)
+		require.NoError(t, err)
+		_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{bad}})
+		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 		before, err := store.(db.UIStore).UIEventCursor(ctx)
 		require.NoError(t, err)
 		_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{envelope}})
