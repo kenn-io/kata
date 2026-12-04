@@ -62,7 +62,14 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
-  let setupDetails = $derived(canAdministerDaemon && !requestError && !restartPending && (job?.state === 'failed' || job?.state === 'restart') ? job.error : undefined)
+  let setupDetails = $derived(
+    canAdministerDaemon &&
+      !requestError &&
+      !restartPending &&
+      (job?.state === 'failed' || job?.state === 'restart')
+      ? job.error
+      : undefined,
+  )
   let restarting = $derived(job?.state === 'restart')
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
@@ -297,7 +304,11 @@
             live
             tone="error"
             icon={errorIcon}
-            message={setupDetails ? restarting ? "Couldn't restart the server. Try again." : "Couldn't turn on search by meaning." : failure}
+            message={setupDetails
+              ? restarting
+                ? "Couldn't restart the server. Try again."
+                : "Couldn't turn on search by meaning."
+              : failure}
           />
           {#if setupDetails}
             <Disclosure variant="plain" title="Details" class="search-details">
