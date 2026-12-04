@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -38,12 +39,15 @@ func startMCPEventsForTest(t *testing.T, store db.Storage, events config.MCPEven
 	ctx, cancel := context.WithCancel(t.Context())
 	workers := lifecycle.NewWorkers()
 	cfg := config.DaemonConfig{MCPEvents: events}
-	service, reason := startMCPEvents(ctx, workers, mcpEventsStartup{
+	service, reason := newMCPEvents(ctx, mcpEventsStartup{
 		Config: cfg, KeyPath: keyPath, Store: store,
 		Authority:   daemon.NewMCPEventsAuthority(daemon.ServerConfig{DB: store}),
 		Broadcaster: daemon.NewMCPEventsSubscriber(daemon.NewEventBroadcaster()),
 		Log:         log.New(io.Discard, "", 0),
 	})
+	if service != nil {
+		startWorker(ctx, workers, components.Worker{Name: "mcp-events", Run: service.Run})
+	}
 	stop := func() {
 		cancel()
 		// Cleanup runs after t.Context() is canceled; the join must outlive it.

@@ -93,6 +93,16 @@ components in reverse dependency order and nothing is released before what
 depends on it. The daemon's store closes after everything that reads it, and
 the store owner lock is released after the store.
 
+The daemon and the embedded `kata.Service` run the same background work: hub
+synchronization, the external tracker integrations, the sweepers, semantic
+indexing, and MCP Events delivery. `internal/components` defines each of them
+once as an fx constructor and collects the workers in a value group. A host
+supplies the store, the event publisher, the integrations, and a
+`components.Host` value for what differs between hosts, such as idle admission
+and sync intervals. The daemon logs a worker that fails and keeps running. The
+Service ends its `Run` and returns the failure. A new background worker goes in
+`internal/components` so both hosts get it.
+
 `internal/lifecycle` wraps fx for three cases a process holding a database, a
 file lock, and listeners has to get right:
 

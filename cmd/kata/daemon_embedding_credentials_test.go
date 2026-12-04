@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -95,8 +94,11 @@ func TestEmbeddingCredentialReloadRetriesRejectedBacklog(t *testing.T) {
 	admission := func() (*activity.Lease, bool, <-chan struct{}) {
 		return activity.NewLease(func() { cycles <- struct{}{} }, nil), true, nil
 	}
-	_, idx, health, retry, err := startEmbeddingReconciler(ctx, workers, admission, ec, client, filepath.Join(home, "vectors.db"), store, daemon.NewEventBroadcaster(), log.New(io.Discard, "", 0))
+	idx, err := openEmbeddingVectorIndex(ctx, store, filepath.Join(home, "vectors.db"))
 	require.NoError(t, err)
+	reconciler := newDaemonEmbeddingReconciler(store, idx, client, ec, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), nil), admission)
+	startWorker(ctx, workers, components.Worker{Name: "embeddings", Run: reconciler.Run})
+	health, retry := reconciler.Health, reconciler.RetryNow
 	defer func() {
 		cancel()
 		require.NoError(t, workers.Wait(t.Context()))

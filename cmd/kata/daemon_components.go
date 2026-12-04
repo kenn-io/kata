@@ -13,7 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -24,15 +24,9 @@ import (
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
-	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/mcpevents"
-	"go.kenn.io/kata/internal/notionsync"
-	"go.kenn.io/kata/internal/planesync"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/telemetry"
-	"go.kenn.io/kata/internal/tickticksync"
-	"go.kenn.io/kata/internal/todoistsync"
-	"go.kenn.io/kata/internal/twentysync"
 	"go.kenn.io/kata/internal/vector"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"go.uber.org/fx"
@@ -42,100 +36,112 @@ func provideDaemonConnectors(launch daemonLaunch, life *daemonLifetime) (*rootbr
 	return rootbridge.NewRegistry(life.ctx, launch.startup.Config.Connectors, nil)
 }
 
-// daemonFederation is the hub synchronization this daemon runs.
-type daemonFederation struct {
-	retries      *federation.SyncRetries
-	wakes        *federation.WakeQueue
-	configHealth func() api.FederationConfigHealth
-	// syncOutcome reports each provider's sync result to telemetry.
-	syncOutcome func(provider string, id int64, err error)
+// daemonSyncOutcome reports each sync attempt to telemetry.
+type daemonSyncOutcome func(provider string, id int64, err error)
+
+func provideDaemonSyncOutcome(reporter telemetry.Client) daemonSyncOutcome {
+	return daemon.NewSyncOutcomeObserver(reporter)
 }
 
-func provideDaemonFederation(
-	base daemonBase, publisher daemon.EventPublisher, reporter telemetry.Client, embeddings daemonEmbeddings,
-) daemonFederation {
-	ctx := base.Life.ctx
-	federated := daemonFederation{
-		retries:     federation.NewSyncRetries(),
-		syncOutcome: daemon.NewSyncOutcomeObserver(reporter),
+func provideDaemonFederationCredentials() config.FederationCredentialStore {
+	return config.DefaultFederationCredentialStore()
+}
+
+// provideDaemonHost tells the shared components how this daemon runs them: it
+// stops when idle, reads its timezone from live settings, reports sync
+// outcomes to telemetry, and takes its intervals from the environment.
+func provideDaemonHost(
+	base daemonBase, settings *daemonSettings, outcome daemonSyncOutcome, embeddings daemonEmbeddings,
+) components.Host {
+	return components.Host{
+		Logger:             slog.New(slog.NewTextHandler(base.Log.Writer(), nil)),
+		WorkerError:        func(worker string, err error) { base.Log.Printf("%s: %v", worker, err) },
+		DrainAdmission:     base.Idle.drain,
+		Timezone:           settings.Timezone,
+		SyncOutcome:        outcome,
+		FederationSynced:   embeddings.wake,
+		FederationInterval: federationRunnerInterval(),
+		GitHubSyncInterval: githubSyncRunnerInterval(),
+		SyncRunners:        daemonSyncRunners(),
 	}
-	federated.wakes = startFederationRunner(
-		ctx, base.Workers, base.Idle.drain, base.Store, publisher, base.Log, federated.retries, federated.syncOutcome, embeddings.wake,
-	)
-	federated.configHealth = startFederationConfigReconciler(
-		ctx, base.Workers, base.Idle.drain, base.Launch.startup.Config, base.Store, federated.wakes.WakeAll,
+}
+
+// daemonSyncRunners reads the runner constructors when the daemon is built,
+// so a test that replaces one sees its replacement used.
+func daemonSyncRunners() components.SyncRunners {
+	return components.SyncRunners{
+		GitHub:   newGitHubSyncDaemonRunner,
+		Notion:   newNotionSyncDaemonRunner,
+		Plane:    newPlaneSyncDaemonRunner,
+		Linear:   newLinearSyncDaemonRunner,
+		Twenty:   newTwentySyncDaemonRunner,
+		Todoist:  newTodoistSyncDaemonRunner,
+		TickTick: newTickTickSyncDaemonRunner,
+	}
+}
+
+// runDaemonWorkers launches the shared workers under the daemon's worker
+// group. A worker that fails is logged and the daemon keeps running.
+func runDaemonWorkers(base daemonBase, group components.Workers) {
+	ctx := base.Life.ctx
+	for _, worker := range group.All {
+		base.Workers.Go(worker.Name, func() {
+			if err := worker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				base.Log.Printf("%s: %v", worker.Name, err)
+			}
+		})
+	}
+}
+
+// daemonFederationConfig reports how the daemon's configured hubs and project
+// mappings match what the store holds.
+type daemonFederationConfig struct {
+	health func() api.FederationConfigHealth
+}
+
+func provideDaemonFederationConfig(
+	base daemonBase, publisher daemon.EventPublisher, wakes *federation.WakeQueue,
+) daemonFederationConfig {
+	return daemonFederationConfig{health: startFederationConfigReconciler(
+		base.Life.ctx, base.Workers, base.Idle.drain, base.Launch.startup.Config, base.Store, wakes.WakeAll,
 		func(event db.Event, fork activity.Admission) {
 			publisher.EventFrom(event.ProjectID, event, fork)
 		}, publisher.Reset, base.Log,
-	)
-	return federated
+	)}
 }
 
-// daemonIssueSync holds, for each external tracker, the fetcher the sync
-// handlers call, the progress they report, and the wake for its runner.
-type daemonIssueSync struct {
-	gitHubFetcher  githubsync.Fetcher
-	gitHubProgress *githubsync.ProgressTracker
-	gitHubWake     func()
+// daemonIntegrations are the external trackers this daemon synchronizes with,
+// each with the fetcher its configuration selects.
+type daemonIntegrations struct {
+	fx.Out
 
-	notionFetcher  notionsync.Fetcher
-	notionProgress *issuesync.ProgressTracker
-	notionWake     func()
-
-	planeFetcher  planesync.Fetcher
-	planeProgress *issuesync.ProgressTracker
-	planeWake     func()
-
-	linearFetcher  linearsync.Fetcher
-	linearProgress *issuesync.ProgressTracker
-	linearWake     func()
-
-	twentyFetcher  twentysync.Fetcher
-	twentyProgress *issuesync.ProgressTracker
-	twentyWake     func()
-
-	todoistFetcher  todoistsync.Fetcher
-	todoistProgress *issuesync.ProgressTracker
-	todoistWake     func()
-
-	tickTickFetcher  tickticksync.Fetcher
-	tickTickProgress *issuesync.ProgressTracker
-	tickTickWake     func()
+	GitHub   components.GitHubSync
+	Notion   components.NotionSync
+	Plane    components.PlaneSync
+	Linear   components.LinearSync
+	Twenty   components.TwentySync
+	Todoist  components.TodoistSync
+	TickTick components.TickTickSync
 }
 
-func provideDaemonIssueSync(base daemonBase, publisher daemon.EventPublisher, federated daemonFederation) daemonIssueSync {
-	ctx, workers, drain, store, daemonLog := base.Life.ctx, base.Workers, base.Idle.drain, base.Store, base.Log
-	dcfg := base.Launch.startup.Config
+func provideDaemonIntegrations(launch daemonLaunch, outcome daemonSyncOutcome) daemonIntegrations {
+	dcfg := launch.startup.Config
 	progress := func() *issuesync.ProgressTracker {
 		tracker := issuesync.NewProgressTracker()
-		tracker.OnResult = federated.syncOutcome
+		tracker.OnResult = outcome
 		return tracker
 	}
-	sync := daemonIssueSync{
-		gitHubFetcher:    newConfiguredGitHubSyncFetcher(dcfg.GitHubSync),
-		gitHubProgress:   githubsync.NewProgressTracker(),
-		notionFetcher:    newConfiguredNotionSyncFetcher(dcfg.NotionSync),
-		notionProgress:   progress(),
-		planeFetcher:     newConfiguredPlaneSyncFetcher(dcfg.PlaneSync),
-		planeProgress:    progress(),
-		linearFetcher:    newConfiguredLinearSyncFetcher(dcfg.LinearSync),
-		linearProgress:   progress(),
-		twentyFetcher:    newConfiguredTwentySyncFetcher(dcfg.TwentySync),
-		twentyProgress:   progress(),
-		todoistFetcher:   newConfiguredTodoistSyncFetcher(dcfg.TodoistSync),
-		todoistProgress:  progress(),
-		tickTickFetcher:  newConfiguredTickTickSyncFetcher(dcfg.TickTickSync),
-		tickTickProgress: progress(),
+	gitHubProgress := githubsync.NewProgressTracker()
+	gitHubProgress.OnResult = outcome
+	return daemonIntegrations{
+		GitHub:   components.NewIntegration(dcfg.GitHubSync, newConfiguredGitHubSyncFetcher(dcfg.GitHubSync), gitHubProgress),
+		Notion:   components.NewIntegration(dcfg.NotionSync, newConfiguredNotionSyncFetcher(dcfg.NotionSync), progress()),
+		Plane:    components.NewIntegration(dcfg.PlaneSync, newConfiguredPlaneSyncFetcher(dcfg.PlaneSync), progress()),
+		Linear:   components.NewIntegration(dcfg.LinearSync, newConfiguredLinearSyncFetcher(dcfg.LinearSync), progress()),
+		Twenty:   components.NewIntegration(dcfg.TwentySync, newConfiguredTwentySyncFetcher(dcfg.TwentySync), progress()),
+		Todoist:  components.NewIntegration(dcfg.TodoistSync, newConfiguredTodoistSyncFetcher(dcfg.TodoistSync), progress()),
+		TickTick: components.NewIntegration(dcfg.TickTickSync, newConfiguredTickTickSyncFetcher(dcfg.TickTickSync), progress()),
 	}
-	sync.gitHubProgress.OnResult = federated.syncOutcome
-	sync.gitHubWake = startGitHubSyncRunner(ctx, workers, drain, store, sync.gitHubFetcher, publisher, daemonLog, sync.gitHubProgress)
-	sync.notionWake = startNotionSyncRunner(ctx, workers, drain, store, sync.notionFetcher, publisher, daemonLog, sync.notionProgress)
-	sync.planeWake = startPlaneSyncRunner(ctx, workers, drain, store, sync.planeFetcher, publisher, daemonLog, sync.planeProgress)
-	sync.linearWake = startLinearSyncRunner(ctx, workers, drain, store, sync.linearFetcher, publisher, daemonLog, sync.linearProgress)
-	sync.twentyWake = startTwentySyncRunner(ctx, workers, drain, store, sync.twentyFetcher, publisher, daemonLog, sync.twentyProgress)
-	sync.todoistWake = startTodoistSyncRunner(ctx, workers, drain, store, sync.todoistFetcher, publisher, daemonLog, sync.todoistProgress)
-	sync.tickTickWake = startTickTickSyncRunner(ctx, workers, drain, store, sync.tickTickFetcher, publisher, daemonLog, sync.tickTickProgress)
-	return sync
 }
 
 // daemonExternalRoots is the bridge to connector-owned issue roots.
@@ -228,19 +234,18 @@ func provideDaemonLocalEmbeddingsSetup(base daemonBase, embeddings daemonEmbeddi
 	return setup
 }
 
-// daemonMCPEvents is the MCP Events service. service is nil when Events is
-// off or could not start; disabledReason says which.
+// daemonMCPEvents says why the MCP Events service is nil: disabledReason is
+// empty when Events is off and set when it could not start.
 type daemonMCPEvents struct {
-	service        *mcpevents.Service
 	disabledReason string
 }
 
-func provideDaemonMCPEvents(base daemonBase, broadcaster *daemon.EventBroadcaster) daemonMCPEvents {
+func provideDaemonMCPEvents(base daemonBase, broadcaster *daemon.EventBroadcaster) (daemonMCPEvents, *mcpevents.Service) {
 	startup := base.Launch.startup
-	service, reason := startDaemonMCPEvents(
-		base.Life.ctx, base.Workers, startup.Config, startup.Namespace.DBHash, base.Store, broadcaster, base.Log,
+	service, reason := newDaemonMCPEvents(
+		base.Life.ctx, startup.Config, startup.Namespace.DBHash, base.Store, broadcaster, base.Log,
 	)
-	return daemonMCPEvents{service: service, disabledReason: reason}
+	return daemonMCPEvents{disabledReason: reason}, service
 }
 
 type daemonServerParams struct {
@@ -253,16 +258,15 @@ type daemonServerParams struct {
 	Web           daemonWeb
 	MCP           daemonMCP
 	Signing       *federationsigning.Verifier
-	Broadcaster   *daemon.EventBroadcaster
-	Publisher     daemon.EventPublisher
+	Shared        components.ServerParams
 	Embeddings    daemonEmbeddings
 	Settings      *daemonSettings
-	Federation    daemonFederation
-	IssueSync     daemonIssueSync
+	Federation    daemonFederationConfig
 	Connectors    *rootbridge.Registry
 	ExternalRoots daemonExternalRoots
 	LocalSetup    *localEmbeddingsSetup
 	MCPEvents     daemonMCPEvents
+	MCPEventsSvc  *mcpevents.Service
 }
 
 func provideDaemonServer(in daemonServerParams) (*daemon.Server, error) {
@@ -280,89 +284,45 @@ func provideDaemonServer(in daemonServerParams) (*daemon.Server, error) {
 		slog.Warn(warning)
 	}
 	endpoint := launch.startup.Endpoint
-	sync, publisher := in.IssueSync, in.Publisher
-	srv := daemon.NewServer(daemon.ServerConfig{
-		CronExecution:             dcfg.Cron,
-		LocalEmbeddings:           in.LocalSetup,
-		DaemonSettings:            in.Settings,
-		MCPHandler:                in.MCP.handler,
-		FederationSigning:         in.Signing,
-		FederationSigningRequired: dcfg.Federation.Signing.Required,
-		DB:                        store,
-		RootSigning:               in.RootSigning,
-		LiveDefaultTimezone:       in.Settings.Timezone,
-		StartedAt:                 time.Now().UTC(),
-		Endpoint:                  &endpoint,
-		Hooks:                     in.Hooks,
-		Broadcaster:               in.Broadcaster,
-		MCPEvents:                 in.MCPEvents.service,
-		MCPEventsDisabledReason:   in.MCPEvents.disabledReason,
-		FederationWake:            in.Federation.wakes.WakeAll,
-		FederationWakeProject:     in.Federation.wakes.WakeProject,
-		FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
-		},
-		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
-		},
-		EmbeddingWake:          in.Embeddings.wake,
-		FederationCatalog:      append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
-		WebDaemons:             append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
-		WebSyncHubs:            dcfg.WebSyncHubs(),
-		ActiveWebDaemon:        dcfg.ActiveDaemon,
-		GitHubSyncFetcher:      sync.gitHubFetcher,
-		GitHubSyncConfig:       dcfg.GitHubSync,
-		GitHubSyncWake:         sync.gitHubWake,
-		GitHubSyncProgress:     sync.gitHubProgress,
-		NotionSyncFetcher:      sync.notionFetcher,
-		NotionSyncConfig:       dcfg.NotionSync,
-		NotionSyncWake:         sync.notionWake,
-		NotionSyncProgress:     sync.notionProgress,
-		TickTickSyncFetcher:    sync.tickTickFetcher,
-		TickTickSyncConfig:     dcfg.TickTickSync,
-		TickTickSyncWake:       sync.tickTickWake,
-		TickTickSyncProgress:   sync.tickTickProgress,
-		PlaneSyncFetcher:       sync.planeFetcher,
-		PlaneSyncConfig:        dcfg.PlaneSync,
-		PlaneSyncWake:          sync.planeWake,
-		PlaneSyncProgress:      sync.planeProgress,
-		LinearSyncFetcher:      sync.linearFetcher,
-		LinearSyncConfig:       dcfg.LinearSync,
-		LinearSyncWake:         sync.linearWake,
-		LinearSyncProgress:     sync.linearProgress,
-		TwentySyncFetcher:      sync.twentyFetcher,
-		TwentySyncConfig:       dcfg.TwentySync,
-		TwentySyncWake:         sync.twentyWake,
-		TwentySyncProgress:     sync.twentyProgress,
-		TodoistSyncFetcher:     sync.todoistFetcher,
-		TodoistSyncConfig:      dcfg.TodoistSync,
-		TodoistSyncWake:        sync.todoistWake,
-		TodoistSyncProgress:    sync.todoistProgress,
-		ExternalRootRegistry:   in.Connectors,
-		ExternalRootService:    in.ExternalRoots.service,
-		ExternalRootReconciler: in.ExternalRoots.reconciler,
-		ExternalRootWake:       in.ExternalRoots.wake,
-		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
-		FederationHubClient:    federation.CredentialHTTPClient,
-		CloseThrottle: daemon.CloseThrottlePolicy{
-			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
-			SiblingBurstWindow:  closeThrottleWindow,
-		},
-		Auth:                   dcfg.Auth,
-		WebSessions:            in.Web.sessions,
-		Telemetry:              in.Telemetry,
-		WebHandler:             in.Web.handler,
-		InsecureReadonly:       launch.insecureReadonly,
-		Embedder:               in.Embeddings.embedder,
-		Docbank:                docbank.New(dcfg.Docbank),
-		DocbankFolder:          dcfg.Docbank.Folder,
-		VectorIndex:            in.Embeddings.index,
-		ReconcilerHealth:       in.Embeddings.health,
-		FederationConfigHealth: in.Federation.configHealth,
-		FederationSyncRetry:    in.Federation.retries.FederationSyncRetry,
-		IdleAdmission:          in.Base.Idle.admission,
-		IdleShutdownHealth:     in.Base.Idle.health,
-	})
+	cfg := components.ServerConfig(in.Shared)
+	cfg.CronExecution = dcfg.Cron
+	cfg.LocalEmbeddings = in.LocalSetup
+	cfg.DaemonSettings = in.Settings
+	cfg.MCPHandler = in.MCP.handler
+	cfg.FederationSigning = in.Signing
+	cfg.FederationSigningRequired = dcfg.Federation.Signing.Required
+	cfg.RootSigning = in.RootSigning
+	cfg.LiveDefaultTimezone = in.Settings.Timezone
+	cfg.StartedAt = time.Now().UTC()
+	cfg.Endpoint = &endpoint
+	cfg.Hooks = in.Hooks
+	cfg.MCPEvents = in.MCPEventsSvc
+	cfg.MCPEventsDisabledReason = in.MCPEvents.disabledReason
+	cfg.FederationCatalog = append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...)
+	cfg.WebDaemons = append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...)
+	cfg.WebSyncHubs = dcfg.WebSyncHubs()
+	cfg.ActiveWebDaemon = dcfg.ActiveDaemon
+	cfg.ExternalRootRegistry = in.Connectors
+	cfg.ExternalRootService = in.ExternalRoots.service
+	cfg.ExternalRootReconciler = in.ExternalRoots.reconciler
+	cfg.ExternalRootWake = in.ExternalRoots.wake
+	cfg.CloseThrottle = daemon.CloseThrottlePolicy{
+		SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
+		SiblingBurstWindow:  closeThrottleWindow,
+	}
+	cfg.Auth = dcfg.Auth
+	cfg.WebSessions = in.Web.sessions
+	cfg.Telemetry = in.Telemetry
+	cfg.WebHandler = in.Web.handler
+	cfg.InsecureReadonly = launch.insecureReadonly
+	cfg.Embedder = in.Embeddings.embedder
+	cfg.Docbank = docbank.New(dcfg.Docbank)
+	cfg.DocbankFolder = dcfg.Docbank.Folder
+	cfg.VectorIndex = in.Embeddings.index
+	cfg.FederationConfigHealth = in.Federation.health
+	cfg.IdleAdmission = in.Base.Idle.admission
+	cfg.IdleShutdownHealth = in.Base.Idle.health
+	srv := daemon.NewServer(cfg)
 	closeOnStop(in.Lifecycle, srv.Close)
 	return srv, nil
 }

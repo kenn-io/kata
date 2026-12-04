@@ -141,9 +141,9 @@ func TestServiceMCPEventsWithoutAKeyProviderDisablesOnlyEvents(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
-	require.NotNil(t, service.mcpEvents)
-	assert.False(t, service.mcpEvents.Availability().Enabled)
-	assert.Equal(t, mcpevents.ReasonNotConfigured, service.mcpEvents.Availability().Reason)
+	require.NotNil(t, service.workers.MCPEvents)
+	assert.False(t, service.workers.MCPEvents.Availability().Enabled)
+	assert.Equal(t, mcpevents.ReasonNotConfigured, service.workers.MCPEvents.Availability().Reason)
 
 	status, raw := embeddedEventsCall(t, service, http.MethodGet, "/api/v1/mcp-events/subscriptions", nil)
 	require.Equal(t, http.StatusOK, status, string(raw))
@@ -182,7 +182,7 @@ func TestServiceMCPEventsDisabledInConfigServesNoEvents(t *testing.T) {
 	service, err := New(t.Context(), Config{DSN: filepath.Join(t.TempDir(), "service.db"), Auth: AuthConfig{Token: embeddedEventsToken}})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
-	assert.Nil(t, service.mcpEvents)
+	assert.Nil(t, service.workers.MCPEvents)
 	status, raw := embeddedEventsCall(t, service, http.MethodGet, "/api/v1/mcp-events/subscriptions", nil)
 	require.Equal(t, http.StatusOK, status, string(raw))
 	assert.Contains(t, string(raw), `"enabled":false`)
@@ -200,14 +200,14 @@ func TestServiceMCPEventsDeliversUnderTheWorkerTransactionFence(t *testing.T) {
 	}, serviceDeps{mcpEventsWebhook: receiver.webhook})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
-	require.True(t, service.mcpEvents.Availability().Enabled, service.mcpEvents.Availability().Reason)
+	require.True(t, service.workers.MCPEvents.Availability().Enabled, service.workers.MCPEvents.Availability().Reason)
 	// Only the Events worker receives this wrapper. Other background workers
 	// cannot satisfy the context observations on its claim and delivery writes.
-	observed := &eventsWorkerContextStore{Storage: service.store}
-	service.mcpEvents = newMCPEventsService(t.Context(), MCPEventsConfig{Enabled: true, Key: key},
+	observed := &eventsWorkerContextStore{Storage: service.workers.Store}
+	service.workers.MCPEvents = newMCPEventsService(t.Context(), MCPEventsConfig{Enabled: true, Key: key},
 		daemon.ServerConfig{DB: observed, Auth: config.AuthConfig{Token: embeddedEventsToken}},
-		service.broadcaster, receiver.webhook, service.logger)
-	require.True(t, service.mcpEvents.Availability().Enabled, service.mcpEvents.Availability().Reason)
+		service.workers.Broadcaster, receiver.webhook, service.workers.Host.Logger)
+	require.True(t, service.workers.MCPEvents.Availability().Enabled, service.workers.MCPEvents.Availability().Reason)
 
 	status, raw := embeddedEventsCall(t, service, http.MethodPost, "/api/v1/mcp-events/subscribe", map[string]any{
 		"name":      mcpevents.EventName,
@@ -218,18 +218,18 @@ func TestServiceMCPEventsDeliversUnderTheWorkerTransactionFence(t *testing.T) {
 
 	// Seed both events before starting the worker so a project-catalog ping
 	// cannot arrive before the scan marks the issue notification.
-	project, err := service.store.CreateProject(ctx, "example-project")
+	project, err := service.workers.Store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	notify, err := json.Marshal(notification.Value{From: "coordinator", Message: "please review"})
 	require.NoError(t, err)
-	_, event, err := service.store.CreateIssue(ctx, db.CreateIssueParams{
+	_, event, err := service.workers.Store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Review", Author: "coordinator",
 		Metadata: map[string]json.RawMessage{notification.MetadataKey("example-user"): notify},
 	})
 	require.NoError(t, err)
 	runDone := make(chan error, 1)
 	go func() { runDone <- service.Run(ctx) }()
-	service.publishWorkerEvents(project.ID, []db.Event{event})
+	service.workers.Publisher.Events(project.ID, []db.Event{event})
 
 	var delivered eventsDelivery
 	//nolint:kennlint // deadlinetest: Native database and HTTP worker progress requires real I/O; bounded polling observes retained state.

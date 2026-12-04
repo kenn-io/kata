@@ -69,15 +69,15 @@ func TestServiceTickTickScheduledProgress(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	require.Equal(t, "EXAMPLE_TICKTICK_TOKEN", resolved.TokenEnv)
-	p, err := s.store.CreateProject(ctx, "example-project")
+	p, err := s.workers.Store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, ticktickRuntimePost(t.Context(), p.ID, "enable", strings.NewReader(`{"config":{"project_id":"project-1"}}`)))
 	require.Equal(t, 200, w.Code, w.Body.String())
-	sub := s.broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
+	sub := s.workers.Broadcaster.Subscribe(daemon.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
-	record := &runtimeNotionRecordingStore{Storage: s.store, recorded: make(chan db.IssueSyncStatus, 1)}
-	s.store = record
+	record := &runtimeNotionRecordingStore{Storage: s.workers.Store, recorded: make(chan db.IssueSyncStatus, 1)}
+	s.workers.Store = record
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- s.Run(runCtx) }()
@@ -108,7 +108,7 @@ func TestServiceTickTickConfigAndExplicitCredentials(t *testing.T) {
 	s, err := New(t.Context(), Config{DSN: filepath.Join(t.TempDir(), "service.db"), Auth: AuthConfig{TrustCallerAuthentication: true}, TickTickSync: TickTickSyncConfig{TokenEnv: "EXAMPLE_TICKTICK_TOKEN"}})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, s.Close()) }()
-	p, err := s.store.CreateProject(t.Context(), "example-project")
+	p, err := s.workers.Store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, ticktickRuntimePost(t.Context(), p.ID, "enable", strings.NewReader(`{"config":{"project_id":"project-1"}}`)))

@@ -105,7 +105,7 @@ func (s *Service) createFederationEnrollment(
 	if !found {
 		return CreatedFederationEnrollment{}, ErrProjectNotFound
 	}
-	created, err := s.store.CreateProjectFederationEnrollment(callCtx, db.CreateFederationEnrollmentParams{
+	created, err := s.workers.Store.CreateProjectFederationEnrollment(callCtx, db.CreateFederationEnrollmentParams{
 		Token:                        token,
 		SpokeInstanceUID:             spec.SpokeInstanceUID,
 		ProjectID:                    &project.ID,
@@ -150,7 +150,7 @@ func (s *Service) ListFederationEnrollments(
 	if !found {
 		return nil, ErrProjectNotFound
 	}
-	enrollments, err := s.store.ListProjectFederationEnrollments(callCtx, project.ID)
+	enrollments, err := s.workers.Store.ListProjectFederationEnrollments(callCtx, project.ID)
 	if err != nil {
 		return nil, fmt.Errorf("kata: list federation enrollments: %w", err)
 	}
@@ -185,7 +185,7 @@ func (s *Service) FindActiveFederationEnrollment(
 	if !found {
 		return FederationEnrollment{}, false, ErrProjectNotFound
 	}
-	enrollment, err := s.store.FindActiveFederationEnrollment(
+	enrollment, err := s.workers.Store.FindActiveFederationEnrollment(
 		callCtx,
 		db.ActiveFederationEnrollmentParams{
 			ProjectID:                    project.ID,
@@ -242,7 +242,7 @@ func (s *Service) RevokeFederationEnrollment(
 	if enrollment.RevokedAt != nil {
 		return nil
 	}
-	if err := s.store.RevokeFederationEnrollment(callCtx, enrollmentID); err != nil {
+	if err := s.workers.Store.RevokeFederationEnrollment(callCtx, enrollmentID); err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			return ErrFederationEnrollmentNotFound
 		}
@@ -281,7 +281,7 @@ func (s *Service) projectFederationEnrollment(
 	projectID int64,
 	enrollmentID int64,
 ) (db.FederationEnrollment, bool, error) {
-	enrollments, err := s.store.ListProjectFederationEnrollments(ctx, projectID)
+	enrollments, err := s.workers.Store.ListProjectFederationEnrollments(ctx, projectID)
 	if err != nil {
 		return db.FederationEnrollment{}, false, err
 	}

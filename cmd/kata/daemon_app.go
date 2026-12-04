@@ -17,12 +17,14 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/lifecycle"
@@ -122,21 +124,28 @@ var daemonComponents = fx.Options(
 		provideDaemonEvents,
 		provideDaemonEmbeddings,
 		provideDaemonSettings,
-		provideDaemonFederation,
-		provideDaemonIssueSync,
+		provideDaemonSyncOutcome,
+		provideDaemonFederationCredentials,
+		provideDaemonHost,
+		provideDaemonFederationConfig,
+		provideDaemonIntegrations,
 		provideDaemonExternalRoots,
 		provideDaemonLocalEmbeddingsSetup,
 		provideDaemonMCPEvents,
 		provideDaemonServer,
 		provideDaemonBindings,
 	),
+	// The parts the embedded Service runs too.
+	components.Federation,
+	components.SyncWorkers,
+	components.IndexWorkers,
 	// Each of these builds what it needs and then registers its workers and
 	// hooks. serveDaemon is last: its start hook must follow every component,
 	// and its stop hook must run before any of theirs.
 	fx.Invoke(
 		startDaemonTelemetry,
 		watchDaemonSignals,
-		startDaemonSweepers,
+		runDaemonWorkers,
 		serveDaemon,
 	),
 )
@@ -481,32 +490,49 @@ type daemonEmbeddings struct {
 	config   config.EmbeddingsConfig
 	embedder *embedding.Client
 	index    *vector.Index
-	health   func() daemon.ReconcilerHealth
 	wake     func()
 }
 
-func provideDaemonEmbeddings(base daemonBase, broadcaster *daemon.EventBroadcaster, publisher daemon.EventPublisher, lc fx.Lifecycle) (daemonEmbeddings, error) {
+// provideDaemonEmbeddings opens the vector index for the embedding client the
+// preflight validated and builds the reconciler that keeps it current. The
+// reconciler is nil when embeddings are off.
+func provideDaemonEmbeddings(base daemonBase, publisher daemon.EventPublisher, lc fx.Lifecycle) (daemonEmbeddings, *daemon.Reconciler, error) {
 	startup := base.Launch.startup
 	if startup.ChoiceErr != nil {
 		base.Log.Printf("shared embeddings choice: %v", startup.ChoiceErr)
 	}
 	embeddings := daemonEmbeddings{config: startup.Config.Search.Embeddings}
-	var err error
-	embeddings.embedder, embeddings.index, embeddings.health, embeddings.wake, err = startEmbeddingReconciler(
-		base.Life.ctx, base.Workers, base.Idle.drain, embeddings.config, startup.Embedder, startup.VectorsPath,
-		base.Store, broadcaster, base.Log, publisher,
-	)
+	if startup.Embedder == nil {
+		return embeddings, nil, nil
+	}
+	index, err := openEmbeddingVectorIndex(base.Life.ctx, base.Store, startup.VectorsPath)
 	if err != nil {
+		err = fmt.Errorf("embedding index: %w", err)
 		if embeddings.config == startup.SavedEmbedding {
-			return daemonEmbeddings{}, err
+			return daemonEmbeddings{}, nil, err
 		}
 		base.Log.Printf("shared embeddings choice: %v", err)
 		embeddings.config = startup.SavedEmbedding
+		return embeddings, nil, nil
 	}
-	if embeddings.index != nil {
-		closeOnStop(lc, embeddings.index.Close)
-	}
-	return embeddings, nil
+	closeOnStop(lc, index.Close)
+	reconciler := newDaemonEmbeddingReconciler(base.Store, index, startup.Embedder, embeddings.config, publisher, base.Idle.drain)
+	embeddings.embedder, embeddings.index, embeddings.wake = startup.Embedder, index, reconciler.RetryNow
+	return embeddings, reconciler, nil
+}
+
+// newDaemonEmbeddingReconciler builds the reconciler and queues its first
+// pass, which backfills issues that have no embedding yet.
+func newDaemonEmbeddingReconciler(
+	store db.Storage, index *vector.Index, embedder *embedding.Client, ec config.EmbeddingsConfig,
+	publisher daemon.EventPublisher, drain activity.WaitableAdmission,
+) *daemon.Reconciler {
+	reconciler := daemon.NewConfiguredEmbeddingReconciler(
+		store, index, embedder, ec, publisher, drain, config.DefaultFederationCredentialStore(),
+		federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, nil,
+	)
+	reconciler.Wake()
+	return reconciler
 }
 
 // stopOnPlatformCleanup detaches a platform signal source when the daemon
@@ -571,13 +597,6 @@ func provideDaemonSettings(base daemonBase, embeddings daemonEmbeddings) (*daemo
 		return nil, err
 	}
 	return settings, nil
-}
-
-func startDaemonSweepers(base daemonBase, publisher daemon.EventPublisher, settings *daemonSettings) {
-	startDueNotificationSweeper(
-		base.Life.ctx, base.Workers, base.Idle.drain, base.Store, publisher, settings.Timezone, base.Log,
-	)
-	startAssignmentSweeper(base.Life.ctx, base.Workers, base.Idle.drain, base.Store, publisher, base.Log)
 }
 
 // daemonBindings are the listeners the daemon serves and the request policy

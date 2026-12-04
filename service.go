@@ -20,10 +20,10 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/linearsync"
@@ -270,26 +270,12 @@ type serviceDeps struct {
 
 // Service is a mountable Kata HTTP application and its owned lifecycle.
 type Service struct {
-	store                  db.Storage
-	embeddingReconciler    *daemon.Reconciler
-	server                 *daemon.Server
-	broadcaster            *daemon.EventBroadcaster
-	publish                daemon.EventPublisher
-	federationWake         *federation.WakeQueue
-	federationRetries      *federation.SyncRetries
-	gitHubSync             gitHubIssueSync
-	notionSync             notionIssueSync
-	planeSync              planeIssueSync
-	linearSync             linearIssueSync
-	twentySync             twentyIssueSync
-	todoistSync            todoistIssueSync
-	tickTickSync           tickTickIssueSync
-	federationCredentials  config.FederationCredentialStore
-	logger                 *slog.Logger
-	defaultTimezone        string
+	server *daemon.Server
+	// workers holds the store, the event publisher, and everything else each
+	// Run builds its background workers from.
+	workers                serviceWorkerComponents
 	hostAccessEnabled      bool
 	workerTransactionFence TransactionFence
-	mcpEvents              *mcpevents.Service
 	// lifetimeCtx ends in-flight handlers and host calls; the service's fx
 	// application cancels it first when Close stops it.
 	lifetimeCtx context.Context
@@ -623,17 +609,20 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 		s.mu.Unlock()
 	}()
 
-	var workers []namedWorker
+	selected := components.IndexWorkers
 	if selection == allWorkers {
-		workers = s.serviceWorkers()
+		selected = fx.Options(components.SyncWorkers, components.IndexWorkers)
 	}
-	if s.embeddingReconciler != nil {
-		workers = append(workers, namedWorker{name: "embeddings", run: s.embeddingReconciler.Run})
-	}
-	workerErrs := make(chan error, len(workers))
-	app, err := lifecycle.New(ctx, nil, fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner) {
-		s.attachRun(runCtx, lc, shutdown, fence, workers, workerErrs)
-	}))
+	var workerCount int
+	var workerErrs <-chan error
+	app, err := lifecycle.New(ctx, nil,
+		fx.Provide(func() serviceWorkerComponents { return s.workers }),
+		selected,
+		fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner, workers components.Workers) {
+			workerCount = len(workers.All)
+			workerErrs = attachRun(runCtx, lc, shutdown, fence, workers.All)
+		}),
+	)
 	if err != nil {
 		return err
 	}
@@ -644,7 +633,7 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 	}
 
 	var stop runStop
-	workerResults := make([]error, 0, len(workers))
+	workerResults := make([]error, 0, workerCount)
 	select {
 	case <-runCtx.Done():
 		stop = runStop{reason: stopContextDone, err: runCtx.Err()}
@@ -663,7 +652,7 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 	// Stopping begins the fence's unwind and joins every goroutine; workers
 	// have no deadline to stop, as before.
 	stopErr := app.Stop(context.WithoutCancel(ctx))
-	for len(workerResults) < len(workers) {
+	for len(workerResults) < workerCount {
 		workerResults = append(workerResults, <-workerErrs)
 	}
 	// A fence rejection cancels the run, so the select above sees it as
@@ -678,198 +667,31 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 	return result
 }
 
-// attachRun registers one Run's goroutines with that run's fx application.
-// Any worker that returns requests shutdown, which ends the run. Stopping runs
-// the hooks newest first: begin the fence's unwind, which cancels runCtx; join
-// every goroutine; then drop the embedding subscription.
-func (s *Service) attachRun(
+// attachRun registers one Run's workers with that run's fx application and
+// returns the channel each reports its result on. Any worker that returns
+// requests shutdown, which ends the run. Stopping runs the hooks newest first:
+// begin the fence's unwind, which cancels runCtx, then join every worker.
+func attachRun(
 	runCtx context.Context,
 	lc fx.Lifecycle,
 	shutdown fx.Shutdowner,
 	fence *fenceRecorder,
-	workers []namedWorker,
-	workerErrs chan<- error,
-) {
+	workers []components.Worker,
+) <-chan error {
+	workerErrs := make(chan error, len(workers))
 	group := lifecycle.NewWorkers()
 	group.Hold()
-	forwardFederationWakes := daemon.SubscribeFederationWakes(s.broadcaster, s.store, s.federationWake.WakeProject, s.federationWake.WakeAll)
-	group.Go("federation-wake", func() { forwardFederationWakes(runCtx) })
-	embeddingSub := s.broadcaster.Subscribe(daemon.SubFilter{})
-	lc.Append(fx.StopHook(embeddingSub.Unsub))
-	group.Go("embedding-wake", func() { s.forwardEmbeddingWakes(runCtx, embeddingSub.Ch) })
 	for _, worker := range workers {
-		group.Go(worker.name, func() {
-			err := worker.run(runCtx)
-			workerErrs <- worker.result(err, runCtx.Err())
+		group.Go(worker.Name, func() {
+			err := worker.Run(runCtx)
+			workerErrs <- workerResult(worker.Name, err, runCtx.Err())
 			// The run's shutdowner never fails.
 			_ = shutdown.Shutdown()
 		})
 	}
 	group.Attach(lc)
 	lc.Append(fx.StopHook(fence.beginUnwind))
-}
-
-// forwardEmbeddingWakes wakes the reconciler for every event until ctx ends
-// or the subscription closes.
-func (s *Service) forwardEmbeddingWakes(ctx context.Context, events <-chan daemon.StreamMsg) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case msg, ok := <-events:
-			if !ok {
-				return
-			}
-			if msg.Kind == daemon.StreamKindEvent && s.embeddingReconciler != nil {
-				s.embeddingReconciler.Wake()
-			}
-		}
-	}
-}
-
-func (s *Service) serviceWorkers() []namedWorker {
-	runner := &federation.Runner{
-		DB:          s.store,
-		Credentials: s.federationCredentials,
-		Interval:    30 * time.Second,
-		Wake:        s.federationWake,
-		Retries:     s.federationRetries,
-		OnError: func(err error) {
-			s.logger.Error("kata federation worker", "err", err)
-		},
-		OnPulledEvents: func(projectID int64, events []db.Event) {
-			s.publishWorkerEvents(projectID, events)
-		},
-	}
-	gitHubSyncRunner := githubsync.NewRunner(githubsync.RunnerConfig{
-		Progress: s.gitHubSync.progress,
-		Store:    s.store,
-		Fetcher:  s.gitHubSync.fetcher,
-		Logger:   s.logger,
-		Interval: 5 * time.Minute,
-		Wake:     s.gitHubSync.wake,
-		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
-			s.publishWorkerEvents(projectID, events)
-			return nil
-		},
-	})
-	notionSyncRunner := notionsync.NewRunner(notionsync.RunnerConfig{
-		Progress: s.notionSync.progress,
-		Store:    s.store,
-		Fetcher:  s.notionSync.fetcher,
-		Logger:   s.logger,
-		Interval: 30 * time.Second,
-		Wake:     s.notionSync.wake,
-		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
-			s.publishWorkerEvents(projectID, events)
-			return nil
-		},
-	})
-	planeSyncRunner := planesync.NewRunner(planesync.RunnerConfig{
-		Progress: s.planeSync.progress,
-		Store:    s.store,
-		Fetcher:  s.planeSync.fetcher,
-		Logger:   s.logger,
-		Interval: 30 * time.Second,
-		Wake:     s.planeSync.wake,
-		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
-			s.publishWorkerEvents(projectID, events)
-			return nil
-		},
-	})
-	linearSyncRunner := linearsync.NewRunner(linearsync.RunnerConfig{
-		Progress: s.linearSync.progress,
-		Store:    s.store,
-		Fetcher:  s.linearSync.fetcher,
-		Logger:   s.logger,
-		Interval: 30 * time.Second,
-		Wake:     s.linearSync.wake,
-		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
-			s.publishWorkerEvents(projectID, events)
-			return nil
-		},
-	})
-	twentySyncRunner := twentysync.NewRunner(twentysync.RunnerConfig{
-		Progress: s.twentySync.progress,
-		Store:    s.store,
-		Fetcher:  s.twentySync.fetcher,
-		Logger:   s.logger,
-		Interval: 30 * time.Second,
-		Wake:     s.twentySync.wake,
-		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
-			s.publishWorkerEvents(projectID, events)
-			return nil
-		},
-	})
-	todoistSyncRunner := todoistsync.NewRunner(todoistsync.RunnerConfig{
-		Progress: s.todoistSync.progress,
-		Store:    s.store,
-		Fetcher:  s.todoistSync.fetcher,
-		Logger:   s.logger,
-		Interval: 30 * time.Second,
-		Wake:     s.todoistSync.wake,
-		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
-			s.publishWorkerEvents(projectID, events)
-			return nil
-		},
-	})
-	tickTickSyncRunner := tickticksync.NewRunner(tickticksync.RunnerConfig{
-		Progress: s.tickTickSync.progress,
-		Store:    s.store,
-		Fetcher:  s.tickTickSync.fetcher,
-		Logger:   s.logger,
-		Interval: 30 * time.Second,
-		Wake:     s.tickTickSync.wake,
-		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
-			s.publishWorkerEvents(projectID, events)
-			return nil
-		},
-	})
-	sweeper := daemon.NewTimedClaimSweeper(s.store, s.publish)
-	sweeper.OnError = func(err error) {
-		s.logger.Error("kata timed-claim worker", "err", err)
-	}
-	dueNotificationSweeper := daemon.NewDueNotificationSweeper(s.store, s.publish, s.defaultTimezone)
-	dueNotificationSweeper.OnError = func(err error) {
-		s.logger.Error("kata due-notification worker", "err", err)
-	}
-	assignmentSweeper := daemon.NewAssignmentSweeper(s.store, s.publish)
-	assignmentSweeper.OnError = func(err error) {
-		s.logger.Error("kata assignment-expiry worker", "err", err)
-	}
-	workers := []namedWorker{
-		{name: "federation", run: runner.Run},
-		{name: "github-sync", run: gitHubSyncRunner.Run},
-		{name: "notion-sync", run: notionSyncRunner.Run},
-		{name: "plane-sync", run: planeSyncRunner.Run},
-		{name: "linear-sync", run: linearSyncRunner.Run},
-		{name: "twenty-sync", run: twentySyncRunner.Run},
-		{name: "todoist-sync", run: todoistSyncRunner.Run},
-		{name: "ticktick-sync", run: tickTickSyncRunner.Run},
-		{name: "timed-claim", run: sweeper.Run},
-		{name: "due-notification", run: dueNotificationSweeper.Run},
-		{name: "assignment-expiry", run: assignmentSweeper.Run},
-	}
-	// A disabled Events service has nothing to run, and a worker that returns
-	// early would end Run, so it joins the list only when it can deliver.
-	if s.mcpEvents != nil && s.mcpEvents.Availability().Enabled {
-		workers = append(workers, namedWorker{name: "mcp-events", run: s.mcpEvents.Run})
-	}
-	return workers
-}
-
-// publishWorkerEvents fans a background worker's events out to both event
-// surfaces. Workers route through here so none can grow its own
-// half-wired copy of the pairing again.
-func (s *Service) publishWorkerEvents(projectID int64, events []db.Event) {
-	s.publish.Events(projectID, events)
-}
-
-func signalWake(ch chan<- struct{}) {
-	select {
-	case ch <- struct{}{}:
-	default:
-	}
+	return workerErrs
 }
 
 // fenceRecorder keeps the first finalized worker-transaction-fence rejection and
@@ -917,21 +739,14 @@ func (f *fenceRecorder) first() error {
 	return f.err
 }
 
-// namedWorker pairs a background worker's run function with the name Run uses
-// to attribute its failure.
-type namedWorker struct {
-	name string
-	run  func(context.Context) error
-}
-
-// result treats cancellation, automatic transaction rollback, and driver
+// workerResult treats cancellation, automatic transaction rollback, and driver
 // connection teardown from shutdown as a clean stop only after the run context
 // stops. Other errors remain attributed to the worker.
-func (w namedWorker) result(err, terminal error) error {
+func workerResult(name string, err, terminal error) error {
 	if err == nil || (errors.Is(err, terminal) && isOnlyError(err, terminal, sql.ErrTxDone, driver.ErrBadConn)) {
 		return nil
 	}
-	return fmt.Errorf("kata: %s worker: %w", w.name, err)
+	return fmt.Errorf("kata: %s worker: %w", name, err)
 }
 
 // isOnlyError reports whether err has at least one non-nil leaf and each leaf
@@ -994,7 +809,7 @@ type runStop struct {
 // Policy (design decision D1): genuine worker failures reach the caller even
 // when shutdown was in flight. A fence error composed only of the caller's
 // terminal error is clean; mixed failures still surface. workerResults have
-// already been normalized by namedWorker.result.
+// already been normalized by workerResult.
 func runResult(stop runStop, workerResults []error, callerStop error) error {
 	switch stop.reason {
 	case stopFenceFailure:

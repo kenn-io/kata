@@ -91,7 +91,7 @@ func TestDaemonTwentyScheduledProgress(t *testing.T) {
 	bcast := daemon.NewEventBroadcaster()
 	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
-	wake := startTwentySyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
+	wake := startTwentySyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), tracker)
 	defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, TwentySyncFetcher: f, TwentySyncProgress: tracker})
 	defer func() { require.NoError(t, server.Close()) }()
@@ -136,7 +136,7 @@ func TestTwentyWorkerDrainAndShutdown(t *testing.T) {
 			controller := daemon.NewIdleController(time.Second, func() { close(idle) })
 			controller.Start()
 			sink := &runtimeNotionForkSink{children: make(chan *activity.Lease, 1)}
-			wake := startTwentySyncRunner(ctx, workers, controller.WaitableDrainAdmission(), store, fetcher, daemon.NewEventPublisher(nil, sink), nil, issuesync.NewProgressTracker())
+			wake := startTwentySyncRunner(ctx, workers, controller.WaitableDrainAdmission(), store, fetcher, daemon.NewEventPublisher(nil, sink), issuesync.NewProgressTracker())
 			synctest.Wait()
 			select {
 			case <-fetcher.started:

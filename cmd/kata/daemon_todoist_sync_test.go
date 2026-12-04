@@ -91,7 +91,7 @@ func TestDaemonTodoistScheduledProgress(t *testing.T) {
 	bcast := daemon.NewEventBroadcaster()
 	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
-	wake := startTodoistSyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
+	wake := startTodoistSyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), tracker)
 	defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, TodoistSyncFetcher: f, TodoistSyncProgress: tracker})
 	defer func() { require.NoError(t, server.Close()) }()

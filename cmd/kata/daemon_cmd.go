@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -21,8 +20,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
@@ -30,10 +29,8 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
-	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
@@ -83,38 +80,34 @@ var runExternalRootRunner = func(ctx context.Context, runner *rootbridge.Runner)
 	return runner.Run(ctx)
 }
 
-type issueSyncDaemonRunner interface {
-	Run(context.Context) error
-}
-
-var newGitHubSyncDaemonRunner = func(config githubsync.RunnerConfig) issueSyncDaemonRunner {
+var newGitHubSyncDaemonRunner = func(config githubsync.RunnerConfig) components.Runner {
 	return githubsync.NewRunner(config)
 }
 
-var newNotionSyncDaemonRunner = func(cfg notionsync.RunnerConfig) issueSyncDaemonRunner {
+var newNotionSyncDaemonRunner = func(cfg notionsync.RunnerConfig) components.Runner {
 	return notionsync.NewRunner(cfg)
 }
 
 var newNotionSyncClient = notionsync.NewClient
 
-var newPlaneSyncDaemonRunner = func(cfg planesync.RunnerConfig) issueSyncDaemonRunner {
+var newPlaneSyncDaemonRunner = func(cfg planesync.RunnerConfig) components.Runner {
 	return planesync.NewRunner(cfg)
 }
 
 var newPlaneSyncClient = planesync.NewClient
-var newTwentySyncDaemonRunner = func(cfg twentysync.RunnerConfig) issueSyncDaemonRunner {
+var newTwentySyncDaemonRunner = func(cfg twentysync.RunnerConfig) components.Runner {
 	return twentysync.NewRunner(cfg)
 }
 
 var newTwentySyncClient = twentysync.NewClient
 
-var newLinearSyncDaemonRunner = func(cfg linearsync.RunnerConfig) issueSyncDaemonRunner {
+var newLinearSyncDaemonRunner = func(cfg linearsync.RunnerConfig) components.Runner {
 	return linearsync.NewRunner(cfg)
 }
 
 var newLinearSyncClient = linearsync.NewClient
 
-var newTodoistSyncDaemonRunner = func(cfg todoistsync.RunnerConfig) issueSyncDaemonRunner { return todoistsync.NewRunner(cfg) }
+var newTodoistSyncDaemonRunner = func(cfg todoistsync.RunnerConfig) components.Runner { return todoistsync.NewRunner(cfg) }
 var newTodoistSyncClient = todoistsync.NewClient
 
 var newGitHubSyncHTTPFetcher = githubsync.NewHTTPFetcher
@@ -1382,48 +1375,6 @@ func runDaemonWithListen(ctx context.Context, listen string, insecureReadonly, n
 	return err
 }
 
-func startDueNotificationSweeper(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	publisher daemon.EventPublisher,
-	defaultTimezone func() string,
-	daemonLog *log.Logger,
-) {
-	sweeper := daemon.NewDueNotificationSweeper(store, publisher, "")
-	sweeper.LiveDefaultTimezone = defaultTimezone
-	sweeper.IdleAdmission = drainAdmission
-	sweeper.OnError = func(err error) {
-		daemonLog.Printf("due notification sweeper: %v", err)
-	}
-	workers.Go("due-notification-sweeper", func() {
-		if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("due notification sweeper: %v", err)
-		}
-	})
-}
-
-func startAssignmentSweeper(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-) {
-	sweeper := daemon.NewAssignmentSweeper(store, publisher)
-	sweeper.IdleAdmission = drainAdmission
-	sweeper.OnError = func(err error) {
-		daemonLog.Printf("assignment sweeper: %v", err)
-	}
-	workers.Go("assignment-sweeper", func() {
-		if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("assignment sweeper: %v", err)
-		}
-	})
-}
-
 func startExternalRootEventWake(
 	ctx context.Context,
 	workers *lifecycle.Workers,
@@ -1579,55 +1530,6 @@ func captureDaemonTelemetryEvent(ctx context.Context, store db.Storage, reporter
 	_ = reporter.Capture(event, properties)
 }
 
-func startFederationRunner(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	retries *federation.SyncRetries,
-	onSpokeResult func(string, int64, error),
-	onSyncComplete ...func(),
-) *federation.WakeQueue {
-	wake := federation.NewWakeQueue()
-	forwardWakes := daemon.SubscribeFederationWakes(publisher.Broadcaster, store, wake.WakeProject, wake.WakeAll)
-	workers.Go("federation-wake", func() { forwardWakes(ctx) })
-	runner := &federation.Runner{
-		DB:             store,
-		Interval:       federationRunnerInterval(),
-		Wake:           wake,
-		DrainAdmission: drainAdmission,
-		Retries:        retries,
-		OnError: func(err error) {
-			daemonLog.Printf("federation: %v", err)
-		},
-		OnSpokeResult: func(projectID int64, err error) { onSpokeResult("federation", projectID, err) },
-		OnPulledEventsFrom: func(projectID int64, events []db.Event, fork activity.Admission) {
-			publisher.EventsFrom(projectID, events, fork)
-		},
-	}
-	if len(onSyncComplete) > 0 {
-		runner.OnSyncComplete = onSyncComplete[0]
-	}
-	workers.Go("federation", func() {
-		if err := runner.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("federation: %v", err)
-		}
-	})
-	sweeper := daemon.NewTimedClaimSweeper(store, publisher)
-	sweeper.IdleAdmission = drainAdmission
-	sweeper.OnError = func(err error) {
-		daemonLog.Printf("claim sweeper: %v", err)
-	}
-	workers.Go("claim-sweeper", func() {
-		if err := sweeper.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("claim sweeper: %v", err)
-		}
-	})
-	return wake
-}
-
 // vectorsPathForDSN places the semantic-search sidecar next to the SQLite
 // database file, deriving its name from the database filename
 // (/x/kata.db -> /x/kata.vectors.db) so two databases in one directory never
@@ -1691,77 +1593,6 @@ func preflightEmbeddingStartup(
 	return embedder, vectorsPath, nil
 }
 
-// startEmbeddingReconciler opens the sidecar vector index for the embedding
-// client validated during startup preflight, starts the reconciler goroutine,
-// subscribes to the broadcaster so new/edited issues are embedded promptly,
-// and triggers an initial backfill sweep. It returns the client, the index, and
-// a health snapshot func to wire into ServerConfig. When embeddings are not
-// configured it returns nils so the daemon behaves exactly as it did before
-// semantic search existed. The caller owns the returned *vector.Index's
-// lifetime and must close it on shutdown.
-func startEmbeddingReconciler(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	ec config.EmbeddingsConfig,
-	embedder *embedding.Client,
-	vectorsPath string,
-	store db.Storage,
-	bcast *daemon.EventBroadcaster,
-	daemonLog *log.Logger,
-	publishers ...daemon.EventPublisher,
-) (*embedding.Client, *vector.Index, func() daemon.ReconcilerHealth, func(), error) {
-	if embedder == nil {
-		return nil, nil, nil, nil, nil
-	}
-	idx, err := openEmbeddingVectorIndex(ctx, store, vectorsPath)
-	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("embedding index: %w", err)
-	}
-	publisher := daemon.NewEventPublisher(bcast, nil)
-	if len(publishers) > 0 {
-		publisher = publishers[0]
-	}
-	reconciler := daemon.NewConfiguredEmbeddingReconciler(store, idx, embedder, ec, publisher, drainAdmission, config.DefaultFederationCredentialStore(), federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, nil)
-	workers.Go("embeddings", func() {
-		if err := reconciler.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			daemonLog.Printf("reconciler: %v", err)
-		}
-	})
-	startEmbeddingNudge(ctx, workers, bcast, reconciler)
-	reconciler.Wake() // initial backfill sweep
-	return embedder, idx, reconciler.Health, reconciler.RetryNow, nil
-}
-
-// startEmbeddingNudge subscribes to the broadcaster and wakes the reconciler on
-// every committed event so new/edited issues are embedded promptly. The
-// goroutine exits when ctx is cancelled or the subscription channel closes, and
-// always releases the subscription via Unsub.
-func startEmbeddingNudge(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	bcast *daemon.EventBroadcaster,
-	r *daemon.Reconciler,
-) {
-	sub := bcast.Subscribe(daemon.SubFilter{})
-	workers.Go("embedding-wake", func() {
-		defer sub.Unsub()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case msg, ok := <-sub.Ch:
-				if !ok {
-					return
-				}
-				if msg.Kind == "event" {
-					r.Wake()
-				}
-			}
-		}
-	})
-}
-
 func federationRunnerInterval() time.Duration {
 	raw := os.Getenv("KATA_FEDERATION_PULL_INTERVAL_MS")
 	if raw == "" {
@@ -1772,211 +1603,6 @@ func federationRunnerInterval() time.Duration {
 		return 30 * time.Second
 	}
 	return time.Duration(ms) * time.Millisecond
-}
-
-func startGitHubSyncRunner(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher githubsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *githubsync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredGitHubSyncFetcher(config.GitHubSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "github", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newGitHubSyncDaemonRunner(githubsync.RunnerConfig{
-			Progress:       progress,
-			Store:          store,
-			Fetcher:        fetcher,
-			Logger:         logger,
-			Interval:       githubSyncRunnerInterval(),
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(
-				_ context.Context,
-				projectID int64,
-				events []db.Event,
-				fork activity.Admission,
-			) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startNotionSyncRunner(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher notionsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredNotionSyncFetcher(config.NotionSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "notion", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newNotionSyncDaemonRunner(notionsync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startPlaneSyncRunner(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher planesync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredPlaneSyncFetcher(config.PlaneSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "plane", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newPlaneSyncDaemonRunner(planesync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-func startTwentySyncRunner(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher twentysync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredTwentySyncFetcher(config.TwentySyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "twenty", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newTwentySyncDaemonRunner(twentysync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startLinearSyncRunner(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher linearsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredLinearSyncFetcher(config.LinearSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "linear", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newLinearSyncDaemonRunner(linearsync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-func startTodoistSyncRunner(
-	ctx context.Context,
-	workers *lifecycle.Workers,
-	drainAdmission activity.WaitableAdmission,
-	store db.Storage,
-	fetcher todoistsync.Fetcher,
-	publisher daemon.EventPublisher,
-	daemonLog *log.Logger,
-	progress *issuesync.ProgressTracker,
-) func() {
-	if fetcher == nil {
-		fetcher = newConfiguredTodoistSyncFetcher(config.TodoistSyncConfig{})
-	}
-	return startIssueSyncRunner(ctx, workers, daemonLog, "todoist", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
-		return newTodoistSyncDaemonRunner(todoistsync.RunnerConfig{
-			Store:          store,
-			Fetcher:        fetcher,
-			Progress:       progress,
-			Logger:         logger,
-			Interval:       30 * time.Second,
-			Wake:           wake,
-			DrainAdmission: drainAdmission,
-			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
-				publisher.EventsFrom(projectID, events, fork)
-				return nil
-			},
-		})
-	})
-}
-
-// startIssueSyncRunner owns the shared wake channel and worker lifecycle.
-func startIssueSyncRunner(ctx context.Context, workers *lifecycle.Workers, daemonLog *log.Logger, provider string, build func(<-chan struct{}, *slog.Logger) issueSyncDaemonRunner) func() {
-	wake := make(chan struct{}, 1)
-	logger := slog.Default()
-	if daemonLog != nil {
-		logger = slog.New(slog.NewTextHandler(daemonLog.Writer(), nil))
-	}
-	runner := build(wake, logger)
-	workers.Go(provider+"-sync", func() {
-		if err := runner.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Warn(provider+" sync", "err", err)
-		}
-	})
-	return func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
 }
 
 func githubSyncRunnerInterval() time.Duration {

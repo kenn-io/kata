@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/components"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -59,10 +59,9 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 			daemon.NewEventBroadcaster,
 			hooks.NewNoop,
 			daemon.NewEventPublisher,
-			federation.NewWakeQueue,
-			federation.NewSyncRetries,
 			newServiceReconciler,
 			newServiceHostAccess,
+			newServiceHost,
 			newServiceServerConfig,
 			func(settings serviceSettings, server daemon.ServerConfig, broadcaster *daemon.EventBroadcaster) *mcpevents.Service {
 				return newMCPEventsService(ctx, settings.cfg.MCPEvents, server, broadcaster, deps.mcpEventsWebhook, settings.logger)
@@ -70,6 +69,7 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 			newServiceServer,
 			newServiceComponent,
 		),
+		components.Federation,
 		deps.issueSyncs(),
 		// Opening storage can install a schema, so a misconfigured embedding
 		// provider must fail before storage is touched.
@@ -286,42 +286,21 @@ func newServiceReconciler(p serviceReconcilerParams) *daemon.Reconciler {
 	return daemon.NewConfiguredEmbeddingReconciler(p.Store, p.Index.index, p.Embedder, p.Settings.cfg.Embeddings, p.Publisher, nil, p.Credentials, federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, p.Settings.cfg.EmbeddingProjectAllowed)
 }
 
-// issueSync is one external issue integration's normalized configuration,
-// fetcher, progress tracker, and wake channel.
-type issueSync[C, F, P any] struct {
-	config   C
-	fetcher  F
-	progress P
-	wake     chan struct{}
-}
-
-type (
-	gitHubIssueSync   = issueSync[config.GitHubSyncConfig, githubsync.Fetcher, *githubsync.ProgressTracker]
-	notionIssueSync   = issueSync[config.NotionSyncConfig, notionsync.Fetcher, *issuesync.ProgressTracker]
-	planeIssueSync    = issueSync[config.PlaneSyncConfig, planesync.Fetcher, *issuesync.ProgressTracker]
-	linearIssueSync   = issueSync[config.LinearSyncConfig, linearsync.Fetcher, *issuesync.ProgressTracker]
-	twentyIssueSync   = issueSync[config.TwentySyncConfig, twentysync.Fetcher, *issuesync.ProgressTracker]
-	todoistIssueSync  = issueSync[config.TodoistSyncConfig, todoistsync.Fetcher, *issuesync.ProgressTracker]
-	tickTickIssueSync = issueSync[config.TickTickSyncConfig, tickticksync.Fetcher, *issuesync.ProgressTracker]
-)
-
 // newIssueSync uses fetcher when set, otherwise factory, otherwise the
 // production client from standard.
-func newIssueSync[C, F, P any](cfg C, fetcher F, factory, standard func(C) F, progress P) issueSync[C, F, P] {
+func newIssueSync[C, F, P any](cfg C, fetcher F, factory, standard func(C) F, progress P) components.Integration[C, F, P] {
 	if any(fetcher) == nil {
 		if factory == nil {
 			factory = standard
 		}
 		fetcher = factory(cfg)
 	}
-	return issueSync[C, F, P]{config: cfg, fetcher: fetcher, progress: progress, wake: make(chan struct{}, 1)}
+	return components.NewIntegration(cfg, fetcher, progress)
 }
-
-func (s issueSync[C, F, P]) signal() { signalWake(s.wake) }
 
 func (d serviceDeps) issueSyncs() fx.Option {
 	return fx.Provide(
-		func(settings serviceSettings) gitHubIssueSync {
+		func(settings serviceSettings) components.GitHubSync {
 			return newIssueSync(settings.gitHubSync, d.gitHubSyncFetcher, d.gitHubSyncFetcherFactory,
 				func(cfg config.GitHubSyncConfig) githubsync.Fetcher {
 					return githubsync.NewHTTPFetcher(githubsync.HTTPFetcherConfig{
@@ -329,56 +308,43 @@ func (d serviceDeps) issueSyncs() fx.Option {
 					})
 				}, githubsync.NewProgressTracker())
 		},
-		func(settings serviceSettings) notionIssueSync {
+		func(settings serviceSettings) components.NotionSync {
 			return newIssueSync(settings.notionSync, d.notionSyncFetcher, d.notionSyncFetcherFactory,
 				func(cfg config.NotionSyncConfig) notionsync.Fetcher {
 					return notionsync.NewClient(notionsync.ClientConfig{TokenEnv: cfg.TokenEnv})
 				}, issuesync.NewProgressTracker())
 		},
-		func(settings serviceSettings) planeIssueSync {
+		func(settings serviceSettings) components.PlaneSync {
 			return newIssueSync(settings.planeSync, d.planeSyncFetcher, d.planeSyncFetcherFactory,
 				func(cfg config.PlaneSyncConfig) planesync.Fetcher {
 					return planesync.NewClient(planesync.ClientConfig{Daemon: cfg})
 				}, issuesync.NewProgressTracker())
 		},
-		func(settings serviceSettings) linearIssueSync {
+		func(settings serviceSettings) components.LinearSync {
 			return newIssueSync(settings.linearSync, d.linearSyncFetcher, d.linearSyncFetcherFactory,
 				func(cfg config.LinearSyncConfig) linearsync.Fetcher {
 					return linearsync.NewClient(linearsync.ClientConfig{Daemon: cfg})
 				}, issuesync.NewProgressTracker())
 		},
-		func(settings serviceSettings) twentyIssueSync {
+		func(settings serviceSettings) components.TwentySync {
 			return newIssueSync(settings.twentySync, d.twentySyncFetcher, d.twentySyncFetcherFactory,
 				func(cfg config.TwentySyncConfig) twentysync.Fetcher {
 					return twentysync.NewClient(twentysync.ClientConfig{Daemon: cfg})
 				}, issuesync.NewProgressTracker())
 		},
-		func(settings serviceSettings) todoistIssueSync {
+		func(settings serviceSettings) components.TodoistSync {
 			return newIssueSync(settings.todoistSync, d.todoistSyncFetcher, d.todoistSyncFetcherFactory,
 				func(cfg config.TodoistSyncConfig) todoistsync.Fetcher {
 					return todoistsync.NewClient(todoistsync.ClientConfig{Daemon: cfg})
 				}, issuesync.NewProgressTracker())
 		},
-		func(settings serviceSettings) tickTickIssueSync {
+		func(settings serviceSettings) components.TickTickSync {
 			return newIssueSync(settings.tickTickSync, d.tickTickSyncFetcher, d.tickTickSyncFetcherFactory,
 				func(cfg config.TickTickSyncConfig) tickticksync.Fetcher {
 					return tickticksync.NewClient(tickticksync.ClientConfig{TokenEnv: cfg.TokenEnv})
 				}, issuesync.NewProgressTracker())
 		},
 	)
-}
-
-// issueSyncs carries the seven integrations into a constructor.
-type issueSyncs struct {
-	fx.In
-
-	GitHub   gitHubIssueSync
-	Notion   notionIssueSync
-	Plane    planeIssueSync
-	Linear   linearIssueSync
-	Twenty   twentyIssueSync
-	Todoist  todoistIssueSync
-	TickTick tickTickIssueSync
 }
 
 // serviceHostAccess adapts the host's access controllers to the daemon's.
@@ -411,92 +377,52 @@ func newServiceHostAccess(settings serviceSettings) serviceHostAccess {
 	return access
 }
 
+// newServiceHost is what the shared components need to know about an embedded
+// Service: it logs a worker's failed pass and never stops when idle.
+func newServiceHost(settings serviceSettings) components.Host {
+	logger, timezone := settings.logger, settings.cfg.DefaultTimezone
+	return components.Host{
+		Logger:   logger,
+		Timezone: func() string { return timezone },
+		WorkerError: func(worker string, err error) {
+			logger.Error("kata "+worker+" worker", "err", err)
+		},
+	}
+}
+
 type serviceServerConfigParams struct {
 	fx.In
 
-	Settings          serviceSettings
-	Store             db.Storage
-	Embedder          *embedding.Client
-	Index             serviceVectorIndex
-	Broadcaster       *daemon.EventBroadcaster
-	Publisher         daemon.EventPublisher
-	Hooks             hooks.Sink
-	Credentials       config.FederationCredentialStore
-	FederationWake    *federation.WakeQueue
-	FederationRetries *federation.SyncRetries
-	Reconciler        *daemon.Reconciler
-	Access            serviceHostAccess
-	Syncs             issueSyncs
+	Shared   components.ServerParams
+	Settings serviceSettings
+	Embedder *embedding.Client
+	Index    serviceVectorIndex
+	Hooks    hooks.Sink
+	Access   serviceHostAccess
 }
 
 func newServiceServerConfig(p serviceServerConfigParams) daemon.ServerConfig {
-	settings, cfg, store := p.Settings, p.Settings.cfg, p.Store
-	publisher, credentials, syncs := p.Publisher, p.Credentials, p.Syncs
-	serverConfig := daemon.ServerConfig{
-		DB:       store,
-		Embedder: p.Embedder, VectorIndex: p.Index.index, EmbeddingUnavailableReason: p.Index.unavailable,
-		Docbank:               docbank.New(settings.docbank),
-		DocbankFolder:         settings.docbank.Folder,
-		WebHandler:            cfg.WebHandler,
-		DefaultTimezone:       cfg.DefaultTimezone,
-		CronExecution:         cfg.CronExecution,
-		StartedAt:             settings.startedAt,
-		Broadcaster:           p.Broadcaster,
-		FederationWake:        p.FederationWake.WakeAll,
-		FederationWakeProject: p.FederationWake.WakeProject,
-		FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, credentials)
-		},
-		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, credentials)
-		},
-		FederationCredentials:        credentials,
-		FederationPushPending:        federation.DirectSpokePushPending(store, publisher.Events, credentials),
-		FederationHubClient:          federation.CredentialHTTPClient,
-		FederationSyncRetry:          p.FederationRetries.FederationSyncRetry,
-		DisableFederationRebind:      true,
-		EmbeddingProjectAllowed:      cfg.EmbeddingProjectAllowed,
-		GitHubSyncFetcher:            syncs.GitHub.fetcher,
-		GitHubSyncProgress:           syncs.GitHub.progress,
-		GitHubSyncConfig:             syncs.GitHub.config,
-		GitHubSyncWake:               syncs.GitHub.signal,
-		NotionSyncFetcher:            syncs.Notion.fetcher,
-		NotionSyncProgress:           syncs.Notion.progress,
-		NotionSyncConfig:             syncs.Notion.config,
-		NotionSyncWake:               syncs.Notion.signal,
-		TickTickSyncFetcher:          syncs.TickTick.fetcher,
-		TickTickSyncProgress:         syncs.TickTick.progress,
-		TickTickSyncConfig:           syncs.TickTick.config,
-		TickTickSyncWake:             syncs.TickTick.signal,
-		PlaneSyncFetcher:             syncs.Plane.fetcher,
-		TwentySyncFetcher:            syncs.Twenty.fetcher,
-		PlaneSyncProgress:            syncs.Plane.progress,
-		TwentySyncProgress:           syncs.Twenty.progress,
-		PlaneSyncConfig:              syncs.Plane.config,
-		TwentySyncConfig:             syncs.Twenty.config,
-		PlaneSyncWake:                syncs.Plane.signal,
-		LinearSyncFetcher:            syncs.Linear.fetcher,
-		LinearSyncProgress:           syncs.Linear.progress,
-		LinearSyncConfig:             syncs.Linear.config,
-		LinearSyncWake:               syncs.Linear.signal,
-		TwentySyncWake:               syncs.Twenty.signal,
-		TodoistSyncConfig:            syncs.Todoist.config,
-		TodoistSyncFetcher:           syncs.Todoist.fetcher,
-		TodoistSyncWake:              syncs.Todoist.signal,
-		TodoistSyncProgress:          syncs.Todoist.progress,
-		Hooks:                        p.Hooks,
-		Auth:                         config.AuthConfig{Token: cfg.Auth.Token},
-		HostAccess:                   p.Access.controller,
-		TrustCallerAuthentication:    cfg.Auth.TrustCallerAuthentication,
-		HostFederationAccess:         p.Access.federation,
-		AuthorizeFederationReference: p.Access.federationReference,
-		EmbeddingProfile:             daemon.EmbeddingProfile(cfg.Profile),
-		Logger:                       settings.logger,
-	}
-	if p.Reconciler != nil {
-		serverConfig.ReconcilerHealth = p.Reconciler.Health
-		serverConfig.EmbeddingWake = p.Reconciler.RetryNow
-	}
+	settings, cfg := p.Settings, p.Settings.cfg
+	serverConfig := components.ServerConfig(p.Shared)
+	serverConfig.Embedder = p.Embedder
+	serverConfig.VectorIndex = p.Index.index
+	serverConfig.EmbeddingUnavailableReason = p.Index.unavailable
+	serverConfig.Docbank = docbank.New(settings.docbank)
+	serverConfig.DocbankFolder = settings.docbank.Folder
+	serverConfig.WebHandler = cfg.WebHandler
+	serverConfig.DefaultTimezone = cfg.DefaultTimezone
+	serverConfig.CronExecution = cfg.CronExecution
+	serverConfig.StartedAt = settings.startedAt
+	serverConfig.DisableFederationRebind = true
+	serverConfig.EmbeddingProjectAllowed = cfg.EmbeddingProjectAllowed
+	serverConfig.Hooks = p.Hooks
+	serverConfig.Auth = config.AuthConfig{Token: cfg.Auth.Token}
+	serverConfig.HostAccess = p.Access.controller
+	serverConfig.TrustCallerAuthentication = cfg.Auth.TrustCallerAuthentication
+	serverConfig.HostFederationAccess = p.Access.federation
+	serverConfig.AuthorizeFederationReference = p.Access.federationReference
+	serverConfig.EmbeddingProfile = daemon.EmbeddingProfile(cfg.Profile)
+	serverConfig.Logger = settings.logger
 	return serverConfig
 }
 
@@ -515,20 +441,37 @@ func newServiceServer(
 	return server
 }
 
+// serviceWorkerComponents is what each Run builds its workers from. The
+// Service keeps them between runs and provides them to every run's graph.
+type serviceWorkerComponents struct {
+	fx.Out
+
+	Store             db.Storage
+	Broadcaster       *daemon.EventBroadcaster
+	Publisher         daemon.EventPublisher
+	Credentials       config.FederationCredentialStore
+	FederationWake    *federation.WakeQueue
+	FederationRetries *federation.SyncRetries
+	Reconciler        *daemon.Reconciler
+	MCPEvents         *mcpevents.Service
+	Host              components.Host
+	GitHub            components.GitHubSync
+	Notion            components.NotionSync
+	Plane             components.PlaneSync
+	Linear            components.LinearSync
+	Twenty            components.TwentySync
+	Todoist           components.TodoistSync
+	TickTick          components.TickTickSync
+}
+
 type serviceParams struct {
 	fx.In
 
-	Settings          serviceSettings
-	Store             db.Storage
-	Reconciler        *daemon.Reconciler
-	Server            *daemon.Server
-	Broadcaster       *daemon.EventBroadcaster
-	Publisher         daemon.EventPublisher
-	FederationWake    *federation.WakeQueue
-	FederationRetries *federation.SyncRetries
-	Credentials       config.FederationCredentialStore
-	MCPEvents         *mcpevents.Service
-	Syncs             issueSyncs
+	Settings  serviceSettings
+	Shared    components.ServerParams
+	Server    *daemon.Server
+	MCPEvents *mcpevents.Service
+	Host      components.Host
 }
 
 // newServiceComponent assembles the Service. Its stop hooks run before the
@@ -538,27 +481,29 @@ type serviceParams struct {
 func newServiceComponent(lc fx.Lifecycle, p serviceParams) *Service {
 	// The service outlives New's ctx; its last stop hook cancels this root.
 	lifetimeCtx, lifetimeCancel := context.WithCancel(context.Background())
+	shared := p.Shared
 	s := &Service{
-		store:                  p.Store,
-		embeddingReconciler:    p.Reconciler,
-		server:                 p.Server,
-		broadcaster:            p.Broadcaster,
-		publish:                p.Publisher,
-		federationWake:         p.FederationWake,
-		federationRetries:      p.FederationRetries,
-		gitHubSync:             p.Syncs.GitHub,
-		notionSync:             p.Syncs.Notion,
-		planeSync:              p.Syncs.Plane,
-		linearSync:             p.Syncs.Linear,
-		twentySync:             p.Syncs.Twenty,
-		todoistSync:            p.Syncs.Todoist,
-		tickTickSync:           p.Syncs.TickTick,
-		federationCredentials:  p.Credentials,
-		logger:                 p.Settings.logger,
-		defaultTimezone:        p.Settings.cfg.DefaultTimezone,
+		server: p.Server,
+		workers: serviceWorkerComponents{
+			Store:             shared.Store,
+			Broadcaster:       shared.Broadcaster,
+			Publisher:         shared.Publisher,
+			Credentials:       shared.Credentials,
+			FederationWake:    shared.FederationWake,
+			FederationRetries: shared.FederationRetries,
+			Reconciler:        shared.Reconciler,
+			MCPEvents:         p.MCPEvents,
+			Host:              p.Host,
+			GitHub:            shared.Syncs.GitHub,
+			Notion:            shared.Syncs.Notion,
+			Plane:             shared.Syncs.Plane,
+			Linear:            shared.Syncs.Linear,
+			Twenty:            shared.Syncs.Twenty,
+			Todoist:           shared.Syncs.Todoist,
+			TickTick:          shared.Syncs.TickTick,
+		},
 		hostAccessEnabled:      p.Settings.cfg.Access != nil,
 		workerTransactionFence: p.Settings.cfg.WorkerTransactionFence,
-		mcpEvents:              p.MCPEvents,
 		lifetimeCtx:            lifetimeCtx,
 	}
 	s.closeOnce = sync.OnceValue(s.stop)

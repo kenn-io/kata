@@ -16,6 +16,7 @@ documented.
 | `internal/client` | Client discovery, auto-start, remote daemon, bearer handling. |
 | `internal/tui` | Bubble Tea TUI. |
 | `internal/lifecycle` | Runs long-lived processes as fx applications: unwinding on failed startup, one shutdown deadline, background workers. |
+| `internal/components` | The fx components the daemon and the embedded Service share: integrations, hub sync, sweepers, semantic indexing, and their workers. |
 | `web` | Svelte browser source, generated API types, component tests, Playwright fixtures, and asset tooling. |
 | `internal/jsonl` | Export/import, cutover, fixture compatibility. |
 | `internal/federation` | Spoke-side federation client and runner. |

@@ -35,12 +35,12 @@ func TestServiceClaimUsesScopedSupplementalCredential(t *testing.T) {
 	service, err := New(ctx, Config{DSN: filepath.Join(t.TempDir(), "service.db"), Auth: AuthConfig{TrustCallerAuthentication: true}, FederationCredentials: credentials})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
-	source, err := service.store.CreateProject(ctx, "source-project")
+	source, err := service.workers.Store.CreateProject(ctx, "source-project")
 	require.NoError(t, err)
-	target, err := service.store.CreateProject(ctx, "target-project")
+	target, err := service.workers.Store.CreateProject(ctx, "target-project")
 	require.NoError(t, err)
 	for i, p := range []db.Project{source, target} {
-		_, err = service.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: int64(i + 1), HubProjectUID: p.UID, Actor: "tester", Enabled: true, PushEnabled: true, ReplayHorizonEventID: 1})
+		_, err = service.workers.Store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL, HubProjectID: int64(i + 1), HubProjectUID: p.UID, Actor: "tester", Enabled: true, PushEnabled: true, ReplayHorizonEventID: 1})
 		require.NoError(t, err)
 		token := "synthetic-service-target-round6"
 		if i == 0 {
@@ -49,7 +49,7 @@ func TestServiceClaimUsesScopedSupplementalCredential(t *testing.T) {
 		require.NoError(t, credentials.StoreFederationCredential(ctx, p.UID, FederationCredential{HubURL: hub.URL, HubProjectID: int64(i + 1), Token: token, Actor: "tester", Capabilities: "claim,push"}))
 	}
 	require.NoError(t, config.WriteFederationCredential(source.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: 1, Token: "synthetic-file-source-round6", Actor: "tester", Capabilities: "claim,push"}))
-	issue, _, err := service.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: target.ID, Title: "fresh target", Author: "tester"})
+	issue, _, err := service.workers.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: target.ID, Title: "fresh target", Author: "tester"})
 	require.NoError(t, err)
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/claim", target.ID, issue.ShortID), bytes.NewBufferString(`{"actor":"tester","if_unowned":true,"ttl_seconds":120}`))
 	req.Header.Set("Content-Type", "application/json")
