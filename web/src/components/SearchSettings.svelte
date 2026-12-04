@@ -62,7 +62,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
-  let setupDetails = $derived(job?.state === 'failed' ? job.error : undefined)
+  let setupDetails = $derived(canAdministerDaemon && job?.state === 'failed' ? job.error : undefined)
   let restarting = $derived(job?.state === 'restart')
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
@@ -84,7 +84,9 @@
   let failure = $derived(
     requestError ??
       (!restartPending && (job?.state === 'failed' || job?.state === 'restart')
-        ? job.error || (job.state === 'failed' ? requestFailure : undefined)
+        ? job.state === 'failed' && !canAdministerDaemon
+          ? "Couldn't turn on search by meaning. Ask a daemon administrator for help."
+          : job.error || (job.state === 'failed' ? requestFailure : undefined)
         : undefined),
   )
   // Indexing keeps polling while failed, so the note clears once a pass succeeds.

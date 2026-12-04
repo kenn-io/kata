@@ -289,7 +289,7 @@ func TestLocalEmbeddingsTurnOnConfigFailures(t *testing.T) {
 		{name: "provider override", baseURL: "http://example.test", want: "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
 		{name: "invalid config", config: "[search.embeddings]\nbase_url = 'https://example.com'\n", want: "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
 		{name: "missing config link target", dangling: true, want: "The config.toml link points to a missing file. Create its target or remove the link, then try again."},
-		{name: "endpoint unavailable", endpointFailure: true},
+		{name: "endpoint unavailable", endpointFailure: true, want: "Search setup stopped. Check the server logs for details."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clearLocalEmbeddingsEnv(t)
@@ -328,6 +328,7 @@ func TestLocalEmbeddingsTurnOnReportsFailures(t *testing.T) {
 		want     string
 	}{
 		{"disk full", fmt.Errorf("download: %w", syscall.ENOSPC), false, "Not enough disk space to turn on search. Free space, then try again."},
+		{"server log permission", fmt.Errorf("open server log: %w", os.ErrPermission), false, "The server couldn't access a file or directory. Check its permissions."},
 		{"database permissions", &pgconn.PgError{Code: "42501", Message: "permission denied"}, true, "Couldn't prepare the database for search. Check database permissions."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

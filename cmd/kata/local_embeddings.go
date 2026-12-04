@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/BurntSushi/toml"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -521,10 +520,12 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 			defer release()
 		}
 		var err error
-		failure := ""
+		databaseFailed := false
+		failure := "Search setup stopped. Check the server logs for details."
 		if s.vectorReady != nil {
 			err = s.vectorReady(ctx)
 			if err != nil {
+				databaseFailed = true
 				failure = "Couldn't prepare the database for search. Check database access and pgvector."
 				if dbErr, ok := errors.AsType[*pgconn.PgError](err); ok && dbErr.Code == "42501" {
 					failure = "Couldn't prepare the database for search. Check database permissions."
@@ -554,7 +555,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		}
 		if err != nil {
 			slog.Warn("search setup failed", "err", err)
-			if errors.Is(err, syscall.ENOSPC) {
+			if embedding.DiskFull(err) {
 				failure = "Not enough disk space to turn on search. Free space, then try again."
 			} else if errors.Is(err, errSearchProviderOverride) {
 				failure = "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."
@@ -567,6 +568,8 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 				if errors.Is(err, os.ErrPermission) {
 					failure = "Couldn't save search settings. Check the configuration directory permissions, then try again."
 				}
+			} else if !databaseFailed && errors.Is(err, os.ErrPermission) {
+				failure = "The server couldn't access a file or directory. Check its permissions."
 			}
 			s.mu.Lock()
 			s.job.State, s.job.Error = "failed", failure

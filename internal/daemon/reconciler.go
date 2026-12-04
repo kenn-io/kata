@@ -455,7 +455,7 @@ func (r *Reconciler) markError(err error) {
 }
 
 func failureCause(err error) string {
-	if errors.Is(err, syscall.ENOSPC) {
+	if embedding.DiskFull(err) {
 		return "Not enough disk space to prepare search. Free space, then try again."
 	}
 	if credential, ok := errors.AsType[*embedding.CredentialError](err); ok {

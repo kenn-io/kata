@@ -455,6 +455,15 @@ describe('SearchSettings', () => {
     expect(screen.queryByText('Show details')).toBeNull()
   })
 
+  test.each([undefined, 'Search by meaning could not be turned on. Ask a daemon administrator for details.'])('asks a viewer to contact an administrator when setup fails: %s', async (error) => {
+    vi.useFakeTimers()
+    setGeneratedFetch(vi.fn(async () => Response.json(status({ can_change: false, job: { state: 'failed', downloaded: 0, total: 0, error } }))))
+    renderSettings({ canAdministerDaemon: false })
+    await settle()
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't turn on search by meaning. Ask a daemon administrator for help.")
+    expect(screen.queryByText('Show details')).toBeNull()
+  })
+
   test.each([undefined, 'daemon.example'])(
     'keeps shared download wording and retry after failure for host=%s',
     async (remoteHost) => {
