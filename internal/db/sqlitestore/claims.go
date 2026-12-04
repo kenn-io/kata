@@ -2093,10 +2093,12 @@ func (d *Store) CountPendingClaims(ctx context.Context, projectID int64) (int64,
 	return count, nil
 }
 
+// ClaimCleanupRequests lists rejected claims whose issues need rebuilding.
 func (d *Store) ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error) {
 	return db.ClaimCleanupRequests(ctx, d, projectID)
 }
 
+// FinishClaimCleanup acknowledges the requests included in a rebuild.
 func (d *Store) FinishClaimCleanup(ctx context.Context, requests []string) error {
 	return db.FinishClaimCleanup(ctx, d, requests)
 }

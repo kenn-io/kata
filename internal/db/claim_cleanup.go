@@ -16,7 +16,7 @@ func ClaimCleanupRequests(ctx context.Context, q claimCleanupDB, projectID int64
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var requests []string
 	for rows.Next() {
 		var uid string
