@@ -823,7 +823,9 @@ func federationDetailLayout(m Model, row FederationProjectStatus) (header, body,
 	if m.width > 0 && m.width < 60 {
 		footerText = "[↑↓] scroll  [esc] back\n[r] refresh  [q] quit  [?] help"
 	}
-	footer = strings.Split(renderAuxiliaryFooter(m, footerText), "\n")
+	for _, line := range strings.Split(renderAuxiliaryFooter(m, footerText), "\n") {
+		footer = append(footer, termtext.Wrap(line, m.width)...)
+	}
 	// A header that leaves no body row scrolls with the body instead.
 	if m.height > 0 && federationDetailBodyRows(header, footer, m.height) == 0 {
 		header, body = nil, slices.Concat(header, body)
