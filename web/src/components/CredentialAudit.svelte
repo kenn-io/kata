@@ -1,10 +1,13 @@
 <script lang="ts">
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
+  import InfoIcon from '@lucide/svelte/icons/info'
+  import PlusIcon from '@lucide/svelte/icons/plus'
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw'
   import {
     Avatar,
     Button,
     Chip,
+    CopyButton,
     Notice,
     SearchInput,
     SelectDropdown,
@@ -13,7 +16,8 @@
   } from '@kenn-io/kit-ui'
   import { formatRelativeTime as ago } from '@kenn-io/kit-ui/utils/time'
 
-  import type { TokenOut } from '../lib/api/generated'
+  import { createToken, revokeToken, type TokenOut } from '../lib/api/generated'
+  import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import { formatDay } from '../lib/kata/dates'
 
   type StateFilter = 'all' | TokenOut['state']
@@ -24,9 +28,63 @@
     loading: boolean
     error?: string | undefined
     onRefresh: () => void | Promise<void>
+    pending?: boolean
+    sharedToken?: boolean
+    issuedToken?: string | undefined
+    onIssued?: ((token: string) => void) | undefined
+    onDismissIssued?: (() => void) | undefined
+    onMutation?:
+      | ((
+          draft: unknown,
+          mutate: (context: MutationContext) => Promise<MutationResult>,
+        ) => Promise<boolean>)
+      | undefined
   }
 
-  let { tokens, loading, error = undefined, onRefresh }: Props = $props()
+  let {
+    tokens,
+    loading,
+    error = undefined,
+    onRefresh,
+    pending = false,
+    sharedToken = false,
+    issuedToken = undefined,
+    onIssued = undefined,
+    onDismissIssued = undefined,
+    onMutation = undefined,
+  }: Props = $props()
+  let actor = $state('')
+  let name = $state('')
+  let creating = $state(false)
+
+  async function create(): Promise<void> {
+    const draft = { actor: actor.trim(), name: name.trim() }
+    if (!draft.actor || !onMutation || pending || issuedToken) return
+    const reportIssued = onIssued
+    const saved = await onMutation(draft, async (context) => {
+      const response = await createToken(draft, {
+        headers: context.headers,
+      })
+      if (response.status === 200) reportIssued?.(response.data.plaintext)
+      return response
+    })
+    if (saved) {
+      actor = ''
+      name = ''
+      creating = false
+      await onRefresh()
+    }
+  }
+
+  async function revoke(token: TokenOut): Promise<void> {
+    if (!onMutation || pending || !confirm(`Revoke ${token.name || token.actor}?`)) return
+    if (
+      await onMutation({ id: token.id }, (context) =>
+        revokeToken({ id: token.id }, { headers: context.headers }),
+      )
+    )
+      await onRefresh()
+  }
 
   const stateOptions: SelectDropdownOption[] = [
     { value: 'all', label: 'Any state' },
@@ -66,9 +124,10 @@
 </script>
 
 {#snippet errorIcon()}<CircleAlertIcon />{/snippet}
+{#snippet infoIcon()}<InfoIcon />{/snippet}
 
 <div class="credential-audit">
-  <SettingsSection title="Credentials">
+  <SettingsSection title="Tokens">
     <div class="settings-title-action">
       <Button
         size="sm"
@@ -112,12 +171,63 @@
       </div>
     {/if}
 
+    {#if onMutation}
+      {#if sharedToken}
+        <p class="audit-message">
+          This server uses one shared token. To create per-person tokens, set <code
+            >require_token_identity = true</code
+          >
+          in <code>[auth]</code> and restart the daemon.
+        </p>
+      {:else if creating}
+        <form
+          class="inline-field token-form"
+          onsubmit={(event) => {
+            event.preventDefault()
+            void create()
+          }}
+        >
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            aria-label="Account"
+            placeholder="Account"
+            bind:value={actor}
+            autofocus
+            required
+            pattern=".*\S.*"
+            disabled={pending}
+          />
+          <input aria-label="Name" placeholder="Name" bind:value={name} disabled={pending} />
+          <Button type="submit" size="sm" disabled={pending}>Create</Button>
+        </form>
+      {:else}
+        <button
+          type="button"
+          class="add-row"
+          disabled={pending || !!issuedToken}
+          onclick={() => (creating = true)}
+          ><PlusIcon size={14} aria-hidden="true" />New token</button
+        >
+      {/if}
+    {/if}
+    {#if issuedToken}
+      <Notice variant="inline" icon={infoIcon}>
+        <div>Copy this token now. Kata won't show it again.</div>
+        <div class="token-secret">
+          <code>{issuedToken}</code><CopyButton text={issuedToken} ariaLabel="Copy token" /><Button
+            size="sm"
+            onclick={onDismissIssued}>Done</Button
+          >
+        </div>
+      </Notice>
+    {/if}
+
     {#if error}
       <Notice variant="inline" live tone="error" icon={errorIcon} message={error} />
     {:else if loading && tokens.length === 0}
       <p class="audit-message" role="status">Loading credentials…</p>
     {:else if tokens.length === 0}
-      <p class="audit-message" role="status">This server has no credentials.</p>
+      <p class="audit-message" role="status">No tokens yet.</p>
     {:else if visibleTokens.length === 0}
       <p class="audit-message" role="status">No matching credentials</p>
     {:else}
@@ -141,6 +251,15 @@
                 >
               {/if}
               <span class="credential-id">ID {token.id}</span>
+              {#if onMutation && token.state === 'live'}
+                <button
+                  type="button"
+                  class="text-action"
+                  aria-label={`Revoke ${token.name || token.actor}`}
+                  disabled={pending}
+                  onclick={() => void revoke(token)}>Revoke…</button
+                >
+              {/if}
             </div>
             <div class="credential-meta">
               <span
@@ -192,6 +311,23 @@
     min-width: 0;
   }
 
+  .token-form {
+    margin-top: var(--space-2);
+  }
+
+  .token-secret {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+    padding-bottom: var(--space-2);
+    min-width: 0;
+  }
+  .token-secret code {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+
   .filters {
     display: grid;
     grid-template-columns: 1fr 1fr 1fr;
@@ -230,6 +366,10 @@
     column-gap: var(--space-3);
     row-gap: var(--space-1);
     min-width: 0;
+  }
+
+  .credential-line :global(.text-action) {
+    margin-left: auto;
   }
 
   .credential-name {

@@ -79,9 +79,8 @@ The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files.
-- **Settings** contains Appearance, Search by meaning, Credentials, and Teams
-  and visibility. It opens on Search by meaning. Credentials uses
-  `?view=credentials`; the other sections use `?view=settings&section=…`.
+- **Settings** contains Appearance, Search by meaning, and Access. It opens on
+  Search by meaning. Sections use `?view=settings&section=…`.
   A project with no selected teams is visible only to server owners.
 
 Search and **Status** sit above each collection. The **Filter** menu holds
@@ -255,27 +254,13 @@ while reconnection is pending. Finite credentials show **Credential expired**
 when their lifetime ends. These summaries never show token values and do not
 load the administrator credential inventory.
 
-## Audit provisioned credentials
+## Manage access
 
-An administrator session can open **Settings** > **Credentials** to inspect
-the daemon's read-only credential ledger. The view keeps live, expired, and
-revoked credentials. Each credential is one row. The row shows its name, ID,
-actor, state, and scope. Use the ID with `kata tokens revoke <id>`. The row
-also shows when the credential was created and last used, or **Never used** if
-it has no last-use time. It shows when the credential expires or was revoked,
-if either applies. Expired and revoked credentials carry a badge. You can
-filter by state, scope, and actor or name.
-Filtering never sends credential metadata to browser storage. Last use is
-best-effort. It is not a request-by-request access log. The view never
-receives a bearer value, token hash, or provisioned token-file path.
+An administrator can open **Settings** > **Access** to manage tokens, teams, and project visibility. Under **Tokens**, select **New token**, enter an account and an optional name, and select **Create**. Copy the token before selecting **Done** or reloading: Kata shows it only once. Select **Revoke** beside a live token to cut off its access. A shared-token server cannot create per-person tokens.
 
-The **Credentials** section appears only when the daemon advertises
-`token_audit_read`. That capability is deliberately separate from ordinary issue write
-access: a bootstrap or static administrator can audit credentials even when its
-browser session cannot mutate issues, while a normal local-web, identity-token,
-scoped-worker, or proxy session cannot inspect them. Switching through the
-local daemon gateway cannot borrow a target's configured credential to gain
-this view.
+The token list includes live, expired, and revoked tokens. Filter it by state, scope, and account or name. Each row shows its name, ID, account, scope, and dates. Last use is best-effort, not a request-by-request access log. The list does not include token values, hashes, or token-file paths.
+
+A bootstrap or shared-token administrator can inspect the list even when its browser session cannot change issues. Ordinary local-web, identity-token, scoped-worker, and proxy sessions cannot inspect it. Switching through the local daemon gateway cannot borrow a target's configured credential to gain this view.
 
 ## Browser authority and deployment
 
