@@ -346,7 +346,12 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				providerURL = provider.URL
 				oldEndpoint := localEmbeddingsEndpoint
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
-				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return provider.URL, nil }
+				localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+					if !opts.SkipOllama {
+						return "http://127.0.0.1:11434/v1", nil
+					}
+					return provider.URL, nil
+				}
 			}
 			baseURL := launchDaemon(t)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")

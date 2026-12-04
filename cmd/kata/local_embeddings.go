@@ -255,7 +255,7 @@ func prepareLocalEmbeddingsConfig(ctx context.Context, current config.Embeddings
 	}
 	baseURL := ""
 	if !current.Enabled() {
-		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{})
+		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true})
 		if err != nil && !errors.Is(err, embedlocal.ErrNotFound) {
 			return prepared, err
 		}
