@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -220,7 +221,7 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 		slog.Warn("could not read shared embedding server", "err", err)
 	} else if listed {
 		next := current
-		next.API, next.BaseURL, next.Model, next.Dims = "", server.URL, server.Model, server.Dimensions
+		next.API, next.BaseURL, next.Model, next.Dims = embedconfig.APIKit, server.URL, server.Model, server.Dimensions
 		next.APIKey, next.APIKeyFile, next.APIKeyEnv = "", "", ""
 		next.DocumentPrefix, next.DocumentSuffix, next.QueryPrefix, next.QuerySuffix = "", "", "", ""
 		next.FingerprintSalt, next.RequestDimensions = "", false

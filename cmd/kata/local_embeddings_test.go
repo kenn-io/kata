@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -43,7 +44,7 @@ func TestSharedEmbeddingServerChoice(t *testing.T) {
 	current := config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key"}
 	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
 	require.NoError(t, err)
-	require.Equal(t, config.EmbeddingsConfig{BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
+	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
 	configured := config.EmbeddingsConfig{BaseURL: "https://example.com/v1", Model: "own"}
 	got, err = applySharedEmbeddingChoice(t.Context(), configured, "kata.db")
 	require.NoError(t, err)

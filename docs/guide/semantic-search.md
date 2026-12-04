@@ -69,6 +69,8 @@ When another supported app enables it, a SQLite daemon starts indexing on its
 next start unless Kata already has a configured provider. Another app can also
 name an embedding server for Kata to use; a SQLite daemon uses it on its next
 start when the server's app list includes Kata, ahead of the built-in choice.
+Kata sends it Kit embedding requests at `/embed`, marking tasks as documents
+and searches as queries.
 A provider configured in Kata takes precedence over both. PostgreSQL requires
 explicit setup in Kata. A saved built-in setting also starts with installed
 files; if those files are missing, SQLite accepts a shared choice to download
