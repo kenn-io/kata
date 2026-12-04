@@ -216,7 +216,7 @@ func TestInit_ExplicitWorkspaceExistingBindingNoOp(t *testing.T) {
 	require.NoError(t, config.WriteProjectConfig(root, "notes"))
 	binding := filepath.Join(root, ".kata.toml")
 	ignore := filepath.Join(root, ".gitignore")
-	require.NoError(t, os.WriteFile(ignore, []byte(".kata.local.toml\ndist/\n"), 0o644)) //nolint:gosec // test fixture matches production .gitignore mode
+	require.NoError(t, os.WriteFile(ignore, []byte(".kata.local.toml\n"), 0o644)) //nolint:gosec // test fixture matches production .gitignore mode
 	daemon := newFakeDaemon(t)
 	changed := []byte("version = 1\n[project]\nname = \"notes\"\n")
 	daemon.onRequest = func() {
@@ -231,7 +231,7 @@ func TestInit_ExplicitWorkspaceExistingBindingNoOp(t *testing.T) {
 	assert.Equal(t, changed, got)
 	got, err = os.ReadFile(ignore) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
-	assert.Equal(t, ".kata.local.toml\ndist/\n", string(got))
+	assert.Equal(t, ".kata.local.toml\n", string(got))
 }
 
 func TestInit_ExplicitWorkspaceReplaceEnclosingBinding(t *testing.T) {
