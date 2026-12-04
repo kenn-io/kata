@@ -673,6 +673,10 @@ func checkWebLocalServerConfig(ctx context.Context, start string, disc config.Di
 			return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
 		}
 	}
+	return checkWebLocalActiveDaemon()
+}
+
+func checkWebLocalActiveDaemon() error {
 	catalog, err := config.ReadDaemonCatalogAndAuthPolicy()
 	if err != nil {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
