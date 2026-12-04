@@ -497,6 +497,7 @@ func TestRunnerLimitsConcurrencyToFour(t *testing.T) {
 func TestRunnerWakeQueueSaturationNeverBlocksProducer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runner := &Runner{WakeCh: make(chan int64, 1)}
+		started := time.Now()
 		for i := int64(1); i <= 10; i++ {
 			runner.Wake(i)
 		}
@@ -507,6 +508,7 @@ func TestRunnerWakeQueueSaturationNeverBlocksProducer(t *testing.T) {
 			runner.Wake(1)
 		}
 		assert.Len(t, runner.WakeCh, 1)
+		assert.Zero(t, time.Since(started))
 	})
 }
 
