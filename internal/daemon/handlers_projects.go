@@ -690,7 +690,7 @@ func projectDiscoveryError(err error) error {
 func checkWebLocalActiveDaemon() error {
 	catalog, err := config.ReadDaemonCatalogAndAuthPolicy()
 	if err != nil {
-		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+		return projectConfigReadError("config.toml", err)
 	}
 	if catalog.ActiveDaemon != "" {
 		active, ok := catalog.ActiveCatalogDaemon()
