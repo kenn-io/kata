@@ -205,6 +205,7 @@ type Model struct {
 	authCapabilitiesReady    bool
 	attachmentsEnabled       bool
 	unlinkPrompt             *unlinkPrompt
+	transfer                 *attachmentTransfer
 	authCapabilitiesRequired bool
 	tokenAuditRead           bool
 	activeAuth               AuthInfo
@@ -436,7 +437,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousConn, previousScope := m.connGen, m.scopeGen
 	next, cmd := m.update(msg)
 	m = next.(Model).syncDaemonSearch()
-	m.detail = m.detail.withAttachmentsEnabled(m.attachmentsEnabled)
+	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
+		// Detail models are created and restored in many places; this applies
+		// the capability only when one of them disagrees with it.
+		m.detail = m.detail.withAttachmentsEnabled(m.attachmentsEnabled)
+	}
 	query := strings.TrimSpace(m.list.filter.Search)
 	if query != m.searchQuery {
 		m.searchQuery = ""
@@ -763,6 +768,9 @@ func (m Model) isStaleListFetch(msg tea.Msg) bool {
 // (it's gone) nor any cache, and the list rows would stay stale
 // until an unrelated SSE event happened to refresh them.
 func (m Model) routeMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
+	if mut.origin == "form" && (mut.kind == "attachment.add" || mut.kind == "attachment.save") {
+		return m.routeAttachmentTransferResult(mut)
+	}
 	if mut.origin == "form" {
 		return m.routeFormMutation(mut)
 	}
@@ -1425,6 +1433,9 @@ func (m Model) routeInputKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 
 	if m.input.kind.isPanelPrompt() {
 		if m.input.saving {
+			if isAttachmentPrompt(m.input.kind) {
+				return m.routeTransferKey(msg)
+			}
 			return m, nil
 		}
 		m.input.err = ""
@@ -1531,6 +1542,8 @@ func (m Model) restoreSearchDetailIfNeeded(
 				m.detail.scroll = saved.scroll
 				m.detail.tabCursor = saved.tabCursor
 				m.detail.childCursor = saved.childCursor
+				m.detail.attachmentCursor = saved.attachmentCursor
+				m.detail = m.detail.keepAttachmentCursor(saved.selectedAttachmentID())
 				m.detail.navStack = saved.navStack
 				m.detail.tabExplicit = saved.tabExplicit
 				if snapshot.status != "" {
@@ -2101,12 +2114,11 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 	}
 	trimmed := strings.TrimSpace(rawBuf)
 	if kind.isPanelPrompt() && trimmed != "" {
-		var cmd tea.Cmd
-		if kind == inputAttachmentUploadPrompt || kind == inputAttachmentSavePrompt {
-			cmd = m.detail.dispatchAttachmentPrompt(m.api, kind, m.input.target, trimmed)
-		} else {
-			m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
+		if isAttachmentPrompt(kind) {
+			return m.commitAttachmentPrompt(trimmed)
 		}
+		var cmd tea.Cmd
+		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
 		if cmd != nil {
 			m.input.saving = true
 			m.input.err = ""
@@ -2563,13 +2575,11 @@ func (m Model) routeGlobalKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	}
 	// ctrl+c bypasses the confirm modal — fast quit for power users.
 	if msg.String() == "ctrl+c" {
-		m.detail.cancelReads()
-		return m, tea.Quit, true
+		return m, m.quitCmd(), true
 	}
 	if m.keymap.Quit.matches(msg) {
 		if m.opts.SkipQuitConfirm {
-			m.detail.cancelReads()
-			return m, tea.Quit, true
+			return m, m.quitCmd(), true
 		}
 		m.modal = modalQuitConfirm
 		return m, nil, true
@@ -3363,15 +3373,13 @@ func (m Model) canQuit() bool {
 // (roborev #111 finding 1).
 func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if msg.String() == "ctrl+c" {
-		m.detail.cancelReads()
-		return m, tea.Quit
+		return m, m.quitCmd()
 	}
 	switch m.modal {
 	case modalQuitConfirm:
 		switch msg.String() {
 		case "y", "Y":
-			m.detail.cancelReads()
-			return m, tea.Quit
+			return m, m.quitCmd()
 		case "n", "N", "esc":
 			m.modal = modalNone
 			return m, nil

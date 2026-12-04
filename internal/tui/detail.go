@@ -355,6 +355,7 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 		}
 		dm.fetchSeq.issue = newestDetailFetchSeq(dm.fetchSeq.issue, m.requestSeq)
 		dm.loading = false
+		selectedAttachment := dm.selectedAttachmentID()
 		if m.issue != nil {
 			dm.issue = m.issue
 			dm.recurrence = m.recurrence
@@ -362,7 +363,7 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 		}
 		dm.parent = m.parent
 		dm.children = m.children
-		dm = dm.clampChildFocus().clampAttachmentFocus()
+		dm = dm.clampChildFocus().keepAttachmentCursor(selectedAttachment)
 		dm.err = mergeErr(dm.err, m.err)
 	case commentsFetchedMsg:
 		if m.gen != dm.gen || detailFetchResultIsOlder(m.requestSeq, dm.fetchSeq.comments) {
@@ -802,6 +803,14 @@ func (dm detailModel) cycleDetailFocus(delta int) detailModel {
 		return dm
 	}
 	idx := dm.currentFocusSlotIndex(slots)
+	if idx < 0 {
+		// Focus rests on no stop (the initial activity focus before any
+		// activity renders): move onto the first or last stop in render order.
+		idx = -1
+		if delta < 0 {
+			idx = len(slots)
+		}
+	}
 	idx = (idx + delta + len(slots)) % len(slots)
 	slot := slots[idx]
 	dm.detailFocus = slot.focus
@@ -824,7 +833,7 @@ func (dm detailModel) cycleDetailFocus(delta int) detailModel {
 // would silently disappear (roborev #17131 finding 4).
 func (dm detailModel) detailFocusSlots() []detailFocusSlot {
 	slots := make([]detailFocusSlot, 0, 5)
-	if len(dm.attachmentRows()) > 0 {
+	if dm.hasAttachments() {
 		slots = append(slots, detailFocusSlot{focus: focusAttachments})
 	}
 	if len(dm.children) > 0 {
@@ -852,7 +861,7 @@ func (dm detailModel) currentFocusSlotIndex(slots []detailFocusSlot) int {
 			return i
 		}
 	}
-	return 0
+	return -1
 }
 
 func (dm detailModel) clampChildFocus() detailModel {

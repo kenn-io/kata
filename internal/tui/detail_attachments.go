@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,42 @@ func (dm detailModel) attachmentRows() []closeAttachment {
 		return nil
 	}
 	return dm.issue.attachments()
+}
+
+// hasAttachments reports whether the section has a row, stopping at the first
+// valid reference instead of building and sorting the whole list.
+func (dm detailModel) hasAttachments() bool {
+	if !dm.attachmentsEnabled || dm.issue == nil {
+		return false
+	}
+	for _, raw := range dm.issue.Metadata.Attachments {
+		if _, ok := metadata.Valid(raw); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// selectedAttachmentID is the ID of the row under the cursor, "" when the
+// section has none.
+func (dm detailModel) selectedAttachmentID() string {
+	rows := dm.attachmentRows()
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[clampInt(dm.attachmentCursor, 0, len(rows)-1)].id
+}
+
+// keepAttachmentCursor moves the cursor to the row with the given ID, as the
+// comments tab keeps its selection by UID across a refetch. When the row is
+// gone the cursor keeps its index, clamped to the remaining rows.
+func (dm detailModel) keepAttachmentCursor(id string) detailModel {
+	if id != "" {
+		if i := slices.IndexFunc(dm.attachmentRows(), func(r closeAttachment) bool { return r.id == id }); i >= 0 {
+			dm.attachmentCursor = i
+		}
+	}
+	return dm.clampAttachmentFocus()
 }
 
 // withAttachmentsEnabled applies the daemon capability and drops focus that
@@ -75,8 +112,8 @@ func (dm detailModel) renderAttachmentsFull(rows []closeAttachment, width int) s
 		}
 		line := strings.Join([]string{
 			padToWidth(marker, markerW),
-			padToWidth(truncate(sanitizeForDisplay(row.ref.Name), nameW-1), nameW),
-			padToWidth(truncate(sanitizeForDisplay(row.ref.MediaType), typeW-1), typeW),
+			padToWidth(truncate(sanitizeForLine(row.ref.Name), nameW-1), nameW),
+			padToWidth(truncate(sanitizeForLine(row.ref.MediaType), typeW-1), typeW),
 			padToWidth(formatAttachmentSize(row.ref.Size), sizeW),
 		}, "")
 		switch {
@@ -128,13 +165,16 @@ func expandPromptPath(raw string) (string, error) {
 // The result returns as a mutationDoneMsg so the prompt's response routing and
 // the detail's status and refetch apply as for any other mutation.
 func (dm detailModel) dispatchAttachmentPrompt(
-	api detailAPI, kind inputKind, target formTarget, buf string,
+	ctx context.Context, api detailAPI, kind inputKind, target formTarget, buf string,
 ) tea.Cmd {
 	if dm.issue == nil {
 		return nil
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	done := func(kind string, resp *MutationResp, err error) tea.Msg {
+		if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+			err = context.Canceled
+		}
 		return mutationDoneMsg{origin: "detail", gen: gen, kind: kind, resp: resp, err: err}
 	}
 	transfer, ok := api.(attachmentAPI)
@@ -148,8 +188,6 @@ func (dm detailModel) dispatchAttachmentPrompt(
 			if pathErr != nil {
 				return done("attachment.add", nil, pathErr)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), attachmentTransferTimeout)
-			defer cancel()
 			resp, err := transfer.UploadAttachment(ctx, pid, ref, actor, path)
 			return done("attachment.add", resp, err)
 		}
@@ -168,8 +206,6 @@ func (dm detailModel) dispatchAttachmentPrompt(
 			case !found:
 				return done("attachment.save", nil, errors.New("attachment is no longer on this issue"))
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), attachmentTransferTimeout)
-			defer cancel()
 			return done("attachment.save", nil, transfer.SaveAttachment(ctx, pid, ref, target.attachmentID, entry.Size, path))
 		}
 	}
@@ -192,15 +228,21 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	}
 	switch {
 	case m.keymap.UploadAttachment.matches(msg):
+		if m.transfer != nil {
+			return m.refuseWhileTransferring(), nil, true
+		}
 		m.detail.status = ""
-		return m.openAttachmentPrompt(inputAttachmentUploadPrompt, ""), nil, true
+		return m.openAttachmentPrompt(inputAttachmentUploadPrompt, "", ""), nil, true
 	case m.keymap.SaveAttachment.matches(msg):
 		entry, ok := m.detail.focusedAttachment()
 		if !ok {
 			return m, nil, false
 		}
+		if m.transfer != nil {
+			return m.refuseWhileTransferring(), nil, true
+		}
 		m.detail.status = ""
-		return m.openAttachmentPrompt(inputAttachmentSavePrompt, entry.id), nil, true
+		return m.openAttachmentPrompt(inputAttachmentSavePrompt, entry.id, entry.ref.Name), nil, true
 	case m.keymap.UnlinkAttachment.matches(msg):
 		entry, ok := m.detail.focusedAttachment()
 		if !ok {
@@ -215,10 +257,20 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-func (m Model) openAttachmentPrompt(kind inputKind, attachmentID string) Model {
+// refuseWhileTransferring keeps one transfer in flight: its cancel func is the
+// model's only handle on it.
+func (m Model) refuseWhileTransferring() Model {
+	m.detail.status = "an attachment transfer is already running"
+	return m
+}
+
+func (m Model) openAttachmentPrompt(kind inputKind, attachmentID, name string) Model {
 	target := m.panelPromptTarget()
 	target.attachmentID = attachmentID
 	m.input = newPanelPrompt(kind, target)
+	if kind == inputAttachmentSavePrompt {
+		m.input.title = fmt.Sprintf("save %s to (path)", sanitizeForLine(name))
+	}
 	m.nextFormGen++
 	m.input.formGen = m.nextFormGen
 	return m
@@ -229,6 +281,10 @@ func (m Model) confirmUnlinkAttachment() (Model, tea.Cmd) {
 	prompt := m.unlinkPrompt
 	m.modal, m.unlinkPrompt = modalNone, nil
 	if prompt == nil {
+		return m, nil
+	}
+	if !m.attachmentsEnabled || !m.mutationAllowed(false) {
+		m.detail.status = errorStyle.Render("attachment.unlink failed: not permitted for this credential")
 		return m, nil
 	}
 	apiClient, actor := m.api, m.detail.actor
@@ -245,6 +301,16 @@ func (m Model) confirmUnlinkAttachment() (Model, tea.Cmd) {
 		resp, err := writer.UnlinkAttachment(ctx, prompt.target.projectID, prompt.target.issueShortID, prompt.id, actor, prompt.revision)
 		return done(resp, err)
 	}, m.connGen)
+}
+
+// closeUnlinkConfirm drops a pending unlink confirmation, as a permission or
+// capability change drops the open prompt and the move form.
+func (m Model) closeUnlinkConfirm() Model {
+	if m.modal == modalUnlinkAttachment {
+		m.modal = modalNone
+	}
+	m.unlinkPrompt = nil
+	return m
 }
 
 func (m Model) cancelUnlinkAttachment() Model {
@@ -264,4 +330,107 @@ func renderUnlinkAttachmentModal(prompt *unlinkPrompt) string {
 		"The stored file is kept.",
 	}, "\n")
 	return modalBoxStyle.Render(body)
+}
+
+// attachmentTransfer is the upload or save a path prompt started. The model
+// keeps it until the result arrives, so esc and quit can cancel it.
+type attachmentTransfer struct {
+	formGen int64
+	cancel  context.CancelFunc
+	// done closes once the transfer's command has returned, deferred cleanup
+	// such as a save's temp-file removal included.
+	done chan struct{}
+}
+
+// transferQuitWait bounds how long quitting waits for a cancelled transfer to
+// clean up.
+const transferQuitWait = 2 * time.Second
+
+func isAttachmentPrompt(kind inputKind) bool {
+	return kind == inputAttachmentUploadPrompt || kind == inputAttachmentSavePrompt
+}
+
+// commitAttachmentPrompt starts the transfer a committed path prompt asks for.
+// The prompt stays open and saving; esc cancels the transfer.
+func (m Model) commitAttachmentPrompt(path string) (Model, tea.Cmd) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := m.detail.dispatchAttachmentPrompt(ctx, m.api, m.input.kind, m.input.target, path)
+	if cmd == nil {
+		cancel()
+		m.input = inputState{}
+		return m, nil
+	}
+	formGen := m.input.formGen
+	transfer := &attachmentTransfer{formGen: formGen, cancel: cancel, done: make(chan struct{})}
+	m.transfer = transfer
+	m.input.saving = true
+	m.input.err = ""
+	return m, withConnGen(func() tea.Msg {
+		defer close(transfer.done)
+		defer cancel()
+		mut := cmd().(mutationDoneMsg)
+		mut.origin = "form"
+		mut.formGen = formGen
+		return mut
+	}, m.connGen)
+}
+
+// routeTransferKey handles a key while an attachment prompt waits on its
+// transfer: esc cancels it, ctrl+c and the quit key leave the program.
+func (m Model) routeTransferKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	switch {
+	case msg.String() == "esc":
+		if m.transfer != nil {
+			m.transfer.cancel()
+		}
+		m.input.err = "cancelling transfer"
+	case msg.String() == "ctrl+c":
+		return m, m.quitCmd()
+	case m.keymap.Quit.matches(msg):
+		if m.opts.SkipQuitConfirm {
+			return m, m.quitCmd()
+		}
+		m.modal = modalQuitConfirm
+	}
+	return m, nil
+}
+
+// quitCmd cancels a running transfer and waits briefly for its cleanup before
+// the program exits: Bubble Tea does not wait for command goroutines.
+func (m Model) quitCmd() tea.Cmd {
+	m.detail.cancelReads()
+	if t := m.transfer; t != nil {
+		t.cancel()
+		select {
+		case <-t.done:
+		case <-time.After(transferQuitWait):
+		}
+	}
+	return tea.Quit
+}
+
+// routeAttachmentTransferResult delivers an upload or save result. A prompt
+// that is still open shows a failure and closes on success. A prompt that
+// closed meanwhile (credential expiry, capability change) no longer drops the
+// result: it reaches the detail status line, and an upload still refetches.
+func (m Model) routeAttachmentTransferResult(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
+	if m.transfer != nil && m.transfer.formGen == mut.formGen {
+		m.transfer = nil
+	}
+	cancelled := errors.Is(mut.err, context.Canceled)
+	promptOpen := isAttachmentPrompt(m.input.kind) && m.input.formGen == mut.formGen
+	if promptOpen && !cancelled {
+		return m.routeFormMutation(mut)
+	}
+	if promptOpen {
+		m.input = inputState{}
+	}
+	if cancelled {
+		if mut.gen == m.detail.gen {
+			m.detail.status = "attachment transfer cancelled"
+		}
+		return m, nil
+	}
+	mut.origin = "detail"
+	return m.routeMutation(mut)
 }

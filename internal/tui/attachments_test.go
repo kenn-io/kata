@@ -40,7 +40,7 @@ func listedAttachmentsIssue(t *testing.T, size int64) Issue {
 func attachmentModel(t *testing.T, apiClient KataAPI, size int64, attachments bool, auth AuthInfo) Model {
 	t.Helper()
 	m := initialModel(Options{})
-	m.api = apiClient
+	m.api = newUndoClient(apiClient)
 	m.view = viewDetail
 	issue := listedAttachmentsIssue(t, size)
 	m.detail.issue = &issue
