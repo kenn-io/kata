@@ -3145,6 +3145,60 @@ describe('AppShell', () => {
     },
   )
 
+  test('clears the repository draft when browser authority changes', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+    const onLinkRepository = vi.fn(async () => ({ projectUID: 'project-linked' }))
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'all-open',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        repositoryLinkingAllowed: true,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onListFolders: vi.fn(async () => ({ path: '/example', folders: [] })),
+        onLinkRepository,
+      },
+    })
+    await fireEvent.click(screen.getAllByRole('button', { name: 'Add repository' })[0]!)
+    const dialog = screen.getByRole('dialog', { name: 'Add repository' })
+    await waitFor(() =>
+      expect(
+        (within(dialog).getByRole('textbox', { name: 'Folder path' }) as HTMLInputElement).value,
+      ).toBe('/example'),
+    )
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '/example/repo' },
+    })
+    await fireEvent.input(within(dialog).getByRole('combobox', { name: 'Project' }), {
+      target: { value: 'example-project' },
+    })
+    await view.rerender({ draftFenceGeneration: 1 })
+    const resetDialog = screen.getByRole('dialog', { name: 'Add repository' })
+    expect(
+      (within(resetDialog).getByRole('combobox', { name: 'Project' }) as HTMLInputElement).value,
+    ).toBe('')
+    await waitFor(() =>
+      expect(
+        (within(resetDialog).getByRole('textbox', { name: 'Folder path' }) as HTMLInputElement)
+          .value,
+      ).toBe('/example'),
+    )
+    expect(
+      (within(resetDialog).getByRole('button', { name: 'Link' }) as HTMLButtonElement).disabled,
+    ).toBe(true)
+    expect(onLinkRepository).not.toHaveBeenCalled()
+  })
+
   test('opens a linked project and shows the link warning as status', async () => {
     const empty = snapshot()
     empty.catalog = []
