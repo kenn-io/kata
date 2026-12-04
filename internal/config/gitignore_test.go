@@ -51,7 +51,7 @@ func TestEnsureGitignoreEntryLeavesUnrelatedRules(t *testing.T) {
 	changed, err := config.EnsureGitignoreEntry(dir, ".kata.local.toml")
 	require.NoError(t, err)
 	require.False(t, changed)
-	got, err := os.ReadFile(path)
+	got, err := os.ReadFile(path) //nolint:gosec // The path is a temporary test fixture.
 	require.NoError(t, err)
 	require.Equal(t, original, got)
 }

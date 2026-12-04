@@ -117,7 +117,9 @@
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
     onListFolders?: ((path?: string) => Promise<UIFoldersResponseBody>) | undefined
     /** Links a checkout and resolves to its project's UID. */
-    onLinkRepository?: ((path: string, name?: string) => Promise<string>) | undefined
+    onLinkRepository?:
+      | ((path: string, name?: string) => Promise<{ projectUID: string; warning?: string }>)
+      | undefined
     onCreateIssue: (
       title: string,
       parent?: ChildParent,
@@ -424,6 +426,7 @@
       onLinkRepository !== undefined,
   )
   let addRepositoryOpen = $state(false)
+  let linkWarning = $state<{ projectUID: string; message: string }>()
 
   function navigate(next: AppRoute): void {
     const query = (next.filters.text ?? '').trim()
@@ -632,12 +635,14 @@
   function openAddRepository(): void {
     if (projectCreationBlockedReason || !repositoryLinkAvailable) return
     closeNavigation()
+    linkWarning = undefined
     addRepositoryOpen = true
   }
 
   async function linkRepository(path: string, name: string | undefined): Promise<void> {
     if (!onLinkRepository) return
-    const projectUID = await onLinkRepository(path, name)
+    const { projectUID, warning } = await onLinkRepository(path, name)
+    linkWarning = warning ? { projectUID, message: warning } : undefined
     addRepositoryOpen = false
     openProject(projectUID)
   }
@@ -1073,6 +1078,9 @@
 
 {#snippet listPane()}
   <div class="list-column kata-list">
+    {#if linkWarning && linkWarning.projectUID === route.projectUID}
+      <p class="link-warning" role="status">{linkWarning.message}</p>
+    {/if}
     {#if route.issueUID && route.graph}
       {#if projection.selected_graph && projection.selected_detail}
         {#snippet graphActions()}
@@ -1399,6 +1407,16 @@
     background: var(--bg-surface);
     container-type: inline-size;
     container-name: list-pane;
+  }
+
+  .link-warning {
+    flex: none;
+    margin: 0;
+    border-bottom: 1px solid var(--border-default);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    padding: var(--space-4) var(--space-5);
+    font-size: var(--font-size-sm);
   }
 
   .detail-column {
