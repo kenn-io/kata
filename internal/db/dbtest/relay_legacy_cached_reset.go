@@ -26,8 +26,10 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage, writeMeta 
 	require.NoError(t, err)
 	unselected, err := store.CreateProject(ctx, "unselected-project")
 	require.NoError(t, err)
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: selected.ID, Role: db.FederationRoleHub, HubProjectID: selected.ID, HubProjectUID: selected.UID, Enabled: true})
-	require.NoError(t, err)
+	for _, p := range []db.Project{selected, unselected} {
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleHub, HubProjectID: p.ID, HubProjectUID: p.UID, Enabled: true})
+		require.NoError(t, err)
+	}
 	from, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: selected.ID, Author: "member", Title: "Selected link source"})
 	require.NoError(t, err)
 	private, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: unselected.ID, Author: "member", Title: "Private link endpoint"})
@@ -86,15 +88,28 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage, writeMeta 
 		}
 		return metadata, epoch, deliveries
 	}
-	_, _, err = store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: selected.ID, Name: "Checks", Actor: "member", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "check", Kind: "command", Command: "true"}}}})
+	workflow, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: selected.ID, Name: "Checks", Actor: "member", Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "check", Kind: "command", Command: "true"}}}})
 	require.NoError(t, err)
 	checkpoint, err := resets.CreateRelayReset(ctx, binding, signer)
 	require.NoError(t, err)
-	{
-		section := "source"
-		{
-			definition := `{"version":1,"steps":null}`
-			bad := checkpointWithWorkflowDefinition(t, checkpoint, selected, pin, signingKey, section, definition)
+	metaReader := store.(interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	})
+	key := db.RelayResetMetadataPrefix + selected.UID + "." + binding
+	for _, section := range []string{"source", "entity"} {
+		for _, tc := range []struct {
+			definition string
+			held       bool
+		}{
+			{`null`, true},
+			{`{"version":1,"steps":null}`, true},
+			{`{"version":1,"steps":[{"key":"run","kind":"argv"}]}`, true},
+			{`{"version":2,"steps":[]}`, false},
+			{`{"version":1,"steps":[{"key":"run","kind":"future"}]}`, false},
+			{`"malformed"`, false},
+			{``, false}, // Missing definition, distinct from explicit null.
+		} {
+			bad := checkpointWithWorkflowDefinition(t, checkpoint, selected, pin, signingKey, section, tc.definition)
 			raw, err := json.Marshal(bad)
 			require.NoError(t, err)
 			require.NoError(t, writeMeta(ctx, metadataKey, string(raw)))
@@ -126,6 +141,64 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage, writeMeta 
 			require.Equal(t, string(raw), retained, "refusal preserves exact signed checkpoint")
 		}
 	}
+	// Restore the exact same owner backup before each operation: activation on
+	// the unfixed gate changes the epoch and must not mask the download check.
+	filter := db.ExportFilter{IncludeDeleted: true}
+	records := relayOwnerRecords(t, store, filter)
+	require.NotZero(t, checkpoint.Manifest.HistoryEventID)
+	for _, section := range []string{"source", "entity"} {
+		bad := checkpointWithWorkflowDefinition(t, checkpoint, selected, pin, signingKey, section, `{"version":1,"steps":[{"key":"check","kind":"command","command":"true"}]}`, true)
+		require.NoError(t, db.VerifyRootResetManifest(pin, bad.Manifest, bad.Snapshot))
+		require.NoError(t, db.ValidateRelayResetTranslation(bad.Translation.Authority, bad.Manifest, bad.Translation))
+		_, _, err = db.DecodeRootResetPayload(pin, bad.Snapshot)
+		require.NoError(t, err)
+		raw, err := json.Marshal(bad)
+		require.NoError(t, err)
+		restored := replaceRelayOwnerMeta(t, records, key, string(raw))
+		for _, operation := range []string{"download", "activation"} {
+			t.Run(section+"/"+operation, func(t *testing.T) {
+				require.NoError(t, db.ValidateImportReplay(restored, db.ImportOptions{}))
+				require.NoError(t, store.ImportReplay(ctx, restored, db.ImportOptions{}))
+				live, err := store.CronWorkflow(ctx, selected.ID, workflow.UID)
+				require.NoError(t, err)
+				require.Equal(t, workflow.Definition, live.Definition)
+				before := relayOwnerRecords(t, store, filter)
+				maximum, err := store.MaxEventID(ctx)
+				require.NoError(t, err)
+				var retained string
+				require.NoError(t, metaReader.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&retained))
+				require.Equal(t, string(raw), retained)
+				if operation == "download" {
+					_, err = resets.CreateRelayReset(ctx, binding, signer)
+				} else {
+					var envelopes []db.RelayEnvelope
+					envelopes, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), binding, db.RelayStreamEvent, 1024)
+					assert.Empty(t, envelopes)
+				}
+				assert.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+				assert.NotErrorIs(t, err, db.ErrHeldWorkflowEvidence)
+				afterMaximum, err := store.MaxEventID(ctx)
+				require.NoError(t, err)
+				assert.Equal(t, maximum, afterMaximum)
+				assert.Equal(t, before, relayOwnerRecords(t, store, filter), "refusal preserves metadata, grants, cursors, deliveries and events")
+			})
+		}
+	}
+	// Historical, strictly decodable workflows remain readable even when they
+	// would not satisfy today's authoring validation.
+	historical := `{"version":1,"steps":[]}`
+	_, err = cron.ParseWorkflow([]byte(historical))
+	require.Error(t, err)
+	positive := checkpointWithWorkflowDefinition(t, checkpoint, selected, pin, signingKey, "source", historical)
+	positiveRaw, err := json.Marshal(positive)
+	require.NoError(t, err)
+	positiveRecords := replaceRelayOwnerMeta(t, records, key, string(positiveRaw))
+	require.NoError(t, db.ValidateImportReplay(positiveRecords, db.ImportOptions{}))
+	require.NoError(t, store.ImportReplay(ctx, positiveRecords, db.ImportOptions{}))
+	_, err = resets.CreateRelayReset(ctx, binding, signer)
+	require.NoError(t, err)
+	require.NoError(t, db.ValidateImportReplay(records, db.ImportOptions{}))
+	require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
 	// The stored checkpoint, not current project rows, determines recipient support.
 	for _, section := range []string{"source", "entity"} {
 		argv := checkpointWithWorkflowDefinition(t, checkpoint, selected, pin, signingKey, section, `{"version":1,"steps":[{"key":"literal","kind":"argv","argv":["printf",""]}]}`)

@@ -51,6 +51,26 @@ type PauseCronProjectHeaders struct {
 	IfMatch *string `json:"If-Match,omitempty"`
 }
 
+type ObserveCronRunHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+}
+
+type ListCronWorkflowsHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+}
+
+type CreateCronWorkflowHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+}
+
+type ArchiveCronWorkflowHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+}
+
+type ShowCronWorkflowHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+}
+
 type FederatedDocbankCapabilitiesHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }

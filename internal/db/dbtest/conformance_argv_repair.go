@@ -430,13 +430,6 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	require.NoError(t, q.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE project_id=$1`, project.ID).Scan(&eventsBefore))
 	fresh.UID, err = uid.New()
 	require.NoError(t, err)
-	fresh.WorkflowUID, fresh.WorkflowDefinitionEventUID = &workflow.UID, &historicalWorkflowEvent
-	_, err = store.ObserveCronRun(ctx, fresh)
-	assert.NoError(t, err, "a supported historical revision of the job's workflow remains admissible")
-	var eventsBefore, eventsAfter int
-	require.NoError(t, q.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE project_id=$1`, project.ID).Scan(&eventsBefore))
-	fresh.UID, err = uid.New()
-	require.NoError(t, err)
 	fresh.WorkflowUID, fresh.WorkflowDefinitionEventUID = &sibling.UID, &sibling.DefinitionEventUID
 	_, err = store.ObserveCronRun(ctx, fresh)
 	assert.ErrorIs(t, err, cron.ErrInvalid, "a healthy direct workflow must not bypass the job's held workflow")

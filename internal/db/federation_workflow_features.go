@@ -148,9 +148,6 @@ func retainedWorkflowEvidence(kind, payload string) (bool, bool) {
 	if err != nil {
 		return false, true
 	}
-	if !argv {
-		return false, false
-	}
 	var envelope struct {
 		Definition jsontext.Value `json:"definition"`
 	}
@@ -160,30 +157,20 @@ func retainedWorkflowEvidence(kind, payload string) (bool, bool) {
 			Argv jsontext.Value `json:"argv"`
 		} `json:"steps"`
 	}
-	if json.Unmarshal([]byte(payload), &envelope) != nil || json.Unmarshal(envelope.Definition, &definition) != nil {
+	if json.Unmarshal([]byte(payload), &envelope) != nil || len(envelope.Definition) == 0 {
+		return false, false
+	}
+	if json.Unmarshal(envelope.Definition, &definition) != nil {
 		return false, true
 	}
 	for _, step := range definition.Steps {
-		if step.Kind == "argv" && (len(step.Argv) == 0 || step.Argv.Kind() == 'n') {
+		if (step.Kind == "argv" && (len(step.Argv) == 0 || step.Argv.Kind() == 'n')) ||
+			(step.Kind != "argv" && len(step.Argv) != 0) {
 			return false, true
 		}
-		var stepKind string
-		if err := json.Unmarshal(step.Kind, &stepKind); err == nil && stepKind != "argv" && len(step.Argv) != 0 {
-			return false, true
-		}
-		if stepKind == "argv" {
-			reserved = true
-			if len(step.Argv) == 0 || step.Argv.Kind() == 'n' {
-				return false, true
-			}
-		}
-	}
-	argv, err := payloadHasArgvWorkflow(kind, payload)
-	if err != nil {
-		return false, reserved
 	}
 	if argv {
-		if _, err := cron.DecodeWorkflow(definition); err != nil {
+		if _, err := cron.DecodeWorkflow(envelope.Definition); err != nil {
 			return false, true
 		}
 	}

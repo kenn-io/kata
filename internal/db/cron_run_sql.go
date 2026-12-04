@@ -318,10 +318,8 @@ func (a CronSQL) checkFreshRunReferences(ctx context.Context, tx *sql.Tx, projec
 				if err := support[*ref.event]; err != nil {
 					return err
 				}
-				if err == nil {
-					if err := checkRunWorkflowDocument(document, features, true); err != nil {
-						return err
-					}
+				if err := checkRunWorkflowDocument(document, features); err != nil {
+					return err
 				}
 			}
 		}
