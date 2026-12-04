@@ -12,6 +12,67 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 )
 
+// RelayAcknowledgedThrough reads the sender's durable prefix.
+func (d *Store) RelayAcknowledgedThrough(ctx context.Context, bindingUID string, epoch int64, stream string) (int64, error) {
+	var through int64
+	err := d.QueryRowContext(ctx, `SELECT acknowledged_through FROM federation_relay_cursors WHERE binding_uid=? AND stream=? AND reset_epoch=?`, bindingUID, stream, epoch).Scan(&through)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return through, err
+}
+
+// RewindRelayDeliveries reopens the suffix lost by the upstream.
+func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error) {
+	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	stream := db.RelayStreamEvent
+	var count int64
+	err := d.relayTx(ctx, func(tx *sql.Tx) error {
+		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
+		if err != nil {
+			return err
+		}
+		if grant.ID != 0 || grant.RelayResetEpoch != epoch || through < 0 {
+			return db.ErrFederationIngestValidation
+		}
+		var acknowledged int64
+		err = tx.QueryRowContext(ctx, `SELECT acknowledged_through FROM federation_relay_cursors WHERE binding_uid=? AND stream=? AND reset_epoch=?`, bindingUID, stream, epoch).Scan(&acknowledged)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if through >= acknowledged {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=? AND reset_epoch=? AND stream IN ('events','receipts')`, bindingUID, epoch); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=0,accepted_through=0 WHERE binding_uid=? AND reset_epoch=? AND stream IN ('events','receipts')`, bindingUID, epoch); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1`, bindingUID, stream, epoch, through).Scan(&count); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key IN (SELECT ? || (SELECT uid FROM projects WHERE id=?) || '.' || source_uid FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>?)`, db.DisplacedRelayReceiptPrefix, *grant.ProjectID, bindingUID, stream, epoch, through); err != nil {
+			return err
+		}
+		// Reopen receipts for the entire suffix, including deliveries whose
+		// acceptance response was lost before the root was restored.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=(SELECT uid FROM projects WHERE id=?) AND event_uid IN (SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>?)`, *grant.ProjectID, bindingUID, stream, epoch, through); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=0,emitted=0 WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>?`, bindingUID, stream, epoch, through)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET acknowledged_through=?,emitted_through=? WHERE binding_uid=? AND stream=? AND reset_epoch=?`, through, through, bindingUID, stream, epoch)
+		return err
+	})
+	return int(count), err
+}
+
 // PendingRelayDeliveries durably marks the selected prefix emitted before the
 // caller can send it. Lost responses replay its retained bytes and identities.
 func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream string, limit int) ([]db.RelayEnvelope, error) {

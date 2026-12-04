@@ -681,6 +681,9 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	if err != nil {
 		return db.LeaveFederationResult{}, err
 	}
+	if err := db.ClearDisplacedRelayReceipts(ctx, tx, uid); err != nil {
+		return db.LeaveFederationResult{}, err
+	}
 	if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("clear former project identity dependencies: %w", err)
 	}

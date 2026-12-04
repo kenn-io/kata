@@ -109,6 +109,40 @@ func validateProvenanceReplay(records []ImportRecord) error {
 			return fmt.Errorf("invalid backup relay reset payload: %w", err)
 		}
 	}
+	seenWitnesses := map[string]bool{}
+	for _, record := range records {
+		metadata, ok := record.(*MetaKV)
+		if !ok || !strings.HasPrefix(metadata.Key, DisplacedRelayReceiptPrefix) {
+			continue
+		}
+		var receipt AttributionReceipt
+		if err := json.Unmarshal([]byte(metadata.Value), &receipt, json.RejectUnknownMembers(true)); err != nil {
+			return fmt.Errorf("invalid displaced receipt: %w", err)
+		}
+		if metadata.Key != DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID) || seenWitnesses[metadata.Key] {
+			return errors.New("duplicate or mismatched displaced receipt")
+		}
+		seenWitnesses[metadata.Key] = true
+		pin := keys[keyIdentity{receipt.ProjectUID, receipt.KeyID}]
+		if pin == nil {
+			return errors.New("displaced receipt has no root pin")
+		}
+		if err := VerifyRootReceipt(*pin, receipt); err != nil {
+			return fmt.Errorf("invalid displaced receipt signature: %w", err)
+		}
+		if event := events[receipt.EventUID]; event != nil {
+			if event.ProjectID != projects[receipt.ProjectUID] || event.ContentHash != receipt.ContentHash || event.Actor != receipt.SourceActor {
+				return ErrRemoteEventHashMismatch
+			}
+			handle, _, err := EventCreationProvenance(RemoteEvent{ProjectUID: receipt.ProjectUID, EventUID: receipt.EventUID, Type: event.Type, IssueUID: event.IssueUID, Payload: event.Payload})
+			if err != nil {
+				return err
+			}
+			if handle != receipt.Teammate {
+				return errors.New("displaced receipt teammate disagrees with source")
+			}
+		}
+	}
 	seenTransitions := make(map[string]bool)
 	seenPrevious := make(map[keyIdentity]bool)
 	for _, record := range records {

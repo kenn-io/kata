@@ -6,11 +6,11 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func (b relayResetBackend) RelayPostCheckpointReceipts(ctx context.Context, projectID int64, projectUID string, epoch, sequence int64) ([]db.RelayRetainedReceiptRow, error) {
+func (b relayResetBackend) RelayPostCheckpointReceipts(ctx context.Context, projectID int64, projectUID string, _, _ int64) ([]db.RelayRetainedReceiptRow, error) {
 	rows, err := b.tx.QueryContext(ctx, `SELECT e.id,p.receipt,p.content_hash,p.reset_epoch,p.sequence,p.key_id
 FROM events e JOIN federation_event_provenance p ON p.project_uid=$1 AND p.event_uid=e.uid
-WHERE e.project_id=$2 AND (p.reset_epoch>$3 OR (p.reset_epoch=$4 AND p.sequence>$5))
-ORDER BY p.reset_epoch,p.sequence,e.uid`, projectUID, projectID, epoch, epoch, sequence)
+WHERE e.project_id=$2
+ORDER BY p.reset_epoch,p.sequence,e.uid`, projectUID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -31,4 +31,10 @@ ORDER BY p.reset_epoch,p.sequence,e.uid`, projectUID, projectID, epoch, epoch, s
 
 func (b relayResetBackend) StoredEvent(ctx context.Context, eventID int64) (db.Event, error) {
 	return scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.id=$1`, eventID))
+}
+
+func (b relayResetBackend) RelayEventExists(ctx context.Context, projectID int64, eventUID string) (bool, error) {
+	var exists bool
+	err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=$1 AND uid=$2)`, projectID, eventUID).Scan(&exists)
+	return exists, err
 }

@@ -187,6 +187,14 @@ var storageScenarios = []scenario{
 		RunRelayOffersLegacyIngestedEvents(t, store)
 		return nil
 	}},
+	{name: "relay receipt replacement", methods: []string{"AcceptRelayDeliveries", "ApplyUpstreamAttribution"}, run: func(t *testing.T, store db.Storage) error {
+		RunRelayReceiptReplacement(t, store)
+		return nil
+	}},
+	{name: "relay rewind", methods: []string{"RelayAcknowledgedThrough", "RewindRelayDeliveries"}, run: func(t *testing.T, store db.Storage) error {
+		RunRelayRewind(t, store)
+		return nil
+	}},
 	{name: "relay delivery", methods: []string{"PendingRelayDeliveries", "AckRelayDeliveries", "ExportRelayState"}, run: func(t *testing.T, store db.Storage) error {
 		RunRelayOutboxAtomicity(t, store)
 		seen := 0

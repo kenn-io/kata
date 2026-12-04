@@ -70,6 +70,19 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		if batch.After > result.Through {
 			return fmt.Errorf("%w: relay offer skips the accepted prefix", db.ErrFederationIngestValidation)
 		}
+		if grant.ID == 0 {
+			conflict, err := relayIncomingConflictTx(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				if err := clearRelayIncomingTx(ctx, tx, bindingUID, grant.RelayResetEpoch); err != nil {
+					return err
+				}
+				result.Through = 0
+				result.Digest = ""
+			}
+		}
 		// Folding new ingress must not prune current rows whose replay source
 		// was compacted. Capture the root's existing native baseline first.
 		if batch.Stream == db.RelayStreamEvent && pin.AuthorityUID == d.instanceUID && len(batch.Envelopes) > 0 {
@@ -234,6 +247,11 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					refs = creation
 				} else if !errors.Is(err, sql.ErrNoRows) {
 					return err
+				}
+				if grant.ID == 0 {
+					if err := replaceRelayReceiptsTx(ctx, tx, receipt); err != nil {
+						return err
+					}
 				}
 				if err := persistReceiptTx(ingressCtx, tx, receipt, refs, true); err != nil {
 					return err
@@ -435,4 +453,92 @@ func scanIssueIDsByUID(rows *sql.Rows) (map[string]int64, error) {
 		return nil, err
 	}
 	return local, rows.Close()
+}
+
+// replaceRelayReceiptsTx accepts root proof when a restored root reuses a position.
+func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.AttributionReceipt) error {
+	rows, err := tx.QueryContext(ctx, `SELECT event_uid, receipt FROM federation_event_provenance WHERE project_uid=? AND (event_uid=? OR (reset_epoch=? AND sequence=?))`, receipt.ProjectUID, receipt.EventUID, receipt.ResetEpoch, receipt.Sequence)
+	if err != nil {
+		return err
+	}
+	var remove []string
+	witnesses := map[string]string{}
+	incoming, err := json.Marshal(receipt)
+	if err != nil {
+		_ = rows.Close()
+		return err
+	}
+	for rows.Next() {
+		var eventUID, raw string
+		if err := rows.Scan(&eventUID, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var old db.AttributionReceipt
+		if err := json.Unmarshal([]byte(raw), &old); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		oldJSON, err := json.Marshal(old)
+		if err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if string(oldJSON) == string(incoming) {
+			continue
+		}
+		if eventUID != receipt.EventUID {
+			witnesses[eventUID] = raw
+		}
+		remove = append(remove, eventUID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for eventUID, raw := range witnesses {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT ?,? WHERE EXISTS(SELECT 1 FROM events e JOIN projects p ON p.id=e.project_id WHERE p.uid=? AND e.uid=?) ON CONFLICT(key) DO NOTHING`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, eventUID), raw, receipt.ProjectUID, eventUID); err != nil {
+			return err
+		}
+	}
+	for _, eventUID := range remove {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=? AND event_uid=?`, receipt.ProjectUID, eventUID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// relayIncomingConflictTx detects an upstream's reused positions or source IDs.
+func relayIncomingConflictTx(ctx context.Context, tx *sql.Tx, bindingUID string, batch db.RelayBatch, epoch, through int64) (bool, error) {
+	for _, envelope := range batch.Envelopes {
+		var digest string
+		err := tx.QueryRowContext(ctx, `SELECT envelope_digest FROM federation_relay_inbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND sequence=?`, bindingUID, batch.Stream, epoch, envelope.Sequence).Scan(&digest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if (err == nil && digest != envelope.Digest) || (errors.Is(err, sql.ErrNoRows) && envelope.Sequence <= through) {
+			return true, nil
+		}
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_relay_inbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND source_uid=? AND sequence<>?)`, bindingUID, batch.Stream, epoch, envelope.SourceUID, envelope.Sequence).Scan(&exists); err != nil {
+			return false, err
+		}
+		if exists {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// clearRelayIncomingTx resets both incoming streams while retaining domain data.
+func clearRelayIncomingTx(ctx context.Context, tx *sql.Tx, bindingUID string, epoch int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=? AND reset_epoch=? AND stream IN ('events','receipts')`, bindingUID, epoch); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=0,accepted_through=0 WHERE binding_uid=? AND reset_epoch=? AND stream IN ('events','receipts')`, bindingUID, epoch)
+	return err
 }

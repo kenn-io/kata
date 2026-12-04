@@ -261,9 +261,39 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 			if len(pending) == 0 {
 				break
 			}
-			batch := db.RelayBatch{Stream: stream, Envelopes: pending}
+			var after int64
+			if stream == db.RelayStreamEvent {
+				var err error
+				after, err = store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, stream)
+				if err != nil {
+					return err
+				}
+			}
+			batch := db.RelayBatch{Stream: stream, After: after, Envelopes: pending}
 			accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 			if err != nil {
+				status, ok := errors.AsType[*HubStatusError](err)
+				if ok && status.StatusCode == http.StatusBadRequest && after > 0 && stream == db.RelayStreamEvent {
+					body, parsed := federationQuarantineHubError(status.Body)
+					if parsed && body.Code == "relay_invalid" {
+						probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
+						if probeErr != nil {
+							return probeErr
+						}
+						if probe.Through < after {
+							if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+								return leaseErr
+							}
+							n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, probe.Through)
+							if rewindErr != nil {
+								return rewindErr
+							}
+							if n > 0 {
+								return relayRootRestored(n)
+							}
+						}
+					}
+				}
 				return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPush, batch, err, validateLease)
 			}
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
@@ -376,4 +406,12 @@ func hubSignatureRejection(status *HubStatusError) bool {
 		return false
 	}
 	return envelope.Error.Code == "signature_invalid" || envelope.Error.Code == "signing_unavailable" || envelope.Error.Code == "hub_signing_required"
+}
+
+func relayRootRestored(count int) error {
+	noun := "edits"
+	if count == 1 {
+		noun = "edit"
+	}
+	return fmt.Errorf("root hub lost %d acknowledged relay %s; resending", count, noun)
 }

@@ -58,9 +58,12 @@ func TestRelayPostCheckpointCandidates(t *testing.T) {
 		{EventID: 12, Receipt: receipt("ev-new", "h", 2, 3), ContentHash: "h", ResetEpoch: 2, Sequence: 3, KeyID: "k1"},
 		{EventID: 13, Receipt: receipt("ev-next", "h", 3, 1), ContentHash: "h", ResetEpoch: 3, Sequence: 1, KeyID: "k1"},
 	}
-	candidates, err := db.RelayPostCheckpointCandidates(rows, projectUID, known, 2, 1)
+	_, err := db.RelayPostCheckpointCandidates(rows, projectUID, known, 2, 1)
+	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
+	require.ErrorContains(t, err, "checkpoint omitted retained receipt history")
+	candidates, err := db.RelayPostCheckpointCandidates(append(rows[:1], rows[2:]...), projectUID, known, 2, 1)
 	require.NoError(t, err)
-	require.Len(t, candidates, 2, "the checkpoint's own receipt and the one at its high-water mark are skipped")
+	require.Len(t, candidates, 2)
 	require.Equal(t, int64(12), candidates[0].EventID)
 	require.Equal(t, "ev-new", candidates[0].Receipt.EventUID)
 	require.Equal(t, int64(13), candidates[1].EventID)

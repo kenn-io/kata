@@ -283,6 +283,19 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			return err
 		}
 	}
+	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, DisplacedRelayReceiptPrefix+install.projectUID+".")
+	if err != nil {
+		return err
+	}
+	for _, raw := range witnesses {
+		var receipt AttributionReceipt
+		if err := json.Unmarshal([]byte(raw), &receipt, json.RejectUnknownMembers(true)); err != nil {
+			return err
+		}
+		if err := p.Backend.DeleteMeta(ctx, DisplacedRelayReceiptKey(install.projectUID, receipt.EventUID)); err != nil {
+			return err
+		}
+	}
 	return p.installEpoch(ctx, install)
 }
 

@@ -177,6 +177,9 @@ func (s *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 		if err != nil {
 			return err
 		}
+		if err := db.ClearDisplacedRelayReceipts(ctx, tx, project.UID); err != nil {
+			return err
+		}
 		if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, project.UID); err != nil {
 			return mapSQLError(err, nil)
 		}

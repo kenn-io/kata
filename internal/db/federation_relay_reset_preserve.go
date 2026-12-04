@@ -2,10 +2,28 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 )
+
+// DisplacedRelayReceiptPrefix retains signed proof displaced by a reused root position.
+const DisplacedRelayReceiptPrefix = "federation.displaced_receipt."
+
+// DisplacedRelayReceiptKey identifies one retained proof on this replica.
+func DisplacedRelayReceiptKey(projectUID, eventUID string) string {
+	return DisplacedRelayReceiptPrefix + projectUID + "." + eventUID
+}
+
+// ClearDisplacedRelayReceipts removes witnesses when a replica leaves or a project retires.
+func ClearDisplacedRelayReceipts(ctx context.Context, tx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, projectUID string) error {
+	prefix := DisplacedRelayReceiptPrefix + projectUID + "."
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, prefix)
+	return err
+}
 
 // RelayRetainedReceiptRow is one stored root receipt joined to the event row
 // it attests, as the backend loads it: the raw receipt plus the columns the
@@ -47,6 +65,7 @@ func RelayPostCheckpointHighWater(receipts []AttributionReceipt) (int64, int64) 
 // stored receipt is corrupt and fails with ErrFederationIngestValidation.
 func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID string, known map[string]struct{}, epoch, sequence int64) ([]RelayPostCheckpointCandidate, error) {
 	var candidates []RelayPostCheckpointCandidate
+	omitted := 0
 	for _, row := range rows {
 		var receipt AttributionReceipt
 		if err := json.Unmarshal([]byte(row.Receipt), &receipt, json.RejectUnknownMembers(true)); err != nil {
@@ -59,9 +78,13 @@ func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID st
 			continue
 		}
 		if receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
+			omitted++
 			continue
 		}
 		candidates = append(candidates, RelayPostCheckpointCandidate{EventID: row.EventID, Receipt: receipt})
+	}
+	if omitted > 0 {
+		return nil, fmt.Errorf("%w: checkpoint omitted retained receipt history for %d events", ErrFederationResetBlockedByPendingPush, omitted)
 	}
 	return candidates, nil
 }
@@ -96,6 +119,42 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 	candidates, err := RelayPostCheckpointCandidates(rows, projectUID, knownReceipts, checkpointEpoch, checkpointSequence)
 	if err != nil {
 		return nil, err
+	}
+	for _, candidate := range candidates {
+		knownReceipts[candidate.Receipt.EventUID] = struct{}{}
+	}
+	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, DisplacedRelayReceiptPrefix+projectUID+".")
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range witnesses {
+		var receipt AttributionReceipt
+		if err := json.Unmarshal([]byte(raw), &receipt, json.RejectUnknownMembers(true)); err != nil {
+			return nil, fmt.Errorf("invalid displaced receipt: %w", err)
+		}
+		if receipt.ProjectUID != projectUID {
+			return nil, fmt.Errorf("%w: displaced receipt changes project", ErrFederationIngestValidation)
+		}
+		key, err := p.Backend.RootPin(ctx, projectUID, receipt.KeyID)
+		if err != nil {
+			return nil, err
+		}
+		if key.AuthorityUID != checkpointPin.AuthorityUID {
+			return nil, errors.New("displaced receipt changes checkpoint authority")
+		}
+		if err := VerifyRootReceipt(key, receipt); err != nil {
+			return nil, err
+		}
+		if _, covered := knownReceipts[receipt.EventUID]; covered {
+			continue
+		}
+		exists, err := p.Backend.RelayEventExists(ctx, projectID, receipt.EventUID)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history", ErrFederationResetBlockedByPendingPush)
+		}
 	}
 	for _, candidate := range candidates {
 		receipt := candidate.Receipt

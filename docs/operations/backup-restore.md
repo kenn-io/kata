@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-03
+last_edited: 2026-12-04
 ---
 
 # Backup and restore
@@ -300,7 +300,9 @@ split-role upgrade and restore ordering, see
 
 ### Reconnect spokes after restoring a hub
 
-After restoring a hub, [leave and rejoin](federation.md#rejoining-after-a-leave) every direct spoke with fresh enrollment authority, even if it shows no error. A spoke whose cursor is ahead of the restored hub reports `federation_cursor_ahead` until the hub catches up. The same error appears while a hub finishes replaying an interrupted replica reset from an older release; there, let the hub complete a successful sync, then retry. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore without reporting an error. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
+A relay directly connected to a restored root hub resends acknowledged edits the backup lost when its next edit is pushed. During recovery, `kata federation status` reports `root hub lost ... acknowledged relay edits; resending`. Recovery continues automatically on the next sync. A checkpoint that omits a retained receipt stays pending until the author relay recovers that edit. If the author relay is gone, `kata federation bridge disconnect --local-only` keeps the sibling's content locally. A reused receipt position can temporarily remove creator verification until the root accepts the edit again. Upgrade the root and relays together: an older relay can lose an edit when it installs a checkpoint after a receipt position is reused.
+
+After restoring a hub, [leave and rejoin](federation.md#rejoining-after-a-leave) every legacy direct spoke with fresh enrollment authority, even if it shows no error. A spoke whose cursor is ahead of the restored hub reports `federation_cursor_ahead` until the hub catches up. The same error appears while a hub finishes replaying an interrupted replica reset from an older release; there, let the hub complete a successful sync, then retry. If the hub catches up before the pull, including through the spoke's own pushes, the spoke can miss events written after the restore without reporting an error. Omit `--adopt-existing` if the printed join command includes it. Edits lost from the hub remain on the spoke and are not sent back.
 
 The hub may refuse an edit to a task the restore removed with `references unknown issue`, before or after rejoining. This quarantines the push and holds later edits. Run `kata federation quarantine list`, then `kata federation quarantine show <id>` to inspect the batch. To resume later edits, run `kata federation quarantine skip <id> --confirm "SKIP FEDERATION BATCH <id>" --reason "..."`. Skipping drops the whole batch from the hub, including unrelated edits in it; those edits remain on the spoke.
 
