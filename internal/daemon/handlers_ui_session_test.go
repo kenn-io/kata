@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -294,6 +295,34 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("same remote preserves existing binding", func(t *testing.T) {
+		first := testfix.InitGitRepo(t)
+		second := testfix.InitGitRepo(t)
+		fresh := testfix.InitGitRepo(t)
+		for _, checkout := range []string{first, second, fresh} {
+			testfix.RunGit(t, checkout, "remote", "add", "origin", "https://example.com/team/repo.git")
+		}
+		response := post(t, map[string]any{"start_path": first, "name": "alpha", "actor": "user-a"})
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		binding := filepath.Join(second, ".kata.toml")
+		original := []byte("version = 1\n\n[project]\nname = \"beta\"\n")
+		require.NoError(t, os.WriteFile(binding, original, 0o644))
+		response = post(t, map[string]any{"start_path": second, "actor": "user-a"})
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "project_alias_conflict")
+		got, err := os.ReadFile(binding) //nolint:gosec // The path is a temporary test fixture.
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+		response = post(t, map[string]any{"start_path": fresh, "actor": "user-a"})
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), `"name":"alpha"`)
+		var cliRequest api.InitProjectRequest
+		cliRequest.Body.StartPath = second
+		result, _, _, err := initProject(t.Context(), store, &cliRequest, "user-a")
+		require.NoError(t, err)
+		assert.Equal(t, "alpha", result.Project.Name)
 	})
 
 	t.Run("ignore write failure and retry", func(t *testing.T) {
