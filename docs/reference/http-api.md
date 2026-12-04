@@ -406,6 +406,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.82.0` | Cron job and workflow responses include nullable `updated_by`, the actor of the winning definition event. Older daemons omit the field. |
 | `0.81.0` | Federation polls return `409 federation_cursor_ahead` when the spoke's cursor is ahead of the hub's history. |
 | `0.80.0` | Daemon administrators can read and update the default time zone and backup schedule at `/api/v1/daemon/settings`; a save applies without a restart. The health response advertises `default_timezone` for clients creating repeats. |
 | `0.79.0` | Cron capabilities include the daemon-local replica execution policy. New ineligible run observations return `403 cron_execution_not_enabled`; existing-run updates and replicated ingest remain available. |
