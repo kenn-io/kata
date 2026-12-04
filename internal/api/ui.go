@@ -174,7 +174,7 @@ type UIFolder struct {
 	Path string `json:"path"`
 }
 
-// UIFoldersResponse lists a directory and its immediate visible children.
+// UIFoldersResponse lists a directory and its immediate child directories.
 type UIFoldersResponse struct {
 	Body struct {
 		Path    string     `json:"path"`

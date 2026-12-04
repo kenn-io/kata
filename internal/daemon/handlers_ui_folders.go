@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -21,12 +22,17 @@ func registerUIFoldersHandler(humaAPI huma.API) {
 			return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "folder browsing requires a local web session", "", nil)
 		}
 		path := in.Path
-		if path == "" {
+		if path == "" || path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`) {
+			suffix := ""
+			if len(path) > 2 {
+				suffix = path[2:]
+			}
 			var err error
 			path, err = os.UserHomeDir()
 			if err != nil {
 				return nil, internalAPIError(err)
 			}
+			path = filepath.Join(path, suffix)
 		}
 		if !filepath.IsAbs(path) {
 			return nil, api.NewError(http.StatusBadRequest, "validation", "path must be absolute", "", nil)

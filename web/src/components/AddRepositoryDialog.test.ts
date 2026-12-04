@@ -48,7 +48,8 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(link)
     expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined)
     const name = screen.getByRole('combobox', { name: 'Project' })
-    expect(name.getAttribute('placeholder')).toBe('Project name (optional)')
+    expect(name.getAttribute('placeholder')).toBe('Project name')
+    expect(screen.getByText('Required if the folder has no Git repository or existing project.')).toBeTruthy()
     await fireEvent.input(name, { target: { value: 'Inbox' } })
     await fireEvent.click(link)
     expect(onLink).toHaveBeenLastCalledWith('/example/workspace/example-repo', 'Inbox')
@@ -72,6 +73,14 @@ describe('AddRepositoryDialog', () => {
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Up' }))
     await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
+  })
+  it('resolves a home-relative path before linking', async () => {
+    const { onListFolders, onLink } = setup()
+    onListFolders.mockResolvedValue({ path: '/example/workspace/example-repo', folders: [] })
+    await screen.findByRole('button', { name: 'example-repo' })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), { target: { value: '~/example-repo' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined))
   })
   it('keeps an error in the dialog', async () => {
     setup(

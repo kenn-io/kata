@@ -333,6 +333,29 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(checkout, ".kata.toml"))
 	})
 
+	t.Run("tracked local server override is ignored", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		local := filepath.Join(checkout, config.LocalConfigFilename)
+		require.NoError(t, os.WriteFile(local, []byte("version = 1\n[server]\nurl = \"https://example.com\"\n"), 0o600))
+		testfix.RunGit(t, checkout, "add", "-f", config.LocalConfigFilename)
+		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	})
+
+	t.Run("active remote daemon", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("KATA_HOME", home)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("active_daemon = \"remote\"\n[[daemon]]\nname = \"remote\"\nurl = \"https://example.com\"\n"), 0o600))
+		checkout := testfix.InitGitRepo(t)
+		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "local_config_server_conflict")
+		assert.NoFileExists(t, filepath.Join(checkout, ".kata.toml"))
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("active_daemon = \"local\"\n[[daemon]]\nname = \"local\"\nlocal = true\n"), 0o600))
+		response = post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	})
+
 	t.Run("same remote preserves existing binding", func(t *testing.T) {
 		first := testfix.InitGitRepo(t)
 		second := testfix.InitGitRepo(t)
