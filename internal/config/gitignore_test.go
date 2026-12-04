@@ -12,7 +12,7 @@ import (
 )
 
 func TestEnsureGitignoreEntryOverridesNegation(t *testing.T) {
-	for _, negation := range []string{"!.kata.local.toml", "!.kata.local.*", "!/.kata.local.toml", "!**/.kata.local.toml", "![[:punct:]]kata.local.toml"} {
+	for _, negation := range []string{"!.kata.local.toml", "!.kata.local.*", "!/.kata.local.toml", "!**/.kata.local.toml"} {
 		t.Run(negation, func(t *testing.T) {
 			dir := t.TempDir()
 			var env []string

@@ -243,8 +243,6 @@
   .repo-error {
     margin: 0;
     font-size: var(--font-size-sm);
-  }
-  .repo-error {
     color: var(--accent-red);
     overflow-wrap: anywhere;
   }
