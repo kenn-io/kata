@@ -2,6 +2,7 @@
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
   import {
+    Disclosure,
     Notice,
     SearchByMeaningRow,
     SettingsSection,
@@ -27,21 +28,12 @@
     postFetch: typeof fetch
     /** Host the built-in server downloads to, when the daemon isn't on this computer. */
     remoteHost?: string | undefined
-    originStable?: boolean
   }
 
-  let {
-    canAdministerDaemon,
-    postFetch,
-    remoteHost = undefined,
-    originStable = false,
-  }: Props = $props()
+  let { canAdministerDaemon, postFetch, remoteHost = undefined }: Props = $props()
 
   const pollMs = 2000
   const restartWaitMs = 120_000
-  const reopenGuidance =
-    'After restart, run kata ui to reopen. If this server uses a custom home, set KATA_HOME to it first.'
-  const recoveryGuidance = 'Run kata daemon status, then reopen kata ui.'
   // Ollama shows its status only; switching to the built-in server comes later.
   // The section already says Search by meaning, so the row names its status.
   const labels = { name: 'Status', keepsIndex: '', indexing: 'Preparing {done} of {total} {items}' }
@@ -70,6 +62,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined
 
   let job = $derived(status?.job)
+  let setupDetails = $derived(canAdministerDaemon && !requestError && !restartPending && (job?.state === 'failed' || job?.state === 'restart') ? job.error : undefined)
   let restarting = $derived(job?.state === 'restart')
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
@@ -82,13 +75,11 @@
     turnOn: 'Restart server…',
     downloaded: status?.restart_in_progress
       ? ''
-      : remoteHost
-        ? `Restart the server on ${remoteHost} to finish.`
-        : (status?.can_restart && canAdministerDaemon) || restartPending
-          ? originStable
-            ? ''
-            : reopenGuidance
-          : 'Restart the server to finish: run kata daemon restart. If this server uses a custom home, set KATA_HOME to it first.',
+      : (status?.can_restart && canAdministerDaemon) || restartPending
+        ? ''
+        : remoteHost
+          ? `Restart the server on ${remoteHost} to finish.`
+          : 'Restart the server to finish.',
   })
   let failure = $derived(
     requestError ??
@@ -102,7 +93,7 @@
   // The borrowed state offers an action only when restart is available.
   let readonly = $derived(
     restarting
-      ? !(status?.can_restart && canAdministerDaemon && !remoteHost && !restartPending)
+      ? !(status?.can_restart && canAdministerDaemon && !restartPending)
       : turning || !(status?.can_change && canAdministerDaemon),
   )
 
@@ -169,7 +160,8 @@
     if (signal.aborted || post !== posts) return
     if (next) {
       if (
-        (next.job?.error ?? next.restart_in_progress) ||
+        next.restart_in_progress ||
+        next.job?.error !== status?.job?.error ||
         next.job?.state !== status?.job?.state ||
         next.provider !== status?.provider ||
         next.indexing
@@ -185,16 +177,14 @@
         restartDeadline = 0
         posts++
         if (next.can_restart && !next.job?.error)
-          requestError = "Couldn't confirm restart. Try again or run kata daemon restart."
+          requestError = "Couldn't confirm restart. Try again."
       }
       status = next
     }
     if (restartPending && !next?.can_restart && Date.now() >= restartDeadline) {
       requestError = remoteHost
-        ? `Couldn't reconnect. Run kata daemon status on ${remoteHost}.`
-        : originStable
-          ? `Couldn't reconnect. ${recoveryGuidance}`
-          : "Couldn't reconnect. Run kata daemon status."
+        ? `Couldn't reach ${remoteHost}. Kata keeps trying. If its address changed, ask your administrator for the new address and open Kata there.`
+        : "Couldn't reconnect. Open Kata again."
     }
     loading = false
     poll()
@@ -207,11 +197,10 @@
   }
 
   async function restartDaemon(): Promise<void> {
-    if (posting || restartPending || remoteHost || !page) return
-    const reopen = originStable ? '' : `\n\n${reopenGuidance}`
+    if (posting || restartPending || !page) return
     if (
       !confirm(
-        `Restart this server? Everyone using it disconnects briefly.\n\nIf a service manager runs this server, restart it there instead.${reopen}`,
+        `Restart this server? Everyone using it disconnects briefly. If you sign in with a token, you'll need to enter it again after restart.\n\nIf a service manager runs this server, restart it there instead.`,
       )
     )
       return
@@ -228,7 +217,7 @@
       })
       if (post === posts && !response.ok) {
         restartDeadline = 0
-        requestError = "Couldn't restart the daemon. Try again or run kata daemon restart."
+        requestError = "Couldn't restart the server. Try again."
       }
     } catch {
       // A lost response can mean the daemon is restarting.
@@ -291,12 +280,28 @@
           />
         </fieldset>
         {#if failure}
-          <Notice variant="inline" live tone="error" icon={errorIcon} message={failure} />
+          <Notice
+            variant="inline"
+            live
+            tone="error"
+            icon={errorIcon}
+            message={setupDetails ? restarting ? "Couldn't restart the server. Try again." : "Couldn't turn on search by meaning." : failure}
+          />
+          {#if setupDetails}
+            <Disclosure variant="plain" title="Show details">
+              <p class="settings-note">{setupDetails}</p>
+            </Disclosure>
+          {/if}
         {/if}
         {#if indexingFailed}
           <Notice variant="inline" live tone="warning" icon={warningIcon}>
-            Couldn't prepare some tasks. Kata keeps trying; run <code>kata health --json</code> for details.
+            Couldn't prepare some tasks. Kata keeps trying.
           </Notice>
+          {#if status?.indexing?.cause}
+            <Disclosure variant="plain" title="Show details">
+              <p class="settings-note">{status.indexing.cause}</p>
+            </Disclosure>
+          {/if}
         {/if}
       </div>
     {:else if loading}

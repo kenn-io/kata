@@ -3,6 +3,7 @@
  */
 
 export interface LocalEmbeddingsIndexing {
+  cause?: string
   done: number
   eta_seconds?: number
   failed: boolean

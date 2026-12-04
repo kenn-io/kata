@@ -29,6 +29,35 @@ func TestResolveWebEndpointDefaultUsesAssignedPort(t *testing.T) {
 	assert.False(t, resolved.Shared)
 }
 
+func TestPreferredRestartAddress(t *testing.T) {
+	for _, tc := range []struct{ requested, previous, want string }{
+		{"localhost:0", "127.0.0.1:12345", "localhost:12345"},
+		{"localhost:9000", "127.0.0.1:12345", ""},
+		{"localhost:0", "", ""},
+	} {
+		t.Run(tc.requested+"/"+tc.previous, func(t *testing.T) {
+			assert.Equal(t, tc.want, PreferredRestartAddress(tc.requested, tc.previous))
+		})
+	}
+}
+
+func TestResolveWebEndpointRestartPort(t *testing.T) {
+	options := WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, ReuseAddr: "127.0.0.1:12345"}
+	var addresses []string
+	listen := func(_, address string) (net.Listener, error) {
+		addresses = append(addresses, address)
+		return nil, errors.New("stop")
+	}
+	_, err := resolveWebEndpoint(options, listen)
+	require.Error(t, err)
+	assert.Equal(t, []string{"127.0.0.1:12345", "127.0.0.1:0"}, addresses)
+	addresses = nil
+	options.Config.PublicOrigin = "https://daemon.example"
+	_, err = resolveWebEndpoint(options, listen)
+	require.Error(t, err)
+	assert.Equal(t, []string{"127.0.0.1:0"}, addresses)
+}
+
 func TestResolveWebEndpointConfiguredZeroUsesAssignedPort(t *testing.T) {
 	resolved, err := ResolveWebEndpoint(WebEndpointOptions{
 		NamespaceID: "abc123def456",
