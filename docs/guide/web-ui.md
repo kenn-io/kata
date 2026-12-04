@@ -285,9 +285,8 @@ adds a Content Security Policy, its `script-src` must permit `'self'` and
 compilation while keeping JavaScript eval, inline scripts, and scripts from
 other origins blocked.
 
-The Web UI exposes ordinary issue and project workflows plus the
-capability-gated, read-only credential ledger. It does not create or revoke
-tokens, and it does not expose federation, integration, purge, or
-owner-filesystem administration. For the full boundary and reverse-proxy
-requirements, see [Remote daemon](../operations/remote-daemon.md) and the
+The Web UI supports issue and project workflows and, for authorized
+administrators, token, team, and project access management. It does not expose
+federation, integration, purge, or owner-filesystem administration. For the full
+boundary and reverse-proxy requirements, see [Remote daemon](../operations/remote-daemon.md) and the
 [HTTP API browser-session reference](../reference/http-api.md#browser-ui-endpoints).
