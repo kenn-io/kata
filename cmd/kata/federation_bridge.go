@@ -40,7 +40,7 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 		Example: `  kata federation bridge connect --project example-project --hub-daemon hub --hub-project example-project --preflight --agent
   kata federation bridge connect --project example-project --hub-daemon hub --hub-project example-project --agent`,
 		Args: cobra.NoArgs,
-		PreRunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			projectName := strings.TrimSpace(flags.Project)
 			if projectName == "" {
 				return federationRebindSelectorError("bridge connect requires --project")

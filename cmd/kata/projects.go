@@ -178,7 +178,7 @@ func projectsRenameCmd() *cobra.Command {
 		Use:   "rename <project> <name>",
 		Short: "rename a project",
 		Args:  cobra.MinimumNArgs(2),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if strings.TrimSpace(strings.Join(args[1:], " ")) == "" {
 				return &cliError{Message: "project name must be non-empty", Kind: kindValidation, ExitCode: ExitValidation}
 			}
