@@ -1214,8 +1214,10 @@ func RunUISnapshotClosedPageContract(t *testing.T, open func(*testing.T) db.Stor
 	closedMiddle := createCursorIssue(ctx, t, store, project.ID, "Closed middle")
 	// Names give creation order: first, last, middle.
 	otherClosed := createCursorIssue(ctx, t, store, other.ID, "Other project closed")
-	addCursorLabel(ctx, t, store, closedFirst, "keep")
+	// The newest close (closedFirst) is unlabelled, so a page of one that
+	// ignored the label filter would return it instead of closedLast.
 	addCursorLabel(ctx, t, store, closedLast, "keep")
+	addCursorLabel(ctx, t, store, closedMiddle, "keep")
 	addCursorLabel(ctx, t, store, openA, "keep")
 	// Close out of creation order so closed_at order differs from id order.
 	// The two most recent closes (closedLast, closedFirst) are not the two
@@ -1245,7 +1247,7 @@ func RunUISnapshotClosedPageContract(t *testing.T, open func(*testing.T) db.Stor
 			Labels: []string{"keep"}, Label: "keep", ClosedLimit: 1,
 		})
 		require.NoError(t, err)
-		require.ElementsMatch(t, []string{openA.UID, closedFirst.UID}, uiIssueUIDs(data.Issues))
+		require.ElementsMatch(t, []string{openA.UID, closedLast.UID}, uiIssueUIDs(data.Issues))
 		require.NotNil(t, data.ClosedTotal)
 		require.Equal(t, 2, *data.ClosedTotal)
 	})
