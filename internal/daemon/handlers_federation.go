@@ -1753,7 +1753,7 @@ func readableFederationStatusErrors(stored string) string {
 		}
 		lines[i] = prefix + body.Code + ": " + body.Message
 		if body.Hint != "" {
-			lines[i] += ". " + body.Hint
+			lines[i] = strings.TrimSuffix(lines[i], ".") + ". " + body.Hint
 		}
 		// Keep the original envelope when it contains details the summary omits.
 		raw := line[len(prefix):]

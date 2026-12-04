@@ -11,6 +11,7 @@ func TestReadableHubErrors(t *testing.T) {
 	const readable = "hub /pull: federation_cursor_ahead: cursor ahead. rejoin"
 	for _, tc := range []struct{ name, input, want string }{
 		{"cursor", cursor, readable},
+		{"punctuated message", `hub: {"error":{"code":"problem","message":"failed.","hint":"retry"}}`, "hub: problem: failed. retry"},
 		{"joined errors", "push unavailable\n" + cursor, "push unavailable\n" + readable},
 		{"missing code", `hub: {"error":{"message":"problem"}}`, `hub: {"error":{"message":"problem"}}`},
 		{"missing message", `hub: {"error":{"code":"problem"}}`, `hub: {"error":{"code":"problem"}}`},
