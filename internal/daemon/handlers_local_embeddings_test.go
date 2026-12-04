@@ -28,7 +28,7 @@ func (f *localEmbeddingsFixture) Status(context.Context) (api.LocalEmbeddingsSta
 	if f.restartable.Load() {
 		state = "restart"
 	}
-	return api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}, nil
+	return api.LocalEmbeddingsStatus{Provider: "other", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768, CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}, nil
 }
 func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 	if f.busy {
@@ -77,6 +77,9 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 				var got api.LocalEmbeddingsStatus
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 				require.Equal(t, tc.allowed, got.CanChange)
+				require.Equal(t, "https://embeddings.example/v1", got.Endpoint)
+				require.Equal(t, "example-model", got.Model)
+				require.Equal(t, 768, got.Dimensions)
 				require.NotNil(t, got.Indexing)
 				if tc.allowed {
 					require.Equal(t, int64(2), got.Indexing.Total)

@@ -4811,13 +4811,20 @@ components:
           type: boolean
         can_restart:
           type: boolean
+        dimensions:
+          format: int64
+          type: integer
         download_bytes:
           format: int64
           type: integer
+        endpoint:
+          type: string
         indexing:
           $ref: "#/components/schemas/LocalEmbeddingsIndexing"
         job:
           $ref: "#/components/schemas/LocalEmbeddingsJob"
+        model:
+          type: string
         ollama_available:
           type: boolean
         provider:

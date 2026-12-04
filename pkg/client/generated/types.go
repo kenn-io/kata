@@ -5010,9 +5010,12 @@ func (l LocalEmbeddingsJob) Validate() error {
 type LocalEmbeddingsStatus struct {
 	CanChange         bool                          `json:"can_change"`
 	CanRestart        *bool                         `json:"can_restart,omitempty"`
+	Dimensions        *int64                        `json:"dimensions,omitempty"`
 	DownloadBytes     int64                         `json:"download_bytes"`
+	Endpoint          *string                       `json:"endpoint,omitempty"`
 	Indexing          *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
 	Job               *LocalEmbeddingsJob           `json:"job,omitempty"`
+	Model             *string                       `json:"model,omitempty"`
 	OllamaAvailable   bool                          `json:"ollama_available"`
 	Provider          LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
 	RestartInProgress *bool                         `json:"restart_in_progress,omitempty"`

@@ -36,7 +36,8 @@ bytes, Ollama availability, setup job, indexing progress, `can_change`, and
 `indexing.failed` reports that error. Only daemon owners can see aggregate
 indexing counts, time estimates, and detailed setup errors; other viewers get
 progress and failure state without those details. Issue-scoped credentials can
-read this status.
+read this status, including the configured model, dimensions, and endpoint with
+credentials removed.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
@@ -412,6 +413,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
 | `0.84.0` | Close events can include the host principal subject. |
 | `0.83.0` | Federation claim requests accept `queued_age_seconds` to account for time spent waiting to reach the hub. |
 | `0.82.0` | Federation `sync_retry` reports hub errors 500, 502, and 504, and sets `http_status` to 0 when the hub gives no answer. |

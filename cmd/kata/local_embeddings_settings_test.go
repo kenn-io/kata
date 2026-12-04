@@ -39,9 +39,38 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 			status, err := setup.Status(t.Context())
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
+			require.Equal(t, tc.url, status.Endpoint)
+			require.Equal(t, "nomic-embed-text", status.Model)
+			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
 		})
 	}
+}
+
+func TestLocalEmbeddingsStatusCredentialFreeEndpoint(t *testing.T) {
+	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://user:secret@embeddings.example/v1?key=secret#secret", Model: "example-model"}}
+	status, err := setup.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "https://embeddings.example/v1", status.Endpoint)
+	require.Equal(t, "example-model", status.Model)
+	require.Equal(t, 768, status.Dimensions)
+}
+
+func TestLocalEmbeddingsStatusLocalDaemon(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	resetFlags(t)
+	home := setupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	provider := testenv.NewEmbeddingServer(t, func(string) []float32 { return make([]float32, 3) })
+	configData := fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"example-model\"\ndims = 3\n", provider.URL)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), configData, 0o600))
+	baseURL := launchDaemon(t)
+	status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
+	require.Equal(t, provider.URL, status.Endpoint)
+	require.Equal(t, "example-model", status.Model)
+	require.Equal(t, 3, status.Dimensions)
 }
 
 func TestLocalEmbeddingsRestart(t *testing.T) {

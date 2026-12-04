@@ -49,8 +49,10 @@ type Client struct {
 	batchLimit         int
 }
 
+// DefaultDims is the vector width used when no dimensions are configured.
+const DefaultDims = 768
+
 const (
-	defaultDims      = 768
 	defaultBatchSize = 64
 	defaultTimeout   = 30 * time.Second
 )
@@ -58,7 +60,7 @@ const (
 func New(cfg Config) (*Client, error) {
 	dims := cfg.Dims
 	if dims <= 0 {
-		dims = defaultDims
+		dims = DefaultDims
 	}
 	batch := cfg.BatchSize
 	if batch <= 0 {

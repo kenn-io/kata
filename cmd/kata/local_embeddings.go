@@ -434,8 +434,18 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.
 		endpoint, err := url.Parse(s.embeddings.BaseURL)
+		if err == nil && endpoint.Host != "" {
+			endpoint.User, endpoint.RawQuery, endpoint.Fragment = nil, "", ""
+			status.Endpoint = endpoint.String()
+		}
 		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
 			status.Provider = "ollama"
+		}
+	}
+	if status.Provider != "none" {
+		status.Model, status.Dimensions = s.embeddings.Model, s.embeddings.Dims
+		if status.Dimensions <= 0 {
+			status.Dimensions = embedding.DefaultDims
 		}
 	}
 	// Only an unconfigured daemon depends on the shared installation files.
