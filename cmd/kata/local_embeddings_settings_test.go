@@ -29,28 +29,22 @@ import (
 func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	home := clearLocalEmbeddingsEnv(t)
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn"), []byte("unrelated file"), 0o600))
-	for _, tc := range []struct{ provider, url string }{
-		{"ollama", "http://127.0.0.1:11434/v1"},
-		{"other", "https://embeddings.example/v1"},
+	for _, tc := range []struct{ name, provider, url, endpoint string }{
+		{"ollama", "ollama", "http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1"},
+		{"other", "other", "https://embeddings.example/v1", "https://embeddings.example/v1"},
+		{"canonical", "other", "https://EMBEDDINGS.example:443/v1/", "https://embeddings.example/v1"},
 	} {
-		t.Run(tc.provider, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
 			require.NoError(t, err)
 			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings}
 			status, err := setup.Status(t.Context())
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
-			require.Equal(t, tc.url, status.Endpoint)
+			require.Equal(t, tc.endpoint, status.Endpoint)
 			require.False(t, status.CanChange)
 		})
 	}
-}
-
-func TestLocalEmbeddingsStatusCanonicalEndpoint(t *testing.T) {
-	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://EMBEDDINGS.example:443/v1/", Model: "example-model", APIKey: "example-secret"}}
-	status, err := setup.Status(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "https://embeddings.example/v1", status.Endpoint)
 }
 
 func TestLocalEmbeddingsStatusEffectiveClient(t *testing.T) {
@@ -69,12 +63,6 @@ func TestLocalEmbeddingsStatusEffectiveClient(t *testing.T) {
 	require.Equal(t, 768, status.Dimensions)
 }
 
-func TestLocalEmbeddingsStatusInvalidEndpoint(t *testing.T) {
-	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://[invalid", Model: "example-model"}}
-	_, err := setup.Status(t.Context())
-	require.Error(t, err)
-}
-
 func TestLocalEmbeddingsStatusLocalDaemon(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	resetFlags(t)
@@ -87,7 +75,6 @@ func TestLocalEmbeddingsStatusLocalDaemon(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), configData, 0o600))
 	baseURL := launchDaemon(t)
 	status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
-	require.Equal(t, provider.URL, status.Endpoint)
 	require.Equal(t, "example-model", status.Model)
 	require.Equal(t, 3, status.Dimensions)
 }

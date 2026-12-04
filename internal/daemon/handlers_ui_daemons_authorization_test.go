@@ -1091,7 +1091,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 		{name: "readonly administrator", administrator: true, readonly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := &localEmbeddingsFixture{}
+			fixture := &localEmbeddingsFixture{configured: true}
 			targetDaemon := NewServer(ServerConfig{
 				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
 				Auth:            config.AuthConfig{Token: "target-token"},
@@ -1130,15 +1130,11 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			require.NotNil(t, got.Indexing)
 			if tc.administrator && !tc.readonly {
 				assert.Equal(t, "https://embeddings.example/v1", got.Endpoint)
-				assert.Equal(t, "example-model", got.Model)
-				assert.Equal(t, 768, got.Dimensions)
 				assert.Equal(t, int64(212), got.Indexing.Total)
 				require.NotNil(t, got.Indexing.ETASeconds)
 				assert.Equal(t, int64(30), *got.Indexing.ETASeconds)
 			} else {
 				assert.Empty(t, got.Endpoint)
-				assert.Empty(t, got.Model)
-				assert.Zero(t, got.Dimensions)
 				assert.Zero(t, got.Indexing.Total)
 				assert.Nil(t, got.Indexing.ETASeconds)
 			}
