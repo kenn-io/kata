@@ -710,7 +710,7 @@ func checkClaimCleanup(t *testing.T, store db.Storage) error {
 	}
 	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 	principal := db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "worker", ClientKind: "agent"}
-	var requests []string
+	requests := make([]string, 0, 5)
 	for i, fixture := range []struct {
 		projectID int64
 		reason    string
