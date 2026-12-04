@@ -55,7 +55,8 @@ type webDaemonResponse struct {
 }
 
 type webDaemonRosterResponse struct {
-	Daemons []webDaemonResponse `json:"daemons"`
+	Daemons                  []webDaemonResponse `json:"daemons"`
+	RepositoryLinkingAllowed bool                `json:"repository_linking_allowed"`
 }
 
 type resolvedWebDaemon struct {
@@ -167,7 +168,10 @@ func (g *webDaemonGateway) list(w http.ResponseWriter, r *http.Request) {
 	if defaultID == "" {
 		defaultID = g.defaultID(visible)
 	}
-	out := webDaemonRosterResponse{Daemons: make([]webDaemonResponse, 0, len(catalog))}
+	out := webDaemonRosterResponse{
+		Daemons:                  make([]webDaemonResponse, 0, len(catalog)),
+		RepositoryLinkingAllowed: checkWebLocalActiveDaemon() == nil,
+	}
 	for _, i := range visibleIndexes {
 		configured := catalog[i]
 		d := resolved[i]
