@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -22,15 +23,17 @@ func lastGitignoreEntry(data []byte, entry string) bool {
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if line == entry {
 			found = true
-		} else if strings.HasPrefix(line, "!") {
-			found = false
+		} else if pattern, ok := strings.CutPrefix(line, "!"); ok {
+			if matches, _ := path.Match(pattern, entry); matches {
+				found = false
+			}
 		}
 	}
 	return found
 }
 
 // EnsureGitignoreEntry appends a single line to <dir>/.gitignore if the entry
-// is absent or followed by a negation. It creates the file if absent and returns
+// is absent or followed by a matching negation. It creates the file if absent and returns
 // whether the file changed.
 func EnsureGitignoreEntry(dir, entry string) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -113,7 +112,7 @@ func (s *doctorState) workspaceConfig(ctx context.Context) diagnostics.Check {
 		}
 		unknown += doctorUnknownProjectKeys(filepath.Join(disc.WorkspaceRoot, config.ProjectConfigFilename))
 	}
-	localPath, err := client.LocalConfigPathInWorkspace(ctx, start)
+	_, localPath, _, err := config.FindLocalConfig(ctx, start)
 	if err != nil {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Workspace local override could not be verified", Fix: "Ensure git is available and the workspace is trusted; keep .kata.local.toml untracked."}
 	}

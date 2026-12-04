@@ -101,7 +101,7 @@ func remoteUnavailableError(ctx context.Context, d ResolvedDaemon, workspaceStar
 	source := d.Source.String()
 	switch d.Source {
 	case DaemonSourceLocalConfig:
-		if _, path, ok, err := findLocalConfig(ctx, workspaceStart); err == nil && ok {
+		if _, path, ok, err := config.FindLocalConfig(ctx, workspaceStart); err == nil && ok {
 			source = path
 		}
 	case DaemonSourceActiveDaemon:

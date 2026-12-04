@@ -71,7 +71,9 @@
     linking = true
     linkError = undefined
     try {
-      await onLink(path, projectName || undefined)
+      const homeRelative = path === '~' || path.startsWith('~/') || path.startsWith('~\\')
+      const selectedPath = homeRelative ? (await onListFolders(path)).path : path
+      await onLink(selectedPath, projectName || undefined)
     } catch (err) {
       linkError =
         err instanceof Error && err.message ? err.message : 'Could not link this repository.'
@@ -135,7 +137,7 @@
         bind:inputEl={nameInput}
         block
         ariaLabel="Project"
-        placeholder="Project name (optional)"
+        placeholder="Project name"
         disabled={linking}
         onkeydown={(event) => {
           if (event.key === 'Enter') {
@@ -148,6 +150,7 @@
         >{#each projects as project (project.uid)}<option value={project.name}
           ></option>{/each}</datalist
       >
+      <p class="repo-help">Required if the folder has no Git repository or existing project.</p>
     </div>
     {#if linkError}<p class="repo-error" role="alert">{linkError}</p>{/if}
   </div>
@@ -231,6 +234,11 @@
   .repo-project {
     display: grid;
     gap: var(--space-2);
+  }
+  .repo-help {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
   .repo-error {
     margin: 0;

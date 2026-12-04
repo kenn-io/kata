@@ -75,4 +75,13 @@ func TestWebLocalFolders(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Body.String(), "path must be absolute")
 	require.Equal(t, http.StatusBadRequest, request(filepath.Join(root, "missing")).Code)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", root)
+	} else {
+		t.Setenv("HOME", root)
+	}
+	rec = request("~/a")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, filepath.Join(root, "a"), body.Path)
 }
