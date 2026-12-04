@@ -432,6 +432,11 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	status := api.LocalEmbeddingsStatus{Provider: "none"}
 	if s.embeddings.UsesLocal() {
 		status.Provider = "built_in"
+		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{})
+		if err != nil && !errors.Is(err, embedlocal.ErrNotFound) {
+			return status, err
+		}
+		status.Endpoint = endpoint
 	} else if s.embeddings.Enabled() {
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.

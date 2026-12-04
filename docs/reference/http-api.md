@@ -34,9 +34,11 @@ aliases or filesystem paths.
 bytes, Ollama availability, setup job, indexing progress, `can_change`, and
 `can_restart`. While the daemon keeps retrying after an indexing error,
 `indexing.failed` reports that error. Only daemon owners can see aggregate
-indexing counts, time estimates, detailed setup errors, and the configured
+indexing counts, time estimates, detailed setup errors, and the provider's
 endpoint, model, and dimensions. Issue-scoped credentials can read this status
 with progress and failure state, without those details.
+For the built-in provider, `endpoint` is omitted until a local server is running;
+reading status does not start one.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
