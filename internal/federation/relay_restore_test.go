@@ -686,6 +686,74 @@ func TestRelayRestoreRetainsHistoryForLateChild(t *testing.T) {
 	}
 }
 
+func TestRelayRestoreReplaysExistingEventToLateChild(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			author := newRelayMatrixNode(t, backend, "author-member")
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			leaf := newRelayMatrixNode(t, backend, "leaf-member")
+			_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Compacted history", Author: root.account})
+			require.NoError(t, err)
+			executor := root.store.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			query := "DELETE FROM events WHERE project_id=?"
+			if backend == "postgres" {
+				query = "DELETE FROM events WHERE project_id=$1"
+			}
+			_, err = executor.ExecContext(ctx, query, root.project.ID)
+			require.NoError(t, err)
+			enrollRelayMatrixReplica(t, root, author, "author-project", true)
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, author)
+			syncRelayMatrixNode(t, relay)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			var lost db.Issue
+			var lostEvent db.Event
+			for range 5 {
+				lost, lostEvent, err = author.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.project.ID, Title: "Lost root edit", Author: author.account})
+				require.NoError(t, err)
+			}
+			syncRelayMatrixNode(t, author)
+			syncRelayMatrixNode(t, relay)
+			relayBinding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			_, _, err = root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Replacement edit", Author: root.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			for _, row := range relayDeliveryState(t, relay.store, relayBinding.RelayConfig.BindingUID).inbox[db.RelayStreamEvent] {
+				require.NotEqual(t, lostEvent.UID, row.SourceUID)
+			}
+			enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			binding, err := leaf.store.FederationBindingByProject(ctx, leaf.project.ID)
+			require.NoError(t, err)
+			needed, err := relay.store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
+			require.NoError(t, err)
+			require.True(t, needed)
+			syncRelayMatrixNode(t, leaf)
+			_, err = leaf.store.IssueByUID(ctx, lost.UID, db.IncludeDeletedNo)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			_, _, err = author.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.project.ID, Title: "Trigger recovery", Author: author.account})
+			require.NoError(t, err)
+			binding, err = author.store.FederationBindingByProject(ctx, author.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, author.store, binding, author.credential), "root hub lost")
+			syncRelayMatrixNode(t, author)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, leaf)
+			got, err := leaf.store.IssueByUID(ctx, lost.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, lost.Title, got.Title)
+		})
+	}
+}
+
 func TestRelayRestoreRetainsAcceptedInboxPrefix(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {

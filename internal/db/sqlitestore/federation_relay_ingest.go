@@ -179,6 +179,11 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err != nil && !errors.Is(err, db.ErrNotFound) {
 					return err
 				}
+				if err == nil && grant.ID == 0 {
+					if err := queueRelayBodyTx(ingressCtx, tx, projectID, projectUID, db.RelayStreamEvent, source.EventUID, source.ContentHash, envelope.Body, d.instanceUID); err != nil {
+						return err
+					}
+				}
 				sourceInserted := false
 				if errors.Is(err, db.ErrNotFound) {
 					if err := cronValidator.Validate(ctx, projectID, source); err != nil {
