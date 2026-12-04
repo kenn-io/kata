@@ -649,7 +649,11 @@ func checkWebLocalServerConfig(ctx context.Context, start string, disc config.Di
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	}
 	var roots []string
-	for _, path := range []string{start, resolved} {
+	paths := []string{start, resolved}
+	if disc.WorkspaceRoot != "" || disc.GitRoot != "" {
+		paths = append(paths, config.WriteDestination(disc, start))
+	}
+	for _, path := range paths {
 		root, _, ok, err := config.FindLocalConfig(ctx, path)
 		if err != nil {
 			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
@@ -658,7 +662,9 @@ func checkWebLocalServerConfig(ctx context.Context, start string, disc config.Di
 			roots = append(roots, root)
 		}
 	}
-	roots = append(roots, config.WriteDestination(disc, start))
+	if disc.WorkspaceRoot == "" && disc.GitRoot == "" {
+		roots = append(roots, config.WriteDestination(disc, start))
+	}
 	for _, root := range roots {
 		local, err := config.ReadLocalConfig(root)
 		if errors.Is(err, config.ErrLocalConfigMissing) {
@@ -1143,7 +1149,7 @@ func initProject(
 	dest := config.WriteDestination(disc, abs)
 	if tomlCfg == nil || tomlCfg.Project.Name != project.Name {
 		mutation.writeConfig = func() error {
-			if tomlCfg != nil {
+			if tomlCfg != nil && (!hasPrincipal || principal.Kind != PrincipalWebLocal) {
 				return config.RepairProjectConfig(dest, project.Name)
 			}
 			return config.WriteProjectConfig(dest, project.Name)
