@@ -61,12 +61,22 @@ type cronRow struct {
 	document []byte
 }
 
-func scanCron(row interface{ Scan(...any) error }) (cronRow, error) {
+// scanCronRead adds derived attribution without changing persisted row scans.
+func scanCronRead(row interface{ Scan(...any) error }) (cronRow, error) {
+	var actor sql.NullString
+	result, err := scanCronFields(row, &actor)
+	if actor.Valid {
+		result.UpdatedBy = &actor.String
+	}
+	return result, err
+}
+
+func scanCronFields(row interface{ Scan(...any) error }, extra ...any) (cronRow, error) {
 	var result cronRow
 	var definition, clock, created, updated string
 	var deleted sql.NullString
 	fields := []any{&result.ID, &result.UID, &result.ProjectID, &result.Name, &definition, &result.DefinitionEventUID, &clock, &result.Author, &result.Revision, &created, &updated, &deleted}
-	if err := row.Scan(fields...); err != nil {
+	if err := row.Scan(append(fields, extra...)...); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return result, ErrNotFound
 		}
@@ -95,6 +105,13 @@ func scanCron(row interface{ Scan(...any) error }) (cronRow, error) {
 	return result, nil
 }
 
+// cronDefinitionRead selects the winning event's actor in the same read.
+// Missing history stays NULL, including after federation baseline adoption.
+func cronDefinitionRead(job bool) string {
+	return "SELECT d." + strings.ReplaceAll(cronDefinitionColumns, ",", ",d.") +
+		",e.actor FROM " + cronTable(job) + " d LEFT JOIN events e ON e.uid=d.definition_event_uid AND e.project_id=d.project_id"
+}
+
 func cronTable(job bool) string {
 	if job {
 		return "cron_jobs"
@@ -117,7 +134,7 @@ func workflowFromRow(row cronRow) (CronWorkflow, error) {
 
 // Job reads one project-scoped definition, including a retained tombstone.
 func (a CronSQL) Job(ctx context.Context, project int64, id string) (CronJob, error) {
-	row, err := scanCron(a.Query.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM cron_jobs WHERE project_id=$1 AND uid=$2", project, strings.ToUpper(id)))
+	row, err := scanCronRead(a.Query.QueryRowContext(ctx, cronDefinitionRead(true)+" WHERE d.project_id=$1 AND d.uid=$2", project, strings.ToUpper(id)))
 	if err != nil {
 		return CronJob{}, err
 	}
@@ -127,7 +144,7 @@ func (a CronSQL) Job(ctx context.Context, project int64, id string) (CronJob, er
 // WorkflowMetadata reads one project-scoped workflow's provenance without
 // decoding its definition document or checking historical revision support.
 func (a CronSQL) WorkflowMetadata(ctx context.Context, project int64, id string) (CronDefinition, error) {
-	row, err := scanCron(a.Query.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM cron_workflows WHERE project_id=$1 AND uid=$2", project, strings.ToUpper(id)))
+	row, err := scanCronFields(a.Query.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM cron_workflows WHERE project_id=$1 AND uid=$2", project, strings.ToUpper(id)))
 	if err != nil {
 		return CronDefinition{}, err
 	}
@@ -136,7 +153,7 @@ func (a CronSQL) WorkflowMetadata(ctx context.Context, project int64, id string)
 
 // Workflow reads one project-scoped definition, including a retained tombstone.
 func (a CronSQL) Workflow(ctx context.Context, project int64, id string) (CronWorkflow, error) {
-	row, err := scanCron(a.Query.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM cron_workflows WHERE project_id=$1 AND uid=$2", project, strings.ToUpper(id)))
+	row, err := scanCronRead(a.Query.QueryRowContext(ctx, cronDefinitionRead(false)+" WHERE d.project_id=$1 AND d.uid=$2", project, strings.ToUpper(id)))
 	if err != nil {
 		return CronWorkflow{}, err
 	}
@@ -152,11 +169,11 @@ func (a CronSQL) Workflow(ctx context.Context, project int64, id string) (CronWo
 }
 
 func (a CronSQL) list(ctx context.Context, in CronList, job bool) ([]cronRow, error) {
-	query := "SELECT " + cronDefinitionColumns + " FROM " + cronTable(job) + " WHERE project_id=$1"
+	query := cronDefinitionRead(job) + " WHERE d.project_id=$1"
 	if !in.IncludeDeleted {
-		query += " AND deleted_at IS NULL"
+		query += " AND d.deleted_at IS NULL"
 	}
-	query += " ORDER BY name,uid"
+	query += " ORDER BY d.name,d.uid"
 	rows, err := a.Query.QueryContext(ctx, query, in.ProjectID)
 	if err != nil {
 		return nil, err
@@ -164,7 +181,7 @@ func (a CronSQL) list(ctx context.Context, in CronList, job bool) ([]cronRow, er
 	defer func() { _ = rows.Close() }()
 	result := []cronRow{}
 	for rows.Next() {
-		row, err := scanCron(rows)
+		row, err := scanCronRead(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -332,7 +349,7 @@ func (a CronSQL) putTx(ctx context.Context, tx *sql.Tx, req cronPutRequest, extr
 	if err != nil {
 		return cronRow{}, Event{}, err
 	}
-	current, readErr := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(req.job)+" WHERE uid=$1", req.id))
+	current, readErr := scanCronFields(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(req.job)+" WHERE uid=$1", req.id))
 	fresh := errors.Is(readErr, ErrNotFound)
 	if readErr != nil && !fresh {
 		return cronRow{}, Event{}, readErr
@@ -364,7 +381,8 @@ func (a CronSQL) putTx(ctx context.Context, tx *sql.Tx, req cronPutRequest, extr
 			return cronRow{}, Event{}, err
 		}
 	}
-	row, err := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(req.job)+" WHERE uid=$1", req.id))
+	row, err := scanCronFields(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(req.job)+" WHERE uid=$1", req.id))
+	row.UpdatedBy = &event.Actor
 	return row, event, err
 }
 
