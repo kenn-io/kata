@@ -47,8 +47,14 @@ func checkSkippedRunRoundTrip(t *testing.T, store db.Storage) error {
 	started := decided.Add(-time.Minute)
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "succeeded", Summary: summary, StartedAt: &started, EndedAt: &decided, ExpectedRevision: got.Revision})
 	require.ErrorIs(t, err, db.ErrCronConflict, "a skipped run never takes another status")
-	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "skipped", Summary: cron.Summary{Version: 1, Message: "reason: other"}, EndedAt: &decided, ExpectedRevision: got.Revision})
+	revisedSummary := cron.Summary{Version: 1, Message: "reason: other"}
+	revised, err := store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "skipped", Summary: revisedSummary, EndedAt: &decided, ExpectedRevision: got.Revision})
 	require.NoError(t, err, "a skipped run's own evidence may still be revised")
+	require.False(t, revised.Replayed)
+	stored, err := store.CronRun(ctx, project.ID, runUID)
+	require.NoError(t, err)
+	require.Equal(t, revisedSummary, stored.Summary)
+	require.Greater(t, stored.Revision, got.Revision)
 
 	// No existing run becomes skipped.
 	runningUID, err := uid.New()

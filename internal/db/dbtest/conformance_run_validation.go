@@ -20,6 +20,8 @@ func checkRunObservationValidation(t *testing.T, store db.Storage) error {
 	job, _ := nativeFederationDefinitions(t, store, project)
 	started := time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)
 	ended := started.Add(-time.Second)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Real issue", Author: "worker"})
+	require.NoError(t, err)
 	longKey := strings.Repeat("k", 1025)
 	longLabel := strings.Repeat("l", 257)
 	for _, tc := range []struct {
@@ -34,8 +36,7 @@ func checkRunObservationValidation(t *testing.T, store db.Storage) error {
 		{name: "skipped without end time", mutate: func(in *db.ObserveCronRun) { in.Status = "skipped" }},
 		{name: "skipped with start time", mutate: func(in *db.ObserveCronRun) { in.Status, in.StartedAt, in.EndedAt = "skipped", &started, &started }},
 		{name: "skipped with issue", mutate: func(in *db.ObserveCronRun) {
-			issueUID := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-			in.Status, in.IssueUID, in.EndedAt = "skipped", &issueUID, &started
+			in.Status, in.IssueUID, in.EndedAt = "skipped", &issue.UID, &started
 		}},
 		{name: "job without definition event", mutate: func(in *db.ObserveCronRun) { in.DefinitionEventUID = nil }},
 	} {
@@ -56,6 +57,9 @@ func checkRunObservationValidation(t *testing.T, store db.Storage) error {
 			tc.mutate(&in)
 			_, err = store.ObserveCronRun(ctx, in)
 			require.ErrorIs(t, err, cron.ErrInvalid)
+			if tc.name == "skipped with issue" {
+				require.ErrorContains(t, err, "a skipped run cannot reference an issue")
+			}
 			_, err = store.CronRun(ctx, project.ID, rejectedUID)
 			require.ErrorIs(t, err, db.ErrNotFound, "a rejected observation stores nothing")
 		})
