@@ -3,6 +3,7 @@ package federation_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -180,6 +181,78 @@ func TestRelayRootRestorePreparedCheckpoint(t *testing.T) {
 				require.NoError(t, err)
 			}
 		})
+	}
+}
+
+func TestRelayRootRestorePreparedPriorEpoch(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		for _, dependent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/dependent=%t", backend, dependent), func(t *testing.T) {
+				ctx := t.Context()
+				root := newRecoveryRoot(t, backend)
+				relay := newRelayMatrixNode(t, backend, "relay-member")
+				enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+				syncRelayMatrixNode(t, relay)
+				binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				checkpoint, err := root.store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+				require.NoError(t, err)
+				records := collectPreparedRelayBackupRecords(t, root.store)
+				first, source, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Earlier edit", Author: relay.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+				binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Equal(t, checkpoint.Translation.Authority.Epoch, binding.RelayConfig.ResetEpoch)
+				installed := relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID)
+				require.NotEmpty(t, installed)
+				restored := newRelayBackupRestoreStore(t, backend)
+				require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+				root.store = restored
+				root.serve(t)
+				var later db.Issue
+				if dependent {
+					current, lookupErr := relay.store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+					require.NoError(t, lookupErr)
+					_, _, err = relay.store.CreateComment(ctx, db.CreateCommentParams{IssueID: current.ID, Author: relay.account, Body: "Dependent comment"})
+				} else {
+					later, _, err = relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Later edit", Author: relay.account})
+				}
+				require.NoError(t, err)
+				for range 3 {
+					syncRelayMatrixNode(t, relay)
+				}
+				got, err := restored.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				proof, err := restored.EntityAttribution(ctx, root.project.UID, "issue", first.UID)
+				require.NoError(t, err)
+				require.Equal(t, source.UID, proof.EventUID)
+				require.Equal(t, relay.account, proof.SourceActor)
+				count := 0
+				for event, err := range restored.ExportEvents(ctx, db.ExportFilter{ProjectID: &root.project.ID}) {
+					require.NoError(t, err)
+					if event.UID == source.UID {
+						count++
+					}
+				}
+				require.Equal(t, 1, count)
+				require.Equal(t, installed, relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID))
+				grant, err := restored.AuthorizeFederationToken(ctx, relay.credential.Token, root.project.ID, "pull")
+				require.NoError(t, err)
+				require.Equal(t, checkpoint.Translation.Authority.Epoch, grant.RelayResetEpoch)
+				if dependent {
+					comments, err := restored.CommentsByIssue(ctx, got.ID)
+					require.NoError(t, err)
+					require.Len(t, comments, 1)
+				} else {
+					_, err = restored.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
+					require.NoError(t, err)
+				}
+				quarantines, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
+				require.NoError(t, err)
+				require.Empty(t, quarantines)
+			})
+		}
 	}
 }
 

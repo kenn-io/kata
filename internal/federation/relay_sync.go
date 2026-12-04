@@ -111,6 +111,12 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	// reaches the upstream. Resume that namespace instead of fetching another
 	// snapshot; native upstream admission requires its retained checkpoint.
 	if handshake.ResetRequired && handshake.ResetEpoch+1 == c.ResetEpoch {
+		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil {
+			return err
+		}
+		if turn.remaining {
+			return nil
+		}
 		return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 	}
 	if handshake.ResetRequired && handshake.ResetEpoch == c.ResetEpoch {
@@ -157,6 +163,69 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		binding = current
 	}
 	return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
+}
+
+// Drain the previous namespace before activating a prepared checkpoint. A
+// restored upstream can have lost acknowledgements made after its backup.
+func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, epoch int64, validateLease func(context.Context) error, turn *relaySyncTurn) error {
+	quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
+	if err != nil {
+		return err
+	}
+	if len(quarantines) > 0 {
+		if quarantines[0].Direction == db.FederationQuarantineDirectionPull {
+			return db.ErrFederationPullQuarantined
+		}
+		return db.ErrFederationPushQuarantined
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	probe, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: db.RelayStreamEvent})
+	if err != nil {
+		return err
+	}
+	uid := binding.RelayConfig.BindingUID
+	acknowledged, err := store.RelayAcknowledgedThrough(ctx, uid, epoch, db.RelayStreamEvent)
+	if err != nil {
+		return err
+	}
+	if probe.Through < acknowledged {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if _, err := store.RewindRelayDeliveries(ctx, uid, epoch, probe.Through); err != nil {
+			return err
+		}
+	}
+	previous := db.WithRelayRequestedEpoch(ctx, epoch)
+	for batches := 1; ; batches++ {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		pending, err := store.PendingRelayDeliveries(previous, uid, db.RelayStreamEvent, relaySyncBatchLimit)
+		if err != nil || len(pending) == 0 {
+			return err
+		}
+		after, err := store.RelayAcknowledgedThrough(ctx, uid, epoch, db.RelayStreamEvent)
+		if err != nil {
+			return err
+		}
+		batch := db.RelayBatch{Stream: db.RelayStreamEvent, After: after, Envelopes: pending}
+		accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
+		if err != nil {
+			return err
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if err := store.AckRelayDeliveries(ctx, uid, epoch, db.RelayStreamEvent, accepted.Through, accepted.Digest); err != nil {
+			return err
+		}
+		if turn.spent(batches) {
+			return nil
+		}
+	}
 }
 
 // Exchange pending deliveries in both directions with native acceptance and

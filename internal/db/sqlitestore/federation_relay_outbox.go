@@ -33,7 +33,7 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if err != nil {
 			return err
 		}
-		if grant.ID != 0 || grant.RelayResetEpoch != epoch || through < 0 {
+		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && grant.RelayResetEpoch-1 != epoch) || epoch <= 0 || through < 0 {
 			return db.ErrFederationIngestValidation
 		}
 		var acknowledged int64
@@ -75,6 +75,12 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
 		if err != nil {
 			return err
+		}
+		// Only the upstream event stream may resume the immediately preceding
+		// epoch after a root restore. Downstream grants retain their own fence.
+		requested := db.RelayRequestedEpoch(ctx)
+		if grant.ID == 0 && stream == db.RelayStreamEvent && requested > 0 && requested == grant.RelayResetEpoch-1 {
+			grant.RelayResetEpoch = requested
 		}
 		var projectUID string
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=?`, *grant.ProjectID).Scan(&projectUID); err != nil {
@@ -175,7 +181,7 @@ func (d *Store) AckRelayDeliveries(ctx context.Context, bindingUID string, epoch
 		if err != nil {
 			return err
 		}
-		if epoch != grant.RelayResetEpoch || through <= 0 {
+		if (epoch != grant.RelayResetEpoch && !(grant.ID == 0 && stream == db.RelayStreamEvent && epoch > 0 && epoch == grant.RelayResetEpoch-1)) || through <= 0 {
 			return fmt.Errorf("%w: invalid relay ack epoch or endpoint", db.ErrFederationIngestValidation)
 		}
 		var projectUID string
