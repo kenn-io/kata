@@ -516,6 +516,11 @@ func toImportRecord(env Envelope, exportVersion int, localInstanceUID string, pr
 		if exportVersion < 57 && rec.LastAttemptAt != nil && rec.RejectedAt == nil && rec.ResolvedAt == nil {
 			rec.AcceptedUpstream = true
 		}
+		if exportVersion < 58 && rec.RejectedAt == nil && rec.ResolvedAt == nil {
+			stamp := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+			reason := "set aside at upgrade"
+			rec.RejectedAt, rec.LastAttemptAt, rec.LastError = &stamp, &stamp, &reason
+		}
 		return &rec, nil
 	case KindCronJob:
 		var rec db.CronJobExport

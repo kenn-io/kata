@@ -283,6 +283,7 @@ type PendingClaimParams struct {
 	TTL       time.Duration
 	Purpose   string
 	Now       time.Time
+	QueuedAge time.Duration
 }
 
 // ClaimPrincipal identifies the federation client tuple that owns a live

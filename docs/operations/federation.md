@@ -780,12 +780,15 @@ credential or hub fix normally takes up to 15 minutes to take effect. A failed l
 request leaves the project's pull running. A hub's `Retry-After` pauses that
 lease request for up to one hour. A fresh `401`,
 `403 auth_invalid`, `404`, or another client error besides `403`, `409`, or
-`429` sets aside a request after seven days if this client has no recorded
-acceptance. Other client errors also appear in sync status. Claims attempted
-before upgrading to schema 57 remain queued because older versions could lose
-the hub's acceptance. A pending response keeps the request queued
-until the hub grants or denies it. Hub and connection failures do not set a
-request aside. Setting aside a request is local and does not cancel it: a
+`429` can appear in sync status. Kata sets aside a queued hard claim after it
+has waited more than 24 hours, and a timed claim once it has waited its requested
+TTL. Retries and relay handoffs retain the wait once the queuing spoke and every
+relay on its path run the new version. Kata measures the wait on each Kata and
+rounds it down to whole seconds. A request sent just before its limit can be
+granted shortly afterward.
+Upgrade relays first, then spokes. Each
+Kata sets aside requests pending when it upgrades to schema 58; an active
+requester can ask again. Setting aside a request is local and does not cancel it: a
 forwarding hub may still hold a request it accepted before a lost response and
 may later grant it.
 

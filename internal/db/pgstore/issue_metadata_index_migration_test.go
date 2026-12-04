@@ -84,10 +84,28 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	assert.Equal(t, db.CurrentSchemaVersion(), version)
 	claims, err := upgraded.ListPendingClaimRequests(ctx, project.ID, 10)
 	require.NoError(t, err)
-	require.Len(t, claims, 2)
-	for _, claim := range claims {
-		assert.Equal(t, claim.RequestUID == accepted.RequestUID, claim.AcceptedUpstream)
-	}
+	require.Empty(t, claims)
+	var acceptedUpstream bool
+	var rejectedAt string
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT accepted_upstream, rejected_at FROM issue_metadata_index_upgrade.pending_claim_requests WHERE request_uid=$1`, accepted.RequestUID).Scan(&acceptedUpstream, &rejectedAt))
+	assert.True(t, acceptedUpstream)
+	_, err = time.Parse(time.RFC3339Nano, rejectedAt)
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	params := db.PendingClaimParams{ProjectID: project.ID, IssueRef: flagged.ShortID, Principal: principal, ClaimKind: "hard", Now: now}
+	first, err := upgraded.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	params.ClaimKind, params.TTL, params.Now = "timed", 5*time.Minute, now.Add(23*time.Hour)
+	repeat, err := upgraded.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	assert.Equal(t, first.RequestUID, repeat.RequestUID)
+	assert.Equal(t, first.RequestedAt, repeat.RequestedAt)
+	assert.Equal(t, "hard", repeat.ClaimKind)
+	params.Now = now.Add(25 * time.Hour)
+	replacement, err := upgraded.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	assert.NotEqual(t, first.RequestUID, replacement.RequestUID)
+	assert.Equal(t, "timed", replacement.ClaimKind)
 	issues, err := upgraded.ListAllIssues(ctx, db.ListAllIssuesParams{
 		CreatedFirst: true,
 		Meta:         []db.MetaFilter{{Key: "work.attention"}},

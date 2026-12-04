@@ -289,6 +289,8 @@ func handleClaimAcquire(
 	body api.ClaimActionBody,
 	principal db.ClaimPrincipal,
 ) (api.ClaimActionResponseBody, error) {
+	started := time.Now()
+	queuedAge := db.ClaimReceivedAge(body.QueuedAgeSeconds)
 	finishTransport, err := beginClaimFederationTransport(ctx, cfg, projectID)
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
@@ -301,7 +303,16 @@ func handleClaimAcquire(
 	}
 	incomingPrincipal := principal
 	principal = boundSpokeClaimPrincipal(binding, incomingPrincipal, cfg.DB.InstanceUID())
+	expired := func() bool {
+		return queuedAge > 0 && db.PendingClaimExpired(db.PendingClaimRequest{
+			ClaimKind: claimKindOrDefault(body.ClaimKind), TTLSeconds: &body.TTLSeconds,
+			RequestedAt: started.Add(-queuedAge),
+		}, time.Now())
+	}
 	if binding.Role == db.FederationRoleHub {
+		if expired() {
+			return api.ClaimActionResponseBody{}, api.NewError(http.StatusConflict, "claim_request_stale", "queued claim expired", "", nil)
+		}
 		result, err := cfg.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 			ProjectID: projectID,
 			IssueRef:  ref,
@@ -330,13 +341,23 @@ func handleClaimAcquire(
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
 	}
+	if expired() {
+		return api.ClaimActionResponseBody{}, api.NewError(http.StatusConflict, "claim_request_stale", "queued claim expired", "", nil)
+	}
 	pendingPrincipal := principal
 	if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
 		pendingPrincipal = incomingPrincipal
 	}
-	resp, err := remote.AcquireClaim(ctx, cred.HubProjectID, ref, forwardedClaimRequest(body, principal))
+	forwarded := forwardedClaimRequest(body, principal)
+	if queuedAge > 0 {
+		forwarded.QueuedAgeSeconds = db.ClaimAgeSeconds(queuedAge + time.Since(started))
+	}
+	resp, err := remote.AcquireClaim(ctx, cred.HubProjectID, ref, forwarded)
 	if err != nil {
 		if isTransportClaimError(err) {
+			if queuedAge > 0 {
+				queuedAge += time.Since(started)
+			}
 			pending, enqueueErr := cfg.DB.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 				ProjectID: projectID,
 				IssueRef:  ref,
@@ -345,6 +366,7 @@ func handleClaimAcquire(
 				TTL:       ttlDuration(body.TTLSeconds),
 				Purpose:   strings.TrimSpace(body.Purpose),
 				Now:       time.Now().UTC(),
+				QueuedAge: queuedAge,
 			})
 			if enqueueErr != nil {
 				return api.ClaimActionResponseBody{}, claimAPIError(enqueueErr)

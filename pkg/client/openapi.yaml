@@ -363,6 +363,9 @@ components:
           type: string
         purpose:
           type: string
+        queued_age_seconds:
+          format: int64
+          type: integer
         reason:
           type: string
         ttl_seconds:
@@ -7779,7 +7782,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.82.0
+  version: 0.83.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

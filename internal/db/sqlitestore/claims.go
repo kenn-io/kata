@@ -358,7 +358,14 @@ func (d *Store) EnqueuePendingClaim(ctx context.Context, p db.PendingClaimParams
 		}
 		out, err = activePendingClaimRequestForPrincipalTx(ctx, conn, issue.UID, p.Principal)
 		if err == nil {
-			return nil
+			if !db.PendingClaimExpired(out, now) {
+				return nil
+			}
+			stamp := now.UTC().Format(sqliteTimeFormat)
+			if _, err := conn.ExecContext(ctx, `UPDATE pending_claim_requests SET rejected_at = ?, last_attempt_at = ?, last_error = ? WHERE request_uid = ?`, stamp, stamp, "set aside: waited past limit", out.RequestUID); err != nil {
+				return err
+			}
+			err = db.ErrNotFound
 		}
 		if !errors.Is(err, db.ErrNotFound) {
 			return err
@@ -375,7 +382,7 @@ func (d *Store) EnqueuePendingClaim(ctx context.Context, p db.PendingClaimParams
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			requestUID, issue.ProjectID, issue.ID, issue.UID, p.Principal.Holder,
 			p.Principal.HolderInstanceUID, p.Principal.ClientKind, p.ClaimKind, ttlSeconds,
-			p.Purpose, now.UTC().Format(sqliteTimeFormat))
+			p.Purpose, now.Add(-p.QueuedAge).UTC().Format(sqliteTimeFormat))
 		if err != nil {
 			return fmt.Errorf("insert pending claim request: %w", err)
 		}
@@ -2084,4 +2091,14 @@ func (d *Store) CountPendingClaims(ctx context.Context, projectID int64) (int64,
 		return 0, fmt.Errorf("count pending claims: %w", err)
 	}
 	return count, nil
+}
+
+// ClaimCleanupRequests lists rejected claims whose issues need rebuilding.
+func (d *Store) ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error) {
+	return db.ClaimCleanupRequests(ctx, d, projectID)
+}
+
+// FinishClaimCleanup acknowledges the requests included in a rebuild.
+func (d *Store) FinishClaimCleanup(ctx context.Context, requests []string) error {
+	return db.FinishClaimCleanup(ctx, d, requests)
 }
