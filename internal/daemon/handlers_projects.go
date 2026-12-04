@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kit/fslink"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -1010,6 +1012,21 @@ func aliasWorkspaceRoot(disc config.DiscoveredPaths) string {
 	return disc.WorkspaceRoot
 }
 
+func checkWebProjectConfigLink(ctx context.Context, root string) error {
+	principal, ok := PrincipalFromContext(ctx)
+	if !ok || principal.Kind != PrincipalWebLocal {
+		return nil
+	}
+	linked, err := fslink.IsLink(filepath.Join(root, config.ProjectConfigFilename))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return internalAPIError(err)
+	}
+	if linked {
+		return api.NewError(409, "project_binding_conflict", ".kata.toml cannot be a symbolic link", "", nil)
+	}
+	return nil
+}
+
 func initProject(
 	ctx context.Context, store db.Storage, req *api.InitProjectRequest, actor string,
 ) (*api.ProjectResolveBody, projectInitMutation, bool, error) {
@@ -1027,6 +1044,9 @@ func initProject(
 	disc, err := config.DiscoverPaths(abs)
 	if err != nil {
 		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
+	}
+	if err := checkWebProjectConfigLink(ctx, config.WriteDestination(disc, abs)); err != nil {
+		return nil, projectInitMutation{}, false, err
 	}
 
 	tomlCfg, err := readWorkspaceConfig(disc)

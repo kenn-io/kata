@@ -30,6 +30,33 @@ func writeAndReadConfig(t *testing.T, name string) *config.ProjectConfig {
 	return cfg
 }
 
+func TestWriteProjectConfigRejectsSymlink(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "dangling", true: "existing"}[existing], func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(t.TempDir(), "outside.toml")
+			original := []byte("existing content")
+			if existing {
+				require.NoError(t, os.WriteFile(target, original, 0o600))
+			}
+			link := filepath.Join(dir, config.ProjectConfigFilename)
+			if err := os.Symlink(target, link); err != nil && runtime.GOOS == "windows" {
+				t.Skipf("symlink unavailable: %v", err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Error(t, config.WriteProjectConfig(dir, "example"))
+			if existing {
+				got, err := os.ReadFile(target) //nolint:gosec // The path is a temporary test fixture.
+				require.NoError(t, err)
+				assert.Equal(t, original, got)
+			} else {
+				assert.NoFileExists(t, target)
+			}
+		})
+	}
+}
+
 func TestReadProjectConfig_Roundtrip(t *testing.T) {
 	dir := setupKataProjectDir(t, `version = 1
 
