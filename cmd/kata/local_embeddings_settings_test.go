@@ -58,13 +58,19 @@ func TestLocalEmbeddingsStatusCanonicalEndpoint(t *testing.T) {
 }
 
 func TestLocalEmbeddingsStatusEffectiveClient(t *testing.T) {
-	client, err := embedding.New(embedding.Config{BaseURL: "https://embeddings.example/v1", Model: "active-model", Dims: 512})
+	clearLocalEmbeddingsEnv(t)
+	cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\nlocal = true\n"))
 	require.NoError(t, err)
-	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://embeddings.example/v1", Model: "configured-model", Dims: 768}, embedder: client}
+	clientConfig := embedding.ClientConfig(cfg.Embeddings)
+	clientConfig.Endpoint = func(context.Context) (string, error) { return "http://127.0.0.1:11434", nil }
+	client, err := embedding.New(clientConfig)
+	require.NoError(t, err)
+	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, embedder: client}
 	status, err := setup.Status(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, "active-model", status.Model)
-	require.Equal(t, 512, status.Dimensions)
+	require.Equal(t, "built_in", status.Provider)
+	require.Equal(t, "nomic-embed-text", status.Model)
+	require.Equal(t, 768, status.Dimensions)
 }
 
 func TestLocalEmbeddingsStatusInvalidEndpoint(t *testing.T) {
