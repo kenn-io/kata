@@ -787,7 +787,7 @@
   <!-- aria-disabled keeps the blocked button focusable so keyboard users reach its reason. -->
   <button
     type="button"
-    class="accent-button"
+    class="accent-button outline-button"
     aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
     aria-describedby={projectCreationBlockedReason ? createProjectReasonID : undefined}
     onclick={() => beginProjectCreation()}
@@ -1319,6 +1319,11 @@
 
   .accent-button:hover:not([aria-disabled='true']) {
     filter: brightness(1.08);
+  }
+
+  .outline-button {
+    background: transparent;
+    color: var(--accent-blue);
   }
 
   .accent-button[aria-disabled='true'] {
