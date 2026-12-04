@@ -55,9 +55,9 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4 AND acknowledged=1`, bindingUID, stream, epoch, through).Scan(&count); err != nil {
 			return err
 		}
-		// The root lost these acknowledged events. Reopen their receipts with
-		// the deliveries so a clock rollback cannot reject their new proof.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=(SELECT uid FROM projects WHERE id=$1) AND event_uid IN (SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=$2 AND stream=$3 AND reset_epoch=$4 AND id>$5 AND acknowledged=1)`, *grant.ProjectID, bindingUID, stream, epoch, through); err != nil {
+		// Reopen receipts for the entire suffix, including deliveries whose
+		// acceptance response was lost before the root was restored.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=(SELECT uid FROM projects WHERE id=$1) AND event_uid IN (SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=$2 AND stream=$3 AND reset_epoch=$4 AND id>$5)`, *grant.ProjectID, bindingUID, stream, epoch, through); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=0,emitted=0 WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4`, bindingUID, stream, epoch, through)

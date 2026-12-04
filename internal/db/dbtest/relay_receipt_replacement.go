@@ -20,14 +20,16 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 		wantError bool
 		rewind    bool
 		reopened  bool
+		unacked   bool
 	}{
-		{"same event", 3, time.Second, 0, false, false, false},
-		{"both conflicts", 2, time.Second, 0, false, false, false},
-		{"equal time", 2, 0, 0, true, false, false},
-		{"older time", 2, -time.Second, 0, true, false, false},
-		{"one newer conflict", 2, time.Second, 2 * time.Second, true, false, false},
-		{"clock rollback after restore", 3, -time.Second, 0, false, true, true},
-		{"retained receipt after rewind", 3, -time.Second, 0, true, true, false},
+		{"same event", 3, time.Second, 0, false, false, false, false},
+		{"both conflicts", 2, time.Second, 0, false, false, false, false},
+		{"equal time", 2, 0, 0, true, false, false, false},
+		{"older time", 2, -time.Second, 0, true, false, false, false},
+		{"one newer conflict", 2, time.Second, 2 * time.Second, true, false, false, false},
+		{"clock rollback after restore", 3, -time.Second, 0, false, true, true, false},
+		{"retained receipt after rewind", 3, -time.Second, 0, true, true, false, false},
+		{"lost push response after restore", 4, -time.Second, 0, false, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -46,7 +48,11 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 			base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			var issues []db.Issue
 			var proofs []db.AttributionReceipt
-			for i := range 2 {
+			issueCount := 2
+			if tc.unacked {
+				issueCount = 3
+			}
+			for i := range issueCount {
 				issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Author: "member", Title: "Edit"})
 				require.NoError(t, err)
 				acceptedAt := base
@@ -55,14 +61,20 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				}
 				proof, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash, AuthorityUID: root, KeyID: pin.KeyID, AccountableActor: "member", SourceActor: event.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: acceptedAt, ResetEpoch: 1, Sequence: int64(i + 1)}, private)
 				require.NoError(t, err)
-				require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, proof))
+				if !tc.unacked || i != 2 {
+					require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, proof))
+				}
 				issues, proofs = append(issues, issue), append(proofs, proof)
 			}
 			if tc.rewind {
 				pending, err := store.PendingRelayDeliveries(ctx, config.BindingUID, db.RelayStreamEvent, 10)
 				require.NoError(t, err)
-				require.Len(t, pending, 2)
+				require.Len(t, pending, issueCount)
 				require.NoError(t, store.AckRelayDeliveries(ctx, config.BindingUID, 1, db.RelayStreamEvent, pending[1].Sequence, pending[1].Digest))
+				if tc.unacked {
+					// The root accepted this emitted delivery, but its push response was lost.
+					require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, proofs[2]))
+				}
 				count, err := store.RewindRelayDeliveries(ctx, config.BindingUID, 1, pending[0].Sequence)
 				require.NoError(t, err)
 				require.Equal(t, 1, count)
@@ -70,6 +82,9 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 			index := 0
 			if tc.reopened {
 				index = 1
+			}
+			if tc.unacked {
+				index = 2
 			}
 			incoming := proofs[index]
 			incoming.Sequence, incoming.AcceptedAt = tc.sequence, base.Add(tc.when)
