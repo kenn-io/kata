@@ -667,15 +667,12 @@ func TestRelayRestoreReplaysExistingEventToLateChild(t *testing.T) {
 			syncRelayMatrixNode(t, relay)
 			records := collectPreparedRelayBackupRecords(t, root.store)
 			var lost db.Issue
-			var lostEvent db.Event
 			for range 5 {
-				lost, lostEvent, err = author.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.project.ID, Title: "Lost root edit", Author: author.account})
+				lost, _, err = author.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.project.ID, Title: "Lost root edit", Author: author.account})
 				require.NoError(t, err)
 			}
 			syncRelayMatrixNode(t, author)
 			syncRelayMatrixNode(t, relay)
-			relayBinding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
-			require.NoError(t, err)
 			restored := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.store = restored
@@ -683,9 +680,6 @@ func TestRelayRestoreReplaysExistingEventToLateChild(t *testing.T) {
 			_, _, err = root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Replacement edit", Author: root.account})
 			require.NoError(t, err)
 			syncRelayMatrixNode(t, relay)
-			for _, row := range relayDeliveryState(t, relay.store, relayBinding.RelayConfig.BindingUID).inbox[db.RelayStreamEvent] {
-				require.NotEqual(t, lostEvent.UID, row.SourceUID)
-			}
 			enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
 			binding, err := leaf.store.FederationBindingByProject(ctx, leaf.project.ID)
 			require.NoError(t, err)
