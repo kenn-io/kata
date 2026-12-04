@@ -358,34 +358,65 @@ func TestSavingPromptHintsAtEscAndShowsCancelling(t *testing.T) {
 	assert.Contains(t, stripANSI(renderInfoPrompt(m.input, width)), "cancelling")
 }
 
+// heldCleanupAPI is a client whose save writes a temp file beside dest, then
+// on cancellation holds its cleanup until the test releases it.
+type heldCleanupAPI struct {
+	*Client
+	started chan struct{}
+	release chan struct{}
+}
+
+func (a heldCleanupAPI) SaveAttachment(ctx context.Context, _ int64, _, _ string, _ int64, dest string) error {
+	part := dest + ".part"
+	if err := os.WriteFile(part, []byte("part"), 0o600); err != nil {
+		return err
+	}
+	close(a.started)
+	<-ctx.Done()
+	<-a.release
+	return errors.Join(ctx.Err(), os.Remove(part))
+}
+
 func TestQuitDoesNotBlockUpdateAndWaitsForCleanupInItsCommand(t *testing.T) {
-	m := attachmentModel(t, stallingSaveServer(t, make(chan struct{}, 1)), 2048, true, AuthInfo{})
-	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
-	dir := t.TempDir()
-	m, transfer := enterPath(t, m, 'w', filepath.Join(dir, "saved"))
-	require.NotNil(t, transfer)
-
-	// Inside a synctest bubble the clock only moves when every goroutine is
-	// blocked, so an Update that waited on the unfinished transfer would show
-	// as elapsed fake time.
-	var quit tea.Cmd
+	// Everything runs in a synctest bubble: the clock never advances while
+	// goroutines can still run, so the quit command's two-second bound cannot
+	// be what lets it return, and synctest.Wait settles every goroutine
+	// without a sleep.
 	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
-		_, quit = updateModel(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-		assert.Zero(t, time.Since(start), "Update waited for the transfer instead of returning a command")
-	})
-	require.NotNil(t, quit)
+		api := heldCleanupAPI{started: make(chan struct{}), release: make(chan struct{})}
+		m := attachmentModel(t, api, 2048, true, AuthInfo{})
+		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
+		dir := t.TempDir()
+		m, transfer := enterPath(t, m, 'w', filepath.Join(dir, "saved"))
+		require.NotNil(t, transfer)
+		go transfer()
+		<-api.started
 
-	// The transfer's cleanup runs after Update returned; the quit command
-	// completes once it is done.
-	transferDone := make(chan tea.Msg, 1)
-	go func() { transferDone <- transfer() }()
-	_, isQuit := quit().(tea.QuitMsg)
-	assert.True(t, isQuit)
-	<-transferDone
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Empty(t, entries, "the quit command waited for the temp file's removal")
+		start := time.Now()
+		_, quit := updateModel(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		assert.Zero(t, time.Since(start), "Update waited for the transfer instead of returning a command")
+		require.NotNil(t, quit)
+
+		quitMsg := make(chan tea.Msg, 1)
+		go func() { quitMsg <- quit() }()
+		synctest.Wait()
+		select {
+		case <-quitMsg:
+			t.Fatal("the quit command returned while the transfer's cleanup was still held")
+		default:
+		}
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		assert.Len(t, entries, 1, "the temp file is still there while cleanup is held")
+
+		close(api.release)
+		_, isQuit := (<-quitMsg).(tea.QuitMsg)
+		assert.True(t, isQuit)
+		entries, err = os.ReadDir(dir)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "the quit command waited for the temp file's removal")
+		assert.Zero(t, time.Since(start), "quit returned through its timeout, not the transfer finishing")
+	})
 }
 
 func TestAttachmentRowStaysOnOneLineWhenMediaTypeHasNewline(t *testing.T) {
@@ -605,8 +636,7 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 	}
 
 	t.Run("home relative", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv("HOME", home)
+		home := setHome(t)
 		src(t, home, "home.txt")
 		m, rec := upload(t, "~/home.txt")
 		require.Len(t, rec.all(), 1)
