@@ -1019,9 +1019,11 @@ func initProject(
 		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
 	}
 	explicitName := strings.TrimSpace(req.Body.Name) != ""
+	principal, hasPrincipal := PrincipalFromContext(ctx)
+	keepWorkspaceName := hasPrincipal && principal.Kind == PrincipalWebLocal && tomlCfg != nil && strings.TrimSpace(tomlCfg.Project.Name) != ""
 	existingAlias, err := store.AliasByIdentity(ctx, aliasInfo.Identity)
 	if err == nil {
-		if !explicitName {
+		if !explicitName && !keepWorkspaceName {
 			if existingProject, err := store.ProjectByID(ctx, existingAlias.ProjectID); err == nil && existingProject.DeletedAt == nil {
 				name = existingProject.Name
 			}
