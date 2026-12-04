@@ -2174,13 +2174,16 @@ describe('AppShell', () => {
   })
 
   test.each([
-    ['a token session', 'static_token', undefined, 'local', true],
-    ['a remote daemon', 'web_local', 'team', 'local', true],
-    ['the page daemon', 'web_local', 'local', 'local', false],
-    ['the page daemon under a remote default', 'web_local', 'local', 'team', true],
+    ['a token session', 'static_token', undefined, 'local', true, true],
+    ['a remote daemon', 'web_local', 'team', 'local', true, true],
+    ['the page daemon', 'web_local', 'local', 'local', true, false],
+    ['the page daemon under a remote default', 'web_local', 'local', 'team', true, true],
+    // An active local profile omitted from the roster leaves only the
+    // synthesized local fallback, which the link endpoint still rejects.
+    ['a local fallback the gateway will not link', 'web_local', 'local', 'local', false, true],
   ])(
     'offers Add repository only on owner-local sessions with a local default: %s',
-    (_, authKind, daemonID, defaultID, hidden) => {
+    (_, authKind, daemonID, defaultID, linkingAllowed, hidden) => {
       const empty = snapshot()
       empty.catalog = []
       empty.collection = []
@@ -2213,6 +2216,7 @@ describe('AppShell', () => {
             },
           ],
           activeDaemonID: daemonID,
+          repositoryLinkingAllowed: linkingAllowed,
           ...mutationProps(),
           onNavigate: vi.fn(),
           onCreateProject: vi.fn(async () => ({ changed: true })),
@@ -2245,6 +2249,7 @@ describe('AppShell', () => {
         },
         snapshot: empty,
         loading: false,
+        repositoryLinkingAllowed: true,
         ...mutationProps(),
         onNavigate,
         onCreateProject: vi.fn(async () => ({ changed: true })),

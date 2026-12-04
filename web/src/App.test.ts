@@ -2096,6 +2096,7 @@ describe('App', () => {
           if (target.pathname === '/api/v1/ui/daemons') {
             return Response.json({
               daemons: [{ ...daemonRoster().daemons[0], local: true }],
+              repository_linking_allowed: true,
             })
           }
           if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()

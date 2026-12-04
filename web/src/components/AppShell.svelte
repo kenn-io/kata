@@ -88,6 +88,7 @@
     ownerOptions: TypeaheadOption[]
     preferences?: Preferences | undefined
     daemons?: WebDaemonInfo[] | undefined
+    repositoryLinkingAllowed?: boolean | undefined
     activeDaemonID?: string | undefined
     daemonSwitching?: boolean | undefined
     reconnecting?: boolean | undefined
@@ -173,6 +174,7 @@
     ownerOptions,
     preferences = defaultPreferences,
     daemons = [],
+    repositoryLinkingAllowed = false,
     activeDaemonID = undefined,
     daemonSwitching = false,
     reconnecting = false,
@@ -420,7 +422,8 @@
   // Folders belong to the machine serving this page, so only its owner-local
   // session browses them; remote daemons and token sessions never do.
   let repositoryLinkAvailable = $derived(
-    snapshot.capabilities.auth_kind === 'web_local' &&
+    repositoryLinkingAllowed &&
+      snapshot.capabilities.auth_kind === 'web_local' &&
       (!activeDaemonID || activeConnection?.local === true) &&
       !daemons.some((daemon) => daemon.default && daemon.local !== true) &&
       onListFolders !== undefined &&
