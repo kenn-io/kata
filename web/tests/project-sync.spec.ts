@@ -120,7 +120,9 @@ test('project readers see sync diagnostics with bounded embedding summaries at n
     await route.fulfill({ response, json: data })
   })
   await region.getByRole('button', { name: 'Refresh' }).click()
-  await expect(region.getByText('Embeddings', { exact: true }).locator('xpath=following-sibling::dd[1]')).toHaveText('limited')
+  await expect(
+    region.getByText('Embeddings', { exact: true }).locator('xpath=following-sibling::dd[1]'),
+  ).toHaveText('limited')
   await expect(region.getByText('1 generated · 1 reused · 1 without index')).toBeVisible()
   await page
     .context()
