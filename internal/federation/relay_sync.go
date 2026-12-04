@@ -261,9 +261,13 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 			if len(pending) == 0 {
 				break
 			}
-			after, err := store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, stream)
-			if err != nil {
-				return err
+			var after int64
+			if stream == db.RelayStreamEvent {
+				var err error
+				after, err = store.RelayAcknowledgedThrough(ctx, c.BindingUID, c.ResetEpoch, stream)
+				if err != nil {
+					return err
+				}
 			}
 			batch := db.RelayBatch{Stream: stream, After: after, Envelopes: pending}
 			accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
