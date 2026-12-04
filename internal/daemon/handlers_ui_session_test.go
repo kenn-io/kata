@@ -308,7 +308,7 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		binding := filepath.Join(second, ".kata.toml")
 		original := []byte("version = 1\n\n[project]\nname = \"beta\"\n")
-		require.NoError(t, os.WriteFile(binding, original, 0o644))
+		require.NoError(t, os.WriteFile(binding, original, 0o600))
 		response = post(t, map[string]any{"start_path": second, "actor": "user-a"})
 		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
 		assert.Contains(t, response.Body.String(), "project_alias_conflict")
