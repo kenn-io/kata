@@ -18,17 +18,19 @@ func HasGitignoreEntry(data []byte, entry string) bool {
 }
 
 func lastGitignoreEntry(data []byte, entry string) bool {
-	last := ""
+	found := false
 	for line := range strings.SplitSeq(string(data), "\n") {
-		if strings.TrimSpace(line) != "" {
-			last = line
+		if line == entry {
+			found = true
+		} else if strings.HasPrefix(line, "!") {
+			found = false
 		}
 	}
-	return last == entry
+	return found
 }
 
 // EnsureGitignoreEntry appends a single line to <dir>/.gitignore if the entry
-// is not the last non-blank line. It creates the file if absent and returns
+// is absent or followed by a negation. It creates the file if absent and returns
 // whether the file changed.
 func EnsureGitignoreEntry(dir, entry string) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")

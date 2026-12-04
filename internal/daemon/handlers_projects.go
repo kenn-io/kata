@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -637,7 +638,56 @@ func ensureWebLocalProjectInitAllowed(ctx context.Context, in *api.InitProjectRe
 	if in.Body.StartPath != "" && !filepath.IsAbs(in.Body.StartPath) {
 		return api.NewError(http.StatusBadRequest, "validation", "start_path must be absolute", "", nil)
 	}
+	if in.Body.StartPath != "" {
+		disc, err := config.DiscoverPaths(in.Body.StartPath)
+		if err != nil {
+			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+		}
+		if err := checkWebLocalServerConfig(in.Body.StartPath, config.WriteDestination(disc, in.Body.StartPath)); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func checkWebLocalServerConfig(start, root string) error {
+	start, root = filepath.Clean(start), filepath.Clean(root)
+	info, err := os.Stat(start)
+	if err != nil {
+		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+	}
+	if !info.IsDir() {
+		if root == start {
+			root = filepath.Dir(root)
+		}
+		start = filepath.Dir(start)
+	}
+	rel, err := filepath.Rel(root, start)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		start, err = filepath.EvalSymlinks(start)
+		if err != nil {
+			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+		}
+		rel, err = filepath.Rel(root, start)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return api.NewError(http.StatusBadRequest, "validation", "start_path is outside the workspace", "", nil)
+		}
+	}
+	for dir := start; ; dir = filepath.Dir(dir) {
+		local, err := config.ReadLocalConfig(dir)
+		if err == nil {
+			if local.Server.URL != "" || local.Server.Daemon != "" {
+				return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
+			}
+			return nil
+		}
+		if !errors.Is(err, config.ErrLocalConfigMissing) {
+			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+		}
+		if dir == root || filepath.Dir(dir) == dir {
+			return nil
+		}
+	}
 }
 
 func webProjectInitFieldsAllowed(in *api.InitProjectRequest) bool {

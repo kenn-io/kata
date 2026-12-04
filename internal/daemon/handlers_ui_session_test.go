@@ -297,6 +297,42 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		}
 	})
 
+	t.Run("local server override", func(t *testing.T) {
+		for _, server := range []string{`url = "https://example.com"`, `daemon = "remote"`} {
+			t.Run(server, func(t *testing.T) {
+				checkout := testfix.InitGitRepo(t)
+				local := filepath.Join(checkout, config.LocalConfigFilename)
+				original := []byte("version = 1\n[server]\n" + server + "\n")
+				require.NoError(t, os.WriteFile(local, original, 0o600))
+				response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+				assert.Contains(t, response.Body.String(), "local_config")
+				got, err := os.ReadFile(local) //nolint:gosec // The path is a temporary test fixture.
+				require.NoError(t, err)
+				assert.Equal(t, original, got)
+				assert.NoFileExists(t, filepath.Join(checkout, ".kata.toml"))
+				assert.NoFileExists(t, filepath.Join(checkout, ".gitignore"))
+			})
+		}
+	})
+
+	t.Run("nested local server override", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		nested := filepath.Join(checkout, "nested")
+		selected := filepath.Join(nested, "child")
+		require.NoError(t, os.MkdirAll(selected, 0o755))
+		original := []byte("version = 1\n[server]\ndaemon = \"remote\"\n")
+		local := filepath.Join(nested, config.LocalConfigFilename)
+		require.NoError(t, os.WriteFile(local, original, 0o600))
+		response := post(t, map[string]any{"start_path": selected, "actor": "user-a"})
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "local_config")
+		got, err := os.ReadFile(local) //nolint:gosec // The path is a temporary test fixture.
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+		assert.NoFileExists(t, filepath.Join(checkout, ".kata.toml"))
+	})
+
 	t.Run("same remote preserves existing binding", func(t *testing.T) {
 		first := testfix.InitGitRepo(t)
 		second := testfix.InitGitRepo(t)
