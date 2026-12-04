@@ -46,12 +46,6 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if through >= acknowledged {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=? AND reset_epoch=? AND stream IN ('events','receipts')`, bindingUID, epoch); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=0,accepted_through=0 WHERE binding_uid=? AND reset_epoch=? AND stream IN ('events','receipts')`, bindingUID, epoch); err != nil {
-			return err
-		}
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1`, bindingUID, stream, epoch, through).Scan(&count); err != nil {
 			return err
 		}
