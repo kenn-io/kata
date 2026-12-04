@@ -7,15 +7,12 @@ last_edited: 2026-12-04
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
-## Unreleased
+## 0.25.0
+<small>2026-12-04</small>
 
 - `kata events --tail` and `GET /api/v1/events/stream` now emit `sync.reset_required` with the daemon's current head when given a cursor past the head, so streaming clients recover and keep receiving new events after a daemon reset or restore.
 - Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
 - Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
-
-## 0.25.0
-<small>2026-12-02</small>
-
 - Use Kata MCP tools with clients that reject periods in tool names, including
   Antigravity. Tool names now use underscores, such as `kata_search`; update
   scripts, saved instructions, and client allowlists or blocklists that name
