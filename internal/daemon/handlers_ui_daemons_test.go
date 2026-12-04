@@ -399,19 +399,23 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 		body   string
 		want   int
 	}{
-		{name: "ordinary metadata", method: http.MethodPost, path: "/api/v1/projects/7/metadata", body: `{}`, want: http.StatusNoContent},
-		{name: "project lookup", method: http.MethodPost, path: "/api/v1/projects/resolve", body: `{"name":"example-project"}`, want: http.StatusNoContent},
-		{name: "filesystem project", method: http.MethodPost, path: "/api/v1/projects", body: `{"start_path":" "}`, want: http.StatusForbidden},
-		{name: "local embeddings setup", method: http.MethodPost, path: "/api/v1/embeddings/local", body: `{}`, want: http.StatusForbidden},
-		{name: "local embeddings restart", method: http.MethodPost, path: "/api/v1/embeddings/local/restart", body: `{}`, want: http.StatusForbidden},
+		{name: "ordinary metadata", path: "/api/v1/projects/7/metadata", body: `{}`, want: http.StatusNoContent},
+		{name: "project lookup", path: "/api/v1/projects/resolve", body: `{"name":"example-project"}`, want: http.StatusNoContent},
+		{name: "filesystem project", path: "/api/v1/projects", body: `{"start_path":" "}`, want: http.StatusForbidden},
+		{name: "local embeddings setup", path: "/api/v1/embeddings/local", body: `{}`, want: http.StatusForbidden},
+		{name: "local embeddings restart", path: "/api/v1/embeddings/local/restart", body: `{}`, want: http.StatusForbidden},
 		{name: "daemon settings save", method: http.MethodPut, path: "/api/v1/daemon/settings", body: `{}`, want: http.StatusForbidden},
-		{name: "federation", method: http.MethodPost, path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
-		{name: "GitHub import", method: http.MethodPost, path: "/api/v1/ui/github-import", body: `{}`, want: http.StatusForbidden},
-		{name: "purge", method: http.MethodPost, path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
+		{name: "federation", path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
+		{name: "GitHub import", path: "/api/v1/ui/github-import", body: `{}`, want: http.StatusForbidden},
+		{name: "purge", path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
 		{name: "folders", method: http.MethodGet, path: "/api/v1/ui/folders", want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			request, err := http.NewRequestWithContext(t.Context(), test.method,
+			method := test.method
+			if method == "" {
+				method = http.MethodPost
+			}
+			request, err := http.NewRequestWithContext(t.Context(), method,
 				server.URL+"/api/v1/ui/proxy"+test.path, strings.NewReader(test.body))
 			require.NoError(t, err)
 			request.Header.Set("X-Kata-Web-Daemon", "example-remote")

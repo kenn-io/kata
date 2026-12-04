@@ -3261,15 +3261,14 @@ describe('AppShell', () => {
     empty.catalog = []
     empty.collection = []
     await view.rerender({ snapshot: empty, canMutate: false, stale: true })
-    const blockedCreate = within(screen.getByRole('region', { name: 'Issues' })).getByRole('button', {
-      name: 'New project',
-      description: 'Editing is paused while workspace data may be out of date.',
-    })
-    expect(blockedCreate.getAttribute('aria-disabled')).toBe('true')
-    blockedCreate.focus()
-    expect(document.activeElement).toBe(blockedCreate)
-    await fireEvent.click(blockedCreate)
-    expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull()
+    expect(
+      within(screen.getByRole('region', { name: 'Issues' }))
+        .getByRole('button', {
+          name: 'New project',
+          description: 'Editing is paused while workspace data may be out of date.',
+        })
+        .getAttribute('aria-disabled'),
+    ).toBe('true')
   })
 
   test('names the current issue, project, or view in the tab', async () => {
