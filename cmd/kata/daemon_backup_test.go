@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/jsonl"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kit/safefileio"
 )
 
@@ -38,7 +39,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 		var files []string
 		for _, retain := range []string{"720h", "2"} {
 			ctx, cancel := context.WithCancel(t.Context())
-			workers := &daemonWorkerGroup{}
+			workers := lifecycle.NewWorkers()
 			root := filepath.Join(home, "backups-"+retain)
 			backups := &daemonBackups{ctx: ctx, workers: workers, store: store, storageID: "012345abcdef", logger: log.New(io.Discard, "", 0)}
 			err = backups.Start(config.BackupConfig{Dir: root, Interval: "24h", Retain: retain})
@@ -54,7 +55,7 @@ func TestDaemonScheduledBackupRestoresAllProjectsAndDeletedIssues(t *testing.T) 
 			require.Len(t, files, 1)
 			cancel()
 			joinCtx, joinCancel := context.WithTimeout(t.Context(), 5*time.Second)
-			require.True(t, workers.Wait(joinCtx))
+			require.NoError(t, workers.Wait(joinCtx))
 			joinCancel()
 		}
 		file, err := os.Open(files[0])
@@ -92,7 +93,7 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		defer func() { _ = store.Close() }()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		workers := &daemonWorkerGroup{}
+		workers := lifecycle.NewWorkers()
 		idle := daemon.NewIdleController(time.Minute, func() {})
 		idle.Start()
 		defer idle.Stop()
@@ -145,6 +146,6 @@ func TestDaemonBackupsApplyReplacesSchedule(t *testing.T) {
 		synctest.Wait()
 		require.Equal(t, 3, count(second))
 		cancel()
-		require.True(t, workers.Wait(t.Context()))
+		require.NoError(t, workers.Wait(t.Context()))
 	})
 }

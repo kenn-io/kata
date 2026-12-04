@@ -41,6 +41,7 @@ import (
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/telemetry"
@@ -2298,10 +2299,10 @@ func TestDaemonTelemetryProducersIncludeProjectCount(t *testing.T) {
 		}
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		defer func() {
 			cancel()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 		reporter := &fakeTelemetryReporter{}
 		captureDaemonStartedTelemetry(ctx, store, reporter)
@@ -2557,11 +2558,11 @@ func TestDaemonStartGitHubSyncRunnerCreatesOneRunnerWithDaemonDBAndFetcher(t *te
 		t.Cleanup(func() { newGitHubSyncDaemonRunner = orig })
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 
 		synctest.Wait()
@@ -2593,11 +2594,11 @@ func TestDaemonStartGitHubSyncRunnerNilFetcherUsesHTTPFetcher(t *testing.T) {
 		t.Cleanup(func() { newGitHubSyncDaemonRunner = orig })
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		startGitHubSyncRunner(ctx, workers, nil, store, nil, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 
 		synctest.Wait()
@@ -2616,11 +2617,11 @@ func TestDaemonGitHubSyncRunnerTickerSyncsDueBindingWithoutManualOnce(t *testing
 		bcast := daemon.NewEventBroadcaster()
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 
 		synctest.Wait()
@@ -2646,11 +2647,11 @@ func TestDaemonGitHubSyncRunnerBroadcastsNativeImportEvents(t *testing.T) {
 		hookSink := &recordingDaemonHookSink{}
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hookSink), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 
 		synctest.Wait()
@@ -2685,11 +2686,11 @@ func TestDaemonGitHubSyncRunnerDoesNotOverlapWakeWhileBindingIsInFlight(t *testi
 		fetcher.releaseRepository = make(chan struct{})
 
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(daemon.NewEventBroadcaster(), hooks.NewNoop()), log.New(io.Discard, "", 0), nil)
 		defer func() {
 			cancel()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 
 		synctest.Wait()
@@ -3274,13 +3275,13 @@ func TestExternalRootEventWakeUsesActualNativeEventsAndSkipsProjectionLoops(t *t
 	broadcaster := daemon.NewEventBroadcaster()
 	wakes := make(chan int64, 10)
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	t.Cleanup(func() {
 		cancel()
 		// t.Context() is already canceled when cleanup runs.
 		waitCtx, waitCancel := context.WithTimeout(context.WithoutCancel(t.Context()), time.Second)
 		defer waitCancel()
-		require.True(t, workers.Wait(waitCtx))
+		require.NoError(t, workers.Wait(waitCtx))
 	})
 	startExternalRootEventWake(ctx, workers, store, broadcaster, func(id int64) { wakes <- id })
 	for _, eventType := range []string{
@@ -3342,11 +3343,11 @@ func TestExternalRootEventWakeReconnectsAfterBroadcasterOverflow(t *testing.T) {
 		release := make(chan struct{})
 		var wakeCount atomic.Int64
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		defer func() {
 			cancel()
 			synctest.Wait()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 		startExternalRootEventWake(ctx, workers, store, broadcaster, func(id int64) {
 			if id != binding.ID {
@@ -3406,11 +3407,11 @@ func TestExternalRootEventWakeReconnectsAndDiscardsQueuedEventsAfterReset(t *tes
 		release := make(chan struct{})
 		var wakeCount atomic.Int64
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		defer func() {
 			cancel()
 			synctest.Wait()
-			require.True(t, workers.Wait(t.Context()))
+			require.NoError(t, workers.Wait(t.Context()))
 		}()
 		startExternalRootEventWake(ctx, workers, store, broadcaster, func(id int64) {
 			if id != binding.ID {
@@ -3649,9 +3650,9 @@ func TestDaemonGitHubSyncProgressTrackerReachesScheduledRunner(t *testing.T) {
 
 		progress := githubsync.NewProgressTracker()
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		wake := startGitHubSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(nil, hooks.NewNoop()), log.New(io.Discard, "", 0), progress)
-		defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+		defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 
 		synctest.Wait()
 		require.True(t, runner.wasRun())
@@ -3691,10 +3692,10 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	githubFetcher.blockRepository = make(chan struct{}, 1)
 	githubFetcher.releaseRepository = make(chan struct{})
 	githubTracker := githubsync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	startGitHubSyncRunner(ctx, workers, nil, store, githubFetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), githubTracker)
 	wake := startNotionSyncRunner(ctx, workers, nil, store, fetcher, daemon.NewEventPublisher(bcast, hooks.NewNoop()), log.New(io.Discard, "", 0), tracker)
-	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+	defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, NotionSyncFetcher: fetcher, NotionSyncProgress: tracker, GitHubSyncProgress: githubTracker, GitHubSyncFetcher: githubFetcher})
 	waitRuntimeNotion(t, fetcher.sourceStarted)
 	waitRuntimeNotion(t, githubFetcher.blockRepository)
@@ -3736,7 +3737,7 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	require.NotNil(t, committed.LastSuccessAt)
 	// Drain after the committed success so Finish has removed live progress.
 	cancel()
-	require.True(t, workers.Wait(t.Context()))
+	require.NoError(t, workers.Wait(t.Context()))
 	status = readRuntimeNotionStatus(t, server.Handler(), project.ID)
 	require.Nil(t, status.Status.Progress)
 	require.Equal(t, 1, status.Status.LastCreated)
@@ -3760,10 +3761,10 @@ func TestDaemonNotionScheduledFactorySharesDependencies(t *testing.T) {
 	newNotionSyncDaemonRunner = func(cfg notionsync.RunnerConfig) issueSyncDaemonRunner { captured = cfg; return runner }
 	defer func() { newNotionSyncDaemonRunner = original }()
 	ctx, cancel := context.WithCancel(t.Context())
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	admission := activity.WaitableAdmission(func() (*activity.Lease, bool, <-chan struct{}) { return nil, false, nil })
 	wake := startNotionSyncRunner(ctx, workers, admission, store, fetcher, daemon.NewEventPublisher(nil, hooks.NewNoop()), nil, tracker)
-	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+	defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 	require.Same(t, tracker, captured.Progress)
 	require.Same(t, fetcher, captured.Fetcher)
 	require.Same(t, store, captured.Store)
@@ -3868,8 +3869,8 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 			store := openKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 			defer func() { require.NoError(t, store.Close()) }()
 			ctx, cancel := context.WithCancel(t.Context())
-			workers := newDaemonWorkerGroup()
-			defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+			workers := lifecycle.NewWorkers()
+			defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 			project, err := store.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			runtimeNotionBinding(t, store, project.ID)
@@ -3917,13 +3918,13 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 		store := openKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 		defer func() { require.NoError(t, store.Close()) }()
 		ctx, cancel := context.WithCancel(t.Context())
-		workers := newDaemonWorkerGroup()
+		workers := lifecycle.NewWorkers()
 		t.Cleanup(func() {
 			cancel()
 			// t.Context() is already canceled when cleanup runs.
 			stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
 			defer stopCancel()
-			require.True(t, workers.Wait(stopCtx))
+			require.NoError(t, workers.Wait(stopCtx))
 		})
 		project, err := store.CreateProject(ctx, "example-project")
 		require.NoError(t, err)
@@ -3947,7 +3948,7 @@ func TestNotionWorkerDrainAndShutdown(t *testing.T) {
 		cancel()
 		stopCtx, stopCancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer stopCancel()
-		require.True(t, workers.Wait(stopCtx))
+		require.NoError(t, workers.Wait(stopCtx))
 	})
 }
 

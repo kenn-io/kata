@@ -311,7 +311,7 @@ func TestDaemonMCPSelfCallsBypassHTTPProxy(t *testing.T) {
 			t.Cleanup(func() { http.DefaultTransport = original })
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			handler, err := newDaemonMCPHandler(ctx, store, config.MCPConfig{Actor: "gateway-agent", AllProjects: true}, "test-mcp-token",
+			handler, _, err := newDaemonMCPHandler(ctx, store, config.MCPConfig{Actor: "gateway-agent", AllProjects: true}, "test-mcp-token",
 				kitdaemon.Endpoint{Network: "tcp", Address: backendURL.Host},
 				tt.auth)
 			require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestDaemonMCPProjectScope(t *testing.T) {
 			require.NoError(t, err)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			handler, err := newDaemonMCPHandler(ctx, store, cfg.MCP, "test-mcp-token", kitdaemon.Endpoint{Network: "tcp", Address: address.Host}, config.AuthConfig{Token: "daemon-token"})
+			handler, _, err := newDaemonMCPHandler(ctx, store, cfg.MCP, "test-mcp-token", kitdaemon.Endpoint{Network: "tcp", Address: address.Host}, config.AuthConfig{Token: "daemon-token"})
 			if tt.wantError != "" {
 				require.EqualError(t, err, tt.wantError)
 				return

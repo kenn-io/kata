@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/todoistsync"
 )
 
@@ -86,12 +87,12 @@ func TestDaemonTodoistScheduledProgress(t *testing.T) {
 	runtimeTodoistBinding(t, store, p.ID)
 	f := newRuntimeTodoistFetcher()
 	tracker := issuesync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	bcast := daemon.NewEventBroadcaster()
 	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	wake := startTodoistSyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
-	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+	defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, TodoistSyncFetcher: f, TodoistSyncProgress: tracker})
 	defer func() { require.NoError(t, server.Close()) }()
 	waitRuntimeNotion(t, f.started)
@@ -109,7 +110,7 @@ func TestDaemonTodoistScheduledProgress(t *testing.T) {
 	require.NotNil(t, finished.LastSuccessAt)
 	require.Equal(t, 1, finished.LastCreated)
 	cancel()
-	require.True(t, workers.Wait(t.Context()))
+	require.NoError(t, workers.Wait(t.Context()))
 	require.Nil(t, readRuntimeTodoistStatus(t, server.Handler(), p.ID).Status.Progress)
 	select {
 	case msg := <-sub.Ch:

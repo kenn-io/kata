@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/tickticksync"
 )
 
@@ -21,7 +22,7 @@ func newConfiguredTickTickSyncFetcher(c config.TickTickSyncConfig) tickticksync.
 }
 func startTickTickSyncRunner(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *lifecycle.Workers,
 	drainAdmission activity.WaitableAdmission,
 	store db.Storage,
 	fetcher tickticksync.Fetcher,

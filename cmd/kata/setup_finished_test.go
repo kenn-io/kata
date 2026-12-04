@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kit/telemetry/posthog"
 )
@@ -42,18 +43,18 @@ func TestSetupFinishedDeliveryRetry(t *testing.T) {
 					<-ctx.Done()
 					return "", ctx.Err()
 				}}
-				workers := newDaemonWorkerGroup()
+				workers := lifecycle.NewWorkers()
 				startSetupFinished(ctx, workers, store, reporter)
 				synctest.Wait()
 				require.NotEqual(t, uuid.Nil(), first.ID)
 				if outcome == "second daemon completes" {
-					otherWorkers := newDaemonWorkerGroup()
+					otherWorkers := lifecycle.NewWorkers()
 					startSetupFinished(t.Context(), otherWorkers, store, &fakeTelemetryReporter{})
 					synctest.Wait()
-					require.True(t, otherWorkers.Wait(t.Context()))
+					require.NoError(t, otherWorkers.Wait(t.Context()))
 					time.Sleep(time.Minute)
 					synctest.Wait()
-					require.True(t, workers.Wait(t.Context()))
+					require.NoError(t, workers.Wait(t.Context()))
 					require.Equal(t, 1, reporter.eventCount(), "completed delivery stops the first daemon's retries")
 					require.NoError(t, store.Close())
 					return
@@ -62,17 +63,17 @@ func TestSetupFinishedDeliveryRetry(t *testing.T) {
 				_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Another issue", Author: "tester"})
 				require.NoError(t, err)
 				cancel()
-				require.True(t, workers.Wait(t.Context()))
+				require.NoError(t, workers.Wait(t.Context()))
 				require.NoError(t, store.Close())
 				time.Sleep(2 * time.Hour)
 				store = openKataTestDB(t, path)
 				defer func() { require.NoError(t, store.Close()) }()
-				startSetupFinished(t.Context(), newDaemonWorkerGroup(), store, telemetry.DisabledReporter())
+				startSetupFinished(t.Context(), lifecycle.NewWorkers(), store, telemetry.DisabledReporter())
 				second := &fakeTelemetryReporter{}
-				workers = newDaemonWorkerGroup()
+				workers = lifecycle.NewWorkers()
 				startSetupFinished(t.Context(), workers, store, second)
 				synctest.Wait()
-				require.True(t, workers.Wait(t.Context()))
+				require.NoError(t, workers.Wait(t.Context()))
 				require.Equal(t, 1, second.eventCount())
 				require.Equal(t, "setup_finished", second.eventAt(0).event)
 				require.Equal(t, first, second.eventAt(0).delivery)
@@ -90,7 +91,7 @@ func TestSetupFinishedAfterEmptyStartup(t *testing.T) {
 				project, err := store.CreateProject(t.Context(), "example-project")
 				require.NoError(t, err)
 				reporter := &fakeTelemetryReporter{}
-				workers := newDaemonWorkerGroup()
+				workers := lifecycle.NewWorkers()
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				startSetupFinished(ctx, workers, store, reporter)
@@ -100,15 +101,15 @@ func TestSetupFinishedAfterEmptyStartup(t *testing.T) {
 				require.NoError(t, err)
 				if restart {
 					cancel()
-					require.True(t, workers.Wait(t.Context()))
+					require.NoError(t, workers.Wait(t.Context()))
 					require.Zero(t, reporter.eventCount())
-					workers = newDaemonWorkerGroup()
+					workers = lifecycle.NewWorkers()
 					startSetupFinished(t.Context(), workers, store, reporter)
 				} else {
 					time.Sleep(time.Minute)
 				}
 				synctest.Wait()
-				require.True(t, workers.Wait(t.Context()))
+				require.NoError(t, workers.Wait(t.Context()))
 				require.Equal(t, 1, reporter.eventCount())
 			})
 		})

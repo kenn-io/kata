@@ -5,15 +5,16 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kit/telemetry/posthog"
 )
 
-func startSetupFinished(ctx context.Context, workers *daemonWorkerGroup, store db.Storage, reporter telemetry.Client) {
+func startSetupFinished(ctx context.Context, workers *lifecycle.Workers, store db.Storage, reporter telemetry.Client) {
 	if reporter == nil || !reporter.Enabled() {
 		return
 	}
-	workers.Go(func() {
+	workers.Go("setup-finished", func() {
 		for ctx.Err() == nil {
 			if captureSetupFinished(ctx, store, reporter) {
 				return

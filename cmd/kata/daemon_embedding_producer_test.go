@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/lifecycle"
 )
 
 // R7/runtime: daemon startup publishes its root producer assignment through the
@@ -47,13 +48,13 @@ func TestStartEmbeddingReconcilerPublishesProducerSelection(t *testing.T) {
 	broadcaster := daemon.NewEventBroadcaster()
 	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: project.ID})
 	t.Cleanup(sub.Unsub)
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	_, idx, health, _, err := startEmbeddingReconciler(ctx, workers, nil, ec, client, filepath.Join(home, "vectors.db"), store, broadcaster, log.New(io.Discard, "", 0))
 	require.NoError(t, err)
 	// t.Context() is already canceled when cleanup runs.
 	t.Cleanup(func() {
 		cancel()
-		require.True(t, workers.Wait(context.WithoutCancel(t.Context())))
+		require.NoError(t, workers.Wait(context.WithoutCancel(t.Context())))
 		require.NoError(t, idx.Close())
 	})
 	//nolint:kennlint // sleeptest: Native database and HTTP worker progress requires real I/O; bounded polling observes retained state.

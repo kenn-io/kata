@@ -324,15 +324,11 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		})
 		defer func() { _ = srv.Close() }()
 
-		serveCtx, serveCancel := context.WithCancel(t.Context())
-		defer serveCancel()
-		serveDone := make(chan error, 1)
-		go func() {
-			serveDone <- srv.ServeListeners(serveCtx, daemon.ListenerBinding{
-				Listener: ln,
-				Policy:   daemon.ListenerPolicy{Kind: daemon.ListenerSocket},
-			})
-		}()
+		serving, err := srv.Start(t.Context(), daemon.ListenerBinding{
+			Listener: ln,
+			Policy:   daemon.ListenerPolicy{Kind: daemon.ListenerSocket},
+		})
+		require.NoError(t, err)
 		idle.Start()
 
 		probe, err := newDaemonLivenessProbe(
@@ -363,8 +359,7 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, int32(1), admission.calls.Load(), "ordinary API requests must still acquire foreground leases")
 
-		serveCancel()
-		require.NoError(t, <-serveDone)
+		require.NoError(t, serving.Shutdown(t.Context()))
 	})
 
 	t.Run("shared wildcard TCP with auth and web sessions", func(t *testing.T) {
@@ -398,21 +393,17 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		})
 		defer func() { _ = srv.Close() }()
 
-		serveCtx, serveCancel := context.WithCancel(t.Context())
-		defer serveCancel()
-		serveDone := make(chan error, 1)
-		go func() {
-			serveDone <- srv.ServeListeners(serveCtx, daemon.ListenerBinding{
-				Listener: ln,
-				Policy: daemon.ListenerPolicy{
-					Kind:                  daemon.ListenerSharedTCP,
-					Origin:                "http://127.0.0.1:" + port,
-					BackendAuthority:      runtimeAddr,
-					RequireBrowserSession: true,
-					WebAuthentication:     "login",
-				},
-			})
-		}()
+		serving, err := srv.Start(t.Context(), daemon.ListenerBinding{
+			Listener: ln,
+			Policy: daemon.ListenerPolicy{
+				Kind:                  daemon.ListenerSharedTCP,
+				Origin:                "http://127.0.0.1:" + port,
+				BackendAuthority:      runtimeAddr,
+				RequireBrowserSession: true,
+				WebAuthentication:     "login",
+			},
+		})
+		require.NoError(t, err)
 
 		probe, err := newDaemonLivenessProbe(
 			kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: runtimeAddr},
@@ -423,8 +414,7 @@ func TestDaemonLivenessProbe_RealServerSocketAndSharedTCPWithoutResettingIdle(t 
 		defer probeCancel()
 		require.NoError(t, probe(probeCtx))
 
-		serveCancel()
-		require.NoError(t, <-serveDone)
+		require.NoError(t, serving.Shutdown(t.Context()))
 	})
 }
 

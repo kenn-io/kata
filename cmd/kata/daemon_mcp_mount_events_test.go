@@ -54,7 +54,7 @@ func mountEventsEndpoint(t *testing.T, env *testenv.Env, identity bool, projects
 	}
 	address, err := url.Parse(env.URL)
 	require.NoError(t, err)
-	handler, err := newDaemonMCPHandler(t.Context(), env.DB, config.MCPConfig{
+	handler, _, err := newDaemonMCPHandler(t.Context(), env.DB, config.MCPConfig{
 		AllProjects: projects == nil, Projects: projects, Actor: "example-agent", StartupSections: sections,
 	}, "test-mcp-token", kitdaemon.Endpoint{Network: "tcp", Address: address.Host}, config.AuthConfig{Token: "bootstrap-token", RequireTokenIdentity: identity})
 	require.NoError(t, err)

@@ -342,7 +342,7 @@ func (s *Service) beginHostCall(ctx context.Context) (context.Context, func(), e
 		s.mu.Unlock()
 		return nil, nil, errors.New("kata: service is closed")
 	}
-	s.handlerWG.Add(1)
+	s.handlers.Add(1)
 	lifetimeCtx := s.lifetimeCtx
 	s.mu.Unlock()
 
@@ -351,7 +351,7 @@ func (s *Service) beginHostCall(ctx context.Context) (context.Context, func(), e
 	done := func() {
 		stopLifetimeCancel()
 		cancel()
-		s.handlerWG.Done()
+		s.handlers.Done()
 	}
 	return callCtx, done, nil
 }

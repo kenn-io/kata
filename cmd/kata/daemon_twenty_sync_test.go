@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/hooks"
 	"go.kenn.io/kata/internal/issuesync"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/twentysync"
 )
 
@@ -86,12 +87,12 @@ func TestDaemonTwentyScheduledProgress(t *testing.T) {
 	runtimeTwentyBinding(t, store, p.ID)
 	f := newRuntimeTwentyFetcher()
 	tracker := issuesync.NewProgressTracker()
-	workers := newDaemonWorkerGroup()
+	workers := lifecycle.NewWorkers()
 	bcast := daemon.NewEventBroadcaster()
 	sub := bcast.Subscribe(daemon.SubFilter{ProjectID: p.ID})
 	defer sub.Unsub()
 	wake := startTwentySyncRunner(ctx, workers, nil, store, f, daemon.NewEventPublisher(bcast, hooks.NewNoop()), nil, tracker)
-	defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+	defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 	server := daemon.NewServer(daemon.ServerConfig{DB: store, TwentySyncFetcher: f, TwentySyncProgress: tracker})
 	defer func() { require.NoError(t, server.Close()) }()
 	waitRuntimeNotion(t, f.started)
@@ -109,7 +110,7 @@ func TestDaemonTwentyScheduledProgress(t *testing.T) {
 	require.NotNil(t, finished.LastSuccessAt)
 	require.Equal(t, 1, finished.LastCreated)
 	cancel()
-	require.True(t, workers.Wait(t.Context()))
+	require.NoError(t, workers.Wait(t.Context()))
 	require.Nil(t, readRuntimeTwentyStatus(t, server.Handler(), p.ID).Status.Progress)
 	select {
 	case msg := <-sub.Ch:
@@ -125,8 +126,8 @@ func TestTwentyWorkerDrainAndShutdown(t *testing.T) {
 			store := openKataTestDB(t, filepath.Join(t.TempDir(), "runtime.db"))
 			defer func() { require.NoError(t, store.Close()) }()
 			ctx, cancel := context.WithCancel(t.Context())
-			workers := newDaemonWorkerGroup()
-			defer func() { cancel(); require.True(t, workers.Wait(t.Context())) }()
+			workers := lifecycle.NewWorkers()
+			defer func() { cancel(); require.NoError(t, workers.Wait(t.Context())) }()
 			project, err := store.CreateProject(ctx, "example-project")
 			require.NoError(t, err)
 			runtimeTwentyBinding(t, store, project.ID)

@@ -83,7 +83,7 @@ func TestServiceSemanticIndexDisabledWaitsAndSharesRunGuard(t *testing.T) {
 	require.Eventually(t, func() bool {
 		service.mu.Lock()
 		defer service.mu.Unlock()
-		return service.running
+		return service.run != nil
 	}, time.Second, time.Millisecond)
 	require.ErrorContains(t, service.Run(ctx), "already running")
 	cancel()

@@ -83,6 +83,40 @@ Hosts with an external catalog can idempotently ensure and archive projects by
 stable UID through in-process application methods; they never need to write
 Kata tables or loop back through the mounted HTTP handler.
 
+## Startup and shutdown order
+
+Every long-lived kata process is an [fx](https://uber-go.github.io/fx/)
+application: the daemon, the embedded `kata.Service`, `kata mcp`, and the TUI.
+Each component is a constructor that takes what it uses. A component that owns
+a resource registers the release next to the acquisition, so fx stops
+components in reverse dependency order and nothing is released before what
+depends on it. The daemon's store closes after everything that reads it, and
+the store owner lock is released after the store.
+
+`internal/lifecycle` wraps fx for three cases a process holding a database, a
+file lock, and listeners has to get right:
+
+- A constructor that fails after earlier ones acquired resources. The stop
+  hooks registered so far run before the failure is returned.
+- A start that fails or is canceled by a signal. Every registered stop hook
+  runs, including the ones registered after the hook that failed.
+- A second interrupt. fx's own signal handler would swallow it; kata keeps the
+  CLI's handler, so a second Ctrl-C still forces an exit.
+
+The daemon starts in two phases. Building the components binds the listener,
+takes the owner lock, opens the store, and does everything else that can fail,
+without starting a goroutine that uses them. Only then do the start hooks run:
+write the runtime record and serve the listeners, in that order so a client
+that got a response can rely on the record, then start the background workers. A daemon that fails to start has run no worker.
+
+Shutdown has one deadline, 25 seconds for the daemon. The first stop hook keeps
+the hook queue open for late producers, seals idle admission, cancels every
+request and worker context, and joins the HTTP handlers. The next joins the
+workers. The rest stop the hook dispatcher and release resources. A handler or
+worker still running at the deadline is named in the error, and no later hook
+runs: the store, the owner lock, and the hook dispatcher stay open until the
+process exits, because the straggler may still be using them.
+
 ## Project binding over current directory
 
 The single most load-bearing decision in kata is that a project is bound to a

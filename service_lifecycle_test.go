@@ -2,6 +2,7 @@ package kata
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -140,4 +141,24 @@ type serviceRecordingSink struct {
 
 func (s *serviceRecordingSink) Enqueue(event db.Event) {
 	s.events = append(s.events, event)
+}
+
+// TestServiceRunsAgainUntilClosed pins the run guard across sequential runs:
+// a returned Run frees the service for the next one, a Run whose context has
+// already ended is a clean stop, and Close refuses every later Run.
+func TestServiceRunsAgainUntilClosed(t *testing.T) {
+	service, err := New(t.Context(), Config{
+		DSN:  filepath.Join(t.TempDir(), "service.db"),
+		Auth: AuthConfig{TrustCallerAuthentication: true},
+	})
+	require.NoError(t, err)
+
+	for range 2 {
+		runCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		require.NoError(t, service.Run(runCtx))
+	}
+	require.NoError(t, service.Close())
+	require.EqualError(t, service.Run(t.Context()), "kata: service is closed")
+	require.EqualError(t, service.RunSemanticIndex(t.Context()), "kata: service is closed")
 }

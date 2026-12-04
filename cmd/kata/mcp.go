@@ -6,21 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
-	mcpserver "go.kenn.io/kata/internal/mcp"
-	"go.kenn.io/kata/internal/storageadmin"
 	"go.kenn.io/kata/internal/telemetry"
-	"go.kenn.io/kata/internal/version"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -73,134 +68,20 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			ctx := command.Context()
-			var storage *storageadmin.Admin
-			if strings.TrimSpace(storageRoot) != "" {
-				if err := requireHostLocalExport(ctx); err != nil {
-					return fmt.Errorf("enable MCP storage: %w", err)
-				}
-				targets, err := parseMCPStorageTargets(storageTargets)
-				if err != nil {
-					return err
-				}
-				sourceDSN, err := config.KataDSN(ctx)
-				if err != nil {
-					return err
-				}
-				storage, err = storageadmin.New(storageadmin.Config{Root: storageRoot, SourceDSN: sourceDSN, Targets: targets})
-				if err != nil {
-					return fmt.Errorf("configure MCP storage: %w", err)
-				}
-				defer func() { _ = storage.Close() }()
-			}
-			resolved, err := resolveMCPRuntime(ctx, runtimeDirectory)
-			if err != nil {
-				return err
-			}
-			ctx = context.WithValue(ctx, resolvedDaemonContextKey{}, resolved)
-			baseURL := resolved.BaseURL
-			// Ordinary daemon calls retain the CLI request timeout so a
-			// stalled daemon cannot consume every MCP tool-call slot.
-			httpClient, err := httpClientForResolved(ctx, resolved)
-			if err != nil {
-				return err
-			}
-			requiredAPI := apiVersionMCPServer
-			if !allProjects {
-				requiredAPI = apiVersionMCPProjectScope
-			}
-			health, err := requireDaemonAPIVersionHealth(
-				ctx, httpClient, baseURL, requiredAPI, "kata mcp serve",
-			)
-			if err != nil {
-				return err
-			}
-			stopKeepalive := startMCPIdleKeepalive(ctx, httpClient, baseURL, health)
-			defer stopKeepalive()
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			apiClient, longRunningAPIClient, err := newMCPAPIClients(ctx, resolved, httpClient)
-			if err != nil {
-				return err
-			}
-			var scope *mcpserver.Scope
-			var projectID int64
-			var projectName string
-			switch {
-			case allProjects:
-				scope = mcpserver.NewAllScope()
-			case len(projects) > 0:
-				scope, err = mcpserver.ResolveAllowlistScope(ctx, apiClient, projects)
-			default:
-				start, startErr := resolveStartPath(flags.Workspace)
-				if startErr != nil {
-					return startErr
-				}
-				projectID, projectName, err = resolveProjectIDAndNameWithClient(
-					daemonAPI{ctx: ctx, client: httpClient, baseURL: baseURL}, start)
-				if err != nil && strings.TrimSpace(flags.Workspace) == "" && strings.TrimSpace(flags.Project) == "" {
-					err = fmt.Errorf("%w (run inside a kata workspace, or pass --project, --workspace, --projects, or --all)", err)
-				}
-				if err == nil {
-					scope, err = mcpserver.ResolveBoundScope(ctx, apiClient, mcpserver.ProjectIdentity{ID: projectID, Name: projectName})
-				}
-			}
-			if err != nil {
-				return fmt.Errorf("resolve MCP project scope: %w", err)
-			}
-			observe, stopReporting := startMCPAgentUseReporter(ctx, apiClient, resolved, false)
-			defer stopReporting()
-			// Events forwards to the daemon, which owns every subscription, and is
-			// served only on stdio and the 2026-07-28 HTTP path. The legacy-session
-			// server never registers or advertises it.
-			admission := mcpserver.NewToolAdmission()
-			newServer := func(events bool) (*sdkmcp.Server, error) {
-				return mcpserver.New(mcpserver.Options{
-					Events:            events,
-					Admission:         admission,
-					Client:            apiClient,
-					ObserveToolCall:   observe,
-					LongRunningClient: longRunningAPIClient,
-					Scope:             scope,
-					ProjectID:         projectID,
-					ProjectName:       projectName,
-					Actor:             actor,
-					Teammate:          handle,
-					Version:           version.Version,
-					StorageAdmin:      storage,
-					EnableTokenAdmin:  enableTokenAdmin,
-				})
-			}
-			server, err := newServer(true)
-			if err != nil {
-				return err
-			}
-			if strings.TrimSpace(httpAddress) != "" {
-				home, err := config.KataHome()
-				if err != nil {
-					return err
-				}
-				backendURL := baseURL
-				if resolved.Network == "unix" {
-					backendURL = "unix://" + resolved.UnixSocket
-				}
-				legacyServer, err := newServer(false)
-				if err != nil {
-					return err
-				}
-				return serveMCPHTTP(ctx, command.ErrOrStderr(), httpAddress, httpToken, legacyServer, server, filepath.Join(home, "mcp"), backendURL)
-			}
-			transport := mcpserver.NewStdioTransport(
-				asReadCloser(command.InOrStdin()),
-				command.OutOrStdout(),
-			)
-			err = server.Run(ctx, transport)
-			if err == nil || errors.Is(err, io.EOF) || errors.Is(err, sdkmcp.ErrConnectionClosed) {
-				return nil
-			}
-			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-				return nil
-			}
-			return err
+			return runMCPServe(command.Context(), mcpLaunch{
+				runtimeDirectory: runtimeDirectory,
+				allProjects:      allProjects,
+				projects:         projects,
+				storageRoot:      storageRoot,
+				storageTargets:   storageTargets,
+				enableTokenAdmin: enableTokenAdmin,
+				httpAddress:      httpAddress,
+				httpToken:        httpToken,
+				teammate:         handle,
+				stdin:            command.InOrStdin(),
+				stdout:           command.OutOrStdout(),
+				stderr:           command.ErrOrStderr(),
+			})
 		},
 	}
 	command.Flags().StringVar(&runtimeDirectory, "runtime-dir", "", "use an existing daemon runtime directory without starting a daemon")

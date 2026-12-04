@@ -20,18 +20,12 @@ import (
 	"sync"
 	"time"
 
-	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/db/storeopen"
-	"go.kenn.io/kata/internal/docbank"
-	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/githubsync"
-	"go.kenn.io/kata/internal/hooks"
-	"go.kenn.io/kata/internal/issuesync"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notionsync"
@@ -39,8 +33,7 @@ import (
 	"go.kenn.io/kata/internal/tickticksync"
 	"go.kenn.io/kata/internal/todoistsync"
 	"go.kenn.io/kata/internal/twentysync"
-	"go.kenn.io/kata/internal/vector"
-	"go.kenn.io/kit/embedlocal"
+	"go.uber.org/fx"
 )
 
 // PostgresSchemaMode controls how a PostgreSQL-backed service treats its
@@ -284,433 +277,43 @@ type Service struct {
 	publish                daemon.EventPublisher
 	federationWake         *federation.WakeQueue
 	federationRetries      *federation.SyncRetries
-	gitHubSyncWake         chan struct{}
-	gitHubSyncFetcher      githubsync.Fetcher
-	gitHubSyncProgress     *githubsync.ProgressTracker
-	notionSyncWake         chan struct{}
-	notionSyncFetcher      notionsync.Fetcher
-	notionSyncProgress     *issuesync.ProgressTracker
-	tickTickSyncWake       chan struct{}
-	tickTickSyncFetcher    tickticksync.Fetcher
-	tickTickSyncProgress   *issuesync.ProgressTracker
-	planeSyncWake          chan struct{}
-	twentySyncWake         chan struct{}
-	planeSyncFetcher       planesync.Fetcher
-	twentySyncFetcher      twentysync.Fetcher
-	planeSyncProgress      *issuesync.ProgressTracker
-	linearSyncWake         chan struct{}
-	linearSyncFetcher      linearsync.Fetcher
-	linearSyncProgress     *issuesync.ProgressTracker
-	twentySyncProgress     *issuesync.ProgressTracker
-	todoistSyncWake        chan struct{}
-	todoistSyncFetcher     todoistsync.Fetcher
-	todoistSyncProgress    *issuesync.ProgressTracker
+	gitHubSync             gitHubIssueSync
+	notionSync             notionIssueSync
+	planeSync              planeIssueSync
+	linearSync             linearIssueSync
+	twentySync             twentyIssueSync
+	todoistSync            todoistIssueSync
+	tickTickSync           tickTickIssueSync
 	federationCredentials  config.FederationCredentialStore
 	logger                 *slog.Logger
 	defaultTimezone        string
 	hostAccessEnabled      bool
 	workerTransactionFence TransactionFence
 	mcpEvents              *mcpevents.Service
-	lifetimeCtx            context.Context
-	lifetimeCancel         context.CancelFunc
-	handlerWG              sync.WaitGroup
+	// lifetimeCtx ends in-flight handlers and host calls; the service's fx
+	// application cancels it first when Close stops it.
+	lifetimeCtx context.Context
+	handlers    sync.WaitGroup
+	// app owns every resource above; stopping it is Close.
+	app       *lifecycle.App
+	closeOnce func() error
 
-	mu        sync.Mutex
-	running   bool
-	runCancel context.CancelFunc
-	runDone   chan struct{}
-	closed    bool
-	closeDone chan struct{}
-	closeErr  error
+	mu     sync.Mutex
+	run    *activeRun
+	closed bool
+}
+
+// activeRun is the Run in progress. Close cancels it and waits for done,
+// which Run closes once its workers are joined and its result is decided.
+type activeRun struct {
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // New opens the configured backend and constructs a listener-free service.
 // The returned Service owns the backend handle and closes it from Close.
 func New(ctx context.Context, cfg Config) (*Service, error) {
 	return newService(ctx, cfg, serviceDeps{})
-}
-
-func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, error) {
-	if err := cfg.CronExecution.Validate(); err != nil {
-		return nil, fmt.Errorf("kata: %w", err)
-	}
-	if strings.TrimSpace(cfg.DSN) == "" {
-		return nil, errors.New("kata: storage DSN is required")
-	}
-	if cfg.Profile != EmbeddingProfileStandalone && cfg.Profile != EmbeddingProfileRestricted {
-		return nil, fmt.Errorf("kata: unknown embedding profile %q", cfg.Profile)
-	}
-	cfg.DefaultTimezone = strings.TrimSpace(cfg.DefaultTimezone)
-	if cfg.DefaultTimezone != "" {
-		if _, err := time.LoadLocation(cfg.DefaultTimezone); err != nil {
-			return nil, fmt.Errorf("kata: default timezone %q is not a valid IANA timezone: %w", cfg.DefaultTimezone, err)
-		}
-	}
-	if err := config.ValidateEmbeddings(cfg.Embeddings); err != nil {
-		return nil, fmt.Errorf("kata: embeddings: %w", err)
-	}
-	if cfg.Embeddings.Enabled() {
-		backend, err := storeopen.BackendForDSN(cfg.DSN)
-		if err != nil {
-			return nil, fmt.Errorf("kata: open storage: %w", err)
-		}
-		if backend != storeopen.BackendPostgres {
-			return nil, errors.New("kata: embeddings require Postgres")
-		}
-		// Serving lease, federation runner lease, and semantic-search
-		// reconciler lease each hold one primary connection, leaving at least
-		// one connection for ordinary queries.
-		const minEmbeddingsServingMaxOpenConns = 4
-		if cfg.Postgres.MaxOpenConns > 0 && cfg.Postgres.MaxOpenConns < minEmbeddingsServingMaxOpenConns {
-			return nil, fmt.Errorf(
-				"kata: invalid postgres max_open_conns %d: embeddings require at least %d connections",
-				cfg.Postgres.MaxOpenConns, minEmbeddingsServingMaxOpenConns,
-			)
-		}
-	}
-	usesAccess := cfg.Access != nil
-	usesToken := strings.TrimSpace(cfg.Auth.Token) != ""
-	usesTrustedCaller := cfg.Auth.TrustCallerAuthentication
-	if !usesAccess && !usesToken && !usesTrustedCaller {
-		return nil, errors.New("kata: auth token is required unless caller authentication is explicitly trusted")
-	}
-	if boolCount(usesAccess, usesToken, usesTrustedCaller) != 1 {
-		return nil, errors.New("kata: auth token, trusted caller authentication, and host access are mutually exclusive")
-	}
-	docbankConfig, err := config.NormalizeDocbankConfig(cfg.Docbank)
-	if err != nil {
-		return nil, fmt.Errorf("kata: Docbank config: %w", err)
-	}
-	if maxTTL := cfg.MCPEvents.MaxTTL; maxTTL != 0 && maxTTL < config.MinMCPEventsMaxTTL {
-		return nil, fmt.Errorf("kata: MCPEvents.MaxTTL must be zero or at least %s: %s", config.MinMCPEventsMaxTTL, maxTTL)
-	}
-	docbankClient := docbank.New(docbankConfig)
-	gitHubSyncConfig, err := resolveGitHubSyncConfig(cfg.GitHubSync)
-	if err != nil {
-		return nil, fmt.Errorf("kata: GitHub sync config: %w", err)
-	}
-	notionSyncConfig, err := config.NormalizeNotionSyncConfig(config.NotionSyncConfig{TokenEnv: cfg.NotionSync.TokenEnv})
-	if err != nil {
-		return nil, fmt.Errorf("kata: Notion sync config: %w", err)
-	}
-	planeSyncConfig, err := config.NormalizePlaneSyncConfig(config.PlaneSyncConfig{APIOrigin: cfg.PlaneSync.APIOrigin, WebOrigin: cfg.PlaneSync.WebOrigin, TokenEnv: cfg.PlaneSync.TokenEnv})
-	if err != nil {
-		return nil, fmt.Errorf("kata: Plane sync config: %w", err)
-	}
-	linearSyncConfig, err := config.NormalizeLinearSyncConfig(config.LinearSyncConfig{TokenEnv: cfg.LinearSync.TokenEnv, AuthType: cfg.LinearSync.AuthType})
-	if err != nil {
-		return nil, fmt.Errorf("kata: Linear sync config: %w", err)
-	}
-	twentySyncConfig, err := config.NormalizeTwentySyncConfig(config.TwentySyncConfig{APIOrigin: cfg.TwentySync.APIOrigin, WebOrigin: cfg.TwentySync.WebOrigin, TokenEnv: cfg.TwentySync.TokenEnv})
-	if err != nil {
-		return nil, fmt.Errorf("kata: Twenty sync config: %w", err)
-	}
-	todoistSyncConfig, err := config.NormalizeTodoistSyncConfig(config.TodoistSyncConfig{APIOrigin: cfg.TodoistSync.APIOrigin, TokenEnv: cfg.TodoistSync.TokenEnv})
-	if err != nil {
-		return nil, fmt.Errorf("kata: Todoist sync config: %w", err)
-	}
-	tickTickSyncConfig, err := config.NormalizeTickTickSyncConfig(config.TickTickSyncConfig{TokenEnv: cfg.TickTickSync.TokenEnv})
-	if err != nil {
-		return nil, fmt.Errorf("kata: TickTick sync config: %w", err)
-	}
-	publicFederationCredentials := cfg.FederationCredentials
-	if publicFederationCredentials == nil {
-		publicFederationCredentials = newMemoryFederationCredentialStore()
-	}
-	federationCredentials := serviceCredentialStoreAdapter{store: publicFederationCredentials}
-
-	var embedder *embedding.Client
-	if cfg.Embeddings.Enabled() {
-		ec := embedding.ClientConfig(cfg.Embeddings)
-		if cfg.Embeddings.UsesLocal() {
-			ec.Endpoint = func(ctx context.Context) (string, error) {
-				return embedding.ResolveLocal(ctx, embedlocal.Endpoint, embedlocal.Install, nil)
-			}
-		}
-		embedder, err = embedding.New(ec)
-		if err != nil {
-			return nil, fmt.Errorf("kata: embedding client: %w", err)
-		}
-		if err := embedding.ValidateBatching(ctx, cfg.Embeddings, embedder); err != nil {
-			return nil, fmt.Errorf("kata: embedding batching: %w", err)
-		}
-	}
-
-	openCfg := storeopen.DefaultConfig()
-	pgCfg := cfg.Postgres
-	openCfg.Postgres = pgstore.ConfigFromValues(
-		pgCfg.Schema,
-		string(pgCfg.SchemaMode),
-		pgCfg.SchemaOwner,
-		pgCfg.AllowInsecureTransport,
-	)
-	openCfg.Postgres.MaxOpenConns = pgCfg.MaxOpenConns
-	openCfg.Postgres.MaxIdleConns = pgCfg.MaxIdleConns
-	openCfg.Postgres.FederationLockMaxOpenConns = pgCfg.FederationLockMaxOpenConns
-	openCfg.Postgres.IdempotencyMaxOpenConns = pgCfg.IdempotencyMaxOpenConns
-	store, err := storeopen.OpenWithConfig(ctx, cfg.DSN, openCfg, db.Serving())
-	if err != nil {
-		return nil, fmt.Errorf("kata: open storage: %w", err)
-	}
-
-	var index *vector.Index
-	var unavailable string
-	if cfg.Embeddings.Enabled() {
-		pg := store.(*pgstore.Store)
-		index, err = vector.OpenPostgres(ctx, pg.DB)
-		if errors.Is(err, vector.ErrPgvectorMissing) {
-			unavailable = err.Error()
-		} else if err != nil {
-			_ = store.Close()
-			return nil, fmt.Errorf("kata: embedding index: %w", err)
-		}
-	}
-	startedAt := cfg.StartedAt
-	if startedAt.IsZero() {
-		startedAt = time.Now().UTC()
-	}
-	logger := cfg.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	// The service outlives New's ctx; Close cancels this lifetime root.
-	lifetimeCtx, lifetimeCancel := context.WithCancel(context.Background())
-	broadcaster := daemon.NewEventBroadcaster()
-	hookSink := hooks.NewNoop()
-	publisher := daemon.NewEventPublisher(broadcaster, hookSink)
-	var reconciler *daemon.Reconciler
-	if index != nil && embedder != nil {
-		reconciler = daemon.NewConfiguredEmbeddingReconciler(store, index, embedder, cfg.Embeddings, publisher, nil, federationCredentials, federation.EmbeddingProducerConnected, federation.EmbeddingProducerAuthorized, cfg.EmbeddingProjectAllowed)
-	}
-	federationWake := federation.NewWakeQueue()
-	gitHubSyncWake := make(chan struct{}, 1)
-	wakeGitHubSync := func() {
-		select {
-		case gitHubSyncWake <- struct{}{}:
-		default:
-		}
-	}
-	gitHubSyncFetcher := deps.gitHubSyncFetcher
-	if gitHubSyncFetcher == nil {
-		factory := deps.gitHubSyncFetcherFactory
-		if factory == nil {
-			factory = func(cfg config.GitHubSyncConfig) githubsync.Fetcher {
-				return githubsync.NewHTTPFetcher(githubsync.HTTPFetcherConfig{
-					CredentialResolver: githubsync.NewCredentialResolver(cfg, nil),
-				})
-			}
-		}
-		gitHubSyncFetcher = factory(gitHubSyncConfig)
-	}
-	gitHubSyncProgress := githubsync.NewProgressTracker()
-	notionSyncWake := make(chan struct{}, 1)
-	wakeNotionSync := func() { signalWake(notionSyncWake) }
-	notionSyncFetcher := deps.notionSyncFetcher
-	if notionSyncFetcher == nil {
-		factory := deps.notionSyncFetcherFactory
-		if factory == nil {
-			factory = func(cfg config.NotionSyncConfig) notionsync.Fetcher {
-				return notionsync.NewClient(notionsync.ClientConfig{TokenEnv: cfg.TokenEnv})
-			}
-		}
-		notionSyncFetcher = factory(notionSyncConfig)
-	}
-	notionSyncProgress := issuesync.NewProgressTracker()
-	planeSyncWake := make(chan struct{}, 1)
-	wakePlaneSync := func() { signalWake(planeSyncWake) }
-	planeSyncFetcher := deps.planeSyncFetcher
-	if planeSyncFetcher == nil {
-		factory := deps.planeSyncFetcherFactory
-		if factory == nil {
-			factory = func(cfg config.PlaneSyncConfig) planesync.Fetcher {
-				return planesync.NewClient(planesync.ClientConfig{Daemon: cfg})
-			}
-		}
-		planeSyncFetcher = factory(planeSyncConfig)
-	}
-	planeSyncProgress := issuesync.NewProgressTracker()
-	linearSyncWake := make(chan struct{}, 1)
-	wakeLinearSync := func() { signalWake(linearSyncWake) }
-	linearSyncFetcher := deps.linearSyncFetcher
-	if linearSyncFetcher == nil {
-		factory := deps.linearSyncFetcherFactory
-		if factory == nil {
-			factory = func(cfg config.LinearSyncConfig) linearsync.Fetcher {
-				return linearsync.NewClient(linearsync.ClientConfig{Daemon: cfg})
-			}
-		}
-		linearSyncFetcher = factory(linearSyncConfig)
-	}
-	linearSyncProgress := issuesync.NewProgressTracker()
-	twentySyncWake := make(chan struct{}, 1)
-	wakeTwentySync := func() { signalWake(twentySyncWake) }
-	twentySyncFetcher := deps.twentySyncFetcher
-	if twentySyncFetcher == nil {
-		factory := deps.twentySyncFetcherFactory
-		if factory == nil {
-			factory = func(cfg config.TwentySyncConfig) twentysync.Fetcher {
-				return twentysync.NewClient(twentysync.ClientConfig{Daemon: cfg})
-			}
-		}
-		twentySyncFetcher = factory(twentySyncConfig)
-	}
-	twentySyncProgress := issuesync.NewProgressTracker()
-	todoistSyncWake := make(chan struct{}, 1)
-	wakeTodoistSync := func() { signalWake(todoistSyncWake) }
-	todoistSyncFetcher := deps.todoistSyncFetcher
-	if todoistSyncFetcher == nil {
-		factory := deps.todoistSyncFetcherFactory
-		if factory == nil {
-			factory = func(cfg config.TodoistSyncConfig) todoistsync.Fetcher {
-				return todoistsync.NewClient(todoistsync.ClientConfig{Daemon: cfg})
-			}
-		}
-		todoistSyncFetcher = factory(todoistSyncConfig)
-	}
-	todoistSyncProgress := issuesync.NewProgressTracker()
-	tickTickSyncWake := make(chan struct{}, 1)
-	wakeTickTickSync := func() { signalWake(tickTickSyncWake) }
-	tickTickSyncFetcher := deps.tickTickSyncFetcher
-	if tickTickSyncFetcher == nil {
-		factory := deps.tickTickSyncFetcherFactory
-		if factory == nil {
-			factory = func(cfg config.TickTickSyncConfig) tickticksync.Fetcher {
-				return tickticksync.NewClient(tickticksync.ClientConfig{TokenEnv: cfg.TokenEnv})
-			}
-		}
-		tickTickSyncFetcher = factory(tickTickSyncConfig)
-	}
-	tickTickSyncProgress := issuesync.NewProgressTracker()
-	var hostAccess daemon.HostAccessController
-	if cfg.Access != nil {
-		hostAccess = hostAccessControllerAdapter{controller: cfg.Access}
-	}
-	var hostFederationAccess daemon.HostFederationAccessController
-	if cfg.FederationAccess != nil {
-		hostFederationAccess = hostFederationAccessControllerAdapter{
-			controller: cfg.FederationAccess,
-		}
-	}
-	federationRetries := federation.NewSyncRetries()
-	serverConfig := daemon.ServerConfig{
-		DB:       store,
-		Embedder: embedder, VectorIndex: index, EmbeddingUnavailableReason: unavailable,
-		Docbank:               docbankClient,
-		DocbankFolder:         docbankConfig.Folder,
-		WebHandler:            cfg.WebHandler,
-		DefaultTimezone:       cfg.DefaultTimezone,
-		CronExecution:         cfg.CronExecution,
-		StartedAt:             startedAt,
-		Broadcaster:           broadcaster,
-		FederationWake:        federationWake.WakeAll,
-		FederationWakeProject: federationWake.WakeProject,
-		FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, federationCredentials)
-		},
-		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
-			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, clientpkg.Opts{}, publisher.Events, federationCredentials)
-		},
-		FederationCredentials:     federationCredentials,
-		FederationPushPending:     federation.DirectSpokePushPending(store, publisher.Events, federationCredentials),
-		FederationHubClient:       federation.CredentialHTTPClient,
-		FederationSyncRetry:       federationRetries.FederationSyncRetry,
-		DisableFederationRebind:   true,
-		EmbeddingProjectAllowed:   cfg.EmbeddingProjectAllowed,
-		GitHubSyncFetcher:         gitHubSyncFetcher,
-		GitHubSyncProgress:        gitHubSyncProgress,
-		GitHubSyncConfig:          gitHubSyncConfig,
-		GitHubSyncWake:            wakeGitHubSync,
-		NotionSyncFetcher:         notionSyncFetcher,
-		NotionSyncProgress:        notionSyncProgress,
-		NotionSyncConfig:          notionSyncConfig,
-		NotionSyncWake:            wakeNotionSync,
-		TickTickSyncFetcher:       tickTickSyncFetcher,
-		TickTickSyncProgress:      tickTickSyncProgress,
-		TickTickSyncConfig:        tickTickSyncConfig,
-		TickTickSyncWake:          wakeTickTickSync,
-		PlaneSyncFetcher:          planeSyncFetcher,
-		TwentySyncFetcher:         twentySyncFetcher,
-		PlaneSyncProgress:         planeSyncProgress,
-		TwentySyncProgress:        twentySyncProgress,
-		PlaneSyncConfig:           planeSyncConfig,
-		TwentySyncConfig:          twentySyncConfig,
-		PlaneSyncWake:             wakePlaneSync,
-		LinearSyncFetcher:         linearSyncFetcher,
-		LinearSyncProgress:        linearSyncProgress,
-		LinearSyncConfig:          linearSyncConfig,
-		LinearSyncWake:            wakeLinearSync,
-		TwentySyncWake:            wakeTwentySync,
-		TodoistSyncConfig:         todoistSyncConfig,
-		TodoistSyncFetcher:        todoistSyncFetcher,
-		TodoistSyncWake:           wakeTodoistSync,
-		TodoistSyncProgress:       todoistSyncProgress,
-		Hooks:                     hookSink,
-		Auth:                      config.AuthConfig{Token: cfg.Auth.Token},
-		HostAccess:                hostAccess,
-		TrustCallerAuthentication: cfg.Auth.TrustCallerAuthentication,
-		HostFederationAccess:      hostFederationAccess,
-		EmbeddingProfile:          daemon.EmbeddingProfile(cfg.Profile),
-		Logger:                    logger,
-	}
-	if controller, ok := cfg.FederationAccess.(FederationReferenceAccessController); ok {
-		serverConfig.AuthorizeFederationReference = func(ctx context.Context, tx db.Transaction, route, peer daemon.HostFederationAccessRequest) error {
-			err := controller.AuthorizeFederationReference(ctx, tx, publicFederationRequest(route), publicFederationRequest(peer))
-			if errors.Is(err, ErrAccessDenied) {
-				return errors.Join(daemon.ErrHostAccessDenied, err)
-			}
-			return err
-		}
-	}
-	if reconciler != nil {
-		serverConfig.ReconcilerHealth = reconciler.Health
-		serverConfig.EmbeddingWake = reconciler.RetryNow
-	}
-	mcpEventsService := newMCPEventsService(ctx, cfg.MCPEvents, serverConfig, broadcaster, deps.mcpEventsWebhook, logger)
-	serverConfig.MCPEvents = mcpEventsService
-	if cfg.MCPEvents.Enabled && mcpEventsService == nil {
-		serverConfig.MCPEventsDisabledReason = mcpevents.ReasonStartFailed
-	}
-	server := daemon.NewServer(serverConfig)
-
-	return &Service{
-		store:                  store,
-		embeddingReconciler:    reconciler,
-		server:                 server,
-		broadcaster:            broadcaster,
-		publish:                publisher,
-		federationWake:         federationWake,
-		federationRetries:      federationRetries,
-		gitHubSyncWake:         gitHubSyncWake,
-		gitHubSyncFetcher:      gitHubSyncFetcher,
-		gitHubSyncProgress:     gitHubSyncProgress,
-		notionSyncWake:         notionSyncWake,
-		notionSyncFetcher:      notionSyncFetcher,
-		notionSyncProgress:     notionSyncProgress,
-		tickTickSyncWake:       tickTickSyncWake,
-		tickTickSyncFetcher:    tickTickSyncFetcher,
-		tickTickSyncProgress:   tickTickSyncProgress,
-		planeSyncWake:          planeSyncWake,
-		twentySyncWake:         twentySyncWake,
-		planeSyncFetcher:       planeSyncFetcher,
-		twentySyncFetcher:      twentySyncFetcher,
-		planeSyncProgress:      planeSyncProgress,
-		linearSyncWake:         linearSyncWake,
-		linearSyncFetcher:      linearSyncFetcher,
-		linearSyncProgress:     linearSyncProgress,
-		twentySyncProgress:     twentySyncProgress,
-		todoistSyncWake:        todoistSyncWake,
-		todoistSyncFetcher:     todoistSyncFetcher,
-		todoistSyncProgress:    todoistSyncProgress,
-		federationCredentials:  federationCredentials,
-		logger:                 logger,
-		defaultTimezone:        cfg.DefaultTimezone,
-		hostAccessEnabled:      cfg.Access != nil,
-		workerTransactionFence: cfg.WorkerTransactionFence,
-		mcpEvents:              mcpEventsService,
-		lifetimeCtx:            lifetimeCtx,
-		lifetimeCancel:         lifetimeCancel,
-		closeDone:              make(chan struct{}),
-	}, nil
 }
 
 // newMCPEventsService builds the embedded Events service. Events failures
@@ -825,10 +428,10 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "kata service is closed", http.StatusServiceUnavailable)
 		return
 	}
-	s.handlerWG.Add(1)
+	s.handlers.Add(1)
 	lifetimeCtx := s.lifetimeCtx
 	s.mu.Unlock()
-	defer s.handlerWG.Done()
+	defer s.handlers.Done()
 
 	requestCtx, cancel := context.WithCancel(r.Context())
 	stopLifetimeCancel := context.AfterFunc(lifetimeCtx, cancel)
@@ -993,7 +596,7 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 		s.mu.Unlock()
 		return errors.New("kata: service is closed")
 	}
-	if s.running {
+	if s.run != nil {
 		s.mu.Unlock()
 		return errors.New("kata: service is already running")
 	}
@@ -1008,49 +611,16 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 		})
 		runCtx = db.WithTransactionRollbackObserver(runCtx, func(err error) { _ = fence.record(err) })
 	}
-	done := make(chan struct{})
-	s.running = true
-	s.runCancel = cancel
-	s.runDone = done
+	run := &activeRun{cancel: cancel, done: make(chan struct{})}
+	s.run = run
 	s.mu.Unlock()
 
 	defer func() {
 		cancel()
 		s.mu.Lock()
-		s.running = false
-		s.runCancel = nil
-		close(done)
+		s.run = nil
+		close(run.done)
 		s.mu.Unlock()
-	}()
-	forwardFederationWakes := daemon.SubscribeFederationWakes(s.broadcaster, s.store, s.federationWake.WakeProject, s.federationWake.WakeAll)
-	federationWakeDone := make(chan struct{})
-	go func() {
-		defer close(federationWakeDone)
-		forwardFederationWakes(runCtx)
-	}()
-	embeddingSub := s.broadcaster.Subscribe(daemon.SubFilter{})
-	embeddingWakeDone := make(chan struct{})
-	go func() {
-		defer close(embeddingWakeDone)
-		for {
-			select {
-			case <-runCtx.Done():
-				return
-			case msg, ok := <-embeddingSub.Ch:
-				if !ok {
-					return
-				}
-				if msg.Kind == daemon.StreamKindEvent && s.embeddingReconciler != nil {
-					s.embeddingReconciler.Wake()
-				}
-			}
-		}
-	}()
-	defer func() {
-		cancel()
-		<-federationWakeDone
-		<-embeddingWakeDone
-		embeddingSub.Unsub()
 	}()
 
 	var workers []namedWorker
@@ -1061,11 +631,16 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 		workers = append(workers, namedWorker{name: "embeddings", run: s.embeddingReconciler.Run})
 	}
 	workerErrs := make(chan error, len(workers))
-	for _, worker := range workers {
-		go func() {
-			err := worker.run(runCtx)
-			workerErrs <- worker.result(err, runCtx.Err())
-		}()
+	app, err := lifecycle.New(ctx, nil, fx.Invoke(func(lc fx.Lifecycle, shutdown fx.Shutdowner) {
+		s.attachRun(runCtx, lc, shutdown, fence, workers, workerErrs)
+	}))
+	if err != nil {
+		return err
+	}
+	// Starting only launches the goroutines. A ctx that has already ended
+	// stops them through runCtx, like any later cancellation.
+	if err := app.Start(context.WithoutCancel(ctx)); err != nil {
+		return err
 	}
 
 	var stop runStop
@@ -1073,7 +648,9 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 	select {
 	case <-runCtx.Done():
 		stop = runStop{reason: stopContextDone, err: runCtx.Err()}
-	case err := <-workerErrs:
+	case <-app.Done():
+		// A worker sends its result before it requests shutdown.
+		err := <-workerErrs
 		stop = runStop{reason: stopWorkerExit, err: err}
 		workerResults = append(workerResults, err)
 	}
@@ -1083,7 +660,9 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 	if callerStop == nil && s.isClosed() {
 		callerStop = context.Canceled
 	}
-	fence.beginUnwind()
+	// Stopping begins the fence's unwind and joins every goroutine; workers
+	// have no deadline to stop, as before.
+	stopErr := app.Stop(context.WithoutCancel(ctx))
 	for len(workerResults) < len(workers) {
 		workerResults = append(workerResults, <-workerErrs)
 	}
@@ -1092,7 +671,60 @@ func (s *Service) runWorkers(ctx context.Context, selection workerSelection) err
 	if fenceErr := fence.first(); fenceErr != nil {
 		stop = runStop{reason: stopFenceFailure, err: fenceErr}
 	}
-	return runResult(stop, workerResults, callerStop)
+	result := runResult(stop, workerResults, callerStop)
+	if stopErr != nil {
+		return errors.Join(result, stopErr)
+	}
+	return result
+}
+
+// attachRun registers one Run's goroutines with that run's fx application.
+// Any worker that returns requests shutdown, which ends the run. Stopping runs
+// the hooks newest first: begin the fence's unwind, which cancels runCtx; join
+// every goroutine; then drop the embedding subscription.
+func (s *Service) attachRun(
+	runCtx context.Context,
+	lc fx.Lifecycle,
+	shutdown fx.Shutdowner,
+	fence *fenceRecorder,
+	workers []namedWorker,
+	workerErrs chan<- error,
+) {
+	group := lifecycle.NewWorkers()
+	group.Hold()
+	forwardFederationWakes := daemon.SubscribeFederationWakes(s.broadcaster, s.store, s.federationWake.WakeProject, s.federationWake.WakeAll)
+	group.Go("federation-wake", func() { forwardFederationWakes(runCtx) })
+	embeddingSub := s.broadcaster.Subscribe(daemon.SubFilter{})
+	lc.Append(fx.StopHook(embeddingSub.Unsub))
+	group.Go("embedding-wake", func() { s.forwardEmbeddingWakes(runCtx, embeddingSub.Ch) })
+	for _, worker := range workers {
+		group.Go(worker.name, func() {
+			err := worker.run(runCtx)
+			workerErrs <- worker.result(err, runCtx.Err())
+			// The run's shutdowner never fails.
+			_ = shutdown.Shutdown()
+		})
+	}
+	group.Attach(lc)
+	lc.Append(fx.StopHook(fence.beginUnwind))
+}
+
+// forwardEmbeddingWakes wakes the reconciler for every event until ctx ends
+// or the subscription closes.
+func (s *Service) forwardEmbeddingWakes(ctx context.Context, events <-chan daemon.StreamMsg) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg, ok := <-events:
+			if !ok {
+				return
+			}
+			if msg.Kind == daemon.StreamKindEvent && s.embeddingReconciler != nil {
+				s.embeddingReconciler.Wake()
+			}
+		}
+	}
 }
 
 func (s *Service) serviceWorkers() []namedWorker {
@@ -1110,84 +742,84 @@ func (s *Service) serviceWorkers() []namedWorker {
 		},
 	}
 	gitHubSyncRunner := githubsync.NewRunner(githubsync.RunnerConfig{
-		Progress: s.gitHubSyncProgress,
+		Progress: s.gitHubSync.progress,
 		Store:    s.store,
-		Fetcher:  s.gitHubSyncFetcher,
+		Fetcher:  s.gitHubSync.fetcher,
 		Logger:   s.logger,
 		Interval: 5 * time.Minute,
-		Wake:     s.gitHubSyncWake,
+		Wake:     s.gitHubSync.wake,
 		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
 			s.publishWorkerEvents(projectID, events)
 			return nil
 		},
 	})
 	notionSyncRunner := notionsync.NewRunner(notionsync.RunnerConfig{
-		Progress: s.notionSyncProgress,
+		Progress: s.notionSync.progress,
 		Store:    s.store,
-		Fetcher:  s.notionSyncFetcher,
+		Fetcher:  s.notionSync.fetcher,
 		Logger:   s.logger,
 		Interval: 30 * time.Second,
-		Wake:     s.notionSyncWake,
+		Wake:     s.notionSync.wake,
 		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
 			s.publishWorkerEvents(projectID, events)
 			return nil
 		},
 	})
 	planeSyncRunner := planesync.NewRunner(planesync.RunnerConfig{
-		Progress: s.planeSyncProgress,
+		Progress: s.planeSync.progress,
 		Store:    s.store,
-		Fetcher:  s.planeSyncFetcher,
+		Fetcher:  s.planeSync.fetcher,
 		Logger:   s.logger,
 		Interval: 30 * time.Second,
-		Wake:     s.planeSyncWake,
+		Wake:     s.planeSync.wake,
 		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
 			s.publishWorkerEvents(projectID, events)
 			return nil
 		},
 	})
 	linearSyncRunner := linearsync.NewRunner(linearsync.RunnerConfig{
-		Progress: s.linearSyncProgress,
+		Progress: s.linearSync.progress,
 		Store:    s.store,
-		Fetcher:  s.linearSyncFetcher,
+		Fetcher:  s.linearSync.fetcher,
 		Logger:   s.logger,
 		Interval: 30 * time.Second,
-		Wake:     s.linearSyncWake,
+		Wake:     s.linearSync.wake,
 		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
 			s.publishWorkerEvents(projectID, events)
 			return nil
 		},
 	})
 	twentySyncRunner := twentysync.NewRunner(twentysync.RunnerConfig{
-		Progress: s.twentySyncProgress,
+		Progress: s.twentySync.progress,
 		Store:    s.store,
-		Fetcher:  s.twentySyncFetcher,
+		Fetcher:  s.twentySync.fetcher,
 		Logger:   s.logger,
 		Interval: 30 * time.Second,
-		Wake:     s.twentySyncWake,
+		Wake:     s.twentySync.wake,
 		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
 			s.publishWorkerEvents(projectID, events)
 			return nil
 		},
 	})
 	todoistSyncRunner := todoistsync.NewRunner(todoistsync.RunnerConfig{
-		Progress: s.todoistSyncProgress,
+		Progress: s.todoistSync.progress,
 		Store:    s.store,
-		Fetcher:  s.todoistSyncFetcher,
+		Fetcher:  s.todoistSync.fetcher,
 		Logger:   s.logger,
 		Interval: 30 * time.Second,
-		Wake:     s.todoistSyncWake,
+		Wake:     s.todoistSync.wake,
 		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
 			s.publishWorkerEvents(projectID, events)
 			return nil
 		},
 	})
 	tickTickSyncRunner := tickticksync.NewRunner(tickticksync.RunnerConfig{
-		Progress: s.tickTickSyncProgress,
+		Progress: s.tickTickSync.progress,
 		Store:    s.store,
-		Fetcher:  s.tickTickSyncFetcher,
+		Fetcher:  s.tickTickSync.fetcher,
 		Logger:   s.logger,
 		Interval: 30 * time.Second,
-		Wake:     s.tickTickSyncWake,
+		Wake:     s.tickTickSync.wake,
 		EventSink: func(_ context.Context, projectID int64, events []db.Event) error {
 			s.publishWorkerEvents(projectID, events)
 			return nil
@@ -1385,33 +1017,30 @@ func (s *Service) isClosed() bool {
 }
 
 // Close stops active background work and releases every resource owned by the
-// service. It is safe to call Close more than once.
-func (s *Service) Close() error {
+// service. It is safe to call Close more than once; every call returns the
+// first call's result.
+func (s *Service) Close() error { return s.closeOnce() }
+
+// stop refuses new handlers, host calls, and runs, then stops the service's fx
+// application without a deadline: cancel the lifetime context, stop and wait
+// for an active Run, wait for in-flight handlers, close the server, and close
+// the store.
+func (s *Service) stop() error {
 	s.mu.Lock()
-	if s.closed {
-		done := s.closeDone
-		s.mu.Unlock()
-		<-done
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.closeErr
-	}
 	s.closed = true
-	s.lifetimeCancel()
-	cancel := s.runCancel
-	runDone := s.runDone
 	s.mu.Unlock()
+	// Close has no caller context, and nothing may cut the stop short.
+	return s.app.Stop(context.Background())
+}
 
-	if cancel != nil {
-		cancel()
-		<-runDone
-	}
-	s.handlerWG.Wait()
-	err := errors.Join(s.server.Close(), s.store.Close())
-
+// stopActiveRun cancels the Run in progress, if any, and waits until it has
+// joined its workers and returned.
+func (s *Service) stopActiveRun() {
 	s.mu.Lock()
-	s.closeErr = err
-	close(s.closeDone)
+	run := s.run
 	s.mu.Unlock()
-	return err
+	if run != nil {
+		run.cancel()
+		<-run.done
+	}
 }

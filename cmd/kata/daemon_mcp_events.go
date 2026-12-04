@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/mcpevents"
 )
 
@@ -22,15 +23,15 @@ type mcpEventsStartup struct {
 }
 
 // startMCPEvents builds the daemon-owned Events service and runs its delivery
-// worker under the daemon's worker group, which the shutdown coordinator
-// cancels and joins before the store closes.
+// worker under the daemon's worker group, which the daemon joins on shutdown
+// before the store closes.
 //
 // Events failures never stop the daemon. A missing, corrupt or mismatched key
 // leaves the service built but disabled; a construction failure leaves it nil.
 // Either way the returned reason is what the status route reports, and every
 // other daemon function keeps working. A nil service with an empty reason
 // means Events is not enabled in configuration.
-func startMCPEvents(ctx context.Context, workers *daemonWorkerGroup, in mcpEventsStartup) (*mcpevents.Service, string) {
+func startMCPEvents(ctx context.Context, workers *lifecycle.Workers, in mcpEventsStartup) (*mcpevents.Service, string) {
 	if !in.Config.MCPEvents.Enabled {
 		return nil, ""
 	}
@@ -60,7 +61,7 @@ func startMCPEvents(ctx context.Context, workers *daemonWorkerGroup, in mcpEvent
 	if availability := service.Availability(); !availability.Enabled {
 		in.Log.Printf("MCP Events disabled: %s", availability.Reason)
 	}
-	workers.Go(func() {
+	workers.Go("mcp-events", func() {
 		if err := service.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			in.Log.Printf("MCP Events worker: %v", err)
 		}
@@ -81,7 +82,7 @@ func mcpEventsKeyPath(storageID string) (string, error) {
 // file into startMCPEvents.
 func startDaemonMCPEvents(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *lifecycle.Workers,
 	dcfg *config.DaemonConfig,
 	storageID string,
 	store db.Storage,

@@ -2,12 +2,10 @@ package daemon
 
 import (
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -415,34 +413,6 @@ func TestCheckWebStartup(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-}
-
-func TestServerListenerFailureStopsSibling(t *testing.T) {
-	first, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	second, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	server := &Server{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})}
-	ctx := t.Context()
-	done := make(chan error, 1)
-	go func() {
-		done <- server.ServeListeners(ctx,
-			ListenerBinding{Listener: first, Policy: ListenerPolicy{Kind: ListenerSocket}},
-			ListenerBinding{Listener: second, Policy: ListenerPolicy{Kind: ListenerSocket}},
-		)
-	}()
-
-	require.NoError(t, first.Close())
-	select {
-	case err := <-done:
-		require.Error(t, err)
-	case <-time.After(3 * time.Second):
-		t.Fatal("listener failure did not stop the server")
-	}
-	_, err = (&net.Dialer{Timeout: 100 * time.Millisecond}).DialContext(t.Context(), "tcp", second.Addr().String()) //nolint:kennlint // deadlinetest: the dial must be refused; the timeout only bounds a hung connect
-	require.Error(t, err)
 }
 
 func TestSharedTCPTelemetryAcceptsOrdinaryClients(t *testing.T) {

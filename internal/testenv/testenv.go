@@ -209,16 +209,11 @@ func serveDaemon(t *testing.T, d *sqlitestore.Store, opts ...Option) (string, *h
 
 	// t.Context() is canceled before cleanups run; later-registered cleanups
 	// may still call the daemon, so this cleanup owns the shutdown instead.
-	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = srv.Serve(ctx, l)
-	}()
+	ctx := context.WithoutCancel(t.Context())
+	serving := srv.StartListener(ctx, l)
 	t.Cleanup(func() {
-		cancel()
 		l.closeUnused()
-		<-done
+		_ = serving.Shutdown(ctx)
 	})
 
 	// Wait for /ping to answer with 200; if the daemon never becomes ready, or

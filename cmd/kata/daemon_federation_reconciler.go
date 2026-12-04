@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/lifecycle"
 )
 
 type federationConfigReconciler interface {
@@ -24,7 +25,7 @@ var newFederationConfigReconciler = func(
 
 func startFederationConfigReconciler(
 	ctx context.Context,
-	workers *daemonWorkerGroup,
+	workers *lifecycle.Workers,
 	drainAdmission activity.WaitableAdmission,
 	daemonConfig *config.DaemonConfig,
 	store db.Storage,
@@ -74,7 +75,7 @@ func startFederationConfigReconciler(
 		DrainAdmission:       drainAdmission,
 		Logger:               daemonLog,
 	})
-	workers.Go(func() {
+	workers.Go("federation-config", func() {
 		_ = reconciler.Run(ctx)
 	})
 	return func() api.FederationConfigHealth {
