@@ -1043,6 +1043,11 @@ var storageScenarios = []scenario{
 		runWithBackend: checkPendingClaimAndCacheLifecycle,
 	},
 	{
+		name:    "claim cleanup",
+		methods: []string{"ClaimCleanupRequests", "FinishClaimCleanup"},
+		run:     checkClaimCleanup,
+	},
+	{
 		name: "claim violation queries",
 		methods: []string{
 			"AcquireClaim", "CreateIssue", "CreateProject", "ReleaseClaim",

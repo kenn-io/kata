@@ -697,6 +697,91 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	return nil
 }
 
+func checkClaimCleanup(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "claim-cleanup")
+	if err != nil {
+		return err
+	}
+	other, err := store.CreateProject(ctx, "claim-cleanup-other")
+	if err != nil {
+		return err
+	}
+	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
+	principal := db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "worker", ClientKind: "agent"}
+	var requests []string
+	for i, fixture := range []struct {
+		projectID int64
+		reason    string
+		reject    bool
+	}{
+		{project.ID, "set aside at upgrade", true},
+		{project.ID, "set aside: waited past limit", true},
+		{project.ID, "busy", true},
+		{project.ID, "set aside at upgrade", false},
+		{other.ID, "set aside at upgrade", true},
+	} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.projectID, Title: fmt.Sprintf("work %d", i), Author: "worker"})
+		if err != nil {
+			return err
+		}
+		request, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: fixture.projectID, IssueRef: issue.UID, Principal: principal, ClaimKind: "hard", Now: now})
+		if err != nil {
+			return err
+		}
+		requests = append(requests, request.RequestUID)
+		if fixture.reject {
+			if err := store.RejectPendingClaim(ctx, request.RequestUID, fixture.reason, now); err != nil {
+				return err
+			}
+		} else if err := store.MarkPendingClaimAttempt(ctx, request.RequestUID, fixture.reason, now); err != nil {
+			return err
+		}
+	}
+	got, err := store.ClaimCleanupRequests(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	assert.ElementsMatch(t, requests[:2], got)
+	if err := store.FinishClaimCleanup(ctx, []string{requests[0], requests[2], requests[3], "missing"}); err != nil {
+		return err
+	}
+	got, err = store.ClaimCleanupRequests(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	assert.Equal(t, []string{requests[1]}, got)
+	got, err = store.ClaimCleanupRequests(ctx, other.ID)
+	if err != nil {
+		return err
+	}
+	assert.Equal(t, []string{requests[4]}, got)
+	if err := store.FinishClaimCleanup(ctx, []string{requests[0], requests[1]}); err != nil {
+		return err
+	}
+	got, err = store.ClaimCleanupRequests(ctx, project.ID)
+	if err != nil {
+		return err
+	}
+	assert.Empty(t, got)
+	exported, err := collectExport(store.ExportPendingClaimRequests(ctx, db.ExportFilter{ProjectID: &project.ID}))
+	if err != nil {
+		return err
+	}
+	reasons := make(map[string]string)
+	for _, request := range exported {
+		if request.LastError != nil {
+			reasons[request.RequestUID] = *request.LastError
+		}
+	}
+	assert.Equal(t, "set aside during upgrade", reasons[requests[0]])
+	assert.Equal(t, "set aside: waited too long", reasons[requests[1]])
+	assert.Equal(t, "busy", reasons[requests[2]])
+	assert.Equal(t, "set aside at upgrade", reasons[requests[3]])
+	return nil
+}
+
 func checkClaimViolationQueries(t *testing.T, store db.Storage, backend Backend) error {
 	t.Helper()
 	if backend.SeedClaimViolation == nil {
