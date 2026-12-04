@@ -19,6 +19,10 @@ import (
 // from the developer's real agent configs; user-hook tests select their own homes
 // with t.Setenv. No production behavior or real user config is changed.
 func TestMain(m *testing.M) {
+	if os.Getenv("KATA_RESTART_FIXTURE") == "1" && len(os.Args) > 1 && os.Args[1] == "daemon" {
+		main()
+		return
+	}
 	if os.Getenv("KATA_TEST_CLI_PANIC") != "" {
 		runCLIPanicFixture()
 		return

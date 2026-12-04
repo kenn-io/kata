@@ -20,7 +20,6 @@ function renderSettings(
   props: {
     canAdministerDaemon?: boolean
     postFetch?: typeof fetch
-    originStable?: boolean
     remoteHost?: string | undefined
   } = {},
 ) {
@@ -94,7 +93,9 @@ describe('SearchSettings', () => {
     expect(postFetch).not.toHaveBeenCalled()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).toHaveBeenCalledOnce()
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('service manager'))
+    expect(confirm).toHaveBeenCalledWith(
+      "Restart this server? Everyone using it disconnects briefly. If you sign in with a token, you'll need to enter it again after restart.\n\nIf a service manager runs this server, restart it there instead.",
+    )
     expect(screen.getByText('Restarting…')).not.toBeNull()
     await vi.advanceTimersByTimeAsync(4000)
     expect(screen.getByText('On', { exact: true })).not.toBeNull()
@@ -245,60 +246,54 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    [true, undefined, true, "Couldn't reconnect. Run kata daemon status, then reopen kata ui."],
-    [false, undefined, false, "Couldn't reconnect. Run kata daemon status."],
+    [undefined, "Couldn't reconnect. Open Kata again."],
     [
-      false,
       'daemon.example',
-      true,
-      "Couldn't reconnect. Run kata daemon status on daemon.example.",
+      "Couldn't reach daemon.example. Kata keeps trying. If its address changed, ask your administrator for the new address and open Kata there.",
     ],
-  ])(
-    'gives observing admin=%s host=%s recovery guidance',
-    async (canAdministerDaemon, remoteHost, originStable, message) => {
-      vi.useFakeTimers()
-      let recovery: 'offline' | 'progress' | 'on' = 'offline'
-      const read = vi
-        .fn<typeof fetch>()
-        .mockResolvedValueOnce(
-          Response.json(
-            status({
-              can_change: false,
-              job: { state: 'restart', downloaded: 1, total: 1 },
-              restart_in_progress: true,
-            }),
-          ),
-        )
-        .mockImplementation(async () =>
-          recovery === 'on'
-            ? Response.json(status({ provider: 'built_in', can_change: false }))
-            : recovery === 'progress'
-              ? Response.json(
-                  status({
-                    can_change: false,
-                    job: { state: 'restart', downloaded: 1, total: 1 },
-                    restart_in_progress: true,
-                  }),
-                )
-              : new Response(null, { status: 503 }),
-        )
-      setGeneratedFetch(read)
-      renderSettings({ canAdministerDaemon, remoteHost, originStable })
-      await settle()
-      await vi.advanceTimersByTimeAsync(120_000)
-      expect(within(screen.getByRole('alert')).getByText(message)).not.toBeNull()
-      const count = read.mock.calls.length
-      recovery = 'progress'
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(screen.getByText('Restarting…')).not.toBeNull()
-      expect(screen.queryByRole('alert')).toBeNull()
-      recovery = 'on'
-      await vi.advanceTimersByTimeAsync(2000)
-      expect(read.mock.calls.length).toBeGreaterThan(count)
-      expect(screen.getByText('On', { exact: true })).not.toBeNull()
-      expect(screen.queryByRole('alert')).toBeNull()
-    },
-  )
+  ])('gives host=%s recovery guidance', async (remoteHost, message) => {
+    vi.useFakeTimers()
+    let recovery: 'offline' | 'progress' | 'on' = 'offline'
+    const read = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          status({
+            can_change: false,
+            job: { state: 'restart', downloaded: 1, total: 1 },
+            restart_in_progress: true,
+          }),
+        ),
+      )
+      .mockImplementation(async () =>
+        recovery === 'on'
+          ? Response.json(status({ provider: 'built_in', can_change: false }))
+          : recovery === 'progress'
+            ? Response.json(
+                status({
+                  can_change: false,
+                  job: { state: 'restart', downloaded: 1, total: 1 },
+                  restart_in_progress: true,
+                }),
+              )
+            : new Response(null, { status: 503 }),
+      )
+    setGeneratedFetch(read)
+    renderSettings({ remoteHost })
+    await settle()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(within(screen.getByRole('alert')).getByText(message)).not.toBeNull()
+    const count = read.mock.calls.length
+    recovery = 'progress'
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(screen.getByText('Restarting…')).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    recovery = 'on'
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(read.mock.calls.length).toBeGreaterThan(count)
+    expect(screen.getByText('On', { exact: true })).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
 
   test('continues polling after a stalled status read times out', async () => {
     vi.useFakeTimers()
@@ -351,7 +346,9 @@ describe('SearchSettings', () => {
     renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 403 })) })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
-    expect(screen.getByRole('alert').textContent).toContain("Couldn't restart")
+    expect(
+      screen.getByText("Couldn't restart the server. Try again.", { exact: true }),
+    ).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
   })
 
@@ -367,7 +364,7 @@ describe('SearchSettings', () => {
         .fn<typeof fetch>()
         .mockResolvedValueOnce(Response.json(waiting))
         .mockResolvedValue(
-          Response.json({ ...waiting, job: { ...waiting.job, error: 'Restart failed' } }),
+          Response.json({ ...waiting, job: { ...waiting.job, error: 'The restart helper failed. Check the server logs for details.' } }),
         ),
     )
     vi.stubGlobal(
@@ -375,13 +372,26 @@ describe('SearchSettings', () => {
       vi.fn(() => true),
     )
     const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
-    renderSettings({ postFetch, originStable: true })
+    renderSettings({ postFetch })
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     await vi.advanceTimersByTimeAsync(2000)
-    expect(screen.getByRole('alert').textContent).toContain('Restart failed')
+    await fireEvent.click(screen.getByText('Show details'))
+    expect(screen.getByText('The restart helper failed. Check the server logs for details.')).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(postFetch).toHaveBeenCalledTimes(2)
+  })
+
+  test('does not show stale setup details after a retry request fails', async () => {
+    vi.useFakeTimers()
+    const failed = status({ job: { state: 'failed', downloaded: 0, total: 0, error: 'Previous failure details' } })
+    setGeneratedFetch(vi.fn(async () => Response.json(failed)))
+    renderSettings({ postFetch: vi.fn(async () => new Response(null, { status: 503 })) })
+    await settle()
+    await fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    await settle()
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't turn on search by meaning. Try again.")
+    expect(screen.queryByText('Show details')).toBeNull()
   })
 
   test.each([
@@ -417,25 +427,44 @@ describe('SearchSettings', () => {
     expect(screen.queryByRole('progressbar')).toBeNull()
   })
 
-  test('announces failed task preparation as a warning', async () => {
+  test.each([
+    { indexing: { done: 0, total: 0, failed: true }, cause: undefined },
+    {
+      indexing: { done: 1, total: 3, failed: true, cause: 'The embedding provider timed out.' },
+      cause: 'The embedding provider timed out.',
+    },
+  ])('shows failed preparation details for $indexing', async ({ indexing, cause }) => {
     vi.useFakeTimers()
     setGeneratedFetch(
       vi.fn(async () =>
         Response.json(
-          status({
-            can_change: false,
-            provider: 'built_in',
-            download_bytes: 0,
-            indexing: { done: 1, total: 2, failed: true },
-          }),
+          status({ can_change: false, provider: 'built_in', download_bytes: 0, indexing }),
         ),
       ),
     )
-    renderSettings({ canAdministerDaemon: false })
+    renderSettings()
     await settle()
     expect(screen.queryByRole('alert')).toBeNull()
-    const warning = screen.getByText(/Couldn't prepare some tasks/).closest('[role="status"]')
+    const warning = screen
+      .getByText("Couldn't prepare some tasks. Kata keeps trying.")
+      .closest('[role="status"]')
     expect((warning as HTMLElement | null)?.dataset.tone).toBe('warning')
+    if (!cause) {
+      expect(screen.queryByText('Show details')).toBeNull()
+    } else {
+      await fireEvent.click(screen.getByText('Show details'))
+      expect(screen.getByText(cause)).not.toBeNull()
+    }
+  })
+
+  test('asks a viewer to contact an administrator when setup fails', async () => {
+    vi.useFakeTimers()
+    const error = 'Search by meaning could not be turned on. Ask a daemon administrator for details.'
+    setGeneratedFetch(vi.fn(async () => Response.json(status({ can_change: false, job: { state: 'failed', downloaded: 0, total: 0, error } }))))
+    renderSettings({ canAdministerDaemon: false })
+    await settle()
+    expect(screen.getByRole('alert').textContent).toContain(error)
+    expect(screen.queryByText('Show details')).toBeNull()
   })
 
   test.each([undefined, 'daemon.example'])(
@@ -450,7 +479,8 @@ describe('SearchSettings', () => {
                 state: 'failed',
                 downloaded: 0,
                 total: 0,
-                error: "Install pgvector in this daemon's database, then try again.",
+                error:
+                  "Couldn't prepare the database for search. Check database access and pgvector.",
               },
             }),
           ),
@@ -467,7 +497,12 @@ describe('SearchSettings', () => {
             : 'Downloads 290 MB once, shared by all Kenn apps',
         ),
       ).not.toBeNull()
-      expect(screen.getByRole('alert').textContent).toContain('Install pgvector')
+      await fireEvent.click(screen.getByText('Show details'))
+      expect(
+        screen.getByText(
+          "Couldn't prepare the database for search. Check database access and pgvector.",
+        ),
+      ).not.toBeNull()
       expect(screen.getByRole('button', { name: 'Turn on' }).hasAttribute('disabled')).toBe(false)
     },
   )
@@ -555,7 +590,7 @@ describe('SearchSettings', () => {
         screen.getByText(
           remoteHost
             ? `Restart the server on ${remoteHost} to finish.`
-            : 'Restart the server to finish: run kata daemon restart. If this server uses a custom home, set KATA_HOME to it first.',
+            : 'Restart the server to finish.',
         ),
       ).not.toBeNull()
       expect(screen.queryByRole('button', { name: 'Restart server…' })).toBeNull()

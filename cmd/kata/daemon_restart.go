@@ -34,21 +34,25 @@ import (
 // the replacement keeps the listener, read-only mode, credentials, auto-start
 // marker, and idle timeout of the process it replaces.
 type daemonRestart struct {
-	executable string
-	args       []string
-	dir        string
-	reply      string
-	from       string
-	requested  atomic.Bool
-	helperPID  atomic.Int64
+	executable  string
+	args        []string
+	dir         string
+	reply       string
+	from        string
+	primaryAddr string
+	webAddr     string
+	requested   atomic.Bool
+	helperPID   atomic.Int64
 }
 
 const (
 	// daemonRestartReplyEnv names the accepted request in the replacement's environment.
 	daemonRestartReplyEnv = "KATA_DAEMON_RESTART_REPLY"
 	// daemonRestartFromEnv names the daemon generation the replacement replaces.
-	daemonRestartFromEnv   = "KATA_DAEMON_RESTART_FROM"
-	daemonRestartHelperEnv = "KATA_DAEMON_RESTART_HELPER"
+	daemonRestartFromEnv    = "KATA_DAEMON_RESTART_FROM"
+	daemonRestartHelperEnv  = "KATA_DAEMON_RESTART_HELPER"
+	daemonRestartPrimaryEnv = "KATA_DAEMON_RESTART_PRIMARY"
+	daemonRestartWebEnv     = "KATA_DAEMON_RESTART_WEB"
 	// daemonReplacementCheckTimeout bounds the replacement's startup check,
 	// which can be slow the first time a newly installed binary runs.
 	daemonReplacementCheckTimeout = 30 * time.Second
@@ -56,8 +60,10 @@ const (
 
 // The restart variables are unset at process start so children never inherit them.
 var (
-	startedForRestartReply = takeEnv(daemonRestartReplyEnv)
-	startedForRestartFrom  = takeEnv(daemonRestartFromEnv)
+	startedForRestartReply   = takeEnv(daemonRestartReplyEnv)
+	startedForRestartFrom    = takeEnv(daemonRestartFromEnv)
+	startedForRestartPrimary = takeEnv(daemonRestartPrimaryEnv)
+	startedForRestartWeb     = takeEnv(daemonRestartWebEnv)
 )
 
 func takeEnv(key string) string {
@@ -141,7 +147,7 @@ func (r *daemonRestart) exec(ctx context.Context) error {
 	if r == nil || !r.requested.Load() {
 		return nil
 	}
-	env := append(os.Environ(), daemonRestartReplyEnv+"="+r.reply, daemonRestartFromEnv+"="+r.from, daemonRestartHelperEnv+"="+strconv.FormatInt(r.helperPID.Load(), 10))
+	env := append(os.Environ(), daemonRestartReplyEnv+"="+r.reply, daemonRestartFromEnv+"="+r.from, daemonRestartHelperEnv+"="+strconv.FormatInt(r.helperPID.Load(), 10), daemonRestartPrimaryEnv+"="+r.primaryAddr, daemonRestartWebEnv+"="+r.webAddr)
 	started := func(pid int) {
 		writeRestartReply(r.dir, r.reply, restartReplacementPIDSuffix, []byte(strconv.Itoa(pid)))
 	}

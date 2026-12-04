@@ -1,21 +1,27 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -94,8 +100,8 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 	previous := localEmbeddingsInspect
 	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	t.Cleanup(func() { localEmbeddingsInspect = previous })
-	startErr := errors.New("helper could not start")
-	exitErr := errors.New("replacement refused")
+	startErr := errors.New("run kata daemon restart")
+	exitErr := errors.New("set KATA_HOME and retry")
 	for _, tc := range []struct {
 		name              string
 		callback          bool
@@ -129,11 +135,8 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			require.Equal(t, "restart", status.Job.State)
 			require.Equal(t, tc.canRestart, status.CanRestart)
 			require.Equal(t, tc.calls, calls)
-			if tc.startErr != nil {
-				require.Contains(t, status.Job.Error, tc.startErr.Error())
-			}
-			if tc.exitErr != nil {
-				require.Contains(t, status.Job.Error, tc.exitErr.Error())
+			if tc.startErr != nil || tc.exitErr != nil {
+				require.Equal(t, "The restart helper failed. Check the server logs for details.", status.Job.Error)
 			}
 		})
 	}
@@ -158,6 +161,34 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			t.Fatal("status blocked while restart was starting")
 		}
 	})
+}
+
+func TestLocalEmbeddingsRestartFailureDetails(t *testing.T) {
+	for _, helperExit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("helperExit=%t", helperExit), func(t *testing.T) {
+			var logs bytes.Buffer
+			old := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(old) })
+			raw := errors.New("private helper failure")
+			setup := &localEmbeddingsSetup{job: &api.LocalEmbeddingsJob{State: "restart"}, restart: func() error {
+				if helperExit {
+					return nil
+				}
+				return raw
+			}}
+			err := setup.Restart(t.Context())
+			if helperExit {
+				require.NoError(t, err)
+				setup.restartExited(raw)
+			} else {
+				require.ErrorIs(t, err, raw)
+			}
+			require.Contains(t, logs.String(), raw.Error())
+			require.Equal(t, "The restart helper failed. Check the server logs for details.", setup.job.Error)
+			require.NotContains(t, setup.job.Error, raw.Error())
+		})
+	}
 }
 
 func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
@@ -275,7 +306,6 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				require.False(t, status.CanChange)
 			} else {
 				require.Equal(t, "failed", status.Job.State)
-				require.Contains(t, status.Job.Error, "pgvector")
 				require.Zero(t, installs.Load())
 				require.Equal(t, original, data)
 				require.True(t, status.CanChange, "the owner can retry after database preparation")
@@ -326,6 +356,85 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	got, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
 	require.NoError(t, err)
 	require.Equal(t, original, got, "a page loaded while search was off cannot switch a provider saved later")
+}
+
+func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, baseURL, config, want string
+		prepare                     func(*testing.T, *localEmbeddingsSetup, string)
+	}{
+		{name: "provider override", baseURL: "http://example.test", want: "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
+		{name: "invalid config", config: "[search.embeddings]\nbase_url = 'https://example.com'\n", want: "Couldn't turn on search by meaning because the search settings are invalid. An administrator must fix them first."},
+		{name: "missing config link target", want: "The config.toml link points to a missing file. Create its target or remove the link, then try again.", prepare: func(t *testing.T, _ *localEmbeddingsSetup, home string) {
+			if err := os.Symlink("missing.toml", filepath.Join(home, "config.toml")); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+		}},
+		{name: "endpoint unavailable", want: "Search setup stopped. Check the server logs for details.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", errors.New("endpoint unavailable")
+			}
+		}},
+		{name: "disk full", want: "Not enough disk space to turn on search. Free space, then try again.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", fmt.Errorf("download: %w", syscall.ENOSPC)
+			}
+		}},
+		{name: "server log permission", want: "The server couldn't access a file or directory. Check its permissions.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", fmt.Errorf("open server log: %w", os.ErrPermission)
+			}
+		}},
+		{name: "database permissions", want: "Couldn't prepare the database for search. Check database permissions.", prepare: func(_ *testing.T, setup *localEmbeddingsSetup, _ string) {
+			setup.vectorReady = func(context.Context) error { return &pgconn.PgError{Code: "42501", Message: "permission denied"} }
+		}},
+		{name: "database unavailable", want: "Couldn't prepare the database for search. Check database access and pgvector.", prepare: func(_ *testing.T, setup *localEmbeddingsSetup, _ string) {
+			setup.vectorReady = func(context.Context) error { return errors.New("database unavailable") }
+		}},
+		{name: "download connection refused", want: "Couldn't download search files. Check the server's network connection, then try again.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+			localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				return embedlocal.Installation{}, fmt.Errorf("download model: %w", &url.Error{Op: "Get", URL: "https://example.com/model", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}})
+			}
+		}},
+		{name: "unwritable config", want: "Couldn't save search settings. Check the configuration directory permissions, then try again.", prepare: func(t *testing.T, _ *localEmbeddingsSetup, home string) {
+			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				if opts.SkipOllama {
+					return "http://localhost:1235/v1", nil
+				}
+				return "http://localhost:1234/v1", nil
+			}
+			require.NoError(t, os.Chmod(home, 0o500))                       //nolint:gosec // G302: make the test-owned home unwritable.
+			t.Cleanup(func() { require.NoError(t, os.Chmod(home, 0o700)) }) //nolint:gosec // G302: restore access for cleanup.
+			probe := filepath.Join(home, "write-probe")
+			if err := os.WriteFile(probe, nil, 0o600); err == nil {
+				require.NoError(t, os.Remove(probe))
+				t.Skip("directory permissions are not enforced")
+			} else {
+				require.ErrorIs(t, err, os.ErrPermission)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearLocalEmbeddingsEnv(t)
+			home := setupKataEnv(t)
+			t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", tc.baseURL)
+			if tc.config != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(tc.config), 0o600))
+			}
+			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
+			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
+			var run func(context.Context)
+			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+			if tc.prepare != nil {
+				tc.prepare(t, setup, home)
+			}
+			require.NoError(t, setup.TurnOn(t.Context()))
+			run(t.Context())
+			require.Equal(t, "failed", setup.job.State)
+			require.Equal(t, tc.want, setup.job.Error)
+		})
+	}
 }
 
 func TestSharedChoiceDaemonStartup(t *testing.T) {

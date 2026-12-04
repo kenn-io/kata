@@ -1427,7 +1427,19 @@ func runDaemonProcess(
 	}
 	listener := startup.Listener
 	if listener == nil {
-		listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
+			if preferred := daemon.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
+				preferredEndpoint := endpoint
+				preferredEndpoint.Address = preferred
+				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+				if err != nil {
+					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
+				}
+			}
+		}
+		if listener == nil {
+			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		}
 		if err != nil {
 			return err
 		}
@@ -1494,6 +1506,7 @@ func runDaemonProcess(
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
 	webEndpoint, err := daemon.ResolveWebEndpoint(daemon.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
+		ReuseAddr:   startedForRestartWeb,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
@@ -1503,6 +1516,15 @@ func runDaemonProcess(
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()
+	}
+	if restart != nil && startup.Web.PublicOrigin == "" {
+		if webEndpoint.Shared {
+			if daemon.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
+				restart.primaryAddr = runtimeEndpoint.Address
+			}
+		} else if !webEndpoint.OriginStable {
+			restart.webAddr = webEndpoint.Endpoint.Address
+		}
 	}
 	idleController, idleIneligible, err := newAutostartIdleController(
 		*dcfg,
