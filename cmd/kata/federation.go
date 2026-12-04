@@ -2496,17 +2496,33 @@ func formatFederationStatusHumanError(at *time.Time, msg *string) string {
 	if msg == nil {
 		return formatFederationStatusError(at, msg)
 	}
-	hubError, ok := hubclient.ParseHubError(*msg)
-	if !ok || hubError.Code != "federation_cursor_ahead" {
-		return formatFederationStatusError(at, msg)
-	}
-	request, _, _ := strings.Cut(*msg, "{")
-	text := textsafe.Line(strings.TrimSpace(request)) + " " + textsafe.Line(hubError.Code) + ": " + textsafe.Line(hubError.Message)
-	for _, paragraph := range strings.Split(hubError.Hint, "\n\n") {
-		if paragraph != "" {
-			text += "\n\n" + textsafe.Line(paragraph)
+	parts := strings.Split(*msg, "\n")
+	hasCursorError := false
+	for _, part := range parts {
+		if hubError, ok := hubclient.ParseHubError(part); ok && hubError.Code == "federation_cursor_ahead" {
+			hasCursorError = true
 		}
 	}
+	if !hasCursorError {
+		return formatFederationStatusError(at, msg)
+	}
+	var rendered []string
+	for _, part := range parts {
+		hubError, ok := hubclient.ParseHubError(part)
+		if !ok {
+			rendered = append(rendered, textsafe.Line(part))
+			continue
+		}
+		request, _, _ := strings.Cut(part, "{")
+		text := textsafe.Line(strings.TrimSpace(request)) + " " + textsafe.Line(hubError.Code) + ": " + textsafe.Line(hubError.Message)
+		for _, paragraph := range strings.Split(hubError.Hint, "\n\n") {
+			if paragraph != "" {
+				text += "\n\n" + textsafe.Line(paragraph)
+			}
+		}
+		rendered = append(rendered, text)
+	}
+	text := strings.Join(rendered, "\n")
 	if at != nil {
 		text = at.UTC().Format(time.RFC3339) + " " + text
 	}

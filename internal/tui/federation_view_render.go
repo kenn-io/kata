@@ -766,7 +766,22 @@ func federationDetailLayout(m Model, row FederationProjectStatus) (header, body,
 	body = append(body, "")
 	if row.LastError != nil {
 		if decoded {
-			body = append(body, federationHubErrorLines(m.width, row, hubError)...)
+			for i, part := range strings.Split(*row.LastError, "\n") {
+				partRow := row
+				partRow.LastError = &part
+				if i > 0 {
+					partRow.LastErrorAt = nil
+					body = append(body, "")
+				}
+				if partError, ok := hubfederation.ParseHubError(part); ok {
+					if partError.Code != "federation_cursor_ahead" {
+						partError.Message = partError.Code + ": " + partError.Message
+					}
+					body = append(body, federationHubErrorLines(m.width, partRow, partError)...)
+				} else {
+					add(plain, formatOptionalError(partRow))
+				}
+			}
 		} else {
 			add(plain, "last error: "+formatOptionalError(row))
 		}
@@ -837,8 +852,12 @@ func federationLastHubError(row FederationProjectStatus) (api.ErrorBody, bool) {
 	if row.LastError == nil {
 		return api.ErrorBody{}, false
 	}
-	hubError, ok := hubfederation.ParseHubError(*row.LastError)
-	return hubError, ok && hubError.Code == "federation_cursor_ahead"
+	for _, part := range strings.Split(*row.LastError, "\n") {
+		if hubError, ok := hubfederation.ParseHubError(part); ok && hubError.Code == "federation_cursor_ahead" {
+			return hubError, true
+		}
+	}
+	return api.ErrorBody{}, false
 }
 
 // federationHubErrorLines shows a decoded hub error as the request that
