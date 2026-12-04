@@ -203,6 +203,8 @@ type Model struct {
 	issueScoped              bool
 	scopedWritable           bool
 	authCapabilitiesReady    bool
+	attachmentsEnabled       bool
+	unlinkPrompt             *unlinkPrompt
 	authCapabilitiesRequired bool
 	tokenAuditRead           bool
 	activeAuth               AuthInfo
@@ -434,6 +436,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousConn, previousScope := m.connGen, m.scopeGen
 	next, cmd := m.update(msg)
 	m = next.(Model).syncDaemonSearch()
+	m.detail = m.detail.withAttachmentsEnabled(m.attachmentsEnabled)
 	query := strings.TrimSpace(m.list.filter.Search)
 	if query != m.searchQuery {
 		m.searchQuery = ""
@@ -1041,6 +1044,9 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if next, cmd, ok := m.routeReopenKey(msg); ok {
 			return next, cmd, true
 		}
+		if next, cmd, ok := m.routeAttachmentKey(msg); ok {
+			return next, cmd, true
+		}
 		// Detail-view `e` and `c` open M4 centered forms instead of
 		// shelling out to $EDITOR. Routed at the Model level because
 		// the form lives on m.input, which detail.Update can't reach.
@@ -1147,6 +1153,10 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 		return false, false
 	case m.keymap.SetRecurrence.matches(msg):
 		return true, true
+	case m.attachmentsEnabled && m.keymap.UploadAttachment.matches(msg):
+		return false, true
+	case m.attachmentsEnabled && m.keymap.UnlinkAttachment.matches(msg) && m.detail.detailFocus == focusAttachments:
+		return false, true
 	case m.keymap.SetParent.matches(msg):
 		return false, true
 	default:
@@ -2092,7 +2102,11 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 	trimmed := strings.TrimSpace(rawBuf)
 	if kind.isPanelPrompt() && trimmed != "" {
 		var cmd tea.Cmd
-		m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
+		if kind == inputAttachmentUploadPrompt || kind == inputAttachmentSavePrompt {
+			cmd = m.detail.dispatchAttachmentPrompt(m.api, kind, m.input.target, trimmed)
+		} else {
+			m.detail, cmd = m.detail.dispatchPanelPromptCommit(m.api, kind, trimmed)
+		}
 		if cmd != nil {
 			m.input.saving = true
 			m.input.err = ""
@@ -3388,6 +3402,13 @@ func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		}
 	case modalMoveIssue:
 		return m.routeMoveModalKey(msg)
+	case modalUnlinkAttachment:
+		switch msg.String() {
+		case "y", "Y":
+			return m.confirmUnlinkAttachment()
+		case "n", "N", "esc":
+			return m.cancelUnlinkAttachment(), nil
+		}
 	case modalReopenBacklog:
 		switch msg.String() {
 		case "y", "Y":
@@ -3892,6 +3913,8 @@ func (m Model) overlayInputAndModal(body string) string {
 	}
 	if m.modal == modalMoveIssue {
 		body = overlayModal(body, renderMoveModal(m.move, m.width, m.height), m.width, m.height)
+	} else if m.modal == modalUnlinkAttachment {
+		body = overlayModal(body, renderUnlinkAttachmentModal(m.unlinkPrompt), m.width, m.height)
 	} else if m.modal != modalNone {
 		body = overlayModal(body, m.renderActiveConfirmModal(), m.width, m.height)
 	}

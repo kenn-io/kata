@@ -30,6 +30,7 @@ type keymap struct {
 	AddLabel, RemoveLabel, AssignOwner, ClearOwner               key
 	TimedAssignment                                              key
 	SetPriority                                                  key
+	UploadAttachment, SaveAttachment, UnlinkAttachment           key
 }
 
 // key is a binding plus its human label. matches() compares against the
@@ -119,6 +120,9 @@ func newKeymap() keymap {
 		ClearOwner:        key{Keys: []string{"A"}, Help: "clear owner"},
 		TimedAssignment:   key{Keys: []string{"t"}, Help: "timed assignment"},
 		SetPriority:       key{Keys: []string{"!"}, Help: "set priority"},
+		UploadAttachment:  key{Keys: []string{"U"}, Help: "upload attachment"},
+		SaveAttachment:    key{Keys: []string{"w"}, Help: "save attachment to a file"},
+		UnlinkAttachment:  key{Keys: []string{"delete"}, Help: "unlink attachment"},
 	}
 }
 

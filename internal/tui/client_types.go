@@ -359,6 +359,9 @@ type InstanceInfo struct {
 	Version       string   `json:"version"`
 	SchemaVersion int64    `json:"schema_version"`
 	Auth          AuthInfo `json:"auth"`
+	// WebUICapabilities is what the daemon offers the signed-in caller. The
+	// TUI reads Attachments to decide whether to show the Attachments section.
+	WebUICapabilities api.UICapabilities `json:"web_ui_capabilities"`
 }
 
 // AuthInfo is redacted request-auth metadata returned by the daemon.

@@ -18,6 +18,7 @@ type authCapabilitiesMsg struct {
 	connGen     uint64
 	auth        AuthInfo
 	instanceUID string
+	attachments bool
 	err         error
 }
 
@@ -28,7 +29,7 @@ func (m Model) fetchAuthCapabilities() tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		instance, err := apiClient.GetInstance(ctx)
-		return authCapabilitiesMsg{connGen: connGen, auth: instance.Auth, instanceUID: instance.InstanceUID, err: err}
+		return authCapabilitiesMsg{connGen: connGen, auth: instance.Auth, instanceUID: instance.InstanceUID, attachments: instance.WebUICapabilities.Attachments, err: err}
 	}
 }
 
@@ -41,6 +42,7 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 	m.authCapabilitiesRequired = true
 	if msg.err != nil {
 		m.authCapabilitiesReady = false
+		m.attachmentsEnabled = false
 		m.activeAuth = AuthInfo{}
 		m.activeAuthError = msg.err.Error()
 		var apiError *APIError
@@ -79,6 +81,7 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 		client.mu.Unlock()
 	}
 	m.authCapabilitiesReady = true
+	m.attachmentsEnabled = msg.attachments
 	m.activeAuth = msg.auth
 	m.activeAuthError = ""
 	m.activeAuthRejected = false
@@ -116,8 +119,10 @@ func (m Model) inputMutationAllowed() bool {
 		return true
 	case inputNewIssueForm:
 		return m.mutationAllowed(strings.TrimSpace(m.input.fieldValue(fieldParent)) != "")
-	case inputParentPrompt, inputDeleteForm:
+	case inputParentPrompt, inputDeleteForm, inputAttachmentUploadPrompt:
 		return m.mutationAllowed(false)
+	case inputAttachmentSavePrompt:
+		return true
 	default:
 		return m.mutationAllowed(true)
 	}

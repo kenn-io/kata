@@ -1,0 +1,32 @@
+ Project: —                                                                                                   kata カタ
+
+  #42aa  fix login bug on Safari                                                            [open]
+  authored by wesm
+  owner: none   parent: none
+  priority: none
+
+  Body
+  Reproduces in Safari 17 only.
+  Click the login button twice.
+
+  Attachments
+    run.log                                                 text/plain                  12 B
+  > report.pdf                                              application/pdf             2.0 KiB
+
+  Activity   [ Comments (2) ]   Events (2)   Links (1)
+  > alice  Apr 30 10:00
+    I can repro on macOS.
+
+    bob    Apr 30 11:00
+    Looks like a race in oauth.
+
+
+
+
+
+
+
+ ↑↓ scroll▕ j/k attachment▕ w save    ▕ del unlink▕ ↹ section ▕ pgup/pgdn page▕ e edit      ▕ c comment    ▕ + label
+ - unlabel▕ a owner       ▕ A unassign▕ t timed   ▕ x close   ▕ r reopen      ▕ d dates     ▕ X delete     ▕ O repeat
+ p parent ▕ b block       ▕ l related ▕ U attach  ▕ ! priority▕ D daemons     ▕ F federation▕ C credentials▕ N child
+ L layout ▕ esc back      ▕ ? help    ▕ q quit
