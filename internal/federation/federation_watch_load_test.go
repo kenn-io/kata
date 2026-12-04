@@ -170,18 +170,18 @@ func TestQuietSpokeSendsNoPlainPollWhileTheHubHoldsItsWatch(t *testing.T) {
 	awaitPasses(5, "the watch setup")
 	require.Positive(t, h.watchRequestsWithWait.Load(), "the spoke never asked the hub to hold a watch")
 	h.resetPeakHeld()
-	started, logged, plainBefore := time.Now(), len(logs.hubPolls(t)), h.pollsWithoutWait.Load()
+	watchesBefore, logged, plainBefore := h.watchRequestsWithWait.Load(), len(logs.hubPolls(t)), h.pollsWithoutWait.Load()
 	awaitPasses(passes, "the measurement")
-	elapsed, polls := time.Since(started), logs.hubPolls(t)[logged:]
-	t.Logf("%d projects over %d passes (%s) with a 100ms interval and a %s hold: %d plain polls chosen, %d reached the hub",
-		projects, passes, elapsed.Round(time.Millisecond), hold, len(polls), h.pollsWithoutWait.Load()-plainBefore)
+	watchesDuring, polls := h.watchRequestsWithWait.Load()-watchesBefore, logs.hubPolls(t)[logged:]
+	t.Logf("%d projects over %d passes (%d hub watches) with a 100ms interval and a %s hold: %d plain polls chosen, %d reached the hub",
+		projects, passes, watchesDuring, hold, len(polls), h.pollsWithoutWait.Load()-plainBefore)
 	require.GreaterOrEqual(t, h.peakHeldRequests(), 1, "the hub did not hold the spoke's watch during the passes")
 	perBinding := map[int64]int{}
 	for _, poll := range polls {
 		require.Equal(t, "no poll held", poll.reason, "project %d polled the hub while a held watch covered it", poll.projectID)
 		perBinding[poll.projectID]++
 	}
-	holds := int(elapsed/hold) + 1
+	holds := int(watchesDuring) + 1
 	for projectID, count := range perBinding {
 		require.LessOrEqual(t, count, holds, "project %d polled more often than the hub renewed its hold", projectID)
 	}

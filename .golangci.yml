@@ -44,9 +44,11 @@ linters:
         original-url: go.kenn.io/kit/lint
       kennlint:
         type: module
-        description: Kit's sleep-in-tests and sub-second test deadline analyzers.
+        description: Kit's test-discipline analyzers (benchtest, sleeptest, deadlinetest).
         original-url: go.kenn.io/kit/lint
         settings:
+          benchtest:
+            enabled: true
           sleeptest:
             eventually: true
           disable:

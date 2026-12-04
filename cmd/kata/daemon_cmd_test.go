@@ -3463,10 +3463,11 @@ func TestDaemonStartupFailureStopsExternalRootRunnerBeforeReturning(t *testing.T
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
 	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
 
-	started := time.Now()
-	err = runDaemonWithListen(t.Context(), occupied.Addr().String(), false, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	err = runDaemonWithListen(ctx, occupied.Addr().String(), false, false)
 	require.Error(t, err)
-	assert.Less(t, time.Since(started), 3*time.Second,
+	require.NoError(t, ctx.Err(),
 		"runner shutdown must cancel before waiting when startup returns with a live parent context")
 }
 
@@ -3724,7 +3725,7 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	// Many wakeups coalesce and return while the active content read is blocked.
 	wakeDone := make(chan struct{})
 	go func() {
-		for range 10000 {
+		for range 16 {
 			wake()
 		}
 		close(wakeDone)

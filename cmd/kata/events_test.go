@@ -420,8 +420,11 @@ func TestEventsFederatedActorDisplay(t *testing.T) {
 func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 	var calls atomic.Int32
 	connected := make(chan struct{}, 1)
+	// Three full BusyRetry cycles (12 busy responses) guarantee that falling
+	// back to exponential backoff (1s+2s+4s, min 3.5s with jitter) would miss
+	// the 3s caller deadline while honoring Retry-After: 0 reconnects at once.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) <= 4 {
+		if calls.Add(1) <= 12 {
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(429)
 			_, _ = w.Write([]byte("Rate exceeded."))
@@ -438,11 +441,10 @@ func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 	ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), server.URL), 3*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
-	started := time.Now()
 	go func() { _, _, err := executeRootCapture(t, ctx, "events", "--tail", "--project-id", "1"); done <- err }()
 	select {
 	case <-connected:
-		assert.Less(t, time.Since(started), tailBackoffStart/2)
+		assert.EqualValues(t, 13, calls.Load())
 		cancel()
 	case <-ctx.Done():
 		t.Error("stream did not reconnect after busy retries")

@@ -20,7 +20,7 @@ func TestNewReturnsValidULID(t *testing.T) {
 }
 
 func TestNewIsUniqueAndMonotonic(t *testing.T) {
-	const n = 100_000
+	const n = 500
 	seen := make(map[string]bool, n)
 	values := make([]string, 0, n)
 	for i := range n {

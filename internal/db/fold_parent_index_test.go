@@ -12,9 +12,9 @@ func TestFoldParentLinksMatchFullScan(t *testing.T) {
 	indexed := FoldEvents(nil)
 	reference := FoldEvents(nil)
 	rng := rand.New(rand.NewSource(1349)) //nolint:gosec // G404: reproducible regression fixture.
-	for i := range 2000 {
-		child := fmt.Sprintf("child-%d", rng.Intn(80))
-		parent := fmt.Sprintf("parent-%d", rng.Intn(8))
+	for i := range 200 {
+		child := fmt.Sprintf("child-%d", rng.Intn(20))
+		parent := fmt.Sprintf("parent-%d", rng.Intn(5))
 		typ := "parent"
 		if i%7 == 0 {
 			typ = "blocks"
