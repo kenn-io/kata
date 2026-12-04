@@ -2178,49 +2178,54 @@ describe('AppShell', () => {
     ['a remote daemon', 'web_local', 'team', 'local', true],
     ['the page daemon', 'web_local', 'local', 'local', false],
     ['the page daemon under a remote default', 'web_local', 'local', 'team', true],
-  ])('offers Add repository only on owner-local sessions: %s', (_, authKind, daemonID, defaultID, hidden) => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    Object.assign(empty.capabilities, { auth_kind: authKind })
-    render(AppShell, {
-      props: {
-        route: {
-          kind: 'kata',
-          view: 'all-open',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
+  ])(
+    'offers Add repository only on owner-local sessions with a local default: %s',
+    (_, authKind, daemonID, defaultID, hidden) => {
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      Object.assign(empty.capabilities, { auth_kind: authKind })
+      render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            view: 'all-open',
+            graph: false,
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+          snapshot: empty,
+          loading: false,
+          daemons: [
+            {
+              id: 'local',
+              url: 'http://127.0.0.1:7777',
+              default: defaultID === 'local',
+              local: true,
+              auth: 'none',
+              health: 'connected',
+            },
+            {
+              id: 'team',
+              url: 'https://kata.example.com',
+              default: defaultID === 'team',
+              auth: 'token',
+              health: 'connected',
+            },
+          ],
+          activeDaemonID: daemonID,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onListFolders: vi.fn(async () => ({ path: '/', folders: [] })),
+          onLinkRepository: vi.fn(async () => ({ projectUID: 'project-linked' })),
         },
-        snapshot: empty,
-        loading: false,
-        daemons: [
-          {
-            id: 'local',
-            url: 'http://127.0.0.1:7777',
-            default: defaultID === 'local',
-            local: true,
-            auth: 'none',
-            health: 'connected',
-          },
-          {
-            id: 'team',
-            url: 'https://kata.example.com',
-            default: defaultID === 'team',
-            auth: 'token',
-            health: 'connected',
-          },
-        ],
-        activeDaemonID: daemonID,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-        onListFolders: vi.fn(async () => ({ path: '/', folders: [] })),
-        onLinkRepository: vi.fn(async () => ({ projectUID: 'project-linked' })),
-      },
-    })
+      })
 
-    expect(screen.queryAllByRole('button', { name: 'Add repository' })).toHaveLength(hidden ? 0 : 2)
-  })
+      expect(screen.queryAllByRole('button', { name: 'Add repository' })).toHaveLength(
+        hidden ? 0 : 2,
+      )
+    },
+  )
 
   test('opens a linked project and shows the link warning as status', async () => {
     const empty = snapshot()
