@@ -403,7 +403,7 @@ func (m Model) quitCmd() tea.Cmd {
 // can still wait on the cleanup.
 func (m Model) cancelOrphanedTransfer() {
 	t := m.transfer
-	if t != nil && !(isAttachmentPrompt(m.input.kind) && m.input.formGen == t.formGen) {
+	if t != nil && (!isAttachmentPrompt(m.input.kind) || m.input.formGen != t.formGen) {
 		t.cancel()
 	}
 }

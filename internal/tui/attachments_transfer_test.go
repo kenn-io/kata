@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -170,7 +171,7 @@ func TestQuitKeysStayReachableAndCancelARunningTransfer(t *testing.T) {
 // open until the client gives up, as a daemon still finishing its write does.
 func stallingUploadServer(t *testing.T, started chan<- struct{}) *Client {
 	t.Helper()
-	return newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+	return newTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		select {
 		case started <- struct{}{}:
@@ -364,19 +365,15 @@ func TestQuitDoesNotBlockUpdateAndWaitsForCleanupInItsCommand(t *testing.T) {
 	m, transfer := enterPath(t, m, 'w', filepath.Join(dir, "saved"))
 	require.NotNil(t, transfer)
 
-	type result struct{ cmd tea.Cmd }
-	returned := make(chan result, 1)
-	go func() {
-		_, cmd := updateModel(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-		returned <- result{cmd}
-	}()
+	// Inside a synctest bubble the clock only moves when every goroutine is
+	// blocked, so an Update that waited on the unfinished transfer would show
+	// as elapsed fake time.
 	var quit tea.Cmd
-	select {
-	case r := <-returned:
-		quit = r.cmd
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("Update waited for the transfer instead of returning a command")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		_, quit = updateModel(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		assert.Zero(t, time.Since(start), "Update waited for the transfer instead of returning a command")
+	})
 	require.NotNil(t, quit)
 
 	// The transfer's cleanup runs after Update returned; the quit command
