@@ -153,7 +153,7 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   await kata.launch(page)
   await kata.loginOwner(page, '/kata?view=settings&section=access')
   const tabs = page.getByRole('tablist', { name: 'Settings' })
-  const selected = page.getByRole('tab', { name: 'Teams and visibility' })
+  const selected = page.getByRole('tab', { name: 'Access' })
   await expect(selected).toHaveAttribute('aria-selected', 'true')
   const strip = (await tabs.boundingBox())!
   const tab = (await selected.boundingBox())!
@@ -163,7 +163,7 @@ test('Settings tabs keep direct links and keyboard focus visible on mobile', asy
   expect(tab.x).toBeGreaterThanOrEqual(strip.x + 15)
   expect(tab.x + tab.width).toBeLessThanOrEqual(strip.x + strip.width - 15)
   const first = page.getByRole('tab', { name: 'General' })
-  const last = page.getByRole('tab', { name: 'Teams and visibility' })
+  const last = page.getByRole('tab', { name: 'Access' })
   await first.click()
   await expect(page).toHaveURL(/view=settings&section=appearance/)
   await first.focus()
@@ -185,7 +185,7 @@ test('Settings selection updates keep keyboard focus in view', async ({ page, ka
   await kata.launch(page)
   await kata.loginOwner(page, '/kata?view=settings&section=access')
   const first = page.getByRole('tab', { name: 'General' })
-  const last = page.getByRole('tab', { name: 'Teams and visibility' })
+  const last = page.getByRole('tab', { name: 'Access' })
   await expect(last).toHaveAttribute('aria-selected', 'true')
 
   await first.evaluate((tab) => {

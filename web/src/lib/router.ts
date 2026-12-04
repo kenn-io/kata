@@ -10,9 +10,9 @@ export const systemViews = [
 ] as const
 
 export type SystemView = (typeof systemViews)[number]
-export type DaemonView = 'credentials' | 'settings'
+export type DaemonView = 'settings'
 export type SettingsSection = 'appearance' | 'backups' | 'search' | 'access'
-export type SettingsSectionID = SettingsSection | 'credentials'
+export type SettingsSectionID = SettingsSection
 
 export interface ShareableFilters {
   status: string[]
@@ -53,8 +53,12 @@ export function parseRoute(url: URL, routePath = applicationRoutePath()): KataRo
     const section = url.searchParams.get('section')
     return {
       kind: 'kata',
-      view,
-      ...(view === 'settings' && isSettingsSection(section) ? { section } : {}),
+      view: 'settings',
+      ...(view === 'credentials'
+        ? { section: 'access' as const }
+        : isSettingsSection(section)
+          ? { section }
+          : {}),
       graph: false,
       filters: { status: [], owner: [], label: [], relationship: [] },
     }
@@ -159,7 +163,7 @@ export function validUID(value: string): boolean {
 
 export function screenNameForRoute(route: KataRoute): string | undefined {
   if (route.kind === 'route-error') return undefined
-  if (route.view === 'credentials' || route.view === 'settings') return route.view
+  if (route.view === 'settings') return route.view
   if (route.issueUID) return route.graph ? 'graph' : 'issue'
   if (route.view) return route.view === 'all-open' ? 'issues' : route.view
   return route.projectUID ? 'issues' : 'inbox'

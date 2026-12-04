@@ -5,6 +5,7 @@
     DetailDrawer,
     EmptyState,
     MEDIA,
+    Notice,
     IconButton,
     SidebarToggle,
     SplitResizeHandle,
@@ -96,6 +97,11 @@
     credentialTokens?: readonly TokenOut[] | undefined
     credentialLoading?: boolean | undefined
     credentialError?: string | undefined
+    issuedToken?: string | undefined
+    onIssued?:
+      | ((token: string, daemonID: string | undefined, account: string | undefined) => void)
+      | undefined
+    onDismissIssued?: (() => void) | undefined
     searchSettingsPostFetch?: typeof fetch | undefined
     canAdministerDaemon?: boolean | undefined
     /** The page's own daemon is selected and signed in, even while its authority refreshes. */
@@ -176,6 +182,9 @@
     credentialTokens = [],
     credentialLoading = false,
     credentialError = undefined,
+    issuedToken = undefined,
+    onIssued = undefined,
+    onDismissIssued = undefined,
     searchSettingsPostFetch = fetch,
     canAdministerDaemon = false,
     daemonSettingsSelected = false,
@@ -215,12 +224,7 @@
   // links, and history. Any other route change waits for its snapshot.
   let pendingSelection = $derived.by(() => {
     if (!requestedRoute?.issueUID || requestedRoute.graph) return undefined
-    if (
-      requestedRoute.view === 'settings' ||
-      requestedRoute.view === 'credentials' ||
-      acceptedRoute.view === 'settings' ||
-      acceptedRoute.view === 'credentials'
-    ) {
+    if (requestedRoute.view === 'settings' || acceptedRoute.view === 'settings') {
       return undefined
     }
     if (
@@ -290,7 +294,7 @@
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
-  let daemonRoute = $derived(route.view === 'credentials' || route.view === 'settings')
+  let daemonRoute = $derived(route.view === 'settings')
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
@@ -313,9 +317,8 @@
   )
   // An unavailable section falls back to General without reading its data.
   let settingsSection = $derived.by<SettingsSectionID>(() => {
-    if (route.view === 'credentials') return credentialAuditAvailable ? 'credentials' : 'appearance'
     const section = route.section ?? 'search'
-    return (section === 'access' && !accessAdministrationAvailable) ||
+    return (section === 'access' && !accessAdministrationAvailable && !credentialAuditAvailable) ||
       (section === 'backups' && !daemonSettingsAvailable)
       ? 'appearance'
       : section
@@ -328,7 +331,6 @@
   let filterRoute = $derived(
     requestedRoute &&
       requestedRoute.view !== 'settings' &&
-      requestedRoute.view !== 'credentials' &&
       viewNameForRoute(requestedRoute) === viewName &&
       requestedRoute.projectUID === route.projectUID
       ? requestedRoute
@@ -459,20 +461,18 @@
     })
   }
 
-  // Credentials keeps its own address; every other section is a Settings one.
+  // Keep the selected section in the Settings address.
   function openSettingsSection(section: SettingsSectionID): void {
     if (
       section === settingsSection &&
-      (section === 'credentials'
-        ? route.view === 'credentials'
-        : route.view === 'settings' && (route.section ?? 'search') === section)
+      route.view === 'settings' &&
+      (route.section ?? 'search') === section
     )
       return
     navigate({
       kind: 'kata',
-      ...(section === 'credentials'
-        ? { view: 'credentials' as const }
-        : { view: 'settings' as const, section }),
+      view: 'settings',
+      section,
       graph: false,
       filters: emptyShareableFilters(),
     })
@@ -631,7 +631,7 @@
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
-    if (current.view === 'credentials' || current.view === 'settings') return 'all'
+    if (current.view === 'settings') return 'all'
     if (current.view) return current.view === 'all-open' ? 'all' : current.view
     return current.projectUID || current.issueUID ? 'all' : 'inbox'
   }
@@ -723,7 +723,6 @@
 
   function tabTitle(): string {
     if (route.view === 'settings') return 'Settings'
-    if (route.view === 'credentials') return 'Credentials'
     if (route.issueUID) {
       if (projection.selected_state === 'archived') return `Archived issue ${route.issueUID}`
       if (projection.selected_state === 'missing') return `Issue unavailable ${route.issueUID}`
@@ -943,13 +942,29 @@
               />
             {/key}
           {/snippet}
+          {#snippet accessNotice()}
+            {#if mutationMessage && !captureOpen && onAccessMutation}
+              <Notice variant="inline" live tone="error" message={mutationMessage} />
+            {/if}
+          {/snippet}
           {#snippet credentials()}
-            <CredentialAudit
-              tokens={credentialTokens}
-              loading={credentialLoading}
-              error={credentialError}
-              onRefresh={onRefreshCredentials}
-            />
+            {#key activeDaemonID ?? 'direct'}
+              <CredentialAudit
+                tokens={credentialTokens}
+                loading={credentialLoading}
+                error={credentialError}
+                onRefresh={onRefreshCredentials}
+                pending={mutationPending}
+                sharedToken={snapshot.capabilities.auth_kind === 'static_token'}
+                {issuedToken}
+                onIssued={(
+                  (daemonID, account) => (token: string) =>
+                    onIssued?.(token, daemonID, account)
+                )(activeDaemonID, snapshot.capabilities.account)}
+                {onDismissIssued}
+                onMutation={accessAdministrationAvailable ? onAccessMutation : undefined}
+              />
+            {/key}
           {/snippet}
           {#snippet access()}
             {#if onAccessMutation}
@@ -957,7 +972,6 @@
                 <AccessManagement
                   projects={snapshot.catalog}
                   pending={mutationPending || loading || !accessAdministrationAvailable}
-                  message={captureOpen ? undefined : mutationMessage}
                   onMutation={onAccessMutation}
                 />
               {/key}

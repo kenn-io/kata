@@ -75,21 +75,11 @@ describe('canonical Kata routes', () => {
     expect(serializeRoute(route)).toBe('/kata?view=scheduled')
   })
 
-  it.each(['credentials', 'settings'])(
-    'parses %s as a daemon route without carrying issue workspace state',
-    (view) => {
-      const route = parseRoute(
-        new URL(`https://daemon.example/kata?view=${view}&issue=${issueUID}&label=ready`),
-      )
-      expect(route).toEqual({
-        kind: 'kata',
-        view,
-        graph: false,
-        filters: { status: [], owner: [], label: [], relationship: [] },
-      })
-      expect(serializeRoute(route)).toBe(`/kata?view=${view}`)
-    },
-  )
+  it('opens old credential links in Access', () => {
+    const route = parseRoute(new URL('https://daemon.example/kata?view=credentials'))
+    expect(route).toMatchObject({ kind: 'kata', view: 'settings', section: 'access' })
+    expect(serializeRoute(route)).toBe('/kata?view=settings&section=access')
+  })
 
   it.each(['appearance', 'backups', 'search', 'access'])(
     'preserves the %s settings section address',
@@ -103,7 +93,7 @@ describe('canonical Kata routes', () => {
   )
 
   it('drops unknown settings sections and sections on other views', () => {
-    for (const query of ['view=settings&section=unknown', 'view=credentials&section=access']) {
+    for (const query of ['view=settings&section=unknown']) {
       const route = parseRoute(new URL(`https://daemon.example/kata?${query}`))
       expect(route).not.toHaveProperty('section')
       expect(serializeRoute(route)).not.toContain('section=')
@@ -160,7 +150,7 @@ describe('screen names', () => {
     [`?scope=${issueUID}`, 'issues'],
     [`?issue=${issueUID}`, 'issue'],
     [`?issue=${issueUID}&graph=1`, 'graph'],
-    [`?view=credentials&issue=${issueUID}`, 'credentials'],
+    [`?view=credentials&issue=${issueUID}`, 'settings'],
     [`?view=settings&issue=${issueUID}`, 'settings'],
     ['?view=unknown', undefined],
   ])('maps %s to %s', (query, screen) => {
