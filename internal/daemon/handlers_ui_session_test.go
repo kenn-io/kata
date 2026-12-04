@@ -358,6 +358,20 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		}
 	})
 
+	t.Run("root server override beneath nested local config", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		nested := filepath.Join(checkout, "nested")
+		require.NoError(t, os.Mkdir(nested, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(checkout, config.LocalConfigFilename), []byte("version = 1\n[server]\nurl = \"https://example.com\"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(nested, config.LocalConfigFilename), []byte("version = 1\n"), 0o600))
+		response := post(t, map[string]any{"start_path": nested, "name": "nested-project", "actor": "user-a"})
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "local_config_server_conflict")
+		assert.NoFileExists(t, filepath.Join(checkout, config.ProjectConfigFilename))
+		_, err := store.ProjectByName(t.Context(), "nested-project")
+		assert.ErrorIs(t, err, db.ErrNotFound)
+	})
+
 	t.Run("server config through symlinked subdirectory", func(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
 		subdir := filepath.Join(checkout, "sub")
