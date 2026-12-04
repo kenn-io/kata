@@ -1554,6 +1554,18 @@ func checkFederationResetLifecycle(t *testing.T, store db.Storage, backend Backe
 	assert.Equal(t, int64(20), binding.ReplayHorizonEventID)
 	assert.Equal(t, int64(19), binding.PullCursorEventID)
 	assert.Empty(t, binding.PullCursorEventUID)
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 9, 8))
+	binding, err = store.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.Empty(t, binding.PullCursorEventUID, "reset must not revive the previous cursor's anchor")
+	require.NoError(t, store.AdvanceFederationPullCursor(ctx, project.ID, 8, "old-anchor"))
+	binding.PullCursorEventID = 19
+	_, err = store.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	binding.PullCursorEventID = 8
+	binding, err = store.UpsertFederationBinding(ctx, binding)
+	require.NoError(t, err)
+	assert.Empty(t, binding.PullCursorEventUID, "binding updates must not revive the previous cursor's anchor")
 
 	externalProject, err := store.CreateProject(ctx, "federation-reset-external-history")
 	if err != nil {

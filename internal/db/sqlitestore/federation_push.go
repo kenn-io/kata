@@ -623,6 +623,9 @@ func (d *Store) resetFederatedProjectIfNoPendingPush(
 		}
 		return db.ErrFederationResetBlockedByPendingPush
 	}
+	if err := db.ClearFederationPullAnchorByProject(ctx, tx, projectID); err != nil {
+		return err
+	}
 	if err := reserveFederationResetTx(ctx, tx, projectID); err != nil {
 		return err
 	}

@@ -56,6 +56,12 @@ func ClearFederationPullAnchor(ctx context.Context, tx *sql.Tx, uid string) erro
 	return err
 }
 
+// ClearFederationPullAnchorByProject removes the identity when a cursor is reset.
+func ClearFederationPullAnchorByProject(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2)`, FederationPullAnchorPrefix, projectID)
+	return err
+}
+
 // IsFederationLocalMetaKey identifies federation state tied to this instance.
 func IsFederationLocalMetaKey(key string) bool {
 	return strings.HasPrefix(key, FederationPullAnchorPrefix) ||

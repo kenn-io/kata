@@ -147,6 +147,11 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 		if err := db.CheckRelayBindingUpdate(previous, input); err != nil {
 			return err
 		}
+		if previous == nil || previous.PullCursorEventID != input.PullCursorEventID || previous.HubProjectUID != input.HubProjectUID || previous.HubURL != input.HubURL {
+			if err := db.ClearFederationPullAnchorByProject(ctx, tx, input.ProjectID); err != nil {
+				return err
+			}
+		}
 		if input.PushEnabled && input.Enabled && input.RelayConfig == nil {
 			var prior int64
 			if previous != nil {

@@ -23,6 +23,9 @@ func (s *Store) ResetFederatedProject(
 		if err := rejectLegacyFederationResetTx(ctx, tx, projectID); err != nil {
 			return err
 		}
+		if err := db.ClearFederationPullAnchorByProject(ctx, tx, projectID); err != nil {
+			return err
+		}
 		if err := clearFederatedProjectTx(ctx, tx, projectID, s.InstanceUID()); err != nil {
 			return err
 		}
@@ -75,6 +78,9 @@ WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+
 		}
 		if pending {
 			return db.ErrFederationResetBlockedByPendingPush
+		}
+		if err := db.ClearFederationPullAnchorByProject(ctx, tx, projectID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE federation_bindings SET
 replay_horizon_event_id=$1,pull_cursor_event_id=$2,

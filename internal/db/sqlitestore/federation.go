@@ -548,6 +548,11 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err := db.CheckRelayBindingUpdate(previous, b); err != nil {
 		return db.FederationBinding{}, err
 	}
+	if previous == nil || previous.PullCursorEventID != b.PullCursorEventID || previous.HubProjectUID != b.HubProjectUID || previous.HubURL != b.HubURL {
+		if err := db.ClearFederationPullAnchorByProject(ctx, tx, b.ProjectID); err != nil {
+			return db.FederationBinding{}, err
+		}
+	}
 	if b.PushEnabled && b.Enabled && b.RelayConfig == nil {
 		var prior int64
 		if previous != nil {
@@ -1706,6 +1711,9 @@ func (d *Store) resetFederatedProject(ctx context.Context, projectID, replayHori
 	}
 	if n == 0 {
 		return db.ErrNotFound
+	}
+	if err := db.ClearFederationPullAnchorByProject(ctx, tx, projectID); err != nil {
+		return err
 	}
 	if err := d.restoreRetainedFederationProjection(ctx, tx, projectID); err != nil {
 		return err
