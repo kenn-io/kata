@@ -630,32 +630,37 @@ func ensureWebLocalProjectInitAllowed(ctx context.Context, in *api.InitProjectRe
 	if in.Body.StartPath != "" && !filepath.IsAbs(in.Body.StartPath) {
 		return api.NewError(http.StatusBadRequest, "validation", "start_path must be absolute", "", nil)
 	}
-	if in.Body.StartPath != "" {
-		if err := checkWebLocalServerConfig(ctx, in.Body.StartPath); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
-func checkWebLocalServerConfig(ctx context.Context, start string) error {
+func checkWebLocalServerConfig(ctx context.Context, start string, disc config.DiscoveredPaths) error {
 	resolved, err := pathresolve.EvalSymlinks(start)
 	if err != nil {
 		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 	}
+	var roots []string
 	for _, path := range []string{start, resolved} {
 		root, _, ok, err := config.FindLocalConfig(ctx, path)
 		if err != nil {
 			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
 		}
 		if ok {
-			local, err := config.ReadLocalConfig(root)
-			if err != nil {
-				return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
-			}
-			if local.Server.URL != "" || local.Server.Daemon != "" {
-				return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
-			}
+			roots = append(roots, root)
+		}
+	}
+	if disc.WorkspaceRoot == "" && disc.GitRoot == "" {
+		roots = append(roots, config.WriteDestination(disc, start))
+	}
+	for _, root := range roots {
+		local, err := config.ReadLocalConfig(root)
+		if errors.Is(err, config.ErrLocalConfigMissing) {
+			continue
+		}
+		if err != nil {
+			return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+		}
+		if local.Server.URL != "" || local.Server.Daemon != "" {
+			return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
 		}
 	}
 	catalog, err := config.ReadDaemonCatalogAndAuthPolicy()
@@ -1051,6 +1056,11 @@ func initProject(
 	disc, err := config.DiscoverPaths(abs)
 	if err != nil {
 		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
+	}
+	if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+		if err := checkWebLocalServerConfig(ctx, abs, disc); err != nil {
+			return nil, projectInitMutation{}, false, err
+		}
 	}
 	if err := checkWebProjectConfigLink(ctx, config.WriteDestination(disc, abs)); err != nil {
 		return nil, projectInitMutation{}, false, err
