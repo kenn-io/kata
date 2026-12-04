@@ -68,7 +68,7 @@ func TestLocalEmbeddingsStatusEffectiveClient(t *testing.T) {
 }
 
 func TestLocalEmbeddingsStatusInvalidEndpoint(t *testing.T) {
-	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://user:password@embeddings.example/v1", Model: "example-model"}}
+	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://[invalid", Model: "example-model"}}
 	_, err := setup.Status(t.Context())
 	require.Error(t, err)
 }
