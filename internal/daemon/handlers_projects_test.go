@@ -40,7 +40,7 @@ func TestProjectConfigErrorsDoNotExposeContents(t *testing.T) {
 			if failure == "read" {
 				require.NoError(t, os.Chmod(path, 0))
 				t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
-				if _, err := os.ReadFile(path); err == nil {
+				if _, err := os.ReadFile(path); err == nil { //nolint:gosec // test fixture under TempDir
 					t.Skip("file permissions do not prevent reads on this platform")
 				}
 			} else {
