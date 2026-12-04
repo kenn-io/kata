@@ -1551,23 +1551,33 @@ func TestClient_ResolveProject_SendsAliasOnlyForGitWorkspaceWithoutKataToml(t *t
 // rewrites the file. Mirrors the CLI behavior so both clients keep
 // .kata.toml fresh.
 func TestClient_ResolveProject_RewritesStaleKataToml(t *testing.T) {
-	dir := testfix.InitGitRepo(t)
-	require.NoError(t, config.WriteProjectConfig(dir, "stale-name"))
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"project":{"id":42,"name":"canonical-name"}}`))
-	}))
-	defer srv.Close()
-	c := NewClient(srv.URL, srv.Client())
-
-	_, err := c.ResolveProject(t.Context(), dir)
-	require.NoError(t, err)
-
-	cfg, _, err := config.FindProjectConfig(dir)
-	require.NoError(t, err)
-	assert.Equal(t, "canonical-name", cfg.Project.Name,
-		"stale .kata.toml must be rewritten to the daemon's canonical name")
+	for _, symlink := range []bool{false, true} {
+		name := "regular"
+		if symlink {
+			name = "symlink"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := testfix.InitGitRepo(t)
+			require.NoError(t, config.WriteProjectConfig(dir, "stale-name"))
+			if symlink {
+				path := filepath.Join(dir, config.ProjectConfigFilename)
+				require.NoError(t, os.Rename(path, filepath.Join(dir, "binding.toml")))
+				if err := os.Symlink("binding.toml", path); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"project":{"id":42,"name":"canonical-name"}}`))
+			}))
+			t.Cleanup(srv.Close)
+			_, err := NewClient(srv.URL, srv.Client()).ResolveProject(t.Context(), dir)
+			require.NoError(t, err)
+			cfg, _, err := config.FindProjectConfig(dir)
+			require.NoError(t, err)
+			assert.Equal(t, "canonical-name", cfg.Project.Name)
+		})
+	}
 }
 
 func TestTelemetrySkipsLocalDaemonRecovery(t *testing.T) {

@@ -677,6 +677,10 @@ type RevokeTokenResponse = RevokeTokenResponseBody
 
 type RevokeTokenErrorResponse = ErrorEnvelope
 
+type ListUIFoldersResponse = UIFoldersResponseBody
+
+type ListUIFoldersErrorResponse = ErrorEnvelope
+
 type ResolveUIIssueReferenceResponse = UIIssueReferenceResponseBody
 
 type ResolveUIIssueReferenceErrorResponse = ErrorEnvelope
@@ -2153,6 +2157,14 @@ type RevokeTokenResp struct {
 	StatusCode   int
 	JSON200      *RevokeTokenResponse
 	JSONDefault  *RevokeTokenErrorResponse
+}
+
+type ListUIFoldersResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ListUIFoldersResponse
+	JSONDefault  *ListUIFoldersErrorResponse
 }
 
 type ResolveUIIssueReferenceResp struct {

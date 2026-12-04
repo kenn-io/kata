@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kit/fslink"
+	"go.kenn.io/kit/pathresolve"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -210,6 +214,11 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		resp := &api.InitProjectResponse{}
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal && in.Body.StartPath != "" {
+			if _, err := config.EnsureGitignoreEntry(out.WorkspaceRoot, ".kata.local.toml"); err != nil {
+				resp.Body.Warning = "Add .kata.local.toml to .gitignore manually."
+			}
+		}
 		resp.Body.ProjectResolveBody = *out
 		resp.Body.Created = created
 		return resp, nil
@@ -616,11 +625,80 @@ func ensureWebLocalProjectInitAllowed(ctx context.Context, in *api.InitProjectRe
 	if !ok || principal.Kind != PrincipalWebLocal {
 		return nil
 	}
-	if webProjectInitFieldsAllowed(in) {
-		return nil
+	if in.Body.Alias != nil || in.Body.Replace || in.Body.Reassign {
+		return api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions cannot use aliases, replace, or reassign", "", nil)
 	}
-	return api.NewError(http.StatusForbidden, "web_local_operation_forbidden",
-		"local web sessions cannot initialize projects from daemon filesystem paths or aliases", "", nil)
+	if in.Body.StartPath != "" && !filepath.IsAbs(in.Body.StartPath) {
+		return api.NewError(http.StatusBadRequest, "validation", "start_path must be absolute", "", nil)
+	}
+	return nil
+}
+
+func checkWebLocalServerConfig(ctx context.Context, start string, disc config.DiscoveredPaths) error {
+	resolved, err := pathresolve.EvalSymlinks(start)
+	if err != nil {
+		return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+	}
+	var roots []string
+	paths := []string{start, resolved}
+	if disc.WorkspaceRoot != "" || disc.GitRoot != "" {
+		paths = append(paths, config.WriteDestination(disc, start))
+	}
+	for _, path := range paths {
+		root, _, ok, err := config.FindLocalConfig(ctx, path)
+		if err != nil {
+			return projectConfigReadError(config.LocalConfigFilename, err)
+		}
+		if ok {
+			roots = append(roots, root)
+		}
+	}
+	if disc.WorkspaceRoot == "" && disc.GitRoot == "" {
+		roots = append(roots, config.WriteDestination(disc, start))
+	}
+	for _, root := range roots {
+		local, err := config.ReadLocalConfigNoFollow(root)
+		if errors.Is(err, config.ErrLocalConfigMissing) {
+			continue
+		}
+		if errors.Is(err, fslink.ErrIsLink) {
+			return api.NewError(http.StatusConflict, "local_config_server_conflict", ".kata.local.toml cannot be a symbolic link", "", nil)
+		}
+		if err != nil {
+			return projectConfigReadError(config.LocalConfigFilename, err)
+		}
+		if local.Server.URL != "" || local.Server.Daemon != "" {
+			return api.NewError(http.StatusConflict, "local_config_server_conflict", "This repository is configured to use another server. Change or remove its .kata.local.toml before linking.", "", nil)
+		}
+	}
+	return checkWebLocalActiveDaemon()
+}
+
+func projectConfigReadError(filename string, err error) error {
+	slog.Error("read project configuration", "error", err)
+	return api.NewError(http.StatusBadRequest, "validation", "Cannot read or parse "+filename, "", nil)
+}
+
+func projectDiscoveryError(err error) error {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) && filepath.Base(pathErr.Path) == config.ProjectConfigFilename {
+		return projectConfigReadError(config.ProjectConfigFilename, err)
+	}
+	return api.NewError(http.StatusBadRequest, "validation", err.Error(), "", nil)
+}
+
+func checkWebLocalActiveDaemon() error {
+	catalog, err := config.ReadDaemonCatalogAndAuthPolicy()
+	if err != nil {
+		return projectConfigReadError("config.toml", err)
+	}
+	if catalog.ActiveDaemon != "" {
+		active, ok := catalog.ActiveCatalogDaemon()
+		if !ok || !active.Local || active.Home != "" {
+			return api.NewError(http.StatusConflict, "local_config_server_conflict", "Change the active daemon to the local daemon before linking.", "", nil)
+		}
+	}
+	return nil
 }
 
 func webProjectInitFieldsAllowed(in *api.InitProjectRequest) bool {
@@ -696,7 +774,7 @@ func resolveProject(ctx context.Context, store db.Storage, alias *api.AliasInput
 	}
 	disc, err := config.DiscoverPaths(abs)
 	if err != nil {
-		return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, projectDiscoveryError(err)
 	}
 
 	if body, ok, err := resolveByKataToml(ctx, store, disc); err != nil {
@@ -864,7 +942,7 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 		if errors.Is(err, config.ErrProjectConfigMissing) {
 			return nil, false, nil
 		}
-		return nil, false, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, false, projectConfigReadError(config.ProjectConfigFilename, err)
 	}
 	if body, ok, err := resolveByAliasIfAvailable(ctx, store, disc); err != nil {
 		return nil, false, err
@@ -873,7 +951,7 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 			return nil, false, api.NewError(500, "internal", "alias resolver returned no project", "", nil)
 		}
 		if cfgFile.Project.Name != "" && body.Project.Name != cfgFile.Project.Name {
-			if err := config.WriteProjectConfig(disc.WorkspaceRoot, body.Project.Name); err != nil {
+			if err := config.RepairProjectConfig(disc.WorkspaceRoot, body.Project.Name); err != nil {
 				return nil, false, internalAPIError(err)
 			}
 		}
@@ -971,6 +1049,21 @@ func aliasWorkspaceRoot(disc config.DiscoveredPaths) string {
 	return disc.WorkspaceRoot
 }
 
+func checkWebProjectConfigLink(ctx context.Context, root string) error {
+	principal, ok := PrincipalFromContext(ctx)
+	if !ok || principal.Kind != PrincipalWebLocal {
+		return nil
+	}
+	linked, err := fslink.IsLink(filepath.Join(root, config.ProjectConfigFilename))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return internalAPIError(err)
+	}
+	if linked {
+		return api.NewError(409, "project_binding_conflict", ".kata.toml cannot be a symbolic link", "", nil)
+	}
+	return nil
+}
+
 func initProject(
 	ctx context.Context, store db.Storage, req *api.InitProjectRequest, actor string,
 ) (*api.ProjectResolveBody, projectInitMutation, bool, error) {
@@ -987,7 +1080,15 @@ func initProject(
 	}
 	disc, err := config.DiscoverPaths(abs)
 	if err != nil {
-		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, projectInitMutation{}, false, projectDiscoveryError(err)
+	}
+	if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+		if err := checkWebLocalServerConfig(ctx, abs, disc); err != nil {
+			return nil, projectInitMutation{}, false, err
+		}
+	}
+	if err := checkWebProjectConfigLink(ctx, config.WriteDestination(disc, abs)); err != nil {
+		return nil, projectInitMutation{}, false, err
 	}
 
 	tomlCfg, err := readWorkspaceConfig(disc)
@@ -1012,9 +1113,11 @@ func initProject(
 		return nil, projectInitMutation{}, false, api.NewError(400, "validation", err.Error(), "", nil)
 	}
 	explicitName := strings.TrimSpace(req.Body.Name) != ""
+	principal, hasPrincipal := PrincipalFromContext(ctx)
+	keepWorkspaceName := hasPrincipal && principal.Kind == PrincipalWebLocal && tomlCfg != nil && strings.TrimSpace(tomlCfg.Project.Name) != ""
 	existingAlias, err := store.AliasByIdentity(ctx, aliasInfo.Identity)
 	if err == nil {
-		if !explicitName {
+		if !explicitName && !keepWorkspaceName {
 			if existingProject, err := store.ProjectByID(ctx, existingAlias.ProjectID); err == nil && existingProject.DeletedAt == nil {
 				name = existingProject.Name
 			}
@@ -1053,6 +1156,9 @@ func initProject(
 	dest := config.WriteDestination(disc, abs)
 	if tomlCfg == nil || tomlCfg.Project.Name != project.Name {
 		mutation.writeConfig = func() error {
+			if tomlCfg != nil && (!hasPrincipal || principal.Kind != PrincipalWebLocal) {
+				return config.RepairProjectConfig(dest, project.Name)
+			}
 			return config.WriteProjectConfig(dest, project.Name)
 		}
 	}
@@ -1138,7 +1244,7 @@ func readWorkspaceConfig(disc config.DiscoveredPaths) (*config.ProjectConfig, er
 		if errors.Is(err, config.ErrProjectConfigMissing) {
 			return nil, nil
 		}
-		return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		return nil, projectConfigReadError(config.ProjectConfigFilename, err)
 	}
 	return cfgFile, nil
 }
@@ -1147,8 +1253,11 @@ func pickInitName(ctx context.Context, req *api.InitProjectRequest, disc config.
 	choice, err := config.PickInitName(ctx, disc, tomlCfg, req.Body.Name, req.Body.Replace)
 	switch {
 	case errors.Is(err, config.ErrNameConflict):
-		return "", api.NewError(http.StatusConflict, "project_binding_conflict",
-			err.Error(), "pass replace=true to overwrite", nil)
+		hint := "pass replace=true to overwrite"
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+			hint = ""
+		}
+		return "", api.NewError(http.StatusConflict, "project_binding_conflict", err.Error(), hint, nil)
 	case errors.Is(err, config.ErrNoNameSource):
 		return "", api.NewError(400, "validation",
 			err.Error(), `pass name or run inside a workspace`, nil)

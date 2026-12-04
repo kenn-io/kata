@@ -401,7 +401,8 @@ type InitProjectRequest struct {
 type InitProjectResponse struct {
 	Body struct {
 		ProjectResolveBody
-		Created bool `json:"created"`
+		Created bool   `json:"created"`
+		Warning string `json:"warning,omitempty"`
 	}
 }
 

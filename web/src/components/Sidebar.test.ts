@@ -280,6 +280,19 @@ describe('Sidebar', () => {
     expect(onCreateProject).not.toHaveBeenCalled()
   })
 
+  it('offers Add repository under New project only when linking is available', async () => {
+    const view = renderSidebar()
+    expect(screen.queryByRole('button', { name: 'Add repository' })).toBeNull()
+
+    const onAddRepository = vi.fn()
+    await view.rerender({ onAddRepository })
+    const create = screen.getByRole('button', { name: 'New project' })
+    const add = screen.getByRole('button', { name: 'Add repository' })
+    expect(create.compareDocumentPosition(add)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await fireEvent.click(add)
+    expect(onAddRepository).toHaveBeenCalledOnce()
+  })
+
   it('discards its local draft when shared project creation ends', async () => {
     const view = renderSidebar({ creationIntent: 'task' })
     await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
