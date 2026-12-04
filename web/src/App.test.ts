@@ -2147,27 +2147,30 @@ describe('App', () => {
       return dialog
     }
 
-    it.each([false, true])('posts the browsed checkout to the projects endpoint (direct: %s)', async (direct) => {
-      const requests = stubLocalDaemon(
-        () => Response.json({ project: linkedProject, alias: {}, created: true }),
-        { direct },
-      )
+    it.each([false, true])(
+      'posts the browsed checkout to the projects endpoint (direct: %s)',
+      async (direct) => {
+        const requests = stubLocalDaemon(
+          () => Response.json({ project: linkedProject, alias: {}, created: true }),
+          { direct },
+        )
 
-      await linkFromEmptyState()
+        await linkFromEmptyState()
 
-      const init = requests.find(
-        (request) => request.method === 'POST' && request.url.includes('/projects'),
-      )!
-      expect(new URL(init.url).pathname).toBe('/api/v1/projects')
-      expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
-      const body = (await init.json()) as Record<string, unknown>
-      expect(body.start_path).toBe('/example/workspace/repo')
-      if (direct) {
-        const roster = requests.find((request) => request.url.includes('/ui/daemons'))!
-        expect(roster.headers.has('X-Kata-Web-Daemon')).toBe(false)
-        expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
-      }
-    })
+        const init = requests.find(
+          (request) => request.method === 'POST' && request.url.includes('/projects'),
+        )!
+        expect(new URL(init.url).pathname).toBe('/api/v1/projects')
+        expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
+        const body = (await init.json()) as Record<string, unknown>
+        expect(body.start_path).toBe('/example/workspace/repo')
+        if (direct) {
+          const roster = requests.find((request) => request.url.includes('/ui/daemons'))!
+          expect(roster.headers.has('X-Kata-Web-Daemon')).toBe(false)
+          expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
+        }
+      },
+    )
 
     it.each([
       ['the roster disallows linking', { linkingAllowed: false }],
