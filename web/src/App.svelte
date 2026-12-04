@@ -697,8 +697,12 @@
 
   // The daemon switcher refuses folder paths, so linking goes to the page's
   // own daemon; the button is offered only when that daemon is the active one.
-  async function linkRepository(path: string, name?: string): Promise<string> {
+  async function linkRepository(
+    path: string,
+    name?: string,
+  ): Promise<{ projectUID: string; warning?: string }> {
     let linked: ProjectOut | undefined
+    let warning: string | undefined
     const accepted = await runMutation({}, async (context) => {
       const body = context.body({ start_path: path, ...(name ? { name } : {}) }, requestActor)
       const result = await orvalFetch<initProjectResponse>(
@@ -710,13 +714,16 @@
         },
         searchSettingsPostFetch,
       )
-      if (result.status === 200) linked = result.data.project
+      if (result.status === 200) {
+        linked = result.data.project
+        warning = result.data.warning || undefined
+      }
       return result
     })
     if (!accepted || !linked) {
       throw new Error(mutationMessage(mutationState) ?? 'Could not link this repository.')
     }
-    return linked.uid
+    return { projectUID: linked.uid, ...(warning ? { warning } : {}) }
   }
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
     context.headers.set('If-Match', `"rev-${project.revision}"`)

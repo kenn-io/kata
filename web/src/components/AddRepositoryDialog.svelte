@@ -150,7 +150,7 @@
         >{#each projects as project (project.uid)}<option value={project.name}
           ></option>{/each}</datalist
       >
-      <p class="repo-help">Required if the folder has no Git repository or existing project.</p>
+      <p class="repo-help">Optional when Kata can infer a project name.</p>
     </div>
     {#if linkError}<p class="repo-error" role="alert">{linkError}</p>{/if}
   </div>

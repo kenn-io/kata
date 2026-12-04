@@ -339,7 +339,7 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
 		nested := filepath.Join(checkout, "nested")
 		selected := filepath.Join(nested, "child")
-		require.NoError(t, os.MkdirAll(selected, 0o755))
+		require.NoError(t, os.MkdirAll(selected, 0o755)) //nolint:gosec // The path is a temporary test fixture.
 		original := []byte("version = 1\n[server]\ndaemon = \"remote\"\n")
 		local := filepath.Join(nested, config.LocalConfigFilename)
 		require.NoError(t, os.WriteFile(local, original, 0o600))

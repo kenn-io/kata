@@ -29,7 +29,7 @@ func initLocalDiscoveryGitRepo(t *testing.T) string {
 
 func writeLocalDiscoveryWorkspace(t *testing.T, dir string) {
 	t.Helper()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte("version = 1\n[project]\nname = \"test\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.toml"), []byte("version = 1\n[project]\nname = \"test\"\n"), 0o644)) //nolint:gosec // Fixture matches the project config file mode.
 }
 
 // TestLocalConfigTracked_CaseVariantCommittedRefused hardens the provenance

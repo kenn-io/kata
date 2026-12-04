@@ -53,7 +53,7 @@ describe('AddRepositoryDialog', () => {
     expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined)
     const name = screen.getByRole('combobox', { name: 'Project' })
     expect(name.getAttribute('placeholder')).toBe('Project name')
-    expect(screen.getByText('Required if the folder has no Git repository or existing project.')).toBeTruthy()
+    expect(screen.getByText('Optional when Kata can infer a project name.')).toBeTruthy()
     await fireEvent.input(name, { target: { value: 'Inbox' } })
     await fireEvent.click(link)
     expect(onLink).toHaveBeenLastCalledWith('/example/workspace/example-repo', 'Inbox')
@@ -79,16 +79,21 @@ describe('AddRepositoryDialog', () => {
     await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
   })
   it('resolves a home-relative path before linking', async () => {
-    const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> =>
-      path === '~/example-repo'
-        ? { path: '/example/workspace/example-repo', folders: [] }
-        : folders[path ?? '/example/workspace']!,
+    const onListFolders = vi.fn(
+      async (path?: string): Promise<UIFoldersResponseBody> =>
+        path === '~/example-repo'
+          ? { path: '/example/workspace/example-repo', folders: [] }
+          : folders[path ?? '/example/workspace']!,
     )
     const { onLink } = setup(undefined, onListFolders)
     await screen.findByRole('button', { name: 'example-repo' })
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), { target: { value: '~/example-repo' } })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), {
+      target: { value: '~/example-repo' },
+    })
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
-    await waitFor(() => expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined))
+    await waitFor(() =>
+      expect(onLink).toHaveBeenCalledWith('/example/workspace/example-repo', undefined),
+    )
   })
   it('keeps an error in the dialog', async () => {
     setup(

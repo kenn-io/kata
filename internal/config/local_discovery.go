@@ -231,9 +231,9 @@ func localConfigTrackState(ctx context.Context, root string) (tracked, determine
 		// Compare the basename (git always separates with "/") so a
 		// committed override is recognized regardless of the printed form;
 		// rejecting slashed entries would miss it and honor the redirect.
-		name := entry
-		if i := strings.LastIndex(entry, "/"); i >= 0 {
-			name = entry[i+1:]
+		_, name, ok := strings.CutLast(entry, "/")
+		if !ok {
+			name = entry
 		}
 		if strings.EqualFold(name, LocalConfigFilename) {
 			return true, true
