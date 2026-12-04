@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -25,7 +26,7 @@ func newPurgeCmd() *cobra.Command {
 for this exact ref.`,
 		Example: `  kata purge example-project#abc4 --force --confirm "PURGE example-project#abc4" --reason "user asked to remove leaked secret"`,
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			if !force {
 				return &cliError{
 					Message: "purge requires --force; this is irreversible",
@@ -33,29 +34,23 @@ for this exact ref.`,
 					Kind:    kindValidation, ExitCode: ExitValidation,
 				}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
 			// Resolve to the qualified display form so X-Kata-Confirm
 			// works whether the user passed a ULID or a short_id.
-			requestedProject := issue.ProjectName
-			issue, err = hydrateRefWithQualified(ctx, baseURL, pid, issue, true)
+			issue, err := hydrateRefWithQualified(c.api.ctx, c.api.baseURL, c.projectID, c.ref, true)
 			if err != nil {
 				return err
 			}
 			expected := fmt.Sprintf("PURGE %s", issue.QualifiedID)
-			confirm, err = resolveConfirm(cmd, confirm, expected,
+			confirm, err = resolveConfirm(c.cmd, confirm, expected,
 				fmt.Sprintf("Type %q to confirm: ", expected))
 			if err != nil {
 				return err
 			}
-			var extra map[string]any
-			if reason != "" {
-				extra = map[string]any{"reason": reason}
-			}
-			return runDestructive(ctx, cmd, baseURL, pid, issue.RefForAPI, issue.QualifiedID, requestedProject, "purge", confirm, extra)
-		},
+			return runDestructive(c, issue, "purge", confirm, reason)
+		}),
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "required to perform the purge")
 	cmd.Flags().StringVar(&confirm, "confirm", "", `exact confirmation string ("PURGE <qualified-id>")`)

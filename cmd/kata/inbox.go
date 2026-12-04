@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -13,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -47,6 +47,7 @@ func newInboxCmd() *cobra.Command {
 	var recipient string
 	var contextOutput bool
 	var allProjects bool
+	var forUser string
 	cmd := &cobra.Command{
 		Use:   "inbox",
 		Short: "list attention requests for an address (actor or actor/teammate)",
@@ -65,7 +66,7 @@ broadcast=true marks a notify --broadcast.`,
   kata inbox --for coordinator --all --agent
   kata inbox --for coordinator/teammate-1 --context`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if allProjects && (cmd.Root().PersistentFlags().Changed("project") || cmd.Root().PersistentFlags().Changed("workspace")) {
 				return &cliError{Message: "--all conflicts with --project and --workspace", Kind: kindUsage, ExitCode: ExitUsage}
 			}
@@ -76,23 +77,27 @@ broadcast=true marks a notify --broadcast.`,
 			if !cmd.Flags().Changed("for") {
 				rawRecipient = os.Getenv("KATA_INBOX_USER")
 			}
-			forUser, recipientErr := normalizeNotificationRecipient(rawRecipient)
+			var recipientErr error
+			forUser, recipientErr = normalizeNotificationRecipient(rawRecipient)
 			if recipientErr != nil {
 				if strings.TrimSpace(rawRecipient) == "" {
 					return notificationValidationError("inbox recipient is required: pass --for or set KATA_INBOX_USER")
 				}
 				return recipientErr
 			}
-			requests, err := loadInbox(cmd, forUser, allProjects)
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c daemonCall) error {
+			requests, err := loadInbox(c, forUser, allProjects)
 			if err != nil {
 				return err
 			}
 			if contextOutput {
-				_, err = fmt.Fprint(cmd.OutOrStdout(), renderInboxContext(forUser, requests, allProjects))
+				_, err = fmt.Fprint(c.cmd.OutOrStdout(), renderInboxContext(forUser, requests, allProjects))
 				return err
 			}
-			return printInbox(cmd, forUser, requests, allProjects)
-		},
+			return printInbox(c.cmd, forUser, requests, allProjects)
+		}),
 	}
 	cmd.Flags().StringVar(&recipient, "for", "", "teammate whose attention requests to list (or KATA_INBOX_USER)")
 	cmd.Flags().BoolVar(&contextOutput, "context", false, "emit bounded context for an agent harness")
@@ -100,21 +105,9 @@ broadcast=true marks a notify --broadcast.`,
 	return cmd
 }
 
-func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxRequest, error) {
-	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
-	if err != nil {
-		return nil, err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return nil, err
-	}
+func loadInbox(c daemonCall, recipient string, allProjects bool) ([]inboxRequest, error) {
+	cmd, ctx, baseURL, client, apiClient := c.cmd, c.api.ctx, c.api.baseURL, c.api.client, c.client
 	key := notificationMetadataKey(recipient)
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return nil, err
-	}
 	var body []byte
 	if allProjects {
 		if err := requireDaemonAPIVersion(ctx, client, baseURL,
@@ -132,11 +125,11 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 		}
 		body = response.Body
 	} else {
-		start, err := resolveStartPath(flags.Workspace)
+		start, err := resolveStartPath(c.flags.Workspace)
 		if err != nil {
 			return nil, err
 		}
-		pid, err := resolveProjectID(ctx, baseURL, start)
+		pid, _, err := resolveProjectIDAndNameWithClient(c.api, start)
 		if err != nil {
 			return nil, err
 		}

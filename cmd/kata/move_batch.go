@@ -125,7 +125,7 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	if len(rows) == 0 {
 		return printMoveBatch(cmd, results)
 	}
-	comment, handle, err := prepareFollowupComment(cmd)
+	comment, err := newFollowupComment(cmd)
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
@@ -135,6 +135,9 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	}
 	bareProject := strings.TrimSpace(flags.Project)
 	a, err := dialDaemon(cmd.Context())
+	if err == nil {
+		err = preflightCommentTeammate(a, comment.teammate)
+	}
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
@@ -176,7 +179,7 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 			moveBatchOne(a, client, prepared[i], &results[i], actor, subtreeSupported, &halt)
 		}
 	})
-	commentErrs := postMoveBatchComments(cmd, a, results, actor, comment, handle)
+	commentErrs := postMoveBatchComments(cmd, a, results, actor, comment.body, comment.teammate)
 	printErr := printMoveBatch(cmd, results)
 	summary := summarizeMoveBatch(results)
 	summaryShown := summary.Unattempted > 0 && printErr == nil && currentOutputMode() == outputHuman

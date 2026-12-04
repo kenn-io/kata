@@ -6,8 +6,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/spf13/cobra"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -55,20 +53,8 @@ func (o readyOptions) validate() error {
 	return nil
 }
 
-func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
-	if err := o.validate(); err != nil {
-		return readyResultForCLI{}, err
-	}
-
-	ctx := cmd.Context()
-	ctx, baseURL, err := ensureDaemonContext(ctx)
-	if err != nil {
-		return readyResultForCLI{}, err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return readyResultForCLI{}, err
-	}
+func (o readyOptions) fetch(c daemonCall) (readyResultForCLI, error) {
+	ctx, baseURL, client := c.api.ctx, c.api.baseURL, c.api.client
 	if o.PriorityFirst {
 		if err := requireDaemonAPIVersion(ctx, client, baseURL,
 			apiVersionReadyPrioritySort, "priority-ordered ready"); err != nil {
@@ -87,10 +73,7 @@ func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
 		}
 	}
 
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return readyResultForCLI{}, err
-	}
+	apiClient := c.client
 	params := &generated.ReadyIssuesQuery{Label: o.Labels, ExcludeLabel: o.NoLabels}
 	if o.PriorityFirst {
 		params.Sort = new(generated.Priority)
@@ -119,11 +102,11 @@ func (o readyOptions) fetch(cmd *cobra.Command) (readyResultForCLI, error) {
 		}
 		return decodeReadyResult(response.Body)
 	}
-	start, err := resolveStartPath(flags.Workspace)
+	start, err := resolveStartPath(c.flags.Workspace)
 	if err != nil {
 		return readyResultForCLI{}, err
 	}
-	projectID, err := resolveProjectID(ctx, baseURL, start)
+	projectID, _, err := resolveProjectIDAndNameWithClient(c.api, start)
 	if err != nil {
 		return readyResultForCLI{}, err
 	}

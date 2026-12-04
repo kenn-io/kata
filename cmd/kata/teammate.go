@@ -22,29 +22,20 @@ func resolveTeammate(cmd *cobra.Command) (string, error) {
 	return value, nil
 }
 
-func preflightCommentTeammate(cmd *cobra.Command, handle string) error {
+func preflightCommentTeammate(a daemonAPI, handle string) error {
 	if handle == "" {
 		return nil
-	}
-	a, err := dialDaemon(cmd.Context())
-	if err != nil {
-		return err
 	}
 	return requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, "0.18.0", "comment teammate attribution")
 }
 
-// Resolve once before the primary mutation, preserving attribution on retries.
-func prepareFollowupComment(cmd *cobra.Command) (string, string, error) {
+// newFollowupComment validates --comment and its teammate once, before the
+// primary mutation, so retries keep the same attribution.
+func newFollowupComment(cmd *cobra.Command) (followupComment, error) {
 	body, err := commentFromFlag(cmd)
 	if err != nil || body == "" {
-		return body, "", err
+		return followupComment{body: body}, err
 	}
-	handle, err := resolveTeammate(cmd)
-	if err != nil {
-		return "", "", err
-	}
-	if err := preflightCommentTeammate(cmd, handle); err != nil {
-		return "", "", err
-	}
-	return body, handle, nil
+	teammate, err := resolveTeammate(cmd)
+	return followupComment{body: body, teammate: teammate}, err
 }

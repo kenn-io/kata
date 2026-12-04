@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 
@@ -13,12 +14,12 @@ func newDeadlineCmd() *cobra.Command {
 		Use:   "deadline <issue-ref> <date-or-time|->",
 		Short: "set or clear a due date (does not hide from ready)",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := validateMetaIfMatchFlag(cmd, ifMatch); err != nil {
-				return err
-			}
-			return runPlanningDate(cmd, args, "deadline_on", ifMatch)
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			return validateMetaIfMatchFlag(cmd, ifMatch)
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runPlanningDate(c, "deadline_on", ifMatch)
+		}),
 	}
 	cmd.Flags().StringVar(&ifMatch, "if-match", "", "expected issue revision (N or rev-N)")
 	cmd.Long = `Set deadline_on. A deadline does not park the issue; use kata schedule for that.
@@ -49,9 +50,17 @@ func newScheduleCmd() *cobra.Command {
 				if len(args) != 2 {
 					return scheduleRepeatUsage("kata schedule needs <issue-ref> and <date-or-time|->")
 				}
-				return runPlanningDate(cmd, args, "scheduled_on", ifMatch)
+				return oneShot(func(_ context.Context, c issueCall) error {
+					return runPlanningDate(c, "scheduled_on", ifMatch)
+				})(cmd, args)
 			}
-			return runScheduleRepeat(cmd, args, scheduleRepeatOptions{Rule: repeat, Timezone: timezone, IfMatch: ifMatch})
+			opts := scheduleRepeatOptions{Rule: repeat, Timezone: timezone, IfMatch: ifMatch}
+			if err := opts.validate(len(args)); err != nil {
+				return err
+			}
+			return oneShot(func(_ context.Context, c issueCall) error {
+				return runScheduleRepeat(c, opts)
+			})(cmd, args)
 		},
 		Long: `Set scheduled_on. Until that time the issue is left out of kata ready and
 kata next. "-" clears it. For no date at all: kata meta set <ref> someday
@@ -88,16 +97,16 @@ refused: closing it as done would pause the job. Use kata cron job create
 	return cmd
 }
 
-func runPlanningDate(cmd *cobra.Command, args []string, metadataKey, ifMatch string) error {
+func runPlanningDate(c issueCall, metadataKey, ifMatch string) error {
 	value := jsontext.Value("null")
 	verb := "unset"
-	if args[1] != "-" {
-		encoded, err := json.Marshal(args[1])
+	if c.args[1] != "-" {
+		encoded, err := json.Marshal(c.args[1])
 		if err != nil {
 			return err
 		}
 		value = encoded
 		verb = "set"
 	}
-	return runMetaPatch(cmd, args[0], metadataKey, value, ifMatch, verb)
+	return runMetaPatch(c, metadataKey, value, ifMatch, verb, nil)
 }

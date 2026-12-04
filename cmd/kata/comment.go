@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"fmt"
 	"io"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -18,6 +18,7 @@ func newCommentCmd() *cobra.Command {
 	var reply, confirm, refute, supersede, idempotencyKey string
 	var force bool
 	var unsupportedRelationships commentRelationshipFlags
+	var replyTo, kind, body, handle string
 	cmd := &cobra.Command{
 		Use:   "comment <issue-ref>",
 		Short: "append a comment to an issue",
@@ -55,12 +56,11 @@ work.attention_msg, and add the needs-review label.`,
 	_ = cmd.Flags().MarkHidden("blocked-by")
 	_ = cmd.Flags().MarkHidden("related")
 
-	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) (err error) {
 		if err := unsupportedRelationships.err(cmd, args[0]); err != nil {
 			return err
 		}
-		replyTo, kind := "", ""
+		replyTo, kind = "", ""
 		for _, link := range []struct{ ref, kind string }{{reply, "reply"}, {confirm, "confirm"}, {refute, "refute"}, {supersede, "supersede"}} {
 			if cmd.Flags().Changed(link.kind) {
 				if strings.TrimSpace(link.ref) == "" {
@@ -69,35 +69,25 @@ work.attention_msg, and add the needs-review label.`,
 				replyTo, kind = link.ref, link.kind
 			}
 		}
-		if replyTo != "" || force {
-			a, err := dialDaemon(cmd.Context())
-			if err != nil {
-				return err
-			}
-			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCommentLinks, "typed comment replies"); err != nil {
-				return err
-			}
-		}
 		src.BodySet = cmd.Flags().Changed("body")
 		src.FileSet = cmd.Flags().Changed("body-file")
-
-		body, err := resolveCommentBody(cmd, src)
-		if err != nil {
+		if body, err = resolveCommentBody(cmd, src); err != nil {
 			return err
 		}
-		handle, err := resolveTeammate(cmd)
-		if err != nil {
+		handle, err = resolveTeammate(cmd)
+		return err
+	}
+	cmd.RunE = oneShot(func(_ context.Context, c mutationCall) error {
+		project, issue := c.project, c.ref
+		if replyTo != "" || force {
+			if err := requireDaemonAPIVersion(c.api.ctx, c.api.client, c.api.baseURL, apiVersionCommentLinks, "typed comment replies"); err != nil {
+				return err
+			}
+		}
+		if err := preflightCommentTeammate(c.api, handle); err != nil {
 			return err
 		}
-		if err := preflightCommentTeammate(cmd, handle); err != nil {
-			return err
-		}
-		project, issue, err := prepareIssueMutation(cmd, args[0], false)
-		if err != nil {
-			return err
-		}
-		actor, _ := resolveActor(project.api.ctx, flags.As, nil)
-		payload := &generated.CreateCommentBody{Actor: &actor, Body: body}
+		payload := &generated.CreateCommentBody{Actor: &c.actor, Body: body}
 		if replyTo != "" {
 			payload.ReplyTo = &replyTo
 			replyKind := generated.CommentRequestBodyKind(kind)
@@ -125,31 +115,32 @@ work.attention_msg, and add the needs-review label.`,
 		if err != nil {
 			return err
 		}
-		switch currentOutputMode() {
+		switch c.mode {
 		case outputJSON:
 			var buf bytes.Buffer
 			if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
 				return err
 			}
-			_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
+			_, err := fmt.Fprint(c.cmd.OutOrStdout(), buf.String())
 			return err
 		case outputAgent:
-			return printAgentMutation(cmd, "comment", bs, project.name, func(w io.Writer, _ agentIssueMutation) error {
+			return printAgentMutation(c.cmd, "comment", bs, project.name, func(w io.Writer, _ agentIssueMutation) error {
 				return writeAgentField(w, "Comment", "appended")
 			})
 		}
-		if !flags.Quiet {
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), "comment appended")
+		if !c.flags.Quiet {
+			_, err = fmt.Fprintln(c.cmd.OutOrStdout(), "comment appended")
 			return err
 		}
 		return nil
-	}
+	})
 	cmd.AddCommand(newCommentEditCmd())
 	return cmd
 }
 
 func newCommentEditCmd() *cobra.Command {
 	var src BodySources
+	var body string
 	cmd := &cobra.Command{
 		Use:   "edit <issue-ref> <comment-uid>",
 		Short: "edit a comment body",
@@ -158,33 +149,21 @@ func newCommentEditCmd() *cobra.Command {
 	Corrected repro steps: run ` + "`make test`" + ` twice.
 	EOF`,
 		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(cmd *cobra.Command, args []string) (err error) {
 			src.BodySet = cmd.Flags().Changed("body")
 			src.FileSet = cmd.Flags().Changed("body-file")
-			body, err := resolveCommentBody(cmd, src)
-			if err != nil {
+			if body, err = resolveCommentBody(cmd, src); err != nil {
 				return err
 			}
-			commentRef := strings.TrimSpace(args[1])
-			if commentRef == "" {
+			if strings.TrimSpace(args[1]) == "" {
 				return &cliError{Message: "comment uid is required", Kind: kindValidation, ExitCode: ExitValidation}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.EditCommentWithResponse(ctx, &generated.EditCommentRequestOptions{
-				PathParams: &generated.EditCommentPath{ProjectID: pid, Ref: issue.RefForAPI, CommentRef: commentRef},
-				Body:       &generated.EditCommentBody{Actor: actor, Body: body},
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			response, callErr := c.client.EditCommentWithResponse(c.api.ctx, &generated.EditCommentRequestOptions{
+				PathParams: &generated.EditCommentPath{ProjectID: c.projectID, Ref: c.ref.RefForAPI, CommentRef: strings.TrimSpace(c.args[1])},
+				Body:       &generated.EditCommentBody{Actor: c.actor, Body: body},
 			})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -193,25 +172,25 @@ func newCommentEditCmd() *cobra.Command {
 				return err
 			}
 			bs := response.Body
-			switch currentOutputMode() {
+			switch c.mode {
 			case outputJSON:
 				var buf bytes.Buffer
 				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
 					return err
 				}
-				_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
+				_, err := fmt.Fprint(c.cmd.OutOrStdout(), buf.String())
 				return err
 			case outputAgent:
-				return printAgentMutation(cmd, "comment", bs, issue.ProjectName, func(w io.Writer, _ agentIssueMutation) error {
+				return printAgentMutation(c.cmd, "comment", bs, c.ref.ProjectName, func(w io.Writer, _ agentIssueMutation) error {
 					return writeAgentField(w, "Comment", "edited")
 				})
 			}
-			if !flags.Quiet {
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), "comment edited")
+			if !c.flags.Quiet {
+				_, err := fmt.Fprintln(c.cmd.OutOrStdout(), "comment edited")
 				return err
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVarP(&src.Body, "body", "m", "", "comment body")
 	cmd.Flags().StringVar(&src.File, "body-file", "", "read body from file")

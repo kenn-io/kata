@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -32,7 +31,7 @@ non-interactive calls, --confirm "DELETE <qualified-id>". Agents: only when
 the user asked for this exact issue.`,
 		Example: `  kata delete example-project#abc4 --force --confirm "DELETE example-project#abc4" --agent`,
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			if !force {
 				return &cliError{
 					Message: "deletion requires --force; use `kata restore` to undo if you change your mind",
@@ -40,37 +39,29 @@ the user asked for this exact issue.`,
 					Kind:    kindValidation, ExitCode: ExitValidation,
 				}
 			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
 			// Resolve the issue's display short_id so the X-Kata-Confirm
 			// header carries the daemon-expected "<project>#<short_id>"
 			// form even when the user passed a ULID.
-			requestedProject := issue.ProjectName
-			issue, err = hydrateRefWithQualified(ctx, baseURL, pid, issue, false)
+			issue, err := hydrateRefWithQualified(c.api.ctx, c.api.baseURL, c.projectID, c.ref, false)
 			if err != nil {
 				return err
 			}
-			var extra map[string]any
 			if reason != "" {
-				client, err := httpClientFor(ctx, baseURL)
-				if err != nil {
+				if err := requireDaemonAPIVersion(c.api.ctx, c.api.client, c.api.baseURL, apiVersionDeleteReason, "delete --reason"); err != nil {
 					return err
 				}
-				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionDeleteReason, "delete --reason"); err != nil {
-					return err
-				}
-				extra = map[string]any{"reason": reason}
 			}
 			expected := fmt.Sprintf("DELETE %s", issue.QualifiedID)
-			confirm, err = resolveConfirm(cmd, confirm, expected,
+			confirm, err = resolveConfirm(c.cmd, confirm, expected,
 				fmt.Sprintf("Type %q to confirm: ", expected))
 			if err != nil {
 				return err
 			}
-			return runDestructive(ctx, cmd, baseURL, pid, issue.RefForAPI, issue.QualifiedID, requestedProject, "delete", confirm, extra)
-		},
+			return runDestructive(c, issue, "delete", confirm, reason)
+		}),
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "required to perform the soft delete")
 	cmd.Flags().StringVar(&confirm, "confirm", "", `exact confirmation string ("DELETE <qualified-id>")`)
@@ -119,29 +110,20 @@ func resolveConfirm(cmd *cobra.Command, flagVal, expected, prompt string) (strin
 // (`kata restore other#abc4`) that resolves against the right project
 // regardless of the caller's workspace binding.
 //
-// pid and baseURL come from the caller's resolveIssueRefForCommand chain so
-// a qualified ref (`other#abc4` from a workspace bound to a different
-// project) targets the project the ref names rather than the workspace's
-// project.
-func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, pathRef, displayRef, requestedProject, verb, confirm string,
-	extraBody map[string]any) error {
-	actor, _ := resolveActor(ctx, flags.As, nil)
-	body := &generated.DestructiveActionRequestBody{Actor: actor}
-	if reason, ok := extraBody["reason"].(string); ok {
+// The project ID comes from the call's issue resolution, so a qualified ref
+// (`other#abc4` from a workspace bound to a different project) targets the
+// project the ref names rather than the workspace's project. issue carries
+// the qualified display form; an empty reason is not sent.
+func runDestructive(c issueCall, issue resolvedIssueRef, verb, confirm, reason string) error {
+	ctx, pid, pathRef := c.api.ctx, c.projectID, issue.RefForAPI
+	body := &generated.DestructiveActionRequestBody{Actor: c.actor}
+	if reason != "" {
 		body.Reason = &reason
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
 	}
 	var bs []byte
 	switch verb {
 	case "delete":
-		response, callErr := apiClient.DeleteIssueWithResponse(ctx, &generated.DeleteIssueRequestOptions{
+		response, callErr := c.client.DeleteIssueWithResponse(ctx, &generated.DeleteIssueRequestOptions{
 			PathParams: &generated.DeleteIssuePath{ProjectID: pid, Ref: pathRef}, Body: body,
 			Header: &generated.DeleteIssueHeaders{XKataConfirm: &confirm},
 		})
@@ -153,7 +135,7 @@ func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid
 		}
 		bs = response.Body
 	case "purge":
-		response, callErr := apiClient.PurgeIssueWithResponse(ctx, &generated.PurgeIssueRequestOptions{
+		response, callErr := c.client.PurgeIssueWithResponse(ctx, &generated.PurgeIssueRequestOptions{
 			PathParams: &generated.PurgeIssuePath{ProjectID: pid, Ref: pathRef}, Body: body,
 			Header: &generated.PurgeIssueHeaders{XKataConfirm: &confirm},
 		})
@@ -167,7 +149,7 @@ func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid
 	default:
 		return fmt.Errorf("unknown destructive action %q", verb)
 	}
-	return printDestructive(cmd, displayRef, requestedProject, verb, bs)
+	return printDestructive(c.cmd, issue.QualifiedID, c.ref.ProjectName, verb, bs)
 }
 
 // printDestructive renders the destructive-action response in the active

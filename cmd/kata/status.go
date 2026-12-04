@@ -51,21 +51,12 @@ Use it before claim or unassign; kata show's "by <name>" line is the author,
 not the owner. Schedules, someday, and blockers appear in kata show.`,
 		Example: `  kata status abc4 --agent`,
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runIssueStatus(cmd, args[0])
-		},
+		RunE: oneShot(runIssueStatus),
 	}
 }
 
-func runIssueStatus(cmd *cobra.Command, issueRef string) error {
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, issueRef)
-	if err != nil {
-		return err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
+func runIssueStatus(_ context.Context, c issueCall) error {
+	ctx, baseURL, client, pid, ref := c.api.ctx, c.api.baseURL, c.api.client, c.projectID, c.ref
 
 	_, body, err := fetchMetaIssue(ctx, client, baseURL, pid, ref.RefForAPI)
 	if err != nil {
@@ -80,7 +71,7 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 		return err
 	}
 
-	actor, source := resolveActor(ctx, flags.As, nil)
+	actor, source := resolveActor(ctx, c.flags.As, nil)
 	if instance.Auth.Actor != "" {
 		actor = instance.Auth.Actor
 		source = "daemon"
@@ -98,7 +89,7 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 	if err != nil {
 		return err
 	}
-	if currentOutputMode() == outputJSON && displayProject != "" {
+	if c.mode == outputJSON && displayProject != "" {
 		// JSON callers combine the current project and bare short ID. When
 		// the project lookup fails, displayRef instead retains the stable UID.
 		displayRef = show.Issue.ShortID
@@ -124,7 +115,7 @@ func runIssueStatus(cmd *cobra.Command, issueRef string) error {
 		projection.LeaseKind = show.Lease.ClaimKind
 		projection.ExpiresAt = show.Lease.ExpiresAt
 	}
-	return printIssueStatus(cmd, projection)
+	return printIssueStatus(c.cmd, projection)
 }
 
 func getInstanceStatus(ctx context.Context, client *http.Client, baseURL string, out any) error {

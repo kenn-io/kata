@@ -44,6 +44,8 @@ func newMetaSetCmd() *cobra.Command {
 	var ifMatch string
 	var ifValue string
 	var ifAbsent bool
+	var value jsontext.Value
+	var guard *metaPatchGuard
 	cmd := &cobra.Command{
 		Use:   "set <ref> <key> <value>",
 		Short: "set one metadata key",
@@ -54,20 +56,21 @@ See kata meta --help for the keys agents use.`,
   kata meta set abc4 work.attention_msg "waiting on schema review" --agent
   kata meta set abc4 someday true --json-value --agent`,
 		Args: cobra.ExactArgs(3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			value, err := parseMetaSetValue(args[1], args[2], jsonValue)
-			if err != nil {
+		PreRunE: func(cmd *cobra.Command, args []string) (err error) {
+			if value, err = parseMetaSetValue(args[1], args[2], jsonValue); err != nil {
 				return err
 			}
 			if err := validateMetaIfMatchFlag(cmd, ifMatch); err != nil {
 				return err
 			}
-			guard, err := metaSetGuardFromFlags(cmd, args[1], ifValue, ifAbsent, jsonValue)
-			if err != nil {
+			if guard, err = metaSetGuardFromFlags(cmd, args[1], ifValue, ifAbsent, jsonValue); err != nil {
 				return err
 			}
-			return runMetaPatchGuarded(cmd, args[0], args[1], value, ifMatch, "set", guard)
+			return requireMetaKey(args[1])
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runMetaPatch(c, c.args[1], value, ifMatch, "set", guard)
+		}),
 	}
 	cmd.Flags().BoolVar(&jsonValue, "json-value", false, "treat value and --if-value as raw JSON")
 	cmd.Flags().StringVar(&ifMatch, "if-match", "", "expected issue revision (N or rev-N)")
@@ -80,22 +83,25 @@ func newMetaUnsetCmd() *cobra.Command {
 	var ifMatch string
 	var ifValue string
 	var jsonValue bool
+	var guard *metaPatchGuard
 	cmd := &cobra.Command{
 		Use:     "unset <ref> <key>",
 		Short:   "clear issue metadata",
 		Long:    `Remove one metadata key. Removing someday returns an issue to the ready queue when no other hold applies.`,
 		Example: `  kata meta unset abc4 someday --agent`,
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(cmd *cobra.Command, args []string) (err error) {
 			if err := validateMetaIfMatchFlag(cmd, ifMatch); err != nil {
 				return err
 			}
-			guard, err := metaUnsetGuardFromFlags(cmd, args[1], ifValue, jsonValue)
-			if err != nil {
+			if guard, err = metaUnsetGuardFromFlags(cmd, args[1], ifValue, jsonValue); err != nil {
 				return err
 			}
-			return runMetaPatchGuarded(cmd, args[0], args[1], jsontext.Value("null"), ifMatch, "unset", guard)
+			return requireMetaKey(args[1])
 		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			return runMetaPatch(c, c.args[1], jsontext.Value("null"), ifMatch, "unset", guard)
+		}),
 	}
 	cmd.Flags().StringVar(&ifMatch, "if-match", "", "expected issue revision (N or rev-N)")
 	cmd.Flags().StringVar(&ifValue, "if-value", "", "clear only when the key has this value")
@@ -110,30 +116,22 @@ func newMetaGetCmd() *cobra.Command {
 		Long:    `Read one metadata key, or omit the key to read all metadata. An unset key succeeds with an empty answer; a missing issue still fails as not found. See kata meta --help for the keys agents use.`,
 		Example: `  kata meta get abc4 work.attention --agent`,
 		Args:    cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
-			issue, err := fetchIssueMetadata(ctx, client, baseURL, pid, ref.RefForAPI)
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			issue, err := fetchIssueMetadata(c.api.ctx, c.api.client, c.api.baseURL, c.projectID, c.ref.RefForAPI)
 			if err != nil {
 				return err
 			}
 			key := ""
-			if len(args) == 2 {
-				key = args[1]
+			if len(c.args) == 2 {
+				key = c.args[1]
 			}
-			if currentOutputMode() == outputAgent || currentOutputMode() == outputJSON {
+			if c.mode == outputAgent || c.mode == outputJSON {
 				// Metadata-only responses omit stable identity. Retain the accepted
 				// input reference instead of rendering a potentially moved short ID.
-				issue.ShortID = textsafe.Line(strings.TrimSpace(args[0]))
+				issue.ShortID = textsafe.Line(strings.TrimSpace(c.args[0]))
 			}
-			return printMetaGet(cmd, issue, key)
-		},
+			return printMetaGet(c.cmd, issue, key)
+		}),
 	}
 }
 
@@ -323,28 +321,17 @@ func validateMetaIfMatchFlag(cmd *cobra.Command, ifMatch string) error {
 	return nil
 }
 
-func runMetaPatch(cmd *cobra.Command, rawRef, key string, value jsontext.Value, ifMatch, verb string) error {
-	return runMetaPatchGuarded(cmd, rawRef, key, value, ifMatch, verb, nil)
-}
-
-func runMetaPatchGuarded(
-	cmd *cobra.Command,
-	rawRef, key string,
-	value jsontext.Value,
-	ifMatch, verb string,
-	guard *metaPatchGuard,
-) error {
+func requireMetaKey(key string) error {
 	if strings.TrimSpace(key) == "" {
 		return &cliError{Message: "metadata key must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
 	}
-	ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, rawRef)
-	if err != nil {
-		return err
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+// runMetaPatch writes value under key on the issue c is bound to. A nil guard
+// writes unconditionally.
+func runMetaPatch(c issueCall, key string, value jsontext.Value, ifMatch, verb string, guard *metaPatchGuard) error {
+	ctx, pid, ref := c.api.ctx, c.projectID, c.ref
 	// Without --if-match the patch is deliberately unconditional:
 	// last-write-wins is the intended default for convention keys like
 	// work.attention, so no revision is fetched and no If-Match is sent.
@@ -359,8 +346,7 @@ func runMetaPatchGuarded(
 		}
 		options.Header = &generated.PatchIssueMetadataHeaders{IfMatch: &etag}
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
-	options.Body.Actor = &actor
+	options.Body.Actor = &c.actor
 	if guard != nil {
 		encoded, err := json.Marshal(guard)
 		if err != nil {
@@ -371,11 +357,7 @@ func runMetaPatchGuarded(
 			return err
 		}
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
-	}
-	response, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, options)
+	response, callErr := c.client.PatchIssueMetadataWithResponse(ctx, options)
 	if response == nil {
 		return callErr
 	}
@@ -385,8 +367,7 @@ func runMetaPatchGuarded(
 	if callErr != nil {
 		return callErr
 	}
-	bs := response.Body
-	return printMetaPatch(cmd, bs, verb, key, ref.ProjectName)
+	return printMetaPatch(c.cmd, response.Body, verb, key, ref.ProjectName)
 }
 
 func fetchIssueMetadata(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string) (metaIssueWire, error) {

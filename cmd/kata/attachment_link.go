@@ -17,9 +17,9 @@ import (
 func newAttachmentLinkCmd() *cobra.Command {
 	var version string
 	var reuseExisting bool
-	cmd := &cobra.Command{Use: "link <issue> <node-id|/path>", Short: "link an existing Docbank file version", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
-		input, err := parseDocbankSelector(args[1])
-		if err != nil {
+	var input generated.LinkAttachmentBody
+	cmd := &cobra.Command{Use: "link <issue> <node-id|/path>", Short: "link an existing Docbank file version", Args: cobra.ExactArgs(2), PreRunE: func(cmd *cobra.Command, args []string) (err error) {
+		if input, err = parseDocbankSelector(args[1]); err != nil {
 			return err
 		}
 		if cmd.Flags().Changed("version") {
@@ -29,11 +29,10 @@ func newAttachmentLinkCmd() *cobra.Command {
 			}
 			input.VersionID = &id
 		}
-		ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
-		if err != nil {
-			return err
-		}
-		hc, err := longRunningClientFor(ctx, base)
+		return nil
+	}, RunE: oneShot(func(_ context.Context, c issueCall) error {
+		cmd, ctx, base := c.cmd, c.api.ctx, c.api.baseURL
+		hc, err := longRunningClientForResolved(ctx, c.api.resolved)
 		if err != nil {
 			return err
 		}
@@ -45,21 +44,20 @@ func newAttachmentLinkCmd() *cobra.Command {
 		if err := requireDaemonAPIVersion(ctx, hc, base, versionFloor, feature); err != nil {
 			return err
 		}
-		actor, _ := resolveActor(ctx, flags.As, nil)
-		input.Actor = &actor
-		out, err := linkAttachmentCLI(ctx, hc, base, pid, ref.RefForAPI, input)
+		input.Actor = &c.actor
+		out, err := linkAttachmentCLI(ctx, hc, base, c.projectID, c.ref.RefForAPI, input)
 		if err != nil {
 			return err
 		}
-		if currentOutputMode() == outputJSON {
+		if c.mode == outputJSON {
 			return emitJSON(cmd.OutOrStdout(), out)
 		}
-		if currentOutputMode() == outputAgent {
+		if c.mode == outputAgent {
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "OK docbank-attachments-link attachment_id=%s name=%s media_type=%s size=%d\n", agentValue(out.AttachmentID), agentValue(out.Attachment.Name), agentValue(out.Attachment.MediaType), out.Attachment.Size)
 			return err
 		}
 		return printAttachmentsCLI(cmd, map[string]metadata.Attachment{out.AttachmentID: {Name: out.Attachment.Name, MediaType: out.Attachment.MediaType, Size: out.Attachment.Size}})
-	}}
+	})}
 	cmd.Flags().BoolVar(&reuseExisting, "reuse-existing", false, "reuse an existing reference to the selected version")
 	cmd.Flags().StringVar(&version, "version", "", "immutable content-version UUID (defaults to current version)")
 	return cmd

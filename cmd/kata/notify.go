@@ -24,6 +24,7 @@ func newNotifyCmd() *cobra.Command {
 	var recipient, message, re, ifFrom string
 	var broadcast, teammates, noReplace bool
 	var clearRequest bool
+	var to, senderTeammate string
 	cmd := &cobra.Command{
 		Use:   "notify <issue-ref>",
 		Short: "ask an actor or teammate to look at an issue (or --clear)",
@@ -49,8 +50,8 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
   kata notify abc4 --to coordinator --message "Second ask" --no-replace --agent
   kata notify abc4 --to coordinator --clear --if-from worker --agent`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			to := ""
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			to, senderTeammate = "", ""
 			if broadcast {
 				if recipient != "" {
 					return notificationValidationError("--broadcast and --to are mutually exclusive")
@@ -87,7 +88,6 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 			if len(message) > notificationMessageMaxBytes {
 				return notificationValidationError("--message must be at most 1024 bytes")
 			}
-			var senderTeammate string
 			if !clearRequest {
 				var err error
 				senderTeammate, err = resolveTeammate(cmd)
@@ -95,16 +95,10 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 					return err
 				}
 			}
-
-			ctx, baseURL, pid, ref, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
+			return nil
+		},
+		RunE: oneShot(func(_ context.Context, c issueCall) error {
+			cmd, ctx, baseURL, client, pid, ref, actor := c.cmd, c.api.ctx, c.api.baseURL, c.api.client, c.projectID, c.ref, c.actor
 			if noReplace {
 				if err := requireDaemonAPIVersion(ctx, client, baseURL, apiVersionNotifyGuards, "notify --no-replace"); err != nil {
 					return err
@@ -119,11 +113,7 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 					replace := false
 					body.Replace = &replace
 				}
-				apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-				if err != nil {
-					return err
-				}
-				response, callErr := apiClient.NotifyIssueWithResponse(ctx, &generated.NotifyIssueRequestOptions{
+				response, callErr := c.client.NotifyIssueWithResponse(ctx, &generated.NotifyIssueRequestOptions{
 					PathParams: &generated.NotifyIssuePath{ProjectID: fmt.Sprint(pid), Ref: ref.RefForAPI},
 					Body:       body,
 				})
@@ -175,11 +165,7 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 				value = encoded
 				verb = "notified"
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, &generated.PatchIssueMetadataRequestOptions{
+			response, callErr := c.client.PatchIssueMetadataWithResponse(ctx, &generated.PatchIssueMetadataRequestOptions{
 				PathParams: &generated.PatchIssueMetadataPath{ProjectID: pid, Ref: ref.RefForAPI},
 				Body:       &generated.PatchIssueMetadataBody{Actor: &actor, Patch: map[string]any{key: value}},
 			})
@@ -193,7 +179,7 @@ its open children (at most 50); --teammates adds their teammate inboxes.`,
 				return callErr
 			}
 			return printNotificationMutation(cmd, response.Body, verb, to, ref.ProjectName)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&re, "re", "", "comment reference to open and reply to")
 	cmd.Flags().BoolVar(&broadcast, "broadcast", false, "request attention from issue and open-child participants")

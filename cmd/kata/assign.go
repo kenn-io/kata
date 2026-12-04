@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -20,9 +20,9 @@ func newAssignCmd() *cobra.Command {
 		Long:    `Set another actor as owner. To take an issue yourself, use kata claim <ref> --ttl 2h.`,
 		Example: `  kata assign abc4 alice --agent`,
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAssign(cmd, args[0], args[1], false, nil)
-		},
+		RunE: oneShot(func(_ context.Context, c commentedIssueCall) error {
+			return runAssign(c, c.args[1], false, nil)
+		}),
 	}
 	addCommentFlag(cmd)
 	return cmd
@@ -30,6 +30,7 @@ func newAssignCmd() *cobra.Command {
 
 func newUnassignCmd() *cobra.Command {
 	var expectedOwner string
+	var expected *string
 	cmd := &cobra.Command{
 		Use:   "unassign <issue-ref>",
 		Short: "clear the owner of an issue",
@@ -37,8 +38,7 @@ func newUnassignCmd() *cobra.Command {
 --expect-owner <you> to release only your own claim.`,
 		Example: `  kata unassign abc4 --expect-owner alice --agent`,
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			var expected *string
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("expect-owner") {
 				trimmed := strings.TrimSpace(expectedOwner)
 				if trimmed == "" {
@@ -48,35 +48,22 @@ func newUnassignCmd() *cobra.Command {
 				}
 				expected = &trimmed
 			}
-			return runAssign(cmd, args[0], "", true, expected)
+			return nil
 		},
+		RunE: oneShot(func(_ context.Context, c commentedIssueCall) error {
+			return runAssign(c, "", true, expected)
+		}),
 	}
 	cmd.Flags().StringVar(&expectedOwner, "expect-owner", "", "clear ownership only if it matches this owner")
 	addCommentFlag(cmd)
 	return cmd
 }
 
-func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwner *string) error {
-	comment, handle, err := prepareFollowupComment(cmd)
-	if err != nil {
-		return err
-	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, raw)
-	if err != nil {
-		return err
-	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
-	}
+func runAssign(c commentedIssueCall, owner string, unassign bool, expectedOwner *string) error {
+	ctx, pid, issue, actor := c.api.ctx, c.projectID, c.ref, c.actor
 	var bs []byte
 	if unassign {
-		response, callErr := apiClient.UnassignIssueWithResponse(ctx, &generated.UnassignIssueRequestOptions{
+		response, callErr := c.client.UnassignIssueWithResponse(ctx, &generated.UnassignIssueRequestOptions{
 			PathParams: &generated.UnassignIssuePath{ProjectID: pid, Ref: issue.RefForAPI},
 			Body:       &generated.UnassignIssueBody{Actor: &actor, ExpectedOwner: expectedOwner},
 		})
@@ -88,7 +75,7 @@ func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwn
 		}
 		bs = response.Body
 	} else {
-		response, callErr := apiClient.AssignIssueWithResponse(ctx, &generated.AssignIssueRequestOptions{
+		response, callErr := c.client.AssignIssueWithResponse(ctx, &generated.AssignIssueRequestOptions{
 			PathParams: &generated.AssignIssuePath{ProjectID: pid, Ref: issue.RefForAPI},
 			Body:       &generated.AssignIssueBody{Actor: &actor, Owner: owner},
 		})
@@ -100,10 +87,10 @@ func runAssign(cmd *cobra.Command, raw, owner string, unassign bool, expectedOwn
 		}
 		bs = response.Body
 	}
-	if err := postFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
+	if err := c.post(); err != nil {
 		return err
 	}
-	return printAssignMutation(cmd, bs, unassign, issue.ProjectName)
+	return printAssignMutation(c.cmd, bs, unassign, issue.ProjectName)
 }
 
 // printAssignMutation formats the assign/unassign response. Quiet mode prints

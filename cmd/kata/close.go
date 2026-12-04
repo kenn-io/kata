@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 
 	"go.kenn.io/kata/internal/api"
@@ -34,6 +34,10 @@ func newCloseCmd() *cobra.Command {
 		sugarTest          []string
 		sugarReviewed      []string
 		sugarDocbank       []string
+
+		parsed  []api.Evidence
+		links   []generated.LinkAttachmentBody
+		headers map[string]string
 	)
 	cmd := &cobra.Command{
 		Use:   "close <issue-ref>",
@@ -63,7 +67,7 @@ The close message has a minimum length that depends on the reason:
   kata close abc4 --done -m "Docs updated and link check passes for the guide." --pr <url> --test "make docs-check" --agent
   kata close abc4 --duplicate-of d4ex -m "Same Safari race as d4ex." --agent`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if cmd.Flags().Changed("idempotency-key") && strings.TrimSpace(idempotencyKey) == "" {
 				return &cliError{
 					Message:  "--idempotency-key must not be blank",
@@ -134,8 +138,8 @@ The close message has a minimum length that depends on the reason:
 				evidence = append(evidence, "superseded-by:"+sugarSupersededBy)
 			}
 
-			parsed, err := parseEvidenceFlags(evidence)
-			if err != nil {
+			var err error
+			if parsed, err = parseEvidenceFlags(evidence); err != nil {
 				return err
 			}
 			if dup := findDuplicateEvidence(parsed); dup != "" {
@@ -143,23 +147,15 @@ The close message has a minimum length that depends on the reason:
 					Message: fmt.Sprintf("flag conflict: duplicate evidence item %s (provided more than once via canonical and/or sugar)", dup)}
 			}
 
-			parsed, err = prepareCloseAttachments(cmd, args[0], reason, message, parsed, sugarDocbank, dryRun)
-			if err != nil {
+			if links, err = validateCloseAttachments(cmd, reason, message, parsed, sugarDocbank, dryRun); err != nil {
 				return err
-			}
-
-			extra := map[string]any{
-				"reason":   reason,
-				"message":  message,
-				"evidence": parsed,
-				"dry_run":  dryRun,
 			}
 			// Route the dry-run banner to stderr only in human mode so
 			// machine-parseable output modes stay unprefixed.
 			if dryRun && currentOutputMode() == outputHuman && !flags.Quiet {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "close: dry-run (no mutations will occur)")
 			}
-			headers := map[string]string{}
+			headers = map[string]string{}
 			if idempotencyKey != "" {
 				headers["Idempotency-Key"] = idempotencyKey
 			}
@@ -170,8 +166,21 @@ The close message has a minimum length that depends on the reason:
 				}
 				headers["If-Match"] = etag
 			}
-			return runActionWithHeaders(cmd, args[0], "close", extra, headers)
+			return nil
 		},
+		RunE: oneShot(func(_ context.Context, c commentedIssueCall) error {
+			linked, err := linkCloseAttachments(c, parsed, sugarDocbank, links)
+			if err != nil {
+				return err
+			}
+			extra := map[string]any{
+				"reason":   reason,
+				"message":  message,
+				"evidence": linked,
+				"dry_run":  dryRun,
+			}
+			return runAction(c, "close", extra, headers)
+		}),
 	}
 	cmd.Flags().StringVar(&reason, "reason", "",
 		"one of: done, wontfix, duplicate, superseded, audit-no-change")
@@ -271,38 +280,16 @@ func evidenceValueError(format string, args ...any) *cliError {
 	}
 }
 
-// runAction is shared by close and reopen. It resolves the issue reference,
-// resolves the project, merges extra fields into the request body, and calls
-// the daemon action endpoint. If --comment was passed on the command, the
-// comment is appended in a separate POST after the action succeeds.
-func runAction(cmd *cobra.Command, raw, action string, extra map[string]any) error {
-	return runActionWithHeaders(cmd, raw, action, extra, nil)
-}
-
-func runActionWithHeaders(
-	cmd *cobra.Command, raw, action string, extra map[string]any, headers map[string]string,
-) error {
-	comment, handle, err := prepareFollowupComment(cmd)
-	if err != nil {
-		return err
-	}
-	ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, raw)
-	if err != nil {
-		return err
-	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
+// runAction is shared by close and reopen. It merges extra fields into the
+// request body and calls the daemon action endpoint. If --comment was passed
+// on the command, the comment is appended in a separate POST after the action
+// succeeds.
+func runAction(c commentedIssueCall, action string, extra map[string]any, headers map[string]string) error {
+	cmd, ctx, baseURL, client, pid, issue, actor := c.cmd, c.api.ctx, c.api.baseURL, c.api.client, c.projectID, c.ref, c.actor
 	body := map[string]any{"actor": actor}
 	maps.Copy(body, extra)
 	if action == "close" && len(headers) > 0 {
 		body["retry_protocol"] = api.CloseRetryProtocol
-	}
-	client, err := httpClientFor(ctx, baseURL)
-	if err != nil {
-		return err
-	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-	if err != nil {
-		return err
 	}
 	if action == "close" {
 		unconfigured := false
@@ -345,7 +332,7 @@ func runActionWithHeaders(
 		if reportsCLIUse(cmd) {
 			options.Header.XKataSurface = new("cli")
 		}
-		response, callErr := apiClient.CloseIssueWithResponse(ctx, options)
+		response, callErr := c.client.CloseIssueWithResponse(ctx, options)
 		if response == nil {
 			return externalCLITransportError(response, callErr)
 		}
@@ -361,7 +348,7 @@ func runActionWithHeaders(
 		if err := json.Unmarshal(encoded, &payload); err != nil {
 			return err
 		}
-		response, callErr := apiClient.ReopenIssueWithResponse(ctx, &generated.ReopenIssueRequestOptions{
+		response, callErr := c.client.ReopenIssueWithResponse(ctx, &generated.ReopenIssueRequestOptions{
 			PathParams: &generated.ReopenIssuePath{ProjectID: pid, Ref: issue.RefForAPI}, Body: &payload,
 		})
 		if response == nil {
@@ -382,7 +369,7 @@ func runActionWithHeaders(
 		commentKey = "close-comment:" + key
 	}
 	commentProjectID, commentIssueRef := pid, issue.RefForAPI
-	if comment != "" && commentKey != "" {
+	if c.comment.body != "" && commentKey != "" {
 		var response api.MutationResponse
 		if err := json.Unmarshal(bs, &response.Body); err != nil {
 			return fmt.Errorf("decode close response for follow-up comment: %w", err)
@@ -394,7 +381,7 @@ func runActionWithHeaders(
 		commentIssueRef = response.Body.Issue.UID
 	}
 	commentErr := postFollowupCommentWithKey(
-		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
+		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, c.comment.body, c.comment.teammate, commentKey,
 	)
 	if commentErr != nil && parentRef == "" {
 		return commentErr

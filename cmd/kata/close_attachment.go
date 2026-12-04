@@ -14,15 +14,12 @@ import (
 
 const apiVersionDocbankLinkReuse = "0.39.0"
 
-// prepareCloseAttachments validates the entire local request before any link.
-// Full IDs bypass current metadata lookup so saved close receipts can replay.
-func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, evidence []api.Evidence, files []string, dry bool) ([]api.Evidence, error) {
-	hasAttachment := false
-	for _, e := range evidence {
-		hasAttachment = hasAttachment || e.Type == api.EvidenceAttachment
-	}
-	if !hasAttachment && len(files) == 0 {
-		return evidence, nil
+// validateCloseAttachments validates the entire local request before
+// anything dials the daemon, and returns the link request for each --docbank
+// selector.
+func validateCloseAttachments(cmd *cobra.Command, reason, message string, evidence []api.Evidence, files []string, dry bool) ([]generated.LinkAttachmentBody, error) {
+	if !hasCloseAttachments(evidence, files) {
+		return nil, nil
 	}
 	if len(files) > 0 && (reason != "done" || dry || cmd.Flags().Changed("if-match") || cmd.Flags().Changed("idempotency-key")) {
 		return nil, externalCLIValidation("--docbank requires done and cannot combine with --dry, --if-match or --idempotency-key; link first, then close with attachment:<full-id>")
@@ -44,14 +41,27 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 	if err := daemon.ValidateCloseInput(reason, message, validation); err != nil {
 		return nil, externalCLIValidation(err.Error())
 	}
-	if _, _, err := prepareFollowupComment(cmd); err != nil {
-		return nil, err
+	return inputs, nil
+}
+
+func hasCloseAttachments(evidence []api.Evidence, files []string) bool {
+	for _, e := range evidence {
+		if e.Type == api.EvidenceAttachment {
+			return true
+		}
 	}
-	ctx, base, pid, ref, err := resolveIssueRefForCommand(cmd, raw)
-	if err != nil {
-		return nil, err
+	return len(files) > 0
+}
+
+// linkCloseAttachments links each --docbank selector and resolves attachment
+// suffixes to full IDs. Full IDs bypass current metadata lookup so saved
+// close receipts can replay.
+func linkCloseAttachments(c commentedIssueCall, evidence []api.Evidence, files []string, inputs []generated.LinkAttachmentBody) ([]api.Evidence, error) {
+	if !hasCloseAttachments(evidence, files) {
+		return evidence, nil
 	}
-	hc, err := longRunningClientFor(ctx, base)
+	ctx, base, pid, ref := c.api.ctx, c.api.baseURL, c.projectID, c.ref
+	hc, err := longRunningClientForResolved(ctx, c.api.resolved)
 	if err != nil {
 		return nil, err
 	}
@@ -99,10 +109,9 @@ func prepareCloseAttachments(cmd *cobra.Command, raw, reason, message string, ev
 			seen[e.AttachmentID] = true
 		}
 	}
-	actor, _ := resolveActor(ctx, flags.As, nil)
 	var linked []string
 	for i, input := range inputs {
-		input.Actor = &actor
+		input.Actor = &c.actor
 		result, err := linkAttachmentCLI(ctx, hc, base, pid, ref.RefForAPI, input)
 		if err != nil {
 			return nil, fmt.Errorf("docbank selector %q failed; already linked attachment IDs: [%s]; issue was not closed: %w", files[i], strings.Join(linked, ", "), err)

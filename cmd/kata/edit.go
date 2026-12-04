@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
+	"go.uber.org/fx"
 )
 
 func newEditCmd() *cobra.Command {
@@ -28,6 +29,8 @@ func newEditCmd() *cobra.Command {
 		removeBlocks         []string
 		removeBlockedBy      []string
 		removeRelated        []string
+
+		payload map[string]any
 	)
 	cmd := &cobra.Command{
 		Use:   "edit <issue-ref>",
@@ -79,13 +82,8 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		"remove related↔<ref> (idempotent; repeatable; "+issueRefHelp+")")
 	addCommentFlag(cmd)
 
-	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
-	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		comment, handle, err := prepareFollowupComment(cmd)
-		if err != nil {
-			return err
-		}
-		payload := map[string]any{}
+	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
+		payload = map[string]any{}
 		if cmd.Flags().Changed("title") {
 			if strings.TrimSpace(title) == "" {
 				return &cliError{
@@ -127,12 +125,23 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 				payload["set_priority"] = *v
 			}
 		}
-
+		return nil
+	}
+	cmd.RunE = oneShot(func(_ context.Context, p struct {
+		fx.In
+		Comment followupComment
+		Start   workspaceStart
+		Call    daemonCall
+	}) error {
+		cmd := p.Call.cmd
 		// Relationship checks need canonical identity before submission.
 		// Ordinary edits resolve the project inside the mutation instead.
 		withLinks := len(parentRefSlice)+len(removeParentRefSlice)+len(blocks)+len(blockedBy)+len(related)+len(removeBlocks)+len(removeBlockedBy)+len(removeRelated) > 0
-		project, issue, err := prepareIssueMutation(cmd, args[0], withLinks)
+		project, issue, err := prepareIssueMutation(cmd, p.Call.api, string(p.Start), p.Call.args[0], withLinks)
 		if err != nil {
+			return err
+		}
+		if err := preflightCommentTeammate(p.Call.api, p.Comment.teammate); err != nil {
 			return err
 		}
 		ctx, baseURL, pid := project.api.ctx, project.api.baseURL, project.id
@@ -180,7 +189,7 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 				ExitCode: ExitValidation,
 			}
 		}
-		actor, _ := resolveActor(ctx, flags.As, nil)
+		actor := p.Call.actor
 		payload["actor"] = actor
 		encoded, err := json.Marshal(payload)
 		if err != nil {
@@ -204,11 +213,11 @@ idempotent. Labels use kata label; metadata uses kata meta.`,
 		if err != nil {
 			return err
 		}
-		if err := project.comment(bs, actor, comment, handle); err != nil {
+		if err := project.comment(bs, actor, p.Comment.body, p.Comment.teammate); err != nil {
 			return err
 		}
 		return printMutationWithApplied(cmd, bs, nil, project.name)
-	}
+	})
 	return cmd
 }
 

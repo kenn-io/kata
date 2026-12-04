@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/textsafe"
-	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -31,41 +31,29 @@ func labelAddCmd() *cobra.Command {
 		Long:  `Attach one label to an issue. To hand off unfinished work, leave it open, update work.attention and work.attention_msg with what remains, and add needs-review.`,
 		Example: `  kata label add abc4 bug --agent
   kata label add abc4 needs-review --agent`,
-		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			label := args[1]
-			if strings.TrimSpace(label) == "" {
-				return &cliError{Message: "label must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
-			}
-			comment, handle, err := prepareFollowupComment(cmd)
+		Args:    cobra.ExactArgs(2),
+		PreRunE: requireLabelArg,
+		RunE: oneShot(func(_ context.Context, c mutationCall) error {
+			apiClient, err := c.project.generatedClient()
 			if err != nil {
 				return err
 			}
-			project, issue, err := prepareIssueMutation(cmd, args[0], false)
-			if err != nil {
-				return err
-			}
-			actor, _ := resolveActor(project.api.ctx, flags.As, nil)
-			apiClient, err := project.generatedClient()
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.AddLabelWithResponse(project.api.ctx, &generated.AddLabelRequestOptions{
-				PathParams: &generated.AddLabelPath{ProjectID: project.selector, Ref: issue.RefForAPI},
-				Body:       &generated.AddLabelBody{Actor: &actor, Label: label},
+			response, callErr := apiClient.AddLabelWithResponse(c.api.ctx, &generated.AddLabelRequestOptions{
+				PathParams: &generated.AddLabelPath{ProjectID: c.project.selector, Ref: c.ref.RefForAPI},
+				Body:       &generated.AddLabelBody{Actor: &c.actor, Label: c.args[1]},
 			})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
 			}
-			bs, err := project.finishMutation(response.HTTPResponse, response.Body, callErr)
+			bs, err := c.project.finishMutation(response.HTTPResponse, response.Body, callErr)
 			if err != nil {
 				return err
 			}
-			if err := project.comment(bs, actor, comment, handle); err != nil {
+			if err := c.project.comment(bs, c.actor, c.comment.body, c.comment.teammate); err != nil {
 				return err
 			}
-			return printLabelMutation(cmd, bs, project.name)
-		},
+			return printLabelMutation(c.cmd, bs, c.project.name)
+		}),
 	}
 	addCommentFlag(cmd)
 	return cmd
@@ -79,35 +67,12 @@ func labelRmCmd() *cobra.Command {
 		Long:    `Detach one label from an issue. kata label remove is an alias.`,
 		Example: `  kata label rm abc4 needs-review --agent`,
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			label := args[1]
-			// Empty label here used to URL-encode to "" and hit
-			// /labels/?actor=... which the daemon answered with a
-			// raw 404 page. Reject client-side so the user gets a
-			// meaningful message — hammer-test finding #8.
-			if strings.TrimSpace(label) == "" {
-				return &cliError{Message: "label must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
-			}
-			comment, handle, err := prepareFollowupComment(cmd)
-			if err != nil {
-				return err
-			}
-			ctx, baseURL, pid, issue, err := resolveIssueRefForCommand(cmd, args[0])
-			if err != nil {
-				return err
-			}
-			actor, _ := resolveActor(ctx, flags.As, nil)
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.RemoveLabelWithResponse(ctx, &generated.RemoveLabelRequestOptions{
-				PathParams: &generated.RemoveLabelPath{ProjectID: pid, Ref: issue.RefForAPI, Label: label},
-				Query:      &generated.RemoveLabelQuery{Actor: &actor},
+		PreRunE: requireLabelArg,
+		RunE: oneShot(func(_ context.Context, c commentedIssueCall) error {
+			label := c.args[1]
+			response, callErr := c.client.RemoveLabelWithResponse(c.api.ctx, &generated.RemoveLabelRequestOptions{
+				PathParams: &generated.RemoveLabelPath{ProjectID: c.projectID, Ref: c.ref.RefForAPI, Label: label},
+				Query:      &generated.RemoveLabelQuery{Actor: &c.actor},
 			})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -115,15 +80,24 @@ func labelRmCmd() *cobra.Command {
 			if err := externalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			bs := response.Body
-			if err := postFollowupComment(ctx, client, baseURL, pid, issue.RefForAPI, actor, comment, handle); err != nil {
+			if err := c.post(); err != nil {
 				return err
 			}
-			return printLabelRemoved(cmd, bs, issue.ProjectName, label)
-		},
+			return printLabelRemoved(c.cmd, response.Body, c.ref.ProjectName, label)
+		}),
 	}
 	addCommentFlag(cmd)
 	return cmd
+}
+
+// requireLabelArg rejects an empty label before anything dials the daemon.
+// An empty label used to URL-encode to "" and hit /labels/?actor=..., which
+// the daemon answered with a raw 404 page (hammer-test finding #8).
+func requireLabelArg(_ *cobra.Command, args []string) error {
+	if strings.TrimSpace(args[1]) == "" {
+		return &cliError{Message: "label must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
+	}
+	return nil
 }
 
 func newLabelsCmd() *cobra.Command {
@@ -133,30 +107,10 @@ func newLabelsCmd() *cobra.Command {
 		Long:    `List label counts in the bound project (or --project). Use kata label add or kata label rm to change a label.`,
 		Example: `  kata labels --agent`,
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx := cmd.Context()
-			start, err := resolveStartPath(flags.Workspace)
-			if err != nil {
-				return err
-			}
-			ctx, baseURL, err := ensureDaemonContext(ctx)
-			if err != nil {
-				return err
-			}
-			pid, err := resolveProjectID(ctx, baseURL, start)
-			if err != nil {
-				return err
-			}
-			client, err := httpClientFor(ctx, baseURL)
-			if err != nil {
-				return err
-			}
-			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
-			if err != nil {
-				return err
-			}
-			response, callErr := apiClient.ListLabelsWithResponse(ctx, &generated.ListLabelsRequestOptions{
-				PathParams: &generated.ListLabelsPath{ProjectID: pid},
+		RunE: oneShot(func(_ context.Context, p projectCall) error {
+			cmd := p.cmd
+			response, callErr := p.client.ListLabelsWithResponse(p.api.ctx, &generated.ListLabelsRequestOptions{
+				PathParams: &generated.ListLabelsPath{ProjectID: p.projectID},
 			})
 			if err := externalCLITransportError(response, callErr); err != nil {
 				return err
@@ -165,7 +119,7 @@ func newLabelsCmd() *cobra.Command {
 				return err
 			}
 			bs := response.Body
-			mode := currentOutputMode()
+			mode := p.mode
 			if mode == outputJSON {
 				var buf bytes.Buffer
 				if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
@@ -205,7 +159,7 @@ func newLabelsCmd() *cobra.Command {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 }
 
