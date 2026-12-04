@@ -32,19 +32,34 @@ func TestResolve_FailsOutsideKataTomlAndWithoutAlias(t *testing.T) {
 
 func TestProjectConfigErrorsDoNotExposeContents(t *testing.T) {
 	ts := newTestServer(t)
-	workspace := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(workspace, config.ProjectConfigFilename), []byte("version = \"sensitive-value\"\n"), 0o600))
-	for _, endpoint := range []string{"/api/v1/projects", "/api/v1/projects/resolve"} {
-		t.Run(endpoint, func(t *testing.T) {
-			payload := map[string]any{"start_path": workspace}
-			if endpoint == "/api/v1/projects" {
-				payload["actor"] = "user-a"
+	for _, failure := range []string{"syntax", "read"} {
+		t.Run(failure, func(t *testing.T) {
+			workspace := t.TempDir()
+			path := filepath.Join(workspace, config.ProjectConfigFilename)
+			require.NoError(t, os.WriteFile(path, []byte("version = sentinelvalue\n"), 0o600))
+			if failure == "read" {
+				require.NoError(t, os.Chmod(path, 0))
+				t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+				if _, err := os.ReadFile(path); err == nil {
+					t.Skip("file permissions do not prevent reads on this platform")
+				}
+			} else {
+				_, err := config.ReadProjectConfig(workspace)
+				require.ErrorContains(t, err, "sentinelvalue")
 			}
-			resp, body := postJSON(t, ts, endpoint, payload)
-			envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
-			assert.Equal(t, "Cannot read or parse .kata.toml", envelope.Error.Message)
-			assert.NotContains(t, string(body), "sensitive-value")
-			assert.NotContains(t, string(body), workspace)
+			for _, endpoint := range []string{"/api/v1/projects", "/api/v1/projects/resolve"} {
+				t.Run(endpoint, func(t *testing.T) {
+					payload := map[string]any{"start_path": workspace}
+					if endpoint == "/api/v1/projects" {
+						payload["actor"] = "user-a"
+					}
+					resp, body := postJSON(t, ts, endpoint, payload)
+					envelope := assertAPIError(t, resp.StatusCode, body, http.StatusBadRequest, "validation")
+					assert.Equal(t, "Cannot read or parse .kata.toml", envelope.Error.Message)
+					assert.NotContains(t, string(body), "sentinelvalue")
+					assert.NotContains(t, string(body), workspace)
+				})
+			}
 		})
 	}
 }
