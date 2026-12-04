@@ -49,11 +49,18 @@ func TestSharedEmbeddingServerChoice(t *testing.T) {
 	got, err = applySharedEmbeddingChoice(t.Context(), configured, "kata.db")
 	require.NoError(t, err)
 	require.Equal(t, configured, got)
+	builtIn := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
+	got, err = applySharedEmbeddingChoice(t.Context(), builtIn, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
 	server.Apps = []string{"other"}
 	require.NoError(t, embedlocal.RecordServer(server))
 	got, err = applySharedEmbeddingChoice(t.Context(), current, "kata.db")
 	require.NoError(t, err)
 	require.Equal(t, current, got)
+	got, err = applySharedEmbeddingChoice(t.Context(), builtIn, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, builtIn, got)
 }
 
 func TestLocalEmbeddingsSetup(t *testing.T) {
