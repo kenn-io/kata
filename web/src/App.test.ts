@@ -2150,18 +2150,17 @@ describe('App', () => {
         expect(new URL(window.location.href).searchParams.get('scope')).toBe(linkedProject.uid),
       )
       const folders = requests.find((request) => request.url.includes('/ui/folders'))!
-      expect(new URL(folders.url).pathname).toBe('/api/v1/ui/folders')
+      expect(folders.headers.has('X-Kata-Web-Daemon')).toBe(false)
       const init = requests.find(
         (request) => request.method === 'POST' && request.url.includes('/projects'),
       )!
-      expect(new URL(init.url).pathname).toBe('/api/v1/projects')
+      expect(init.headers.has('X-Kata-Web-Daemon')).toBe(false)
       expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
       const body = (await init.json()) as Record<string, unknown>
       expect(body.start_path).toBe('/example/workspace/repo')
       expect(body).not.toHaveProperty('name')
       expect(body).not.toHaveProperty('alias')
     })
-
   })
 
   it('ignores a delayed mutation 401 from superseded credentials', async () => {
