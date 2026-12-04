@@ -1,8 +1,11 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { setGeneratedFetch } from '../lib/api/client'
+import type { MutationContext } from '../lib/mutations/controller'
 import type { TokenOut } from '../lib/api/generated'
 import CredentialAudit from './CredentialAudit.svelte'
+import { requestURL } from '../test/fetch'
 
 const tokens: TokenOut[] = [
   {
@@ -44,10 +47,73 @@ const tokens: TokenOut[] = [
 describe('CredentialAudit', () => {
   afterEach(cleanup)
 
+  it('creates and revokes a token', async () => {
+    const calls: string[] = []
+    setGeneratedFetch(async (input) => {
+      calls.push(new URL(requestURL(input)).pathname)
+      return Response.json({ plaintext: 'example-secret', token: tokens[0] })
+    })
+    const drafts: unknown[] = []
+    const onMutation = async (
+      draft: unknown,
+      mutate: (context: MutationContext) => Promise<unknown>,
+    ) => {
+      drafts.push(draft)
+      await mutate({ headers: new Headers(), body: (body) => body })
+      return true
+    }
+    const onRefresh = vi.fn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onIssued = vi.fn()
+    const onDismissIssued = vi.fn()
+    const view = render(CredentialAudit, {
+      props: auditProps({ onMutation, onRefresh, onIssued, onDismissIssued }),
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'New token' }))
+    expect(document.activeElement).toBe(screen.getByLabelText('Account'))
+    await fireEvent.input(screen.getByLabelText('Account'), { target: { value: 'example-bot' } })
+    await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'Build' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(onIssued).toHaveBeenCalledWith('example-secret'))
+    await view.rerender({ issuedToken: 'example-secret' })
+    expect(await screen.findByText('example-secret')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy token' })).not.toBeNull()
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Revoke Build worker' }).disabled,
+      ).toBe(false),
+    )
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New token' }).disabled).toBe(true)
+    expect(drafts[0]).toEqual({ actor: 'example-bot', name: 'Build' })
+    await view.rerender({ error: "Couldn't load credentials." })
+    expect(screen.getByText('example-secret')).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(onDismissIssued).toHaveBeenCalledOnce()
+    await view.rerender({ issuedToken: undefined })
+    expect(screen.queryByText('example-secret')).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New token' }).disabled).toBe(
+      false,
+    )
+    await view.rerender({ error: undefined })
+    await fireEvent.click(screen.getByRole('button', { name: 'Revoke Build worker' }))
+    expect(confirm).toHaveBeenCalledWith('Revoke Build worker?')
+    expect(calls).toEqual(['/api/v1/tokens', '/api/v1/tokens/7/actions/revoke'])
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2))
+    confirm.mockRestore()
+  })
+
+  it('explains why a shared-token server cannot create a token', () => {
+    render(CredentialAudit, { props: auditProps({ onMutation: vi.fn(), sharedToken: true }) })
+    expect(screen.queryByRole('button', { name: 'New token' })).toBeNull()
+    expect(screen.getByText(/one shared token/)).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Revoke Build worker' })).not.toBeNull()
+  })
+
   it('reads each credential as one compact row', () => {
     render(CredentialAudit, { props: auditProps() })
 
-    expect(screen.getByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Tokens' })).not.toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
     const rows = within(screen.getByRole('list', { name: 'Credentials' })).getAllByRole('listitem')
     expect(rows).toHaveLength(3)
@@ -138,7 +204,7 @@ describe('CredentialAudit', () => {
     expect(screen.getByRole('status').textContent).toContain('Loading credentials')
 
     await view.rerender({ loading: false, tokens: [] })
-    expect(screen.getByRole('status').textContent).toContain('This server has no credentials.')
+    expect(screen.getByRole('status').textContent).toContain('No tokens yet.')
 
     await view.rerender({ error: "Couldn't load credentials." })
     const alert = screen.getByRole('alert')

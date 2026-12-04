@@ -24,6 +24,7 @@ function renderView(active: SettingsSection, backupsAvailable: boolean) {
       search: text('Search rows'),
       credentials: text('Credential rows'),
       access: text('Access rows'),
+      accessNotice: text('Access notice'),
     },
   })
 }

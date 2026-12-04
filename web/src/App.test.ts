@@ -2297,17 +2297,17 @@ describe('App', () => {
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Credentials' }))
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
 
     expect(await screen.findByText('Build worker')).not.toBeNull()
     expect(snapshotViews.length).toBeGreaterThan(0)
     expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
     expect(tokenReads).toBe(1)
-    expect(window.location.search).toBe('?view=credentials')
+    expect(window.location.search).toBe('?view=settings&section=access')
 
     cleanup()
     render(App)
-    expect(await screen.findByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
   })
 
   it.each(['false', 'absent'])(
@@ -2378,7 +2378,7 @@ describe('App', () => {
     )
 
     render(App)
-    expect(await screen.findByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
     await waitFor(() => expect(credentialRequest).toBeDefined())
     await fireEvent.click(screen.getByRole('button', { name: 'Today' }))
 
@@ -2526,6 +2526,105 @@ describe('App', () => {
       expect(posts[0]!.headers.get('X-Kata-Web-Daemon')).toBeNull()
       expect(posts[0]!.headers.get('X-Kata-Web-Session')).toBe('tab-session')
       expect(posts[0]!.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
+    },
+  )
+
+  it.each(['bootstrap', 'member'])(
+    'handles an issued token after login as %s',
+    async (nextAccount) => {
+      history.replaceState(null, '', '/kata?view=settings&section=access#direct=1')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'admin-session', csrf: 'admin-csrf' }),
+      )
+      let expireNextSnapshot = false
+      let principal = 'bootstrap'
+      let loginCount = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const path = new URL(request.url).pathname
+          if (path === '/api/v1/ui/snapshot') {
+            if (expireNextSnapshot) {
+              expireNextSnapshot = false
+              return new Response('', {
+                status: 401,
+                headers: { 'X-Kata-Web-Authentication': 'login' },
+              })
+            }
+            const body = {
+              ...snapshot(),
+              capabilities:
+                principal === 'bootstrap'
+                  ? {
+                      writable: false,
+                      updates: 'poll',
+                      actor_policy: 'request',
+                      auth_kind: 'bootstrap',
+                      token_audit_read: true,
+                      access_admin: true,
+                    }
+                  : {
+                      writable: true,
+                      updates: 'poll',
+                      actor_policy: 'identity',
+                      auth_kind: 'db_token',
+                      account: 'example-member',
+                    },
+            }
+            return Response.json(body, { headers: { ETag: '"snapshot"' } })
+          }
+          if (path === '/api/v1/ui/session/login') {
+            principal = loginCount++ === 0 ? nextAccount : 'bootstrap'
+            return Response.json({
+              session: 'renewed',
+              csrf: 'renewed',
+              return_path: '/kata?view=settings&section=access',
+              writable: principal === 'member',
+              updates: 'poll',
+              actor_policy: principal === 'member' ? 'identity' : 'request',
+            })
+          }
+          if (path === '/api/v1/ui/references')
+            return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+          if (path === '/api/v1/teams') return Response.json({ teams: [] })
+          if (path.endsWith('/access'))
+            return Response.json({ policy: { visibility: 'all', team_uids: [], revision: 1 } })
+          if (path === '/api/v1/tokens') {
+            if (request.method === 'POST') {
+              expireNextSnapshot = true
+              return Response.json({ plaintext: 'example-secret' })
+            }
+            return Response.json({ observed_at: '2026-08-01T12:00:00Z', tokens: [] })
+          }
+          throw new Error(`Unexpected request: ${request.method} ${path}`)
+        }),
+      )
+      render(App)
+      await fireEvent.click(await screen.findByRole('button', { name: 'New token' }))
+      await fireEvent.input(screen.getByLabelText('Account'), { target: { value: 'example-bot' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+      await screen.findByRole('form', { name: 'Log in' })
+      await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'admin-token' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+      if (nextAccount === 'bootstrap') {
+        expect(await screen.findByText('example-secret')).not.toBeNull()
+      } else {
+        await screen.findByRole('heading', { name: 'General' })
+        expect(screen.queryByText('example-secret')).toBeNull()
+        expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+        expireNextSnapshot = true
+        window.dispatchEvent(new Event('pagehide'))
+        window.dispatchEvent(new Event('focus'))
+        await screen.findByRole('form', { name: 'Log in' })
+        principal = 'bootstrap'
+        await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'admin-token' } })
+        await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+        await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+        await screen.findByRole('heading', { name: 'Tokens' })
+        expect(screen.queryByText('example-secret')).toBeNull()
+      }
     },
   )
 
@@ -4005,8 +4104,8 @@ describe('App', () => {
       expect(screen.queryByRole('status', { name: 'Active connection' })).toBeNull(),
     )
     await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(await screen.findByRole('tab', { name: 'Credentials' })).not.toBeNull()
-    await fireEvent.click(await screen.findByRole('tab', { name: 'Teams and visibility' }))
+    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
     expect(await screen.findByRole('heading', { name: 'Teams' })).not.toBeNull()
   }, 15_000)
 
@@ -4056,10 +4155,10 @@ describe('App', () => {
 
     render(App)
 
-    expect(await screen.findByRole('heading', { name: 'Credentials' })).not.toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Tokens' })).not.toBeNull()
     await waitFor(() => expect(snapshotRequests.length).toBeGreaterThanOrEqual(2))
     await waitFor(() => expect(streamRequests).toBeGreaterThanOrEqual(2))
-    expect(await screen.findByRole('tab', { name: 'Teams and visibility' })).not.toBeNull()
+    expect(await screen.findByRole('tab', { name: 'Access' })).not.toBeNull()
   })
 
   it('refreshes authority when the initial SSE connection opens', async () => {

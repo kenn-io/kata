@@ -18,7 +18,7 @@ import (
 )
 
 // R9: identity bootstrap can administer teams/ACLs in the browser, while
-// ordinary attributed writes, token administration and remote hops stay fenced.
+// ordinary attributed writes and remote hops stay fenced.
 func TestIdentityBrowserAccessAdministration(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := newProjectAccessFixture(t, store)
@@ -90,10 +90,33 @@ func TestIdentityBrowserAccessAdministration(t *testing.T) {
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &snapshot))
 		require.False(t, snapshot.Capabilities.Writable)
 		require.True(t, snapshot.Capabilities.AccessAdmin)
-		for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/issues", f.public.ID), "/api/v1/tokens", "/api/v1/federation/enrollments", "/api/v1/ui/proxy/api/v1/teams"} {
+		for _, path := range []string{fmt.Sprintf("/api/v1/projects/%d/issues", f.public.ID), "/api/v1/federation/enrollments", "/api/v1/ui/proxy/api/v1/teams"} {
 			response = request(http.MethodPost, path, `{"title":"forbidden","actor":"forged"}`, issued.CSRF, origin)
 			require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
 		}
+		response = request(http.MethodPost, "/api/v1/tokens", `{"actor":"example-bot","name":"Build"}`, issued.CSRF, origin)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var token struct {
+			Plaintext string `json:"plaintext"`
+			Token     struct {
+				ID int64 `json:"id"`
+			} `json:"token"`
+		}
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &token))
+		_, err = manager.Login(t.Context(), token.Plaintext, "/kata")
+		require.NoError(t, err)
+		response = request(http.MethodPost, fmt.Sprintf("/api/v1/tokens/%d/actions/revoke", token.Token.ID), "", issued.CSRF, origin)
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		_, err = manager.Login(t.Context(), token.Plaintext, "/kata")
+		require.Error(t, err)
+		bootstrap := issued
+		issued, err = manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+		require.NoError(t, err)
+		response = request(http.MethodPost, "/api/v1/tokens", `{"actor":"blocked"}`, issued.CSRF, origin)
+		require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+		response = request(http.MethodPost, fmt.Sprintf("/api/v1/tokens/%d/actions/revoke", token.Token.ID), "", issued.CSRF, origin)
+		require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+		issued = bootstrap
 		response = request(http.MethodDelete, teamPath+"/members/member", "", issued.CSRF, origin)
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		response = request(http.MethodDelete, teamPath, "", issued.CSRF, origin)
