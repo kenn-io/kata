@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"go.kenn.io/kata/internal/api"
 	hubfederation "go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kit/tui/termtext"
@@ -726,73 +724,30 @@ func federationFooter(row FederationProjectStatus, width int) string {
 }
 
 func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int) string {
+	body := []string{
+		titleStyle.Render("kata / federation"),
+		subtleStyle.Render(federationHeaderLine(m)),
+		subtleStyle.Render(federationSelectedProjectLine(m)),
+		"",
+	}
 	if cursor < 0 || cursor >= len(rows) {
-		body := []string{
-			titleStyle.Render("kata / federation"),
-			subtleStyle.Render(federationHeaderLine(m)),
-			subtleStyle.Render(federationSelectedProjectLine(m)),
-			"",
-			subtleStyle.Render("no federation selected"),
-		}
+		body = append(body, subtleStyle.Render("no federation selected"))
 		if m.modal != modalNone {
 			body = append(body, "", renderAuxiliaryFooter(m, ""))
 		}
 		return strings.Join(fitFederationLines(body, m.height), "\n")
 	}
-	header, body, footer := federationDetailLayout(m, rows[cursor])
-	return renderFederationDetailWindow(header, body, footer, m.height, m.federation.detailScroll)
-}
-
-// federationDetailLayout splits the detail screen into the rows that stay at
-// the top, the rows that scroll, and the footer. The renderer and the scroll
-// keys share it so both count the same rows.
-func federationDetailLayout(m Model, row FederationProjectStatus) (header, body, footer []string) {
-	header = []string{titleStyle.Render("kata / federation")}
-	hubError, decoded := federationLastHubError(row)
-	if decoded {
-		for _, line := range termtext.Wrap("error: "+sanitizeForLine(hubError.Code), m.width) {
-			header = append(header, errorStyle.Render(line))
-		}
-	}
-	add := func(style lipgloss.Style, lines ...string) {
-		for _, line := range lines {
-			for _, wrapped := range termtext.Wrap(line, m.width) {
-				body = append(body, style.Render(wrapped))
-			}
-		}
-	}
-	plain := lipgloss.NewStyle()
-	add(subtleStyle, federationHeaderLine(m), federationSelectedProjectLine(m))
-	body = append(body, "")
+	row := rows[cursor]
 	if row.LastError != nil {
-		if decoded {
-			for i, part := range strings.Split(*row.LastError, "\n") {
-				partRow := row
-				partRow.LastError = &part
-				if i > 0 {
-					partRow.LastErrorAt = nil
-					body = append(body, "")
-				}
-				if partError, ok := hubfederation.ParseHubError(part); ok {
-					if partError.Code != "federation_cursor_ahead" {
-						partError.Message = partError.Code + ": " + partError.Message
-					}
-					body = append(body, federationHubErrorLines(m.width, partRow, partError)...)
-				} else {
-					add(plain, formatOptionalError(partRow))
-				}
-			}
-		} else {
-			add(plain, "last error: "+formatOptionalError(row))
-		}
+		body = append(body, termtext.Wrap("last error: "+formatOptionalError(row), max(1, m.width))...)
 		body = append(body, "")
 	}
 	if row.Embedding != nil {
 		body = append(body, federationEmbeddingLines(row.Embedding, m.width)...)
 		body = append(body, "")
 	}
-	add(titleStyle, sanitizeForLine(row.ProjectName))
-	add(plain,
+	body = append(body,
+		titleStyle.Render(sanitizeForLine(row.ProjectName)),
 		"hub URL: "+sanitizeForLine(row.HubURL),
 		fmt.Sprintf("hub project ID: %d", row.HubProjectID),
 		"hub project UID: "+sanitizeForLine(emptyDash(row.HubProjectUID)),
@@ -801,9 +756,7 @@ func federationDetailLayout(m Model, row FederationProjectStatus) (header, body,
 		fmt.Sprintf("push enabled: %t", row.PushEnabled),
 		"credential: "+sanitizeForLine(emptyDash(row.CredentialStatus)),
 		fmt.Sprintf("allow_insecure: %t", row.AllowInsecure),
-	)
-	body = append(body, "")
-	add(plain,
+		"",
 		fmt.Sprintf("pull cursor: %d", row.PullCursorEventID),
 		fmt.Sprintf("push cursor: %d", row.PushCursorEventID),
 		fmt.Sprintf("pending push: %d", row.PendingPushCount),
@@ -813,7 +766,7 @@ func federationDetailLayout(m Model, row FederationProjectStatus) (header, body,
 		fmt.Sprintf("quarantine count: %d", row.ActiveQuarantineCount),
 	)
 	for _, quarantine := range row.ActiveQuarantines {
-		add(plain, fmt.Sprintf(
+		body = append(body, fmt.Sprintf(
 			"quarantine #%d: %s events %d-%d at %s: %s",
 			quarantine.ID,
 			sanitizeForLine(quarantine.Direction),
@@ -823,7 +776,7 @@ func federationDetailLayout(m Model, row FederationProjectStatus) (header, body,
 			sanitizeForLine(quarantine.Error),
 		))
 	}
-	add(plain,
+	body = append(body,
 		"reset blocker: "+sanitizeForLine(emptyDash(row.ResetBlocker)),
 		fmt.Sprintf("claim violations: %d unresolved, %d recent", row.UnresolvedViolationCount, row.RecentViolationCount),
 		"last pull success: "+formatOptionalTime(row.LastPullSuccessAt),
@@ -831,126 +784,41 @@ func federationDetailLayout(m Model, row FederationProjectStatus) (header, body,
 		"last sync success: "+formatOptionalTime(row.LastSuccessfulSyncAt),
 	)
 	if row.LastError == nil {
-		add(plain, "last error: "+formatOptionalError(row))
+		body = append(body, "last error: "+formatOptionalError(row))
 	}
 	body = append(body, "")
 	footerText := "[↑↓] scroll  [esc] back  [r] refresh  [q] quit  [?] help"
 	if m.width > 0 && m.width < 60 {
 		footerText = "[↑↓] scroll  [esc] back\n[r] refresh  [q] quit  [?] help"
 	}
-	footer = strings.Split(renderAuxiliaryFooter(m, footerText), "\n")
-	// A header that leaves no body row scrolls with the body instead.
-	if m.height > 0 && federationDetailBodyRows(header, footer, m.height) == 0 {
-		header, body = nil, slices.Concat(header, body)
-	}
-	return header, body, footer
+	footer := strings.Split(renderAuxiliaryFooter(m, footerText), "\n")
+	return renderFederationDetailWindow(body, footer, m.height, m.federation.detailScroll)
 }
 
-// federationLastHubError decodes a restored hub's error envelope from the
-// stored last error. Other errors display as stored.
-func federationLastHubError(row FederationProjectStatus) (api.ErrorBody, bool) {
-	if row.LastError == nil {
-		return api.ErrorBody{}, false
+func renderFederationDetailWindow(body, footer []string, height, offset int) string {
+	if height <= 0 || len(body)+len(footer) <= height {
+		return strings.Join(append(body, footer...), "\n")
 	}
-	for _, part := range strings.Split(*row.LastError, "\n") {
-		if hubError, ok := hubfederation.ParseHubError(part); ok && hubError.Code == "federation_cursor_ahead" {
-			return hubError, true
-		}
+	if len(footer) >= height {
+		return strings.Join(footer[len(footer)-height:], "\n")
 	}
-	return api.ErrorBody{}, false
-}
-
-// federationHubErrorLines shows a decoded hub error as the request that
-// failed, the message, and each hint paragraph. A trailing https:// address
-// gets its own rows, broken only after slashes, each linked to the full
-// address it displays.
-func federationHubErrorLines(width int, row FederationProjectStatus, hubError api.ErrorBody) []string {
-	label := "last error:"
-	if row.LastErrorAt != nil {
-		label += " " + formatOptionalTime(row.LastErrorAt)
+	budget := max(0, height-len(footer)-1)
+	start := min(max(0, offset), max(0, len(body)-budget))
+	end := min(len(body), start+budget)
+	visible := append([]string(nil), body[start:end]...)
+	if end < len(body) {
+		visible = append(visible, subtleStyle.Render("..."))
 	}
-	lines := termtext.Wrap(label, width)
-	wrapAt := func(text string, breakpoints string) []string {
-		if width <= 0 {
-			return []string{text}
-		}
-		return strings.Split(ansi.Wrap(text, width, breakpoints), "\n")
+	for len(visible)+len(footer) < height {
+		visible = append(visible, "")
 	}
-	request, _, _ := strings.Cut(*row.LastError, "{")
-	if request = strings.TrimSuffix(strings.TrimSpace(sanitizeForLine(request)), ":"); request != "" {
-		for _, line := range wrapAt(request, "/") {
-			lines = append(lines, subtleStyle.Render(strings.TrimRight(line, " ")))
-		}
-	}
-	paragraphs := append([]string{hubError.Message}, strings.Split(hubError.Hint, "\n\n")...)
-	for _, paragraph := range paragraphs {
-		paragraph = sanitizeForLine(paragraph)
-		if strings.TrimSpace(paragraph) == "" {
-			continue
-		}
-		lines = append(lines, "")
-		text, link := paragraph, ""
-		if i := strings.LastIndexByte(paragraph, ' '); strings.HasPrefix(paragraph[i+1:], "https://") {
-			text, link = strings.TrimSpace(paragraph[:i+1]), paragraph[i+1:]
-		}
-		if text != "" {
-			lines = append(lines, termtext.Wrap(text, width)...)
-		}
-		if link == "" {
-			continue
-		}
-		// Each row gets its own link id: Bubble Tea's renderer resets a link
-		// at a row's end without forgetting it, so a row whose link equals
-		// the row above would be drawn unlinked.
-		for i, line := range wrapAt(link, "/") {
-			lines = append(lines, ansi.SetHyperlink(link, fmt.Sprintf("id=guide-%d", i))+lipgloss.NewStyle().Underline(true).Render(line)+ansi.ResetHyperlink())
-		}
-	}
-	return lines
-}
-
-// federationDetailBodyRows is how many scrolling rows fit between the fixed
-// header and the footer, leaving one row for the "..." marker. Zero means the
-// header, footer, and one body row don't fit.
-func federationDetailBodyRows(header, footer []string, height int) int {
-	return max(0, height-len(header)-len(footer)-1)
-}
-
-// federationDetailScrollLimit is the last offset that still fills the body
-// rows. Zero when the detail fits or no spoke is selected.
-func federationDetailScrollLimit(m Model) int {
-	rows := federationSpokeStatuses(m.federation.statuses)
-	cursor := clampFederationCursor(m.federation.cursor, rows)
-	if m.height <= 0 || cursor < 0 || cursor >= len(rows) {
-		return 0
-	}
-	header, body, footer := federationDetailLayout(m, rows[cursor])
-	if len(header)+len(body)+len(footer) <= m.height {
-		return 0
-	}
-	return max(0, len(body)-federationDetailBodyRows(header, footer, m.height))
-}
-
-func renderFederationDetailWindow(header, body, footer []string, height, offset int) string {
-	if height <= 0 || len(header)+len(body)+len(footer) <= height {
-		return strings.Join(slices.Concat(header, body, footer), "\n")
-	}
-	budget := federationDetailBodyRows(header, footer, height)
-	if budget == 0 {
-		return strings.Join(footer[max(0, len(footer)-height):], "\n")
-	}
-	start := min(max(0, offset), len(body)-budget)
-	marker := ""
-	if start+budget < len(body) {
-		marker = subtleStyle.Render("...")
-	}
-	return strings.Join(slices.Concat(header, body[start:start+budget], []string{marker}, footer), "\n")
+	return strings.Join(append(visible, footer...), "\n")
 }
 
 func federationEmbeddingLines(status *api.FederationEmbeddingStatus, width int) []string {
 	var lines []string
 	for _, field := range status.DisplayFields() {
-		lines = append(lines, termtext.Wrap(sanitizeForLine(field), width)...)
+		lines = append(lines, wrapBody(sanitizeForLine(field), max(1, width))...)
 	}
 	return lines
 }

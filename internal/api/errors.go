@@ -28,6 +28,35 @@ type ErrorEnvelope struct {
 	Error  ErrorBody `json:"error"`
 }
 
+// ParsePrefixedErrorEnvelope decodes a hub error following an optional prefix.
+func ParsePrefixedErrorEnvelope(raw string) (string, ErrorBody, bool) {
+	start := strings.IndexByte(raw, '{')
+	if start < 0 {
+		return "", ErrorBody{}, false
+	}
+	var envelope ErrorEnvelope
+	if err := json.Unmarshal([]byte(raw[start:]), &envelope); err != nil {
+		return "", ErrorBody{}, false
+	}
+	return raw[:start], envelope.Error, true
+}
+
+// ReadableHubErrors formats recognized hub responses for federation status.
+func ReadableHubErrors(stored string) string {
+	lines := strings.Split(stored, "\n")
+	for i, line := range lines {
+		prefix, body, ok := ParsePrefixedErrorEnvelope(line)
+		if !ok || body.Code == "" || body.Message == "" {
+			continue
+		}
+		lines[i] = prefix + body.Code + ": " + body.Message
+		if body.Hint != "" {
+			lines[i] += ". " + body.Hint
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 const CodeServerBusy = "server_busy"
 
 // BusyRefusal classifies a 429 body and returns its busy message and code.

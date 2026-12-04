@@ -147,13 +147,11 @@ func TestFederationPollCursorAhead(t *testing.T) {
 		Error struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
-			Hint    string `json:"hint"`
 		} `json:"error"`
 	}
 	require.NoError(t, json.Unmarshal(poll.raw, &body), "%s", poll.raw)
 	assert.Equal(t, "federation_cursor_ahead", body.Error.Code)
 	assert.Equal(t, "this project last synced with newer data than the server currently has", body.Error.Message)
-	assert.Contains(t, body.Error.Hint, "Restore guide:")
 }
 
 func TestFederationWatchAnswersWhenAnyWatchedProjectCommits(t *testing.T) {

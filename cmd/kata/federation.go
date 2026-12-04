@@ -2368,7 +2368,7 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("push cursor: %d", status.PushCursorEventID),
 			fmt.Sprintf("pending push: %d", status.PendingPushCount),
 			fmt.Sprintf("last successful sync: %s", formatFederationStatusTime(status.LastSuccessfulSyncAt)),
-			fmt.Sprintf("last error: %s", formatFederationStatusHumanError(status.LastErrorAt, status.LastError)),
+			fmt.Sprintf("last error: %s", formatFederationStatusError(status.LastErrorAt, status.LastError)),
 			fmt.Sprintf("live leases: %d", status.LiveClaimCount),
 			fmt.Sprintf("pending leases: %d", status.PendingClaimCount),
 			fmt.Sprintf("enrollments: %d", status.EnrollmentCount),
@@ -2490,43 +2490,6 @@ func formatFederationStatusError(at *time.Time, msg *string) string {
 		return textsafe.Line(*msg)
 	}
 	return at.UTC().Format(time.RFC3339) + " " + textsafe.Line(*msg)
-}
-
-func formatFederationStatusHumanError(at *time.Time, msg *string) string {
-	if msg == nil {
-		return formatFederationStatusError(at, msg)
-	}
-	parts := strings.Split(*msg, "\n")
-	hasCursorError := false
-	for _, part := range parts {
-		if hubError, ok := hubclient.ParseHubError(part); ok && hubError.Code == "federation_cursor_ahead" {
-			hasCursorError = true
-		}
-	}
-	if !hasCursorError {
-		return formatFederationStatusError(at, msg)
-	}
-	var rendered []string
-	for _, part := range parts {
-		hubError, ok := hubclient.ParseHubError(part)
-		if !ok {
-			rendered = append(rendered, textsafe.Line(part))
-			continue
-		}
-		request, _, _ := strings.Cut(part, "{")
-		text := textsafe.Line(strings.TrimSpace(request)) + " " + textsafe.Line(hubError.Code) + ": " + textsafe.Line(hubError.Message)
-		for _, paragraph := range strings.Split(hubError.Hint, "\n\n") {
-			if paragraph != "" {
-				text += "\n\n" + textsafe.Line(paragraph)
-			}
-		}
-		rendered = append(rendered, text)
-	}
-	text := strings.Join(rendered, "\n")
-	if at != nil {
-		text = at.UTC().Format(time.RFC3339) + " " + text
-	}
-	return text
 }
 
 func formatRootSigningKeyStatus(status api.FederationProjectStatus) string {

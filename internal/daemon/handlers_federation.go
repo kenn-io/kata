@@ -1693,6 +1693,11 @@ func federationProjectStatus(
 	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
 		credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	var lastError *string
+	if syncStatus.LastError != nil {
+		formatted := api.ReadableHubErrors(*syncStatus.LastError)
+		lastError = &formatted
+	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
 		ProjectUID:    project.UID,
@@ -1733,7 +1738,7 @@ func federationProjectStatus(
 		LastPushStartedAt: syncStatus.LastPushStartedAt,
 		LastPushSuccessAt: syncStatus.LastPushSuccessAt,
 		LastErrorAt:       syncStatus.LastErrorAt,
-		LastError:         syncStatus.LastError,
+		LastError:         lastError,
 		LastResetAt:       syncStatus.LastResetAt,
 	}, nil
 }
@@ -1902,7 +1907,7 @@ func issueSyncFederationConflict() error {
 
 func federationFeatureError(err error) error {
 	if errors.Is(err, db.ErrFederationCursorAhead) {
-		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back.\n\nIf the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure.\n\nRestore guide: https://katatracker.com/docs/operations/backup-restore/", nil)
+		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/", nil)
 	}
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
 		return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(), "Upgrade the peer to support the required event features listed in this error", nil)
