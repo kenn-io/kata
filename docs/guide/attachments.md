@@ -276,7 +276,12 @@ ran `kata tui`. Uploads and saves stream the file, so size is limited only by
 the daemon's 256 MiB upload limit. Daemon errors, such as `attachment_too_large`
 or `docbank_unreachable`, appear in the prompt, which stays open for another
 path. Press `esc` while a transfer runs to cancel it; a cancelled save leaves no
-partial file. `ctrl+c` and `q` still quit, and cancel the transfer first.
+partial file. A transfer ends whenever its prompt closes, for example when the
+credential expires or the daemon stops offering attachments. A cancelled upload
+may already have reached the daemon, so Kata reports that the file may be
+attached and reloads the issue. `ctrl+c` and `q` still quit, and cancel the
+transfer first. A file that cannot be read locally sends nothing and keeps your
+undo history.
 
 Saving refuses a destination that already exists and leaves it untouched. Kata
 writes the content to a temporary file beside the destination, checks that its

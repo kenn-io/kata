@@ -114,12 +114,30 @@ func (a closeAttachment) label() string {
 func (i Issue) attachmentRefs() map[string]metadata.Attachment {
 	out := map[string]metadata.Attachment{}
 	for key, raw := range i.Metadata.Attachments {
-		id := strings.TrimPrefix(key, metadata.AttachmentPrefix)
-		if ref, ok := metadata.Valid(raw); ok && id != "" {
+		if id, ref, ok := validAttachmentRef(key, raw); ok {
 			out[id] = ref
 		}
 	}
 	return out
+}
+
+// validAttachmentRef is the one rule for a usable attachment reference: a
+// decodable value under a key that carries an ID.
+func validAttachmentRef(key string, raw jsontext.Value) (string, metadata.Attachment, bool) {
+	id := strings.TrimPrefix(key, metadata.AttachmentPrefix)
+	ref, ok := metadata.Valid(raw)
+	return id, ref, ok && id != ""
+}
+
+// hasAttachments reports whether any reference is usable, stopping at the first
+// instead of building the whole map.
+func (i Issue) hasAttachments() bool {
+	for key, raw := range i.Metadata.Attachments {
+		if _, _, ok := validAttachmentRef(key, raw); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // attachments lists the valid references by ID.

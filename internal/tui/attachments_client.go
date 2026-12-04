@@ -77,34 +77,36 @@ func (c *Client) attachmentsURL(projectID int64, ref string) string {
 
 // UploadAttachment streams the file to the daemon with its Content-Length set.
 func (c *Client) UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error) {
+	// Every check before the request goes out is a mutationPreflightError: a
+	// local failure sends nothing, so the undo history stays.
 	// Stat before opening: opening a FIFO blocks until a writer appears.
 	if info, err := os.Stat(path); err != nil {
-		return nil, err
+		return nil, &mutationPreflightError{err}
 	} else if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
+		return nil, &mutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
 	}
 	file, err := os.Open(path) //nolint:gosec // The operator selects the source file.
 	if err != nil {
-		return nil, err
+		return nil, &mutationPreflightError{err}
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, err
+		return nil, &mutationPreflightError{err}
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
+		return nil, &mutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
 	}
 	hc, err := c.transferClient()
 	if err != nil {
-		return nil, err
+		return nil, &mutationPreflightError{err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, attachmentTransferTimeout)
 	defer cancel()
 	query := url.Values{"name": {filepath.Base(path)}, "actor": {actor}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.attachmentsURL(projectID, ref)+"?"+query.Encode(), file)
 	if err != nil {
-		return nil, err
+		return nil, &mutationPreflightError{err}
 	}
 	req.ContentLength = info.Size()
 	req.Header.Set("Content-Type", "application/octet-stream")

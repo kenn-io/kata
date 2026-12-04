@@ -30,12 +30,7 @@ func (dm detailModel) hasAttachments() bool {
 	if !dm.attachmentsEnabled || dm.issue == nil {
 		return false
 	}
-	for _, raw := range dm.issue.Metadata.Attachments {
-		if _, ok := metadata.Valid(raw); ok {
-			return true
-		}
-	}
-	return false
+	return dm.issue.hasAttachments()
 }
 
 // selectedAttachmentID is the ID of the row under the cursor, "" when the
@@ -228,18 +223,12 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	}
 	switch {
 	case m.keymap.UploadAttachment.matches(msg):
-		if m.transfer != nil {
-			return m.refuseWhileTransferring(), nil, true
-		}
 		m.detail.status = ""
 		return m.openAttachmentPrompt(inputAttachmentUploadPrompt, "", ""), nil, true
 	case m.keymap.SaveAttachment.matches(msg):
 		entry, ok := m.detail.focusedAttachment()
 		if !ok {
 			return m, nil, false
-		}
-		if m.transfer != nil {
-			return m.refuseWhileTransferring(), nil, true
 		}
 		m.detail.status = ""
 		return m.openAttachmentPrompt(inputAttachmentSavePrompt, entry.id, entry.ref.Name), nil, true
@@ -255,13 +244,6 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	return m, nil, false
-}
-
-// refuseWhileTransferring keeps one transfer in flight: its cancel func is the
-// model's only handle on it.
-func (m Model) refuseWhileTransferring() Model {
-	m.detail.status = "an attachment transfer is already running"
-	return m
 }
 
 func (m Model) openAttachmentPrompt(kind inputKind, attachmentID, name string) Model {
@@ -383,7 +365,7 @@ func (m Model) routeTransferKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if m.transfer != nil {
 			m.transfer.cancel()
 		}
-		m.input.err = "cancelling transfer"
+		m.input.err = "cancelling…"
 	case msg.String() == "ctrl+c":
 		return m, m.quitCmd()
 	case m.keymap.Quit.matches(msg):
@@ -395,24 +377,42 @@ func (m Model) routeTransferKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// quitCmd cancels a running transfer and waits briefly for its cleanup before
-// the program exits: Bubble Tea does not wait for command goroutines.
+// quitCmd cancels a running transfer and quits once its cleanup is done:
+// Bubble Tea does not wait for command goroutines, and Update must not block.
+// The wait inside the command is bounded so a stuck transfer cannot keep the
+// program open.
 func (m Model) quitCmd() tea.Cmd {
 	m.detail.cancelReads()
-	if t := m.transfer; t != nil {
-		t.cancel()
+	t := m.transfer
+	if t == nil {
+		return tea.Quit
+	}
+	t.cancel()
+	return func() tea.Msg {
 		select {
 		case <-t.done:
 		case <-time.After(transferQuitWait):
 		}
+		return tea.Quit()
 	}
-	return tea.Quit
 }
 
-// routeAttachmentTransferResult delivers an upload or save result. A prompt
-// that is still open shows a failure and closes on success. A prompt that
-// closed meanwhile (credential expiry, capability change) no longer drops the
-// result: it reaches the detail status line, and an upload still refetches.
+// cancelOrphanedTransfer ties a transfer to its prompt: whichever way the
+// prompt closed (esc, credential expiry, capability change, scope change), the
+// transfer stops. The model keeps the handle until the result arrives so quit
+// can still wait on the cleanup.
+func (m Model) cancelOrphanedTransfer() {
+	t := m.transfer
+	if t != nil && !(isAttachmentPrompt(m.input.kind) && m.input.formGen == t.formGen) {
+		t.cancel()
+	}
+}
+
+// routeAttachmentTransferResult delivers an upload or save result. A result
+// still arrives after its prompt closed, because closing cancels the transfer
+// and the command reports how it ended; a transfer that finished just before
+// the cancel also arrives that way. Those reach the detail status line, and an
+// upload still refetches.
 func (m Model) routeAttachmentTransferResult(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
 	if m.transfer != nil && m.transfer.formGen == mut.formGen {
 		m.transfer = nil
@@ -425,12 +425,19 @@ func (m Model) routeAttachmentTransferResult(mut mutationDoneMsg) (tea.Model, te
 	if promptOpen {
 		m.input = inputState{}
 	}
-	if cancelled {
-		if mut.gen == m.detail.gen {
-			m.detail.status = "attachment transfer cancelled"
-		}
+	if !cancelled {
+		mut.origin = "detail"
+		return m.routeMutation(mut)
+	}
+	if mut.gen != m.detail.gen {
 		return m, nil
 	}
-	mut.origin = "detail"
-	return m.routeMutation(mut)
+	if mut.kind == "attachment.add" {
+		// The body may have been fully sent before the cancel, so the daemon
+		// may still have attached the file: the outcome is unknown.
+		m.detail.status = "upload cancelled; the file may already be attached"
+		return m, withConnGen(m.detail.refetch(m.api), m.connGen)
+	}
+	m.detail.status = "attachment transfer cancelled"
+	return m, nil
 }

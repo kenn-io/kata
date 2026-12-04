@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
@@ -164,19 +166,113 @@ func TestQuitKeysStayReachableAndCancelARunningTransfer(t *testing.T) {
 	}
 }
 
-func TestAttachmentResultStillReportsAfterThePromptClosedMidTransfer(t *testing.T) {
+// stallingUploadServer reads the whole upload body, then holds the response
+// open until the client gives up, as a daemon still finishing its write does.
+func stallingUploadServer(t *testing.T, started chan<- struct{}) *Client {
+	t.Helper()
+	return newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	})
+}
+
+// startStalledUpload opens the upload prompt on a model with seeded undo
+// history and runs the committed upload until the daemon holds it.
+func startStalledUpload(t *testing.T) (m Model, finished <-chan tea.Msg) {
+	t.Helper()
+	started := make(chan struct{}, 1)
+	m = attachmentModel(t, stallingUploadServer(t, started), 2048, true, AuthInfo{})
+	m.undoHistory.entries = []undoEntry{{id: 1, uid: "01TEST-abc4"}}
+	src := filepath.Join(t.TempDir(), "notes.txt")
+	require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
+	m, cmd := enterPath(t, m, 'U', src)
+	require.NotNil(t, cmd)
+	out := make(chan tea.Msg, 1)
+	go func() { out <- cmd() }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upload never reached the daemon")
+	}
+	return m, out
+}
+
+func awaitMsg(t *testing.T, ch <-chan tea.Msg, what string) tea.Msg {
+	t.Helper()
+	select {
+	case msg := <-ch:
+		return msg
+	case <-time.After(5 * time.Second):
+		t.Fatal(what)
+		return nil
+	}
+}
+
+func TestCapabilityErrorMidTransferCancelsIt(t *testing.T) {
+	closePrompt := authCapabilitiesMsg{err: errors.New("daemon unavailable")}
+
+	t.Run("save is cancelled and removes its temp file", func(t *testing.T) {
+		m, dir, finished := startStalledSave(t)
+		closePrompt.connGen = m.connGen
+		m, _ = updateModel(m, closePrompt)
+		require.Equal(t, inputNone, m.input.kind)
+
+		msg := awaitMsg(t, finished, "closing the prompt did not stop the transfer")
+		m, _ = updateModel(m, msg)
+
+		assert.Nil(t, m.transfer)
+		assert.Contains(t, stripANSI(m.detail.status), "cancelled")
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "the temp file is removed")
+	})
+	t.Run("upload is cancelled, frees the undo slot and refetches", func(t *testing.T) {
+		m, finished := startStalledUpload(t)
+		closePrompt.connGen = m.connGen
+		m, _ = updateModel(m, closePrompt)
+		require.Equal(t, inputNone, m.input.kind)
+
+		msg := awaitMsg(t, finished, "closing the prompt did not stop the transfer")
+		m, refetch := updateModel(m, msg)
+
+		assert.Nil(t, m.transfer)
+		assert.Contains(t, stripANSI(m.detail.status), "the file may already be attached")
+		assert.NotNil(t, refetch, "the unknown outcome is refetched")
+		assert.Empty(t, m.undoHistory.entries, "an upload cancelled after sending is an unknown outcome")
+		undo := m.api.(*undoClient)
+		assert.Empty(t, undo.pending, "the cancelled upload gave up its slot")
+		attempt, err := undo.begin(t.Context(), true)
+		require.NoError(t, err, "the next edit does not wait on the cancelled upload")
+		attempt.complete()
+	})
+}
+
+func TestEscAfterAnUploadBodyWasSentReportsAnUnknownOutcome(t *testing.T) {
+	m, finished := startStalledUpload(t)
+
+	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	m, refetch := updateModel(m, awaitMsg(t, finished, "esc did not stop the upload"))
+
+	assert.Equal(t, inputNone, m.input.kind)
+	assert.Equal(t, "upload cancelled; the file may already be attached", stripANSI(m.detail.status))
+	assert.NotNil(t, refetch)
+}
+
+func TestTransferResultThatBeatsTheCancelStillReports(t *testing.T) {
 	t.Run("upload success shows status and refetches", func(t *testing.T) {
 		rec := &recorder{}
 		m := attachmentModel(t, uploadServer(t, rec), 2048, true, AuthInfo{})
 		src := filepath.Join(t.TempDir(), "notes.txt")
 		require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
 		m, cmd := enterPath(t, m, 'U', src)
-		// A capability failure closes the prompt while the transfer runs.
+		msg := cmd()
 		m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, err: errors.New("daemon unavailable")})
 		require.Equal(t, inputNone, m.input.kind)
-		m.authCapabilitiesReady, m.attachmentsEnabled = true, true
 
-		msg := cmd()
 		m, refetch := updateModel(m, msg)
 		assert.Contains(t, stripANSI(m.detail.status), "attached file to #abc4")
 		assert.NotNil(t, refetch, "the detail refetches")
@@ -190,13 +286,109 @@ func TestAttachmentResultStillReportsAfterThePromptClosedMidTransfer(t *testing.
 		src := filepath.Join(t.TempDir(), "notes.txt")
 		require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
 		m, cmd := enterPath(t, m, 'U', src)
+		msg := cmd()
 		m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, err: errors.New("daemon unavailable")})
 		require.Equal(t, inputNone, m.input.kind)
 
-		m, _ = updateModel(m, cmd())
+		m, _ = updateModel(m, msg)
 		assert.Contains(t, stripANSI(m.detail.status), "attachment.add failed")
 		assert.Contains(t, stripANSI(m.detail.status), "attachment_too_large")
 	})
+}
+
+func TestUploadUndoHistoryByWhereItFailed(t *testing.T) {
+	seed := func(m Model) Model {
+		m.undoHistory.entries = []undoEntry{{id: 1, uid: "01TEST-abc4"}}
+		return m
+	}
+	t.Run("a missing file sends nothing and keeps the history", func(t *testing.T) {
+		rec := &recorder{}
+		m := seed(attachmentModel(t, uploadServer(t, rec), 2048, true, AuthInfo{}))
+		m, cmd := enterPath(t, m, 'U', filepath.Join(t.TempDir(), "missing.txt"))
+		m = runTransfer(t, m, cmd)
+
+		assert.Equal(t, inputAttachmentUploadPrompt, m.input.kind, "the prompt stays open for another path")
+		assert.Contains(t, m.input.err, "attachment.add failed")
+		assert.Empty(t, rec.all(), "nothing reached the daemon")
+		assert.Len(t, m.undoHistory.entries, 1)
+		assert.Empty(t, m.api.(*undoClient).pending)
+	})
+	t.Run("a daemon failure after sending clears the history as unknown", func(t *testing.T) {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			respondJSON(t, w, map[string]any{"status": 500, "error": map[string]any{"code": "internal", "message": "boom"}})
+		})
+		m := seed(attachmentModel(t, c, 2048, true, AuthInfo{}))
+		src := filepath.Join(t.TempDir(), "notes.txt")
+		require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
+		m, cmd := enterPath(t, m, 'U', src)
+		m = runTransfer(t, m, cmd)
+
+		assert.Empty(t, m.undoHistory.entries)
+		assert.Equal(t, "previous action's outcome is unknown", m.undoHistory.boundary)
+	})
+}
+
+func TestSavePromptShrinksALongNameBeforeTheTypedPath(t *testing.T) {
+	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+	issue := listedAttachmentsIssue(t, 2048)
+	long := strings.Repeat("n", 200) + ".pdf"
+	issue.Metadata.Attachments["attachment."+logAttachmentID] = []byte(
+		`{"name":"` + long + `","media_type":"application/pdf","size":2048,"docbank_version":"` + attachmentVersion + `"}`)
+	m.detail.issue = &issue
+	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m, _ = updateModel(m, keyRune('w'))
+	require.Equal(t, inputAttachmentSavePrompt, m.input.kind)
+	m = typePath(t, m, "/tmp/out.pdf")
+
+	row := renderInfoPrompt(m.input, titleBarInnerWidth(80))
+
+	assert.LessOrEqual(t, ansi.StringWidth(row), titleBarInnerWidth(80))
+	assert.Contains(t, stripANSI(row), ": /tmp/out.pdf", "the typed path stays visible")
+	assert.Contains(t, stripANSI(row), "…", "the title carries the cut")
+}
+
+func TestSavingPromptHintsAtEscAndShowsCancelling(t *testing.T) {
+	m, _, _ := startStalledSave(t)
+	width := titleBarInnerWidth(80)
+	assert.Contains(t, stripANSI(renderInfoPrompt(m.input, width)), "esc cancels")
+
+	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	assert.Contains(t, stripANSI(renderInfoPrompt(m.input, width)), "cancelling")
+}
+
+func TestQuitDoesNotBlockUpdateAndWaitsForCleanupInItsCommand(t *testing.T) {
+	m := attachmentModel(t, stallingSaveServer(t, make(chan struct{}, 1)), 2048, true, AuthInfo{})
+	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	dir := t.TempDir()
+	m, transfer := enterPath(t, m, 'w', filepath.Join(dir, "saved"))
+	require.NotNil(t, transfer)
+
+	type result struct{ cmd tea.Cmd }
+	returned := make(chan result, 1)
+	go func() {
+		_, cmd := updateModel(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+		returned <- result{cmd}
+	}()
+	var quit tea.Cmd
+	select {
+	case r := <-returned:
+		quit = r.cmd
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("Update waited for the transfer instead of returning a command")
+	}
+	require.NotNil(t, quit)
+
+	// The transfer's cleanup runs after Update returned; the quit command
+	// completes once it is done.
+	transferDone := make(chan tea.Msg, 1)
+	go func() { transferDone <- transfer() }()
+	_, isQuit := quit().(tea.QuitMsg)
+	assert.True(t, isQuit)
+	<-transferDone
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the quit command waited for the temp file's removal")
 }
 
 func TestAttachmentRowStaysOnOneLineWhenMediaTypeHasNewline(t *testing.T) {
