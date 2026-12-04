@@ -205,6 +205,7 @@
   let daemonRosterLoaded = false
   let daemonRosterAbort: AbortController | undefined
   let daemonRefreshAbort: AbortController | undefined
+  let directLinkingAbort: AbortController | undefined
   let authenticationRecoveryPending = false
   let authenticationRecoveryCompletion: Promise<boolean> | undefined
   let daemonSwitching = $state(false)
@@ -237,6 +238,9 @@
     daemonFetch,
     rejectCredentialsAndRequireAuthentication,
   )
+  // Reads the direct target's own roster permission. A 401 here leaves linking
+  // unavailable instead of starting an authentication transition.
+  const directPermissionFetch = createCredentialedFetch(undefined, fetch)
   const searchSettingsPostFetch = createCredentialedFetch(
     undefined,
     fetch,
@@ -496,6 +500,7 @@
       snapshots.abort()
       daemonRosterAbort?.abort()
       daemonRefreshAbort?.abort()
+      directLinkingAbort?.abort()
       referenceGeneration += 1
       referenceAbort?.abort()
       fenceCredentialAudit()
@@ -518,6 +523,7 @@
   function invalidateDaemonRoster(): void {
     daemonRosterAbort?.abort()
     daemonRefreshAbort?.abort()
+    directLinkingAbort?.abort()
     if (!directDaemonTarget) daemonRosterLoaded = false
   }
 
@@ -1462,16 +1468,36 @@
     return fetchWebDaemons(browserFetch, signal, explicitDaemonID)
   }
 
+  // A direct target has no daemon switcher, but its link endpoint still applies
+  // the active-profile check, so read only the roster's linking permission.
+  // Linking stays unavailable until that permission is read.
+  async function loadDirectLinkingPermission(): Promise<void> {
+    directLinkingAbort?.abort()
+    const abort = (directLinkingAbort = new AbortController())
+    try {
+      const roster = await fetchWebDaemons(directPermissionFetch, abort.signal)
+      if (abort.signal.aborted || destroyed) return
+      repositoryLinkingAllowed = roster.repositoryLinkingAllowed
+    } catch {
+      if (abort.signal.aborted || destroyed) return
+      repositoryLinkingAllowed = false
+    } finally {
+      if (directLinkingAbort === abort) directLinkingAbort = undefined
+    }
+  }
+
   async function loadDaemonRoster(): Promise<boolean> {
-    if (daemonRosterLoaded) return directDaemonTarget || activeDaemonID !== undefined
     if (directDaemonTarget) {
-      daemonRosterLoaded = true
-      daemonInfos = []
-      // A direct target has no gateway roster; the page daemon owns linking.
-      repositoryLinkingAllowed = true
-      activeDaemonID = undefined
+      if (!daemonRosterLoaded) {
+        daemonRosterLoaded = true
+        daemonInfos = []
+        repositoryLinkingAllowed = false
+        activeDaemonID = undefined
+      }
+      void loadDirectLinkingPermission()
       return true
     }
+    if (daemonRosterLoaded) return activeDaemonID !== undefined
     const retainedDaemonID = activeDaemonID
     daemonRosterAbort?.abort()
     const abort = (daemonRosterAbort = new AbortController())
@@ -1540,7 +1566,7 @@
   }
 
   async function refreshDaemonRoster(): Promise<void> {
-    if (directDaemonTarget) return
+    if (directDaemonTarget) return loadDirectLinkingPermission()
     daemonRefreshAbort?.abort()
     const abort = (daemonRefreshAbort = new AbortController())
     try {
