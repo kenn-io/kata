@@ -112,10 +112,9 @@ func startStalledSave(t *testing.T) (m Model, dir string, finished <-chan tea.Ms
 	case <-time.After(5 * time.Second):
 		t.Fatal("the save never reached the daemon")
 	}
-	require.Eventually(t, func() bool {
-		entries, _ := os.ReadDir(dir)
-		return len(entries) == 1
-	}, 5*time.Second, 5*time.Millisecond, "the temp file exists mid-transfer")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "the temp file exists mid-transfer")
 	return m, dir, out
 }
 

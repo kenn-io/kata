@@ -60,8 +60,7 @@ func (c *Client) doTransfer(ctx context.Context, hc *http.Client, req *http.Requ
 	if err == nil {
 		return resp, nil
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		err = urlErr.Err
 	}
 	if _, profileTransport := hc.Transport.(localProfileTransport); profileTransport {
@@ -145,6 +144,14 @@ func (c *Client) SaveAttachment(ctx context.Context, projectID int64, ref, attac
 	if err != nil {
 		return err
 	}
+	// Created before the request so an unwritable destination fails before any
+	// download, and every later error or cancel removes it.
+	temp, err := os.CreateTemp(filepath.Dir(dest), ".kata-attachment-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(temp.Name()) }()
+	defer func() { _ = temp.Close() }()
 	ctx, cancel := context.WithTimeout(ctx, attachmentTransferTimeout)
 	defer cancel()
 	endpoint := c.attachmentsURL(projectID, ref) + "/" + url.PathEscape(attachmentID) + "/content"
@@ -161,12 +168,6 @@ func (c *Client) SaveAttachment(ctx context.Context, projectID int64, ref, attac
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return decodeError(raw, resp.StatusCode, req.Method, req.URL.Path)
 	}
-	temp, err := os.CreateTemp(filepath.Dir(dest), ".kata-attachment-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(temp.Name()) }()
-	defer func() { _ = temp.Close() }()
 	n, err := io.Copy(temp, io.LimitReader(resp.Body, size+1))
 	if err != nil {
 		return err
