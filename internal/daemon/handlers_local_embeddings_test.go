@@ -77,14 +77,17 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 				var got api.LocalEmbeddingsStatus
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 				require.Equal(t, tc.allowed, got.CanChange)
-				require.Equal(t, "https://embeddings.example/v1", got.Endpoint)
-				require.Equal(t, "example-model", got.Model)
-				require.Equal(t, 768, got.Dimensions)
 				require.NotNil(t, got.Indexing)
 				if tc.allowed {
+					require.Equal(t, "https://embeddings.example/v1", got.Endpoint)
+					require.Equal(t, "example-model", got.Model)
+					require.Equal(t, 768, got.Dimensions)
 					require.Equal(t, int64(2), got.Indexing.Total)
 					require.Equal(t, "setup provider detail", got.Job.Error)
 				} else {
+					require.Empty(t, got.Endpoint)
+					require.Empty(t, got.Model)
+					require.Zero(t, got.Dimensions)
 					require.Zero(t, got.Indexing.Total)
 					require.NotContains(t, got.Job.Error, "setup provider detail")
 				}

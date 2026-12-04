@@ -47,8 +47,8 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	}
 }
 
-func TestLocalEmbeddingsStatusCredentialFreeEndpoint(t *testing.T) {
-	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://user:secret@embeddings.example/v1?key=secret#secret", Model: "example-model"}}
+func TestLocalEmbeddingsStatusCanonicalEndpoint(t *testing.T) {
+	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://EMBEDDINGS.example:443/v1/", Model: "example-model", APIKey: "example-secret"}}
 	status, err := setup.Status(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "https://embeddings.example/v1", status.Endpoint)

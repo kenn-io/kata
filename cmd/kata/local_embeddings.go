@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -220,7 +221,7 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	next.Local = true
 	next.Model = "nomic-embed-text"
 	if localEmbeddingRecipeNeedsReset(current, current) {
-		next.Dims = 768
+		next.Dims = embedding.DefaultDims
 		next.DocumentPrefix, next.DocumentSuffix = "", ""
 		next.QueryPrefix, next.QuerySuffix = "", ""
 		next.FingerprintSalt = ""
@@ -317,7 +318,7 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 			delete(fields, key)
 		}
 		fields["model"] = "nomic-embed-text"
-		fields["dims"] = 768
+		fields["dims"] = embedding.DefaultDims
 	}
 	fields["local"] = true
 	if baseURL != "" {
@@ -433,11 +434,8 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	} else if s.embeddings.Enabled() {
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.
-		endpoint, err := url.Parse(s.embeddings.BaseURL)
-		if err == nil && endpoint.Host != "" {
-			endpoint.User, endpoint.RawQuery, endpoint.Fragment = nil, "", ""
-			status.Endpoint = endpoint.String()
-		}
+		status.Endpoint, _ = embedconfig.CanonicalEndpoint(s.embeddings.BaseURL, s.embeddings.TrustPrivateNetwork)
+		endpoint, err := url.Parse(status.Endpoint)
 		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
 			status.Provider = "ollama"
 		}

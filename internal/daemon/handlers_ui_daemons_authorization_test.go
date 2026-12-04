@@ -1121,10 +1121,16 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			assert.False(t, restartStatus.CanRestart)
 			require.NotNil(t, got.Indexing)
 			if administrator {
+				assert.Equal(t, "https://embeddings.example/v1", got.Endpoint)
+				assert.Equal(t, "example-model", got.Model)
+				assert.Equal(t, 768, got.Dimensions)
 				assert.Equal(t, int64(212), got.Indexing.Total)
 				require.NotNil(t, got.Indexing.ETASeconds)
 				assert.Equal(t, int64(30), *got.Indexing.ETASeconds)
 			} else {
+				assert.Empty(t, got.Endpoint)
+				assert.Empty(t, got.Model)
+				assert.Zero(t, got.Dimensions)
 				assert.Zero(t, got.Indexing.Total)
 				assert.Nil(t, got.Indexing.ETASeconds)
 			}
