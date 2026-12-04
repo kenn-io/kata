@@ -737,7 +737,7 @@ can still refuse an otherwise allowed action.
 time: `revoked` takes precedence over `expired`, and every remaining row is
 `live`. A `live` row does not prove the worker is running or that its root
 issue is still usable. See
-[credential auditing](../guide/web-ui.md#audit-provisioned-credentials) for
+[credential auditing](../guide/web-ui.md#manage-access) for
 operator access and last-use limitations.
 
 Scoped project responses keep their required field types by returning an empty
