@@ -7963,6 +7963,30 @@ components:
         - updates
         - actor_policy
       type: object
+    UIFolder:
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+      required:
+        - name
+        - path
+      type: object
+    UIFoldersResponseBody:
+      properties:
+        folders:
+          items:
+            $ref: "#/components/schemas/UIFolder"
+          type: array
+        parent:
+          type: string
+        path:
+          type: string
+      required:
+        - path
+        - folders
+      type: object
     UIGraph:
       properties:
         edges:
@@ -14763,6 +14787,29 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
+  /api/v1/ui/folders:
+    get:
+      operationId: listUIFolders
+      parameters:
+        - explode: false
+          in: query
+          name: path
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UIFoldersResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+      summary: List local folders for the browser
   /api/v1/ui/github-import:
     post:
       operationId: importGitHubProject
