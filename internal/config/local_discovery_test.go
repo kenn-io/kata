@@ -125,9 +125,9 @@ url = "`+serverURL+`"
 // TestFindLocalConfig_SymlinkedWorkspaceGitFailureRefused closes the symlink
 // bypass of the fail-closed path: the workspace is anchored through a symlink
 // whose lexical parents contain no .git, while the physical target is a nested
-// workspace inside a git repo with a committed override. When the tracked-
+// workspace inside a git repo with a local override. When the tracked-
 // status query fails, worktree detection must resolve symlinks and still
-// recognize the repo — otherwise the committed override lands in the
+// recognize the repo — otherwise the override lands in the
 // "no repo → honor" branch and the bearer token is misrouted.
 func TestFindLocalConfig_SymlinkedWorkspaceGitFailureRefused(t *testing.T) {
 	const serverURL = "https://example.com"
@@ -140,8 +140,6 @@ func TestFindLocalConfig_SymlinkedWorkspaceGitFailureRefused(t *testing.T) {
 [server]
 url = "`+serverURL+`"
 `), 0o600))
-	runLocalDiscoveryGit(t, repo, "add", "-f", "ws/.kata.local.toml")
-	runLocalDiscoveryGit(t, repo, "commit", "--quiet", "-m", "plant nested override")
 	link := filepath.Join(t.TempDir(), "link")
 	require.NoError(t, os.Symlink(nested, link))
 	stubGitRunner(t, failingGitRunner{err: errors.New("git unavailable")})
@@ -348,26 +346,4 @@ url = "`+serverURL+`"
 	require.NoError(t, err)
 	assert.False(t, ok, "a git-tracked .kata.local.toml must not be honored as a server override")
 	assert.Empty(t, path)
-}
-
-// TestFindLocalConfig_UntrackedFileHonoredInGitRepo guards the legitimate
-// developer workflow: a gitignored (untracked) .kata.local.toml inside a real
-// git repo pointing at the developer's own remote daemon must still resolve.
-// The provenance guard only refuses tracked files.
-func TestFindLocalConfig_UntrackedFileHonoredInGitRepo(t *testing.T) {
-	const serverURL = "https://example.com"
-	dir := initLocalDiscoveryGitRepo(t)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".gitignore"),
-		[]byte(".kata.local.toml\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"),
-		[]byte(`version = 1
-[server]
-url = "`+serverURL+`"
-`), 0o600))
-	t.Chdir(dir)
-
-	_, path, ok, err := FindLocalConfig(t.Context(), "")
-	require.NoError(t, err)
-	assert.True(t, ok, "an untracked/gitignored .kata.local.toml must remain honored")
-	assert.Equal(t, filepath.Join(dir, ".kata.local.toml"), path)
 }

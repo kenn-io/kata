@@ -28,8 +28,7 @@ const projects = [
 ]
 
 afterEach(() => cleanup())
-function setup(onLink = vi.fn(async () => {})) {
-  const onListFolders = vi.fn(async (path?: string) => folders[path ?? '/example/workspace']!)
+function setup(onLink = vi.fn(async () => {}), onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => folders[path ?? '/example/workspace']!)) {
   render(AddRepositoryDialog, {
     props: { open: true, projects, onListFolders, onLink, onClose: vi.fn() },
   })
@@ -75,8 +74,10 @@ describe('AddRepositoryDialog', () => {
     await waitFor(() => expect(onListFolders).toHaveBeenLastCalledWith('/example/workspace'))
   })
   it('resolves a home-relative path before linking', async () => {
-    const { onListFolders, onLink } = setup()
-    onListFolders.mockResolvedValue({ path: '/example/workspace/example-repo', folders: [] })
+    const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> =>
+      path === '~/example-repo' ? { path: '/example/workspace/example-repo', folders: [] } : folders[path ?? '/example/workspace']!,
+    )
+    const { onLink } = setup(undefined, onListFolders)
     await screen.findByRole('button', { name: 'example-repo' })
     await fireEvent.input(screen.getByRole('textbox', { name: 'Folder path' }), { target: { value: '~/example-repo' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
