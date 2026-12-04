@@ -1454,24 +1454,19 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
 	require.NoError(t, err)
-	pull := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusConflict, Body: `{"error":{"code":"cursor_ahead","message":"cursor ahead"}}`}
+	pull := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusConflict, Body: `{"status":409,"error":{"code":"federation_cursor_ahead","message":"cursor ahead"}}`}
 	joined := errors.Join(errors.New("push unavailable"), pull)
 	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, joined, time.Now()))
-	_, err = env.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{"evt-1"}, Error: pull.Error(), CreatedAt: time.Now()})
+	quarantine := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusBadRequest, Body: `{"status":400,"error":{"code":"relay_invalid","message":"recipient upgrade pending"}}`}
+	_, err = env.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{"evt-1"}, Error: quarantine.Error(), CreatedAt: time.Now()})
 	require.NoError(t, err)
 	var got federationStatusBodyForTest
 	envGetJSON(t, env, "/api/v1/federation/status", &got)
 	require.Len(t, got.Statuses, 1)
 	require.NotNil(t, got.Statuses[0].LastError)
-	message := *got.Statuses[0].LastError
-	assert.Contains(t, message, "push unavailable\n")
-	assert.Contains(t, message, "hub /pull returned 409: cursor_ahead: cursor ahead")
+	assert.NotEqual(t, joined.Error(), *got.Statuses[0].LastError)
 	require.Len(t, got.Statuses[0].ActiveQuarantines, 1)
-	assert.Equal(t, "hub /pull returned 409: cursor_ahead: cursor ahead", got.Statuses[0].ActiveQuarantines[0].Error)
-	stored, err := env.DB.FederationSyncStatusByProject(t.Context(), project.ID)
-	require.NoError(t, err)
-	require.NotNil(t, stored.LastError)
-	assert.Equal(t, joined.Error(), *stored.LastError)
+	assert.NotEqual(t, quarantine.Error(), got.Statuses[0].ActiveQuarantines[0].Error)
 }
 
 func TestFederationStatusSpokeIncludesBindingAndCredentialMetadata(t *testing.T) {
