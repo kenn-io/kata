@@ -658,9 +658,7 @@ func checkWebLocalServerConfig(ctx context.Context, start string, disc config.Di
 			roots = append(roots, root)
 		}
 	}
-	if disc.WorkspaceRoot == "" && disc.GitRoot == "" {
-		roots = append(roots, config.WriteDestination(disc, start))
-	}
+	roots = append(roots, config.WriteDestination(disc, start))
 	for _, root := range roots {
 		local, err := config.ReadLocalConfig(root)
 		if errors.Is(err, config.ErrLocalConfigMissing) {
@@ -1145,6 +1143,9 @@ func initProject(
 	dest := config.WriteDestination(disc, abs)
 	if tomlCfg == nil || tomlCfg.Project.Name != project.Name {
 		mutation.writeConfig = func() error {
+			if tomlCfg != nil {
+				return config.RepairProjectConfig(dest, project.Name)
+			}
 			return config.WriteProjectConfig(dest, project.Name)
 		}
 	}
