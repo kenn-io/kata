@@ -55,6 +55,11 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1`, bindingUID, stream, epoch, through).Scan(&count); err != nil {
 			return err
 		}
+		// The root lost these acknowledged events. Reopen their receipts with
+		// the deliveries so a clock rollback cannot reject their new proof.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=(SELECT uid FROM projects WHERE id=?) AND event_uid IN (SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1)`, *grant.ProjectID, bindingUID, stream, epoch, through); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=0,emitted=0 WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>?`, bindingUID, stream, epoch, through)
 		if err != nil {
 			return err
