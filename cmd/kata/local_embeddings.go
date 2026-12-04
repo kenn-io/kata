@@ -255,7 +255,7 @@ func prepareLocalEmbeddingsConfig(ctx context.Context, current config.Embeddings
 	}
 	baseURL := ""
 	if !current.Enabled() {
-		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true})
+		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{})
 		if err != nil && !errors.Is(err, embedlocal.ErrNotFound) {
 			return prepared, err
 		}
@@ -431,7 +431,7 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	status := api.LocalEmbeddingsStatus{Provider: "none"}
 	if s.embeddings.UsesLocal() {
 		status.Provider = "built_in"
-		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{})
+		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true})
 		if err != nil && !errors.Is(err, embedlocal.ErrNotFound) {
 			return status, err
 		}
