@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1757,7 +1756,7 @@ func readableFederationStatusErrors(stored string) string {
 		}
 		// Keep the original envelope when it contains details the summary omits.
 		raw := line[len(prefix):]
-		if len(body.Data) > 0 || json.Unmarshal([]byte(raw), &api.ErrorEnvelope{}, json.RejectUnknownMembers(true)) != nil {
+		if len(body.Data) > 0 {
 			lines[i] += " " + raw
 		}
 	}

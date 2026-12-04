@@ -16,7 +16,6 @@ func TestReadableHubErrors(t *testing.T) {
 		{"missing code", `hub: {"error":{"message":"problem"}}`, `hub: {"error":{"message":"problem"}}`},
 		{"missing message", `hub: {"error":{"code":"problem"}}`, `hub: {"error":{"code":"problem"}}`},
 		{"structured data", `hub: {"status":409,"error":{"code":"unsupported","message":"upgrade","data":{"features":["cron"]}}}`, `hub: unsupported: upgrade {"status":409,"error":{"code":"unsupported","message":"upgrade","data":{"features":["cron"]}}}`},
-		{"unknown field", `hub: {"error":{"code":"problem","message":"failed"},"trace":"abc"}`, `hub: problem: failed {"error":{"code":"problem","message":"failed"},"trace":"abc"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, readableFederationStatusErrors(tc.input)) })
 	}
