@@ -432,11 +432,7 @@ func (m Model) routeFederationDetailKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		if m.height <= 0 {
 			return m, nil
 		}
-		full := m
-		full.height = 0
-		full.federation.detailScroll = 0
-		lineCount := len(strings.Split(renderFederation(full), "\n"))
-		limit := max(0, lineCount-m.height+1)
+		limit := federationDetailScrollLimit(m)
 		m.federation.detailScroll = min(m.federation.detailScroll, limit)
 		if msg.String() == "up" {
 			m.federation.detailScroll = max(0, m.federation.detailScroll-1)
