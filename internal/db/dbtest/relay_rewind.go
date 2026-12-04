@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"database/sql"
+	"encoding/json/v2"
 	"testing"
 	"time"
 
@@ -47,14 +48,16 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 	})
 	key := db.DisplacedRelayReceiptKey(project.UID, offered[1].SourceUID)
-	_, err = execer.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, key, "retained proof")
+	rawReceipt, err := json.Marshal(receipt)
+	require.NoError(t, err)
+	_, err = execer.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, key, string(rawReceipt))
 	require.NoError(t, err)
 	count, err := store.RewindRelayDeliveries(ctx, bindingUID, 1, offered[0].Sequence)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	var proof string
 	require.NoError(t, execer.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&proof))
-	require.Equal(t, "retained proof", proof)
+	require.Equal(t, string(rawReceipt), proof)
 	creator, err = store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
 	require.NoError(t, err)
 	require.Equal(t, receipt, creator)
