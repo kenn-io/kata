@@ -570,54 +570,39 @@ func TestResolve_AliasHitReturnsCanonicalName(t *testing.T) {
 	assert.Contains(t, string(bs), `"name":"new-name"`)
 }
 
-func TestResolve_RepairsSymlinkedKataToml(t *testing.T) {
-	h := newServerWithGitWorkspace(t, "https://github.com/example/repo.git")
-	ts := h.ts.(*httptest.Server)
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir, "name": "old"})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
-	var body struct {
-		Project struct {
-			ID int64 `json:"id"`
-		} `json:"project"`
+func TestProjectEndpoints_RepairSymlinkedKataToml(t *testing.T) {
+	for _, endpoint := range []string{"resolve", "init"} {
+		t.Run(endpoint, func(t *testing.T) {
+			h := newServerWithGitWorkspace(t, "https://github.com/example/repo.git")
+			ts := h.ts.(*httptest.Server)
+			resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir, "name": "old"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+			var body struct {
+				Project struct {
+					ID int64 `json:"id"`
+				} `json:"project"`
+			}
+			require.NoError(t, json.Unmarshal(bs, &body))
+			resp, bs = patchJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(body.Project.ID, 10), map[string]any{"name": "new", "actor": "user-a"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+			path := filepath.Join(h.dir, config.ProjectConfigFilename)
+			require.NoError(t, os.Rename(path, filepath.Join(h.dir, "binding.toml")))
+			if err := os.Symlink("binding.toml", path); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			url := "/api/v1/projects"
+			data := map[string]any{"actor": "user-a", "start_path": h.dir}
+			if endpoint == "resolve" {
+				url += "/resolve"
+				delete(data, "actor")
+			}
+			resp, bs = postJSON(t, ts, url, data)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+			cfg, err := config.ReadProjectConfig(h.dir)
+			require.NoError(t, err)
+			assert.Equal(t, "new", cfg.Project.Name)
+		})
 	}
-	require.NoError(t, json.Unmarshal(bs, &body))
-	resp, bs = patchJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(body.Project.ID, 10), map[string]any{"name": "new", "actor": "user-a"})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
-	path := filepath.Join(h.dir, config.ProjectConfigFilename)
-	require.NoError(t, os.Rename(path, filepath.Join(h.dir, "binding.toml")))
-	if err := os.Symlink("binding.toml", path); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
-	}
-	resp, bs = postJSON(t, ts, "/api/v1/projects/resolve", map[string]any{"start_path": h.dir})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
-	cfg, err := config.ReadProjectConfig(h.dir)
-	require.NoError(t, err)
-	assert.Equal(t, "new", cfg.Project.Name)
-}
-
-func TestInit_RepairsSymlinkedKataToml(t *testing.T) {
-	h := newServerWithGitWorkspace(t, "https://github.com/example/repo.git")
-	ts := h.ts.(*httptest.Server)
-	resp, bs := postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir, "name": "old"})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
-	var body struct {
-		Project struct {
-			ID int64 `json:"id"`
-		} `json:"project"`
-	}
-	require.NoError(t, json.Unmarshal(bs, &body))
-	resp, bs = patchJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(body.Project.ID, 10), map[string]any{"name": "new", "actor": "user-a"})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
-	path := filepath.Join(h.dir, config.ProjectConfigFilename)
-	require.NoError(t, os.Rename(path, filepath.Join(h.dir, "binding.toml")))
-	if err := os.Symlink("binding.toml", path); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
-	}
-	resp, bs = postJSON(t, ts, "/api/v1/projects", map[string]any{"actor": "user-a", "start_path": h.dir})
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
-	cfg, err := config.ReadProjectConfig(h.dir)
-	require.NoError(t, err)
-	assert.Equal(t, "new", cfg.Project.Name)
 }
 
 // TestResolve_ByAliasInput_RejectsArchivedProject guards the

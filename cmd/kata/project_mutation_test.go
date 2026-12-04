@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,52 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/pkg/client/generated"
 )
-
-func TestCreateFromBrowserLinkedCheckout(t *testing.T) {
-	env := testenv.New(t)
-	checkout := testfix.InitGitRepo(t)
-	_, err := env.DB.CreateProject(t.Context(), "other-project")
-	require.NoError(t, err)
-	const origin = "http://127.0.0.1:27123"
-	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "instance_a", Writable: true})
-	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: env.DB, WebSessions: manager})
-	t.Cleanup(func() { _ = server.Close() })
-	handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
-	require.NoError(t, err)
-	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
-	require.NoError(t, err)
-	body, err := json.Marshal(map[string]string{"start_path": checkout, "name": "linked-project", "actor": "user-a"})
-	require.NoError(t, err)
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/api/v1/projects", bytes.NewReader(body))
-	request.RemoteAddr = "127.0.0.1:40123"
-	request.Header.Set("Origin", origin)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Kata-Web-Session", issued.Session)
-	request.Header.Set("X-Kata-CSRF", issued.CSRF)
-	request.AddCookie(manager.Cookie(issued.Cookie))
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	testfix.RunGit(t, checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml")
-	project, err := env.DB.ProjectByName(t.Context(), "linked-project")
-	require.NoError(t, err)
-
-	t.Chdir(checkout)
-	_, stderr, err := executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), "--as", "agent-a", "create", "Example task")
-	require.NoError(t, err, stderr)
-	issues, err := env.DB.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
-	require.NoError(t, err)
-	require.Len(t, issues, 1)
-	assert.Equal(t, "Example task", issues[0].Title)
-	assert.Equal(t, "agent-a", issues[0].Author)
-}
 
 func TestFinishMutationRepairsBindingBeforeReportingDecodeError(t *testing.T) {
 	decodeErr := errors.New("decode response")

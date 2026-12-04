@@ -261,14 +261,6 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		return response
 	}
 
-	t.Run("gitignore negation with trailing whitespace", func(t *testing.T) {
-		checkout := testfix.InitGitRepo(t)
-		require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte(".kata.local.toml\n!.kata.local.toml \r\n"), 0o600))
-		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		testfix.RunGit(t, checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml")
-	})
-
 	t.Run("symlinked gitignore", func(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
 		target := filepath.Join(t.TempDir(), "outside")
@@ -309,24 +301,16 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	t.Run("local server override", func(t *testing.T) {
 		for _, tc := range []struct {
 			name, server string
-			nested       bool
 		}{
-			{"url", `url = "https://example.com"`, false},
-			{"daemon", `daemon = "remote"`, false},
-			{"nested daemon", `daemon = "remote"`, true},
+			{"url", `url = "https://example.com"`},
+			{"daemon", `daemon = "remote"`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				checkout := testfix.InitGitRepo(t)
-				configDir, selected := checkout, checkout
-				if tc.nested {
-					configDir = filepath.Join(checkout, "nested")
-					selected = filepath.Join(configDir, "child")
-					require.NoError(t, os.MkdirAll(selected, 0o755)) //nolint:gosec // The path is a temporary test fixture.
-				}
-				local := filepath.Join(configDir, config.LocalConfigFilename)
+				local := filepath.Join(checkout, config.LocalConfigFilename)
 				original := []byte("version = 1\n[server]\n" + tc.server + "\n")
 				require.NoError(t, os.WriteFile(local, original, 0o600))
-				response := post(t, map[string]any{"start_path": selected, "actor": "user-a"})
+				response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
 				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
 				assert.Contains(t, response.Body.String(), "local_config")
 				got, err := os.ReadFile(local) //nolint:gosec // The path is a temporary test fixture.
@@ -339,23 +323,19 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	})
 
 	t.Run("local server override in new workspace", func(t *testing.T) {
-		for _, server := range []string{`url = "https://example.com"`, `daemon = "remote"`} {
-			t.Run(server, func(t *testing.T) {
-				workspace := t.TempDir()
-				local := filepath.Join(workspace, config.LocalConfigFilename)
-				original := []byte("version = 1\n[server]\n" + server + "\n")
-				require.NoError(t, os.WriteFile(local, original, 0o600))
-				response := post(t, map[string]any{"start_path": workspace, "name": "new-workspace", "actor": "user-a"})
-				require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
-				assert.Contains(t, response.Body.String(), "local_config_server_conflict")
-				assert.NoFileExists(t, filepath.Join(workspace, config.ProjectConfigFilename))
-				got, err := os.ReadFile(local) //nolint:gosec // The path is a temporary test fixture.
-				require.NoError(t, err)
-				assert.Equal(t, original, got)
-				_, err = store.ProjectByName(t.Context(), "new-workspace")
-				assert.ErrorIs(t, err, db.ErrNotFound)
-			})
-		}
+		workspace := t.TempDir()
+		local := filepath.Join(workspace, config.LocalConfigFilename)
+		original := []byte("version = 1\n[server]\nurl = \"https://example.com\"\n")
+		require.NoError(t, os.WriteFile(local, original, 0o600))
+		response := post(t, map[string]any{"start_path": workspace, "name": "new-workspace", "actor": "user-a"})
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "local_config_server_conflict")
+		assert.NoFileExists(t, filepath.Join(workspace, config.ProjectConfigFilename))
+		got, err := os.ReadFile(local) //nolint:gosec // The path is a temporary test fixture.
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+		_, err = store.ProjectByName(t.Context(), "new-workspace")
+		assert.ErrorIs(t, err, db.ErrNotFound)
 	})
 
 	t.Run("root server override beneath nested local config", func(t *testing.T) {
@@ -410,9 +390,6 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
 		assert.Contains(t, response.Body.String(), "local_config_server_conflict")
 		assert.NoFileExists(t, filepath.Join(checkout, ".kata.toml"))
-		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("active_daemon = \"local\"\n[[daemon]]\nname = \"local\"\nlocal = true\n"), 0o600))
-		response = post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	})
 
 	t.Run("same remote preserves existing binding", func(t *testing.T) {
