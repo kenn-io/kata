@@ -106,8 +106,10 @@ func TestCronPullRefusesSkippedStatusChangeWithinPage(t *testing.T) {
 			_, err := d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{workflow, first, second})
 			require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 			require.ErrorContains(t, err, "skipped run status changed")
-			_, err = (db.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
-			require.Error(t, err, "a refused page stores no run")
+			var stored int
+			require.NoError(t, d.QueryRowContext(ctx, `SELECT COUNT(*) FROM events WHERE uid IN (?, ?, ?)`,
+				workflow.EventUID, first.EventUID, second.EventUID).Scan(&stored))
+			require.Zero(t, stored, "a refused page stores none of its events")
 		})
 	}
 }
