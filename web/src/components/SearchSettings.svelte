@@ -288,7 +288,7 @@
             message={setupDetails ? restarting ? "Couldn't restart the server. Try again." : "Couldn't turn on search by meaning." : failure}
           />
           {#if setupDetails}
-            <Disclosure variant="plain" title="Show details">
+            <Disclosure variant="plain" title="Details" class="search-details">
               <p class="settings-note">{setupDetails}</p>
             </Disclosure>
           {/if}
@@ -298,7 +298,7 @@
             Couldn't prepare some tasks. Kata keeps trying.
           </Notice>
           {#if status?.indexing?.cause}
-            <Disclosure variant="plain" title="Show details">
+            <Disclosure variant="plain" title="Details" class="search-details">
               <p class="settings-note">{status.indexing.cause}</p>
             </Disclosure>
           {/if}
@@ -327,6 +327,10 @@
   .search-row {
     display: grid;
     gap: var(--space-4);
+  }
+
+  .search-row :global(.search-details) {
+    margin-inline-start: 6px;
   }
 
   /* The title's line sets the first row's height in every state, so the
