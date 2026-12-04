@@ -271,6 +271,32 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		assert.Contains(t, string(content), ".kata.local.toml")
 	})
 
+	t.Run("gitignore negation with trailing whitespace", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(checkout, ".gitignore"), []byte(".kata.local.toml\n!.kata.local.toml \r\n"), 0o600))
+		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		testfix.RunGit(t, checkout, "check-ignore", "--no-index", "-q", ".kata.local.toml")
+	})
+
+	t.Run("symlinked gitignore", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		target := filepath.Join(t.TempDir(), "outside")
+		original := []byte("existing content\n")
+		require.NoError(t, os.WriteFile(target, original, 0o600))
+		if err := os.Symlink(target, filepath.Join(checkout, ".gitignore")); err != nil && runtime.GOOS == "windows" {
+			t.Skipf("symlink unavailable: %v", err)
+		} else {
+			require.NoError(t, err)
+		}
+		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), `"warning"`)
+		got, err := os.ReadFile(target) //nolint:gosec // The path is a temporary test fixture.
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+	})
+
 	t.Run("symlinked project config", func(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
 		target := filepath.Join(t.TempDir(), "outside.toml")
@@ -359,22 +385,27 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		assert.Equal(t, original, got)
 	})
 
+	t.Run("relink to other project", func(t *testing.T) {
+		checkout := testfix.InitGitRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(checkout, config.ProjectConfigFilename), []byte("version = 1\n[project]\nname = \"old\"\n"), 0o600))
+		response := post(t, map[string]any{"start_path": checkout, "name": "new", "actor": "user-a"})
+		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+		assert.Contains(t, response.Body.String(), "project_binding_conflict")
+		assert.NotContains(t, response.Body.String(), "replace=true")
+	})
+
 	t.Run("ignore write failure and retry", func(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
 		ignore := filepath.Join(checkout, ".gitignore")
 		require.NoError(t, os.Mkdir(ignore, 0o700))
 		payload := map[string]any{"start_path": checkout, "actor": "user-a"}
 		response := post(t, payload)
-		require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
-		assert.Contains(t, response.Body.String(), `"code":"gitignore_update_failed"`)
-		assert.Contains(t, response.Body.String(), "Fix .gitignore, then retry.")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		var failure struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
+			Warning string `json:"warning"`
 		}
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &failure))
-		assert.Contains(t, failure.Error.Message, ignore)
+		assert.Equal(t, "Add .kata.local.toml to .gitignore manually.", failure.Warning)
 		assert.FileExists(t, filepath.Join(checkout, ".kata.toml"))
 		require.NoError(t, os.Remove(ignore))
 		response = post(t, payload)

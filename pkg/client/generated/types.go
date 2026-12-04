@@ -3897,6 +3897,7 @@ type InitProjectResponseBody struct {
 	Alias         ProjectAlias `json:"alias"`
 	Created       bool         `json:"created"`
 	Project       ProjectOut   `json:"project"`
+	Warning       *string      `json:"warning,omitempty"`
 	WorkspaceRoot *string      `json:"workspace_root,omitempty"`
 }
 
