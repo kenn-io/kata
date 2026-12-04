@@ -3,9 +3,78 @@ package pgstore
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"go.kenn.io/kata/internal/db"
 )
+
+func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db.FederationEnrollment, projectUID string, covered map[string]struct{}) error {
+	if grant.ProjectID == nil {
+		return db.ErrNotFound
+	}
+	projectID := *grant.ProjectID
+	var after int64
+	for {
+		// #nosec G202 -- The event-type predicate is fixed; values use placeholders.
+		rows, err := b.tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=$1 AND e.id>$2 AND `+pgFederationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT 100`, projectID, after)
+		if err != nil {
+			return err
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err = rows.Scan(&id); err != nil {
+				break
+			}
+			ids = append(ids, id)
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		_ = rows.Close()
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		for _, id := range ids {
+			event, err := scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.id=$1`, id))
+			if err != nil {
+				return err
+			}
+			if _, ok := covered[event.UID]; ok {
+				continue
+			}
+			source := db.RemoteEventFromStored(event)
+			crossing, err := relayEventCrossesProjectTx(ctx, b.tx, projectID, source)
+			if err != nil {
+				return err
+			}
+			if crossing {
+				continue
+			}
+			body, err := db.EncodeRelaySourceEvent(source)
+			if err != nil {
+				return err
+			}
+			if err := queueRelayBodyTx(ctx, b.tx, projectID, projectUID, db.RelayStreamEvent, event.UID, event.ContentHash, body, b.d.instanceUID, grant); err != nil {
+				return err
+			}
+			var receipt string
+			err = b.tx.QueryRowContext(ctx, `SELECT receipt FROM federation_event_provenance WHERE project_uid=$1 AND event_uid=$2`, projectUID, event.UID).Scan(&receipt)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				if err := queueRelayBodyTx(ctx, b.tx, projectID, projectUID, db.RelayStreamReceipt, event.UID, event.ContentHash, []byte(receipt), b.d.instanceUID, grant); err != nil {
+					return err
+				}
+			}
+		}
+		after = ids[len(ids)-1]
+	}
+}
 
 func (b relayResetBackend) RelayServingBinding(ctx context.Context, projectID int64) (db.FederationBinding, error) {
 	binding, _, err := b.d.relayServingBindingTx(ctx, b.tx, projectID, db.RelayProtocolVersion)
