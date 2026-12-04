@@ -322,6 +322,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		}
 		if res.Reset != nil {
 			cursor = res.Reset.newCursor
+			bo.Reset()
 			return struct{}{}, backoff.RetryAfter(0, io.EOF)
 		}
 		if res.Progress.lastID > cursor {
