@@ -28,7 +28,12 @@ const projects = [
 ]
 
 afterEach(() => cleanup())
-function setup(onLink = vi.fn(async () => {}), onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> => folders[path ?? '/example/workspace']!)) {
+function setup(
+  onLink = vi.fn(async () => {}),
+  onListFolders = vi.fn(
+    async (path?: string): Promise<UIFoldersResponseBody> => folders[path ?? '/example/workspace']!,
+  ),
+) {
   render(AddRepositoryDialog, {
     props: { open: true, projects, onListFolders, onLink, onClose: vi.fn() },
   })
@@ -75,7 +80,9 @@ describe('AddRepositoryDialog', () => {
   })
   it('resolves a home-relative path before linking', async () => {
     const onListFolders = vi.fn(async (path?: string): Promise<UIFoldersResponseBody> =>
-      path === '~/example-repo' ? { path: '/example/workspace/example-repo', folders: [] } : folders[path ?? '/example/workspace']!,
+      path === '~/example-repo'
+        ? { path: '/example/workspace/example-repo', folders: [] }
+        : folders[path ?? '/example/workspace']!,
     )
     const { onLink } = setup(undefined, onListFolders)
     await screen.findByRole('button', { name: 'example-repo' })
