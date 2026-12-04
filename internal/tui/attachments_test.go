@@ -312,11 +312,21 @@ func TestIssueScopedCredentialsBlockAddAndUnlinkButAllowSave(t *testing.T) {
 	assert.Equal(t, inputAttachmentSavePrompt, saving.input.kind)
 }
 
+// setHome points os.UserHomeDir at a fresh directory on every platform: it
+// reads HOME on Unix and USERPROFILE on Windows.
+func setHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	return home
+}
+
 func TestExpandPromptPath(t *testing.T) {
-	t.Setenv("HOME", "/home/someone")
+	home := setHome(t)
 	got, err := expandPromptPath("~/files/a.txt")
 	require.NoError(t, err)
-	assert.Equal(t, "/home/someone/files/a.txt", got)
+	assert.Equal(t, filepath.Join(home, "files", "a.txt"), got)
 	got, err = expandPromptPath("relative/a.txt")
 	require.NoError(t, err)
 	assert.Equal(t, "relative/a.txt", got)
