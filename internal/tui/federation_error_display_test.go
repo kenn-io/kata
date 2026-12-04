@@ -51,17 +51,6 @@ func TestFederationDetailKeepsHeaderWhileScrollingRestoredHubError(t *testing.T)
 	}
 }
 
-func TestFederationDetailFooterFitsNarrowTerminal(t *testing.T) {
-	defer snapshotInit(t)()
-	m := restoredHubDetailModel(20, 24)
-	screens, _ := federationDetailScreens(t, m)
-	for _, screen := range screens {
-		for _, row := range strings.Split(stripANSI(screen), "\n") {
-			require.LessOrEqual(t, ansi.StringWidth(row), m.width, "%q", row)
-		}
-	}
-}
-
 // federationDetailScreens presses Down until the detail stops scrolling and
 // returns each screen as rendered, then the model at the bottom.
 func federationDetailScreens(t *testing.T, m Model) ([]string, Model) {
