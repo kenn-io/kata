@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -261,15 +262,29 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		return response
 	}
 
-	t.Run("invalid local config", func(t *testing.T) {
-		checkout := testfix.InitGitRepo(t)
-		require.NoError(t, os.WriteFile(filepath.Join(checkout, config.LocalConfigFilename), []byte("version = \"sensitive-value\"\n"), 0o600))
-		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
-		assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
-		assert.Contains(t, response.Body.String(), "Cannot read or parse .kata.local.toml")
-		assert.NotContains(t, response.Body.String(), "sensitive-value")
-		assert.NotContains(t, response.Body.String(), checkout)
-	})
+	for _, failure := range []string{"syntax", "read"} {
+		t.Run("local config "+failure, func(t *testing.T) {
+			checkout := testfix.InitGitRepo(t)
+			path := filepath.Join(checkout, config.LocalConfigFilename)
+			if failure == "syntax" {
+				require.NoError(t, os.WriteFile(path, []byte("version = sentinelvalue\n"), 0o600))
+				_, err := config.ReadLocalConfigNoFollow(checkout)
+				require.ErrorContains(t, err, "sentinelvalue")
+			} else {
+				require.NoError(t, os.Mkdir(path, 0o700))
+				_, err := config.ReadLocalConfigNoFollow(checkout)
+				require.Error(t, err)
+			}
+			response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+			require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+			var envelope api.ErrorEnvelope
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &envelope))
+			assert.Equal(t, "validation", envelope.Error.Code)
+			assert.Equal(t, "Cannot read or parse .kata.local.toml", envelope.Error.Message)
+			assert.NotContains(t, response.Body.String(), "sentinelvalue")
+			assert.NotContains(t, response.Body.String(), checkout)
+		})
+	}
 
 	t.Run("symlinked gitignore", func(t *testing.T) {
 		checkout := testfix.InitGitRepo(t)
