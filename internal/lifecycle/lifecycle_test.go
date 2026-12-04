@@ -259,3 +259,41 @@ func TestOneShotSkipsFunctionWhenConstructorFails(t *testing.T) {
 	require.False(t, ran)
 	require.Equal(t, stopLog{"first"}, stopped)
 }
+
+// fx returns from a canceled start while the start hook it was running is
+// still going. Stopping must wait for that hook, or a component is stopped
+// while it is still starting.
+func TestRunWaitsForStartHookInFlightBeforeStopping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		events := make(chan string, 2)
+		app, err := lifecycle.New(t.Context(), nil, fx.Invoke(func(lc fx.Lifecycle) {
+			lc.Append(fx.Hook{
+				OnStart: func(context.Context) error {
+					close(entered)
+					<-release
+					events <- "started"
+					return nil
+				},
+				OnStop: func(context.Context) error {
+					events <- "stopped"
+					return nil
+				},
+			})
+		}))
+		require.NoError(t, err)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- app.Run(ctx) }()
+		<-entered
+		cancel()
+		synctest.Wait()
+		require.Empty(t, events, "the stop hook ran while the start hook was still running")
+
+		close(release)
+		require.NoError(t, <-done)
+		require.Equal(t, "started", <-events)
+		require.Equal(t, "stopped", <-events)
+	})
+}

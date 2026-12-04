@@ -1,6 +1,6 @@
 // Package lifecycle runs kata's long-lived processes as fx applications.
 //
-// fx orders start and stop hooks by dependency. It leaves three gaps that a
+// fx orders start and stop hooks by dependency. It leaves four gaps that a
 // process holding a database, a file lock and listeners cannot live with, and
 // App closes them:
 //
@@ -9,6 +9,8 @@
 //   - A failed start rolls back with the start context, so a start canceled by
 //     a signal stops nothing, and hooks registered after the failed one are
 //     never stopped.
+//   - A canceled start returns while the start hook fx was running is still
+//     going, so stopping right away would stop a component that is starting.
 //   - Waiting on fx for shutdown installs fx's own signal handler, which would
 //     swallow the second interrupt that kata's CLI uses to force an exit.
 package lifecycle
@@ -44,7 +46,7 @@ type App struct {
 // lifecycle events at debug level; nil discards them.
 func New(ctx context.Context, logger *slog.Logger, opts ...fx.Option) (*App, error) {
 	a := &App{
-		stops:    &stopHooks{},
+		stops:    &stopHooks{starting: make(chan struct{}, 1)},
 		shutdown: &shutdowner{requested: make(chan struct{})},
 	}
 	a.app = fx.New(
@@ -148,6 +150,16 @@ func (a *App) unwind(ctx context.Context) error {
 	stopCtx, cancel := a.stopContext(ctx)
 	defer cancel()
 	a.stops.armed.Store(true)
+	// fx returns from a canceled start while the start hook it was running
+	// is still going. Taking starting waits for that hook, and keeping it
+	// stops any later one, so no component is stopped while it starts.
+	if !a.stops.startsEnded.Swap(true) {
+		select {
+		case a.stops.starting <- struct{}{}:
+		case <-stopCtx.Done():
+			return fmt.Errorf("lifecycle: a start hook is still running: %w", context.Cause(stopCtx))
+		}
+	}
 	a.stops.mu.Lock()
 	hooks := a.stops.hooks
 	a.stops.mu.Unlock()
@@ -174,11 +186,25 @@ type stopHooks struct {
 	// rollback under the start context and only for part of the hooks, so the
 	// hooks ignore it and App unwinds all of them afterwards.
 	armed atomic.Bool
-	mu    sync.Mutex
-	hooks []*stopHook
+	// starting is held while a start hook runs.
+	starting    chan struct{}
+	startsEnded atomic.Bool
+	mu          sync.Mutex
+	hooks       []*stopHook
 }
 
 func (s *stopHooks) Append(hook fx.Hook) {
+	if start := hook.OnStart; start != nil {
+		hook.OnStart = func(ctx context.Context) error {
+			select {
+			case s.starting <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			defer func() { <-s.starting }()
+			return start(ctx)
+		}
+	}
 	if hook.OnStop != nil {
 		recorded := &stopHook{stop: hook.OnStop}
 		s.mu.Lock()

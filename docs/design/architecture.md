@@ -103,13 +103,15 @@ and sync intervals. The daemon logs a worker that fails and keeps running. The
 Service ends its `Run` and returns the failure. A new background worker goes in
 `internal/components` so both hosts get it.
 
-`internal/lifecycle` wraps fx for three cases a process holding a database, a
+`internal/lifecycle` wraps fx for four cases a process holding a database, a
 file lock, and listeners has to get right:
 
 - A constructor that fails after earlier ones acquired resources. The stop
   hooks registered so far run before the failure is returned.
 - A start that fails or is canceled by a signal. Every registered stop hook
   runs, including the ones registered after the hook that failed.
+- A start that is canceled while a start hook is running. fx returns at once;
+  kata waits for that hook before it stops anything.
 - A second interrupt. fx's own signal handler would swallow it; kata keeps the
   CLI's handler, so a second Ctrl-C still forces an exit.
 
