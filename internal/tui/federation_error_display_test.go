@@ -51,6 +51,19 @@ func TestFederationDetailKeepsHeaderWhileScrollingRestoredHubError(t *testing.T)
 	}
 }
 
+func TestFederationDetailJoinedPushAndPullErrors(t *testing.T) {
+	defer snapshotInit(t)()
+	m := restoredHubDetailModel(80, 24)
+	joined := `hub push: {"status":409,"error":{"code":"unsupported_federation_schema","message":"upgrade required"}}` + "\n" + *m.federation.statuses[0].LastError
+	m.federation.statuses[0].LastError = &joined
+	screens, _ := federationDetailScreens(t, m)
+	all := flatScreen(strings.Join(screens, "\n"))
+	require.Contains(t, all, "federation_cursor_ahead")
+	require.Contains(t, all, "upgrade required")
+	require.Contains(t, all, "If the administrator restored a backup")
+	require.NotContains(t, all, `{"status"`)
+}
+
 // federationDetailScreens presses Down until the detail stops scrolling and
 // returns each screen as rendered, then the model at the bottom.
 func federationDetailScreens(t *testing.T, m Model) ([]string, Model) {
