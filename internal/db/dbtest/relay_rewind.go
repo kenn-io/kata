@@ -36,17 +36,21 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 	require.NoError(t, store.AckRelayDeliveries(ctx, bindingUID, 1, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
 	execer := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		QueryRowContext(context.Context, string, ...any) *sql.Row
 	})
 	key := db.DisplacedRelayReceiptKey(project.UID, offered[1].SourceUID)
 	_, err = execer.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, key, "retained proof")
 	require.NoError(t, err)
+	_, err = execer.ExecContext(ctx, `INSERT INTO federation_event_provenance(project_uid,event_uid,content_hash,reset_epoch,sequence,key_id,receipt) VALUES($1,$2,$3,$4,$5,$6,$7)`, project.UID, offered[1].SourceUID, offered[1].SourceHash, 1, 1, db.RootPublicKeyID(public), "receipt")
+	require.NoError(t, err)
 	count, err := store.RewindRelayDeliveries(ctx, bindingUID, 1, offered[0].Sequence)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	for record, err := range store.ExportMeta(ctx) {
-		require.NoError(t, err)
-		require.NotEqual(t, key, record.Key)
-	}
+	var proof string
+	require.NoError(t, execer.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&proof))
+	require.Equal(t, "retained proof", proof)
+	require.NoError(t, execer.QueryRowContext(ctx, `SELECT receipt FROM federation_event_provenance WHERE project_uid=$1 AND event_uid=$2`, project.UID, offered[1].SourceUID).Scan(&proof))
+	require.Equal(t, "receipt", proof)
 	through, err := store.RelayAcknowledgedThrough(ctx, bindingUID, 1, db.RelayStreamEvent)
 	require.NoError(t, err)
 	require.Equal(t, offered[0].Sequence, through)
