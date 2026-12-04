@@ -42,3 +42,16 @@ func TestEnsureGitignoreEntryOverridesNegation(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureGitignoreEntryLeavesUnrelatedRules(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".gitignore")
+	original := []byte(".kata.local.toml\nnode_modules/\n")
+	require.NoError(t, os.WriteFile(path, original, 0o600))
+	changed, err := config.EnsureGitignoreEntry(dir, ".kata.local.toml")
+	require.NoError(t, err)
+	require.False(t, changed)
+	got, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, original, got)
+}
