@@ -503,6 +503,14 @@ func TestBrowserMutation(t *testing.T) {
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	assert.Equal(t, http.StatusForbidden, response.Code)
+
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:27123/api/v1/embeddings/local/restart", nil)
+	request.AddCookie(manager.Cookie(bootstrap.Cookie))
+	request.Header.Set(webSessionHeader, bootstrap.Session)
+	request.Header.Set(webCSRFHeader, bootstrap.CSRF)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusNoContent, response.Code)
 }
 
 func TestBrowserSessionLogoutInvalidatesPairAndHasNoRefresh(t *testing.T) {

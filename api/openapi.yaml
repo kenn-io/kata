@@ -5136,6 +5136,8 @@ components:
     LocalEmbeddingsIndexing:
       additionalProperties: true
       properties:
+        cause:
+          type: string
         done:
           format: int64
           type: integer
