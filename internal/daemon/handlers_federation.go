@@ -1695,7 +1695,7 @@ func federationProjectStatus(
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
 	var lastError *string
 	if syncStatus.LastError != nil {
-		formatted := api.ReadableHubErrors(*syncStatus.LastError)
+		formatted := readableFederationStatusErrors(*syncStatus.LastError)
 		lastError = &formatted
 	}
 	return api.FederationProjectStatus{
@@ -1741,6 +1741,21 @@ func federationProjectStatus(
 		LastError:         lastError,
 		LastResetAt:       syncStatus.LastResetAt,
 	}, nil
+}
+
+func readableFederationStatusErrors(stored string) string {
+	lines := strings.Split(stored, "\n")
+	for i, line := range lines {
+		prefix, body, ok := api.ParsePrefixedErrorEnvelope(line)
+		if !ok || body.Code == "" || body.Message == "" {
+			continue
+		}
+		lines[i] = prefix + body.Code + ": " + body.Message
+		if body.Hint != "" {
+			lines[i] += ". " + body.Hint
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func federationQuarantineSummaries(quarantines []db.FederationQuarantine) []api.FederationQuarantineSummary {
