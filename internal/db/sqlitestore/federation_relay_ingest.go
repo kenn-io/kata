@@ -465,27 +465,24 @@ func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.Attribut
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	var remove []string
 	witnesses := map[string]string{}
 	incoming, err := json.Marshal(receipt)
 	if err != nil {
-		_ = rows.Close()
 		return err
 	}
 	for rows.Next() {
 		var eventUID, raw string
 		if err := rows.Scan(&eventUID, &raw); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		var old db.AttributionReceipt
 		if err := json.Unmarshal([]byte(raw), &old); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		oldJSON, err := json.Marshal(old)
 		if err != nil {
-			_ = rows.Close()
 			return err
 		}
 		if string(oldJSON) == string(incoming) {
@@ -497,7 +494,6 @@ func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.Attribut
 		remove = append(remove, eventUID)
 	}
 	if err := rows.Err(); err != nil {
-		_ = rows.Close()
 		return err
 	}
 	if err := rows.Close(); err != nil {
@@ -527,21 +523,16 @@ func relayIncomingConflictTx(ctx context.Context, tx *sql.Tx, bindingUID string,
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
 		}
-		if (err == nil && digest != envelope.Digest) || (errors.Is(err, sql.ErrNoRows) && envelope.Sequence <= through) {
-			if first == 0 || envelope.Sequence < first {
-				first = envelope.Sequence
-			}
+		if ((err == nil && digest != envelope.Digest) || (errors.Is(err, sql.ErrNoRows) && envelope.Sequence <= through)) && (first == 0 || envelope.Sequence < first) {
+			first = envelope.Sequence
 		}
 		var sequence int64
 		err = tx.QueryRowContext(ctx, `SELECT sequence FROM federation_relay_inbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND source_uid=? AND sequence<>?`, bindingUID, batch.Stream, epoch, envelope.SourceUID, envelope.Sequence).Scan(&sequence)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
 		}
-		if err == nil {
-			sequence = min(sequence, envelope.Sequence)
-			if first == 0 || sequence < first {
-				first = sequence
-			}
+		if err == nil && (first == 0 || min(sequence, envelope.Sequence) < first) {
+			first = min(sequence, envelope.Sequence)
 		}
 	}
 	return first, nil
