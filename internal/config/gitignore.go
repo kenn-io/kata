@@ -24,7 +24,13 @@ func lastGitignoreEntry(data []byte, entry string) bool {
 		if line == entry {
 			found = true
 		} else if pattern, ok := strings.CutPrefix(line, "!"); ok {
-			if matches, _ := path.Match(pattern, entry); matches {
+			pattern = strings.TrimPrefix(pattern, "/")
+			for strings.HasPrefix(pattern, "**/") {
+				pattern = strings.TrimPrefix(pattern, "**/")
+			}
+			matches, err := path.Match(pattern, entry)
+			// Git supports POSIX classes that path.Match does not.
+			if matches || err != nil || strings.Contains(pattern, "[[:") {
 				found = false
 			}
 		}
