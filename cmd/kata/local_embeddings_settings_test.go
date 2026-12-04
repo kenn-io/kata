@@ -391,6 +391,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 			var mu sync.Mutex
 			roles := map[string]bool{}
+			documentSeen := make(chan struct{})
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					Inputs []struct {
@@ -404,6 +405,9 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 				data := make([]map[string]any, len(req.Inputs))
 				mu.Lock()
 				for i, input := range req.Inputs {
+					if input.Role == "document" && !roles[input.Role] {
+						close(documentSeen)
+					}
 					roles[input.Role] = true
 					data[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
 				}
@@ -442,7 +446,13 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			require.Equal(t, provider.URL+"/v1", status.Endpoint)
 			require.Equal(t, "shared-model", status.Model)
 			require.Equal(t, 2, status.Dimensions)
-			require.Eventually(t, func() bool { return seen()["document"] }, 10*time.Second, 20*time.Millisecond, "tasks are indexed as documents")
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			select {
+			case <-documentSeen:
+			case <-ctx.Done():
+				t.Fatal("tasks were not indexed as documents:", ctx.Err())
+			}
 			result := getJSON[struct {
 				Mode string `json:"mode"`
 			}](t, projectURL+"/search?q=bicycle")
