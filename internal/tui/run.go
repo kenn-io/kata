@@ -126,8 +126,16 @@ func Run(ctx context.Context, opts Options) error {
 	if !bi.scope.empty && sseHC != nil {
 		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
 	}
+	lifeCtx, cancelLife := context.WithCancel(ctx)
+	defer cancelLife()
+	m.transfers = newTransferTracker(lifeCtx)
 	started := time.Now()
 	_, err = tea.NewProgram(m, programOpts(ctx, opts)...).Run()
+	// The program has returned, by quit or by ctx ending (SIGTERM). Stop any
+	// transfer still running and let its cleanup, such as a save's temp-file
+	// removal, finish before the process exits.
+	cancelLife()
+	m.transfers.shutdown(transferQuitWait)
 	elapsed := time.Since(started)
 	c.ReportSessionEnded(elapsed)
 	return err

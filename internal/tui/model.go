@@ -206,6 +206,7 @@ type Model struct {
 	attachmentsEnabled       bool
 	unlinkPrompt             *unlinkPrompt
 	transfer                 *attachmentTransfer
+	transfers                *transferTracker
 	authCapabilitiesRequired bool
 	tokenAuditRead           bool
 	activeAuth               AuthInfo

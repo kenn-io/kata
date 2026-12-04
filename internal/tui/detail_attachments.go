@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -328,6 +329,52 @@ type attachmentTransfer struct {
 // clean up.
 const transferQuitWait = 2 * time.Second
 
+// transferTracker ties attachment transfers to the program's lifetime. Run
+// owns one and holds it by pointer, so every Model copy shares it. A nil
+// tracker means no tracking: transfers then run under context.Background().
+type transferTracker struct {
+	ctx context.Context
+	wg  sync.WaitGroup
+}
+
+// newTransferTracker returns a tracker whose transfers stop when parent ends,
+// as SIGTERM ends the context Run was given.
+func newTransferTracker(parent context.Context) *transferTracker {
+	return &transferTracker{ctx: parent}
+}
+
+// begin derives a transfer context and registers the transfer; the returned
+// func releases it once the transfer's cleanup has run. begin runs on the
+// Update goroutine, which has stopped by the time shutdown waits.
+func (t *transferTracker) begin() (context.Context, context.CancelFunc, func()) {
+	if t == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		return ctx, cancel, func() {}
+	}
+	ctx, cancel := context.WithCancel(t.ctx)
+	t.wg.Add(1)
+	return ctx, cancel, t.wg.Done
+}
+
+// shutdown waits, for at most limit, for registered transfers to finish their
+// cleanup. It does not cancel them: Run's context ending does.
+func (t *transferTracker) shutdown(limit time.Duration) {
+	if t == nil {
+		return
+	}
+	idle := make(chan struct{})
+	go func() {
+		t.wg.Wait()
+		close(idle)
+	}()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-idle:
+	case <-timer.C:
+	}
+}
+
 func isAttachmentPrompt(kind inputKind) bool {
 	return kind == inputAttachmentUploadPrompt || kind == inputAttachmentSavePrompt
 }
@@ -335,10 +382,11 @@ func isAttachmentPrompt(kind inputKind) bool {
 // commitAttachmentPrompt starts the transfer a committed path prompt asks for.
 // The prompt stays open and saving; esc cancels the transfer.
 func (m Model) commitAttachmentPrompt(path string) (Model, tea.Cmd) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel, release := m.transfers.begin()
 	cmd := m.detail.dispatchAttachmentPrompt(ctx, m.api, m.input.kind, m.input.target, path)
 	if cmd == nil {
 		cancel()
+		release()
 		m.input = inputState{}
 		return m, nil
 	}
@@ -348,6 +396,7 @@ func (m Model) commitAttachmentPrompt(path string) (Model, tea.Cmd) {
 	m.input.saving = true
 	m.input.err = ""
 	return m, withConnGen(func() tea.Msg {
+		defer release()
 		defer close(transfer.done)
 		defer cancel()
 		mut := cmd().(mutationDoneMsg)
@@ -380,7 +429,8 @@ func (m Model) routeTransferKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // quitCmd cancels a running transfer and quits once its cleanup is done:
 // Bubble Tea does not wait for command goroutines, and Update must not block.
 // The wait inside the command is bounded so a stuck transfer cannot keep the
-// program open.
+// program open. When the program ends without a quit key (SIGTERM cancels
+// Run's context), Run cancels and waits through the transferTracker instead.
 func (m Model) quitCmd() tea.Cmd {
 	m.detail.cancelReads()
 	t := m.transfer
