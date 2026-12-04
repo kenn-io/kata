@@ -8014,7 +8014,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.81.0
+  version: 0.82.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
