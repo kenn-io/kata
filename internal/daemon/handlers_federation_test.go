@@ -1457,6 +1457,8 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	pull := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusConflict, Body: `{"error":{"code":"cursor_ahead","message":"cursor ahead"}}`}
 	joined := errors.Join(errors.New("push unavailable"), pull)
 	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, joined, time.Now()))
+	_, err = env.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: project.ID, Direction: db.FederationQuarantineDirectionPull, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{"evt-1"}, Error: pull.Error(), CreatedAt: time.Now()})
+	require.NoError(t, err)
 	var got federationStatusBodyForTest
 	envGetJSON(t, env, "/api/v1/federation/status", &got)
 	require.Len(t, got.Statuses, 1)
@@ -1464,6 +1466,8 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	message := *got.Statuses[0].LastError
 	assert.Contains(t, message, "push unavailable\n")
 	assert.Contains(t, message, "hub /pull returned 409: cursor_ahead: cursor ahead")
+	require.Len(t, got.Statuses[0].ActiveQuarantines, 1)
+	assert.Equal(t, "hub /pull returned 409: cursor_ahead: cursor ahead", got.Statuses[0].ActiveQuarantines[0].Error)
 	stored, err := env.DB.FederationSyncStatusByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.LastError)

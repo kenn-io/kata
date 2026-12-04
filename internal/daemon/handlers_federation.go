@@ -1779,7 +1779,7 @@ func federationQuarantineSummary(q db.FederationQuarantine) api.FederationQuaran
 		FirstEventID: q.FirstEventID,
 		LastEventID:  q.LastEventID,
 		EventUIDs:    q.EventUIDs,
-		Error:        q.Error,
+		Error:        readableFederationStatusErrors(q.Error),
 		CreatedAt:    q.CreatedAt,
 	}
 }
