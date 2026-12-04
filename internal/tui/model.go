@@ -437,6 +437,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousConn, previousScope := m.connGen, m.scopeGen
 	next, cmd := m.update(msg)
 	m = next.(Model).syncDaemonSearch()
+	m.cancelOrphanedTransfer()
 	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
 		// Detail models are created and restored in many places; this applies
 		// the capability only when one of them disagrees with it.

@@ -447,6 +447,12 @@ func documentScrollIndicator(total, scroll, visible int) string {
 // with ansi.Truncate so escape sequences survive.
 func renderInfoPrompt(s inputState, innerWidth int) string {
 	if s.saving {
+		switch {
+		case s.err != "":
+			return ansi.Truncate(s.title+": "+s.err, innerWidth, "…")
+		case isAttachmentPrompt(s.kind):
+			return ansi.Truncate(s.title+": saving… (esc cancels)", innerWidth, "…")
+		}
 		return ansi.Truncate(s.title+": saving…", innerWidth, "…")
 	}
 	if s.err != "" {
@@ -456,9 +462,19 @@ func renderInfoPrompt(s inputState, innerWidth int) string {
 	if field == nil {
 		return ansi.Truncate(s.title+": ", innerWidth, "…")
 	}
-	body := s.title + ": " + field.input.View()
-	return ansi.Truncate(body, innerWidth, "…")
+	// The title shrinks before the typed text: a long title must not push the
+	// buffer and its cursor off the row.
+	rest := ": " + field.input.View()
+	title := s.title
+	if budget := max(innerWidth-ansi.StringWidth(rest), promptTitleFloor); ansi.StringWidth(title) > budget {
+		title = ansi.Truncate(title, budget, "…")
+	}
+	return ansi.Truncate(title+rest, innerWidth, "…")
 }
+
+// promptTitleFloor is the least width a prompt title keeps when the typed text
+// is itself wider than the row.
+const promptTitleFloor = 8
 
 // detailMinBodyRows / detailMinTabRows are the floors so neither
 // pane collapses to zero on small terminals.
