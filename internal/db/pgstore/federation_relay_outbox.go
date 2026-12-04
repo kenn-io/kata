@@ -181,7 +181,8 @@ func (d *Store) AckRelayDeliveries(ctx context.Context, bindingUID string, epoch
 		if err != nil {
 			return err
 		}
-		if (epoch != grant.RelayResetEpoch && !(grant.ID == 0 && stream == db.RelayStreamEvent && epoch > 0 && epoch == grant.RelayResetEpoch-1)) || through <= 0 {
+		previousEpoch := grant.ID == 0 && stream == db.RelayStreamEvent && epoch > 0 && epoch == grant.RelayResetEpoch-1
+		if (epoch != grant.RelayResetEpoch && !previousEpoch) || through <= 0 {
 			return fmt.Errorf("%w: invalid relay ack epoch or endpoint", db.ErrFederationIngestValidation)
 		}
 		var projectUID string
