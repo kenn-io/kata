@@ -28,16 +28,22 @@ func localEmbeddingsAdministrator(ctx context.Context, insecureReadonly bool, se
 
 // redactLocalEmbeddingsStatus removes the setup detail and indexing counts
 // reserved for daemon administrators while keeping the active indexing state.
-func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
+func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus, providerVisible bool) {
 	snapshot.CanChange = false
 	snapshot.CanRestart = false
-	snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = "", "", 0
+	if !providerVisible {
+		snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = "", "", 0
+	}
 	if snapshot.Job != nil && snapshot.Job.Error != "" {
 		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
 	}
 	if snapshot.Indexing != nil {
 		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds = 0, 0, nil
 	}
+}
+
+func localEmbeddingsProviderVisible(ctx context.Context, insecureReadonly bool) bool {
+	return insecureReadonly && ownerLocalTransport(ctx) && !webSessionAuthenticated(ctx) && ensureTokenAdminAllowed(ctx) == nil
 }
 
 func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
@@ -66,11 +72,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 		}
 		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
-			endpoint, model, dimensions := snapshot.Endpoint, snapshot.Model, snapshot.Dimensions
-			redactLocalEmbeddingsStatus(&snapshot)
-			if cfg.InsecureReadonly && ownerLocalTransport(ctx) && !webSessionAuthenticated(ctx) && ensureTokenAdminAllowed(ctx) == nil {
-				snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = endpoint, model, dimensions
-			}
+			redactLocalEmbeddingsStatus(&snapshot, localEmbeddingsProviderVisible(ctx, cfg.InsecureReadonly))
 		}
 		return &api.LocalEmbeddingsResponse{Body: snapshot}, nil
 	}

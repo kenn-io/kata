@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
 	kitdaemon "go.kenn.io/kit/daemon"
@@ -54,6 +55,22 @@ func TestLocalEmbeddingsStatusCanonicalEndpoint(t *testing.T) {
 	require.Equal(t, "https://embeddings.example/v1", status.Endpoint)
 	require.Equal(t, "example-model", status.Model)
 	require.Equal(t, 768, status.Dimensions)
+}
+
+func TestLocalEmbeddingsStatusEffectiveClient(t *testing.T) {
+	client, err := embedding.New(embedding.Config{BaseURL: "https://embeddings.example/v1", Model: "active-model", Dims: 512})
+	require.NoError(t, err)
+	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://embeddings.example/v1", Model: "configured-model", Dims: 768}, embedder: client}
+	status, err := setup.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "active-model", status.Model)
+	require.Equal(t, 512, status.Dimensions)
+}
+
+func TestLocalEmbeddingsStatusInvalidEndpoint(t *testing.T) {
+	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: "https://user:password@embeddings.example/v1", Model: "example-model"}}
+	_, err := setup.Status(t.Context())
+	require.Error(t, err)
 }
 
 func TestLocalEmbeddingsStatusLocalDaemon(t *testing.T) {

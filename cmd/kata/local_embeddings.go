@@ -418,6 +418,7 @@ func localTOMLComments(node *unstable.Node, out *bytes.Buffer) {
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
 	embeddings  config.EmbeddingsConfig
+	embedder    *embedding.Client
 	idle        daemon.IdleForegroundAdmission
 	start       func(func(context.Context)) bool
 	vectorReady func(context.Context) error
@@ -434,7 +435,11 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	} else if s.embeddings.Enabled() {
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.
-		status.Endpoint, _ = embedconfig.CanonicalEndpoint(s.embeddings.BaseURL, s.embeddings.TrustPrivateNetwork)
+		var err error
+		status.Endpoint, err = embedconfig.CanonicalEndpoint(s.embeddings.BaseURL, s.embeddings.TrustPrivateNetwork)
+		if err != nil {
+			return status, fmt.Errorf("embedding endpoint: %w", err)
+		}
 		endpoint, err := url.Parse(status.Endpoint)
 		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
 			status.Provider = "ollama"
@@ -444,6 +449,9 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 		status.Model, status.Dimensions = s.embeddings.Model, s.embeddings.Dims
 		if status.Dimensions <= 0 {
 			status.Dimensions = embedding.DefaultDims
+		}
+		if s.embedder != nil {
+			status.Model, status.Dimensions = s.embedder.Space().Model.Name, s.embedder.Dims()
 		}
 	}
 	// Only an unconfigured daemon depends on the shared installation files.
