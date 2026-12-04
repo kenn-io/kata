@@ -1312,6 +1312,7 @@
           : undefined}
         newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
         {mutationMessage}
+        {today}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
         onToggleColumn={toggleBoardColumn}

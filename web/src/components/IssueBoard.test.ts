@@ -908,6 +908,19 @@ describe('IssueBoard density, collapsing, and comments', () => {
     expect(cardButton('Choose a schema').hasAttribute('title')).toBe(false)
   })
 
+  it("follows the shell's date, so a board left open past midnight updates its markers", async () => {
+    const scheduled = { ...triage, scheduled_on_date: '2026-06-10' }
+    const view = render(IssueBoard, {
+      props: baseProps({ issues: [scheduled], today: '2026-06-09' }),
+    })
+    expect(within(column('Open')).getByText(/^Starts/)).toBeTruthy()
+
+    // The next day arrives while the board stays open.
+    await view.rerender({ today: '2026-06-10' })
+
+    expect(within(column('Open')).queryByText(/^Starts/)).toBeNull()
+  })
+
   it('keeps ID, priority, and title on one line in compact mode', () => {
     renderBoard({ compact: true })
 

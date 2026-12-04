@@ -84,6 +84,11 @@
     newCardHidden?: ((title: string) => boolean) | undefined
     /** Why the last change was refused, shown in the Ask dialog over the page. */
     mutationMessage?: string | undefined
+    /**
+     * Today's local date, from the shell, which moves it on at midnight; starts
+     * and deadlines are compared with it. Defaults to the date when shown.
+     */
+    today?: string | undefined
     /** Clears the filters that hide a newly added card. */
     onClearFilters?: (() => void) | undefined
     /** Opens Logbook, which lists every closed issue, once Done can page no further. */
@@ -120,6 +125,7 @@
     onOpenLogbook = undefined,
     newCardHidden = undefined,
     mutationMessage = undefined,
+    today = localDateString(),
     onClearFilters = undefined,
     compact = false,
     collapsedColumns = [],
@@ -264,7 +270,6 @@
     done: 'Nothing done yet',
   }
   let issuesByUID = $derived(new Map(issues.map((issue) => [issue.uid, issue])))
-  const today = localDateString()
 
   function columnTitle(id: BoardColumnID): string {
     return board.columns.find((column) => column.id === id)?.title ?? id
