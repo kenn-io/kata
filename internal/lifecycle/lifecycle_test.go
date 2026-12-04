@@ -192,3 +192,70 @@ func TestStopSkipsLaterHooksOnceDeadlinePasses(t *testing.T) {
 		require.Empty(t, stopped, "the store closed while a worker was still running")
 	})
 }
+
+type oneShotParams struct {
+	fx.In
+
+	Second *second
+}
+
+func TestOneShotRunsFunctionBetweenStartAndStop(t *testing.T) {
+	var order []string
+	boom := errors.New("issue not found")
+	component := func(name string) fx.Hook {
+		return fx.Hook{
+			OnStart: func(context.Context) error { order = append(order, "start "+name); return nil },
+			OnStop:  func(context.Context) error { order = append(order, "stop "+name); return nil },
+		}
+	}
+
+	err := lifecycle.OneShot(t.Context(),
+		func(_ context.Context, p oneShotParams) error {
+			require.NotNil(t, p.Second)
+			order = append(order, "run")
+			return boom
+		},
+		fx.Provide(
+			func(lc fx.Lifecycle) *first {
+				lc.Append(component("first"))
+				return &first{}
+			},
+			func(lc fx.Lifecycle, _ *first) *second {
+				lc.Append(component("second"))
+				return &second{}
+			},
+			func(lc fx.Lifecycle) *third {
+				lc.Append(component("third"))
+				return &third{}
+			},
+		),
+	)
+
+	require.Same(t, boom, err, "callers match on the function.s own error value")
+	require.Equal(t, []string{"start first", "start second", "run", "stop second", "stop first"}, order,
+		"a component the function does not ask for is never built")
+}
+
+func TestOneShotSkipsFunctionWhenConstructorFails(t *testing.T) {
+	var stopped stopLog
+	boom := errors.New("daemon unreachable")
+	ran := false
+
+	err := lifecycle.OneShot(t.Context(),
+		func(context.Context, oneShotParams) error {
+			ran = true
+			return nil
+		},
+		fx.Provide(
+			func(lc fx.Lifecycle) *first {
+				lc.Append(stopped.hook("first"))
+				return &first{}
+			},
+			func(*first) (*second, error) { return nil, boom },
+		),
+	)
+
+	require.Same(t, boom, err)
+	require.False(t, ran)
+	require.Equal(t, stopLog{"first"}, stopped)
+}

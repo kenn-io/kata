@@ -241,3 +241,29 @@ func (h *stopHook) outcome() (bool, error) {
 	defer h.mu.Unlock()
 	return h.done, h.err
 }
+
+// OneShot builds the graph from opts, starts it, calls fn with params filled
+// from the graph, and stops the graph. P is a type the graph provides or a
+// struct embedding fx.In. fx builds only what P needs, so a command that asks
+// for no daemon connection never dials one.
+//
+// OneShot returns fn's error, or the constructor failure that kept fn from
+// running, as the same error value the function returned.
+func OneShot[P any](ctx context.Context, fn func(context.Context, P) error, opts ...fx.Option) error {
+	var params P
+	app, err := New(ctx, nil, fx.Options(opts...), fx.Populate(&params))
+	if err != nil {
+		return err
+	}
+	if err := app.Start(ctx); err != nil {
+		return err
+	}
+	runErr := fn(ctx, params)
+	stopCtx, cancel := app.stopContext(ctx)
+	defer cancel()
+	stopErr := app.Stop(stopCtx)
+	if runErr == nil {
+		return stopErr
+	}
+	return withUnwind(runErr, stopErr)
+}
