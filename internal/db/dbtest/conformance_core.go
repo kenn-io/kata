@@ -3,6 +3,7 @@ package dbtest
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -479,6 +480,40 @@ func checkIdempotency(t *testing.T, store db.Storage) error {
 	var closePayload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(closeEvents[0].Payload), &closePayload))
 	assert.NotContains(t, closePayload, "actor_subject")
+	assert.NotContains(t, closePayload, "actor_subject_b64")
+	for _, tc := range []struct {
+		name, subject, field string
+	}{
+		{"valid", " subject / exact ", "actor_subject"},
+		{"invalid UTF-8", "bad\xff", "actor_subject_b64"},
+		{"NUL", "nul\x00x", "actor_subject_b64"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: "close subject", Author: "conformance-agent",
+			})
+			require.NoError(t, err)
+			_, events, changed, err := store.CloseIssueGuarded(ctx, db.CloseIssueParams{
+				IssueID: issue.ID, Reason: "wontfix", Actor: "conformance-agent", ActorSubject: tc.subject,
+			})
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.NotEmpty(t, events)
+			var payload map[string]any
+			require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
+			value, ok := payload[tc.field].(string)
+			require.True(t, ok)
+			if tc.field == "actor_subject_b64" {
+				assert.NotContains(t, payload, "actor_subject")
+				decoded, err := base64.StdEncoding.DecodeString(value)
+				require.NoError(t, err)
+				value = string(decoded)
+			} else {
+				assert.NotContains(t, payload, "actor_subject_b64")
+			}
+			assert.Equal(t, tc.subject, value)
+		})
+	}
 	closeMatch, err := store.LookupIssueMutationIdempotency(
 		ctx, project.ID, "issue.closed", "close-request-1", since)
 	if err != nil {
