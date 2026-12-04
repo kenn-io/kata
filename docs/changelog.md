@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-03
+last_edited: 2026-12-04
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -11,6 +11,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
 - Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
+- List, upload, save, and unlink an issue's attachments in `kata tui` when the daemon offers attachments: press `U` to attach a file, and `w` or `delete` on a focused attachment to save or unlink it. See [attachments in the TUI](guide/attachments.md#use-attachments-in-kata-tui).
 
 ## 0.25.0
 <small>2026-12-02</small>

@@ -181,6 +181,7 @@ func (m Model) installDaemonConnection(conn daemonConnection) (Model, tea.Cmd) {
 	m.issueScoped = false
 	m.scopedWritable = false
 	m.authCapabilitiesReady = false
+	m.attachmentsEnabled = false
 	m.activeAuth = AuthInfo{}
 	m.activeAuthError = ""
 	m.activeAuthRejected = false

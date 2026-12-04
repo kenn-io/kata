@@ -478,6 +478,10 @@ type detailAnchors struct {
 	childCursor int
 	tabCursor   int
 	total       int
+	// attachments and attachmentCursor are the Attachments section's first
+	// row and its selected row.
+	attachments      int
+	attachmentCursor int
 }
 
 // emptyAnchors returns a detailAnchors with all section / cursor rows
@@ -490,6 +494,9 @@ func emptyAnchors() detailAnchors {
 		activity:    -1,
 		childCursor: -1,
 		tabCursor:   -1,
+
+		attachments:      -1,
+		attachmentCursor: -1,
 	}
 }
 
@@ -516,6 +523,13 @@ func (dm detailModel) detailDocumentLines(width int, chrome viewChrome) ([]strin
 	lines = append(lines, "", renderDocumentSectionHeader("Body"))
 	anchors.body = len(lines)
 	addBlock(withGutter(dm.renderBodyFull(sheetWidth)))
+
+	if rows := dm.attachmentRows(); len(rows) > 0 {
+		lines = append(lines, "", renderDocumentSectionHeader("Attachments"))
+		anchors.attachments = len(lines)
+		anchors.attachmentCursor = anchors.attachments + clampInt(dm.attachmentCursor, 0, len(rows)-1)
+		addBlock(withGutter(dm.renderAttachmentsFull(rows, sheetWidth)))
+	}
 
 	if len(dm.children) > 0 {
 		lines = append(lines, "", renderDocumentSectionHeader("Children"))
