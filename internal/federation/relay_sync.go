@@ -111,30 +111,6 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	// reaches the upstream. Resume that namespace instead of fetching another
 	// snapshot; native upstream admission requires its retained checkpoint.
 	if handshake.ResetRequired && handshake.ResetEpoch+1 == c.ResetEpoch {
-		quarantines, err := store.ActiveFederationQuarantinesByProject(ctx, binding.ProjectID)
-		if err != nil {
-			return err
-		}
-		if len(quarantines) > 0 {
-			if quarantines[0].Direction == db.FederationQuarantineDirectionPull {
-				return db.ErrFederationPullQuarantined
-			}
-			return db.ErrFederationPushQuarantined
-		}
-		var reopened int
-		for _, stream := range []string{db.RelayStreamEvent, db.RelayStreamReceipt} {
-			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-				return err
-			}
-			n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, stream, 0)
-			if err != nil {
-				return err
-			}
-			reopened += n
-		}
-		if reopened > 0 {
-			return relayRootRestored(reopened)
-		}
 		return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 	}
 	if handshake.ResetRequired && handshake.ResetEpoch == c.ResetEpoch {
@@ -293,7 +269,7 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 			accepted, err := client.AcceptRelayDeliveries(ctx, remoteProjectID, batch)
 			if err != nil {
 				status, ok := errors.AsType[*HubStatusError](err)
-				if ok && status.StatusCode == http.StatusBadRequest && after > 0 {
+				if ok && status.StatusCode == http.StatusBadRequest && after > 0 && stream == db.RelayStreamEvent {
 					body, parsed := federationQuarantineHubError(status.Body)
 					if parsed && body.Code == "relay_invalid" {
 						probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
@@ -301,7 +277,7 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 							if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 								return leaseErr
 							}
-							n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, stream, probe.Through)
+							n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, probe.Through)
 							if rewindErr != nil {
 								return rewindErr
 							}

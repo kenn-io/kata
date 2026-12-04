@@ -235,6 +235,9 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				} else if !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
+				if err := replaceOlderRelayReceiptsTx(ctx, tx, receipt); err != nil {
+					return err
+				}
 				if err := persistReceiptTx(ingressCtx, tx, receipt, refs, true); err != nil {
 					return err
 				}
@@ -435,4 +438,56 @@ func scanIssueIDsByUID(rows *sql.Rows) (map[string]int64, error) {
 		return nil, err
 	}
 	return local, rows.Close()
+}
+
+// replaceOlderRelayReceiptsTx accepts newer signed root proof after a restore.
+func replaceOlderRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.AttributionReceipt) error {
+	rows, err := tx.QueryContext(ctx, `SELECT event_uid, receipt FROM federation_event_provenance WHERE project_uid=? AND (event_uid=? OR (reset_epoch=? AND sequence=?))`, receipt.ProjectUID, receipt.EventUID, receipt.ResetEpoch, receipt.Sequence)
+	if err != nil {
+		return err
+	}
+	var remove []string
+	incoming, err := json.Marshal(receipt)
+	if err != nil {
+		_ = rows.Close()
+		return err
+	}
+	for rows.Next() {
+		var eventUID, raw string
+		if err := rows.Scan(&eventUID, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var old db.AttributionReceipt
+		if err := json.Unmarshal([]byte(raw), &old); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		oldJSON, err := json.Marshal(old)
+		if err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if string(oldJSON) == string(incoming) {
+			continue
+		}
+		if !receipt.AcceptedAt.After(old.AcceptedAt) {
+			_ = rows.Close()
+			return errors.New("conflicting immutable root receipt")
+		}
+		remove = append(remove, eventUID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, eventUID := range remove {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=? AND event_uid=?`, receipt.ProjectUID, eventUID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

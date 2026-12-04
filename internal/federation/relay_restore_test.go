@@ -94,6 +94,50 @@ func TestRelayRootRestoreResendsForwardedEvents(t *testing.T) {
 	}
 }
 
+func TestRelayRootRestoreWithOtherRelayHistory(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			other := newRelayMatrixNode(t, backend, "other-member")
+			leaf := newRelayMatrixNode(t, backend, "leaf-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			enrollRelayMatrixReplica(t, root, other, "other-project", true)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, other)
+			enrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+			syncRelayMatrixNode(t, leaf)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			_, _, err := other.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.project.ID, Title: "Other edit", Author: other.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, other)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, leaf)
+			first, _, err := leaf.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: leaf.project.ID, Title: "Leaf edit", Author: leaf.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, leaf)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, leaf)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			_, _, err = relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Later edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, leaf)
+			syncRelayMatrixNode(t, relay)
+			syncRelayMatrixNode(t, leaf)
+			_, err = restored.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestRelayRootRestorePreparedCheckpoint(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {

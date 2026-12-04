@@ -23,15 +23,16 @@ func (d *Store) RelayAcknowledgedThrough(ctx context.Context, bindingUID string,
 }
 
 // RewindRelayDeliveries reopens the suffix lost by the upstream.
-func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, stream string, through int64) (int, error) {
+func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error) {
 	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	stream := db.RelayStreamEvent
 	var count int64
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
 		if err != nil {
 			return err
 		}
-		if grant.ID != 0 || grant.RelayResetEpoch != epoch || through < 0 || (stream != db.RelayStreamEvent && stream != db.RelayStreamReceipt) {
+		if grant.ID != 0 || grant.RelayResetEpoch != epoch || through < 0 {
 			return db.ErrFederationIngestValidation
 		}
 		var acknowledged int64
@@ -45,22 +46,11 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if through >= acknowledged {
 			return nil
 		}
-		if stream == db.RelayStreamEvent {
-			var first sql.NullInt64
-			if err := tx.QueryRowContext(ctx, `SELECT MIN(sequence) FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND source_uid IN (SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=$4 AND stream=$5 AND reset_epoch=$6 AND id>$7)`, bindingUID, db.RelayStreamReceipt, epoch, bindingUID, stream, epoch, through).Scan(&first); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=(SELECT uid FROM projects WHERE id=$1) AND event_uid IN (SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=$2 AND stream=$3 AND reset_epoch=$4 AND id>$5)`, *grant.ProjectID, bindingUID, stream, epoch, through); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND source_uid IN (SELECT source_uid FROM federation_relay_outbox WHERE binding_uid=$4 AND stream=$5 AND reset_epoch=$6 AND id>$7)`, bindingUID, db.RelayStreamReceipt, epoch, bindingUID, stream, epoch, through); err != nil {
-				return err
-			}
-			if first.Valid {
-				if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET accepted_through=LEAST(accepted_through,$1),offered_through=LEAST(offered_through,$2) WHERE binding_uid=$3 AND stream=$4 AND reset_epoch=$5`, first.Int64-1, first.Int64-1, bindingUID, db.RelayStreamReceipt, epoch); err != nil {
-					return err
-				}
-			}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=$1 AND reset_epoch=$2 AND stream IN ('events','receipts')`, bindingUID, epoch); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=0,accepted_through=0 WHERE binding_uid=$1 AND reset_epoch=$2 AND stream IN ('events','receipts')`, bindingUID, epoch); err != nil {
+			return err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND id>$4 AND acknowledged=1`, bindingUID, stream, epoch, through).Scan(&count); err != nil {
 			return err

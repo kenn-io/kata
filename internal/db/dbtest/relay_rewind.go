@@ -32,7 +32,7 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Len(t, offered, 2)
 	require.NoError(t, store.AckRelayDeliveries(ctx, bindingUID, 1, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
-	count, err := store.RewindRelayDeliveries(ctx, bindingUID, 1, db.RelayStreamEvent, offered[0].Sequence)
+	count, err := store.RewindRelayDeliveries(ctx, bindingUID, 1, offered[0].Sequence)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	through, err := store.RelayAcknowledgedThrough(ctx, bindingUID, 1, db.RelayStreamEvent)
