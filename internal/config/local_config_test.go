@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kit/fslink"
 )
 
 func writeKataLocal(t *testing.T, dir, body string) {
@@ -21,6 +22,19 @@ func TestReadLocalConfig_Missing(t *testing.T) {
 	cfg, err := config.ReadLocalConfig(t.TempDir())
 	assert.Nil(t, cfg)
 	assert.ErrorIs(t, err, config.ErrLocalConfigMissing)
+}
+
+func TestReadLocalConfigNoFollow(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "config.toml")
+	require.NoError(t, os.WriteFile(target, []byte("version = 1\n"), 0o600))
+	if err := os.Symlink(target, filepath.Join(dir, config.LocalConfigFilename)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	_, err := config.ReadLocalConfigNoFollow(dir)
+	assert.ErrorIs(t, err, fslink.ErrIsLink)
+	_, err = config.ReadLocalConfig(dir)
+	assert.NoError(t, err)
 }
 
 func TestReadLocalConfig_ServerOnly(t *testing.T) {
