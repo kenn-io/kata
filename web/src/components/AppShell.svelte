@@ -1039,13 +1039,15 @@
     </div>
   </div>
   {#if repositoryLinkAvailable && onListFolders}
-    <AddRepositoryDialog
-      open={addRepositoryOpen}
-      projects={projection.projects}
-      {onListFolders}
-      onLink={linkRepository}
-      onClose={() => (addRepositoryOpen = false)}
-    />
+    {#key draftFenceGeneration}
+      <AddRepositoryDialog
+        open={addRepositoryOpen}
+        projects={projection.projects}
+        {onListFolders}
+        onLink={linkRepository}
+        onClose={() => (addRepositoryOpen = false)}
+      />
+    {/key}
   {/if}
 </section>
 
