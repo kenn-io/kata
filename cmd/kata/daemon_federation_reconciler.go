@@ -14,6 +14,7 @@ import (
 type federationConfigReconciler interface {
 	Run(context.Context) error
 	Health() federation.Health
+	ProjectStatus(string) (federation.ProjectReconciliationStatus, bool)
 }
 
 var newFederationConfigReconciler = func(
@@ -32,7 +33,7 @@ func startFederationConfigReconciler(
 	projectEventSink func(db.Event, activity.Admission),
 	projectResetSink func(projectID, cursor int64),
 	daemonLog *log.Logger,
-) func() api.FederationConfigHealth {
+) (func() api.FederationConfigHealth, func(string) (api.FederationConfigReconciliationStatus, bool)) {
 	if len(daemonConfig.Federation.Projects) == 0 {
 		// Removed provider mappings still have exact cleanup work. A plain
 		// daemon with no provider state needs no reconciliation worker.
@@ -40,14 +41,14 @@ func startFederationConfigReconciler(
 		if err != nil {
 			return func() api.FederationConfigHealth {
 				return api.FederationConfigHealth{Pending: 1, LastErrorCategory: "credential_io"}
-			}
+			}, nil
 		}
 		pendingProvider := false
 		for _, credential := range credentials.Projects {
 			pendingProvider = pendingProvider || credential.Provider != nil
 		}
 		if !pendingProvider {
-			return nil
+			return nil, nil
 		}
 	}
 
@@ -77,17 +78,31 @@ func startFederationConfigReconciler(
 	workers.Go(func() {
 		_ = reconciler.Run(ctx)
 	})
-	return func() api.FederationConfigHealth {
-		health := reconciler.Health()
+	health := func() api.FederationConfigHealth {
+		h := reconciler.Health()
 		return api.FederationConfigHealth{
-			Configured:        health.Configured,
-			Reconciled:        health.Reconciled,
-			Pending:           health.Pending,
-			Conflicted:        health.Conflicted,
-			LastAttemptAt:     health.LastAttemptAt,
-			LastSuccessAt:     health.LastSuccessAt,
-			LastErrorCategory: health.LastErrorCategory,
-			LastErrorStatus:   health.LastErrorStatus,
+			Configured:        h.Configured,
+			Reconciled:        h.Reconciled,
+			Pending:           h.Pending,
+			Conflicted:        h.Conflicted,
+			LastAttemptAt:     h.LastAttemptAt,
+			LastSuccessAt:     h.LastSuccessAt,
+			LastErrorCategory: h.LastErrorCategory,
+			LastErrorStatus:   h.LastErrorStatus,
 		}
 	}
+	projectStatus := func(projectName string) (api.FederationConfigReconciliationStatus, bool) {
+		status, ok := reconciler.ProjectStatus(projectName)
+		if !ok || status.State == "reconciled" {
+			return api.FederationConfigReconciliationStatus{}, false
+		}
+		return api.FederationConfigReconciliationStatus{
+			State:             status.State,
+			LastAttemptAt:     status.LastAttemptAt,
+			NextAttemptAt:     status.NextAttemptAt,
+			LastErrorCategory: status.LastErrorCategory,
+			LastErrorStatus:   status.LastErrorStatus,
+		}, true
+	}
+	return health, projectStatus
 }

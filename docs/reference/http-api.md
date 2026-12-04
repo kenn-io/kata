@@ -410,6 +410,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.84.0` | Federation status carries `reconciliation` for a configured mapping that is pending or conflicted. The reconciliation error categories add `provider_failed`. |
 | `0.83.0` | Federation claim requests accept `queued_age_seconds` to account for time spent waiting to reach the hub. |
 | `0.82.0` | Federation `sync_retry` reports hub errors 500, 502, and 504, and sets `http_status` to 0 when the hub gives no answer. |
 | `0.81.0` | Federation polls return `409 federation_cursor_ahead` when the spoke's cursor is ahead of the hub's history. |
@@ -1207,9 +1208,9 @@ optional `federation_config` object:
 | `last_error_status` | Remote HTTP status for that failure when one is available; omitted otherwise. |
 
 Error categories are `configuration_conflict`, `binding_conflict`,
-`credential_io`, `hub_unavailable`, `hub_authentication`, `hub_validation`,
-`local_storage`, and `internal`, where `internal` marks an unexpected sanitized
-reconciler failure.
+`credential_io`, `provider_failed`, `hub_unavailable`, `hub_authentication`,
+`hub_validation`, `local_storage`, and `internal`, where `internal` marks an
+unexpected sanitized reconciler failure.
 
 The block is absent when no mappings are configured, and it never exposes
 tokens, hashes, headers, URLs, project names, actors, or raw remote response

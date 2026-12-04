@@ -74,6 +74,36 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	assert.Zero(t, credentials.readCalls, "bound providers use the same snapshot as pending ones")
 }
 
+func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
+	attemptedAt := time.Date(2026, 12, 4, 19, 49, 0, 0, time.UTC)
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.FederationConfigProjectStatus = func(spokeProject string) (api.FederationConfigReconciliationStatus, bool) {
+			if spokeProject != "drafts" {
+				return api.FederationConfigReconciliationStatus{}, false
+			}
+			return api.FederationConfigReconciliationStatus{
+				State:             "pending",
+				LastErrorCategory: "provider_failed",
+				LastAttemptAt:     &attemptedAt,
+			}, true
+		}
+	})
+	_, err := env.DB.CreateProject(t.Context(), "drafts")
+	require.NoError(t, err)
+	_, err = env.DB.CreateProject(t.Context(), "unrelated")
+	require.NoError(t, err)
+
+	var body api.FederationStatusBody
+	envGetJSON(t, env, "/api/v1/federation/status", &body)
+	require.Len(t, body.Statuses, 1)
+	assert.Equal(t, "drafts", body.Statuses[0].ProjectName)
+	require.NotNil(t, body.Statuses[0].Reconciliation)
+	assert.Equal(t, "pending", body.Statuses[0].Reconciliation.State)
+	assert.Equal(t, "provider_failed", body.Statuses[0].Reconciliation.LastErrorCategory)
+	require.NotNil(t, body.Statuses[0].Reconciliation.LastAttemptAt)
+	assert.True(t, attemptedAt.Equal(*body.Statuses[0].Reconciliation.LastAttemptAt))
+}
+
 type recordingEnrollmentHostAccess struct {
 	requests []daemon.HostAccessRequest
 }

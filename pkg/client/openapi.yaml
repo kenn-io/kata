@@ -2614,6 +2614,28 @@ components:
         - pending
         - conflicted
       type: object
+    FederationConfigReconciliationStatus:
+      properties:
+        last_attempt_at:
+          format: date-time
+          type: string
+        last_error_category:
+          type: string
+        last_error_status:
+          format: int64
+          type: integer
+        next_attempt_at:
+          format: date-time
+          type: string
+        state:
+          description: "pending: awaiting an attempt or retrying a runtime failure. conflict: incompatible configuration, credentials, local binding, or terminal provider decision."
+          enum:
+            - pending
+            - conflict
+          type: string
+      required:
+        - state
+      type: object
     FederationEmbeddingArtifactStatus:
       properties:
         digest:
@@ -2959,6 +2981,9 @@ components:
           items:
             $ref: "#/components/schemas/FederationViolationSummary"
           type: array
+        reconciliation:
+          $ref: "#/components/schemas/FederationConfigReconciliationStatus"
+          description: Present while this daemon's declarative federation reconciler has not yet converged this project's mapping.
         relay_checkpoint_bytes:
           description: Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon.
           format: int64
@@ -7782,7 +7807,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.83.0
+  version: 0.84.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

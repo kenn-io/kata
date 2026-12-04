@@ -232,7 +232,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/federation/status",
 	}, func(ctx context.Context, in *api.FederationStatusRequest) (*api.FederationStatusResponse, error) {
-		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), nil, includeContains(in.Include, "archived"))
+		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), cfg.FederationConfigProjectStatus, nil, includeContains(in.Include, "archived"))
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +254,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		Method:      "GET",
 		Path:        "/api/v1/projects/{project_id}/federation/status",
 	}, func(ctx context.Context, in *api.ProjectFederationStatusRequest) (*api.FederationStatusResponse, error) {
-		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), &in.ProjectID, false)
+		body, err := federationStatusBody(ctx, cfg.DB, cfg.federationCredentialStore(), cfg.FederationConfigProjectStatus, &in.ProjectID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -1481,6 +1481,7 @@ func federationStatusBody(
 	ctx context.Context,
 	store db.Storage,
 	credentialStore config.FederationCredentialStore,
+	projectReconciler func(string) (api.FederationConfigReconciliationStatus, bool),
 	projectID *int64,
 	includeArchived bool,
 ) (api.FederationStatusBody, error) {
@@ -1517,8 +1518,10 @@ func federationStatusBody(
 		out.Statuses = append(out.Statuses, status)
 	}
 	// A provider request can be waiting for approval before a binding exists,
-	// or retained after leave. Both must remain visible in ordinary status.
-	if byUID != nil {
+	// or retained after leave. A configured mapping may also still be pending
+	// before its first credential reservation is written. Both must remain
+	// visible in ordinary status.
+	if byUID != nil || projectReconciler != nil {
 		projects, err := store.ListProjectsIncludingArchived(ctx)
 		if err != nil {
 			return api.FederationStatusBody{}, internalAPIError(err)
@@ -1531,16 +1534,24 @@ func federationStatusBody(
 			saved, found := byUID[project.UID]
 			if !found {
 				saved, found = byLocalUID[project.UID]
-				if !found {
-					continue
+			}
+			if found {
+				metadata := saved.Metadata()
+				out.Statuses = append(out.Statuses, api.FederationProjectStatus{
+					ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Role: "standalone",
+					HubURL: metadata.HubURL, HubProjectID: metadata.HubProjectID,
+					CredentialStatus: metadata.Status, ProviderStatus: metadata.ProviderStatus, CredentialExpiresAt: metadata.ExpiresAt,
+				})
+				continue
+			}
+			if projectReconciler != nil {
+				if rec, ok := projectReconciler(project.Name); ok {
+					out.Statuses = append(out.Statuses, api.FederationProjectStatus{
+						ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Role: "standalone",
+						Reconciliation: &rec,
+					})
 				}
 			}
-			metadata := saved.Metadata()
-			out.Statuses = append(out.Statuses, api.FederationProjectStatus{
-				ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Role: "standalone",
-				HubURL: metadata.HubURL, HubProjectID: metadata.HubProjectID,
-				CredentialStatus: metadata.Status, ProviderStatus: metadata.ProviderStatus, CredentialExpiresAt: metadata.ExpiresAt,
-			})
 		}
 	}
 	return out, nil
@@ -1580,6 +1591,7 @@ func federationStatusBindings(ctx context.Context, store db.Storage, projectID *
 // browser must not receive.
 func finishFederationProjectStatus(ctx context.Context, cfg ServerConfig, body *api.FederationStatusBody, compact, omitErrors bool) error {
 	addFederationSyncRetryStatus(cfg, body)
+	addFederationReconciliationStatus(cfg, body)
 	if !compact {
 		if err := addFederationRelayCapacityStatus(ctx, cfg, body); err != nil {
 			return err
@@ -1604,6 +1616,23 @@ func addFederationSyncRetryStatus(cfg ServerConfig, body *api.FederationStatusBo
 		}
 		if retry, ok := cfg.FederationSyncRetry(status.ProjectID); ok {
 			status.SyncRetry = &retry
+		}
+	}
+}
+
+// addFederationReconciliationStatus attaches the declarative config reconciler's
+// pending or conflicted state to each matching project.
+func addFederationReconciliationStatus(cfg ServerConfig, body *api.FederationStatusBody) {
+	if cfg.FederationConfigProjectStatus == nil {
+		return
+	}
+	for i := range body.Statuses {
+		status := &body.Statuses[i]
+		if status.Reconciliation != nil {
+			continue
+		}
+		if rec, ok := cfg.FederationConfigProjectStatus(status.ProjectName); ok {
+			status.Reconciliation = &rec
 		}
 	}
 }
