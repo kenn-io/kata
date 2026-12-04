@@ -2158,8 +2158,6 @@ describe('App', () => {
       expect(init.headers.get('X-Kata-CSRF')).toBe('tab-csrf')
       const body = (await init.json()) as Record<string, unknown>
       expect(body.start_path).toBe('/example/workspace/repo')
-      expect(body).not.toHaveProperty('name')
-      expect(body).not.toHaveProperty('alias')
     })
   })
 

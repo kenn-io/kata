@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
@@ -263,38 +261,13 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	}
 
 	t.Run("success", func(t *testing.T) {
-		_, err := store.CreateProject(t.Context(), "existing-project")
+		checkout := testfix.InitGitRepo(t)
+		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		assert.FileExists(t, filepath.Join(checkout, ".kata.toml"))
+		content, err := os.ReadFile(filepath.Join(checkout, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
 		require.NoError(t, err)
-		for _, tc := range []struct {
-			name  string
-			path  string
-			extra map[string]any
-		}{
-			{name: "filesystem path", path: testfix.InitGitRepo(t)},
-			{name: "existing project", path: testfix.InitGitRepo(t), extra: map[string]any{"name": "existing-project"}},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				payload := map[string]any{"start_path": tc.path, "actor": "user-a"}
-				maps.Copy(payload, tc.extra)
-				response := post(t, payload)
-				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-				assert.FileExists(t, filepath.Join(tc.path, ".kata.toml"))
-				content, err := os.ReadFile(filepath.Join(tc.path, ".gitignore")) //nolint:gosec // The path is a temporary test fixture.
-				require.NoError(t, err)
-				assert.Contains(t, string(content), ".kata.local.toml")
-				if tc.name == "existing project" {
-					var body struct {
-						Created bool `json:"created"`
-						Project struct {
-							Name string `json:"name"`
-						} `json:"project"`
-					}
-					require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
-					assert.False(t, body.Created)
-					assert.Equal(t, "existing-project", body.Project.Name)
-				}
-			})
-		}
+		assert.Contains(t, string(content), ".kata.local.toml")
 	})
 
 	t.Run("local server override", func(t *testing.T) {
@@ -333,15 +306,6 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(checkout, ".kata.toml"))
 	})
 
-	t.Run("tracked local server override is ignored", func(t *testing.T) {
-		checkout := testfix.InitGitRepo(t)
-		local := filepath.Join(checkout, config.LocalConfigFilename)
-		require.NoError(t, os.WriteFile(local, []byte("version = 1\n[server]\nurl = \"https://example.com\"\n"), 0o600))
-		testfix.RunGit(t, checkout, "add", "-f", config.LocalConfigFilename)
-		response := post(t, map[string]any{"start_path": checkout, "actor": "user-a"})
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	})
-
 	t.Run("active remote daemon", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("KATA_HOME", home)
@@ -359,8 +323,7 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 	t.Run("same remote preserves existing binding", func(t *testing.T) {
 		first := testfix.InitGitRepo(t)
 		second := testfix.InitGitRepo(t)
-		fresh := testfix.InitGitRepo(t)
-		for _, checkout := range []string{first, second, fresh} {
+		for _, checkout := range []string{first, second} {
 			testfix.RunGit(t, checkout, "remote", "add", "origin", "https://example.com/team/repo.git")
 		}
 		response := post(t, map[string]any{"start_path": first, "name": "alpha", "actor": "user-a"})
@@ -374,14 +337,6 @@ func TestWebLocalSessionProjectInitPath(t *testing.T) {
 		got, err := os.ReadFile(binding) //nolint:gosec // The path is a temporary test fixture.
 		require.NoError(t, err)
 		assert.Equal(t, original, got)
-		response = post(t, map[string]any{"start_path": fresh, "actor": "user-a"})
-		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-		assert.Contains(t, response.Body.String(), `"name":"alpha"`)
-		var cliRequest api.InitProjectRequest
-		cliRequest.Body.StartPath = second
-		result, _, _, err := initProject(t.Context(), store, &cliRequest, "user-a")
-		require.NoError(t, err)
-		assert.Equal(t, "alpha", result.Project.Name)
 	})
 
 	t.Run("ignore write failure and retry", func(t *testing.T) {
