@@ -443,11 +443,14 @@ func (r *Reconciler) markSuccess() {
 }
 
 func (r *Reconciler) markError(err error) {
-	slog.Error("search indexing failed", "err", err)
+	cause := failureCause(err)
+	if cause == unknownFailureCause {
+		slog.Error("search indexing failed", "err", err)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.health.LastError = err.Error()
-	r.health.FailureCause = failureCause(err)
+	r.health.FailureCause = cause
 	r.health.ETASeconds = nil
 	if apiErr, ok := errors.AsType[*embedclient.APIError](err); ok {
 		r.health.LastErrorStatus = apiErr.StatusCode
@@ -455,6 +458,8 @@ func (r *Reconciler) markError(err error) {
 		r.health.LastErrorStatus = 0
 	}
 }
+
+const unknownFailureCause = "Kata couldn't finish preparing search for an unknown reason."
 
 func failureCause(err error) string {
 	var state interface{ SQLState() string }
@@ -487,7 +492,7 @@ func failureCause(err error) string {
 		}
 		return "The embedding provider couldn't be reached."
 	}
-	return "Kata couldn't finish preparing search for an unknown reason."
+	return unknownFailureCause
 }
 
 func (r *Reconciler) setCoverage(generation string, embedded, skipped, backlog int64) {
