@@ -18,12 +18,16 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 		when      time.Duration
 		otherWhen time.Duration
 		wantError bool
+		rewind    bool
+		reopened  bool
 	}{
-		{"same event", 3, time.Second, 0, false},
-		{"both conflicts", 2, time.Second, 0, false},
-		{"equal time", 2, 0, 0, true},
-		{"older time", 2, -time.Second, 0, true},
-		{"one newer conflict", 2, time.Second, 2 * time.Second, true},
+		{"same event", 3, time.Second, 0, false, false, false},
+		{"both conflicts", 2, time.Second, 0, false, false, false},
+		{"equal time", 2, 0, 0, true, false, false},
+		{"older time", 2, -time.Second, 0, true, false, false},
+		{"one newer conflict", 2, time.Second, 2 * time.Second, true, false, false},
+		{"clock rollback after restore", 3, -time.Second, 0, false, true, true},
+		{"retained receipt after rewind", 3, -time.Second, 0, true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -54,11 +58,26 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, proof))
 				issues, proofs = append(issues, issue), append(proofs, proof)
 			}
-			incoming := proofs[0]
+			if tc.rewind {
+				pending, err := store.PendingRelayDeliveries(ctx, config.BindingUID, db.RelayStreamEvent, 10)
+				require.NoError(t, err)
+				require.Len(t, pending, 2)
+				require.NoError(t, store.AckRelayDeliveries(ctx, config.BindingUID, 1, db.RelayStreamEvent, pending[1].Sequence, pending[1].Digest))
+				count, err := store.RewindRelayDeliveries(ctx, config.BindingUID, 1, pending[0].Sequence)
+				require.NoError(t, err)
+				require.Equal(t, 1, count)
+			}
+			index := 0
+			if tc.reopened {
+				index = 1
+			}
+			incoming := proofs[index]
 			incoming.Sequence, incoming.AcceptedAt = tc.sequence, base.Add(tc.when)
 			incoming, err = db.SignRootReceipt(incoming, private)
 			require.NoError(t, err)
-			require.ErrorContains(t, store.ApplyUpstreamAttribution(ctx, pin, incoming), "conflicting immutable root receipt")
+			if !tc.reopened {
+				require.ErrorContains(t, store.ApplyUpstreamAttribution(ctx, pin, incoming), "conflicting immutable root receipt")
+			}
 			body, err := json.Marshal(incoming)
 			require.NoError(t, err)
 			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: incoming.EventUID, SourceHash: incoming.ContentHash, Body: body})
@@ -67,6 +86,9 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 			if tc.wantError {
 				require.ErrorContains(t, err, "conflicting immutable root receipt")
 				for i, issue := range issues {
+					if tc.rewind && i == 1 {
+						continue
+					}
 					got, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
 					require.NoError(t, err)
 					require.Equal(t, proofs[i], got)
@@ -74,9 +96,14 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				return
 			}
 			require.NoError(t, err)
-			got, err := store.EntityAttribution(ctx, project.UID, "issue", issues[0].UID)
+			got, err := store.EntityAttribution(ctx, project.UID, "issue", issues[index].UID)
 			require.NoError(t, err)
 			require.Equal(t, incoming, got)
+			if tc.reopened {
+				retained, err := store.EntityAttribution(ctx, project.UID, "issue", issues[0].UID)
+				require.NoError(t, err)
+				require.Equal(t, proofs[0], retained)
+			}
 			if tc.sequence == 2 {
 				_, err = store.EntityAttribution(ctx, project.UID, "issue", issues[1].UID)
 				require.Error(t, err)
