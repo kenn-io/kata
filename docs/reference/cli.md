@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-03
+last_edited: 2026-12-04
 ---
 
 # CLI reference
@@ -1916,6 +1916,10 @@ kata events --tail [--last-event-id N] [--project-id N | --all]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
+
+`kata events --tail` follows live events over SSE. When `--last-event-id` falls
+behind a purge or sits past the daemon's current head, the stream emits a reset
+signal with `reset_after_id` and reconnects from that cursor.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
 close discipline and find lazy or duplicate closes.

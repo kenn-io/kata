@@ -452,3 +452,52 @@ func TestEventsTailBusyKeepsReconnecting(t *testing.T) {
 	err := <-done
 	assert.NotErrorIs(t, err, errTerminalHTTP)
 }
+
+func TestEvents_TailLastEventIDAheadOfHeadResetsAndDeliversNewEvents(t *testing.T) {
+	t.Run("agent", func(t *testing.T) {
+		env := testenv.New(t)
+		dir := initBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
+		head, err := env.DB.MaxEventID(t.Context())
+		require.NoError(t, err)
+		require.Positive(t, head)
+
+		ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+		defer cancel()
+		a := startAsyncCLI(t, ctx, "--workspace", dir, "--agent", "events", "--tail", "--last-event-id", itoa(head+1000))
+		defer a.stop()
+
+		wantReset := "OK events reset_required=true reset_after_id=" + itoa(head)
+		out := a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, wantReset+"\n")
+		}, 2*time.Second)
+		assert.Contains(t, out, wantReset)
+
+		probe := createIssueViaHTTP(t, env, dir, "probe")
+		out = a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, "issue="+probe)
+		}, 2*time.Second)
+		assert.Contains(t, out, "OK event id="+itoa(head+1)+" type=issue.created issue="+probe)
+	})
+
+	t.Run("json_empty_daemon", func(t *testing.T) {
+		env := testenv.New(t)
+
+		ctx, cancel := context.WithTimeout(contextWithBaseURL(t.Context(), env.URL), 5*time.Second)
+		defer cancel()
+		a := startAsyncCLI(t, ctx, "events", "--all", "--tail", "--json", "--last-event-id", "1000")
+		defer a.stop()
+
+		out := a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, `"reset_required":true,"reset_after_id":0`)
+		}, 2*time.Second)
+		assert.Contains(t, out, `"reset_required":true,"reset_after_id":0`)
+
+		dir := initBoundWorkspace(t, env.URL, "https://github.com/example/kata.git")
+		probe := createIssueViaHTTP(t, env, dir, "probe")
+		out = a.awaitOutput(func(s string) bool {
+			return strings.Contains(s, `"issue_short_id":"`+probe+`"`)
+		}, 2*time.Second)
+		assert.Contains(t, out, `"type":"issue.created"`)
+		assert.Contains(t, out, `"issue_short_id":"`+probe+`"`)
+	})
+}
