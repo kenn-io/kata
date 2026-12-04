@@ -63,6 +63,7 @@ nav = [
     {"TickTick sync" = "operations/ticktick-sync.md"},
     {"Federation" = "operations/federation.md"},
     {"Federation request signing" = "operations/federation-signing.md"},
+    {"Cron for teams" = "operations/cron-teams.md"},
     {"Agent orchestration" = "operations/agent-orchestration.md"},
     {"MCP Events webhooks" = "operations/mcp-events.md"},
     {"Hosted mode" = "operations/hosted-mode.md"},
