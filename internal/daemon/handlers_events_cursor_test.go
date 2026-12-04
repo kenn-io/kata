@@ -41,7 +41,7 @@ func TestScopedEventPayloadPreservesTypedEmitterFields(t *testing.T) {
 		want      map[string]any
 	}{
 		{
-			name:      "close transcript",
+			name:      "close preserves transcript and strips subject",
 			eventType: "issue.closed",
 			payload:   `{"transcript":{"agent":"codex","session_id":"00000000-0000-4000-8000-000000000001"},"idempotency_key":"private-retry-key","actor_subject":"opaque-host-subject","actor_subject_b64":"c2VjcmV0"}`,
 			want:      map[string]any{"evidence": nil, "transcript": map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}},
