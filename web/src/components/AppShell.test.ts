@@ -2259,7 +2259,7 @@ describe('AppShell', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add repository' })
     await waitFor(() =>
       expect(
-        (within(dialog).getByRole('textbox', { name: 'Folder path' }) as HTMLInputElement).value,
+        within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value,
       ).toBe('/example'),
     )
     await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Folder path' }), {
@@ -2271,16 +2271,15 @@ describe('AppShell', () => {
     await view.rerender({ draftFenceGeneration: 1 })
     const resetDialog = screen.getByRole('dialog', { name: 'Add repository' })
     expect(
-      (within(resetDialog).getByRole('combobox', { name: 'Project' }) as HTMLInputElement).value,
+      within(resetDialog).getByRole<HTMLInputElement>('combobox', { name: 'Project' }).value,
     ).toBe('')
     await waitFor(() =>
       expect(
-        (within(resetDialog).getByRole('textbox', { name: 'Folder path' }) as HTMLInputElement)
-          .value,
+        within(resetDialog).getByRole<HTMLInputElement>('textbox', { name: 'Folder path' }).value,
       ).toBe('/example'),
     )
     expect(
-      (within(resetDialog).getByRole('button', { name: 'Link' }) as HTMLButtonElement).disabled,
+      within(resetDialog).getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled,
     ).toBe(true)
     expect(onLinkRepository).not.toHaveBeenCalled()
   })
