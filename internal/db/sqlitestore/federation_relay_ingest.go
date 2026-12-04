@@ -514,6 +514,9 @@ func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.Attribut
 			return err
 		}
 	}
+	if len(remove) > 0 {
+		return reserveAttributionUIResetTx(ctx, tx, receipt.ProjectUID)
+	}
 	return nil
 }
 

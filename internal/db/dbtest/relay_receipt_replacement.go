@@ -14,6 +14,55 @@ import (
 
 // RunRelayReceiptReplacement exercises root receipts that reuse positions after a restore.
 func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
+	t.Run("comment edit displaces issue creator", func(t *testing.T) {
+		ctx := t.Context()
+		project, err := store.CreateProject(ctx, "receipt replacement reset")
+		require.NoError(t, err)
+		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: project.UID, Actor: "member", Enabled: true, PushEnabled: true})
+		require.NoError(t, err)
+		public, private, err := ed25519.GenerateKey(nil)
+		require.NoError(t, err)
+		root := "00000000000000000000000002"
+		pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root, KeyID: db.RootPublicKeyID(public), PublicKey: public}
+		require.NoError(t, store.PinRootAuthority(ctx, pin))
+		config := db.RelayBindingConfig{ProtocolVersion: 1, BindingUID: project.UID, AuthorityUID: root, UpstreamInstanceUID: root, HubPath: []string{root, store.InstanceUID()}, LocalActor: "member", ResetEpoch: 1}
+		_, err = store.SetRelayBindingConfig(ctx, project.ID, config)
+		require.NoError(t, err)
+		issue, created, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Author: "member", Title: "Edit"})
+		require.NoError(t, err)
+		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "member", Body: "Before"})
+		require.NoError(t, err)
+		_, edited, changed, err := store.EditComment(ctx, db.EditCommentParams{IssueID: issue.ID, CommentUID: comment.UID, Actor: "member", Body: "After"})
+		require.NoError(t, err)
+		require.True(t, changed)
+		require.NotNil(t, edited)
+		proof := db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: created.UID, ContentHash: created.ContentHash, AuthorityUID: root, KeyID: pin.KeyID, AccountableActor: "member", SourceActor: created.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ResetEpoch: 1, Sequence: 1}
+		proof, err = db.SignRootReceipt(proof, private)
+		require.NoError(t, err)
+		require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, proof))
+		got, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
+		require.NoError(t, err)
+		require.Equal(t, proof, got)
+		proof.EventUID, proof.ContentHash, proof.SourceActor = edited.UID, edited.ContentHash, edited.Actor
+		proof, err = db.SignRootReceipt(proof, private)
+		require.NoError(t, err)
+		body, err := json.Marshal(proof)
+		require.NoError(t, err)
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: proof.EventUID, SourceHash: proof.ContentHash, Body: body})
+		require.NoError(t, err)
+		before, err := store.(db.UIStore).UIEventCursor(ctx)
+		require.NoError(t, err)
+		_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{envelope}})
+		require.NoError(t, err)
+		_, err = store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
+		require.ErrorIs(t, err, db.ErrNotFound)
+		after, err := store.(db.UIStore).UIEventCursor(ctx)
+		require.NoError(t, err)
+		require.Greater(t, after, before)
+		reset, err := store.PurgeResetCheck(ctx, before, project.ID)
+		require.NoError(t, err)
+		require.Greater(t, reset, before)
+	})
 	for _, tc := range []struct {
 		name      string
 		sequence  int64
