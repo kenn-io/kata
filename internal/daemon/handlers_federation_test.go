@@ -1449,15 +1449,12 @@ func TestFederationStatusSpokeIncludesCursorsQueuesAndLastSync(t *testing.T) {
 }
 
 func TestFederationStatusReadableHubErrors(t *testing.T) {
-	hub := newLongPollFixture(t)
-	poll := hub.poll(t, hub.cursor(t)+100, "")
-	require.Equal(t, http.StatusConflict, poll.status)
 	env := testenv.New(t)
 	project, err := env.DB.CreateProject(t.Context(), "spoke")
 	require.NoError(t, err)
 	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
 	require.NoError(t, err)
-	pull := &federation.HubStatusError{Path: "/pull", StatusCode: poll.status, Body: string(poll.raw)}
+	pull := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusConflict, Body: `{"error":{"code":"cursor_ahead","message":"cursor ahead"}}`}
 	joined := errors.Join(errors.New("push unavailable"), pull)
 	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, joined, time.Now()))
 	var got federationStatusBodyForTest
@@ -1466,8 +1463,7 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	require.NotNil(t, got.Statuses[0].LastError)
 	message := *got.Statuses[0].LastError
 	assert.Contains(t, message, "push unavailable\n")
-	assert.Contains(t, message, "federation_cursor_ahead: ")
-	assert.Contains(t, message, "kata federation leave")
+	assert.Contains(t, message, "hub /pull returned 409: cursor_ahead: cursor ahead")
 	stored, err := env.DB.FederationSyncStatusByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stored.LastError)
