@@ -44,6 +44,8 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
 			require.Equal(t, tc.endpoint, status.Endpoint)
+			require.Equal(t, "nomic-embed-text", status.Model)
+			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
 		})
 	}
@@ -52,15 +54,22 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 func TestLocalEmbeddingsStatusLocalServerNotRunning(t *testing.T) {
 	previous := localEmbeddingsEndpoint
 	localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-		require.Empty(t, opts.Executable)
+		require.True(t, opts.SkipOllama)
 		return "", embedlocal.ErrNotFound
 	}
 	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
-	setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{Local: true}}
+	ec := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
+	clientConfig := embedding.ClientConfig(ec)
+	clientConfig.Endpoint = func(context.Context) (string, error) { return "", embedlocal.ErrNotFound }
+	client, err := embedding.New(clientConfig)
+	require.NoError(t, err)
+	setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
 	status, err := setup.Status(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "built_in", status.Provider)
 	require.Empty(t, status.Endpoint)
+	require.Equal(t, "nomic-embed-text", status.Model)
+	require.Equal(t, 768, status.Dimensions)
 }
 
 func TestLocalEmbeddingsStatusLocalDaemon(t *testing.T) {
@@ -359,7 +368,6 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				require.Equal(t, "built_in", status.Provider)
 				require.Equal(t, providerURL, status.Endpoint)
 				require.Equal(t, "nomic-embed-text", status.Model)
-				require.Equal(t, 768, status.Dimensions)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}
