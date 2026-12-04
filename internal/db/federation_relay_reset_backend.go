@@ -92,7 +92,7 @@ type RelayResetBackend interface {
 	// the grant's current epoch.
 	SeedRelayArtifactManifests(ctx context.Context, grant FederationEnrollment, projectUID string) error
 	// SeedRetainedRelayEvents queues events and receipts absent from the checkpoint.
-	SeedRetainedRelayEvents(ctx context.Context, grant FederationEnrollment, projectUID string, covered map[string]struct{}) error
+	SeedRetainedRelayEvents(ctx context.Context, grant FederationEnrollment, projectUID string, covered map[string]struct{}, stream string) error
 	// RelayAcceptedInboxPage lists accepted inbox rows of the page's stream
 	// and epoch with a hop sequence above After, in sequence order.
 	RelayAcceptedInboxPage(ctx context.Context, page RelayRetainedPage) ([]RelayRetainedEnvelopeRow, error)

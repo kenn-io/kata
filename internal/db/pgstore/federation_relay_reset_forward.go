@@ -8,7 +8,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db.FederationEnrollment, projectUID string, covered map[string]struct{}) error {
+func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db.FederationEnrollment, projectUID string, covered map[string]struct{}, stream string) error {
 	if grant.ProjectID == nil {
 		return db.ErrNotFound
 	}
@@ -54,12 +54,15 @@ func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db
 			if crossing {
 				continue
 			}
-			body, err := db.EncodeRelaySourceEvent(source)
-			if err != nil {
-				return err
-			}
-			if err := queueRelayBodyTx(ctx, b.tx, projectID, projectUID, db.RelayStreamEvent, event.UID, event.ContentHash, body, b.d.instanceUID, grant); err != nil {
-				return err
+			if stream == db.RelayStreamEvent {
+				body, err := db.EncodeRelaySourceEvent(source)
+				if err != nil {
+					return err
+				}
+				if err := queueRelayBodyTx(ctx, b.tx, projectID, projectUID, db.RelayStreamEvent, event.UID, event.ContentHash, body, b.d.instanceUID, grant); err != nil {
+					return err
+				}
+				continue
 			}
 			var receipt string
 			err = b.tx.QueryRowContext(ctx, `SELECT receipt FROM federation_event_provenance WHERE project_uid=$1 AND event_uid=$2`, projectUID, event.UID).Scan(&receipt)

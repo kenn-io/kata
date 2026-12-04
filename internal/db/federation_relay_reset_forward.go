@@ -155,10 +155,14 @@ func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, gran
 	for _, receipt := range provenance.Receipts {
 		covered[receipt.EventUID] = struct{}{}
 	}
-	if err := p.Backend.SeedRetainedRelayEvents(ctx, grant, pin.ProjectUID, covered); err != nil {
+	if err := p.Backend.SeedRetainedRelayEvents(ctx, grant, pin.ProjectUID, covered, RelayStreamEvent); err != nil {
 		return RelayResetCheckpoint{}, err
 	}
 	if err := p.seedPostCheckpointDeliveries(ctx, grant, source, pin); err != nil {
+		return RelayResetCheckpoint{}, err
+	}
+	// Current receipts follow replayed history so a stale revision never lands last.
+	if err := p.Backend.SeedRetainedRelayEvents(ctx, grant, pin.ProjectUID, covered, RelayStreamReceipt); err != nil {
 		return RelayResetCheckpoint{}, err
 	}
 	return checkpoint, nil
