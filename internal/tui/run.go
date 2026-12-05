@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/lifecycle"
 	"go.kenn.io/kata/internal/shortid"
 	"golang.org/x/term"
 )
@@ -63,13 +64,6 @@ func (s *sseRestartState) restart(conn daemonConnection, gen uint64, ch chan tea
 	}
 }
 
-func (s *sseRestartState) cancelCurrent() {
-	s.mu.Lock()
-	cancel := s.cancel
-	s.mu.Unlock()
-	cancel()
-}
-
 // Options controls TUI behavior. Stable across versions; new fields
 // must be optional.
 //
@@ -115,21 +109,40 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	m := buildRunModel(opts, c, bi, conn)
-	sseCtx, cancelSSE := context.WithCancel(ctx)
+	// Every event stream runs under streamCtx and is tracked by streams, so Run
+	// cancels and joins them all, including one a late reconnect starts.
+	streamCtx, cancelStreams := context.WithCancel(ctx)
+	streams := lifecycle.NewWorkers()
+	defer func() { _ = streams.Wait(context.WithoutCancel(ctx)) }()
+	defer cancelStreams()
 	startSSE := func(ctx context.Context, hc *http.Client, endpoint string, projectID *int64, ch chan tea.Msg, gen uint64) {
-		go startSSEForConnection(ctx, hc, endpoint, projectID, ch, gen)
+		streams.Go("event stream", func() { startSSEForConnection(ctx, hc, endpoint, projectID, ch, gen) })
 	}
-	sseRestart := newSSERestartState(ctx, cancelSSE, startSSE)
-	defer sseRestart.cancelCurrent()
+	sseCtx, cancelSSE := context.WithCancel(streamCtx)
 	m.connGen = 1
-	m.sseRestart = sseRestart.restart
+	m.sseRestart = newSSERestartState(streamCtx, cancelSSE, startSSE).restart
 	if !bi.scope.empty && sseHC != nil {
 		startSSE(sseCtx, sseHC, endpoint, sseProjectScope(bi.scope), m.sseCh, m.connGen)
 	}
 	started := time.Now()
-	_, err = tea.NewProgram(m, programOpts(ctx, opts)...).Run()
-	elapsed := time.Since(started)
-	c.ReportSessionEnded(elapsed)
+	err = runProgram(ctx, tea.NewProgram(m, programOpts(opts)...))
+	c.ReportSessionEnded(time.Since(started))
+	return err
+}
+
+// runProgram runs p until the user quits or ctx ends. A cancelled ctx quits
+// the program the way a keypress does, so Bubble Tea draws the final frame and
+// joins its input reader before it restores the terminal. tea.WithContext
+// kills the program instead, which closes the input reader while its read
+// loop is still using it.
+func runProgram(ctx context.Context, p *tea.Program) error {
+	stop := context.AfterFunc(ctx, p.Quit)
+	defer stop()
+	_, err := p.Run()
+	if err == nil && ctx.Err() != nil {
+		// Report the cancellation as Bubble Tea reports a context that kills it.
+		return fmt.Errorf("%w: %w", tea.ErrProgramKilled, ctx.Err())
+	}
 	return err
 }
 
@@ -179,14 +192,11 @@ func buildRunModel(opts Options, c *Client, bi bootInit, conns ...daemonConnecti
 // Alt screen and mouse mode are no longer options here — Bubble Tea v2
 // moved them to declarative tea.View fields, set on every frame by
 // Model.View.
-func programOpts(ctx context.Context, opts Options) []tea.ProgramOption {
-	out := []tea.ProgramOption{
-		tea.WithContext(ctx),
-	}
+func programOpts(opts Options) []tea.ProgramOption {
 	if opts.Stdout != nil {
-		out = append(out, tea.WithOutput(opts.Stdout))
+		return []tea.ProgramOption{tea.WithOutput(opts.Stdout)}
 	}
-	return out
+	return nil
 }
 
 // sseProjectScope picks the project_id pointer to thread into startSSE.
