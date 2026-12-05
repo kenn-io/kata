@@ -90,12 +90,9 @@ func skippedRunsCommand(project string, daemon daemonTarget) string {
 
 // shellArg quotes s for a POSIX shell unless it is only [A-Za-z0-9._-].
 func shellArg(s string) string {
-	plain := s != ""
-	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-') {
-			plain = false
-		}
-	}
+	plain := s != "" && strings.IndexFunc(s, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '_' && r != '-'
+	}) < 0
 	if plain {
 		return s
 	}
