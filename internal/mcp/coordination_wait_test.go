@@ -905,12 +905,44 @@ func TestMCPCoordinationWaitCapsConcurrentPolls(t *testing.T) {
 	}
 }
 
+type peakRoundTripper struct {
+	base     http.RoundTripper
+	inFlight *atomic.Int64
+	peak     *atomic.Int64
+}
+
+func (rt peakRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	cur := rt.inFlight.Add(1)
+	for {
+		prev := rt.peak.Load()
+		if cur <= prev || rt.peak.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer rt.inFlight.Add(-1)
+	return rt.base.RoundTrip(req)
+}
+
 func TestMCPCoordinationWaitAnyMatchesPastStalledSlots(t *testing.T) {
-	for _, timeout := range []int{2, 10} {
-		t.Run(fmt.Sprintf("timeout=%ds", timeout), func(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		stalled    int
+		timeout    int
+		minStalled int64
+	}{
+		{"five refs 2s", 4, 2, 4},
+		{"five refs 10s", 4, 10, 4},
+		{"hundred refs 2s", 99, 2, 96},
+		{"hundred refs 30s", 99, 30, 96},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				refs := []string{"aaa1", "aaa2", "aaa3", "aaa4", "bbb5"}
+				refs := make([]string, 0, tc.stalled+1)
+				for i := range tc.stalled {
+					refs = append(refs, fmt.Sprintf("a%03d", i))
+				}
+				refs = append(refs, "bbb5")
 				var inFlight atomic.Int64
 				var peak atomic.Int64
 				var stalledTimeouts atomic.Int64
@@ -919,35 +951,27 @@ func TestMCPCoordinationWaitAnyMatchesPastStalledSlots(t *testing.T) {
 						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
 						return
 					}
-					cur := inFlight.Add(1)
-					for {
-						prev := peak.Load()
-						if cur <= prev || peak.CompareAndSwap(prev, cur) {
-							break
-						}
-					}
-					defer inFlight.Add(-1)
 					ref := strings.TrimPrefix(r.URL.Path, "/api/v1/projects/1/issues/")
-					if strings.HasPrefix(ref, "aaa") {
+					if strings.HasPrefix(ref, "a") {
 						<-r.Context().Done()
 						stalledTimeouts.Add(1)
 						return
 					}
 					issue := issueJSON(1, "spoke-project", ref)
-					if stalledTimeouts.Load() > 0 {
-						issue["metadata"] = map[string]any{"work.attention": "stuck"}
-					}
+					issue["metadata"] = map[string]any{"work.attention": "stuck"}
 					writeJSON(w, map[string]any{"issue": issue})
 				}))
-				client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+				hc := server.Client()
+				hc.Transport = peakRoundTripper{base: hc.Transport, inFlight: &inFlight, peak: &peak}
+				client, err := kataclient.NewWithHTTPClient(server.URL, hc)
 				require.NoError(t, err)
 				session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
 				out := callAdministrationTool(t, session, "kata_wait", map[string]any{
-					"refs": refs, "until": "attention", "any": true, "timeout_seconds": timeout,
+					"refs": refs, "until": "attention", "any": true, "timeout_seconds": tc.timeout,
 				})
 				require.Equal(t, "matched", out["reason"])
 				require.Equal(t, int64(maxWaitConcurrentPolls), peak.Load())
-				require.GreaterOrEqual(t, stalledTimeouts.Load(), int64(1))
+				require.GreaterOrEqual(t, stalledTimeouts.Load(), tc.minStalled)
 				states := out["states"].([]any)
 				require.Len(t, states, 1)
 				require.Equal(t, "spoke-project#bbb5", states[0].(map[string]any)["ref"])

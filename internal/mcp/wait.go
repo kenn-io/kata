@@ -71,7 +71,7 @@ func (h toolHandlers) wait(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	return h.waitStatus(ctx, waitContext, input, status)
 }
 
-// waitStatus polls candidates independently while collecting their latest states.
+// waitStatus polls candidates with bounded concurrency while collecting their latest states.
 func (h toolHandlers) waitStatus(parent, ctx context.Context, input WaitInput, status string) (*sdkmcp.CallToolResult, WaitOutput, error) {
 	type result struct {
 		index  int
@@ -79,41 +79,60 @@ func (h toolHandlers) waitStatus(parent, ctx context.Context, input WaitInput, s
 		err    error
 		epoch  uint64
 	}
+	type candidate struct {
+		target   waitTarget
+		failures int
+	}
 	pollCtx, cancel := context.WithCancel(ctx)
-	var workers sync.WaitGroup
+	var workers, timers sync.WaitGroup
 	var epoch atomic.Uint64
-	defer func() { cancel(); workers.Wait() }()
+	defer func() { cancel(); workers.Wait(); timers.Wait() }()
 	results := make(chan result, len(input.Refs))
-	bounded := len(input.Refs) > maxWaitConcurrentPolls
-	sem := make(chan struct{}, min(len(input.Refs), maxWaitConcurrentPolls))
-	for i, ref := range input.Refs {
+	readTimeout := waitReadTimeout(pollCtx, len(input.Refs))
+	candidates := make([]candidate, len(input.Refs))
+	ready := make(chan int, len(input.Refs))
+	for i := range input.Refs {
+		ready <- i
+	}
+	for range min(len(input.Refs), maxWaitConcurrentPolls) {
 		workers.Go(func() {
-			var target waitTarget
-			var failures int
 			for {
-				generation := epoch.Load()
-				var err error
-				target, err = h.pollWaitTargetBounded(pollCtx, sem, bounded, ref, target, "", status, "")
-				if err == nil {
-					failures = 0
-				} else if !permanentWaitError(err) {
-					failures++
+				var i int
+				select {
+				case i = <-ready:
+				case <-pollCtx.Done():
+					return
 				}
-				if err == nil || permanentWaitError(err) || failures >= wait.MaxConsecutiveFailures {
+				generation := epoch.Load()
+				c := &candidates[i]
+				var err error
+				c.target, err = h.pollWaitTargetBounded(pollCtx, readTimeout, input.Refs[i], c.target, "", status, "")
+				if err == nil {
+					c.failures = 0
+				} else if !permanentWaitError(err) {
+					c.failures++
+				}
+				if err == nil || permanentWaitError(err) || c.failures >= wait.MaxConsecutiveFailures {
 					select {
-					case results <- result{i, target, err, generation}:
+					case results <- result{i, c.target, err, generation}:
 					case <-pollCtx.Done():
 						return
 					}
 					if err != nil {
-						return
+						continue
 					}
 				}
-				select {
-				case <-pollCtx.Done():
-					return
-				case <-time.After(waitPollDelay(err)):
-				}
+				delay := waitPollDelay(err)
+				timers.Go(func() {
+					select {
+					case <-pollCtx.Done():
+					case <-time.After(delay):
+						select {
+						case ready <- i:
+						case <-pollCtx.Done():
+						}
+					}
+				})
 			}
 		})
 	}
@@ -170,46 +189,65 @@ func (h toolHandlers) waitStatus(parent, ctx context.Context, input WaitInput, s
 
 }
 
-// waitUntil polls each candidate independently so a stalled read cannot delay another.
+// waitUntil polls candidates with bounded concurrency so stalled reads cannot starve others.
 func (h toolHandlers) waitUntil(parent, ctx context.Context, input WaitInput, until, recipient string) (*sdkmcp.CallToolResult, WaitOutput, error) {
 	type result struct {
 		index  int
 		target waitTarget
 		err    error
 	}
+	type candidate struct {
+		target   waitTarget
+		failures int
+	}
 	pollCtx, cancel := context.WithCancel(ctx)
-	var workers sync.WaitGroup
-	defer func() { cancel(); workers.Wait() }()
+	var workers, timers sync.WaitGroup
+	defer func() { cancel(); workers.Wait(); timers.Wait() }()
 	results := make(chan result, len(input.Refs))
-	bounded := len(input.Refs) > maxWaitConcurrentPolls
-	sem := make(chan struct{}, min(len(input.Refs), maxWaitConcurrentPolls))
-	for i, ref := range input.Refs {
+	readTimeout := waitReadTimeout(pollCtx, len(input.Refs))
+	candidates := make([]candidate, len(input.Refs))
+	ready := make(chan int, len(input.Refs))
+	for i := range input.Refs {
+		ready <- i
+	}
+	for range min(len(input.Refs), maxWaitConcurrentPolls) {
 		workers.Go(func() {
-			var target waitTarget
-			var failures int
 			for {
-				var err error
-				target, err = h.pollWaitTargetBounded(pollCtx, sem, bounded, ref, target, until, "", recipient)
-				if err == nil {
-					failures = 0
-				} else if !permanentWaitError(err) {
-					failures++
+				var i int
+				select {
+				case i = <-ready:
+				case <-pollCtx.Done():
+					return
 				}
-				if err == nil || permanentWaitError(err) || failures >= wait.MaxConsecutiveFailures {
+				c := &candidates[i]
+				var err error
+				c.target, err = h.pollWaitTargetBounded(pollCtx, readTimeout, input.Refs[i], c.target, until, "", recipient)
+				if err == nil {
+					c.failures = 0
+				} else if !permanentWaitError(err) {
+					c.failures++
+				}
+				if err == nil || permanentWaitError(err) || c.failures >= wait.MaxConsecutiveFailures {
 					select {
-					case results <- result{i, target, err}:
+					case results <- result{i, c.target, err}:
 					case <-pollCtx.Done():
 						return
 					}
-					if err != nil || target.state.Matched {
-						return
+					if err != nil || c.target.state.Matched {
+						continue
 					}
 				}
-				select {
-				case <-pollCtx.Done():
-					return
-				case <-time.After(waitPollDelay(err)):
-				}
+				delay := waitPollDelay(err)
+				timers.Go(func() {
+					select {
+					case <-pollCtx.Done():
+					case <-time.After(delay):
+						select {
+						case ready <- i:
+						case <-pollCtx.Done():
+						}
+					}
+				})
 			}
 		})
 	}
@@ -294,26 +332,27 @@ func permanentWaitError(err error) bool {
 	return !network
 }
 
-func waitReadTimeout(ctx context.Context, bounded bool) time.Duration {
+func waitReadTimeout(ctx context.Context, totalRefs int) time.Duration {
+	if totalRefs <= maxWaitConcurrentPolls {
+		return waitSinglePollTimeout
+	}
+	batches := (totalRefs + maxWaitConcurrentPolls - 1) / maxWaitConcurrentPolls
 	timeout := waitSinglePollTimeout
-	if bounded {
-		if deadline, ok := ctx.Deadline(); ok {
-			if half := time.Until(deadline) / 2; half < timeout {
-				timeout = max(250*time.Millisecond, half)
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 {
+			// Reserve one extra wave so even after (batches-1) stalled waves,
+			// the final wave still gets a full read budget before the deadline.
+			perWave := remaining / time.Duration(batches+1)
+			if perWave < timeout {
+				timeout = max(time.Millisecond, perWave)
 			}
 		}
 	}
 	return timeout
 }
 
-func (h toolHandlers) pollWaitTargetBounded(ctx context.Context, sem chan struct{}, bounded bool, raw string, target waitTarget, until, status, explicitRecipient string) (waitTarget, error) {
-	select {
-	case sem <- struct{}{}:
-	case <-ctx.Done():
-		return target, ctx.Err()
-	}
-	defer func() { <-sem }()
-	readCtx, cancel := context.WithTimeout(ctx, waitReadTimeout(ctx, bounded))
+func (h toolHandlers) pollWaitTargetBounded(ctx context.Context, readTimeout time.Duration, raw string, target waitTarget, until, status, explicitRecipient string) (waitTarget, error) {
+	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	return h.pollWaitTarget(readCtx, raw, target, until, status, explicitRecipient)
 }
