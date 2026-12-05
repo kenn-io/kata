@@ -24,6 +24,34 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
+func TestGitHubImportAlreadyRunning(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		name := "fresh"
+		if retry {
+			name = "retry"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newGitHubSyncHandlerHarnessWithFakeRunner(t)
+			h.runnerErr = fmt.Errorf("worker claimed binding: %w", db.ErrIssueSyncAlreadyRunning)
+			if retry {
+				project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
+				require.NoError(t, err)
+				h.project = project
+				binding := h.mustUpsertBinding(t, true)
+				started := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+				_, claimed, err := h.store.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", started, started.Add(-time.Hour))
+				require.NoError(t, err)
+				require.True(t, claimed)
+				_, err = h.store.RecordIssueSyncError(t.Context(), db.IssueSyncErrorParams{BindingID: binding.ID, StartedAt: started, At: started.Add(time.Second), Error: "example failure"})
+				require.NoError(t, err)
+			}
+			resp, body := postJSON(t, h.server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			require.Equal(t, 1, h.runnerRunCount())
+		})
+	}
+}
+
 func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	wakes := 0

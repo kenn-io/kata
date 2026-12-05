@@ -74,7 +74,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, issueSyncStorageError(statusErr, issueSyncProviderGitHub)
 			}
 			if status.SyncStartedAt == nil && status.LastErrorAt != nil && (status.LastSuccessAt == nil || status.LastErrorAt.After(*status.LastSuccessAt)) {
-				if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, existing.ID); runErr != nil && !issuesync.IsBlockedStatusWarning(runErr) {
+				if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, existing.ID); runErr != nil && !errors.Is(runErr, db.ErrIssueSyncAlreadyRunning) && !issuesync.IsBlockedStatusWarning(runErr) {
 					return nil, api.NewError(http.StatusBadRequest, "validation", runErr.Error(), "", nil)
 				}
 			}
@@ -85,7 +85,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if err != nil {
 				return nil, err
 			}
-			if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, binding.ID); runErr != nil && !issuesync.IsBlockedStatusWarning(runErr) {
+			if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, binding.ID); runErr != nil && !errors.Is(runErr, db.ErrIssueSyncAlreadyRunning) && !issuesync.IsBlockedStatusWarning(runErr) {
 				return nil, api.NewError(http.StatusBadRequest, "validation", runErr.Error(), "", nil)
 			}
 		}
