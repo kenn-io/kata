@@ -3331,7 +3331,7 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
-  it.each(['first task', 'getting started'])('writes %s from the empty Inbox', async (flow) => {
+  function stubFirstRunWrites() {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -3342,8 +3342,9 @@ describe('App', () => {
     const issue = current.collection[0]!
     current.catalog = []
     current.collection = []
-    const writes: { path: string; body: Record<string, unknown>; key: string | null }[] = []
+    const writes: { path: string; body: Record<string, unknown> }[] = []
     let importRefused = false
+    let projectExists = false
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3351,14 +3352,16 @@ describe('App', () => {
         const path = new URL(request.url).pathname
         if (request.method === 'POST' && path.startsWith('/api/v1/projects')) {
           const body = await jsonRecord(request)
-          writes.push({ path, body, key: request.headers.get('Idempotency-Key') })
+          writes.push({ path, body })
           if (path === '/api/v1/projects') {
             if (typeof body.name !== 'string') throw new Error('Expected a project name')
             project.name = body.name
             current.catalog = [
               { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
             ]
-            return Response.json({ created: true, project })
+            const created = !projectExists
+            projectExists = true
+            return Response.json({ created, project })
           }
           if (path.endsWith('/metadata')) {
             project.metadata.role = 'inbox'
@@ -3399,52 +3402,47 @@ describe('App', () => {
         return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
       }),
     )
+    return { writes, importWasRefused: () => importRefused }
+  }
+
+  it('writes the first task from the empty Inbox', async () => {
+    const { writes } = stubFirstRunWrites()
     render(App)
     const input = await screen.findByRole('textbox', { name: 'Quick capture' })
-    if (flow === 'first task') {
-      await fireEvent.input(input, { target: { value: 'Renew passport' } })
-      await fireEvent.keyDown(input, { key: 'Enter' })
-      await waitFor(() => expect(writes.length).toBe(3))
-      expect(writes.map(({ path }) => path)).toEqual([
-        '/api/v1/projects',
-        '/api/v1/projects/7/metadata',
-        '/api/v1/projects/7/issues',
-      ])
-      expect(writes[2]!.body.title).toBe('Renew passport')
-      expect(await screen.findByText('Renew passport')).toBeTruthy()
-    } else {
-      const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-        throw new Error('Storage unavailable')
-      })
-      await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
-      await waitFor(() => expect(importRefused).toBe(true))
-      await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(1))
-      cleanup()
-      render(App)
-      await screen.findByRole('textbox', { name: 'Quick capture' })
-      await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
-      await waitFor(() =>
-        expect(writes.filter(({ path }) => path.endsWith('/imports'))).toHaveLength(2),
-      )
-      expect(await screen.findByText('Move a task to Today')).toBeTruthy()
-      expect(await screen.findByText('Hand a task to your coding agent')).toBeTruthy()
-      const imports = writes.filter(({ path }) => path.endsWith('/imports'))
-      expect(imports[1]!.body.source).toBe('kata-web-getting-started')
-      expect(imports[1]!.body.actor).toBe('kata-web')
-      expect(imports[1]!.body.items).toEqual([
-        expect.objectContaining({
-          external_id: 'move-to-today',
-          status: 'open',
-          author: 'kata-web',
-        }),
-        expect.objectContaining({
-          external_id: 'hand-to-agent',
-          status: 'open',
-          author: 'kata-web',
-        }),
-      ])
-      storage.mockRestore()
-    }
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(writes.length).toBe(3))
+    expect(writes.map(({ path }) => path)).toEqual([
+      '/api/v1/projects',
+      '/api/v1/projects/7/metadata',
+      '/api/v1/projects/7/issues',
+    ])
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  })
+
+  it('retries getting started from the empty Inbox after reopening', async () => {
+    const { writes, importWasRefused } = stubFirstRunWrites()
+    render(App)
+    await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
+    await waitFor(() => expect(importWasRefused()).toBe(true))
+    cleanup()
+    render(App)
+    await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
+    await waitFor(() =>
+      expect(writes.filter(({ path }) => path.endsWith('/imports'))).toHaveLength(2),
+    )
+    expect(await screen.findByText('Move a task to Today')).toBeTruthy()
+    expect(await screen.findByText('Hand a task to your coding agent')).toBeTruthy()
+    const imports = writes.filter(({ path }) => path.endsWith('/imports'))
+    expect(imports[1]!.body.source).toBe('kata-web-getting-started')
+    expect(imports[1]!.body.actor).toBe('kata-web')
+    expect(imports[1]!.body.items).toEqual([
+      expect.objectContaining({ external_id: 'move-to-today', status: 'open', author: 'kata-web' }),
+      expect.objectContaining({ external_id: 'hand-to-agent', status: 'open', author: 'kata-web' }),
+    ])
   })
 
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {

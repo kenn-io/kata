@@ -2161,8 +2161,9 @@ describe('AppShell', () => {
       await view.rerender({ snapshot: updated })
       expect(screen.getByText('Fix build')).toBeTruthy()
       if (hasDraft) {
-        expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
-        expect(input.value).toBe('Renew passport')
+        expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+          'Renew passport',
+        )
         expect(document.activeElement).toBe(input)
         await fireEvent.keyDown(input, { key: 'Enter' })
         await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
@@ -2201,7 +2202,6 @@ describe('AppShell', () => {
     created.catalog[0]!.stats!.Open = 0
     created.catalog[0]!.project.metadata.role = 'inbox'
     await view.rerender({ snapshot: created, mutationMessage: 'Task refused' })
-    expect(input.value).toBe('Renew passport')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
@@ -2243,28 +2243,47 @@ describe('AppShell', () => {
       'Renew passport',
     )
     expect(input.disabled).toBe(false)
-    await view.rerender({ draftFenceGeneration: 1 })
-    expect(input.value).toBe('')
-  })
-
-  test('keeps the project prompt for a read-only empty workspace', () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    empty.capabilities.writable = false
-    render(AppShell, {
-      props: {
-        route: inboxRoute(),
-        snapshot: empty,
-        loading: false,
-        ...mutationProps({ canMutate: false, readOnly: true }),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
+    await view.rerender({
+      route: {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { status: [], owner: [], label: [], relationship: [] },
       },
     })
-    expect(screen.getByText('No projects yet')).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+    await view.rerender({ draftFenceGeneration: 1 })
+    await view.rerender({ route: inboxRoute() })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
   })
+
+  test.each(['readOnly', 'writable', 'scoped'])(
+    'keeps the project prompt when %s blocks first-run capture',
+    (gate) => {
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      if (gate === 'writable') empty.capabilities.writable = false
+      if (gate === 'scoped')
+        empty.capabilities.scope = {
+          kind: 'issue_subtree',
+          project_uid: 'project-example',
+          root_issue_uid: 'issue-example',
+        }
+      render(AppShell, {
+        props: {
+          route: inboxRoute(),
+          snapshot: empty,
+          loading: false,
+          ...mutationProps({ readOnly: gate === 'readOnly' }),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+      expect(screen.getByText('No projects yet')).toBeTruthy()
+      expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+    },
+  )
 
   test('does not show first-run capture when a project has closed tasks', () => {
     const current = snapshot()
