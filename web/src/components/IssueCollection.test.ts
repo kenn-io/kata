@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/svelte'
 import type { ComponentProps } from 'svelte'
-import { tick } from 'svelte'
+import { createRawSnippet, tick } from 'svelte'
 import { fromStore, writable } from 'svelte/store'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -108,6 +108,17 @@ describe('IssueCollection', () => {
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.useRealTimers()
+  })
+
+  it('keeps the lead mounted when switching between empty and populated views', async () => {
+    const lead = createRawSnippet(() => ({ render: () => '<input aria-label="First task" />' }))
+    const empty = createRawSnippet(() => ({ render: () => '<p>Empty workspace</p>' }))
+    const view = render(IssueCollection, { props: { currentView, lead, empty, onSelect: vi.fn() } })
+    const input = screen.getByRole('textbox', { name: 'First task' })
+    expect(screen.getByText('Empty workspace')).toBeTruthy()
+    await view.rerender({ empty: undefined })
+    expect(screen.getByRole('textbox', { name: 'First task' })).toBe(input)
+    expect(screen.getByText('Review example project')).toBeTruthy()
   })
 
   describe('capped render', () => {

@@ -145,6 +145,7 @@ import type {
   GetRelayResetPathParameters,
   HealthResponseBody,
   ImportBatchResult,
+  ImportGitHubProjectRequestBody,
   ImportIssuesPathParameters,
   ImportRequestBody,
   IngestFederationProjectEventsParams,
@@ -7832,6 +7833,51 @@ export const revokeToken = async (
   return orvalFetch<revokeTokenResponse>(getRevokeTokenUrl({ id }), {
     ...options,
     method: 'POST',
+  })
+}
+
+export type importGitHubProjectResponse200 = {
+  data: InitProjectResponseBody
+  status: 200
+}
+
+export type importGitHubProjectResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type importGitHubProjectResponseSuccess = importGitHubProjectResponse200 & {
+  headers: Headers
+}
+export type importGitHubProjectResponseError = importGitHubProjectResponseDefault & {
+  headers: Headers
+}
+
+export type importGitHubProjectResponse =
+  | importGitHubProjectResponseSuccess
+  | importGitHubProjectResponseError
+
+export const getImportGitHubProjectUrl = () => {
+  return `/api/v1/ui/github-import`
+}
+
+export const importGitHubProject = async (
+  importGitHubProjectRequestBody: ImportGitHubProjectRequestBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<importGitHubProjectResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<importGitHubProjectResponse>(getImportGitHubProjectUrl(), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(importGitHubProjectRequestBody),
   })
 }
 

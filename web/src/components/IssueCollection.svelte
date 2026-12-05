@@ -51,6 +51,7 @@
   }
 
   interface Props {
+    lead?: Snippet | undefined
     toolbar?: Snippet | undefined
     headerAccessory?: Snippet | undefined
     currentView: KataCurrentView
@@ -80,6 +81,7 @@
   const EMPTY_READY_ISSUE_UIDS: ReadonlySet<string> = new Set()
 
   let {
+    lead = undefined,
     toolbar = undefined,
     headerAccessory = undefined,
     currentView,
@@ -1157,6 +1159,7 @@
       <span class="kit-sr-only" aria-live="polite">Loading snapshot</span>
     {/if}
   </div>
+  {@render lead?.()}
   {#if empty}
     <div class="table-body" {@attach overlayScrollbars({ axis: 'both' })}>{@render empty()}</div>
   {:else}

@@ -894,7 +894,7 @@ func TestCronCLIRunListStatus(t *testing.T) {
 	require.ErrorContains(t, err, `--status "bogus" must be one of`)
 }
 
-func TestCronCLIRunListStatusRequiresAPI088(t *testing.T) {
+func TestCronCLIRunListStatusRequiresAPI089(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			w.Header().Set("Content-Type", "application/json")
@@ -905,5 +905,5 @@ func TestCronCLIRunListStatusRequiresAPI088(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	_, _, err := executeCronCLI(t, server.URL, nil, "run", "list", "--status", "skipped")
-	require.ErrorContains(t, err, "requires daemon API 0.88.0 or newer")
+	require.ErrorContains(t, err, "requires daemon API 0.89.0 or newer")
 }

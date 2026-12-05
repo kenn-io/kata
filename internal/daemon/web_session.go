@@ -485,7 +485,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 		return r.Method == http.MethodGet
 	case "/api/v1/ui/session":
 		return r.Method == http.MethodDelete
-	case "/api/v1/projects", "/api/v1/ui/telemetry":
+	case "/api/v1/projects", "/api/v1/ui/telemetry", "/api/v1/ui/github-import":
 		return r.Method == http.MethodPost
 	}
 	if strings.HasPrefix(r.URL.Path, webDaemonProxyPrefix+"/") {
@@ -508,7 +508,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 	switch parts[1] {
 	case "federation":
 		return len(parts) == 3 && parts[2] == "status" && r.Method == http.MethodGet
-	case "metadata":
+	case "metadata", "imports":
 		return len(parts) == 2 && r.Method == http.MethodPost
 	case "recurrences":
 		return (len(parts) == 2 && (r.Method == http.MethodGet || r.Method == http.MethodPost)) ||

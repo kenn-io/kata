@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 # CLI reference
@@ -1917,9 +1917,9 @@ kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
-When `--after` predates a purge or scope reset, one-shot `kata events` sets
-`reset_required`, returns no events, and advances `next_after_id` to
-`reset_after_id`. Reload current state, then run the follow-up command with
+When `--after` predates a purge or scope reset, or sits past the daemon's
+current head, one-shot `kata events` sets `reset_required`, returns no events,
+and advances `next_after_id` to `reset_after_id`. Reload current state, then run the follow-up command with
 `--after <reset_after_id>`. Human output prints that command, `--agent` appends
 `next="..."` to the `OK events` line, and `--json` adds a `reset_required`
 entry to `hints` with `message` and `next`. Each follow-up command keeps your

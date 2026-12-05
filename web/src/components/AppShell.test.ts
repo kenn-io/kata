@@ -7,6 +7,7 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
 })
 
 import { setGeneratedFetch } from '../lib/api/client'
+import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
 import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
@@ -49,6 +50,7 @@ function syncedProjectFetch(
 describe('AppShell', () => {
   afterEach(() => {
     cleanup()
+    sessionStorage.clear()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     vi.useRealTimers()
@@ -2132,6 +2134,378 @@ describe('AppShell', () => {
     )
   })
 
+  test.each([true, false])(
+    'shows an arriving task while preserving a draft: %s',
+    async (hasDraft) => {
+      const initial = snapshot()
+      initial.catalog = []
+      initial.collection = []
+      const onCreateIssue = vi.fn(async () => {})
+      const view = render(AppShell, {
+        props: {
+          route: inboxRoute(),
+          snapshot: initial,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onCreateIssue,
+        },
+      })
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+      if (hasDraft) {
+        await fireEvent.input(input, { target: { value: 'Renew passport' } })
+      }
+      const updated = snapshot()
+      updated.collection[0]!.title = 'Fix build'
+      updated.catalog[0]!.project.metadata.role = 'inbox'
+      await view.rerender({ snapshot: updated })
+      expect(screen.getByText('Fix build')).toBeTruthy()
+      if (hasDraft) {
+        expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+          'Renew passport',
+        )
+        await fireEvent.keyDown(input, { key: 'Enter' })
+        await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
+      } else {
+        expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+      }
+    },
+  )
+  test('keeps a GitHub retry available when a partial import adds tasks', async () => {
+    const empty = snapshot()
+    empty.collection = []
+    let rejectImport!: (error: Error) => void
+    const onImportGitHub = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectImport = reject
+        }),
+    )
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onImportGitHub,
+      },
+    })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'GitHub repository' }), {
+      target: { value: 'dana/site' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    await view.rerender({ snapshot: snapshot() })
+    rejectImport(new Error('GitHub sync failed'))
+    expect(await screen.findByRole('button', { name: 'Retry GitHub import' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('GitHub sync failed')
+    expect(screen.queryByText(/gh auth login/)).toBeNull()
+  })
+
+  test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const onImportGitHub = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('no GitHub credentials: run `gh auth login --hostname github.com`'),
+      )
+      .mockResolvedValue(undefined)
+    const route = {
+      kind: 'kata' as const,
+      view: 'inbox' as const,
+      graph: false,
+      filters: { status: [], owner: [], label: [], relationship: [] },
+    }
+    const view = render(AppShell, {
+      props: {
+        route,
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onImportGitHub,
+      },
+    })
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
+    const options = screen.getByText('Show me around').closest('.first-run-options')
+    expect(options).not.toBeNull()
+    expect(options?.contains(field)).toBe(true)
+    expect(field.placeholder).toBe('dana/site')
+    expect(
+      screen.getByText('Uses your GitHub CLI sign-in; the Inbox shows the open ones'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/gh auth login/)).toBeNull()
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'gh auth login --hostname github.com',
+    )
+    expect(field.value).toBe('dana/site')
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Bring in' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    await waitFor(() => expect(onImportGitHub).toHaveBeenCalledTimes(2))
+    await view.rerender({ route: { ...route, filters: { ...route.filters, text: 'not found' } } })
+    expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
+  })
+
+  test('keeps a refused first task and retries in the created Inbox project', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const onCreateProject = vi.fn(async () => ({ changed: true }))
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Task refused'))
+      .mockResolvedValueOnce(undefined)
+    const view = render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject,
+        onCreateIssue,
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(1))
+    const created = snapshot()
+    created.collection = []
+    created.catalog[0]!.stats!.Open = 0
+    created.catalog[0]!.project.metadata.role = 'inbox'
+    await view.rerender({ snapshot: created, mutationMessage: 'Task refused' })
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
+    expect(onCreateProject).toHaveBeenCalledTimes(1)
+  })
+
+  test('preserves the first task draft through stale, loading, and route changes until fenced', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const view = render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(),
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await view.rerender({ stale: true, canMutate: false, mutationMessage: 'Connection lost' })
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
+    expect(input.value).toBe('Renew passport')
+    expect(input.disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
+    await view.rerender({ stale: false, loading: true })
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
+    expect(input.value).toBe('Renew passport')
+    expect(input.disabled).toBe(true)
+    await view.rerender({ loading: false, canMutate: true })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'Renew passport',
+    )
+    expect(input.disabled).toBe(false)
+    await view.rerender({
+      route: {
+        kind: 'kata',
+        view: 'all-open',
+        graph: false,
+        filters: { status: [], owner: [], label: [], relationship: [] },
+      },
+    })
+    expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+    await view.rerender({ draftFenceGeneration: 1 })
+    await view.rerender({ route: inboxRoute() })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+  })
+
+  test('restores a first task after remount and clears it after submission', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+      onCreateIssue: vi.fn(async () => {}),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+    const second = render(AppShell, { props })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    expect(input.value).toBe('Renew passport')
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(input.value).toBe(''))
+    second.unmount()
+    render(AppShell, { props })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+  })
+
+  test('separates first task drafts by server and clears them on credential invalidation', async () => {
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'one', csrf: 'csrf' }))
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props: { ...props, activeDaemonID: 'one' } })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'First server' },
+    })
+    await view.rerender({ activeDaemonID: 'two' })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Second server' },
+    })
+    await view.rerender({ activeDaemonID: 'one' })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'First server',
+    )
+    view.unmount()
+    clearSessionCredentials()
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'two', csrf: 'csrf' }))
+    render(AppShell, { props: { ...props, activeDaemonID: 'one' } })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+    expect(
+      Object.keys(sessionStorage).filter((key) => key.startsWith('kata.web.first-task.')),
+    ).toHaveLength(0)
+  })
+
+  test('restores a draft written after automatic session renewal', async () => {
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'old', csrf: 'csrf' }))
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props })
+    clearSessionCredentials()
+    await view.rerender({ draftFenceGeneration: 1 })
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'new', csrf: 'csrf' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft after renewal' },
+    })
+    view.unmount()
+    render(AppShell, { props })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'Draft after renewal',
+    )
+  })
+
+  test.each(['readOnly', 'writable', 'scoped'])(
+    'keeps the project prompt when %s blocks first-run capture',
+    (gate) => {
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      if (gate === 'writable') empty.capabilities.writable = false
+      if (gate === 'scoped')
+        empty.capabilities.scope = {
+          kind: 'issue_subtree',
+          project_uid: 'project-example',
+          root_issue_uid: 'issue-example',
+        }
+      render(AppShell, {
+        props: {
+          route: inboxRoute(),
+          snapshot: empty,
+          loading: false,
+          ...mutationProps({ readOnly: gate === 'readOnly' }),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+      expect(screen.getByText('No projects yet')).toBeTruthy()
+      expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+    },
+  )
+
+  test.each(['closed', 'scheduled'])('offers capture when other tasks are %s', (kind) => {
+    const current = snapshot()
+    if (kind === 'closed') {
+      current.collection = []
+      current.catalog[0]!.stats!.Open = 0
+      current.catalog[0]!.stats!.Closed = 1
+    } else {
+      current.collection[0]!.metadata = { scheduled_on: '2999-01-01' }
+    }
+    render(AppShell, {
+      props: {
+        route: inboxRoute(),
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBeTruthy()
+    expect(screen.queryByText('Your Inbox is empty')).toBeNull()
+    expect(screen.queryByText('Show me around')).toBeNull()
+    expect(screen.getByText('No tasks')).toBeTruthy()
+  })
+
+  test('does not offer capture for a filtered empty Inbox', () => {
+    const current = snapshot()
+    current.collection = []
+    current.catalog[0]!.stats!.Open = 0
+    const route = inboxRoute()
+    if (route.kind !== 'kata') throw new Error('Expected a Kata route')
+    route.filters.owner = ['someone']
+    render(AppShell, {
+      props: {
+        route,
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+    expect(screen.getByText('No tasks')).toBeTruthy()
+  })
+
   test('distinguishes empty projects from empty tasks and keeps refused capture closed', async () => {
     const empty = snapshot()
     empty.catalog = []
@@ -2558,6 +2932,8 @@ function mutationProps(overrides: Record<string, unknown> = {}) {
     onRemoveLabel: vi.fn(),
     onCloseIssue: vi.fn(async () => true),
     onReopenIssue: vi.fn(),
+    onShowAround: vi.fn(async () => {}),
+    onImportGitHub: vi.fn(async () => {}),
     onCreateIssue: vi.fn(async () => {}),
     onCreateRecurrence: vi.fn(async () => {}),
     onPatchRecurrence: vi.fn(async () => {}),
@@ -2629,6 +3005,15 @@ function accessProps(
     onAccessMutation,
     onNavigate: vi.fn(),
     onCreateProject: vi.fn(async () => ({ changed: true })),
+  }
+}
+
+function inboxRoute(): AppRoute {
+  return {
+    kind: 'kata',
+    view: 'inbox',
+    graph: false,
+    filters: { status: [], owner: [], label: [], relationship: [] },
   }
 }
 

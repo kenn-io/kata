@@ -310,11 +310,14 @@ func TestPollEvents_NextAfterIDEchoesAfterIDOnEmpty(t *testing.T) {
 	env := testenv.New(t)
 	pid := mkProject(t, env, "github.com/test/a", "a")
 	mkIssue(t, env, pid, "only")
+	head, err := env.DB.MaxEventID(t.Context())
+	require.NoError(t, err)
+	cursor := strconv.FormatInt(head, 10)
 
-	resp, bs := envGetRaw(t, env, "/api/v1/events?after_id=99&limit=10")
+	resp, bs := envGetRaw(t, env, "/api/v1/events?after_id="+cursor+"&limit=10")
 	require.Equal(t, 200, resp.StatusCode)
 	body := string(bs)
-	assert.Contains(t, body, `"next_after_id":99`)
+	assert.Contains(t, body, `"next_after_id":`+cursor)
 	assert.Contains(t, body, `"events":[]`)
 }
 
@@ -357,6 +360,49 @@ func TestPollEvents_ResetRequiredAfterPurge(t *testing.T) {
 	assert.Greater(t, b.ResetAfterID, int64(0))
 	assert.Equal(t, b.ResetAfterID, b.NextAfterID, "next_after_id == reset_after_id when reset")
 	assert.Len(t, b.Events, 0)
+
+	// The purge left no event at or above the reset cursor, so resuming there
+	// puts the cursor past MaxEventID. It must not count as past the head, or
+	// the poller would loop on resets.
+	hwm, err := env.DB.MaxEventID(t.Context())
+	require.NoError(t, err)
+	require.Greater(t, b.ResetAfterID, hwm)
+	resume := "?after_id=" + strconv.FormatInt(b.ResetAfterID, 10)
+	for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events"} {
+		var r struct {
+			ResetRequired bool  `json:"reset_required"`
+			NextAfterID   int64 `json:"next_after_id"`
+		}
+		envGetJSON(t, env, path+resume, &r)
+		assert.False(t, r.ResetRequired, path)
+		assert.Equal(t, b.ResetAfterID, r.NextAfterID, path)
+	}
+}
+
+func TestPollEvents_CursorAheadOfHeadRequiresReset(t *testing.T) {
+	env := testenv.New(t)
+	pid := mkProject(t, env, "github.com/test/a", "a")
+	mkIssue(t, env, pid, "existing")
+	head, err := env.DB.MaxEventID(t.Context())
+	require.NoError(t, err)
+	query := "?after_id=" + strconv.FormatInt(head+1000, 10)
+
+	type pollBody struct {
+		ResetRequired bool  `json:"reset_required"`
+		ResetAfterID  int64 `json:"reset_after_id"`
+		Events        []any `json:"events"`
+		NextAfterID   int64 `json:"next_after_id"`
+	}
+	for _, path := range []string{"/api/v1/events", projectPath(pid) + "/events"} {
+		var ahead pollBody
+		envGetJSON(t, env, path+query, &ahead)
+		assert.Equal(t, pollBody{ResetRequired: true, ResetAfterID: head, Events: []any{}, NextAfterID: head}, ahead, path)
+
+		var atHead pollBody
+		envGetJSON(t, env, path+"?after_id="+strconv.FormatInt(head, 10), &atHead)
+		assert.False(t, atHead.ResetRequired, path)
+		assert.Equal(t, head, atHead.NextAfterID, path)
+	}
 }
 
 func TestPollEvents_LimitClampsAt1000(t *testing.T) {

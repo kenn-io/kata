@@ -415,7 +415,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.88.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.89.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.88.0` | Import GitHub issues from the browser. |
 | `0.86.0` | Read locally retained cron job and workflow definition history. |
 | `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
 | `0.84.0` | Close events can include the host principal subject. |
@@ -955,6 +956,10 @@ reconciler has an error, including failures without a provider HTTP status,
 without disclosing the provider's raw diagnostic text.
 
 ## Browser UI endpoints
+
+Local browser sessions can import a named github.com repository into its own
+project. The daemon serving the page resolves credentials, and the daemon
+gateway cannot forward this operation.
 
 The daemon serves the production browser application and its canonical routes
 from the same origin as the API. Browser reads use two native projection

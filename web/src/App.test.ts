@@ -3107,8 +3107,10 @@ describe('App', () => {
         expect(recoveryReads).toBe(1)
         if (outcome !== 'conflict') await fireEvent.keyDown(input, { key: 'Enter' })
       }
-      if (outcome !== 'conflict')
-        expect(await screen.findByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+      if (outcome !== 'conflict') {
+        const dialog = await screen.findByRole('dialog', { name: 'New task' })
+        expect(within(dialog).getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+      }
       const designation = requests.findLast(
         (request) =>
           request.method === 'POST' &&
@@ -3125,7 +3127,10 @@ describe('App', () => {
         release!()
         await waitFor(() =>
           expect(
-            screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).disabled,
+            within(screen.getByRole('dialog', { name: 'New task' })).getByRole<HTMLInputElement>(
+              'textbox',
+              { name: 'Quick capture' },
+            ).disabled,
           ).toBe(false),
         )
       }
@@ -3327,6 +3332,197 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(requests.length).toBeGreaterThan(before))
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
+  })
+
+  it('shows an imported GitHub issue in Inbox after an event', async () => {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    current.capabilities.updates = 'sse'
+    current.capabilities.actor_policy = 'request'
+    const existing = current.catalog[0]!
+    existing.project.metadata.role = 'inbox'
+    const issue = current.collection[0]!
+    const imported = {
+      ...existing.project,
+      id: 8,
+      uid: '01J00000000000000000000008',
+      name: 'dana/site',
+      metadata: {},
+    }
+    issue.title = 'Imported GitHub issue'
+    issue.project_id = imported.id
+    issue.project_uid = imported.uid
+    issue.project_name = imported.name
+    current.collection = []
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    const writes: unknown[] = []
+    const snapshotViews: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const url = new URL(request.url)
+        if (url.pathname === '/api/v1/events/stream')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import') {
+          writes.push((await request.json()) as unknown)
+          current.catalog.push({
+            project: imported,
+            stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' },
+          })
+          return Response.json({ project: imported, created: true })
+        }
+        if (url.pathname === '/api/v1/ui/snapshot')
+          snapshotViews.push(url.searchParams.get('view') ?? '')
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    const field = await screen.findByRole('textbox', { name: 'GitHub repository' })
+    await waitFor(() => expect(stream).toBeDefined())
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    await waitFor(() => expect(writes).toEqual([{ repository: 'dana/site', actor: 'kata-web' }]))
+    current.collection = [issue]
+    stream!.enqueue(new TextEncoder().encode('id: 13\nevent: issue.created\ndata: {}\n\n'))
+    expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
+    expect(existing.project.metadata.role).toBe('inbox')
+    expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
+  })
+
+  function stubFirstRunWrites() {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    const project = current.catalog[0]!.project
+    const issue = current.collection[0]!
+    current.catalog = []
+    current.collection = []
+    const writes: { path: string; body: Record<string, unknown> }[] = []
+    let importRefused = false
+    let projectExists = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (request.method === 'POST' && path.startsWith('/api/v1/projects')) {
+          const body = await jsonRecord(request)
+          writes.push({ path, body })
+          if (path === '/api/v1/projects') {
+            if (typeof body.name !== 'string') throw new Error('Expected a project name')
+            project.name = body.name
+            current.catalog = [
+              { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
+            ]
+            const created = !projectExists
+            projectExists = true
+            return Response.json({ created, project })
+          }
+          if (path.endsWith('/metadata')) {
+            project.metadata.role = 'inbox'
+            return Response.json({ changed: true, project })
+          }
+          if (path.endsWith('/imports')) {
+            if (!importRefused) {
+              importRefused = true
+              return Response.json(
+                { error: { code: 'validation', message: 'Try again' } },
+                { status: 422 },
+              )
+            }
+            if (!Array.isArray(body.items)) throw new Error('Expected lesson items')
+            current.collection = body.items.map((item: unknown, index: number) => {
+              if (!isRecord(item) || typeof item.title !== 'string')
+                throw new Error('Expected a lesson title')
+              return { ...issue, uid: `lesson-${index}`, title: item.title }
+            })
+            current.catalog[0]!.stats.Open = 2
+            return Response.json({
+              source: body.source,
+              created: 2,
+              updated: 0,
+              unchanged: 0,
+              errors: [],
+              items: [],
+            })
+          }
+          if (path.endsWith('/issues')) {
+            if (typeof body.title !== 'string') throw new Error('Expected a task title')
+            issue.title = body.title
+            current.collection = [issue]
+            current.catalog[0]!.stats.Open = 1
+            return Response.json({ issue }, { status: 201 })
+          }
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    return { writes, importWasRefused: () => importRefused }
+  }
+
+  it('writes the first task from the empty Inbox', async () => {
+    const { writes } = stubFirstRunWrites()
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(writes.length).toBe(3))
+    expect(writes.map(({ path }) => path)).toEqual([
+      '/api/v1/projects',
+      '/api/v1/projects/7/metadata',
+      '/api/v1/projects/7/issues',
+    ])
+    expect(writes[2]!.body.title).toBe('Renew passport')
+    expect(await screen.findByText('Renew passport')).toBeTruthy()
+  })
+
+  it('retries getting started from the empty Inbox after reopening', async () => {
+    const { writes, importWasRefused } = stubFirstRunWrites()
+    render(App)
+    await screen.findByRole('textbox', { name: 'Quick capture' })
+    expect(screen.getByText('Show me around')).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(importWasRefused()).toBe(true))
+    cleanup()
+    render(App)
+    await screen.findByRole('textbox', { name: 'Quick capture' })
+    expect(screen.getByText('Show me around')).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await waitFor(() =>
+      expect(writes.filter(({ path }) => path.endsWith('/imports'))).toHaveLength(2),
+    )
+    expect(await screen.findByText('Move a task to Today')).toBeTruthy()
+    expect(await screen.findByText('Hand a task to your coding agent')).toBeTruthy()
+    const timestamp = '2026-08-01T09:00:00.000Z'
+    for (const attempt of writes.filter(({ path }) => path.endsWith('/imports'))) {
+      expect(attempt.body).toMatchObject({ source: 'kata-web-getting-started', actor: 'kata-web' })
+      expect(attempt.body.items).toEqual(
+        ['move-to-today', 'hand-to-agent'].map((external_id): unknown =>
+          expect.objectContaining({
+            external_id,
+            status: 'open',
+            author: 'kata-web',
+            created_at: timestamp,
+            updated_at: timestamp,
+          }),
+        ),
+      )
+    }
   })
 
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {

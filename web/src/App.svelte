@@ -27,6 +27,8 @@
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
     initProject,
+    importIssues,
+    importGitHubProject,
     health,
     listTokens,
     moveIssue as moveIssueRequest,
@@ -611,6 +613,52 @@
       throw new Error(mutationMessage(mutationState) ?? 'Could not create project.')
     }
     return { changed }
+  }
+
+  async function createGettingStarted(): Promise<void> {
+    await runMutation({}, async (context) => {
+      const project = await initProject(context.body({ name: 'Getting started' }, requestActor))
+      if (project.status !== 200) return project
+      const timestamp = project.data.project.created_at
+      return importIssues(
+        { projectId: project.data.project.id },
+        context.body(
+          {
+            actor: requestActor,
+            source: 'kata-web-getting-started',
+            items: [
+              {
+                external_id: 'move-to-today',
+                title: 'Move a task to Today',
+                body: "Open this task, choose Scheduled in its properties, and pick today's date. It will appear under Today.",
+                author: requestActor,
+                status: 'open',
+                created_at: timestamp,
+                updated_at: timestamp,
+              },
+              {
+                external_id: 'hand-to-agent',
+                title: 'Hand a task to your coding agent',
+                body: "With a coding agent that works with Kata installed, give it this task's ID from the header and ask it to work on the task. Once it claims the task, Owner shows who has it.",
+                author: requestActor,
+                status: 'open',
+                created_at: timestamp,
+                updated_at: timestamp,
+              },
+            ],
+          },
+          requestActor,
+        ),
+      )
+    })
+  }
+
+  async function importGitHubIssues(repository: string): Promise<void> {
+    const accepted = await runMutation({}, (context) =>
+      importGitHubProject(context.body({ repository }, requestActor)),
+    )
+    if (!accepted)
+      throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
   }
 
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
@@ -1591,6 +1639,8 @@
         onPreferencesChange={updatePreferences}
         ownerOptions={(references?.owners ?? []).map((owner) => ({ name: owner, label: owner }))}
         onNavigate={navigate}
+        onShowAround={createGettingStarted}
+        onImportGitHub={importGitHubIssues}
         onCreateProject={createProject}
         onCreateIssue={createIssue}
         {searchReferences}

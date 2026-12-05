@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 # Agent output format
@@ -334,8 +334,9 @@ OK events count=2 next_after_id=44
 - id=43 type=issue.commented issue=abc4 actor=codex
 ```
 
-When one-shot `--after` predates a purge or scope reset, the response carries no
-events and appends the follow-up command as `next=`:
+When one-shot `--after` predates a purge or scope reset, or sits past the
+daemon's current head, the response carries no events and appends the
+follow-up command as `next=`:
 
 ```text
 OK events reset_required=true reset_after_id=4 next="kata events --after 4 --agent"
