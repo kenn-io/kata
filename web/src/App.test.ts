@@ -3439,25 +3439,21 @@ describe('App', () => {
     )
     expect(await screen.findByText('Move a task to Today')).toBeTruthy()
     expect(await screen.findByText('Hand a task to your coding agent')).toBeTruthy()
-    const imports = writes.filter(({ path }) => path.endsWith('/imports'))
-    for (const attempt of imports) {
-      expect(attempt.body.items).toEqual([
-        expect.objectContaining({
-          created_at: '2026-08-01T09:00:00.000Z',
-          updated_at: '2026-08-01T09:00:00.000Z',
-        }),
-        expect.objectContaining({
-          created_at: '2026-08-01T09:00:00.000Z',
-          updated_at: '2026-08-01T09:00:00.000Z',
-        }),
-      ])
+    const timestamp = '2026-08-01T09:00:00.000Z'
+    for (const attempt of writes.filter(({ path }) => path.endsWith('/imports'))) {
+      expect(attempt.body).toMatchObject({ source: 'kata-web-getting-started', actor: 'kata-web' })
+      expect(attempt.body.items).toEqual(
+        ['move-to-today', 'hand-to-agent'].map((external_id) =>
+          expect.objectContaining({
+            external_id,
+            status: 'open',
+            author: 'kata-web',
+            created_at: timestamp,
+            updated_at: timestamp,
+          }),
+        ),
+      )
     }
-    expect(imports[1]!.body.source).toBe('kata-web-getting-started')
-    expect(imports[1]!.body.actor).toBe('kata-web')
-    expect(imports[1]!.body.items).toEqual([
-      expect.objectContaining({ external_id: 'move-to-today', status: 'open', author: 'kata-web' }),
-      expect.objectContaining({ external_id: 'hand-to-agent', status: 'open', author: 'kata-web' }),
-    ])
   })
 
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {
