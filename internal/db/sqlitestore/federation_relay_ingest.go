@@ -500,7 +500,7 @@ func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.Attribut
 		return err
 	}
 	for eventUID, raw := range witnesses {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT ?,? WHERE EXISTS(SELECT 1 FROM events e JOIN projects p ON p.id=e.project_id WHERE p.uid=? AND e.uid=?) ON CONFLICT(key) DO NOTHING`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, eventUID), raw, receipt.ProjectUID, eventUID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, eventUID), raw); err != nil {
 			return err
 		}
 	}

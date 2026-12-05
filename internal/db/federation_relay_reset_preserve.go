@@ -148,13 +148,7 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 		if _, covered := knownReceipts[receipt.EventUID]; covered {
 			continue
 		}
-		exists, err := p.Backend.RelayEventExists(ctx, projectID, receipt.EventUID)
-		if err != nil {
-			return nil, err
-		}
-		if exists {
-			return nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history", ErrFederationResetBlockedByPendingPush)
-		}
+		return nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history", ErrFederationResetBlockedByPendingPush)
 	}
 	for _, candidate := range candidates {
 		receipt := candidate.Receipt

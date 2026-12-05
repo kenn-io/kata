@@ -32,9 +32,3 @@ ORDER BY p.reset_epoch,p.sequence,e.uid`, projectUID, projectID)
 func (b relayResetBackend) StoredEvent(ctx context.Context, eventID int64) (db.Event, error) {
 	return scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.id=$1`, eventID))
 }
-
-func (b relayResetBackend) RelayEventExists(ctx context.Context, projectID int64, eventUID string) (bool, error) {
-	var exists bool
-	err := b.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE project_id=$1 AND uid=$2)`, projectID, eventUID).Scan(&exists)
-	return exists, err
-}
