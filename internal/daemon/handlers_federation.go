@@ -1693,6 +1693,11 @@ func federationProjectStatus(
 	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
 		credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	var lastError *string
+	if syncStatus.LastError != nil {
+		formatted := readableFederationStatusErrors(*syncStatus.LastError)
+		lastError = &formatted
+	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
 		ProjectUID:    project.UID,
@@ -1733,9 +1738,29 @@ func federationProjectStatus(
 		LastPushStartedAt: syncStatus.LastPushStartedAt,
 		LastPushSuccessAt: syncStatus.LastPushSuccessAt,
 		LastErrorAt:       syncStatus.LastErrorAt,
-		LastError:         syncStatus.LastError,
+		LastError:         lastError,
 		LastResetAt:       syncStatus.LastResetAt,
 	}, nil
+}
+
+func readableFederationStatusErrors(stored string) string {
+	lines := strings.Split(stored, "\n")
+	for i, line := range lines {
+		prefix, body, ok := api.ParsePrefixedErrorEnvelope(line)
+		if !ok || body.Code == "" || body.Message == "" {
+			continue
+		}
+		lines[i] = prefix + body.Code + ": " + body.Message
+		if body.Hint != "" {
+			lines[i] = strings.TrimSuffix(lines[i], ".") + ". " + body.Hint
+		}
+		// Keep the original envelope when it contains details the summary omits.
+		raw := line[len(prefix):]
+		if len(body.Data) > 0 {
+			lines[i] += " " + raw
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func federationQuarantineSummaries(quarantines []db.FederationQuarantine) []api.FederationQuarantineSummary {
@@ -1753,7 +1778,7 @@ func federationQuarantineSummary(q db.FederationQuarantine) api.FederationQuaran
 		FirstEventID: q.FirstEventID,
 		LastEventID:  q.LastEventID,
 		EventUIDs:    q.EventUIDs,
-		Error:        q.Error,
+		Error:        readableFederationStatusErrors(q.Error),
 		CreatedAt:    q.CreatedAt,
 	}
 }

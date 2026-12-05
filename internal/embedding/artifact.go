@@ -274,9 +274,9 @@ func (c *Client) ArtifactIdentity(projectUID, issueUID, producerUID string) (Art
 		return ArtifactIdentity{}, err
 	}
 	recipe := sha256.Sum256([]byte(fmt.Sprintf("%s\n%s\n%d/%d", inputIdentity, ArtifactFloat32Encoding, RecipeSplitMaxRunes, RecipeSplitOverlap)))
-	provider := "openai-compatible"
-	if c.space.Deployment.API == embedconfig.APIVertex {
-		provider = "vertex"
+	provider := string(c.space.Deployment.API)
+	if provider == "" || provider == string(embedconfig.APIOpenAI) {
+		provider = "openai-compatible"
 	}
 	return ArtifactIdentity{
 		ProjectUID: projectUID, IssueUID: issueUID, ProducerInstanceUID: producerUID,

@@ -21,7 +21,7 @@ func TestFederationCursorFenceMigrationUpgradesVersion53(t *testing.T) {
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	dropSchema56IssueMetadataIndex(ctx, t, admin, schema)
+	rewindSchema55(ctx, t, admin, schema)
 	stampSchemaVersion(ctx, t, admin, "cursor_fence_upgrade", "53")
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)

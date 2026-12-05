@@ -21,7 +21,7 @@ import (
 // the indexes are gone.
 func dropSchema53ProjectMovesIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
-	dropSchema56IssueMetadataIndex(ctx, t, admin, schema)
+	rewindSchema55(ctx, t, admin, schema)
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_events_project_moves`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }

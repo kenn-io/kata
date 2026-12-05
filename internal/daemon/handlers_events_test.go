@@ -1006,3 +1006,142 @@ func TestSSE_LiveHeartbeatKeepsConnectionAlive(t *testing.T) {
 	frames := readSSEFramesUntilN(t, resp.Body, 1, 100*time.Millisecond) //nolint:kennlint // deadlinetest: bounded absence checks that an empty database produces no SSE frames
 	assert.Len(t, frames, 0)
 }
+
+type storageOnlyWrapper struct{ db.Storage }
+
+func TestSSE_CursorAheadOfHeadResetsAndCloses(t *testing.T) {
+	t.Run("non_empty_history", func(t *testing.T) {
+		env := testenv.New(t)
+		pid := mkProject(t, env, "https://github.com/example/a.git", "a")
+		mkIssue(t, env, pid, "existing")
+		head, err := env.DB.MaxEventID(t.Context())
+		require.NoError(t, err)
+		require.Positive(t, head)
+
+		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+			"Last-Event-ID": {strconv.FormatInt(head+1000, 10)},
+		})
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		framer := newSSEFramer(resp.Body)
+		reset, ok := framer.Next(t, 2*time.Second)
+		require.True(t, ok, "ahead-of-head cursor must receive sync.reset_required")
+		assert.Equal(t, "sync.reset_required", reset.event)
+		assert.Equal(t, strconv.FormatInt(head, 10), reset.id)
+		assert.Contains(t, reset.data, `"reset_after_id":`+strconv.FormatInt(head, 10))
+		select {
+		case <-framer.doneCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("stream did not close after ahead-of-head reset frame")
+		}
+
+		// Reconnecting at the returned reset cursor stays live and receives new events.
+		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+			"Last-Event-ID": {strconv.FormatInt(head, 10)},
+		})
+		defer func() { _ = resp2.Body.Close() }()
+		framer2 := newSSEFramer(resp2.Body)
+		envPostJSON(t, env, projectPath(pid)+"/issues",
+			map[string]string{"title": "probe", "actor": "tester"}, nil)
+		live, ok := framer2.Next(t, 2*time.Second)
+		require.True(t, ok, "live event should arrive after reconnecting at reset cursor")
+		assert.Equal(t, "issue.created", live.event)
+		assert.Equal(t, strconv.FormatInt(head+1, 10), live.id)
+	})
+
+	t.Run("empty_database", func(t *testing.T) {
+		env := testenv.New(t)
+		resp := openSSE(t, env, "after_id=1000", nil)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		framer := newSSEFramer(resp.Body)
+		reset, ok := framer.Next(t, 2*time.Second)
+		require.True(t, ok, "ahead-of-head cursor on empty database must receive sync.reset_required")
+		assert.Equal(t, "sync.reset_required", reset.event)
+		assert.Equal(t, "0", reset.id)
+		assert.Contains(t, reset.data, `"reset_after_id":0`)
+		select {
+		case <-framer.doneCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("stream did not close after empty-database ahead-of-head reset")
+		}
+	})
+
+	t.Run("after_purge_resets_to_reserved_cursor_without_loop", func(t *testing.T) {
+		env := testenv.New(t)
+		pid := mkProject(t, env, "https://github.com/example/a.git", "a")
+		doomed := mkIssue(t, env, pid, "doomed")
+		purgeLog, err := env.DB.PurgeIssue(t.Context(), doomed.ID, "tester", nil)
+		require.NoError(t, err)
+		require.NotNil(t, purgeLog.PurgeResetAfterEventID)
+		purgeCursor := *purgeLog.PurgeResetAfterEventID
+		maxEventID, err := env.DB.MaxEventID(t.Context())
+		require.NoError(t, err)
+		require.Greater(t, purgeCursor, maxEventID, "precondition: purge reset cursor sits above max event row")
+
+		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
+		})
+		defer func() { _ = resp.Body.Close() }()
+		framer := newSSEFramer(resp.Body)
+		reset, ok := framer.Next(t, 2*time.Second)
+		require.True(t, ok, "ahead-of-head cursor after purge must receive sync.reset_required")
+		assert.Equal(t, "sync.reset_required", reset.event)
+		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.id)
+		assert.Contains(t, reset.data, `"reset_after_id":`+strconv.FormatInt(purgeCursor, 10))
+		select {
+		case <-framer.doneCh:
+		case <-time.After(2 * time.Second):
+			t.Fatal("stream did not close after post-purge ahead-of-head reset")
+		}
+
+		// Reconnecting at purgeCursor must not trigger another reset and must deliver new events.
+		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
+		})
+		defer func() { _ = resp2.Body.Close() }()
+		framer2 := newSSEFramer(resp2.Body)
+		envPostJSON(t, env, projectPath(pid)+"/issues",
+			map[string]string{"title": "after-purge", "actor": "tester"}, nil)
+		live, ok := framer2.Next(t, 2*time.Second)
+		require.True(t, ok, "live event should arrive after reconnecting at purge reset cursor")
+		assert.Equal(t, "issue.created", live.event)
+		assert.Equal(t, strconv.FormatInt(purgeCursor+1, 10), live.id)
+	})
+
+	t.Run("storage_without_ui_store_respects_purge_head", func(t *testing.T) {
+		env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+			cfg.DB = storageOnlyWrapper{Storage: cfg.DB}
+			cfg.UIStore = nil
+		})
+		pid := mkProject(t, env, "https://github.com/example/a.git", "a")
+		doomed := mkIssue(t, env, pid, "doomed")
+		purgeLog, err := env.DB.PurgeIssue(t.Context(), doomed.ID, "tester", nil)
+		require.NoError(t, err)
+		require.NotNil(t, purgeLog.PurgeResetAfterEventID)
+		purgeCursor := *purgeLog.PurgeResetAfterEventID
+
+		resp := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+			"Last-Event-ID": {strconv.FormatInt(purgeCursor+1000, 10)},
+		})
+		defer func() { _ = resp.Body.Close() }()
+		framer := newSSEFramer(resp.Body)
+		reset, ok := framer.Next(t, 2*time.Second)
+		require.True(t, ok)
+		assert.Equal(t, "sync.reset_required", reset.event)
+		assert.Equal(t, strconv.FormatInt(purgeCursor, 10), reset.id)
+
+		resp2 := openSSE(t, env, "project_id="+strconv.FormatInt(pid, 10), http.Header{
+			"Last-Event-ID": {strconv.FormatInt(purgeCursor, 10)},
+		})
+		defer func() { _ = resp2.Body.Close() }()
+		framer2 := newSSEFramer(resp2.Body)
+		envPostJSON(t, env, projectPath(pid)+"/issues",
+			map[string]string{"title": "probe", "actor": "tester"}, nil)
+		live, ok := framer2.Next(t, 2*time.Second)
+		require.True(t, ok)
+		assert.Equal(t, "issue.created", live.event)
+	})
+}

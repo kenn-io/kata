@@ -11,9 +11,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// inPlaceUpgrades rebuild tables whose canonical DDL changed, drop retired
-// indexes, then add canonical tables and canonical indexes. A table is added
-// only when it starts empty. A rebuilt table keeps every row, its
+// inPlaceUpgrades run additive statements, rebuild tables whose canonical DDL
+// changed, drop retired indexes, then add canonical tables and indexes. A table
+// is added only when it starts empty. A rebuilt table keeps every row, its
 // AUTOINCREMENT high-water mark, and each of its indexes that is still
 // canonical. An index that a later step drops is no longer canonical, so an
 // upgrade that runs both steps never creates it.
@@ -22,24 +22,27 @@ var inPlaceUpgrades = []struct {
 	Tables        []string
 	Indexes       []string
 	DropIndexes   []string
+	Statements    []string
 	RebuildTables []string
 }{
-	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil, nil},
-	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil, nil},
-	{43, 44, nil, []string{"idx_events_reset_from"}, nil, nil},
-	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}, nil, nil},
-	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}, nil, nil},
-	{46, 47, nil, []string{"idx_issues_ready_updated"}, nil, nil},
-	{47, 48, nil, []string{"idx_events_moved_from_id"}, nil, nil},
-	{48, 49, nil, []string{"idx_events_cron_run_uid"}, nil, nil},
-	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}, nil, nil},
-	{50, 51, nil, []string{"idx_events_issue_uid_id"}, []string{"idx_events_resolved_issue_uid"}, nil},
-	{51, 52, nil, nil, nil, nil},
-	{52, 53, nil, []string{"idx_events_project_moves"}, nil, nil},
-	{53, 54, nil, nil, nil, nil},
-	{54, 55, nil, nil, nil, nil},
-	{55, 56, nil, nil, nil, nil},
-	{56, 57, nil, []string{"idx_cron_runs_project_skipped"}, nil, []string{"cron_runs"}},
+	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil, nil, nil},
+	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil, nil, nil},
+	{43, 44, nil, []string{"idx_events_reset_from"}, nil, nil, nil},
+	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}, nil, nil, nil},
+	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}, nil, nil, nil},
+	{46, 47, nil, []string{"idx_issues_ready_updated"}, nil, nil, nil},
+	{47, 48, nil, []string{"idx_events_moved_from_id"}, nil, nil, nil},
+	{48, 49, nil, []string{"idx_events_cron_run_uid"}, nil, nil, nil},
+	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}, nil, nil, nil},
+	{50, 51, nil, []string{"idx_events_issue_uid_id"}, []string{"idx_events_resolved_issue_uid"}, nil, nil},
+	{51, 52, nil, nil, nil, nil, nil},
+	{52, 53, nil, []string{"idx_events_project_moves"}, nil, nil, nil},
+	{53, 54, nil, nil, nil, nil, nil},
+	{54, 55, nil, nil, nil, nil, nil},
+	{55, 56, nil, nil, nil, nil, nil},
+	{56, 57, nil, nil, nil, []string{`ALTER TABLE pending_claim_requests ADD COLUMN accepted_upstream INTEGER NOT NULL DEFAULT 0`, `UPDATE pending_claim_requests SET accepted_upstream = 1 WHERE last_attempt_at IS NOT NULL AND rejected_at IS NULL AND resolved_at IS NULL`}, nil},
+	{57, 58, nil, nil, nil, []string{`UPDATE pending_claim_requests SET rejected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = 'set aside at upgrade' WHERE rejected_at IS NULL AND resolved_at IS NULL`}, nil},
+	{58, 59, nil, []string{"idx_cron_runs_project_skipped"}, nil, nil, []string{"cron_runs"}},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -59,8 +62,7 @@ func UpgradesInPlace(version int) bool {
 	return version == current
 }
 
-// UpgradeInPlace adds canonical tables and indexes and stamps their version
-// atomically.
+// UpgradeInPlace applies the registered changes and stamps their version atomically.
 // The caller must hold the source's cutover lock.
 func UpgradeInPlace(ctx context.Context, path string) error {
 	sdb, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_txlock=immediate&_pragma=busy_timeout(%d)", sqliteURIPath(path), sqliteBusyTimeout.Milliseconds()))
@@ -104,6 +106,11 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		for _, step := range inPlaceUpgrades {
 			if step.From < version {
 				continue
+			}
+			for _, statement := range step.Statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
+				}
 			}
 			for _, name := range step.RebuildTables {
 				if err := rebuildTable(ctx, tx, name, tables, indexes); err != nil {

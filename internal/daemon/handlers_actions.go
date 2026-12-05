@@ -75,6 +75,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		// so duplicate/superseded closes still must carry their typed
 		// targets and won't corrupt the audit trail.
 		tuiBypass := tuiBypassAllowed(ctx, in.Body.Source, in.Body.Reason)
+		var actorSubject string
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalHost {
+			actorSubject = principal.Subject
+		}
 		idempotencyFingerprint := ""
 		includeDeleted := db.IncludeDeletedNo
 		if in.IdempotencyKey != "" {
@@ -221,7 +225,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			events = nil
 			updated, events, changed, err = cfg.DB.CloseIssueGuarded(ctx, db.CloseIssueParams{
 				IssueID: issue.ID, ExpectedProjectID: issue.ProjectID,
-				Reason: in.Body.Reason, Actor: actor,
+				Reason: in.Body.Reason, Actor: actor, ActorSubject: actorSubject,
 				Message: in.Body.Message, Evidence: dbEvidence, IfMatchRev: ifMatchRev,
 				Transcript:     recordedTranscript,
 				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
@@ -458,7 +462,7 @@ func closeIdempotencyResponse(
 	if err := authorizeIssueScopedIssue(ctx, cfg.DB, current); err != nil {
 		return nil, err
 	}
-	if match.Fingerprint != fingerprint {
+	if match.Fingerprint != fingerprint || !closeReceiptSubjectMatches(ctx, match.Event.Payload) {
 		return nil, api.NewError(409, "idempotency_mismatch",
 			"idempotency key matched a prior close with a different fingerprint",
 			"use a fresh key or send the exact original close request", nil)
@@ -477,6 +481,17 @@ func closeIdempotencyResponse(
 	out.Body.OriginalEvent = original
 	out.Body.Reused = true
 	return out, nil
+}
+
+func closeReceiptSubjectMatches(ctx context.Context, payload string) bool {
+	var event struct {
+		ActorSubject string `json:"actor_subject"`
+	}
+	if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		return false
+	}
+	principal, ok := PrincipalFromContext(ctx)
+	return event.ActorSubject == "" || (ok && principal.Kind == PrincipalHost && principal.Subject == event.ActorSubject)
 }
 
 func scopedCloseRefusal(ctx context.Context, unrestricted, scoped string) string {

@@ -363,6 +363,7 @@ type ClaimActionBody struct {
 	ClientKind           *string        `json:"client_kind,omitempty"`
 	Holder               *string        `json:"holder,omitempty"`
 	Purpose              *string        `json:"purpose,omitempty"`
+	QueuedAgeSeconds     *int64         `json:"queued_age_seconds,omitempty"`
 	Reason               *string        `json:"reason,omitempty"`
 	TTLSeconds           *int64         `json:"ttl_seconds,omitempty"`
 	AdditionalProperties map[string]any `json:"-"`
@@ -422,6 +423,12 @@ func (c *ClaimActionBody) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "purpose")
 	}
+	if raw, found := object["queued_age_seconds"]; found {
+		if err := json.Unmarshal(raw, &c.QueuedAgeSeconds); err != nil {
+			return fmt.Errorf("error reading 'queued_age_seconds': %w", err)
+		}
+		delete(object, "queued_age_seconds")
+	}
 	if raw, found := object["reason"]; found {
 		if err := json.Unmarshal(raw, &c.Reason); err != nil {
 			return fmt.Errorf("error reading 'reason': %w", err)
@@ -480,6 +487,12 @@ func (c ClaimActionBody) MarshalJSON() ([]byte, error) {
 		object["purpose"], err = json.Marshal(c.Purpose)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'purpose': %w", err)
+		}
+	}
+	if c.QueuedAgeSeconds != nil {
+		object["queued_age_seconds"], err = json.Marshal(c.QueuedAgeSeconds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'queued_age_seconds': %w", err)
 		}
 	}
 	if c.Reason != nil {
@@ -1341,6 +1354,55 @@ type CronDefinitionActionBody struct {
 
 func (c CronDefinitionActionBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type CronDefinitionVersion struct {
+	Actor         *string        `json:"actor" validate:"required"`
+	Current       bool           `json:"current"`
+	Definition    map[string]any `json:"definition"`
+	DefinitionHlc HLC            `json:"definition_hlc"`
+	DeletedAt     *time.Time     `json:"deleted_at,omitempty"`
+	EventUID      string         `json:"event_uid" validate:"required"`
+	Name          string         `json:"name" validate:"required"`
+	Operation     string         `json:"operation" validate:"required"`
+	UpdatedAt     time.Time      `json:"updated_at" validate:"required"`
+}
+
+func (value *CronDefinitionVersion) UnmarshalJSON(data []byte) error {
+	type plain CronDefinitionVersion
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode((*plain)(value))
+}
+
+func (c CronDefinitionVersion) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.Actor != nil {
+		if err := typesValidator.Var(c.Actor, "required"); err != nil {
+			errors = errors.Append("Actor", err)
+		}
+	}
+	if v, ok := any(c.DefinitionHlc).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("DefinitionHlc", err)
+		}
+	}
+	if err := typesValidator.Var(c.EventUID, "required"); err != nil {
+		errors = errors.Append("EventUID", err)
+	}
+	if err := typesValidator.Var(c.Name, "required"); err != nil {
+		errors = errors.Append("Name", err)
+	}
+	if err := typesValidator.Var(c.Operation, "required"); err != nil {
+		errors = errors.Append("Operation", err)
+	}
+	if err := typesValidator.Var(c.UpdatedAt, "required"); err != nil {
+		errors = errors.Append("UpdatedAt", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type CronExecutionPolicy struct {
@@ -3415,13 +3477,13 @@ type FederationSyncRetry struct {
 	// Failures Consecutive attempts that ended for this reason.
 	Failures int64 `json:"failures"`
 
-	// HTTPStatus Hub response status of the last attempt.
+	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived.
 	HTTPStatus int64 `json:"http_status"`
 
 	// NextAttemptAt Earliest time the runner contacts the hub again. The attempt happens on the runner's first pass at or after this time.
 	NextAttemptAt time.Time `json:"next_attempt_at" validate:"required"`
 
-	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request or was unavailable (429 or 503); it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
 	Reason FederationSyncRetryReason `json:"reason" validate:"required"`
 }
 
@@ -4683,6 +4745,30 @@ func (l ListCronJobsResponseBody) Validate() error {
 	return errors
 }
 
+type ListCronVersionsResponseBody struct {
+	NextBeforeEventUID *string                 `json:"next_before_event_uid,omitempty"`
+	SkippedEventUids   []string                `json:"skipped_event_uids,omitempty"`
+	Versions           []CronDefinitionVersion `json:"versions" validate:"required"`
+}
+
+func (l ListCronVersionsResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(l.Versions, "required"); err != nil {
+		errors = errors.Append("Versions", err)
+	}
+	for i, item := range l.Versions {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Versions[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ListCronWorkflowsResponseBody struct {
 	Workflows []CronWorkflow `json:"workflows" validate:"required"`
 }
@@ -4997,9 +5083,12 @@ func (l LocalEmbeddingsJob) Validate() error {
 type LocalEmbeddingsStatus struct {
 	CanChange         bool                          `json:"can_change"`
 	CanRestart        *bool                         `json:"can_restart,omitempty"`
+	Dimensions        *int64                        `json:"dimensions,omitempty"`
 	DownloadBytes     int64                         `json:"download_bytes"`
+	Endpoint          *string                       `json:"endpoint,omitempty"`
 	Indexing          *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
 	Job               *LocalEmbeddingsJob           `json:"job,omitempty"`
+	Model             *string                       `json:"model,omitempty"`
 	OllamaAvailable   bool                          `json:"ollama_available"`
 	Provider          LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
 	RestartInProgress *bool                         `json:"restart_in_progress,omitempty"`

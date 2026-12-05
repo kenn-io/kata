@@ -495,19 +495,21 @@ func TestRunnerLimitsConcurrencyToFour(t *testing.T) {
 }
 
 func TestRunnerWakeQueueSaturationNeverBlocksProducer(t *testing.T) {
-	runner := &Runner{WakeCh: make(chan int64, 1)}
-	started := time.Now()
-	for i := int64(1); i <= 1000; i++ {
-		runner.Wake(i)
-	}
-	assert.Less(t, time.Since(started), 100*time.Millisecond)
-	assert.Len(t, runner.WakeCh, 1)
-	// The retained item remains coalesced; repeated duplicate wakes do not grow
-	// the queue or block either.
-	for range 1000 {
-		runner.Wake(1)
-	}
-	assert.Len(t, runner.WakeCh, 1)
+	synctest.Test(t, func(t *testing.T) {
+		runner := &Runner{WakeCh: make(chan int64, 1)}
+		started := time.Now()
+		for i := int64(1); i <= 10; i++ {
+			runner.Wake(i)
+		}
+		assert.Len(t, runner.WakeCh, 1)
+		// The retained item remains coalesced; repeated duplicate wakes do not grow
+		// the queue or block either.
+		for range 10 {
+			runner.Wake(1)
+		}
+		assert.Len(t, runner.WakeCh, 1)
+		assert.Zero(t, time.Since(started))
+	})
 }
 
 func TestRunnerPollFallbackExcludesPausedBinding(t *testing.T) {

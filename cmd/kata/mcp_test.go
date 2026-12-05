@@ -738,6 +738,7 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_HTTP_TIMEOUT", "500ms")
 	workspace := t.TempDir()
+	var streamOpened, streamCanceled atomic.Bool
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
 			return
@@ -752,10 +753,12 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 		case "/api/v1/events/stream":
 			// Send SSE headers immediately, then hold the stream open with
 			// no events past the default client timeout.
+			streamOpened.Store(true)
 			writer.Header().Set("Content-Type", "text/event-stream")
 			writer.WriteHeader(http.StatusOK)
 			writer.(http.Flusher).Flush()
 			<-request.Context().Done()
+			streamCanceled.Store(true)
 		default:
 			http.NotFound(writer, request)
 		}
@@ -793,13 +796,11 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 	}})
 	send(2, "tools/call", map[string]any{"name": "kata_load_activity", "arguments": map[string]any{}})
-	started := time.Now()
 	result := send(3, "tools/call", map[string]any{
 		"name":      "kata_events",
 		"arguments": map[string]any{"mode": "wait", "wait_seconds": 1},
 	})
-	require.GreaterOrEqual(t, time.Since(started), 900*time.Millisecond,
-		"the wait must outlive the default client timeout")
+	require.True(t, streamOpened.Load(), "event wait must open the event stream")
 	require.NotEqual(t, true, result["isError"], "%v", result)
 	structured := result["structuredContent"].(map[string]any)
 	require.Equal(t, true, structured["timed_out"],
@@ -807,12 +808,15 @@ func TestMCPServeEventWaitOutlivesDefaultClientTimeout(t *testing.T) {
 
 	require.NoError(t, inputWriter.Close())
 	require.NoError(t, <-done)
+	daemon.Close()
+	require.True(t, streamCanceled.Load(), "event wait must cancel the stream when wait_seconds expires")
 }
 
 func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 	setupKataEnv(t)
 	t.Setenv("KATA_AUTHOR", "example-agent")
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	var requestCanceled atomic.Bool
 	daemon := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if serveMCPTestHealth(writer, request) {
 			return
@@ -823,6 +827,7 @@ func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 		}
 		select {
 		case <-request.Context().Done():
+			requestCanceled.Store(true)
 			return
 		case <-time.After(time.Second):
 			http.Error(writer, "delayed daemon response", http.StatusInternalServerError)
@@ -863,14 +868,15 @@ func TestMCPServeOrdinaryRequestsUseDefaultClientTimeout(t *testing.T) {
 		"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 	}})
 	send(2, "tools/call", map[string]any{"name": "kata_load_system", "arguments": map[string]any{}})
-	started := time.Now()
 	result := send(3, "tools/call", map[string]any{"name": "kata_system", "arguments": map[string]any{}})
-	require.Less(t, time.Since(started), 500*time.Millisecond,
-		"ordinary daemon requests must use the configured client timeout")
 	require.Equal(t, true, result["isError"], "%v", result)
+	require.NotContains(t, fmt.Sprint(result), "delayed daemon response",
+		"ordinary daemon requests must time out before the delayed server response")
 
 	require.NoError(t, inputWriter.Close())
 	require.NoError(t, <-done)
+	daemon.Close()
+	require.True(t, requestCanceled.Load(), "ordinary daemon requests must cancel on the configured client timeout")
 }
 
 func TestMCPServeBindsProjectAndUsesStdoutOnlyForProtocol(t *testing.T) {

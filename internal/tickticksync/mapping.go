@@ -66,6 +66,10 @@ func validateTask(c Config, t Task) error {
 // One-way status changes update the fingerprint and durable status observation
 // without advancing the source-content timestamp.
 func BuildImportBatch(c Config, data ProjectData, old Checkpoint, at time.Time) (db.ImportBatchParams, Checkpoint, error) {
+	return buildImportBatchWithLimit(c, data, old, at, maxTasks)
+}
+
+func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at time.Time, taskLimit int) (db.ImportBatchParams, Checkpoint, error) {
 	c, err := normalizeConfig(c)
 	if err != nil {
 		return db.ImportBatchParams{}, old, err
@@ -78,7 +82,7 @@ func BuildImportBatch(c Config, data ProjectData, old Checkpoint, at time.Time) 
 	}
 	// The public collection is bounded separately by the client. Preparation may
 	// append its bounded recovery window; duplicate rows share one tracked ID.
-	if len(data.Tasks) > maxTasks+missingTaskLookupLimit {
+	if len(data.Tasks) > taskLimit+missingTaskLookupLimit {
 		return db.ImportBatchParams{}, old, fmt.Errorf("TickTick observations exceed the collection and recovery limits")
 	}
 	at = at.UTC().Truncate(time.Millisecond)
@@ -197,8 +201,8 @@ func BuildImportBatch(c Config, data ProjectData, old Checkpoint, at time.Time) 
 		batch.Items = append(batch.Items, item)
 		batch.ReconcileLabelsForUnchanged[item.ExternalID] = []string{"ticktick"}
 	}
-	if len(cp.Versions) > maxTasks {
-		return db.ImportBatchParams{}, old, fmt.Errorf("TickTick checkpoint exceeds 10000 tracked tasks")
+	if len(cp.Versions) > taskLimit {
+		return db.ImportBatchParams{}, old, fmt.Errorf("TickTick checkpoint exceeds %d tracked tasks", taskLimit)
 	}
 	checkpointRaw, err := json.Marshal(cp)
 	if err != nil || len(checkpointRaw) > maxCheckpointBytes {

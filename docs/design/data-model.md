@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-19
+last_edited: 2026-12-04
 ---
 
 # Data model and durability
@@ -102,6 +102,11 @@ streams, including project-filtered streams, so clients refresh dates computed
 with the default timezone. The frame keeps each stream's last cursor and closes
 the stream. This notification is transient: it creates no purge boundary and is
 neither replayed on reconnect nor returned by polling.
+
+An SSE stream whose cursor sits past the daemon's current event and reset-cursor
+head sends `sync.reset_required` carrying that head and closes, so a client
+reconnecting after a daemon reset or restore drops stale state and resumes from
+the current head.
 
 ## Polling and streaming stay in parity
 

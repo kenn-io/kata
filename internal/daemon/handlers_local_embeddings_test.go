@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json/v2"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -13,22 +14,27 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 )
 
 type localEmbeddingsFixture struct {
 	calls       int
 	restarts    int
 	busy        bool
+	configured  bool
 	restartable atomic.Bool
 	restartErr  error
 }
 
 func (f *localEmbeddingsFixture) Status(context.Context) (api.LocalEmbeddingsStatus, error) {
-	state := "failed"
 	if f.restartable.Load() {
-		state = "restart"
+		return api.LocalEmbeddingsStatus{Provider: "built_in", Endpoint: "http://127.0.0.1:1234/v1", Model: "nomic-embed-text", Dimensions: 768, CanRestart: true, Job: &api.LocalEmbeddingsJob{State: "restart"}}, nil
 	}
-	return api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}, nil
+	if f.configured {
+		return api.LocalEmbeddingsStatus{Provider: "other", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768}, nil
+	}
+	return api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy, DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: "failed", Error: "setup provider detail"}}, nil
 }
 func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 	if f.busy {
@@ -39,6 +45,78 @@ func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 }
 
 func (f *localEmbeddingsFixture) Restart(context.Context) error { f.restarts++; return f.restartErr }
+
+func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
+	store := openAuthTestDB(t)
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	issue := createScopedAuthIssue(t, store, project.ID, "Example issue", nil)
+	expires := time.Now().Add(time.Hour)
+	_, _, err = store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "scoped-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
+		Scope:     &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID},
+		ExpiresAt: &expires,
+	})
+	require.NoError(t, err)
+	server := NewServer(ServerConfig{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	for _, tc := range []struct {
+		token   string
+		visible bool
+	}{{"owner-token", true}, {"scoped-token", false}} {
+		t.Run(tc.token, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/embeddings/local", nil)
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			response := httptest.NewRecorder()
+			server.Handler().ServeHTTP(response, req)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var status api.LocalEmbeddingsStatus
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
+			if tc.visible {
+				require.Equal(t, "https://embeddings.example/v1", status.Endpoint)
+				require.Equal(t, "example-model", status.Model)
+				require.Equal(t, 768, status.Dimensions)
+			} else {
+				require.Empty(t, status.Endpoint)
+				require.Empty(t, status.Model)
+				require.Zero(t, status.Dimensions)
+			}
+		})
+	}
+}
+
+func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
+	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	for _, tc := range []struct {
+		name, remote string
+		local        net.Addr
+		visible      bool
+	}{
+		{name: "loopback", local: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 7777}, remote: "127.0.0.1:54321", visible: true},
+		{name: "remote", local: &net.TCPAddr{IP: net.ParseIP("192.0.2.1"), Port: 7777}, remote: "192.0.2.2:54321"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/embeddings/local", nil)
+			req.RemoteAddr = tc.remote
+			req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, tc.local))
+			rec := httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var status api.LocalEmbeddingsStatus
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &status))
+			if tc.visible {
+				require.Equal(t, "https://embeddings.example/v1", status.Endpoint)
+				require.Equal(t, "example-model", status.Model)
+				require.Equal(t, 768, status.Dimensions)
+			} else {
+				require.Empty(t, status.Endpoint)
+				require.Empty(t, status.Model)
+				require.Zero(t, status.Dimensions)
+			}
+		})
+	}
+}
 
 func TestLocalEmbeddingsAdministration(t *testing.T) {
 	for _, tc := range []struct {
@@ -96,6 +174,9 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 			var restartStatus api.LocalEmbeddingsStatus
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &restartStatus))
 			require.Equal(t, tc.allowed, restartStatus.CanRestart)
+			require.Equal(t, tc.allowed, restartStatus.Endpoint != "", "endpoint")
+			require.Equal(t, tc.allowed, restartStatus.Model != "", "model")
+			require.Equal(t, tc.allowed, restartStatus.Dimensions != 0, "dimensions")
 			response := httptest.NewRecorder()
 			mux.ServeHTTP(response, httptest.NewRequestWithContext(WithPrincipal(t.Context(), Principal{Kind: tc.kind}), http.MethodPost, "/api/v1/embeddings/local/restart", nil))
 			if tc.allowed {

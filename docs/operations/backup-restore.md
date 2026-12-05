@@ -59,9 +59,9 @@ database that is already damaged.
 SQLite in-place upgrades from schema 41 to the current schema add the missing
 indexes and the empty MCP Events subscriptions table inside the existing
 database in one transaction. The step to 51 also drops the payload-derived
-issue history index, and the step to 57 rebuilds `cron_runs`, copying its rows, without
+issue history index, and the step to 59 rebuilds `cron_runs`, copying its rows, without
 the status constraint and adds an index for skipped runs. Stop daemons of the older
-version before you start the 57 binary. Leave free space for the new indexes, their WAL pages, and
+version before you start the 59 binary. Leave free space for the new indexes, their WAL pages, and
 temporary sort files. These upgrades keep no `kata.db.bak.*` backup. If a
 transaction is interrupted or fails, the old schema version stays intact and
 the next start retries. If you need to return to an older binary, take a backup

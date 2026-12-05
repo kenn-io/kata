@@ -1083,7 +1083,7 @@ func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T)
 func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 	for _, administrator := range []bool{false, true} {
 		t.Run(fmt.Sprintf("viewer administrator=%t", administrator), func(t *testing.T) {
-			fixture := &localEmbeddingsFixture{}
+			fixture := &localEmbeddingsFixture{configured: true}
 			targetDaemon := NewServer(ServerConfig{
 				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
 				Auth:            config.AuthConfig{Token: "target-token"},
@@ -1119,7 +1119,13 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			var restartStatus api.LocalEmbeddingsStatus
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &restartStatus))
 			assert.False(t, restartStatus.CanRestart)
+			assert.Empty(t, restartStatus.Endpoint)
+			assert.Empty(t, restartStatus.Model)
+			assert.Zero(t, restartStatus.Dimensions)
 			require.NotNil(t, got.Indexing)
+			assert.Empty(t, got.Endpoint)
+			assert.Empty(t, got.Model)
+			assert.Zero(t, got.Dimensions)
 			if administrator {
 				assert.Equal(t, int64(212), got.Indexing.Total)
 				require.NotNil(t, got.Indexing.ETASeconds)

@@ -26,6 +26,8 @@ type Storage interface {
 	CronWorkflow(context.Context, int64, string) (CronWorkflow, error)
 	CronWorkflowMetadata(context.Context, int64, string) (CronDefinition, error)
 	ListCronJobs(context.Context, CronList) ([]CronJob, error)
+	ListCronJobVersions(context.Context, CronVersionList) (CronVersionPage, error)
+	ListCronWorkflowVersions(context.Context, CronVersionList) (CronVersionPage, error)
 	ListRecurringCronJobs(context.Context, string, int) ([]RecurringCronCandidate, error)
 	DispatchRecurringCron(context.Context, DispatchRecurringCronIn) (DispatchRecurringCronOut, error)
 	ListCronWorkflows(context.Context, CronList) ([]CronWorkflow, error)
@@ -404,11 +406,14 @@ type Storage interface {
 	EnqueuePendingClaim(ctx context.Context, p PendingClaimParams) (PendingClaimRequest, error)
 	ResolvePendingClaim(ctx context.Context, requestUID string, claim IssueClaim) error
 	RejectPendingClaim(ctx context.Context, requestUID, reason string, now time.Time) error
+	ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error)
+	FinishClaimCleanup(ctx context.Context, requests []string) error
 	ListPendingClaimRequests(ctx context.Context, projectID int64, limit int) ([]PendingClaimRequest, error)
 	ListPendingClaimRequestsForIssue(ctx context.Context, projectID int64, issueUID string, limit int) ([]PendingClaimRequest, error)
 	CountLiveClaims(ctx context.Context, projectID int64) (int64, error)
 	CountPendingClaims(ctx context.Context, projectID int64) (int64, error)
 	MarkPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time) error
+	MarkPendingClaimAccepted(ctx context.Context, requestUID, lastError string, now time.Time) error
 	ClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string) (ClaimStatusRefreshError, error)
 	MarkClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string, statusCode int, lastError string, now time.Time) error
 	ClearClaimStatusRefreshError(ctx context.Context, projectID int64, issueUID string) error

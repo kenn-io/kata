@@ -34,7 +34,7 @@ func schemaEntries(ctx context.Context, t *testing.T, d *sqlitestore.Store) map[
 	return entries
 }
 
-// Contract: a schema 56 database upgrades in place to 57 with every cron run,
+// Contract: a schema 58 database upgrades in place to 59 with every cron run,
 // the id sequence, and both run indexes kept, accepts a skipped run
 // afterwards, and ends with the same cron_runs DDL as a fresh database.
 func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
@@ -46,7 +46,7 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	project, err := d.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 
-	// Rebuild cron_runs as schema 56 had it, with the status CHECK.
+	// Rebuild cron_runs as schema 58 had it, with the status CHECK.
 	legacy := strings.Replace(fresh["cron_runs"], "  status TEXT NOT NULL,", "  status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','cancelled','unknown')),", 1)
 	require.NotEqual(t, fresh["cron_runs"], legacy)
 	_, err = d.ExecContext(ctx, `DROP TABLE cron_runs`)
@@ -69,8 +69,8 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	_, err = d.ExecContext(ctx, `DELETE FROM cron_runs WHERE uid='01ARZ3NDEKTSV4RRFFQ69G5FAZ'`)
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FB0',?,?,?,'worker','skipped')`, project.ID, cronRunStatusJob, cronRunStatusEvent)
-	require.Error(t, err, "schema 56 rejects skipped")
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='56' WHERE key='schema_version'`)
+	require.Error(t, err, "schema 58 rejects skipped")
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
@@ -97,8 +97,8 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	assert.Equal(t, int64(4), id, "the AUTOINCREMENT high-water mark survives the rebuild")
 }
 
-// stage56 returns a database path stamped schema 56 after prepare runs on it.
-func stage56(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Store)) string {
+// stage58 returns a database path stamped schema 58 after prepare runs on it.
+func stage58(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Store)) string {
 	t.Helper()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "kata.db")
@@ -107,7 +107,7 @@ func stage56(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_cron_runs_project_skipped`)
 	require.NoError(t, err)
 	prepare(ctx, d)
-	_, err = d.ExecContext(ctx, `UPDATE meta SET value='56' WHERE key='schema_version'`)
+	_, err = d.ExecContext(ctx, `UPDATE meta SET value='58' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	return path
@@ -115,7 +115,7 @@ func stage56(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 
 // Contract: the rebuild refuses a cron_runs table that a foreign key, trigger
 // or view references, or whose columns are not the canonical ones, and leaves
-// the database at schema 56 with its rows.
+// the database at schema 58 with its rows.
 func TestUpgradeInPlaceRefusesUnsafeCronRunsRebuild(t *testing.T) {
 	cases := map[string]struct {
 		prepare func(ctx context.Context, d *sqlitestore.Store)
@@ -145,7 +145,7 @@ func TestUpgradeInPlaceRefusesUnsafeCronRunsRebuild(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
-			path := stage56(t, tc.prepare)
+			path := stage58(t, tc.prepare)
 			err := sqlitestore.UpgradeInPlace(ctx, path)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.message)
@@ -154,7 +154,7 @@ func TestUpgradeInPlaceRefusesUnsafeCronRunsRebuild(t *testing.T) {
 			defer func() { _ = raw.Close() }()
 			var version string
 			require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version))
-			assert.Equal(t, "56", version)
+			assert.Equal(t, "58", version)
 		})
 	}
 }

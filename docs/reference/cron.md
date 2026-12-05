@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -52,6 +52,12 @@ Adapters must resolve inputs before launching a job with these option keys, or a
 An execution job can invoke a workflow or supply a single prompt, and each execution has its own run UID. A run can also reference a workflow directly.
 
 Issue responsibility uses Kata's existing `claim`, `assign`, `unassign`, and owner vocabulary, while a federation lease provides exclusive coordination on an issue. Recording a run changes neither ownership nor leases. For details on leases, see [federation leases](../operations/federation.md#leases-and-write-gates).
+
+## Preview saved jobs
+
+Run `kata cron job next <job-uid>` to preview the next three times. Use `--count` to choose 1–100 times, `--from` for an RFC3339 lower bound, and `--json` or `--agent` for machine output. A successful result includes the observed definition revision, UTC and local times, and a status. Its `as_of` field is the `--from` lower bound. Native jobs use retained delivery progress, so `--from` cannot rewind it. Paused or deleted jobs and closed or deleted parents have no times. An unreadable parent or progress makes the preview unavailable. Adapter cron and once times describe triggers, not guaranteed execution; other adapter triggers are unavailable. An unavailable preview exits with code 3 and error code `cron_preview_unavailable`. The daemon must advertise `cron_v1`; a capabilities response without it produces `cron_preview_unsupported`. The command reads state without reserving or delivering work.
+
+Times for triggers whose effective zone is `Local` display in UTC. Native cron jobs use UTC for those schedules. Adapter cron previews with `Local` or no timezone are unavailable because the adapter's execution timezone is unknown. An embedded timezone directive takes precedence.
 
 ## Definitions
 
@@ -125,6 +131,59 @@ kata cron job update <job-uid> --file replacement.json --expected-event-uid <ret
 ```
 
 If an intervening write occurred, that guarded retry conflicts. Review the current definition before choosing a newer expected event. A fresh `edit` reads a new base and does not resume the retained draft. If output fails after an accepted save, Kata reports that the definition was saved and keeps the draft for inspection.
+
+### Definition history
+
+Inspect who changed a job or workflow and compare the fields in adjacent
+versions:
+
+```sh
+kata cron job history <job-uid> --diff --json
+kata cron workflow history <workflow-uid> --limit 20 --json
+kata cron job history <job-uid> --before-event-uid <event-uid> --diff --json
+```
+
+History returns locally retained definition envelopes, newest first
+by the definition's hybrid logical clock (HLC), the same clock used to select
+the current document. Each version includes `event_uid`, `operation`, `actor`,
+`definition_hlc`, `name`, `definition`, `updated_at`, optional `deleted_at`,
+and `current`. Deleting and restoring a definition also create versions;
+tombstones remain readable. Only the winning version has `current: true`.
+History can include a retained version that never became current.
+
+A federation snapshot names an existing version, so it does not add another
+edit. History chooses the same document as the fold: the highest definition clock,
+then the earliest event envelope on a tie. An original edit normally remains
+that representative. When a snapshot represents the version, it has
+`operation: "baseline"` and `actor: null`: the snapshot's actor is not
+necessarily the editor.
+Replicas show the baselines and later edits they hold. A hub may retain more
+history; select it with `--daemon <hub-name>`. History can be incomplete even
+on a hub because adoption replaces earlier events with current-state baselines.
+
+`--diff` adds `changes` against the next older available version, comparing
+`name`, `definition`, and deletion state. It excludes clocks, actors and other
+provenance fields. Each change has `op` (`add`, `remove`, or `replace`), an
+RFC 6901 JSON Pointer `path`, and the applicable `before` and `after` values.
+Missing sides are omitted; literal JSON nulls are retained. No differences
+returns `[]`; the oldest available version has `changes: null`. A definition
+that this reader cannot decode or whose version it does not support remains
+visible, but comparisons on either side of it return `changes: null`.
+Arrays compare by index, with tail removals ordered from the highest index.
+Numeric literals are preserved and compared textually, so `1`, `1.0`, and
+`1e0` count as different. Concurrent edits may not be based on one another;
+these diffs compare stored versions rather than reconstructing an actor's patch.
+
+Pages default to 20 versions. The CLI `--limit` accepts 1–100; the HTTP
+`limit` also accepts 0 to select the default of 20. Pass
+`next_before_event_uid` as `--before-event-uid` for the next page. Terminal
+pages omit the cursor. Paging is live across requests; late federated events
+can enter an already visited range. For a diff at a page boundary, the CLI
+reads one additional older version and fails without partial output if that
+read fails. Events with unreadable envelopes are omitted and reported in
+`skipped_event_uids` (the first 20 envelope UIDs in lexical order). A skipped
+winner does not make another version current. No readable envelopes returns
+`versions: []`.
 
 ### Request files
 
@@ -460,7 +519,7 @@ Cron workflows store reusable adapter steps. Execution jobs and workflows need a
 
 ## Capabilities
 
-Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, and `cron_run_skipped_v1`, covering runs recorded with status `skipped`. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run; a daemon without it, such as one older than API 0.82.0, refuses skipped runs. On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
+Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, and `cron_run_skipped_v1`, covering runs recorded with status `skipped`. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run; a daemon without it, such as one older than API 0.87.0, refuses skipped runs. On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
 The response also includes daemon-local `execution` policy:
 
@@ -565,7 +624,7 @@ The HTTP operation is `PUT /api/v1/projects/{project_id}/cron/runs/{run_uid}`, w
 
 You must supply at least one paired job and event reference or workflow and event reference, and you can supply both pairs. References identify historical definitions, including earlier versions and tombstones, within the project. An optional issue UID identifies an ordinary existing issue in that project. Distinct run UIDs can share the same occurrence key and issue, and logging a run reserves no occurrence.
 
-UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, `skipped`, and `unknown`; storage imposes no transition protocol, except that `skipped` is final. `skipped` marks an occurrence that was due and deliberately not run. A skipped run is created fresh, with a new run UID and `expected_revision` `0`; an existing run never changes to `skipped`, and a skipped run never changes to another status. An identical retry replays. Like any run, a skipped run's summary and `ended_at` can still be revised at the current revision; a stale write or a status change conflicts. Give it no `issue_uid`, no `started_at`, and `ended_at` set to the time of the decision; put the reason in the first summary line as `reason: <code>` like other reasons. A skipped run is neither a failure nor a cancellation, so failure alerts do not treat it as one. Recording one reserves nothing: Kata keeps no occurrence reservation, and an adapter that skips an occurrence must itself avoid running it later. Native recurring catch-up is unchanged. Filter run lists with `status` (API 0.82.0 and later), which you can repeat to match any of several statuses, as in `?status=succeeded&status=failed`; this lets a client list everything except `skipped`. An empty filter returns all statuses. `kata cron run list --status` accepts repeated flags or a comma list, and the MCP tool's `status` accepts an array. Adapters must follow the [launch admission contract](#adapter-responsibilities). Summary version 1 permits a message and nonnegative integer input and output token counts and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
+UID, project, definition references, occurrence key, issue UID, attributed actor, teammate, executor label, and server-created time are immutable, while status, summary, start time, and end time are mutable evidence. Supported statuses are `running`, `succeeded`, `failed`, `cancelled`, `skipped`, and `unknown`; storage imposes no transition protocol, except that `skipped` is final. `skipped` marks an occurrence that was due and deliberately not run. A skipped run is created fresh, with a new run UID and `expected_revision` `0`; an existing run never changes to `skipped`, and a skipped run never changes to another status. An identical retry replays. Like any run, a skipped run's summary and `ended_at` can still be revised at the current revision; a stale write or a status change conflicts. Give it no `issue_uid`, no `started_at`, and `ended_at` set to the time of the decision; put the reason in the first summary line as `reason: <code>` like other reasons. A skipped run is neither a failure nor a cancellation, so failure alerts do not treat it as one. Recording one reserves nothing: Kata keeps no occurrence reservation, and an adapter that skips an occurrence must itself avoid running it later. Native recurring catch-up is unchanged. Filter run lists with `status` (API 0.87.0 and later), which you can repeat to match any of several statuses, as in `?status=succeeded&status=failed`; this lets a client list everything except `skipped`. An empty filter returns all statuses. `kata cron run list --status` accepts repeated flags or a comma list, and the MCP tool's `status` accepts an array. Adapters must follow the [launch admission contract](#adapter-responsibilities). Summary version 1 permits a message and nonnegative integer input and output token counts and is bounded to 64 KiB. The whole observation and its event are bounded to 96 KiB, and Kata rejects unknown fields. Times are RFC3339 instants, and an end cannot precede a start. An occurrence key is at most 1024 characters, and actor and optional executor label are at most 256 bytes. Teammates use Kata's existing 1 to 64 character ASCII names.
 
 A new observation uses expected revision 0, while a changed observation requires its current revision. An identical retry of the same UID and canonical evidence returns `replayed: true`, emits no event, and changes no revision even when its expected revision is stale. A different immutable identity always conflicts. Authenticated actor attribution overrides an untrusted request actor, and Kata rechecks revocation in the write transaction. Logging does not change an issue's owner, dates, lease, status, or readiness.
 
@@ -678,12 +737,14 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs` | `createCronJob` | HTTP only | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/inputs` | `getCronJobInputs` | `job inputs` | `cron_job_inputs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `showCronJob` | `job show` | `cron_job` |
+| `GET` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/versions` | `listCronJobVersions` | `job history` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `replaceCronJob` | `job create` / `job update` | `cron_job_create` / `cron_job_update` |
 | `DELETE` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}` | `archiveCronJob` | `job delete` | `cron_job_delete` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/restore` | `restoreCronJob` | `job restore` | `cron_job_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/workflows` | `listCronWorkflows` | `workflow list` | `cron_workflows` |
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows` | `createCronWorkflow` | HTTP only | — |
 | `GET` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `showCronWorkflow` | `workflow show` | `cron_workflow` |
+| `GET` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/versions` | `listCronWorkflowVersions` | `workflow history` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `replaceCronWorkflow` | `workflow create` / `workflow update` | `cron_workflow_create` / `cron_workflow_update` |
 | `DELETE` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `archiveCronWorkflow` | `workflow delete` | `cron_workflow_delete` |
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/restore` | `restoreCronWorkflow` | `workflow restore` | `cron_workflow_restore` |
@@ -699,10 +760,10 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | --- | --- | --- |
 | HTTP `listCronRuns` (omitted `limit`) | 100 | 100 |
 | CLI `kata cron run list` | 100 | 100 |
-| TUI Runs tab | Newest 100 (fixed): runs other than `skipped` on 0.82.0+ daemons, runs of any status on older ones | 100 |
+| TUI Runs tab | Newest 100 (fixed): runs other than `skipped` on 0.87.0+ daemons, runs of any status on older ones | 100 |
 | MCP `kata_cron_runs` | 20 | 100 |
 
-The TUI Runs tab does not show skipped runs on 0.82.0+ daemons; list them with `kata cron run list --status skipped`.
+The TUI Runs tab does not show skipped runs on 0.87.0+ daemons; list them with `kata cron run list --status skipped`.
 
 CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI loads only the newest page.
 

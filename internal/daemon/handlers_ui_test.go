@@ -13,9 +13,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -166,6 +168,40 @@ func TestUISnapshotETagFastPath(t *testing.T) {
 	require.Empty(t, body)
 	require.Equal(t, 1, store.cursorReads)
 	require.Zero(t, store.snapshotReads, "matching ETag must not build the projection")
+}
+
+func TestUISnapshotRefreshesAfterPendingClaimExpiry(t *testing.T) {
+	ctx := t.Context()
+	store := openTestDB(t).db
+	project, err := store.CreateProject(ctx, "claim-expiry")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Pending issue", Author: "member"})
+	require.NoError(t, err)
+	_, err = store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+		ProjectID: project.ID, IssueRef: issue.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "member", ClientKind: "cli"},
+		ClaimKind: "hard", Now: time.Now().Add(-8 * 24 * time.Hour),
+	})
+	require.NoError(t, err)
+	hub := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(hub.Close)
+	binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+		HubProjectID: 42, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+	ts := newUISnapshotServer(t, store, true)
+	query := url.Values{"view": {"all-open"}}
+	first, body := getUISnapshot(t, ts, query, "")
+	require.Equal(t, http.StatusOK, first.StatusCode)
+	require.Contains(t, string(body), "Pending issue")
+	creds := config.FederationCredential{HubURL: hub.URL, HubProjectID: 42, Token: "token"}
+	require.NoError(t, federation.RetryPendingClaimsOnce(ctx, store, binding, creds, clientpkg.Opts{}))
+	second, body := getUISnapshot(t, ts, query, first.Header.Get("ETag"))
+	require.Equal(t, http.StatusOK, second.StatusCode)
+	require.NotEqual(t, first.Header.Get("ETag"), second.Header.Get("ETag"))
+	require.NotContains(t, string(body), "Pending issue")
 }
 
 func TestUISnapshotWithoutLimitRequestsCompleteAuthority(t *testing.T) {

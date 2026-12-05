@@ -289,6 +289,8 @@ func handleClaimAcquire(
 	body api.ClaimActionBody,
 	principal db.ClaimPrincipal,
 ) (api.ClaimActionResponseBody, error) {
+	started := time.Now()
+	queuedAge := db.ClaimReceivedAge(body.QueuedAgeSeconds)
 	finishTransport, err := beginClaimFederationTransport(ctx, cfg, projectID)
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
@@ -301,7 +303,16 @@ func handleClaimAcquire(
 	}
 	incomingPrincipal := principal
 	principal = boundSpokeClaimPrincipal(binding, incomingPrincipal, cfg.DB.InstanceUID())
+	expired := func() bool {
+		return queuedAge > 0 && db.PendingClaimExpired(db.PendingClaimRequest{
+			ClaimKind: claimKindOrDefault(body.ClaimKind), TTLSeconds: &body.TTLSeconds,
+			RequestedAt: started.Add(-queuedAge),
+		}, time.Now())
+	}
 	if binding.Role == db.FederationRoleHub {
+		if expired() {
+			return api.ClaimActionResponseBody{}, api.NewError(http.StatusConflict, "claim_request_stale", "queued claim expired", "", nil)
+		}
 		result, err := cfg.DB.AcquireClaim(ctx, db.AcquireClaimParams{
 			ProjectID: projectID,
 			IssueRef:  ref,
@@ -330,12 +341,22 @@ func handleClaimAcquire(
 	if err != nil {
 		return api.ClaimActionResponseBody{}, err
 	}
-	resp, err := remote.AcquireClaim(ctx, cred.HubProjectID, ref, forwardedClaimRequest(body, principal))
+	if expired() {
+		return api.ClaimActionResponseBody{}, api.NewError(http.StatusConflict, "claim_request_stale", "queued claim expired", "", nil)
+	}
+	pendingPrincipal := principal
+	if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
+		pendingPrincipal = incomingPrincipal
+	}
+	forwarded := forwardedClaimRequest(body, principal)
+	if queuedAge > 0 {
+		forwarded.QueuedAgeSeconds = db.ClaimAgeSeconds(queuedAge + time.Since(started))
+	}
+	resp, err := remote.AcquireClaim(ctx, cred.HubProjectID, ref, forwarded)
 	if err != nil {
 		if isTransportClaimError(err) {
-			pendingPrincipal := principal
-			if binding.RelayConfig != nil && incomingPrincipal.HolderInstanceUID != cfg.DB.InstanceUID() {
-				pendingPrincipal = incomingPrincipal
+			if queuedAge > 0 {
+				queuedAge += time.Since(started)
 			}
 			pending, enqueueErr := cfg.DB.EnqueuePendingClaim(ctx, db.PendingClaimParams{
 				ProjectID: projectID,
@@ -345,6 +366,7 @@ func handleClaimAcquire(
 				TTL:       ttlDuration(body.TTLSeconds),
 				Purpose:   strings.TrimSpace(body.Purpose),
 				Now:       time.Now().UTC(),
+				QueuedAge: queuedAge,
 			})
 			if enqueueErr != nil {
 				return api.ClaimActionResponseBody{}, claimAPIError(enqueueErr)
@@ -356,6 +378,34 @@ func handleClaimAcquire(
 			}, nil
 		}
 		return api.ClaimActionResponseBody{}, claimForwardError(err)
+	}
+	if resp.Pending && !resp.Granted && resp.Lease == nil && resp.Claim == nil {
+		issue, err := activeIssueByRef(ctx, cfg.DB, projectID, ref, db.IncludeDeletedNo)
+		if err != nil {
+			return api.ClaimActionResponseBody{}, claimAPIError(err)
+		}
+		pending, err := cfg.DB.ListPendingClaimRequestsForIssue(ctx, projectID, issue.UID, 0)
+		if err != nil {
+			return api.ClaimActionResponseBody{}, claimAPIError(err)
+		}
+		requestUID := ""
+		for _, request := range pending {
+			if request.Holder != pendingPrincipal.Holder || request.ClientKind != pendingPrincipal.ClientKind {
+				continue
+			}
+			if request.HolderInstanceUID == pendingPrincipal.HolderInstanceUID {
+				requestUID = request.RequestUID
+				break
+			}
+			if request.HolderInstanceUID == "" {
+				requestUID = request.RequestUID
+			}
+		}
+		if requestUID != "" {
+			if err := cfg.DB.MarkPendingClaimAccepted(ctx, requestUID, db.PendingClaimAcceptedPrefix, time.Now().UTC()); err != nil {
+				return api.ClaimActionResponseBody{}, claimAPIError(err)
+			}
+		}
 	}
 	resp = remapRelayClaimActionResponse(resp, binding, cfg.DB.InstanceUID(), principal, incomingPrincipal)
 	resp, err = remapCachedClaimActionResponse(ctx, cfg.DB, projectID, ref, resp)
@@ -807,7 +857,7 @@ func claimForwardError(err error) error {
 		return busy
 	}
 	if statusErr, ok := errors.AsType[*claimHubStatusError](err); ok {
-		if statusErr.StatusCode == http.StatusUnauthorized {
+		if statusErr.StatusCode == http.StatusUnauthorized || (statusErr.StatusCode == http.StatusForbidden && hubStatusErrorCode(statusErr) == "auth_invalid") {
 			return federationBridgeHubRejection(statusErr.StatusCode)
 		}
 		if statusErr.StatusCode == http.StatusServiceUnavailable && hubStatusErrorCode(statusErr) == "federation_offline" {
@@ -1542,19 +1592,6 @@ func skipRecentShowClaimStatusError(ctx context.Context, store db.Storage, issue
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return false, err
 	}
-	pending, err := store.ListPendingClaimRequestsForIssue(ctx, issue.ProjectID, issue.UID, 0)
-	if err != nil {
-		return false, err
-	}
-	for _, req := range pending {
-		if req.LastAttemptAt == nil || req.LastError == nil {
-			continue
-		}
-		if strings.HasPrefix(*req.LastError, "status refresh ") &&
-			now.Sub(req.LastAttemptAt.UTC()) < showClaimStatusRetryAfter {
-			return true, nil
-		}
-	}
 	return false, nil
 }
 
@@ -1577,19 +1614,7 @@ func markShowClaimStatusRefreshFailure(
 	msg string,
 	now time.Time,
 ) error {
-	if err := store.MarkClaimStatusRefreshError(ctx, issue.ProjectID, issue.UID, statusCode, msg, now); err != nil {
-		return err
-	}
-	pending, err := store.ListPendingClaimRequestsForIssue(ctx, issue.ProjectID, issue.UID, 0)
-	if err != nil {
-		return err
-	}
-	for _, req := range pending {
-		if err := store.MarkPendingClaimAttempt(ctx, req.RequestUID, msg, now); err != nil {
-			return err
-		}
-	}
-	return nil
+	return store.MarkClaimStatusRefreshError(ctx, issue.ProjectID, issue.UID, statusCode, msg, now)
 }
 
 func hydrateClaimOutForIssue(ctx context.Context, cfg ServerConfig, issue db.Issue, out *api.ShowIssueResponse) error {

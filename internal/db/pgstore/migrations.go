@@ -95,7 +95,13 @@ var federationLocalEventFenceMigrationSQL string
 //go:embed migrations/000056_issue_metadata_index.up.sql
 var issueMetadataIndexMigrationSQL string
 
-//go:embed migrations/000057_cron_run_status_unchecked.up.sql
+//go:embed migrations/000057_claim_acceptance.up.sql
+var claimAcceptanceMigrationSQL string
+
+//go:embed migrations/000058_pending_claim_set_aside.up.sql
+var pendingClaimSetAsideMigrationSQL string
+
+//go:embed migrations/000059_cron_run_status_unchecked.up.sql
 var cronRunStatusUncheckedMigrationSQL string
 
 // Migration is one immutable Postgres schema transition. Assets form an exact
@@ -165,7 +171,9 @@ var migrationAssets = []Migration{
 	{FromVersion: 53, ToVersion: 54, Name: "000054_federation_cursor_fence.up.sql", SQL: federationCursorFenceMigrationSQL},
 	{FromVersion: 54, ToVersion: 55, Name: "000055_federation_local_event_fence.up.sql", SQL: federationLocalEventFenceMigrationSQL},
 	{FromVersion: 55, ToVersion: 56, Name: "000056_issue_metadata_index.up.sql", SQL: issueMetadataIndexMigrationSQL},
-	{FromVersion: 56, ToVersion: 57, Name: "000057_cron_run_status_unchecked.up.sql", SQL: cronRunStatusUncheckedMigrationSQL},
+	{FromVersion: 56, ToVersion: 57, Name: "000057_claim_acceptance.up.sql", SQL: claimAcceptanceMigrationSQL},
+	{FromVersion: 57, ToVersion: 58, Name: "000058_pending_claim_set_aside.up.sql", SQL: pendingClaimSetAsideMigrationSQL},
+	{FromVersion: 58, ToVersion: 59, Name: "000059_cron_run_status_unchecked.up.sql", SQL: cronRunStatusUncheckedMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres

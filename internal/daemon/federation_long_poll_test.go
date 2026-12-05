@@ -248,12 +248,11 @@ func TestFederationPollWaitHoldsUntilProjectEventCommits(t *testing.T) {
 	f := newLongPollFixture(t)
 	cursor := f.cursor(t)
 	done := f.startHeldPoll(t, cursor, "30")
-	committed := time.Now()
 	createIssueAs(t, f.env, f.project.ID, "tester", "Wakes the held poll")
 	var result longPollResult
 	select {
 	case result = <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("held poll did not return after a project event committed")
 	}
 	require.NoError(t, result.err)
@@ -261,7 +260,6 @@ func TestFederationPollWaitHoldsUntilProjectEventCommits(t *testing.T) {
 	require.NotEmpty(t, result.body.Events)
 	assert.Equal(t, "issue.created", result.body.Events[0].Type)
 	assert.Greater(t, result.body.NextAfterID, cursor)
-	assert.Less(t, time.Since(committed), 5*time.Second)
 }
 
 func TestFederationPollWaitReturnsEmptyWhenWaitExpires(t *testing.T) {

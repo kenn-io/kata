@@ -95,8 +95,8 @@ func New(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("embedding: configure client: %w", err)
 	}
 	params := map[string]string{"recipe": strconv.Itoa(RecipeVersion)}
-	if cfg.API == embedconfig.APIVertex {
-		params["api"] = "vertex"
+	if cfg.API != "" && cfg.API != embedconfig.APIOpenAI {
+		params["api"] = string(cfg.API)
 	}
 	if cfg.Salt != "" {
 		params["salt"] = cfg.Salt

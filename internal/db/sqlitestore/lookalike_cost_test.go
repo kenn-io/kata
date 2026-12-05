@@ -427,8 +427,9 @@ func TestSearchFTSAny_LookalikeStopWordTitle(t *testing.T) {
 			tx, err := raw.BeginTx(ctx, nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = tx.Rollback() })
+			sqlitestore.SetLookalikeLargeStoreThresholdForTest(store, 10)
 			insertIssue := prepareSeed(t, tx, `INSERT INTO issues(uid,project_id,short_id,title,body,author) VALUES(?,?,?,?,?,'tester')`)
-			for n := range 5_100 {
+			for n := range 15 {
 				_, err = insertIssue.ExecContext(ctx, fmt.Sprintf("%026d", n+1), project.ID, fmt.Sprintf("%08d", n+1), "unrelated issue", "other content")
 				require.NoError(t, err)
 			}

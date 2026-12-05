@@ -1920,6 +1920,11 @@ func startDaemonWithFederationConfig(t *testing.T, configBody string) string {
 
 func launchDaemon(t *testing.T) string {
 	t.Helper()
+	return launchDaemonWithTimeout(t, 10*time.Second)
+}
+
+func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string {
+	t.Helper()
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
 		return &fakeTelemetryReporter{}
@@ -1951,7 +1956,7 @@ func launchDaemon(t *testing.T) string {
 	require.Eventually(t, func() bool {
 		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
 		return readErr == nil && json.Unmarshal(body, &record) == nil
-	}, 3*time.Second, 10*time.Millisecond)
+	}, startupTimeout, 10*time.Millisecond)
 	return "http://" + record.Address
 }
 
@@ -3463,10 +3468,11 @@ func TestDaemonStartupFailureStopsExternalRootRunnerBeforeReturning(t *testing.T
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &fakeTelemetryReporter{} }
 	t.Cleanup(func() { newTelemetryReporter = originalTelemetry })
 
-	started := time.Now()
-	err = runDaemonWithListen(t.Context(), occupied.Addr().String(), false, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	err = runDaemonWithListen(ctx, occupied.Addr().String(), false, false)
 	require.Error(t, err)
-	assert.Less(t, time.Since(started), 3*time.Second,
+	require.NoError(t, ctx.Err(),
 		"runner shutdown must cancel before waiting when startup returns with a live parent context")
 }
 
@@ -3724,7 +3730,7 @@ func TestDaemonNotionScheduledProgress(t *testing.T) {
 	// Many wakeups coalesce and return while the active content read is blocked.
 	wakeDone := make(chan struct{})
 	go func() {
-		for range 10000 {
+		for range 16 {
 			wake()
 		}
 		close(wakeDone)

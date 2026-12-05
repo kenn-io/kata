@@ -262,6 +262,9 @@ func TestEmbeddingArtifactClientIdentity(t *testing.T) {
 	vertexIdentity := makeIdentity(vertex)
 	require.Equal(t, "vertex", vertexIdentity.Provider)
 	require.NotEqual(t, makeIdentity(openai).RecipeFingerprint, vertexIdentity.RecipeFingerprint)
+	kit := cfg
+	kit.API = "kit"
+	require.Equal(t, "kit", makeIdentity(kit).Provider)
 }
 
 // redigest makes an artifact's checksums match damaged vector bytes, so a

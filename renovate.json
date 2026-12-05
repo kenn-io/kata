@@ -17,7 +17,7 @@
     },
     {
       "description": [
-        "The custom golangci-lint config pins the kit lint plugin as a Go module."
+        "The custom golangci-lint config pins the kit lint and NilAway plugins as Go modules."
       ],
       "matchManagers": ["custom.regex"],
       "matchDatasources": ["go"],

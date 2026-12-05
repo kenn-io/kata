@@ -271,13 +271,12 @@ func TestDaemonDiagnoseBoundsCurrentHomeStorageProbe(t *testing.T) {
 		}
 	}()
 	t.Setenv("KATA_DSN", fmt.Sprintf("postgres://profile_test@%s/example_db?sslmode=disable", listener.Addr()))
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	started := time.Now()
 	out, _, err := executeRootCapture(t, ctx, "daemon", "diagnose", "--json")
 	require.NoError(t, err)
+	require.NoError(t, ctx.Err(), "a stalled database must not hold diagnosis past its configured budget")
 	assertDiagnosticState(t, out, "unreadable_storage")
-	require.Less(t, time.Since(started), time.Second, "a stalled database must not hold diagnosis past its configured budget")
 }
 
 func TestDaemonHomeCommandsRejectDaemonSelectorBeforeEffects(t *testing.T) {

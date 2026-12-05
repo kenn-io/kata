@@ -42,6 +42,8 @@ required_files=(
   "docs/website/guide.md"
   "docs/website/404.html"
   "docs/website/favicon.svg"
+  "docs/website/assets/og.svg"
+  "docs/website/assets/og.png"
   "docs/website/styles/site.css"
   "docs/website/scripts/site.js"
   "docs/website/hold-first-paint.js"
