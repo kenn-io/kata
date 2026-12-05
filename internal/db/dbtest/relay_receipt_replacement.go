@@ -71,25 +71,30 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 		require.Greater(t, reset, before)
 	})
 	for _, tc := range []struct {
-		name      string
-		sequence  int64
-		when      time.Duration
-		otherWhen time.Duration
-		wantError bool
-		rewind    bool
-		reopened  bool
-		unacked   bool
-		eventGone bool
+		name                string
+		sequence            int64
+		when                time.Duration
+		otherWhen           time.Duration
+		wantError           bool
+		rewind              bool
+		reopened            bool
+		unacked             bool
+		eventGone           bool
+		sourceGone          bool
+		displacedSourceGone bool
 	}{
-		{"same event", 3, time.Second, 0, false, false, false, false, false},
-		{"both conflicts", 2, time.Second, 0, false, false, false, false, false},
-		{"equal time", 2, 0, 0, false, false, false, false, false},
-		{"older time", 2, -time.Second, 0, false, false, false, false, false},
-		{"one newer conflict", 2, time.Second, 2 * time.Second, false, false, false, false, false},
-		{"clock rollback after restore", 3, -time.Second, 0, false, true, true, false, false},
-		{"retained receipt after rewind", 3, -time.Second, 0, false, true, false, false, false},
-		{"lost push response after restore", 4, -time.Second, 0, false, true, true, true, false},
-		{"displaced event absent", 2, -time.Second, 0, false, false, false, false, true},
+		{"same event", 3, time.Second, 0, false, false, false, false, false, false, false},
+		{"same event source absent", 3, time.Second, 0, false, false, false, false, false, true, false},
+		{"same event different hash", 3, time.Second, 0, false, false, false, false, false, true, false},
+		{"both conflicts", 2, time.Second, 0, false, false, false, false, false, false, false},
+		{"displaced source absent", 2, time.Second, 0, false, false, false, false, false, false, true},
+		{"equal time", 2, 0, 0, false, false, false, false, false, false, false},
+		{"older time", 2, -time.Second, 0, false, false, false, false, false, false, false},
+		{"one newer conflict", 2, time.Second, 2 * time.Second, false, false, false, false, false, false, false},
+		{"clock rollback after restore", 3, -time.Second, 0, false, true, true, false, false, false, false},
+		{"retained receipt after rewind", 3, -time.Second, 0, false, true, false, false, false, false, false},
+		{"lost push response after restore", 4, -time.Second, 0, false, true, true, true, false, false, false},
+		{"displaced event absent", 2, -time.Second, 0, false, false, false, false, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -155,8 +160,23 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 			if tc.unacked {
 				index = 2
 			}
+			removeSource := func(eventUID string) {
+				execer := store.(interface {
+					ExecContext(context.Context, string, ...any) (sql.Result, error)
+				})
+				_, err := execer.ExecContext(ctx, `DELETE FROM federation_relay_outbox WHERE stream=$1 AND source_uid=$2`, db.RelayStreamEvent, eventUID)
+				require.NoError(t, err)
+				_, err = execer.ExecContext(ctx, `DELETE FROM events WHERE uid=$1`, eventUID)
+				require.NoError(t, err)
+			}
+			if tc.sourceGone {
+				removeSource(proofs[index].EventUID)
+			}
 			incoming := proofs[index]
 			incoming.Sequence, incoming.AcceptedAt = tc.sequence, base.Add(tc.when)
+			if tc.name == "same event different hash" {
+				incoming.ContentHash = strings.Repeat("a", 64)
+			}
 			incoming, err = db.SignRootReceipt(incoming, private)
 			require.NoError(t, err)
 			if !tc.reopened {
@@ -181,6 +201,10 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 			}
 			require.NoError(t, err)
 			got, err := store.EntityAttribution(ctx, project.UID, "issue", issues[index].UID)
+			if tc.name == "same event different hash" {
+				require.ErrorIs(t, err, db.ErrNotFound)
+				return
+			}
 			require.NoError(t, err)
 			require.Equal(t, incoming, got)
 			if tc.reopened {
@@ -208,6 +232,9 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				require.NoError(t, json.Unmarshal([]byte(witness), &displaced))
 				require.Equal(t, proofs[1], displaced.Receipt)
 				require.Equal(t, issues[1].UID, displaced.EntityUID)
+				if tc.displacedSourceGone {
+					removeSource(proofs[1].EventUID)
+				}
 				reissued := proofs[1]
 				reissued.Sequence = 9
 				reissued, err = db.SignRootReceipt(reissued, private)
@@ -218,6 +245,9 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				require.NoError(t, err)
 				_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{envelope}})
 				require.NoError(t, err)
+				got, err := store.EntityAttribution(ctx, project.UID, "issue", issues[1].UID)
+				require.NoError(t, err)
+				require.Equal(t, reissued, got)
 				for meta, err := range store.ExportMeta(ctx) {
 					require.NoError(t, err)
 					require.NotEqual(t, key, meta.Key)

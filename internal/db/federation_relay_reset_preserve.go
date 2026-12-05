@@ -39,6 +39,46 @@ func DisplacedRelayReceiptAlive(ctx context.Context, tx Transaction, witness Dis
 	return exists, err
 }
 
+// RelayReceiptCreationRefs recovers existing creation links for the same signed event.
+func RelayReceiptCreationRefs(ctx context.Context, tx *sql.Tx, receipt AttributionReceipt) ([]EntityProvenance, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT e.kind,e.entity_uid FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE p.project_uid=$1 AND p.event_uid=$2 AND p.content_hash=$3`, receipt.ProjectUID, receipt.EventUID, receipt.ContentHash)
+	if err != nil {
+		return nil, err
+	}
+	var refs []EntityProvenance
+	for rows.Next() {
+		ref := EntityProvenance{ProjectUID: receipt.ProjectUID, EventUID: receipt.EventUID}
+		if err := rows.Scan(&ref.Kind, &ref.EntityUID); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var raw string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return refs, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var witness DisplacedRelayReceipt
+	if err := json.Unmarshal([]byte(raw), &witness); err != nil {
+		return nil, err
+	}
+	if witness.Receipt.ProjectUID == receipt.ProjectUID && witness.Receipt.EventUID == receipt.EventUID && witness.Receipt.ContentHash == receipt.ContentHash && witness.Kind != "" && witness.EntityUID != "" {
+		refs = append(refs, EntityProvenance{ProjectUID: receipt.ProjectUID, EventUID: receipt.EventUID, Kind: witness.Kind, EntityUID: witness.EntityUID})
+	}
+	return refs, nil
+}
+
 // ReplaceRelayReceipts records displaced evidence before removing conflicting receipts.
 func ReplaceRelayReceipts(ctx context.Context, tx *sql.Tx, receipt AttributionReceipt) (bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT event_uid,receipt FROM federation_event_provenance WHERE project_uid=$1 AND (event_uid=$2 OR (reset_epoch=$3 AND sequence=$4))`, receipt.ProjectUID, receipt.EventUID, receipt.ResetEpoch, receipt.Sequence)

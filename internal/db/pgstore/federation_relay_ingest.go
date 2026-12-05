@@ -260,7 +260,12 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 						return db.ErrRemoteEventHashMismatch
 					}
 					refs = creation
-				} else if !errors.Is(err, sql.ErrNoRows) {
+				} else if errors.Is(err, sql.ErrNoRows) {
+					refs, err = db.RelayReceiptCreationRefs(ctx, tx, receipt)
+					if err != nil {
+						return err
+					}
+				} else {
 					return err
 				}
 				if grant.ID == 0 {
