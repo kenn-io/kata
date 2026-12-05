@@ -81,7 +81,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		} else if !errors.Is(err, db.ErrNotFound) {
 			return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
 		} else {
-			binding, err := upsertAndWakeIssueSync(ctx, cfg, issueSyncProviderGitHub, params)
+			binding, err := upsertIssueSync(ctx, cfg, issueSyncProviderGitHub, params)
 			if err != nil {
 				return nil, err
 			}
@@ -292,10 +292,18 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 	})
 }
 
-func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
+func upsertIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
 	binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
 	if err != nil {
 		return db.IssueSyncBinding{}, issueSyncStorageError(err, provider)
+	}
+	return binding, nil
+}
+
+func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
+	binding, err := upsertIssueSync(ctx, cfg, provider, params)
+	if err != nil {
+		return db.IssueSyncBinding{}, err
 	}
 	wake := cfg.GitHubSyncWake
 	switch provider {

@@ -24,6 +24,32 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
+func TestGitHubImportInitialSyncDoesNotWakeWorker(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
+	wakes := 0
+	var claimErr error
+	server := startTestServer(t, daemon.ServerConfig{DB: h.store, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: func() {
+		wakes++
+		project, err := h.store.ProjectByName(t.Context(), "example-owner/example-repo")
+		if err != nil {
+			claimErr = err
+			return
+		}
+		binding, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+		if err != nil {
+			claimErr = err
+			return
+		}
+		now := time.Now().UTC()
+		_, _, claimErr = h.store.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", now, now.Add(-time.Hour))
+	}})
+	resp, body := postJSON(t, server, "/api/v1/ui/github-import", map[string]any{"repository": "example-owner/example-repo", "actor": "user-a"})
+	require.NoError(t, claimErr)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Zero(t, wakes)
+	require.Equal(t, 1, h.fetcher.issueCalls)
+}
+
 func TestGitHubImportWebLocal(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
 	const origin = "http://127.0.0.1:27123"
@@ -76,14 +102,14 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	mode, err := db.IssueStatusMode(binding.Config)
 	require.NoError(t, err)
 	require.Equal(t, "one-way", mode)
-	require.Equal(t, 1, h.wakeCount())
+	require.Zero(t, h.wakeCount())
 	status, err := h.store.IssueSyncStatusByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastSuccessAt)
 	require.Equal(t, 2, h.fetcher.issueCalls)
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Equal(t, 1, h.wakeCount())
+	require.Zero(t, h.wakeCount())
 	require.Equal(t, 2, h.fetcher.issueCalls)
 	binding, err = h.store.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
@@ -94,6 +120,7 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	reenabled, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.True(t, reenabled.Enabled)
+	require.Equal(t, 1, h.wakeCount())
 	require.Equal(t, binding.IntervalSeconds, reenabled.IntervalSeconds)
 	require.Equal(t, binding.LastCursorAt, reenabled.LastCursorAt)
 	config, err := githubsync.DecodeConfig(reenabled.Config)
