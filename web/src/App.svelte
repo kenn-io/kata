@@ -618,7 +618,7 @@
     await runMutation({}, async (context) => {
       const project = await initProject(context.body({ name: 'Getting started' }, requestActor))
       if (project.status !== 200) return project
-      const timestamp = new Date().toISOString()
+      const timestamp = project.data.project.created_at
       return importIssues(
         { projectId: project.data.project.id },
         context.body(

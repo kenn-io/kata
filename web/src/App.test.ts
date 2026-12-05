@@ -3437,6 +3437,18 @@ describe('App', () => {
     expect(await screen.findByText('Move a task to Today')).toBeTruthy()
     expect(await screen.findByText('Hand a task to your coding agent')).toBeTruthy()
     const imports = writes.filter(({ path }) => path.endsWith('/imports'))
+    for (const attempt of imports) {
+      expect(attempt.body.items).toEqual([
+        expect.objectContaining({
+          created_at: '2026-08-01T09:00:00.000Z',
+          updated_at: '2026-08-01T09:00:00.000Z',
+        }),
+        expect.objectContaining({
+          created_at: '2026-08-01T09:00:00.000Z',
+          updated_at: '2026-08-01T09:00:00.000Z',
+        }),
+      ])
+    }
     expect(imports[1]!.body.source).toBe('kata-web-getting-started')
     expect(imports[1]!.body.actor).toBe('kata-web')
     expect(imports[1]!.body.items).toEqual([
