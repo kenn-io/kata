@@ -14,6 +14,8 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 )
 
 type localEmbeddingsFixture struct {
@@ -49,6 +51,45 @@ func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 }
 
 func (f *localEmbeddingsFixture) Restart(context.Context) error { f.restarts++; return f.restartErr }
+
+func TestLocalEmbeddingsIssueTokenRedactsProvider(t *testing.T) {
+	store := openAuthTestDB(t)
+	project, err := store.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	issue := createScopedAuthIssue(t, store, project.ID, "Example issue", nil)
+	expires := time.Now().Add(time.Hour)
+	_, _, err = store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "scoped-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
+		Scope:     &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID},
+		ExpiresAt: &expires,
+	})
+	require.NoError(t, err)
+	server := NewServer(ServerConfig{DB: store, Auth: config.AuthConfig{Token: "owner-token", RequireTokenIdentity: true}, LocalEmbeddings: &localEmbeddingsFixture{provider: "other"}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	for _, tc := range []struct {
+		token   string
+		visible bool
+	}{{"owner-token", true}, {"scoped-token", false}} {
+		t.Run(tc.token, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/embeddings/local", nil)
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			response := httptest.NewRecorder()
+			server.Handler().ServeHTTP(response, req)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var status api.LocalEmbeddingsStatus
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
+			if tc.visible {
+				require.Equal(t, "https://embeddings.example/v1", status.Endpoint)
+				require.Equal(t, "example-model", status.Model)
+				require.Equal(t, 768, status.Dimensions)
+			} else {
+				require.Empty(t, status.Endpoint)
+				require.Empty(t, status.Model)
+				require.Zero(t, status.Dimensions)
+			}
+		})
+	}
+}
 
 func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
 	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{provider: "other"}})
