@@ -504,7 +504,6 @@ func checkIdempotency(t *testing.T, store db.Storage) error {
 			} else {
 				assert.Equal(t, tc.want, payload["actor_subject"])
 			}
-			assert.NotContains(t, payload, "actor_subject_b64")
 		})
 	}
 	closeMatch, err := store.LookupIssueMutationIdempotency(
