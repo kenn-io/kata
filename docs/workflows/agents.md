@@ -1017,9 +1017,7 @@ kata close abc4 --done \
   --agent
 ```
 
-If you may need to retry a close, add a unique idempotency key for that request.
-The key identifies the request, not the caller's subject; different callers
-must use different keys for different requests. To reject
+If you may need to retry a close, add a unique idempotency key. To reject
 changes made since your last read, also pass the revision from `kata status` or
 `kata show`:
 

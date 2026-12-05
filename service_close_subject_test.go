@@ -3,54 +3,51 @@ package kata_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
-	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestServiceCloseActorSubject(t *testing.T) {
-	const subject = " subject / exact "
-	config := kata.Config{DSN: filepath.Join(t.TempDir(), "service.db"), Access: &recordingAccessController{}}
-	service, err := kata.New(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, service.Close()) })
-	project, err := service.EnsureProject(t.Context(), kata.ProjectSpec{UID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Name: "example-project"})
-	require.NoError(t, err)
-	base := "/api/v1/projects/" + strconv.FormatInt(project.Project.ID, 10) + "/issues"
-	request := func(path, body string) *httptest.ResponseRecorder {
+	_, server := newAccessTestServer(t, &recordingAccessController{})
+	project := createProject(t, server.URL, "example-project")
+	issue := createAccessIssue(t, server, project.Project.ID, "Example task")
+	path := server.URL + "/api/v1/projects/" + strconv.FormatInt(project.Project.ID, 10) + "/issues/" + issue.Issue.ShortID + "/actions/close"
+	type result struct {
+		Event         *db.Event `json:"event"`
+		OriginalEvent *db.Event `json:"original_event"`
+		Reused        bool      `json:"reused"`
+	}
+	closeIssue := func() result {
 		t.Helper()
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewBufferString(body))
-		r.Header.Set("Content-Type", "application/json")
-		r = r.WithContext(kata.WithPrincipal(r.Context(), kata.Principal{Subject: subject, Actor: "Example User"}))
-		w := httptest.NewRecorder()
-		service.Handler().ServeHTTP(w, r)
-		return w
+		body := `{"reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewBufferString(body))
+		require.NoError(t, err)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key", "close-request")
+		response, err := server.Client().Do(request)
+		require.NoError(t, err)
+		defer func() { _ = response.Body.Close() }()
+		responseBody, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, response.StatusCode, string(responseBody))
+		var out result
+		require.NoError(t, json.Unmarshal(responseBody, &out))
+		return out
 	}
-	created := request(base, `{"title":"Example task"}`)
-	require.Equal(t, http.StatusOK, created.Code, created.Body.String())
-	var issue struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-		} `json:"issue"`
-	}
-	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &issue))
-	path := base + "/" + issue.Issue.ShortID + "/actions/close"
-	body := `{"reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here."}`
-	closed := request(path, body)
-	require.Equal(t, http.StatusOK, closed.Code, closed.Body.String())
-	var result struct {
-		Event struct {
-			Payload string `json:"payload"`
-		} `json:"event"`
-	}
-	require.NoError(t, json.Unmarshal(closed.Body.Bytes(), &result))
+	event := closeIssue().Event
+	require.NotNil(t, event)
+	require.Equal(t, "Example User", event.Actor)
 	var payload map[string]any
-	require.NoError(t, json.Unmarshal([]byte(result.Event.Payload), &payload))
-	assert.Equal(t, subject, payload["actor_subject"])
+	require.NoError(t, json.Unmarshal([]byte(event.Payload), &payload))
+	require.Equal(t, "user-123", payload["actor_subject"])
+	replayed := closeIssue()
+	require.True(t, replayed.Reused)
+	require.NotNil(t, replayed.OriginalEvent)
+	require.Equal(t, event.UID, replayed.OriginalEvent.UID)
+	require.JSONEq(t, event.Payload, replayed.OriginalEvent.Payload)
 }
