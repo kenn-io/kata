@@ -89,6 +89,12 @@
      * and deadlines are compared with it. Defaults to the date when shown.
      */
     today?: string | undefined
+    /**
+     * Open tasks an issue blocks, counted from every link the snapshot has
+     * for it, so tasks the current filters hide count too. The completion form
+     * warns that they lose the blocker, as on the issue page.
+     */
+    openDependents?: ((uid: string) => number) | undefined
     /** Clears the filters that hide a newly added card. */
     onClearFilters?: (() => void) | undefined
     /** Opens Logbook, which lists every closed issue, once Done can page no further. */
@@ -126,6 +132,7 @@
     newCardHidden = undefined,
     mutationMessage = undefined,
     today = localDateString(),
+    openDependents = undefined,
     onClearFilters = undefined,
     compact = false,
     collapsedColumns = [],
@@ -1071,6 +1078,7 @@
   open={completing !== null}
   title={completing?.title ?? ''}
   qualifiedId={completing?.qualified_id ?? ''}
+  blockedPreview={completing ? (openDependents?.(completing.uid) ?? 0) : 0}
   error={completeError ?? undefined}
   disabled={completeUnavailable}
   onComplete={complete}

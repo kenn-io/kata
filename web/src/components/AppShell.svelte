@@ -559,6 +559,15 @@
     navigate({ ...route, filters: { status: [], owner: [], label: [], relationship: [] } })
   }
 
+  // Open tasks an issue blocks, from every link the snapshot holds for the
+  // collection: a link is kept when either end is shown, so dependents the
+  // filters hide still count.
+  function openDependents(uid: string): number {
+    return (snapshot.collection_links ?? []).filter(
+      (link) => link.type === 'blocks' && link.from_issue_uid === uid && link.to_status === 'open',
+    ).length
+  }
+
   function updateFilters(
     filters: KataTaskSearchFilters,
     changed: keyof KataTaskSearchFilters,
@@ -1313,6 +1322,7 @@
         newCardHidden={(title: string) => filtersHideNewCard(route.filters, title)}
         {mutationMessage}
         {today}
+        {openDependents}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
         onToggleColumn={toggleBoardColumn}

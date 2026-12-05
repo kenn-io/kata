@@ -229,6 +229,46 @@ describe('AppShell', () => {
       expect(onNavigate.mock.lastCall?.[0]).toMatchObject({ filters: { status: [] } })
     })
 
+    test('warns before a board card that blocks open tasks is moved to Done', async () => {
+      const current = snapshot()
+      const blockerUID = '01J00000000000000000000001' // the fixture's Example issue
+      // Blocks one open task the board shows nothing of, and one closed task.
+      const link = (toUID: string, toStatus: string, id: number) => ({
+        id,
+        from_issue_id: 1,
+        from_issue_uid: blockerUID,
+        from_qualified_id: 'example-project#a1',
+        from_status: 'open',
+        to_issue_id: 100 + id,
+        to_issue_uid: toUID,
+        to_qualified_id: `example-project#d${id}`,
+        to_status: toStatus,
+        type: 'blocks',
+        author: 'user-a',
+        created_at: '2026-08-01T12:00:00.000Z',
+      })
+      current.collection_links = [
+        link('01J0000000000000000000000D', 'open', 1),
+        link('01J0000000000000000000000E', 'closed', 2),
+      ]
+      render(AppShell, {
+        props: {
+          route: { kind: 'kata', projectUID, graph: false, board: true, filters },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Actions for Example issue' }))
+      await fireEvent.click(screen.getByRole('menuitem', { name: 'Move to Done' }))
+
+      const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
+      expect(within(dialog).getByText(/1 open task\s+loses this blocker\./)).toBeTruthy()
+    })
+
     test('opens a clicked card in place on the board', async () => {
       const onNavigate = vi.fn()
       render(AppShell, {
