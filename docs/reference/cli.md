@@ -1917,6 +1917,14 @@ kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
+When `--after` predates a purge or scope reset, one-shot `kata events` sets
+`reset_required`, returns no events, and advances `next_after_id` to
+`reset_after_id`. Reload current state, then run the follow-up command with
+`--after <reset_after_id>`. Human output prints that command, `--agent` appends
+`next="..."` to the `OK events` line, and `--json` adds a `reset_required`
+entry to `hints` with `message` and `next`. Each follow-up command keeps your
+scope, output, and `--limit` flags and omits `--as`.
+
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
