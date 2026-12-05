@@ -614,6 +614,47 @@ func TestRelayPurgeRemainsDeletedAfterLaterPush(t *testing.T) {
 	}
 }
 
+func TestRelayRestoreCheckpointWaitsForCompactedCreation(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			author := newRelayMatrixNode(t, backend, "author-member")
+			sibling := newRelayMatrixNode(t, backend, "sibling-member")
+			enrollRelayMatrixReplica(t, root, author, "author-project", true)
+			enrollRelayMatrixReplica(t, root, sibling, "sibling-project", true)
+			syncRelayMatrixNode(t, author)
+			syncRelayMatrixNode(t, sibling)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			first, source, err := author.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.project.ID, Title: "Retained edit", Author: author.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, author)
+			syncRelayMatrixNode(t, sibling)
+			executor := sibling.store.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			query := "DELETE FROM events WHERE project_id=? AND uid=?"
+			if backend == "postgres" {
+				query = "DELETE FROM events WHERE project_id=$1 AND uid=$2"
+			}
+			_, err = executor.ExecContext(ctx, query, sibling.project.ID, source.UID)
+			require.NoError(t, err)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			_, _, err = restored.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "New root edit", Author: root.account})
+			require.NoError(t, err)
+			binding, err := sibling.store.FederationBindingByProject(ctx, sibling.project.ID)
+			require.NoError(t, err)
+			checkpoint, err := restored.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			err = sibling.store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
+			require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
+			_, err = sibling.store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestRelayRestoreCheckpointWaitsForOmittedReceipt(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {

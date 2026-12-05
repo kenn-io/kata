@@ -153,7 +153,7 @@ func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID st
 		if _, exists := known[receipt.EventUID]; exists {
 			continue
 		}
-		if receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
+		if row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
 			omitted++
 			continue
 		}

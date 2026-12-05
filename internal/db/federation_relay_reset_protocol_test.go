@@ -67,6 +67,10 @@ func TestRelayPostCheckpointCandidates(t *testing.T) {
 	require.Equal(t, int64(12), candidates[0].EventID)
 	require.Equal(t, "ev-new", candidates[0].Receipt.EventUID)
 	require.Equal(t, int64(13), candidates[1].EventID)
+	compacted := rows[2]
+	compacted.EventID = 0
+	_, err = db.RelayPostCheckpointCandidates([]db.RelayRetainedReceiptRow{compacted}, projectUID, known, 2, 1)
+	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush, "a newer compacted creation cannot be replayed")
 
 	for name, row := range map[string]db.RelayRetainedReceiptRow{
 		"content hash column": {EventID: 14, Receipt: receipt("ev-x", "h", 2, 4), ContentHash: "other", ResetEpoch: 2, Sequence: 4, KeyID: "k1"},
