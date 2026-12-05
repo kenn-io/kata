@@ -321,9 +321,8 @@ Guarded close requests check compatibility in the request itself rather than
 with a separate health probe. Whenever you send `Idempotency-Key` or `If-Match`,
 also send `retry_protocol: "close-v1"`. Current daemons require that marker, and
 older daemons reject the unknown field before the close can run.
-Choose a unique key for each close request. The key identifies the request, not
-the host principal subject, so different principals must not reuse a key for
-different requests.
+Choose a unique key for each close request. A receipt that carries
+`actor_subject` replays only for the same host principal subject.
 
 Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
