@@ -3392,7 +3392,7 @@ describe('App', () => {
     const field = await screen.findByRole('textbox', { name: 'GitHub repository' })
     await waitFor(() => expect(stream).toBeDefined())
     await fireEvent.input(field, { target: { value: 'dana/site' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
     await waitFor(() => expect(writes).toEqual([{ repository: 'dana/site', actor: 'kata-web' }]))
     current.collection = [issue]
     stream!.enqueue(new TextEncoder().encode('id: 13\nevent: issue.created\ndata: {}\n\n'))

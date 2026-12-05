@@ -2201,7 +2201,7 @@ describe('AppShell', () => {
     await fireEvent.input(screen.getByRole('textbox', { name: 'GitHub repository' }), {
       target: { value: 'dana/site' },
     })
-    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
     await view.rerender({ snapshot: snapshot() })
     rejectImport(new Error('GitHub sync failed'))
     expect(await screen.findByRole('button', { name: 'Retry GitHub import' })).toBeTruthy()
@@ -2213,7 +2213,9 @@ describe('AppShell', () => {
     empty.collection = []
     const onImportGitHub = vi
       .fn()
-      .mockRejectedValueOnce(new Error('GitHub login required'))
+      .mockRejectedValueOnce(
+        new Error('no GitHub credentials: run `gh auth login --hostname github.com`'),
+      )
       .mockResolvedValue(undefined)
     const route = {
       kind: 'kata' as const,
@@ -2233,16 +2235,23 @@ describe('AppShell', () => {
       },
     })
     const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
+    expect(field.placeholder).toBe('owner/repo')
+    expect(
+      screen.getByText('Uses your GitHub CLI sign-in; the Inbox shows the open ones'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/gh auth login/)).toBeNull()
     await fireEvent.input(field, { target: { value: 'dana/site' } })
-    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
-    expect(await screen.findByText('GitHub login required')).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'gh auth login --hostname github.com',
+    )
     expect(field.value).toBe('dana/site')
     await waitFor(() =>
-      expect(
-        screen.getByRole<HTMLButtonElement>('button', { name: 'Import and keep in sync' }).disabled,
-      ).toBe(false),
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Bring in' }).disabled).toBe(
+        false,
+      ),
     )
-    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
     await waitFor(() => expect(onImportGitHub).toHaveBeenCalledTimes(2))
     await view.rerender({ route: { ...route, filters: { ...route.filters, text: 'not found' } } })
     expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
