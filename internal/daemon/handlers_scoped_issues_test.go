@@ -757,6 +757,73 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 	require.NotRegexp(t, `\b`+outside.ShortID+`\b`, string(body))
 }
 
+func TestEventReadsRespectCloseSubjectScope(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	project, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	root := createScopedHTTPTestIssue(t, env, project.ID, "Root", nil)
+	for _, tc := range []struct {
+		subject string
+		title   string
+	}{
+		{subject: "host-user", title: "Text subject"},
+		{subject: "nul\x00x", title: "Encoded subject"},
+	} {
+		issue := createScopedHTTPTestIssue(t, env, project.ID, tc.title, &root)
+		_, _, changed, closeErr := env.DB.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
+			IssueID: issue.ID, Reason: "wontfix", Actor: "worker", ActorSubject: tc.subject,
+		})
+		require.NoError(t, closeErr)
+		require.True(t, changed)
+	}
+	expiresAt := time.Now().UTC().Add(time.Hour)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
+		Scope:     &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID},
+		ExpiresAt: &expiresAt,
+	})
+	require.NoError(t, err)
+	projectPath := "/api/v1/projects/" + strconv.FormatInt(project.ID, 10) + "/events?after_id=0&limit=100"
+	for _, path := range []string{"/api/v1/events?after_id=0&limit=100", projectPath} {
+		for _, tc := range []struct {
+			name    string
+			headers map[string]string
+			visible bool
+		}{
+			{"project", map[string]string{"Authorization": "Bearer bootstrap-token", "X-Kata-Project-Scope": `["` + project.UID + `"]`}, true},
+			{"issue", map[string]string{"Authorization": "Bearer worker-token"}, false},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				resp, body := envDoRaw(t, env, http.MethodGet, path, nil, tc.headers)
+				require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+				var result struct {
+					Events []struct {
+						Type    string         `json:"type"`
+						Payload map[string]any `json:"payload"`
+					} `json:"events"`
+				}
+				require.NoError(t, json.Unmarshal(body, &result))
+				var payloads []map[string]any
+				for _, event := range result.Events {
+					if event.Type == "issue.closed" {
+						payloads = append(payloads, event.Payload)
+					}
+				}
+				require.Len(t, payloads, 2)
+				if tc.visible {
+					require.Equal(t, "host-user", payloads[0]["actor_subject"])
+					require.Equal(t, "bnVsAHg=", payloads[1]["actor_subject_b64"])
+				} else {
+					for _, payload := range payloads {
+						require.NotContains(t, payload, "actor_subject")
+						require.NotContains(t, payload, "actor_subject_b64")
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestIssueScopedPollResetsWhenHiddenBlockerChangesReadiness(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
