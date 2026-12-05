@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Inspect locally retained cron job and workflow versions with the CLI or HTTP API, and compare adjacent versions with the CLI.
 - One-shot `kata events` now includes the follow-up `--after <reset_after_id>`
   command when a cursor predates a purge or scope reset: human output prints the
   command, `--agent` appends `next="..."`, and `--json` adds a `reset_required`
