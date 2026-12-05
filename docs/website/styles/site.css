@@ -227,6 +227,13 @@ kbd {
   text-decoration: none;
 }
 
+.wordmark .mark {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 .wordmark .kana {
   color: var(--dim);
   font-size: 0.85em;
@@ -880,15 +887,12 @@ dialog img {
   }
 
   .site-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 0.7rem;
-    padding: 1rem 0;
+    gap: 1rem;
   }
 
   .site-header nav {
-    width: 100%;
-    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 1rem;
   }
 
   .repo-meta {
