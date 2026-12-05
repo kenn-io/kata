@@ -3443,7 +3443,7 @@ describe('App', () => {
     for (const attempt of writes.filter(({ path }) => path.endsWith('/imports'))) {
       expect(attempt.body).toMatchObject({ source: 'kata-web-getting-started', actor: 'kata-web' })
       expect(attempt.body.items).toEqual(
-        ['move-to-today', 'hand-to-agent'].map((external_id) =>
+        ['move-to-today', 'hand-to-agent'].map((external_id): unknown =>
           expect.objectContaining({
             external_id,
             status: 'open',
