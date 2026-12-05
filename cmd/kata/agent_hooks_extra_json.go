@@ -151,6 +151,11 @@ func planExtraJSONHooks(opts nativeAgentHookOptions, remove bool, path string, d
 	}
 	// Reconciliation keeps already-correct owned handlers in place. It removes
 	// only exact owned commands, even when an operator added platform variants.
+	type pendingInstall struct {
+		kind    agentHookKind
+		handler map[string]any
+	}
+	var toInstall []pendingInstall
 	for _, kind := range []agentHookKind{contractHook, attentionStartHook, attentionEndHook} {
 		index := extraKindIndex(kind)
 		var owned []extraJSONRegistration
@@ -177,12 +182,23 @@ func planExtraJSONHooks(opts nativeAgentHookOptions, remove bool, path string, d
 		if want && len(owned) == 1 && extraJSONRegistrationEligible(opts.Agent, owned[0], kind) && extraJSONHandlerMatches(owned[0].handler, handler) {
 			continue
 		}
-		for _, section := range sections {
+		for name, section := range sections {
 			removeExtraJSONKind(opts.Agent, section, kind)
+			if opts.Agent == "antigravity" && len(section) == 0 && nonemptyBlocks[name] {
+				delete(root, name)
+				delete(sections, name)
+				delete(nonemptyBlocks, name)
+			}
 		}
 		if want {
-			section := sections[""]
-			if opts.Agent == "antigravity" {
+			toInstall = append(toInstall, pendingInstall{kind: kind, handler: handler})
+		}
+	}
+	var antigravitySection map[string]any
+	for _, item := range toInstall {
+		section := sections[""]
+		if opts.Agent == "antigravity" {
+			if antigravitySection == nil {
 				name := "kata"
 				for n := 2; ; n++ {
 					if _, exists := root[name]; !exists {
@@ -190,27 +206,21 @@ func planExtraJSONHooks(opts nativeAgentHookOptions, remove bool, path string, d
 					}
 					name = fmt.Sprintf("kata-%d", n)
 				}
-				section = map[string]any{}
-				root[name] = section
-				sections[name] = section
+				antigravitySection = map[string]any{}
+				root[name] = antigravitySection
+				sections[name] = antigravitySection
 			}
-			if section == nil {
-				return nativeAgentHookPlan{}, nil, errors.New("native hook event section is unavailable")
-			}
-			event := extraHookEvent(opts.Agent, kind)
-			items, _ := section[event].([]any)
-			if opts.Agent == "antigravity" {
-				section[event] = append(items, handler)
-			} else {
-				section[event] = append(items, map[string]any{"hooks": []any{handler}})
-			}
+			section = antigravitySection
 		}
-	}
-	if opts.Agent == "antigravity" {
-		for name, section := range sections {
-			if len(section) == 0 && nonemptyBlocks[name] {
-				delete(root, name)
-			}
+		if section == nil {
+			return nativeAgentHookPlan{}, nil, errors.New("native hook event section is unavailable")
+		}
+		event := extraHookEvent(opts.Agent, item.kind)
+		items, _ := section[event].([]any)
+		if opts.Agent == "antigravity" {
+			section[event] = append(items, item.handler)
+		} else {
+			section[event] = append(items, map[string]any{"hooks": []any{item.handler}})
 		}
 	}
 	if opts.Agent == "zcode" && !remove && (desired[0] || desired[1]) {
@@ -322,7 +332,7 @@ func extraJSONRegistrations(target string, sections map[string]map[string]any) (
 			if !ok {
 				return nil, fmt.Errorf("native hook event %q must be an array", event)
 			}
-			flat := target == "antigravity" && (event == "PreInvocation" || event == "PostInvocation" || event == "Stop")
+			flat := target == "antigravity" && isAntigravityFlatEvent(event)
 			for groupIndex, raw := range items {
 				group, ok := raw.(map[string]any)
 				if !ok {
@@ -381,7 +391,7 @@ func removeExtraJSONKind(target string, section map[string]any, kind agentHookKi
 		if !ok {
 			continue
 		}
-		flat := target == "antigravity" && (event == "PreInvocation" || event == "PostInvocation" || event == "Stop")
+		flat := target == "antigravity" && isAntigravityFlatEvent(event)
 		kept := make([]any, 0, len(items))
 		for _, raw := range items {
 			group := raw.(map[string]any)
