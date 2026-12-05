@@ -362,7 +362,11 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	titlePrefixDefault := true
 	var previous *githubsync.Config
 	expected := &db.IssueSyncBindingPrecondition{}
-	existing, existingErr := cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
+	var existing db.IssueSyncBinding
+	existingErr := db.ErrNotFound
+	if in.ProjectID != 0 {
+		existing, existingErr = cfg.DB.IssueSyncBindingByProject(ctx, in.ProjectID)
+	}
 	if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
 		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, issueSyncProviderGitHub)
 	}
