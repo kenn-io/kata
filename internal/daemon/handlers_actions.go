@@ -228,7 +228,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				Reason: in.Body.Reason, Actor: actor, ActorSubject: actorSubject,
 				Message: in.Body.Message, Evidence: dbEvidence, IfMatchRev: ifMatchRev,
 				Transcript:     recordedTranscript,
-				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: closeSubjectFingerprint(ctx, idempotencyFingerprint),
+				IdempotencyKey: in.IdempotencyKey, IdempotencyFingerprint: idempotencyFingerprint,
 				DisallowRecurrenceEffects: issueScopeFromContext(ctx) != nil,
 			})
 			if len(events) > 0 {
@@ -462,7 +462,7 @@ func closeIdempotencyResponse(
 	if err := authorizeIssueScopedIssue(ctx, cfg.DB, current); err != nil {
 		return nil, err
 	}
-	if match.Fingerprint != fingerprint && match.Fingerprint != closeSubjectFingerprint(ctx, fingerprint) {
+	if match.Fingerprint != fingerprint || !closeReceiptSubjectMatches(ctx, match.Event.Payload) {
 		return nil, api.NewError(409, "idempotency_mismatch",
 			"idempotency key matched a prior close with a different fingerprint",
 			"use a fresh key or send the exact original close request", nil)
@@ -483,14 +483,15 @@ func closeIdempotencyResponse(
 	return out, nil
 }
 
-// Existing receipts retain their original fingerprint until the idempotency window expires.
-func closeSubjectFingerprint(ctx context.Context, fingerprint string) string {
-	principal, ok := PrincipalFromContext(ctx)
-	if fingerprint == "" || !ok || principal.Kind != PrincipalHost || principal.Subject == "" {
-		return fingerprint
+func closeReceiptSubjectMatches(ctx context.Context, payload string) bool {
+	var event struct {
+		ActorSubject string `json:"actor_subject"`
 	}
-	sum := sha256.Sum256([]byte("close-subject-v1\x00" + fingerprint + "\x00" + principal.Subject))
-	return hex.EncodeToString(sum[:])
+	if err := json.Unmarshal([]byte(payload), &event); err != nil {
+		return false
+	}
+	principal, ok := PrincipalFromContext(ctx)
+	return event.ActorSubject == "" || (ok && principal.Kind == PrincipalHost && principal.Subject == event.ActorSubject)
 }
 
 func scopedCloseRefusal(ctx context.Context, unrestricted, scoped string) string {

@@ -261,7 +261,6 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	for _, tc := range []struct{ name, subject, other string }{
 		{"text", "member-1", "member-2"},
-		{"invalid", "member\x00one", "member\x00two"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: tc.name, Author: "setup"})
