@@ -1323,7 +1323,7 @@
     margin-top: 0;
   }
   :global(.first-run.workspace-empty) {
-    padding-top: 32px;
+    padding-top: 35px;
   }
   :global(.first-run.workspace-empty .kit-empty-state__title) {
     width: min(620px, 100%);
@@ -1348,7 +1348,7 @@
     width: min(620px, 100%);
   }
   .first-run-description {
-    margin: 0 0 8px;
+    margin: 0 0 10px;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
   }
