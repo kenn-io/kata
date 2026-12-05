@@ -3428,12 +3428,14 @@ describe('App', () => {
     const { writes, importWasRefused } = stubFirstRunWrites()
     render(App)
     await screen.findByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
+    expect(screen.getByText('Show me around')).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await waitFor(() => expect(importWasRefused()).toBe(true))
     cleanup()
     render(App)
     await screen.findByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
+    expect(screen.getByText('Show me around')).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await waitFor(() =>
       expect(writes.filter(({ path }) => path.endsWith('/imports'))).toHaveLength(2),
     )
