@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="kata カタ — The issue tracker that runs inside the loop. Local-first issue ledger for coding agents and humans, katatracker.com.">
+  <defs>
+    <radialGradient id="bg-glow" cx="50%" cy="48%" r="58%">
+      <stop offset="0%" stop-color="#171717"/>
+      <stop offset="55%" stop-color="#0e0e0e"/>
+      <stop offset="100%" stop-color="#0a0a0a"/>
+    </radialGradient>
+    <linearGradient id="rule-fade" gradientUnits="userSpaceOnUse" x1="400" y1="0" x2="800" y2="0">
+      <stop offset="0%" stop-color="#303030" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#383838" stop-opacity="1"/>
+      <stop offset="78%" stop-color="#383838" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#303030" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="dot-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="16" cy="16" r="0.9" fill="#ffffff" fill-opacity="0.045"/>
+    </pattern>
+  </defs>
+
+  <style>
+    .mono { font-family: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace; }
+    .wordmark-latin {
+      fill: #ffffff;
+      font-size: 104px;
+      font-weight: 700;
+      letter-spacing: -4.5px;
+    }
+    .wordmark-kana {
+      fill: #8c8c8c;
+      font-size: 54px;
+      font-weight: 400;
+      letter-spacing: 0px;
+    }
+    .tagline {
+      fill: #f0f0f0;
+      font-size: 34px;
+      font-weight: 600;
+      letter-spacing: -1px;
+    }
+    .meta {
+      fill: #a3a3a3;
+      font-size: 20px;
+      font-weight: 400;
+      letter-spacing: 0.2px;
+    }
+    .meta-sep {
+      fill: #5a5a5a;
+    }
+    .corner {
+      fill: #6b6b6b;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 1.6px;
+    }
+    .corner-cmd {
+      fill: #6b6b6b;
+      font-size: 14px;
+      font-weight: 400;
+      letter-spacing: 0.2px;
+    }
+  </style>
+
+  <!-- Base background -->
+  <rect width="1200" height="630" fill="url(#bg-glow)"/>
+  <rect x="28" y="28" width="1144" height="574" fill="url(#dot-grid)"/>
+
+  <!-- Outer architectural frame -->
+  <rect x="28" y="28" width="1144" height="574" fill="none" stroke="#262626" stroke-width="1"/>
+
+  <!-- Corner registration ticks -->
+  <g stroke="#5a5a5a" stroke-width="1.5" fill="none">
+    <path d="M28 46 V28 H46"/>
+    <path d="M1154 28 H1172 V46"/>
+    <path d="M28 584 V602 H46"/>
+    <path d="M1154 602 H1172 V584"/>
+  </g>
+
+  <!-- Outer-wing corner metadata (strictly outside x=285..915 center safe square) -->
+  <text class="mono corner" x="56" y="68">KATA / LEDGER</text>
+  <text class="mono corner" x="1144" y="68" text-anchor="end">SQLITE · UNIX SOCKET</text>
+  <text class="mono corner-cmd" x="56" y="574">$ kata next --unowned</text>
+  <text class="mono corner" x="1144" y="574" text-anchor="end">OPEN SOURCE · MIT</text>
+
+  <!-- Center safe square content (all visual elements strictly inside x=340..860) -->
+  <g id="brand-core">
+    <!-- Brand wordmark: kata カタ -->
+    <text class="mono" x="600" y="242" text-anchor="middle"><tspan class="wordmark-latin">kata</tspan><tspan class="wordmark-kana" dx="18">カタ</tspan></text>
+
+    <!-- Hairline divider -->
+    <line x1="400" y1="292" x2="800" y2="292" stroke="url(#rule-fade)" stroke-width="1.25"/>
+    <line x1="578" y1="292" x2="622" y2="292" stroke="#757575" stroke-width="1.5"/>
+
+    <!-- High-contrast tagline -->
+    <text class="mono tagline" x="600" y="354" text-anchor="middle">The issue tracker that</text>
+    <text class="mono tagline" x="600" y="400" text-anchor="middle">runs inside the loop.</text>
+
+    <!-- Concise metadata + domain strip -->
+    <text class="mono meta" x="600" y="466" text-anchor="middle">local-first <tspan class="meta-sep">·</tspan> katatracker.com</text>
+  </g>
+</svg>

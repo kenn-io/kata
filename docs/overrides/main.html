@@ -9,4 +9,31 @@
       <link rel="alternate" type="text/markdown" href="{{ page.canonical_url[:-1] }}.md">
     {% endif %}
   {% endif %}
+  {% if page and page.title %}
+    {% if config.site_name in page.title %}
+      {% set og_title = page.title %}
+    {% else %}
+      {% set og_title = page.title ~ " — " ~ config.site_name %}
+    {% endif %}
+  {% else %}
+    {% set og_title = config.site_name %}
+  {% endif %}
+  {% set og_description = page.meta.description if page and page.meta and page.meta.description else config.site_description %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="kata">
+  <meta property="og:title" content="{{ og_title }}">
+  <meta property="og:description" content="{{ og_description }}">
+  {% if page and page.canonical_url %}
+    <meta property="og:url" content="{{ page.canonical_url }}">
+  {% endif %}
+  <meta property="og:image" content="https://katatracker.com/assets/og.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="kata カタ — The issue tracker that runs inside the loop. Local-first, katatracker.com.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ og_title }}">
+  <meta name="twitter:description" content="{{ og_description }}">
+  <meta name="twitter:image" content="https://katatracker.com/assets/og.png">
+  <meta name="twitter:image:alt" content="kata カタ — The issue tracker that runs inside the loop. Local-first, katatracker.com.">
 {% endblock %}
