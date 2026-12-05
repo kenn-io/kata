@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="kata カタ — The issue tracker that runs inside the loop. Local-first issue ledger for coding agents and humans, 4ms queries, katatracker.com.">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="kata カタ — The issue tracker that runs inside the loop. Local-first issue ledger for coding agents and humans, katatracker.com.">
   <defs>
     <radialGradient id="bg-glow" cx="50%" cy="48%" r="58%">
       <stop offset="0%" stop-color="#171717"/>
@@ -94,6 +94,6 @@
     <text class="mono tagline" x="600" y="400" text-anchor="middle">runs inside the loop.</text>
 
     <!-- Concise metadata + domain strip -->
-    <text class="mono meta" x="600" y="466" text-anchor="middle">local-first <tspan class="meta-sep">·</tspan> 4ms <tspan class="meta-sep">·</tspan> katatracker.com</text>
+    <text class="mono meta" x="600" y="466" text-anchor="middle">local-first <tspan class="meta-sep">·</tspan> katatracker.com</text>
   </g>
 </svg>
