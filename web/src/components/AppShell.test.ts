@@ -2206,6 +2206,7 @@ describe('AppShell', () => {
     rejectImport(new Error('GitHub sync failed'))
     expect(await screen.findByRole('button', { name: 'Retry GitHub import' })).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('GitHub sync failed')
+    expect(screen.queryByText(/gh auth login/)).toBeNull()
   })
 
   test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
