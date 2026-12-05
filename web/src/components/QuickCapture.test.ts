@@ -1,6 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { tick } from 'svelte'
 
 import QuickCapture from './QuickCapture.svelte'
 
@@ -17,38 +16,12 @@ describe('QuickCapture', () => {
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(input.value).toBe('  Renew passport  ')
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith('Renew passport'))
   })
-
-  it.each(['resolve', 'reject'])(
-    'keeps a new draft when an old submit %ss after the fence',
-    async (outcome) => {
-      let finish!: () => void
-      const onSubmit = vi.fn(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            finish = () => (outcome === 'resolve' ? resolve() : reject(new Error('Old failure')))
-          }),
-      )
-      const onClose = vi.fn()
-      const view = render(QuickCapture, {
-        props: { open: true, inline: true, draftFenceGeneration: 0, onClose, onSubmit },
-      })
-      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-      await fireEvent.input(input, { target: { value: 'Old draft' } })
-      await fireEvent.keyDown(input, { key: 'Enter' })
-      await view.rerender({ draftFenceGeneration: 1 })
-      await fireEvent.input(input, { target: { value: 'New draft' } })
-      finish()
-      await tick()
-      expect(input.value).toBe('New draft')
-      expect(onClose).not.toHaveBeenCalled()
-      expect(screen.queryByRole('alert')).toBeNull()
-    },
-  )
 
   it('keeps modal submission behavior when authority changes', async () => {
     let finish!: () => void

@@ -238,6 +238,7 @@ describe('normalizeKataUISnapshot', () => {
         uid: 'project-example',
         name: 'example-project',
         open_count: 4,
+        closed_count: 0,
         metadata: { area: 'Personal' },
       }),
     ])

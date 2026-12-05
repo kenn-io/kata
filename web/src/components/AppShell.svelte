@@ -595,64 +595,21 @@
     graphSize = null
   })
 
-  let tourPending = $state(false)
-  let tourStorageKey = $derived(
-    `kata.getting-started.v1:${JSON.stringify([activeDaemonID ?? 'direct', snapshot.origin])}`,
+  let firstRun = $derived(
+    viewName === 'inbox' &&
+      !writeBlockedReason &&
+      !scopedAuthority &&
+      !loading &&
+      projection.projects.every((project) => project.open_count + project.closed_count === 0),
   )
-  $effect(() => {
-    try {
-      tourPending = localStorage.getItem(tourStorageKey) === 'pending'
-    } catch {
-      tourPending = false
-    }
-  })
-
-  let firstRunOpen = $state(false)
-  let firstRunCaptureError = $state(false)
-  $effect(() => {
-    void draftFenceGeneration
-    firstRunOpen = false
-    firstRunCaptureError = false
-  })
 
   async function writeFirstTask(title: string): Promise<void> {
-    firstRunOpen = true
-    firstRunCaptureError = false
-    const generation = draftFenceGeneration
-    try {
-      if (!inboxProject) await onCreateProject('Inbox', true)
-      if (generation !== draftFenceGeneration) return
-      await onCreateIssue(title)
-    } catch (error) {
-      if (generation === draftFenceGeneration) firstRunCaptureError = true
-      throw error
-    }
+    if (!inboxProject) await onCreateProject('Inbox', true)
+    await onCreateIssue(title)
   }
 
-  async function showAround(): Promise<void> {
-    firstRunCaptureError = false
-    firstRunOpen = true
-    const key = tourStorageKey
-    const generation = draftFenceGeneration
-    tourPending = true
-    try {
-      localStorage.setItem(key, 'pending')
-    } catch {
-      // The tour remains retryable while this page is open.
-    }
-    try {
-      await onShowAround()
-      if (generation !== draftFenceGeneration || key !== tourStorageKey) return
-      try {
-        localStorage.removeItem(key)
-      } catch {
-        // Stable request keys keep a later retry safe.
-      }
-      tourPending = false
-      firstRunOpen = false
-    } catch {
-      // The mutation message reports the failure and the panel stays available for retry.
-    }
+  function showAround(): void {
+    void onShowAround().catch(() => {})
   }
 
   function beginNewTask(): void {
@@ -839,15 +796,10 @@
         inline
         disabled={mutationPending}
         {draftFenceGeneration}
-        onClose={() => (firstRunOpen = false)}
+        onClose={() => {}}
         onSubmit={writeFirstTask}
       />
-      <Button
-        size="sm"
-        label="Show me around"
-        disabled={mutationPending}
-        onclick={() => void showAround()}
-      />
+      <Button size="sm" label="Show me around" disabled={mutationPending} onclick={showAround} />
       <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
     </div>
   </EmptyState>
@@ -991,7 +943,7 @@
       {/if}
     </div>
     <div class="kata-main">
-      {#if mutationMessage && !captureOpen && !(firstRunCaptureError && firstRunOpen && viewName === 'inbox') && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
+      {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
         <p class="mutation-message" role="alert">{mutationMessage}</p>
       {/if}
       {#snippet daemonSettings(part: 'general' | 'backups')}
@@ -1135,14 +1087,6 @@
         />
       {/snippet}
       {#snippet projectRecurrences()}
-        {#if viewName === 'inbox' && tourPending && !writeBlockedReason && !scopedAuthority}
-          <Button
-            size="sm"
-            label="Show me around"
-            disabled={mutationPending}
-            onclick={() => void showAround()}
-          />
-        {/if}
         {@render projectSync()}
         {#if selectedProject && !scopedAuthority}
           {#key selectedProject.uid}
@@ -1189,11 +1133,7 @@
             }
           : undefined}
         onOpenGraph={(issue: KataTaskSummary) => openGraph(issue.uid)}
-        empty={viewName === 'inbox' &&
-        !writeBlockedReason &&
-        !scopedAuthority &&
-        (!loading || firstRunOpen) &&
-        currentView.groups.every((group) => group.issues.length === 0)
+        empty={firstRun
           ? emptyInbox
           : !loading && projection.projects.length === 0
             ? noProjects

@@ -64,26 +64,22 @@
     lastDraftFenceGeneration = nextGeneration
     title = ''
     pending = false
-    if (inline) error = null
   })
 
   async function submit(): Promise<void> {
     const value = title.trim()
     if (!value || pending || disabled || !projectReady) return
-    const generation = draftFenceGeneration
     pending = true
     error = null
     try {
       if (projects) await onSubmit(value, effectiveProjectUID)
       else await onSubmit(value)
-      if (inline && generation !== draftFenceGeneration) return
       title = ''
       onClose()
     } catch (err) {
-      if (!inline || generation === draftFenceGeneration)
-        error = err instanceof Error ? err.message : 'Could not create task.'
+      error = err instanceof Error ? err.message : 'Could not create task.'
     } finally {
-      if (!inline || generation === draftFenceGeneration) pending = false
+      pending = false
     }
   }
 
@@ -127,7 +123,7 @@
         disabled={disabled || pending || title.trim().length === 0}
       />
     {/if}
-    {#if error}<p class="capture-error" role="alert">{error}</p>{/if}
+    {#if error && !inline}<p class="capture-error" role="alert">{error}</p>{/if}
     {#if projects}
       <div class="project-row">
         <span>Project</span>

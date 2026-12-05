@@ -2173,6 +2173,7 @@ describe('AppShell', () => {
     const empty = snapshot()
     empty.collection = []
     empty.catalog[0]!.project.metadata.role = 'inbox'
+    empty.catalog[0]!.stats!.Open = 0
     const onCreateProject = vi.fn(async () => ({ changed: true }))
     const onCreateIssue = vi.fn(async () => {})
     render(AppShell, {
@@ -2198,18 +2199,15 @@ describe('AppShell', () => {
     expect(onCreateProject).not.toHaveBeenCalled()
   })
 
-  test('stops first task capture when authority changes during project creation', async () => {
+  test('keeps a refused first task and retries in the created Inbox project', async () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
-    let finish!: () => void
-    const onCreateProject = vi.fn(
-      () =>
-        new Promise<{ changed: boolean }>((resolve) => {
-          finish = () => resolve({ changed: true })
-        }),
-    )
-    const onCreateIssue = vi.fn(async () => {})
+    const onCreateProject = vi.fn(async () => ({ changed: true }))
+    const onCreateIssue = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Task refused'))
+      .mockResolvedValueOnce(undefined)
     const view = render(AppShell, {
       props: {
         route: {
@@ -2227,12 +2225,67 @@ describe('AppShell', () => {
       },
     })
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Old task' } })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await view.rerender({ draftFenceGeneration: 1 })
-    finish()
-    await waitFor(() => expect(input.value).toBe(''))
-    expect(onCreateIssue).not.toHaveBeenCalled()
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(1))
+    const created = snapshot()
+    created.collection = []
+    created.catalog[0]!.stats!.Open = 0
+    created.catalog[0]!.project.metadata.role = 'inbox'
+    await view.rerender({ snapshot: created, mutationMessage: 'Task refused' })
+    expect(input.value).toBe('Renew passport')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
+    expect(onCreateProject).toHaveBeenCalledTimes(1)
+  })
+
+  test('keeps the project prompt for a read-only empty workspace', () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    empty.capabilities.writable = false
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps({ canMutate: false, readOnly: true }),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByText('No projects yet')).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+  })
+
+  test('does not show first-run capture when a project has closed tasks', () => {
+    const current = snapshot()
+    current.collection = []
+    current.catalog[0]!.stats!.Open = 0
+    current.catalog[0]!.stats!.Closed = 1
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+    expect(screen.getByText('No tasks')).toBeTruthy()
   })
 
   test('distinguishes empty projects from empty tasks and keeps refused capture closed', async () => {

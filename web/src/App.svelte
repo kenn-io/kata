@@ -27,6 +27,7 @@
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
     initProject,
+    importIssues,
     health,
     listTokens,
     moveIssue as moveIssueRequest,
@@ -614,35 +615,40 @@
   }
 
   async function createGettingStarted(): Promise<void> {
-    const generation = draftFenceGeneration
     const accepted = await runMutation({}, async (context) => {
       const project = await initProject(context.body({ name: 'Getting started' }, requestActor))
       if (project.status !== 200) return project
-      const lessons = [
-        {
-          title: 'Move a task to Today',
-          body: "Open this task, choose Scheduled in its properties, and pick today's date. It will appear under Today.",
-        },
-        {
-          title: 'Hand a task to your coding agent',
-          body: "With a coding agent that works with Kata installed, give it this task's ID from the header and ask it to work on the task. Once it claims the task, Owner shows who has it.",
-        },
-      ]
-      for (const [index, lesson] of lessons.entries()) {
-        if (generation !== draftFenceGeneration) throw new Error('Authority changed.')
-        const result = await createIssueRequest(
-          { projectId: String(project.data.project.id) },
-          context.body(lesson, requestActor),
+      const timestamp = new Date().toISOString()
+      return importIssues(
+        { projectId: project.data.project.id },
+        context.body(
           {
-            headers: {
-              'Idempotency-Key': `getting-started-${project.data.project.uid}-${index + 1}`,
-              'X-Kata-Surface': 'web',
-            },
+            actor: requestActor,
+            source: 'kata-web-getting-started',
+            items: [
+              {
+                external_id: 'move-to-today',
+                title: 'Move a task to Today',
+                body: "Open this task, choose Scheduled in its properties, and pick today's date. It will appear under Today.",
+                author: requestActor,
+                status: 'open',
+                created_at: timestamp,
+                updated_at: timestamp,
+              },
+              {
+                external_id: 'hand-to-agent',
+                title: 'Hand a task to your coding agent',
+                body: "With a coding agent that works with Kata installed, give it this task's ID from the header and ask it to work on the task. Once it claims the task, Owner shows who has it.",
+                author: requestActor,
+                status: 'open',
+                created_at: timestamp,
+                updated_at: timestamp,
+              },
+            ],
           },
-        )
-        if (result.status < 200 || result.status >= 300) return result
-      }
-      return project
+          requestActor,
+        ),
+      )
     })
     if (!accepted)
       throw new Error(mutationMessage(mutationState) ?? 'Could not create getting started tasks.')

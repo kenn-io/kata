@@ -3343,8 +3343,7 @@ describe('App', () => {
     current.catalog = []
     current.collection = []
     const writes: { path: string; body: Record<string, unknown>; key: string | null }[] = []
-    let secondRefused = false
-    const savedKeys = new Set<string>()
+    let importRefused = false
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3365,35 +3364,35 @@ describe('App', () => {
             project.metadata.role = 'inbox'
             return Response.json({ changed: true, project })
           }
-          if (path.endsWith('/issues')) {
-            if (
-              flow === 'getting started' &&
-              body.title === 'Hand a task to your coding agent' &&
-              !secondRefused
-            ) {
-              secondRefused = true
+          if (path.endsWith('/imports')) {
+            if (!importRefused) {
+              importRefused = true
               return Response.json(
                 { error: { code: 'validation', message: 'Try again' } },
                 { status: 422 },
               )
             }
-            if (flow === 'getting started') {
-              const key = request.headers.get('Idempotency-Key')!
-              if (!savedKeys.has(key)) {
-                savedKeys.add(key)
-                if (typeof body.title !== 'string') throw new Error('Expected a task title')
-                current.collection.push({
-                  ...issue,
-                  uid: `lesson-${savedKeys.size}`,
-                  title: body.title,
-                })
-              }
-            }
-            if (flow === 'first task') {
-              if (typeof body.title !== 'string') throw new Error('Expected a task title')
-              issue.title = body.title
-              current.collection = [issue]
-            }
+            if (!Array.isArray(body.items)) throw new Error('Expected lesson items')
+            current.collection = body.items.map((item: unknown, index: number) => {
+              if (!isRecord(item) || typeof item.title !== 'string')
+                throw new Error('Expected a lesson title')
+              return { ...issue, uid: `lesson-${index}`, title: item.title }
+            })
+            current.catalog[0]!.stats.Open = 2
+            return Response.json({
+              source: body.source,
+              created: 2,
+              updated: 0,
+              unchanged: 0,
+              errors: [],
+              items: [],
+            })
+          }
+          if (path.endsWith('/issues')) {
+            if (typeof body.title !== 'string') throw new Error('Expected a task title')
+            issue.title = body.title
+            current.collection = [issue]
+            current.catalog[0]!.stats.Open = 1
             return Response.json({ issue }, { status: 201 })
           }
         }
@@ -3414,34 +3413,38 @@ describe('App', () => {
       expect(writes[2]!.body.title).toBe('Renew passport')
       expect(await screen.findByText('Renew passport')).toBeTruthy()
     } else {
+      const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('Storage unavailable')
+      })
       await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
-      await waitFor(() => expect(secondRefused).toBe(true))
-      await waitFor(() =>
-        expect(
-          screen.getByRole<HTMLButtonElement>('button', { name: 'Show me around' }).disabled,
-        ).toBe(false),
-      )
+      await waitFor(() => expect(importRefused).toBe(true))
+      await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(1))
       cleanup()
       render(App)
-      expect(await screen.findByText('Move a task to Today')).toBeTruthy()
+      await screen.findByRole('textbox', { name: 'Quick capture' })
       await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
       await waitFor(() =>
-        expect(writes.filter(({ path }) => path.endsWith('/issues')).length).toBe(4),
+        expect(writes.filter(({ path }) => path.endsWith('/imports'))).toHaveLength(2),
       )
-      const lessons = writes.filter(({ path }) => path.endsWith('/issues'))
-      expect(lessons.map(({ key }) => key)).toEqual([
-        lessons[2]!.key,
-        lessons[3]!.key,
-        lessons[0]!.key,
-        lessons[1]!.key,
+      expect(await screen.findByText('Move a task to Today')).toBeTruthy()
+      expect(await screen.findByText('Hand a task to your coding agent')).toBeTruthy()
+      const imports = writes.filter(({ path }) => path.endsWith('/imports'))
+      expect(imports[1]!.body.source).toBe('kata-web-getting-started')
+      expect(imports[1]!.body.actor).toBe('kata-web')
+      expect(imports[1]!.body.items).toEqual([
+        expect.objectContaining({
+          external_id: 'move-to-today',
+          status: 'open',
+          author: 'kata-web',
+        }),
+        expect.objectContaining({
+          external_id: 'hand-to-agent',
+          status: 'open',
+          author: 'kata-web',
+        }),
       ])
-      expect(lessons[0]!.body.body).toContain('Scheduled')
-      expect(lessons[1]!.body.body).toContain('Owner')
-      expect(savedKeys.size).toBe(2)
       expect(current.collection).toHaveLength(2)
-      await waitFor(() =>
-        expect(screen.queryByRole('button', { name: 'Show me around' })).toBeNull(),
-      )
+      storage.mockRestore()
     }
   })
 

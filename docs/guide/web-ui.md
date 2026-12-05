@@ -61,7 +61,9 @@ The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open
   task uses the choice you make there. The designated
   [Inbox project](../reference/metadata.md#project-inbox-designation) is the
   initial choice. With no projects, **New task** asks you to create one, makes
-  it Inbox, and opens task capture. On an empty Inbox, type a task and press Enter to save it in a new Inbox project, or choose **Show me around** to add a Getting started project.
+  it Inbox, and opens task capture. On an empty Inbox, type a task and press
+  Enter to save it in an Inbox project, or choose **Show me around** to add a
+  Getting started project.
   This is separate from `kata inbox`,
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
