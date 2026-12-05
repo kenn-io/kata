@@ -2331,6 +2331,12 @@ parent is open. A native job whose parent or progress cannot be read shows
 **unavailable**. Kata reads an adapter cron expression in its own `TZ=` or
 `CRON_TZ=` zone when it has one, and an `@every` expression shows no time.
 
+Adapter cron previews are **unavailable** when the effective timezone is
+`Local` or unspecified because the adapter's execution timezone is unknown. An
+embedded timezone directive takes precedence.
+
+See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availability.
+
 | Key | Cron lists and details |
 | --- | --- |
 | `j` / `k` | Move through records or every line of a detail. |
@@ -2781,7 +2787,8 @@ and revoke the token during teardown.
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
 evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents and retry semantics.
+their own work. See [Cron](cron.md) for bounded documents, retry semantics, and
+[saved job previews](cron.md#preview-saved-jobs).
 For common native child jobs and adapter prompt jobs, use
 [typed creation flags](cron.md#create-with-typed-flags) instead of a JSON file.
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
@@ -2793,6 +2800,7 @@ kata cron job create --uid <job-uid> --file job.json --json
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
 kata cron job inputs <job-uid> --json
+kata cron job next <job-uid> --count 5 --json
 kata cron job edit <job-uid>
 kata cron workflow edit <workflow-uid>
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
