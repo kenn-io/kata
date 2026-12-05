@@ -613,7 +613,7 @@
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&
-      ((!loading && (workspaceEmpty || emptyInbox)) || firstDraft.trim() !== ''),
+      ((!loading && emptyInbox) || firstDraft.trim() !== ''),
   )
   let lastFirstDraftFence: number | undefined
   $effect(() => {

@@ -2312,7 +2312,8 @@ describe('AppShell', () => {
 
   test('does not offer capture for a filtered empty Inbox', () => {
     const current = snapshot()
-    current.collection[0]!.metadata = { scheduled_on: '2999-01-01' }
+    current.collection = []
+    current.catalog[0]!.stats!.Open = 0
     const route = inboxRoute()
     if (route.kind !== 'kata') throw new Error('Expected a Kata route')
     route.filters.owner = ['someone']
