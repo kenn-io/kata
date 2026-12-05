@@ -2236,7 +2236,7 @@ describe('AppShell', () => {
       },
     })
     const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
-    expect(field.placeholder).toBe('owner/repo')
+    expect(field.placeholder).toBe('dana/site')
     expect(
       screen.getByText('Uses your GitHub CLI sign-in; the Inbox shows the open ones'),
     ).toBeTruthy()

@@ -899,7 +899,7 @@
                 >
                   <input
                     aria-label="GitHub repository"
-                    placeholder="owner/repo"
+                    placeholder="dana/site"
                     bind:value={githubRepository}
                     disabled={mutationPending}
                   />
