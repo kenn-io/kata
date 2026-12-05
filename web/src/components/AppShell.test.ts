@@ -2211,6 +2211,7 @@ describe('AppShell', () => {
 
   test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
     const empty = snapshot()
+    empty.catalog = []
     empty.collection = []
     const onImportGitHub = vi
       .fn()
@@ -2236,6 +2237,9 @@ describe('AppShell', () => {
       },
     })
     const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
+    const options = screen.getByText('Show me around').closest('.first-run-options')
+    expect(options).not.toBeNull()
+    expect(options?.contains(field)).toBe(true)
     expect(field.placeholder).toBe('dana/site')
     expect(
       screen.getByText('Uses your GitHub CLI sign-in; the Inbox shows the open ones'),
