@@ -904,3 +904,54 @@ func TestMCPCoordinationWaitCapsConcurrentPolls(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPCoordinationWaitAnyMatchesPastStalledSlots(t *testing.T) {
+	for _, timeout := range []int{2, 10} {
+		t.Run(fmt.Sprintf("timeout=%ds", timeout), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				refs := []string{"aaa1", "aaa2", "aaa3", "aaa4", "bbb5"}
+				var inFlight atomic.Int64
+				var peak atomic.Int64
+				var stalledTimeouts atomic.Int64
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/projects" {
+						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+						return
+					}
+					cur := inFlight.Add(1)
+					for {
+						prev := peak.Load()
+						if cur <= prev || peak.CompareAndSwap(prev, cur) {
+							break
+						}
+					}
+					defer inFlight.Add(-1)
+					ref := strings.TrimPrefix(r.URL.Path, "/api/v1/projects/1/issues/")
+					if strings.HasPrefix(ref, "aaa") {
+						<-r.Context().Done()
+						stalledTimeouts.Add(1)
+						return
+					}
+					issue := issueJSON(1, "spoke-project", ref)
+					if stalledTimeouts.Load() > 0 {
+						issue["metadata"] = map[string]any{"work.attention": "stuck"}
+					}
+					writeJSON(w, map[string]any{"issue": issue})
+				}))
+				client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+				require.NoError(t, err)
+				session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
+				out := callAdministrationTool(t, session, "kata_wait", map[string]any{
+					"refs": refs, "until": "attention", "any": true, "timeout_seconds": timeout,
+				})
+				require.Equal(t, "matched", out["reason"])
+				require.Equal(t, int64(maxWaitConcurrentPolls), peak.Load())
+				require.GreaterOrEqual(t, stalledTimeouts.Load(), int64(1))
+				states := out["states"].([]any)
+				require.Len(t, states, 1)
+				require.Equal(t, "spoke-project#bbb5", states[0].(map[string]any)["ref"])
+			})
+		})
+	}
+}

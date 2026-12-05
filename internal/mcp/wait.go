@@ -20,9 +20,14 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-// maxWaitConcurrentPolls caps simultaneous daemon reads per wait call so
-// multi-ref waits cannot fan out into a request storm.
-const maxWaitConcurrentPolls = 4
+const (
+	// maxWaitConcurrentPolls caps simultaneous daemon reads per wait call so
+	// multi-ref waits cannot fan out into a request storm.
+	maxWaitConcurrentPolls = 4
+	// waitSinglePollTimeout bounds one poll attempt so stalled reads release
+	// concurrency slots for other watched issues before the wait deadline.
+	waitSinglePollTimeout = 5 * time.Second
+)
 
 type waitTarget struct {
 	uid       string
@@ -79,6 +84,7 @@ func (h toolHandlers) waitStatus(parent, ctx context.Context, input WaitInput, s
 	var epoch atomic.Uint64
 	defer func() { cancel(); workers.Wait() }()
 	results := make(chan result, len(input.Refs))
+	bounded := len(input.Refs) > maxWaitConcurrentPolls
 	sem := make(chan struct{}, min(len(input.Refs), maxWaitConcurrentPolls))
 	for i, ref := range input.Refs {
 		workers.Go(func() {
@@ -87,7 +93,7 @@ func (h toolHandlers) waitStatus(parent, ctx context.Context, input WaitInput, s
 			for {
 				generation := epoch.Load()
 				var err error
-				target, err = h.pollWaitTargetBounded(pollCtx, sem, ref, target, "", status, "")
+				target, err = h.pollWaitTargetBounded(pollCtx, sem, bounded, ref, target, "", status, "")
 				if err == nil {
 					failures = 0
 				} else if !permanentWaitError(err) {
@@ -175,6 +181,7 @@ func (h toolHandlers) waitUntil(parent, ctx context.Context, input WaitInput, un
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait() }()
 	results := make(chan result, len(input.Refs))
+	bounded := len(input.Refs) > maxWaitConcurrentPolls
 	sem := make(chan struct{}, min(len(input.Refs), maxWaitConcurrentPolls))
 	for i, ref := range input.Refs {
 		workers.Go(func() {
@@ -182,7 +189,7 @@ func (h toolHandlers) waitUntil(parent, ctx context.Context, input WaitInput, un
 			var failures int
 			for {
 				var err error
-				target, err = h.pollWaitTargetBounded(pollCtx, sem, ref, target, until, "", recipient)
+				target, err = h.pollWaitTargetBounded(pollCtx, sem, bounded, ref, target, until, "", recipient)
 				if err == nil {
 					failures = 0
 				} else if !permanentWaitError(err) {
@@ -287,14 +294,28 @@ func permanentWaitError(err error) bool {
 	return !network
 }
 
-func (h toolHandlers) pollWaitTargetBounded(ctx context.Context, sem chan struct{}, raw string, target waitTarget, until, status, explicitRecipient string) (waitTarget, error) {
+func waitReadTimeout(ctx context.Context, bounded bool) time.Duration {
+	timeout := waitSinglePollTimeout
+	if bounded {
+		if deadline, ok := ctx.Deadline(); ok {
+			if half := time.Until(deadline) / 2; half < timeout {
+				timeout = max(250*time.Millisecond, half)
+			}
+		}
+	}
+	return timeout
+}
+
+func (h toolHandlers) pollWaitTargetBounded(ctx context.Context, sem chan struct{}, bounded bool, raw string, target waitTarget, until, status, explicitRecipient string) (waitTarget, error) {
 	select {
 	case sem <- struct{}{}:
 	case <-ctx.Done():
 		return target, ctx.Err()
 	}
 	defer func() { <-sem }()
-	return h.pollWaitTarget(ctx, raw, target, until, status, explicitRecipient)
+	readCtx, cancel := context.WithTimeout(ctx, waitReadTimeout(ctx, bounded))
+	defer cancel()
+	return h.pollWaitTarget(readCtx, raw, target, until, status, explicitRecipient)
 }
 
 func (h toolHandlers) pollWaitTarget(ctx context.Context, raw string, target waitTarget, until, status, explicitRecipient string) (waitTarget, error) {
