@@ -688,7 +688,10 @@ its `action.workflow_uid` or by `workflow_uid` in the observation, including
 workflow-only runs. Only a reference to the current version 1 notify definition
 is exempt from the job execution rule; a notify job with a workflow reference
 must still satisfy the workflow rule. A non-current job definition reference
-counts as execution.
+counts as execution. Use `GET .../cron/capabilities`, `GET .../cron/jobs`,
+`GET .../cron/workflows`, and the `job show`, `job inputs`, `workflow show`,
+`run show`, and `run observe` commands/routes as the source of truth before
+launching work.
 
 `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
 Under `none` or `owned`, a fresh observation that references a job or workflow
@@ -706,7 +709,19 @@ update never authorizes another execution. Policy uses the current binding
 and stored creator at check time; federation adoption can change the stored creator between checks.
 This cooperative adapter contract does not control an external process or a
 writer sending observations directly to the owning hub. Older adapters that
-launch before reporting must be updated to honor it.
+launch before reporting must be updated to honor it. Pause is a live admission
+check: after reading a job, re-read it before each scheduled occurrence and
+skip occurrences at or before the effective pause cutoff. Consume project/job
+pause controls and run/cancel requests, retrying with the same request or run
+UID after an uncertain response and matching each answer to the accepted
+request. Retry evidence updates with the same run UID; continue reporting
+successful completion while a job is paused.
+
+Upgrade the daemon and adapter in that order, then verify capabilities before
+enabling jobs. Project merge does not merge cron definitions, schedules, local
+activation, or run ownership; migrate those explicitly. A successful `running`
+observation is the admission record, but it never replaces the adapter's own
+process, scheduler, or completion reporting.
 
 Each adapter owns its local activation, scheduler, overlap and catchup handling, checkout and secret mappings, process lifecycle, and conversation recovery. A second adapter can independently execute the same occurrence. Each execution keeps a separate run UID, and no shared observation reserves the issue or occurrence.
 

@@ -1,10 +1,10 @@
 package daemon
 
 func registerTaskOperationPolicies(policies map[string]HostOperationPolicy) {
-	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskRead, Capability: hostCapabilityRead}, "getCronCapabilities", "showCronRun", "listCronRuns")
-	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true}, "observeCronRun")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskRead, Capability: hostCapabilityRead}, "listCronRequests", "getCronCapabilities", "showCronRun", "listCronRuns")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true}, "requestCronJobRun", "requestCronRunCancel", "observeCronRun", "pauseCronProject", "resumeCronProject")
 	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskRead, Capability: hostCapabilityRead}, "showCronJob", "getCronJobInputs", "listCronJobs", "showCronWorkflow", "listCronWorkflows", "listCronJobVersions", "listCronWorkflowVersions")
-	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true}, "createCronJob", "replaceCronJob", "archiveCronJob", "restoreCronJob", "createCronWorkflow", "replaceCronWorkflow", "archiveCronWorkflow", "restoreCronWorkflow")
+	registerHostOperations(policies, HostOperationPolicy{Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true}, "createCronJob", "replaceCronJob", "archiveCronJob", "restoreCronJob", "pauseCronJob", "resumeCronJob", "createCronWorkflow", "replaceCronWorkflow", "archiveCronWorkflow", "restoreCronWorkflow")
 
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTaskRead, Capability: hostCapabilityRead,
@@ -14,15 +14,13 @@ func registerTaskOperationPolicies(policies map[string]HostOperationPolicy) {
 		"digestProject", "getIssueLeaseStatus", "readUISnapshot", "readUIReferences",
 		"resolveUIIssueReference", "readUILaunchTarget")
 
-	// MCP Events subscriptions are daemon-owned delivery state, not project
-	// data. Delivery re-authorizes with the read policy of pollEvents.
-	registerHostOperations(policies, HostOperationPolicy{
-		Kind: hostOperationTaskRead, Capability: hostCapabilityRead,
-	}, "mcpEventsList", "mcpEventsSubscribe", "mcpEventsUnsubscribe", "mcpEventSubscriptions")
-
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTaskRead, Capability: hostCapabilityRead, LongLived: true,
 	}, "streamEvents")
+
+	registerHostOperations(policies, HostOperationPolicy{
+		Kind: hostOperationTaskRead, Capability: hostCapabilityRead,
+	}, "mcpEventsList", "mcpEventsSubscribe", "mcpEventsUnsubscribe", "mcpEventSubscriptions")
 
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true,
