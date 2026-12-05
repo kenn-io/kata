@@ -35,3 +35,33 @@ test('light mode keeps the selected row filled', async ({ page, kata }) => {
   })
   await expect(page.locator('.kata-nav button.active')).toHaveCSS('background-color', inset)
 })
+
+test('selected and focused task IDs match the row fill', async ({ page, kata }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, { title: 'Example task' })
+  await page.goto(`${kata.origin}/kata?view=all-open&issue=${issue.uid}`)
+
+  const row = page.locator('.row.selected')
+  const frame = row.locator('..')
+  const id = frame.locator('.id-hover')
+  await row.hover({ position: { x: 60, y: 18 } })
+  await expect(id).toHaveCSS(
+    'background-color',
+    await row.evaluate((element) => getComputedStyle(element).backgroundColor),
+  )
+
+  await page.keyboard.press('Tab')
+  await row.focus()
+  await expect(row).toBeFocused()
+  expect(await row.evaluate((element) => element.matches(':focus-visible'))).toBe(true)
+  const focusFill = await row.evaluate((element) => {
+    const probe = document.createElement('span')
+    probe.style.background = 'color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface))'
+    element.appendChild(probe)
+    const color = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return color
+  })
+  await expect(id).toHaveCSS('background-color', focusFill)
+})
