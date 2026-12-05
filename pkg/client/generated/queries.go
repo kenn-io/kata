@@ -203,6 +203,15 @@ func (l ListCronRunsQuery) Validate() error {
 	return errors
 }
 
+type GetCronRunStatsQuery struct {
+	JobUID      *string `json:"job_uid,omitempty"`
+	WorkflowUID *string `json:"workflow_uid,omitempty"`
+	Since       *string `json:"since,omitempty"`
+	Until       *string `json:"until,omitempty"`
+	Bucket      *string `json:"bucket,omitempty"`
+	Timezone    *string `json:"timezone,omitempty"`
+}
+
 type ListCronWorkflowsQuery struct {
 	IncludeDeleted *bool `json:"include_deleted,omitempty"`
 }

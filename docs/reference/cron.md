@@ -519,7 +519,7 @@ Cron workflows store reusable adapter steps. Execution jobs and workflows need a
 
 ## Capabilities
 
-Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, and `cron_run_skipped_v1`, covering runs recorded with status `skipped`. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run; a daemon without it, such as one older than API 0.89.0, refuses skipped runs. On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
+Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, and `cron_run_skipped_v1`, covering runs recorded with status `skipped`. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run; a daemon without it, such as one older than API 0.90.0, refuses skipped runs. On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
 The response also includes daemon-local `execution` policy:
 
@@ -591,6 +591,33 @@ Kata 0.19.0 advertised both `cron_v1` and `cron_notify_children_v1`, while Kata 
 - Check existing expressions before upgrading. Kata now rejects steps as large as their field's span. Use `@daily` instead of an hourly `*/24` step, or `@hourly` instead of a minute `*/60` step.
 
 Stored definitions and events stay unchanged, and deleting a cron job does not remove its retained history or the project's cron capability requirement. For the expression rules, see [Cron triggers](#triggers).
+
+## Run statistics
+
+Use `kata cron run stats --since 30d --bucket day --timezone America/New_York --json` to summarize retained runs. Filter by `--job-uid` or `--workflow-uid`, but not both. `--since` accepts an RFC 3339 instant or a duration such as `30d` or `24h`; a day suffix accepts one signed decimal quantity, not mixed units such as `1h1d`. `--until` accepts an RFC 3339 instant. Relative `--since` durations count back from `--until`, or from now when omitted. The default window is the 30 days ending at `until` or now. The maximum span is 366 days, with an inclusive start and exclusive end. Window endpoints must be representable as UTC RFC 3339 timestamps. Timezones must be named IANA zones; `Local` is not accepted.
+
+The response counts every status. Success rate is succeeded divided by succeeded plus failed, rounded to four decimal places, or null when neither exists. Durations cover succeeded and failed runs with start and end times; min, median, p95 and max use seconds and nearest-rank percentiles. A failure streak skips running, cancelled, unknown and skipped runs and stops at a success. Last success and failure are the maximum end instant, falling back to start, then creation, for each run. The streak covers the reported window and follows finish order, with ties ordered by later start, then UID. Running, cancelled, unknown and skipped runs do not enter the success rate or failure streak, so those figures alone do not show unfinished, unknown or skipped runs. A skipped run has no start, so it also does not enter the duration statistics, and it is windowed and bucketed by creation. Day buckets group start instants, or creation when a start was not recorded, in the requested IANA time zone, default UTC, and appear newest first; they omit empty days and zero status counts.
+
+The response contains `project_uid`, optional `job_uid` or `workflow_uid`, `window.since` and `window.until`, `scanned`, `truncated`, `by_status`, `success_rate`, `duration_seconds`, `last_succeeded_at`, `last_failed_at` and `consecutive_failures`. The duration object contains `count`, `min`, `median`, `p95` and `max`, or is null when no run qualifies. Last timestamps are null when no matching run exists. With `bucket=day`, `buckets` contains objects with `date`, `by_status` and nullable `median_duration_seconds`; an empty result has an empty array. Without day buckets, `buckets` is omitted.
+
+For example:
+
+```json
+{
+  "project_uid": "01J00000000000000000000001",
+  "window": {"since": "2026-11-10T00:00:00Z", "until": "2026-11-11T00:00:00Z"},
+  "scanned": 1, "truncated": false,
+  "by_status": {"running": 0, "succeeded": 1, "failed": 0, "cancelled": 0, "unknown": 0, "skipped": 0},
+  "success_rate": 1, "duration_seconds": null,
+  "last_succeeded_at": "2026-11-10T12:00:00Z", "last_failed_at": null,
+  "consecutive_failures": 0,
+  "buckets": [{"date": "2026-11-10", "by_status": {"succeeded": 1}, "median_duration_seconds": null}]
+}
+```
+
+Windows filter by start instant, or creation when no start was recorded. The read scans the project's retained runs because no index covers start time, and returns at most 10,000 matching runs, newest first. `truncated` means older runs were omitted and `window.since` is the oldest scanned instant; equal timestamps at that boundary can include omitted runs. Results cover only retained runs held by this daemon. Pruning or a replica that has not pulled all events reduces the data available. The read returns no message, actor, label or issue reference. MCP accepts the same relative `since` shorthand as the CLI; HTTP accepts RFC 3339 timestamps only. The forms use the same filters, window, bucket and timezone; the HTTP operation is `getCronRunStats` and the MCP tool is `kata_cron_run_stats` under `kata_load_cron`. This read requires daemon API 0.89.0.
+
+`workflow_uid` matches the `workflow_uid` recorded on each observation. It scans the project index, so sparse matches can examine more than 10,000 index entries. Unknown well-formed job or workflow UIDs return empty statistics, as with the run list.
 
 ## Independent run evidence
 
@@ -749,6 +776,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `DELETE` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}` | `archiveCronWorkflow` | `workflow delete` | `cron_workflow_delete` |
 | `POST` | `/api/v1/projects/{project_id}/cron/workflows/{cron_uid}/restore` | `restoreCronWorkflow` | `workflow restore` | `cron_workflow_restore` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runs/stats` | `getCronRunStats` | `run stats` | `cron_run_stats` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 
@@ -760,10 +788,10 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | --- | --- | --- |
 | HTTP `listCronRuns` (omitted `limit`) | 100 | 100 |
 | CLI `kata cron run list` | 100 | 100 |
-| TUI Runs tab | Newest 100 (fixed): runs other than `skipped` on 0.89.0+ daemons, runs of any status on older ones | 100 |
+| TUI Runs tab | Newest 100 (fixed): runs other than `skipped` on 0.90.0+ daemons, runs of any status on older ones | 100 |
 | MCP `kata_cron_runs` | 20 | 100 |
 
-The TUI Runs tab does not show skipped runs on 0.89.0+ daemons; list them with `kata cron run list --status skipped`.
+The TUI Runs tab does not show skipped runs on 0.90.0+ daemons; list them with `kata cron run list --status skipped`.
 
 CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI loads only the newest page.
 

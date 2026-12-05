@@ -415,7 +415,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.89.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.90.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.89.0` | Adds `GET /projects/{project_id}/cron/runs/stats` for bounded retained-run statistics. |
 | `0.88.0` | Import GitHub issues from the browser. |
 | `0.86.0` | Read locally retained cron job and workflow definition history. |
 | `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
