@@ -382,6 +382,9 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				require.EventuallyWithT(t, func(c *assert.CollectT) { //nolint:kennlint // sleeptest: waits for the initial embedding generation
 					result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
 					assert.Equal(c, "hybrid", result.Mode, "degraded reason: %s", result.DegradedReason)
+					if assert.Len(c, result.Results, 1) {
+						assert.Equal(c, "Repair bicycle", result.Results[0].Issue.Title)
+					}
 				}, 10*time.Second, 20*time.Millisecond)
 			} else {
 				result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
