@@ -34,8 +34,8 @@ test('light mode keeps the selected row filled', async ({ page, kata }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await kata.launch(page)
 
-  await expect(page.locator('.kata-nav button.active')).not.toHaveCSS(
+  await expect(page.locator('.kata-nav button.active')).toHaveCSS(
     'background-color',
-    'rgba(0, 0, 0, 0)',
+    'rgb(231, 231, 227)',
   )
 })
