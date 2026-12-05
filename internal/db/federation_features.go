@@ -193,6 +193,16 @@ var ErrFederationCursorAhead = errors.New("this project last synced with newer d
 // ErrUnsupportedEventFeatures prevents peers from consuming unknown event formats.
 var ErrUnsupportedEventFeatures = errors.New("unsupported event features; upgrade the federation peer")
 
+// ErrHeldWorkflowEvidence identifies retained data that upgrading a peer cannot release.
+var ErrHeldWorkflowEvidence error = heldWorkflowEvidenceError{}
+
+type heldWorkflowEvidenceError struct{}
+
+func (heldWorkflowEvidenceError) Error() string {
+	return "held workflow definition in retained history"
+}
+func (heldWorkflowEvidenceError) Is(target error) bool { return target == ErrUnsupportedEventFeatures }
+
 // RequireEventFeatures rejects any required format absent from the advertised set.
 func RequireEventFeatures(supported, required string) error {
 	available := map[string]bool{}
@@ -238,7 +248,13 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 	if err != nil {
 		return "", err
 	}
-	required := ""
+	var required string
+	if cronPresent {
+		required, err = ProjectWorkflowRequiredFeatures(ctx, q, projectUID)
+		if err != nil {
+			return "", err
+		}
+	}
 	if issueMoved {
 		required = MergeEventFeatures(required, IssueMoveEventFeature)
 	}
@@ -384,6 +400,13 @@ func QuietFederationPoll(ctx context.Context, q interface {
 		return out, false, err
 	}
 	if highWater < in.AfterID {
+		required, featureErr := ProjectWorkflowRequiredFeatures(ctx, q, uid)
+		if featureErr != nil {
+			return out, true, featureErr
+		}
+		if featureErr = RequireEventFeatures(in.Features, required); featureErr != nil {
+			return out, true, featureErr
+		}
 		return out, true, ErrFederationCursorAhead
 	}
 	out = FederationReadResult{Events: []Event{}, NextAfterID: max(in.AfterID, newest)}

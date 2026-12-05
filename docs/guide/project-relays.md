@@ -14,6 +14,21 @@ daemons can reach each other again.
 Project relays require Kata 0.19.0 or later on every participating daemon. The
 connection preview checks whether the upstream daemon supports the protocol.
 
+## Workflow compatibility
+
+Before creating a project's first `argv` workflow, upgrade every participating
+peer to support it. See [Cron upgrade limits](../reference/cron.md#upgrade-limits)
+for the retained-history requirement and its effect on project synchronization.
+
+Relay peers refuse synchronization when the project's retained workflow history
+requires a format they cannot support. Upgrade the affected peer before retrying.
+A held legacy workflow also blocks relay, even if the peer advertises support.
+Take an [owner backup](../operations/backup-restore.md#full-backup) and follow
+[held legacy workflow recovery](../reference/cron.md#held-legacy-workflows).
+Creating a supported replacement does not remove the original retained history,
+so the refusal can remain until a compatible version can recover that evidence.
+The refusal does not advance relay cursors or revoke the enrollment.
+
 ## Choose the shape you need
 
 If you only need a local replica, connect directly to a root hub. If several

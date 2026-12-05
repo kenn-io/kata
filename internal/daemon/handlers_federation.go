@@ -347,6 +347,20 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, err
 		}
 		if principal.RelayProtocolVersion == db.RelayProtocolVersion {
+			ctx = db.WithRelayPeerFeatures(ctx, principal.RelayBindingUID, in.EventFeatures)
+			project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			if reader, ok := cfg.DB.(db.RelayWorkflowFeatureReader); ok {
+				required, err := reader.RelayWorkflowRequiredFeatures(ctx, project.UID)
+				if err != nil {
+					return nil, relayTransportError(err)
+				}
+				if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
+					return nil, relayTransportError(err)
+				}
+			}
 			body, err := buildProjectFederationBody(ctx, cfg.DB, in.ProjectID, false)
 			if err != nil {
 				return nil, err
@@ -1061,7 +1075,10 @@ func registerFederationHandlers(humaAPI huma.API, cfg ServerConfig) {
 		for _, event := range in.Body.Events {
 			required, err := db.PayloadRequiredFeatures(event.Type, string(event.Payload))
 			if err != nil {
-				return nil, federationIngestError(err)
+				if strings.HasPrefix(event.Type, "cron.workflow.") {
+					return nil, federationIngestError(fmt.Errorf("%w: invalid workflow event payload: %v", db.ErrFederationIngestValidation, err))
+				}
+				return nil, federationFeatureError(err)
 			}
 			if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
 				return nil, federationFeatureError(err)
@@ -1901,6 +1918,9 @@ func issueSyncFederationConflict() error {
 }
 
 func federationFeatureError(err error) error {
+	if errors.Is(err, db.ErrHeldWorkflowEvidence) {
+		return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(), "Take an owner backup and consult the held legacy workflows recovery procedure; retained history may continue to block relay.", nil)
+	}
 	if errors.Is(err, db.ErrFederationCursorAhead) {
 		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/", nil)
 	}
