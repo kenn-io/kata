@@ -415,7 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.87.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
+| `0.88.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
 | `0.86.0` | Read locally retained cron job and workflow definition history. |
 | `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
 | `0.84.0` | Close events can include the host principal subject. |
@@ -547,12 +547,19 @@ capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
 
+A spoke's `last_error` is display text: each hub error response in it reads
+`code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
+responses in order, each with the hub's `code`, `message`, and any `hint` and
+`data`. Match on `code`, such as `auth_invalid` for a credential the hub no
+longer accepts, instead of parsing `last_error`.
+
 To skip relay checkpoint capacity measurement while keeping diagnostic errors,
 call `GET /api/v1/projects/{project_id}/federation/status?compact=true`.
 Starting with API 0.49.0, you can also pass `omit_errors=true` to withhold
-sync, held-batch, embedding, and relay checkpoint error text. In that mode,
-`has_sync_error` shows whether a non-empty sync error exists while status facts
-stay intact. Omit `omit_errors` when you want the full diagnostic.
+sync, held-batch, embedding, and relay checkpoint error text, including
+`last_hub_errors`. In that mode, `has_sync_error` shows whether a non-empty
+sync error exists while status facts stay intact. Omit `omit_errors` when you
+want the full diagnostic.
 
 `POST /api/v1/federation/root-keys/{project_name}/repin` is owner-only. It pins
 that hub project to the daemon's loaded root signing key and creates the key

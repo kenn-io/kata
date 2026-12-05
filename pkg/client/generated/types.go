@@ -3236,12 +3236,15 @@ type FederationProjectStatus struct {
 	EnrollmentCount       int64                         `json:"enrollment_count"`
 
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
-	HasSyncError                *bool                        `json:"has_sync_error,omitempty"`
-	HubProjectID                *int64                       `json:"hub_project_id,omitempty"`
-	HubProjectUID               *string                      `json:"hub_project_uid,omitempty"`
-	HubURL                      *string                      `json:"hub_url,omitempty"`
-	LastError                   *string                      `json:"last_error,omitempty"`
-	LastErrorAt                 *time.Time                   `json:"last_error_at,omitempty"`
+	HasSyncError  *bool      `json:"has_sync_error,omitempty"`
+	HubProjectID  *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID *string    `json:"hub_project_uid,omitempty"`
+	HubURL        *string    `json:"hub_url,omitempty"`
+	LastError     *string    `json:"last_error,omitempty"`
+	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
+
+	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
+	LastHubErrors               []ErrorBody                  `json:"last_hub_errors,omitempty"`
 	LastPullStartedAt           *time.Time                   `json:"last_pull_started_at,omitempty"`
 	LastPullSuccessAt           *time.Time                   `json:"last_pull_success_at,omitempty"`
 	LastPushStartedAt           *time.Time                   `json:"last_push_started_at,omitempty"`
@@ -3294,6 +3297,13 @@ func (f FederationProjectStatus) Validate() error {
 		if v, ok := any(f.Embedding).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Embedding", err)
+			}
+		}
+	}
+	for i, item := range f.LastHubErrors {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("LastHubErrors[%d]", i), err)
 			}
 		}
 	}

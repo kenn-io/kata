@@ -1615,6 +1615,7 @@ func omitFederationStatusErrors(statuses []api.FederationProjectStatus) {
 		s := &statuses[i]
 		s.HasSyncError = s.LastError != nil && *s.LastError != ""
 		s.LastError = nil
+		s.LastHubErrors = nil
 		s.RelayCheckpointError = ""
 		if s.Embedding != nil {
 			s.Embedding.LastError = ""
@@ -1694,9 +1695,11 @@ func federationProjectStatus(
 		credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
 	var lastError *string
+	var lastHubErrors []api.ErrorBody
 	if syncStatus.LastError != nil {
 		formatted := readableFederationStatusErrors(*syncStatus.LastError)
 		lastError = &formatted
+		lastHubErrors = federationStatusHubErrors(*syncStatus.LastError)
 	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
@@ -1739,6 +1742,7 @@ func federationProjectStatus(
 		LastPushSuccessAt: syncStatus.LastPushSuccessAt,
 		LastErrorAt:       syncStatus.LastErrorAt,
 		LastError:         lastError,
+		LastHubErrors:     lastHubErrors,
 		LastResetAt:       syncStatus.LastResetAt,
 	}, nil
 }
@@ -1761,6 +1765,18 @@ func readableFederationStatusErrors(stored string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// federationStatusHubErrors lists the hub error responses in a stored sync
+// error, one per line, so readers can act on codes instead of display text.
+func federationStatusHubErrors(stored string) []api.ErrorBody {
+	var out []api.ErrorBody
+	for line := range strings.SplitSeq(stored, "\n") {
+		if _, body, ok := api.ParsePrefixedErrorEnvelope(line); ok && body.Code != "" {
+			out = append(out, body)
+		}
+	}
+	return out
 }
 
 func federationQuarantineSummaries(quarantines []db.FederationQuarantine) []api.FederationQuarantineSummary {

@@ -3017,6 +3017,11 @@ components:
         last_error_at:
           format: date-time
           type: string
+        last_hub_errors:
+          description: Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
+          items:
+            $ref: "#/components/schemas/ErrorBody"
+          type: array
         last_pull_started_at:
           format: date-time
           type: string
@@ -8079,7 +8084,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.87.0
+  version: 0.88.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
