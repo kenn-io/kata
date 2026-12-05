@@ -1379,6 +1379,54 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
   })
 
+  test('keeps a stable local origin out of restart guidance with or without an active daemon', async () => {
+    vi.stubGlobal('location', new URL('https://desktop-proxy.example/settings'))
+    const local = snapshot()
+    local.origin_stable = true
+    const generatedFetch = vi.fn(async () =>
+      Response.json({
+        provider: 'none',
+        download_bytes: 290_000_000,
+        ollama_available: false,
+        rebuild: false,
+        can_change: false,
+        can_restart: false,
+        job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+      }),
+    )
+    setGeneratedFetch(generatedFetch)
+    const localDaemon = {
+      id: 'local',
+      url: 'http://127.0.0.1:7777',
+      default: true,
+      local: true,
+      auth: 'none' as const,
+      health: 'connected' as const,
+    }
+    for (const connection of [
+      { daemons: [localDaemon], activeDaemonID: 'local' },
+      { daemons: [], activeDaemonID: undefined },
+    ]) {
+      const { unmount } = render(AppShell, {
+        props: {
+          route: settingsRoute(),
+          snapshot: local,
+          loading: false,
+          daemons: connection.daemons,
+          activeDaemonID: connection.activeDaemonID,
+          canAdministerDaemon: true,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(await screen.findByText('Restart the server to finish.')).not.toBeNull()
+      expect(screen.queryByText(/desktop-proxy\.example/)).toBeNull()
+      unmount()
+    }
+  })
+
   describe('Settings', () => {
     function renderSettings(
       route: ReturnType<typeof settingsRoute> | ReturnType<typeof credentialsRoute>,
