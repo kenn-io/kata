@@ -894,11 +894,11 @@ func TestCronCLIRunListStatus(t *testing.T) {
 	require.ErrorContains(t, err, `--status "bogus" must be one of`)
 }
 
-func TestCronCLIRunListStatusRequiresAPI082(t *testing.T) {
+func TestCronCLIRunListStatusRequiresAPI088(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.81.0"}`))
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.87.0"}`))
 			return
 		}
 		t.Errorf("unexpected request: %s", r.URL.Path)

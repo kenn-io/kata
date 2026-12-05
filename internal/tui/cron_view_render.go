@@ -506,6 +506,8 @@ func renderCron(m Model) string {
 			empty = cronTabNames[m.cron.tab] + " unavailable: see error below"
 		case query != "":
 			empty += " match " + fmt.Sprintf("%q", query)
+		case m.cron.tab == cronRuns && m.cron.data.runsFiltered:
+			empty = "no runs loaded; for skipped runs: kata cron run list --status skipped"
 		}
 		body = append(body, empty)
 		budget--

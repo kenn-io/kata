@@ -155,6 +155,16 @@ func TestCronRunsTitleSaysSkippedRunsAreNotLoaded(t *testing.T) {
 	require.Contains(t, title, "skipped not loaded")
 }
 
+func TestCronEmptyRunsTabNamesSkippedRunsCommandWhenFiltered(t *testing.T) {
+	m := cronFixture(t)
+	m.width, m.height = 80, 24
+	m.cron.tab = cronRuns
+	m.cron.data.runs = nil
+	require.NotContains(t, stripANSI(renderCron(m)), "--status skipped")
+	m.cron.data.runsFiltered = true
+	require.Contains(t, stripANSI(renderCron(m)), "kata cron run list --status skipped")
+}
+
 func TestCronHistoryNarrowLayout(t *testing.T) {
 	m := cronFixture(t)
 	for _, width := range []int{12, 24, 40, 80, 120} {
