@@ -216,6 +216,9 @@ func cronScreen(m Model) (string, string, []cronLine) {
 	title := cronCount(len(lines), noun)
 	if m.cron.tab == cronRuns {
 		title = cronCount(len(lines), "loaded run") + " · newest 100"
+		if m.cron.data != nil && m.cron.data.runsFiltered {
+			title += " · skipped not loaded"
+		}
 	}
 	return title, format(headers), lines
 }

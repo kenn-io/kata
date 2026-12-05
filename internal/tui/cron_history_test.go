@@ -145,6 +145,16 @@ func TestCronHistoryNativeJobHasNoInferredObservations(t *testing.T) {
 	require.NotContains(t, text, "succeeded 1")
 }
 
+func TestCronRunsTitleSaysSkippedRunsAreNotLoaded(t *testing.T) {
+	m := cronFixture(t)
+	m.cron.tab = cronRuns
+	title, _, _ := cronScreen(m)
+	require.NotContains(t, title, "skipped")
+	m.cron.data.runsFiltered = true
+	title, _, _ = cronScreen(m)
+	require.Contains(t, title, "skipped not loaded")
+}
+
 func TestCronHistoryNarrowLayout(t *testing.T) {
 	m := cronFixture(t)
 	for _, width := range []int{12, 24, 40, 80, 120} {
@@ -260,7 +270,13 @@ func TestCronSkippedRunsCountSeparatelyAndNeverShowAsLast(t *testing.T) {
 	require.Contains(t, summary, "K skipped")
 	filtered := cronObservationSummary(runs[1:2], true)
 	require.Contains(t, filtered, "failed 1 · cancelled 0 · running 0 · unknown 0")
-	require.NotContains(t, filtered, "skipped")
+	require.NotContains(t, filtered, "K skipped")
+	require.Contains(t, filtered, "kata cron run list --status skipped")
+	require.NotContains(t, cronObservationSummary(runs[1:2], false), "kata cron run list --status skipped")
+	empty := cronObservationSummary(nil, true)
+	require.Contains(t, empty, "no matching runs")
+	require.Contains(t, empty, "kata cron run list --status skipped")
+	require.NotContains(t, cronObservationSummary(nil, false), "kata cron run list --status skipped")
 	require.True(t, strings.HasPrefix(cronLast(runs, "job", false), "failed "))
 	require.Equal(t, "—", cronLast(runs, "lone", false))
 }
