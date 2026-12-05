@@ -1,6 +1,9 @@
 package daemon_test
 
 import (
+	"bufio"
+	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -10,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -76,4 +80,87 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &envelope))
 		require.Equal(t, "project_not_found", envelope.Error.Code)
 	}
+}
+
+func TestCronDefinitionVersionsAllowsNullWorkflowDefinition(t *testing.T) {
+	source := testenv.New(t, testenv.WithAuthToken("tok"))
+	project := seedProject(t, source, "example-project")
+	workflow, _, err := source.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{
+		ProjectID:  project.ID,
+		Name:       "Inspect workflow",
+		Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "true"}}},
+		Actor:      "operator",
+	})
+	require.NoError(t, err)
+
+	var exported bytes.Buffer
+	require.NoError(t, jsonl.Export(t.Context(), source.DB, &exported, jsonl.ExportOptions{IncludeDeleted: true}))
+
+	var rewritten bytes.Buffer
+	scanner := bufio.NewScanner(&exported)
+	rewroteEvent := false
+	for scanner.Scan() {
+		line := bytes.Clone(scanner.Bytes())
+		var env jsonl.Envelope
+		if err := json.Unmarshal(line, &env); err == nil {
+			switch env.Kind {
+			case jsonl.KindCronWorkflow:
+				continue
+			case jsonl.KindEvent:
+				var event db.EventExport
+				require.NoError(t, json.Unmarshal(env.Data, &event))
+				if event.Type == "cron.workflow.created" {
+					var payload db.CronDefinitionEvent
+					require.NoError(t, json.Unmarshal(event.Payload, &payload))
+					payload.Definition = jsontext.Value(`null`)
+					event.Payload, err = json.Marshal(payload)
+					require.NoError(t, err)
+					event.ContentHash, err = db.EventContentHash(db.EventHashInput{
+						UID:               event.UID,
+						OriginInstanceUID: event.OriginInstanceUID,
+						ProjectUID:        project.UID,
+						IssueUID:          event.IssueUID,
+						RelatedIssueUID:   event.RelatedIssueUID,
+						Type:              event.Type,
+						Actor:             event.Actor,
+						HLCPhysicalMS:     event.HLCPhysicalMS,
+						HLCCounter:        event.HLCCounter,
+						CreatedAt:         event.CreatedAt,
+						Payload:           event.Payload,
+					})
+					require.NoError(t, err)
+					env.Data, err = json.Marshal(event)
+					require.NoError(t, err)
+					line, err = json.Marshal(env)
+					require.NoError(t, err)
+					rewroteEvent = true
+				}
+			}
+		}
+		rewritten.Write(line)
+		rewritten.WriteByte('\n')
+	}
+	require.NoError(t, scanner.Err())
+	require.True(t, rewroteEvent)
+
+	restored := testenv.New(t, testenv.WithAuthToken("tok"))
+	require.NoError(t, jsonl.Import(t.Context(), &rewritten, restored.DB))
+
+	path := fmt.Sprintf("/api/v1/projects/%d/cron/workflows/%s/versions", project.ID, workflow.UID)
+	status, raw := cronHTTP(t, restored, http.MethodGet, path, nil)
+	require.Equalf(t, http.StatusOK, status, "%s", raw)
+	var page struct {
+		Versions []struct {
+			EventUID   string         `json:"event_uid"`
+			Operation  string         `json:"operation"`
+			Definition jsontext.Value `json:"definition"`
+			Current    bool           `json:"current"`
+		} `json:"versions"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &page))
+	require.Len(t, page.Versions, 1)
+	require.Equal(t, workflow.DefinitionEventUID, page.Versions[0].EventUID)
+	require.Equal(t, "created", page.Versions[0].Operation)
+	require.Equal(t, "null", string(page.Versions[0].Definition))
+	require.False(t, page.Versions[0].Current)
 }

@@ -1078,6 +1078,7 @@ components:
           type: boolean
         definition:
           additionalProperties: true
+          nullable: true
           type: object
         definition_hlc:
           $ref: "#/components/schemas/HLC"
@@ -7838,7 +7839,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.87.0
+  version: 0.86.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

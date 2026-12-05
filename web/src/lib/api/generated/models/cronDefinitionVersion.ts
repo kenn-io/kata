@@ -8,6 +8,7 @@ export interface CronDefinitionVersion {
   /** @nullable */
   actor: string | null
   current: boolean
+  /** @nullable */
   definition: CronDefinitionVersionDefinition
   definition_hlc: Hlc
   deleted_at?: string

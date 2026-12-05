@@ -444,11 +444,17 @@ func TestOpenAPIDocumentJSONBlobShapes(t *testing.T) {
 	require.Equal(t, huma.TypeString, labels.Items.Type)
 
 	// api.JSONNullableRawObject additionally admits an explicit null, which is
-	// how a recurrence template patch clears metadata.
+	// how a recurrence template patch clears metadata and how retained cron
+	// history represents an unmaterialized null workflow document.
 	updateMetadata := doc.Components.Schemas.Map()["RecurrenceTemplateUpdateInput"].Properties["metadata"]
 	require.NotNil(t, updateMetadata, "missing RecurrenceTemplateUpdateInput.metadata schema")
 	require.Equal(t, huma.TypeObject, updateMetadata.Type)
 	require.True(t, updateMetadata.Nullable, "template patch metadata must allow null")
+
+	cronVersionDefinition := doc.Components.Schemas.Map()["CronDefinitionVersion"].Properties["definition"]
+	require.NotNil(t, cronVersionDefinition, "missing CronDefinitionVersion.definition schema")
+	require.Equal(t, huma.TypeObject, cronVersionDefinition.Type)
+	require.True(t, cronVersionDefinition.Nullable, "cron definition history must allow null retained definitions")
 }
 
 // assertOpenObjectProperty asserts that a component property publishes the
