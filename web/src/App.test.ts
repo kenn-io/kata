@@ -3107,8 +3107,10 @@ describe('App', () => {
         expect(recoveryReads).toBe(1)
         if (outcome !== 'conflict') await fireEvent.keyDown(input, { key: 'Enter' })
       }
-      if (outcome !== 'conflict')
-        expect(await screen.findByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+      if (outcome !== 'conflict') {
+        const dialog = await screen.findByRole('dialog', { name: 'New task' })
+        expect(within(dialog).getByRole('textbox', { name: 'Quick capture' })).not.toBeNull()
+      }
       const designation = requests.findLast(
         (request) =>
           request.method === 'POST' &&
@@ -3340,7 +3342,7 @@ describe('App', () => {
     const issue = current.collection[0]!
     current.catalog = []
     current.collection = []
-    const writes: { path: string; body: Record<string, string>; key: string | null }[] = []
+    const writes: { path: string; body: Record<string, unknown>; key: string | null }[] = []
     let secondRefused = false
     vi.stubGlobal(
       'fetch',
@@ -3348,9 +3350,10 @@ describe('App', () => {
         const request = requestOf(input, init)
         const path = new URL(request.url).pathname
         if (request.method === 'POST' && path.startsWith('/api/v1/projects')) {
-          const body = await request.json()
+          const body = await jsonRecord(request)
           writes.push({ path, body, key: request.headers.get('Idempotency-Key') })
           if (path === '/api/v1/projects') {
+            if (typeof body.name !== 'string') throw new Error('Expected a project name')
             project.name = body.name
             current.catalog = [
               { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
@@ -3374,7 +3377,8 @@ describe('App', () => {
               )
             }
             if (flow === 'first task') {
-              issue.title = body.title!
+              if (typeof body.title !== 'string') throw new Error('Expected a task title')
+              issue.title = body.title
               current.collection = [issue]
             }
             return Response.json({ issue }, { status: 201 })
