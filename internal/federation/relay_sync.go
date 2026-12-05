@@ -385,7 +385,7 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 			if err != nil {
 				status, ok := errors.AsType[*HubStatusError](err)
 				if ok && status.StatusCode == http.StatusBadRequest && after > 0 && stream == db.RelayStreamEvent {
-					body, parsed := federationQuarantineHubError(status.Body)
+					_, body, parsed := api.ParsePrefixedErrorEnvelope(status.Body)
 					if parsed && body.Code == "relay_invalid" {
 						probe, probeErr := client.AcceptRelayDeliveries(ctx, remoteProjectID, db.RelayBatch{Stream: stream})
 						if probeErr != nil {
