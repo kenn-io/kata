@@ -672,17 +672,16 @@
       if (destroyed || generation !== draftFenceGeneration) return
       if (result.status !== 200) throw new Error('Could not read GitHub import status.')
       const status = result.data.status
+      const attemptAt = status.last_attempt_at ? Date.parse(status.last_attempt_at) : undefined
+      const errorAt = status.last_error_at ? Date.parse(status.last_error_at) : undefined
+      const successAt = status.last_success_at ? Date.parse(status.last_success_at) : undefined
       if (
-        status.last_error_at &&
-        (!status.last_attempt_at || status.last_error_at >= status.last_attempt_at) &&
-        (!status.last_success_at || status.last_error_at > status.last_success_at)
+        errorAt !== undefined &&
+        (attemptAt === undefined || errorAt >= attemptAt) &&
+        (successAt === undefined || errorAt > successAt)
       )
         throw new Error(status.last_error ?? 'GitHub import failed.')
-      if (
-        status.last_success_at &&
-        (!status.last_attempt_at || status.last_success_at >= status.last_attempt_at)
-      )
-        return
+      if (successAt !== undefined && (attemptAt === undefined || successAt >= attemptAt)) return
       await new Promise((resolve) => setTimeout(resolve, 1000))
     }
   }

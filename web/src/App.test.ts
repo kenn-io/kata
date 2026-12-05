@@ -3334,6 +3334,60 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
+  it.each(['success', 'error'])(
+    'finishes an import when %s follows an attempt within the same tenth of a second',
+    async (outcome) => {
+      history.replaceState(null, '', '/kata#direct=1')
+      sessionStorage.setItem(
+        'kata.web.session.v1',
+        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+      )
+      const current = snapshot()
+      const project = current.catalog[0]!.project
+      current.catalog = []
+      current.collection = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = requestOf(input, init)
+          const path = new URL(request.url).pathname
+          if (request.method === 'POST' && path === '/api/v1/ui/github-import') {
+            current.catalog = [
+              { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' } },
+            ]
+            return Response.json({ project, created: true })
+          }
+          if (path.endsWith('/issue-sync/github/status')) {
+            return Response.json({
+              status: {
+                last_attempt_at: '2026-08-01T12:00:00.12Z',
+                ...(outcome === 'success'
+                  ? { last_success_at: '2026-08-01T12:00:00.123Z' }
+                  : {
+                      last_error_at: '2026-08-01T12:00:00.123Z',
+                      last_error: 'GitHub sync failed',
+                    }),
+              },
+            })
+          }
+          return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+        }),
+      )
+      render(App)
+      await fireEvent.input(await screen.findByRole('textbox', { name: 'GitHub repository' }), {
+        target: { value: 'dana/site' },
+      })
+      await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+      if (outcome === 'error') expect(await screen.findByText('GitHub sync failed')).toBeTruthy()
+      await waitFor(() =>
+        expect(
+          screen.getByRole<HTMLButtonElement>('button', { name: 'Import and keep in sync' })
+            .disabled,
+        ).toBe(false),
+      )
+    },
+  )
+
   it('imports GitHub issues and reports a failed first sync for retry', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
