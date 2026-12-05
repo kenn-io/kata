@@ -85,10 +85,12 @@ Kata tables or loop back through the mounted HTTP handler.
 
 ## Startup and shutdown order
 
-The daemon and the embedded `kata.Service` are
-[fx](https://uber-go.github.io/fx/) applications. `kata mcp` and the TUI are
-not: each starts in a few fixed steps with nothing to order, so plain code is
-shorter and clearer there.
+The daemon, the embedded `kata.Service`, and the one-shot CLI commands are
+built as [fx](https://uber-go.github.io/fx/) graphs. kata uses fx where
+components are shared between hosts or where the graph chooses what to build.
+`kata mcp` and the TUI are plain code: each builds its own daemon connection in
+a fixed sequence and shares no component with another graph, so a graph would
+only restate that sequence.
 Each component is a constructor that takes what it uses. A component that owns
 a resource registers the release next to the acquisition, so fx stops
 components in reverse dependency order and nothing is released before what
@@ -111,6 +113,20 @@ A CLI command that runs once builds a small graph through `lifecycle.OneShot`
 command that asks for no daemon connection never dials one. Dialing can
 auto-start a daemon, so a check that must fail first belongs in the command's
 `PreRunE`, which runs before the graph exists.
+
+`kata mcp serve` and the TUI order their own startup and shutdown:
+
+- `kata mcp serve` sends the first daemon keepalive only once nothing in
+  startup can still fail, so a server that never served does not hold an
+  idle-stopping daemon open.
+- A stopping MCP server ends the requests in flight and waits up to 10 seconds
+  for them. Over HTTP it withdraws its discovery record before that wait, so no
+  client is sent to a listener that has stopped accepting. Over stdio it closes
+  the stream itself, because the MCP SDK lets a request in flight finish and
+  does not cancel it when the server's context ends.
+- A cancelled TUI quits the way a keypress does. Bubble Tea then draws the
+  final frame and joins its input reader before it restores the terminal, and
+  `Run` joins the event streams before it returns.
 
 fx builds the graph. `internal/lifecycle` runs the start and stop hooks the
 components register, because a process holding a database, a file lock, and
