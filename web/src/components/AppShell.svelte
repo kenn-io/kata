@@ -1471,7 +1471,7 @@
     border-radius: var(--radius-sm);
     padding: 6px 8px;
   }
-  @media (max-width: 480px) {
+  @media (max-width: 640px) {
     .github-import form {
       flex-direction: column;
     }
