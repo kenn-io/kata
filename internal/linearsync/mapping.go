@@ -121,7 +121,7 @@ func BuildImportBatch(source string, c Config, scope Scope, states []State, issu
 	if err != nil {
 		return db.ImportBatchParams{}, err
 	}
-	batch := db.ImportBatchParams{Source: source, Actor: "linear-sync", ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, Items: make([]db.ImportItem, 0, len(issues))}
+	batch := db.ImportBatchParams{Source: source, Actor: "linear-sync", ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, SourceOwnsOwner: true, Items: make([]db.ImportItem, 0, len(issues))}
 	seen := map[string]bool{}
 	size := 0
 	for _, i := range issues {

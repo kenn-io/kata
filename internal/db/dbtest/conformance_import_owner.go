@@ -1,0 +1,93 @@
+package dbtest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/db"
+)
+
+// checkImportSourceOwnsOwner pins owner imports for providers that own the
+// assignee. A source version newer than the mapping's last observation sets the
+// owner even when a later local write (a comment, a claim) made the row newer.
+// Other local scalars stay, and providers that do not opt in keep the local owner.
+func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
+	t.Helper()
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "source-owner-import")
+	if err != nil {
+		return err
+	}
+	base := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Millisecond)
+	assignee := "tracker:person-one"
+
+	importAt := func(externalID, title string, owner *string, updatedAt time.Time, ownsOwner bool) (db.ImportBatchResult, db.Issue) {
+		result, _, importErr := store.ImportBatch(ctx, db.ImportBatchParams{
+			ProjectID: project.ID, Source: "tracker", Actor: "tracker-sync", SourceOwnsOwner: ownsOwner,
+			Items: []db.ImportItem{{
+				ExternalID: externalID, Title: title, Body: "body", Author: "alice",
+				Owner: owner, Status: "open", CreatedAt: base, UpdatedAt: updatedAt,
+			}},
+		})
+		require.NoError(t, importErr)
+		mapping, mappingErr := store.ImportMappingBySource(ctx, project.ID, "tracker", "issue", externalID)
+		require.NoError(t, mappingErr)
+		require.NotNil(t, mapping.IssueID)
+		issue, issueErr := store.IssueByID(ctx, *mapping.IssueID)
+		require.NoError(t, issueErr)
+		return result, issue
+	}
+	comment := func(issue db.Issue) {
+		_, _, commentErr := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "local note", Author: "agent"})
+		require.NoError(t, commentErr)
+	}
+
+	// A comment after the source assignment makes the row newer than the source
+	// version that carries the assignee.
+	_, issue := importAt("assigned", "Source title", nil, base, true)
+	comment(issue)
+	result, issue := importAt("assigned", "Renamed upstream", &assignee, base.Add(time.Hour), true)
+	assert.Equal(t, 1, result.Updated, "an owner change from a newer source version is an update")
+	require.NotNil(t, issue.Owner)
+	assert.Equal(t, assignee, *issue.Owner)
+	assert.Equal(t, "Source title", issue.Title, "the owner-only update keeps the other local scalars")
+	folded, err := foldProjectIssues(ctx, store, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, folded.Issues[issue.UID].Owner)
+	assert.Equal(t, assignee, *folded.Issues[issue.UID].Owner, "folded owner must match the persisted row")
+
+	// The same source version again changes nothing.
+	result, issue = importAt("assigned", "Renamed upstream", &assignee, base.Add(time.Hour), true)
+	assert.Equal(t, 1, result.Unchanged)
+	assert.Equal(t, assignee, *issue.Owner)
+
+	// A newer source version without an assignee unassigns.
+	comment(issue)
+	_, issue = importAt("assigned", "Renamed upstream", nil, base.Add(2*time.Hour), true)
+	assert.Nil(t, issue.Owner, "a newer unassigned source version clears the owner")
+
+	// A newer source version replaces a later local claim: the source owns the owner.
+	_, err = store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: "agent", TTL: time.Hour, Now: time.Now().UTC()})
+	require.NoError(t, err)
+	_, issue = importAt("assigned", "Renamed upstream", &assignee, base.Add(150*time.Minute), true)
+	require.NotNil(t, issue.Owner)
+	assert.Equal(t, assignee, *issue.Owner)
+	assert.Nil(t, issue.AssignmentExpiresOn, "the replaced claim's deadline is cleared")
+
+	// A source version older than the last observation never sets the owner.
+	comment(issue)
+	_, issue = importAt("assigned", "Renamed upstream", nil, base.Add(30*time.Minute), true)
+	require.NotNil(t, issue.Owner)
+	assert.Equal(t, assignee, *issue.Owner)
+
+	// Without the opt-in, the newer local row keeps its owner.
+	_, kept := importAt("not-owned", "Source title", nil, base, false)
+	comment(kept)
+	result, kept = importAt("not-owned", "Source title", &assignee, base.Add(time.Hour), false)
+	assert.Equal(t, 1, result.Unchanged)
+	assert.Nil(t, kept.Owner)
+	return nil
+}

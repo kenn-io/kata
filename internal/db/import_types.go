@@ -125,6 +125,11 @@ type ImportBatchParams struct {
 	// to refresh only when observation, mapping, and issue timestamps match.
 	// Newer local edits remain authoritative. The public import API omits it.
 	ReconcileStatusForUnchanged bool
+	// SourceOwnsOwner marks the owner as source-owned: a source version newer
+	// than the mapping's last observation sets the owner even when a later local
+	// write, such as a comment, made the row newer. Other local scalars stay. The
+	// public import API omits it.
+	SourceOwnsOwner bool
 	// ImportStatusObservations atomically acknowledges source status observations
 	// with their issue import so retries cannot replay them over a later local
 	// status change.

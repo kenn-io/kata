@@ -17,6 +17,7 @@ func TestMappingOwnershipAndWorkflowTypes(t *testing.T) {
 	for _, typ := range []string{"triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"} {
 		batch, err := BuildImportBatch(c.SourceKey(), c, scope, []State{{ID: stateID, Type: typ}}, []Issue{testIssue()})
 		require.NoError(t, err)
+		require.True(t, batch.SourceOwnsOwner, "the Linear assignee owns the mirror owner")
 		require.Len(t, batch.Items, 1)
 		i := batch.Items[0]
 		require.Equal(t, "issue:"+issueID, i.ExternalID)
