@@ -210,7 +210,9 @@ func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		return result.Run
 	}
-	decided := time.Now().UTC().Truncate(time.Second)
+	// Recorded now for a decision 90 minutes ago: its end falls between the
+	// two failures below, while windows and buckets follow its creation.
+	decided := time.Now().UTC().Truncate(time.Second).Add(-90 * time.Minute)
 	skipped := observe("skipped", nil, &decided)
 	created := skipped.CreatedAt.UTC()
 	span := func(before time.Duration, length time.Duration) (*time.Time, *time.Time) {
@@ -237,14 +239,15 @@ func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
 	require.NotNil(t, stats.DurationSeconds)
 	require.Equal(t, 3, stats.DurationSeconds.Count)
 	require.Equal(t, 30.0, stats.DurationSeconds.Median)
-	var bucketed int
+	var bucketed, createdDay int
 	for _, bucket := range stats.Buckets {
 		bucketed += bucket.ByStatus["skipped"]
 		if bucket.Date == created.Format("2006-01-02") {
-			require.Equal(t, 1, bucket.ByStatus["skipped"], "bucketed by creation")
+			createdDay = bucket.ByStatus["skipped"]
 		}
 	}
 	require.Equal(t, 1, bucketed)
+	require.Equal(t, 1, createdDay, "bucketed by creation")
 
 	without, _, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-4 * time.Hour), Until: created.Add(-30 * time.Minute)})
 	require.NoError(t, err)

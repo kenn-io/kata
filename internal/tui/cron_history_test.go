@@ -155,13 +155,12 @@ func TestCronRunsTitleSaysSkippedRunsAreNotLoaded(t *testing.T) {
 	require.Contains(t, title, "skipped not loaded")
 }
 
-func TestCronEmptyRunsTabNamesSkippedRunsCommandWhenFiltered(t *testing.T) {
+func TestCronEmptyRunsTabSaysWhereSkippedRunsAreWhenFiltered(t *testing.T) {
 	m := cronFixture(t)
 	m.width, m.height = 80, 24
 	m.cron.tab = cronRuns
 	m.cron.data.runs = nil
 	require.NotContains(t, stripANSI(renderCron(m)), "--status skipped")
-	m.cron.data.skippedLeftOut = true
 	m.cron.data.skippedLeftOut = true
 	out := stripANSI(renderCron(m))
 	require.Contains(t, out, "no runs loaded. Skipped runs are not loaded here; list them with")
