@@ -321,6 +321,8 @@ Guarded close requests check compatibility in the request itself rather than
 with a separate health probe. Whenever you send `Idempotency-Key` or `If-Match`,
 also send `retry_protocol: "close-v1"`. Current daemons require that marker, and
 older daemons reject the unknown field before the close can run.
+Choose a unique key for each close request. A receipt that carries
+`actor_subject` replays only for the same host principal subject.
 
 Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
@@ -410,6 +412,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.84.0` | Close events can include the host principal subject. |
 | `0.83.0` | Federation claim requests accept `queued_age_seconds` to account for time spent waiting to reach the hub. |
 | `0.82.0` | Federation `sync_retry` reports hub errors 500, 502, and 504, and sets `http_status` to 0 when the hub gives no answer. |
 | `0.81.0` | Federation polls return `409 federation_cursor_ahead` when the spoke's cursor is ahead of the hub's history. |
@@ -997,6 +1000,15 @@ If a snapshot request sends a matching `If-None-Match`, the daemon returns
 daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
+
+An `issue.closed` event includes `actor_subject` when an embedding host supplies
+a nonempty closing principal subject that is valid UTF-8 without NUL bytes.
+The field is absent for other principals, empty or invalid subjects, and older
+events. Issue-scoped readers do not receive it; project-scoped readers can read
+it in project history.
+Federation carries the payload to peers, so consumers must check
+the event's origin before treating the subject as an identity from their own
+host.
 
 The browser-session routes are deliberately outside the generated client
 contract. A fresh tab on a direct-loopback origin calls

@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"encoding/json/jsontext"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/pagination"
 	"go.kenn.io/kata/internal/tokenactor"
@@ -96,6 +98,7 @@ type CloseIssueParams struct {
 	ExpectedProjectID      int64
 	Reason                 string
 	Actor                  string
+	ActorSubject           string
 	Message                string
 	Evidence               []Evidence
 	Transcript             *transcript.Transcript
@@ -1044,4 +1047,12 @@ type ClaimViolationSummary struct {
 	Actor                      string    `json:"actor,omitempty"`
 	Reason                     string    `json:"reason,omitempty"`
 	At                         time.Time `json:"at"`
+}
+
+// CloseActorSubject omits subjects that cannot be stored as JSON text.
+func CloseActorSubject(subject string) string {
+	if !utf8.ValidString(subject) || strings.ContainsRune(subject, 0) {
+		return ""
+	}
+	return subject
 }
