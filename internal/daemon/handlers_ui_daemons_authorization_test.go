@@ -1083,7 +1083,7 @@ func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T)
 func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 	for _, administrator := range []bool{false, true} {
 		t.Run(fmt.Sprintf("viewer administrator=%t", administrator), func(t *testing.T) {
-			fixture := &localEmbeddingsFixture{provider: "other"}
+			fixture := &localEmbeddingsFixture{}
 			targetDaemon := NewServer(ServerConfig{
 				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
 				Auth:            config.AuthConfig{Token: "target-token"},
