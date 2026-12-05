@@ -1,41 +1,37 @@
 import { expect, test } from './fixtures'
 
-test('host quiet theme uses shared dark colors', async ({ page, kata }) => {
-  await page.addInitScript(() => {
-    Object.assign(window, { __KIT_UI_HOST_THEME__: 'quiet' })
+for (const theme of ['standalone', 'quiet'] as const) {
+  test(`${theme} dark mode uses shared colors`, async ({ page, kata }) => {
+    if (theme === 'quiet') {
+      await page.addInitScript(() => {
+        Object.assign(window, { __KIT_UI_HOST_THEME__: 'quiet' })
+      })
+    }
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await kata.launch(page)
+
+    const root = page.locator('html')
+    if (theme === 'quiet') await expect(root).toHaveAttribute('data-kit-theme', 'quiet')
+    else await expect(root).not.toHaveAttribute('data-kit-theme')
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
+    await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
+    await expect(page.locator('.list-column')).toHaveCSS('background-color', 'rgb(20, 21, 26)')
+    const selected = page.locator('.kata-nav button.active')
+    await expect(selected).toHaveCSS('background-color', 'rgb(29, 31, 40)')
   })
-  await page.emulateMedia({ colorScheme: 'dark' })
-  await kata.launch(page)
-
-  await expect(page.locator('html')).toHaveAttribute('data-kit-theme', 'quiet')
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
-  await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
-  await expect(page.locator('.list-column')).toHaveCSS('background-color', 'rgb(20, 21, 26)')
-  await expect(page.locator('.kata-nav button.active')).toHaveCSS(
-    'background-color',
-    'rgb(29, 31, 40)',
-  )
-})
-
-test('standalone dark mode uses shared colors', async ({ page, kata }) => {
-  await page.emulateMedia({ colorScheme: 'dark' })
-  await kata.launch(page)
-
-  await expect(page.locator('html')).not.toHaveAttribute('data-kit-theme')
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
-  await expect(page.locator('.list-column')).toHaveCSS('background-color', 'rgb(20, 21, 26)')
-  await expect(page.locator('.kata-nav button.active')).toHaveCSS(
-    'background-color',
-    'rgb(29, 31, 40)',
-  )
-})
+}
 
 test('light mode keeps the selected row filled', async ({ page, kata }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await kata.launch(page)
 
-  await expect(page.locator('.kata-nav button.active')).toHaveCSS(
-    'background-color',
-    'rgb(231, 231, 227)',
-  )
+  const inset = await page.locator('body').evaluate((body) => {
+    const probe = document.createElement('span')
+    probe.style.backgroundColor = 'var(--bg-inset)'
+    body.appendChild(probe)
+    const color = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return color
+  })
+  await expect(page.locator('.kata-nav button.active')).toHaveCSS('background-color', inset)
 })

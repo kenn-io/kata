@@ -320,13 +320,7 @@
   .kata-nav button.active,
   .project-select-button.active {
     background: var(--selected-list-bg, var(--bg-inset));
-    box-shadow: inset 0 0 0 var(--selected-nav-ring, 0) var(--border-default);
     color: var(--text-primary);
-  }
-
-  :global(:root.dark) .kata-nav button.active,
-  :global(:root.dark) .project-select-button.active {
-    background: var(--selected-list-bg, var(--bg-surface-hover));
   }
 
   .nav-icon {
