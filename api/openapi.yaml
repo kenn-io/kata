@@ -1110,7 +1110,9 @@ components:
           type: boolean
         definition:
           additionalProperties: true
-          type: object
+          type:
+            - object
+            - "null"
         definition_hlc:
           $ref: "#/components/schemas/HLC"
         deleted_at:

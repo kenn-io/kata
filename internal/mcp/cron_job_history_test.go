@@ -235,7 +235,7 @@ func TestCronJobHistoryDiff(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, resolved.Validate(result.StructuredContent))
 	properties := schema.Properties["versions"].Items.Properties
-	require.Equal(t, "object", properties["definition"].Type)
+	require.ElementsMatch(t, []string{"null", "object"}, properties["definition"].Types)
 	require.ElementsMatch(t, []string{"null", "array"}, properties["changes"].Types)
 	require.Empty(t, properties["changes"].Items.Properties["before"].Type)
 	require.Empty(t, properties["changes"].Items.Properties["after"].Type)

@@ -57,6 +57,9 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 		minimum, maximum := float64(1), float64(maximumResultLimit)
 		input.Properties["limit"].Minimum = &minimum
 		input.Properties["limit"].Maximum = &maximum
+		output.Properties["versions"].Items.Properties["definition"] = &jsonschema.Schema{
+			Types: []string{"object", "null"}, AdditionalProperties: &jsonschema.Schema{},
+		}
 		output.Properties["versions"].Items.Properties["changes"] = &jsonschema.Schema{
 			Types: []string{"array", "null"},
 			Items: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{

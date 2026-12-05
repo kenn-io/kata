@@ -1078,6 +1078,7 @@ components:
           type: boolean
         definition:
           additionalProperties: true
+          nullable: true
           type: object
         definition_hlc:
           $ref: "#/components/schemas/HLC"

@@ -1,6 +1,7 @@
 package daemon_test
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -49,6 +50,25 @@ func TestCronDefinitionVersionsRoutes(t *testing.T) {
 		status, _ = cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/%s/%s/versions", project.ID, tc.kind, cronHTTPUID(t)), nil)
 		require.Equal(t, http.StatusNotFound, status)
 	}
+	var payload string
+	require.NoError(t, env.DB.QueryRowContext(t.Context(), `SELECT payload FROM events WHERE uid = ?`, job.DefinitionEventUID).Scan(&payload))
+	var envelope map[string]jsontext.Value
+	require.NoError(t, json.Unmarshal([]byte(payload), &envelope))
+	envelope["definition"] = jsontext.Value(`null`)
+	updatedPayload, err := json.Marshal(envelope)
+	require.NoError(t, err)
+	_, err = env.DB.ExecContext(t.Context(), `UPDATE events SET payload = ? WHERE uid = ?`, string(updatedPayload), job.DefinitionEventUID)
+	require.NoError(t, err)
+	status, raw := cronHTTP(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/jobs/%s/versions", project.ID, job.UID), nil)
+	require.Equal(t, http.StatusOK, status)
+	var nullablePage struct {
+		Versions []struct {
+			Definition jsontext.Value `json:"definition"`
+		} `json:"versions"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &nullablePage))
+	require.Len(t, nullablePage.Versions, 1)
+	require.Equal(t, "null", string(nullablePage.Versions[0].Definition))
 	job, _, err = env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, UID: job.UID, Name: job.Name, Actor: "archiver", Definition: job.Definition, ExpectedEventUID: job.DefinitionEventUID, Deleted: true})
 	require.NoError(t, err)
 	workflow, _, err = env.DB.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, UID: workflow.UID, Name: workflow.Name, Actor: "archiver", Definition: workflow.Definition, ExpectedEventUID: workflow.DefinitionEventUID, Deleted: true})
