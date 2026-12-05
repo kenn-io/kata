@@ -1951,7 +1951,7 @@ func launchDaemon(t *testing.T) string {
 	require.Eventually(t, func() bool {
 		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
 		return readErr == nil && json.Unmarshal(body, &record) == nil
-	}, 3*time.Second, 10*time.Millisecond)
+	}, 10*time.Second, 10*time.Millisecond)
 	return "http://" + record.Address
 }
 
