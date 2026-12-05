@@ -302,3 +302,39 @@ func TestUIAttachmentCapabilityBindingChangeInvalidatesSnapshot(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), `"attachments":true`)
 }
+
+func TestWebLocalTourImport(t *testing.T) {
+	for _, tc := range []struct{ name, prefix string }{
+		{name: "direct"},
+		{name: "daemon gateway", prefix: "/api/v1/ui/proxy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openAuthTestDB(t)
+			project, err := store.CreateProject(t.Context(), "Getting started")
+			require.NoError(t, err)
+			manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "instance_a")
+			server := NewServer(ServerConfig{DB: store, StartedAt: time.Now().UTC(), WebSessions: manager})
+			t.Cleanup(func() { _ = server.Close() })
+			handler, err := server.HandlerFor(ListenerPolicy{Kind: ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true, AllowLocalSession: true})
+			require.NoError(t, err)
+			issued, err := manager.IssueSession(Principal{Kind: PrincipalWebLocal}, "/kata")
+			require.NoError(t, err)
+			body := `{"actor":"kata-web","source":"kata-web-getting-started","items":[{"external_id":"move-to-today","title":"Move a task to Today","author":"kata-web","status":"open","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"},{"external_id":"hand-to-agent","title":"Hand a task to your coding agent","author":"kata-web","status":"open","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"}]}`
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("http://127.0.0.1:27123%s/api/v1/projects/%d/imports", tc.prefix, project.ID), strings.NewReader(body))
+			request.Host = "127.0.0.1:27123"
+			request.RemoteAddr = "127.0.0.1:40123"
+			request.Header.Set("Origin", "http://127.0.0.1:27123")
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set(webSessionHeader, issued.Session)
+			request.Header.Set(webCSRFHeader, issued.CSRF)
+			request.AddCookie(manager.Cookie(issued.Cookie))
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			issues, err := store.ListIssues(t.Context(), db.ListIssuesParams{ProjectID: project.ID})
+			require.NoError(t, err)
+			require.Len(t, issues, 2)
+			assert.ElementsMatch(t, []string{"Move a task to Today", "Hand a task to your coding agent"}, []string{issues[0].Title, issues[1].Title})
+		})
+	}
+}
