@@ -1292,8 +1292,13 @@
   :global(.first-run .kit-empty-state__actions) {
     width: 100%;
   }
+  :global(.first-run.workspace-empty .kit-empty-state__title) {
+    width: min(480px, 100%);
+    max-width: none;
+    text-align: left;
+  }
   :global(.first-run:not(.workspace-empty)) {
-    padding: 8px 16px;
+    padding: 8px 12px;
   }
   :global(.first-run:not(.workspace-empty) .kit-empty-state__title) {
     display: none;
@@ -1307,6 +1312,9 @@
     width: min(480px, 100%);
   }
   .first-run-actions :global(.capture) {
+    width: 100%;
+  }
+  :global(.first-run:not(.workspace-empty)) .first-run-actions {
     width: 100%;
   }
 
