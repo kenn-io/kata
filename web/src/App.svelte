@@ -1118,18 +1118,26 @@
   // replace:false keeps an unread request the recipient already holds (the
   // daemon answers 409 notification_held), and keeps the browser as the sender
   // on a push-enabled spoke, so the browser's own request stays out of its
-  // Needs attention. A daemon older than API 0.78.0 rejects the field, so the
-  // request is sent once more the way that daemon understands.
+  // Needs attention. A daemon older than API 0.78.0 rejects the field; sending
+  // without it there would overwrite the unread request, so ask for an upgrade.
   function askBoardIssue(issue: KataTaskSummary, to: string, message: string): Promise<boolean> {
     return runMutation({ draft: message }, async (context) => {
-      const send = (replace?: false) =>
-        notifyIssue(
-          { projectId: String(issue.project_id), ref: issue.uid },
-          context.body({ to, message, ...(replace === false ? { replace } : {}) }, requestActor),
-          { headers: context.headers },
-        )
-      const result = await send(false)
-      return rejectsReplaceField(result) ? send() : result
+      const result = await notifyIssue(
+        { projectId: String(issue.project_id), ref: issue.uid },
+        context.body({ to, message, replace: false }, requestActor),
+        { headers: context.headers },
+      )
+      if (!rejectsReplaceField(result)) return result
+      return {
+        status: 400,
+        headers: result.headers,
+        data: {
+          error: {
+            code: 'upgrade_required',
+            message: 'Upgrade the selected daemon to send requests from the board.',
+          },
+        },
+      }
     })
   }
 

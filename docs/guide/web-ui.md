@@ -176,7 +176,9 @@ author when nobody owns the card, the same recipient Kata uses for date
 reminders. The card stays where it is. A task holds one request per
 recipient, and **Ask…** never replaces one the recipient has not cleared yet:
 like `kata notify --no-replace`, it leaves that request in place and the dialog
-says so. A request holds at most 1,024 bytes; the dialog says when a
+says so. **Ask…** needs a daemon on API 0.78.0 or newer; with an older one, the
+dialog asks you to upgrade it rather than send a request that would replace an
+unread one. A request holds at most 1,024 bytes; the dialog says when a
 message is longer, and shows the daemon's reason if it refuses one.
 
 Blocked and parked work keeps its column, because `kata ready` only filters it

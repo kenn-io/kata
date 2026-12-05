@@ -3426,25 +3426,29 @@ describe('App', () => {
     expect(bodies[0]).toMatchObject({ to: 'agent-a', message: 'Is this ready?', replace: false })
   })
 
-  it('asks a daemon too old for replace:false the way it understands', async () => {
-    const { bodies } = await askFromBoard((body) =>
-      'replace' in body
-        ? Response.json(
-            {
-              status: 400,
-              error: {
-                code: 'validation',
-                message: 'validation failed: replace: unexpected property',
-              },
-            },
-            { status: 400 },
-          )
-        : notified(),
+  it('asks an older daemon to be upgraded rather than replacing an unread request', async () => {
+    // Exactly how kata v0.24.0 (API 0.71.0) answers a request carrying replace.
+    const { bodies } = await askFromBoard(() =>
+      Response.json(
+        {
+          status: 400,
+          error: { code: 'validation', message: 'validation failed: replace: unexpected property' },
+        },
+        { status: 400 },
+      ),
     )
 
-    await waitFor(() => expect(bodies).toHaveLength(2))
-    expect(bodies[1]).not.toHaveProperty('replace')
-    await screen.findByText('Asked agent-a about Example issue.')
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain(
+      'Upgrade the selected daemon to send requests from the board.',
+    )
+    // A retry without replace would overwrite the recipient's unread request there.
+    expect(bodies).toHaveLength(1)
+    expect(within(dialog).getByRole('textbox', { name: 'What do you need?' })).toHaveProperty(
+      'value',
+      'Is this ready?',
+    )
   })
 
   it('says when the recipient already holds an unread request', async () => {
