@@ -62,6 +62,46 @@ func TestRelayRootRestoreResendsAcknowledgedEvents(t *testing.T) {
 	}
 }
 
+func TestRelayRootRestorePreservesAcknowledgedIssueEdit(t *testing.T) {
+	ctx := t.Context()
+	root := newRecoveryRoot(t, "sqlite")
+	relay := newRelayMatrixNode(t, "sqlite", "relay-member")
+	enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+	syncRelayMatrixNode(t, relay)
+	issue, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Original", Author: relay.account})
+	require.NoError(t, err)
+	syncRelayMatrixNode(t, relay)
+	binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+	require.NoError(t, err)
+	records := collectPreparedRelayBackupRecords(t, root.store)
+	_, err = root.store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.signer)
+	require.NoError(t, err)
+	syncRelayMatrixNode(t, relay)
+	current, err := relay.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	title := "Updated"
+	_, _, changed, err := relay.store.EditIssue(ctx, db.EditIssueParams{IssueID: current.ID, Title: &title, Actor: relay.account})
+	require.NoError(t, err)
+	require.True(t, changed)
+	syncRelayMatrixNode(t, relay)
+	got, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, title, got.Title)
+	restored := newRelayBackupRestoreStore(t, "sqlite")
+	require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+	root.store = restored
+	root.serve(t)
+	binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+	require.NoError(t, err)
+	require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+	for range 3 {
+		syncRelayMatrixNode(t, relay)
+	}
+	got, err = restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, title, got.Title)
+}
+
 func TestRelayRootRestoreResendsForwardedEvents(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {

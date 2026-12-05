@@ -1185,6 +1185,12 @@ func (d *Store) insertFederationBaselineEventsTx(
 		return db.Event{}, err
 	}
 	for _, issue := range issues {
+		issueClock := boundary
+		if db.RelayStateCapture(ctx) {
+			if err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events WHERE project_id=$1 AND issue_uid=$2 ORDER BY hlc_physical_ms DESC, hlc_counter DESC LIMIT 1`, project.ID, issue.UID).Scan(&issueClock.PhysicalMS, &issueClock.Counter); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return db.Event{}, err
+			}
+		}
 		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.Event{}, err
@@ -1199,7 +1205,7 @@ func (d *Store) insertFederationBaselineEventsTx(
 			Type:        "issue.snapshot",
 			Actor:       actor,
 			Payload:     payload,
-			HLC:         &boundary,
+			HLC:         &issueClock,
 			CreatedAt:   baselineCreatedAt,
 		}); err != nil {
 			return db.Event{}, err
