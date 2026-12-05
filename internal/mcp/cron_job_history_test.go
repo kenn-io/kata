@@ -167,7 +167,7 @@ func TestCronJobHistoryDiff(t *testing.T) {
 	server.AddReceivingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
 		return func(ctx context.Context, method string, request sdkmcp.Request) (sdkmcp.Result, error) {
 			result, err := next(ctx, method, request)
-			if callRequest, ok := request.(*sdkmcp.CallToolRequest); !ok || callRequest.Params.Name != "kata.cron_job_history" {
+			if callRequest, ok := request.(*sdkmcp.CallToolRequest); !ok || callRequest.Params.Name != "kata_cron_job_history" {
 				return result, err
 			}
 			if call, ok := result.(*sdkmcp.CallToolResult); ok {
@@ -208,11 +208,12 @@ func TestCronJobHistoryDiff(t *testing.T) {
 	require.Contains(t, string(page.Versions[0].Changes), `"after":1e0`)
 	require.Equal(t, "[]", string(page.Versions[1].Changes))
 	require.Equal(t, "null", string(page.Versions[2].Changes))
+	cronOK(t, f.session, "load_cron", map[string]any{})
 	tools, err := f.session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	var historyTool *sdkmcp.Tool
 	for _, tool := range tools.Tools {
-		if tool.Name == "kata.cron_job_history" {
+		if tool.Name == "kata_cron_job_history" {
 			historyTool = tool
 			break
 		}
