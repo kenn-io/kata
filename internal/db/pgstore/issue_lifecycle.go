@@ -440,6 +440,7 @@ func (s *Store) closeIssueWithEvents(
 		body, err := json.Marshal(struct {
 			Reason                 string                 `json:"reason"`
 			ClosedAt               string                 `json:"closed_at"`
+			ActorSubject           string                 `json:"actor_subject,omitempty"`
 			Message                string                 `json:"message,omitempty"`
 			Evidence               []db.Evidence          `json:"evidence,omitempty"`
 			Transcript             *transcript.Transcript `json:"transcript,omitempty"`
@@ -448,7 +449,7 @@ func (s *Store) closeIssueWithEvents(
 			IdempotencyKey         string                 `json:"idempotency_key,omitempty"`
 			IdempotencyFingerprint string                 `json:"idempotency_fingerprint,omitempty"`
 		}{
-			Reason: p.Reason, ClosedAt: closedAt, Message: p.Message, Evidence: evidence,
+			Reason: p.Reason, ClosedAt: closedAt, ActorSubject: db.CloseActorSubject(p.ActorSubject), Message: p.Message, Evidence: evidence,
 			Transcript: p.Transcript,
 			ParentUID:  parentUID, ParentShortID: parentShortID,
 			IdempotencyKey: p.IdempotencyKey, IdempotencyFingerprint: p.IdempotencyFingerprint,

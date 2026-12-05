@@ -1149,7 +1149,7 @@ func keepFederationCommentDependentsLocal(ctx context.Context, store db.Storage,
 const federationRunActorRefusal = "federation ingest validation: run actor differs from bound actor"
 
 func federationRunActorRefused(raw string) bool {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	return ok && hubError.Code == "validation" && hubError.Message == federationRunActorRefusal
 }
 
@@ -1658,11 +1658,8 @@ func federationPartialNotEnrolledError(hubProjectID int64, refused []api.Federat
 }
 
 func federationHubErrorCode(body string) string {
-	var envelope api.ErrorEnvelope
-	if err := json.Unmarshal([]byte(body), &envelope); err != nil {
-		return ""
-	}
-	return envelope.Error.Code
+	_, hubError, _ := api.ParsePrefixedErrorEnvelope(body)
+	return hubError.Code
 }
 
 var formerPeerReferenceQuarantine = regexp.MustCompile(
@@ -1676,7 +1673,7 @@ var missingPrimaryQuarantine = regexp.MustCompile(`^federation ingest validation
 var missingDefinitionQuarantine = regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) (cron\.(?:workflow|job)\.(?:updated|deleted|restored)) payload author (".*") does not match bound actor$`)
 
 func missingDefinitionRefusedEvent(raw string, events []db.Event, actor string) *db.Event {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
@@ -1699,7 +1696,7 @@ func missingDefinitionRefusedEvent(raw string, events []db.Event, actor string) 
 }
 
 func missingPrimaryRefusedEvent(raw string, events []db.Event) *db.Event {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
@@ -1715,7 +1712,7 @@ func missingPrimaryRefusedEvent(raw string, events []db.Event) *db.Event {
 }
 
 func formerActorRefusedEvent(raw string, events []db.Event, actor string) *db.Event {
-	hubError, ok := federationQuarantineHubError(raw)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
@@ -1741,7 +1738,7 @@ func autoRetryFederationQuarantine(q db.FederationQuarantine, events []db.Event,
 	if strings.Contains(q.Error, `"code":"unsupported_federation_schema"`) {
 		return true, "auto-retry after transient schema skew"
 	}
-	hubError, ok := federationQuarantineHubError(q.Error)
+	_, hubError, ok := api.ParsePrefixedErrorEnvelope(q.Error)
 	if !ok || hubError.Code != "validation" {
 		return false, ""
 	}
@@ -1850,18 +1847,6 @@ func federationQuarantinePayloadString(payload map[string]jsontext.Value, keys .
 		}
 	}
 	return "", false
-}
-
-func federationQuarantineHubError(raw string) (api.ErrorBody, bool) {
-	start := strings.IndexByte(raw, '{')
-	if start < 0 {
-		return api.ErrorBody{}, false
-	}
-	var envelope api.ErrorEnvelope
-	if err := json.Unmarshal([]byte(raw[start:]), &envelope); err != nil {
-		return api.ErrorBody{}, false
-	}
-	return envelope.Error, true
 }
 
 func recordFederationPushQuarantine(

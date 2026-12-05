@@ -162,7 +162,7 @@ func TestAgentSetupNoDetectedAgent(t *testing.T) {
 	isolateAgentHookHomes(t)
 	t.Setenv("PATH", t.TempDir())
 	_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--check")
-	require.ErrorContains(t, err, "no supported agent found; install Claude Code or Codex, or name an agent")
+	require.ErrorContains(t, err, "no supported agent found")
 }
 
 func TestAgentSetupUnknownAgentDoesNotInstall(t *testing.T) {

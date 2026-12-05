@@ -1889,6 +1889,9 @@ const (
 // LocalEmbeddingsStatus reports daemon-wide search setup and its current work.
 type LocalEmbeddingsStatus struct {
 	Provider          string                   `json:"provider" enum:"none,ollama,built_in,other"`
+	Endpoint          string                   `json:"endpoint,omitempty"`
+	Model             string                   `json:"model,omitempty"`
+	Dimensions        int                      `json:"dimensions,omitempty"`
 	DownloadBytes     int64                    `json:"download_bytes"`
 	OllamaAvailable   bool                     `json:"ollama_available"`
 	CanChange         bool                     `json:"can_change"`

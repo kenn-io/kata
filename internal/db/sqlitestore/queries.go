@@ -1798,6 +1798,7 @@ func (d *Store) closeIssueGuarded(
 	payloadBytes, err := json.Marshal(struct {
 		Reason                 string                 `json:"reason"`
 		ClosedAt               string                 `json:"closed_at"`
+		ActorSubject           string                 `json:"actor_subject,omitempty"`
 		Message                string                 `json:"message,omitempty"`
 		Evidence               []db.Evidence          `json:"evidence,omitempty"`
 		Transcript             *transcript.Transcript `json:"transcript,omitempty"`
@@ -1808,6 +1809,7 @@ func (d *Store) closeIssueGuarded(
 	}{
 		Reason:                 p.Reason,
 		ClosedAt:               closedAt,
+		ActorSubject:           db.CloseActorSubject(p.ActorSubject),
 		Message:                p.Message,
 		Evidence:               evidence,
 		Transcript:             p.Transcript,

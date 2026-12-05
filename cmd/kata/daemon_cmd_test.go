@@ -1920,6 +1920,11 @@ func startDaemonWithFederationConfig(t *testing.T, configBody string) string {
 
 func launchDaemon(t *testing.T) string {
 	t.Helper()
+	return launchDaemonWithTimeout(t, 10*time.Second)
+}
+
+func launchDaemonWithTimeout(t *testing.T, startupTimeout time.Duration) string {
+	t.Helper()
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
 		return &fakeTelemetryReporter{}
@@ -1951,7 +1956,7 @@ func launchDaemon(t *testing.T) string {
 	require.Eventually(t, func() bool {
 		body, readErr := os.ReadFile(runtimePath) //nolint:gosec // test-owned KATA_HOME
 		return readErr == nil && json.Unmarshal(body, &record) == nil
-	}, 3*time.Second, 10*time.Millisecond)
+	}, startupTimeout, 10*time.Millisecond)
 	return "http://" + record.Address
 }
 

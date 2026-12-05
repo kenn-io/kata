@@ -39,6 +39,14 @@ func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 	}
 }
 
+func redactLocalEmbeddingsProvider(snapshot *api.LocalEmbeddingsStatus) {
+	snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = "", "", 0
+}
+
+func localEmbeddingsProviderVisible(ctx context.Context, insecureReadonly bool) bool {
+	return insecureReadonly && ownerLocalTransport(ctx) && !webSessionAuthenticated(ctx) && ensureTokenAdminAllowed(ctx) == nil
+}
+
 func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 	setupStatus := func(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
 		if cfg.LocalEmbeddings == nil {
@@ -51,6 +59,8 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 		return snapshot, nil
 	}
 	status := func(ctx context.Context) (*api.LocalEmbeddingsResponse, error) {
+		administrator := localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions)
+		providerVisible := administrator || localEmbeddingsProviderVisible(ctx, cfg.InsecureReadonly)
 		snapshot, err := setupStatus(ctx)
 		if err != nil {
 			return nil, err
@@ -64,8 +74,11 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
-		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
+		if !administrator {
 			redactLocalEmbeddingsStatus(&snapshot)
+		}
+		if !providerVisible {
+			redactLocalEmbeddingsProvider(&snapshot)
 		}
 		return &api.LocalEmbeddingsResponse{Body: snapshot}, nil
 	}
