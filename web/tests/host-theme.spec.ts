@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures'
 
-for (const theme of ['standalone', 'quiet'] as const) {
-  test(`${theme} dark mode uses shared colors`, async ({ page, kata }) => {
+test('standalone and quiet dark modes use shared colors', async ({ page, kata }) => {
+  for (const theme of ['standalone', 'quiet'] as const) {
     if (theme === 'quiet') {
       await page.addInitScript(() => {
         Object.assign(window, { __KIT_UI_HOST_THEME__: 'quiet' })
@@ -18,8 +18,8 @@ for (const theme of ['standalone', 'quiet'] as const) {
     await expect(page.locator('.list-column')).toHaveCSS('background-color', 'rgb(20, 21, 26)')
     const selected = page.locator('.kata-nav button.active')
     await expect(selected).toHaveCSS('background-color', 'rgb(29, 31, 40)')
-  })
-}
+  }
+})
 
 test('light mode keeps the selected row filled', async ({ page, kata }) => {
   await page.emulateMedia({ colorScheme: 'light' })
