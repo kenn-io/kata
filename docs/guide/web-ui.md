@@ -64,6 +64,7 @@ The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open
   it Inbox, and opens task capture. On an empty Inbox, type a task and press
   Enter to save it in an Inbox project, or choose **Show me around** to add a
   Getting started project.
+  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon; run `gh auth login --hostname github.com` on the computer running Kata if needed.
   This is separate from `kata inbox`,
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or

@@ -26,6 +26,7 @@
     createRecurrence as createRecurrenceRequest,
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
+    enableIssueSync,
     initProject,
     importIssues,
     health,
@@ -650,6 +651,22 @@
         ),
       )
     })
+  }
+
+  async function importGitHubIssues(repository: string): Promise<void> {
+    const [owner, repo] = repository.split('/').map((part) => part.trim())
+    const generation = draftFenceGeneration
+    const accepted = await runMutation({}, async (context) => {
+      const project = await initProject(context.body({ name: `${owner}/${repo}` }, requestActor))
+      if (project.status !== 200) return project
+      if (generation !== draftFenceGeneration) throw new Error('Authority changed.')
+      return enableIssueSync(
+        { projectId: project.data.project.id, provider: 'github' },
+        context.body({ config: { owner, repo } }, requestActor),
+      )
+    })
+    if (!accepted)
+      throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
   }
 
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
@@ -1631,6 +1648,7 @@
         ownerOptions={(references?.owners ?? []).map((owner) => ({ name: owner, label: owner }))}
         onNavigate={navigate}
         onShowAround={createGettingStarted}
+        onImportGitHub={importGitHubIssues}
         onCreateProject={createProject}
         onCreateIssue={createIssue}
         {searchReferences}

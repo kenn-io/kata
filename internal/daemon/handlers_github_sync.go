@@ -34,6 +34,9 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
+		if err := ensureWebLocalGitHubEnableAllowed(ctx, provider, in); err != nil {
+			return nil, err
+		}
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
@@ -292,6 +295,9 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, issueSyncProviderGitHub)
 	}
 	if existingErr == nil {
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions cannot change an existing sync binding", "", nil)
+		}
 		if existing.Provider != issueSyncProviderGitHub {
 			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderGitHub)
 		}
@@ -371,6 +377,23 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		Config:          configJSON,
 		IntervalSeconds: intervalSeconds,
 	}, nil
+}
+
+func ensureWebLocalGitHubEnableAllowed(ctx context.Context, provider string, in *api.EnableIssueSyncRequest) error {
+	principal, ok := PrincipalFromContext(ctx)
+	if !ok || principal.Kind != PrincipalWebLocal {
+		return nil
+	}
+	allowed := provider == issueSyncProviderGitHub && in.Body.StatusSync == nil && in.Body.Interval == "" && !in.Body.IntervalSecondsPresent && in.Body.IntervalSeconds == 0
+	for key := range in.Body.Config {
+		if key != "owner" && key != "repo" {
+			allowed = false
+		}
+	}
+	if !allowed {
+		return api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only set up inbound GitHub sync", "", nil)
+	}
+	return nil
 }
 
 func issueSyncConfigString(config map[string]any, key string) string {

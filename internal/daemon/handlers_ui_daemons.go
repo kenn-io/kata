@@ -966,7 +966,7 @@ func webDaemonProxyRequestAllowed(r *http.Request, path string) bool {
 	}
 	// Project sync status is a source-origin read. Target credentials must not
 	// expose federation topology through the ordinary SPA gateway.
-	if strings.Contains(path, "/federation/") {
+	if strings.Contains(path, "/federation/") || strings.Contains(path, "/issue-sync/") {
 		return false
 	}
 	if strings.HasPrefix(path, webDaemonProxyPrefix) {

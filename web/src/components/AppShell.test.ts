@@ -2173,6 +2173,38 @@ describe('AppShell', () => {
     },
   )
 
+  test('imports a valid GitHub repository from the empty Inbox', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const onImportGitHub = vi.fn(async () => {})
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onImportGitHub,
+      },
+    })
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
+    await fireEvent.input(field, { target: { value: 'invalid' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    expect(screen.getByRole('alert').textContent).toContain('owner/repo')
+    expect(onImportGitHub).not.toHaveBeenCalled()
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    await waitFor(() => expect(onImportGitHub).toHaveBeenCalledWith('dana/site'))
+    expect(screen.getByRole('status').textContent).toContain('GitHub sync is enabled for dana/site')
+  })
+
   test('keeps a refused first task and retries in the created Inbox project', async () => {
     const empty = snapshot()
     empty.catalog = []
@@ -2844,6 +2876,7 @@ function mutationProps(overrides: Record<string, unknown> = {}) {
     onCloseIssue: vi.fn(async () => true),
     onReopenIssue: vi.fn(),
     onShowAround: vi.fn(async () => {}),
+    onImportGitHub: vi.fn(async () => {}),
     onCreateIssue: vi.fn(async () => {}),
     onCreateRecurrence: vi.fn(async () => {}),
     onPatchRecurrence: vi.fn(async () => {}),

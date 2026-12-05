@@ -506,6 +506,8 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 	}
 
 	switch parts[1] {
+	case "issue-sync":
+		return len(parts) == 4 && parts[2] == "github" && parts[3] == "enable" && r.Method == http.MethodPost
 	case "federation":
 		return len(parts) == 3 && parts[2] == "status" && r.Method == http.MethodGet
 	case "metadata", "imports":

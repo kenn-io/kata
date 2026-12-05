@@ -117,6 +117,7 @@
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
     onShowAround: () => Promise<void>
+    onImportGitHub: (repository: string) => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
     onCreateIssue: (
       title: string,
@@ -192,6 +193,7 @@
     onSearchEmpty = undefined,
     onNavigate,
     onShowAround,
+    onImportGitHub,
     onCreateProject,
     onCreateIssue,
     searchReferences,
@@ -597,6 +599,15 @@
     graphSize = null
   })
 
+  let githubRepository = $state('')
+  let githubError = $state('')
+  let githubEnabled = $state('')
+  $effect(() => {
+    void draftFenceGeneration
+    githubRepository = ''
+    githubError = ''
+    githubEnabled = ''
+  })
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
   function firstTaskDraftKey(): string {
@@ -642,6 +653,25 @@
     if (draft) sessionStorage.setItem(key, draft)
     else sessionStorage.removeItem(key)
   })
+
+  async function importGitHub(): Promise<void> {
+    const parts = githubRepository.split('/').map((part) => part.trim())
+    if (parts.length !== 2 || parts.some((part) => !part)) {
+      githubError = 'Type a repository as owner/repo, like dana/site.'
+      return
+    }
+    const repository = parts.join('/')
+    const generation = draftFenceGeneration
+    firstRunOpen = true
+    githubError = ''
+    try {
+      await onImportGitHub(repository)
+      if (generation === draftFenceGeneration) githubEnabled = repository
+    } catch (error) {
+      if (generation === draftFenceGeneration)
+        githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
+    }
+  }
 
   async function writeFirstTask(title: string): Promise<void> {
     if (!inboxProject) await onCreateProject('Inbox', true)
@@ -859,6 +889,42 @@
               onclick={() => void onShowAround()}
             />
           </div>
+        </div>
+      {/if}
+      {#if !activeDaemonID || activeConnection?.local === true}
+        <div class="github-import">
+          <div class="github-import-title">Bring in GitHub issues</div>
+          {#if githubEnabled}
+            <p role="status">
+              GitHub sync is enabled for {githubEnabled}; open issues will appear here as they
+              arrive.
+            </p>
+          {:else}
+            <form
+              onsubmit={(event) => {
+                event.preventDefault()
+                void importGitHub()
+              }}
+            >
+              <input
+                aria-label="GitHub repository"
+                placeholder="dana/site"
+                bind:value={githubRepository}
+                disabled={mutationPending}
+              />
+              <Button
+                size="sm"
+                label="Import and keep in sync"
+                type="submit"
+                disabled={mutationPending || !githubRepository.trim()}
+              />
+            </form>
+            {#if githubError}<p role="alert">{githubError}</p>{/if}
+            <p>
+              If Kata can't access GitHub, run <code>gh auth login --hostname github.com</code> on the
+              computer that runs Kata.
+            </p>
+          {/if}
         </div>
       {/if}
     </div>
@@ -1382,6 +1448,38 @@
   }
   :global(.first-run:not(.workspace-empty)) .first-run-actions {
     width: 100%;
+  }
+
+  .github-import {
+    width: 100%;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 12px;
+  }
+  .github-import-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .github-import form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .github-import input {
+    flex: 1 1 150px;
+    min-width: 0;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+  }
+  .github-import p {
+    margin: 8px 0 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .no-projects-hint {

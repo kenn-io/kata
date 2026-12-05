@@ -197,6 +197,9 @@ changes must preserve these boundaries:
   path, including project creation, uses that rejection path and keeps controls
   disabled while authority is stale or read-only or while another mutation is
   pending.
+  The empty Inbox may enable one-way GitHub import for a named github.com
+  repository on a project without a sync binding. This uses the daemon serving
+  the page and is unavailable through the daemon gateway.
 - **The daemon switcher is a credential broker, not an authority upgrade.**
   Configured target daemons and their tokens are operator-trusted, but target
   credentials stay server-side and exercise only the source browser principal's

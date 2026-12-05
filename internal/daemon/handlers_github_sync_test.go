@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +23,54 @@ import (
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/issuesync"
 )
+
+func TestGitHubSyncHandlers_WebLocalImport(t *testing.T) {
+	h := newGitHubSyncHandlerHarness(t)
+	const origin = "http://127.0.0.1:27123"
+	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "githubimport", Writable: true, Updates: "sse", DB: h.store})
+	require.NoError(t, err)
+	issued, err := manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+	require.NoError(t, err)
+	server := daemon.NewServer(daemon.ServerConfig{DB: h.store, WebSessions: manager, GitHubSyncFetcher: h.fetcher, GitHubSyncWake: h.wake})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
+	require.NoError(t, err)
+	path := githubSyncEndpoint(h.project.ID, "enable")
+	request := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:40123"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", origin)
+		req.Header.Set("X-Kata-Web-Session", issued.Session)
+		req.Header.Set("X-Kata-CSRF", issued.CSRF)
+		req.AddCookie(manager.Cookie(issued.Cookie))
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, net.Addr(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 27123})))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		return response
+	}
+	for _, body := range []string{
+		`{"config":{"owner":"example-owner","repo":"example-repo","host":"example.com"}}`,
+		`{"config":{"owner":"example-owner","repo":"example-repo","since":"2020-01-01"}}`,
+		`{"config":{"owner":"example-owner","repo":"example-repo","title_prefix":false}}`,
+		`{"config":{"owner":"example-owner","repo":"example-repo"},"interval_seconds":0}`,
+		`{"config":{"owner":"example-owner","repo":"example-repo"},"status_sync":"two-way"}`,
+	} {
+		response := request(body)
+		require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+	}
+	require.Zero(t, h.fetcher.repositoryCalls)
+	response := request(`{"config":{"owner":"example-owner","repo":"example-repo"}}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, 1, h.wakeCount())
+	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	require.NoError(t, err)
+	mode, err := db.IssueStatusMode(binding.Config)
+	require.NoError(t, err)
+	require.Equal(t, "one-way", mode)
+	response = request(`{"config":{"owner":"example-owner","repo":"example-repo"}}`)
+	require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+}
 
 func TestGitHubSyncHandlers_EnableValidatesStoresStableSourceAndWakesRunner(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
