@@ -166,4 +166,6 @@ type CreateTeamBody = CreateTeamRequestBody
 
 type CreateTokenBody = CreateTokenRequestBody
 
+type ImportGitHubProjectBody = ImportGitHubProjectRequestBody
+
 type CaptureTelemetryEventBody = CaptureTelemetryEventRequestBody

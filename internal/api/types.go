@@ -397,6 +397,14 @@ type InitProjectRequest struct {
 	}
 }
 
+// ImportGitHubProjectRequest starts inbound sync for a GitHub repository.
+type ImportGitHubProjectRequest struct {
+	Body struct {
+		Repository string `json:"repository"`
+		Actor      string `json:"actor,omitempty"`
+	}
+}
+
 // InitProjectResponse uses ProjectResolveBody plus a "created" flag.
 type InitProjectResponse struct {
 	Body struct {

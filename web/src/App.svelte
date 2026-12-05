@@ -28,6 +28,7 @@
     editIssue as editIssueRequest,
     initProject,
     importIssues,
+    importGitHubProject,
     health,
     listTokens,
     moveIssue as moveIssueRequest,
@@ -650,6 +651,14 @@
         ),
       )
     })
+  }
+
+  async function importGitHubIssues(repository: string): Promise<void> {
+    const accepted = await runMutation({}, (context) =>
+      importGitHubProject(context.body({ repository }, requestActor)),
+    )
+    if (!accepted)
+      throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
   }
 
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
@@ -1631,6 +1640,7 @@
         ownerOptions={(references?.owners ?? []).map((owner) => ({ name: owner, label: owner }))}
         onNavigate={navigate}
         onShowAround={createGettingStarted}
+        onImportGitHub={importGitHubIssues}
         onCreateProject={createProject}
         onCreateIssue={createIssue}
         {searchReferences}

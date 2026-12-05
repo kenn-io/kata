@@ -117,6 +117,7 @@
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
     onShowAround: () => Promise<void>
+    onImportGitHub: (repository: string) => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
     onCreateIssue: (
       title: string,
@@ -192,6 +193,7 @@
     onSearchEmpty = undefined,
     onNavigate,
     onShowAround,
+    onImportGitHub,
     onCreateProject,
     onCreateIssue,
     searchReferences,
@@ -597,6 +599,13 @@
     graphSize = null
   })
 
+  let githubRepository = $state('')
+  let githubError = $state('')
+  $effect(() => {
+    void draftFenceGeneration
+    githubRepository = ''
+    githubError = ''
+  })
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
   function firstTaskDraftKey(): string {
@@ -642,6 +651,17 @@
     if (draft) sessionStorage.setItem(key, draft)
     else sessionStorage.removeItem(key)
   })
+
+  async function importGitHub(): Promise<void> {
+    githubError = ''
+    const generation = draftFenceGeneration
+    try {
+      await onImportGitHub(githubRepository.trim())
+    } catch (error) {
+      if (generation === draftFenceGeneration)
+        githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
+    }
+  }
 
   async function writeFirstTask(title: string): Promise<void> {
     if (!inboxProject) await onCreateProject('Inbox', true)
@@ -844,21 +864,56 @@
         onClose={() => {}}
         onSubmit={writeFirstTask}
       />
-      {#if workspaceEmpty}
+      {#if workspaceEmpty || !activeDaemonID || activeConnection?.local === true}
         <div class="first-run-options">
-          <div class="first-run-option">
-            <ListIcon size={16} />
-            <div class="first-run-option-copy">
-              <div>Show me around</div>
-              <span>Adds a short Getting started project you can work through</span>
+          {#if workspaceEmpty}
+            <div class="first-run-option">
+              <ListIcon size={16} />
+              <div class="first-run-option-copy">
+                <div>Show me around</div>
+                <span>Adds a short Getting started project you can work through</span>
+              </div>
+              <Button
+                size="sm"
+                label="Add"
+                disabled={mutationPending || loading || writeBlockedReason !== undefined}
+                onclick={() => void onShowAround()}
+              />
             </div>
-            <Button
-              size="sm"
-              label="Add"
-              disabled={mutationPending || loading || writeBlockedReason !== undefined}
-              onclick={() => void onShowAround()}
-            />
-          </div>
+          {/if}
+          {#if !activeDaemonID || activeConnection?.local === true}
+            <div class="first-run-option github-import">
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"
+                ><path
+                  d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.36c-2.23.48-2.7-.94-2.7-.94-.36-.92-.89-1.16-.89-1.16-.73-.5.06-.49.06-.49.8.06 1.22.82 1.22.82.71 1.21 1.87.86 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.58.82-2.14-.08-.2-.36-1.02.08-2.11 0 0 .67-.21 2.2.82A7.65 7.65 0 0 1 8 4.02c.68 0 1.36.09 2 .27 1.52-1.03 2.19-.82 2.19-.82.44 1.09.16 1.91.08 2.11.51.56.82 1.27.82 2.14 0 3.07-1.87 3.75-3.65 3.95.29.25.54.74.54 1.49v2.05c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"
+                /></svg
+              >
+              <div class="first-run-option-copy">
+                <div class="github-import-title">Bring in GitHub issues</div>
+                <span>Uses your GitHub CLI sign-in; the Inbox shows the open ones</span>
+                <form
+                  onsubmit={(event) => {
+                    event.preventDefault()
+                    void importGitHub()
+                  }}
+                >
+                  <input
+                    aria-label="GitHub repository"
+                    placeholder="dana/site"
+                    bind:value={githubRepository}
+                    disabled={mutationPending}
+                  />
+                  <Button
+                    size="sm"
+                    label="Bring in"
+                    type="submit"
+                    disabled={mutationPending || !githubRepository.trim()}
+                  />
+                </form>
+                {#if githubError}<p role="alert">{githubError}</p>{/if}
+              </div>
+            </div>
+          {/if}
         </div>
       {/if}
     </div>
@@ -1165,6 +1220,17 @@
           {/key}
         {/if}
       {/snippet}
+      {#if githubError && viewName === 'inbox' && currentView.groups.some((group) => group.issues.length > 0)}
+        <div class="github-import-error" role="alert">
+          <span>{githubError}</span>
+          <Button
+            size="sm"
+            label="Retry GitHub import"
+            disabled={mutationPending}
+            onclick={() => void importGitHub()}
+          />
+        </div>
+      {/if}
       <IssueCollection
         lead={firstRun ? firstTask : undefined}
         toolbar={filtersToolbar}
@@ -1382,6 +1448,55 @@
   }
   :global(.first-run:not(.workspace-empty)) .first-run-actions {
     width: 100%;
+  }
+
+  .github-import {
+    align-items: flex-start;
+  }
+  .first-run-option + .github-import {
+    border-top: 1px solid var(--border-default);
+  }
+  .github-import svg {
+    flex: none;
+    margin-top: 4px;
+  }
+  .github-import-title {
+    font-weight: var(--font-weight-semibold, 600);
+  }
+  .github-import form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .github-import input {
+    flex: 1 1 150px;
+    min-width: 0;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+  }
+  @media (max-width: 640px) {
+    .github-import form {
+      flex-direction: column;
+    }
+    .github-import input {
+      flex: auto;
+    }
+  }
+  .github-import p {
+    margin: 8px 0 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .github-import-error {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
   }
 
   .no-projects-hint {

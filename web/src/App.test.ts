@@ -3334,6 +3334,73 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
+  it('shows an imported GitHub issue in Inbox after an event', async () => {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    current.capabilities.updates = 'sse'
+    current.capabilities.actor_policy = 'request'
+    const existing = current.catalog[0]!
+    existing.project.metadata.role = 'inbox'
+    const issue = current.collection[0]!
+    const imported = {
+      ...existing.project,
+      id: 8,
+      uid: '01J00000000000000000000008',
+      name: 'dana/site',
+      metadata: {},
+    }
+    issue.title = 'Imported GitHub issue'
+    issue.project_id = imported.id
+    issue.project_uid = imported.uid
+    issue.project_name = imported.name
+    current.collection = []
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
+    const writes: unknown[] = []
+    const snapshotViews: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const url = new URL(request.url)
+        if (url.pathname === '/api/v1/events/stream')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import') {
+          writes.push((await request.json()) as unknown)
+          current.catalog.push({
+            project: imported,
+            stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' },
+          })
+          return Response.json({ project: imported, created: true })
+        }
+        if (url.pathname === '/api/v1/ui/snapshot')
+          snapshotViews.push(url.searchParams.get('view') ?? '')
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    const field = await screen.findByRole('textbox', { name: 'GitHub repository' })
+    await waitFor(() => expect(stream).toBeDefined())
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    await waitFor(() => expect(writes).toEqual([{ repository: 'dana/site', actor: 'kata-web' }]))
+    current.collection = [issue]
+    stream!.enqueue(new TextEncoder().encode('id: 13\nevent: issue.created\ndata: {}\n\n'))
+    expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
+    expect(existing.project.metadata.role).toBe('inbox')
+    expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
+  })
+
   function stubFirstRunWrites() {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(

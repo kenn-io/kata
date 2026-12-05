@@ -2172,6 +2172,95 @@ describe('AppShell', () => {
       }
     },
   )
+  test('keeps a GitHub retry available when a partial import adds tasks', async () => {
+    const empty = snapshot()
+    empty.collection = []
+    let rejectImport!: (error: Error) => void
+    const onImportGitHub = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectImport = reject
+        }),
+    )
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onImportGitHub,
+      },
+    })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'GitHub repository' }), {
+      target: { value: 'dana/site' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    await view.rerender({ snapshot: snapshot() })
+    rejectImport(new Error('GitHub sync failed'))
+    expect(await screen.findByRole('button', { name: 'Retry GitHub import' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('GitHub sync failed')
+    expect(screen.queryByText(/gh auth login/)).toBeNull()
+  })
+
+  test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const onImportGitHub = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error('no GitHub credentials: run `gh auth login --hostname github.com`'),
+      )
+      .mockResolvedValue(undefined)
+    const route = {
+      kind: 'kata' as const,
+      view: 'inbox' as const,
+      graph: false,
+      filters: { status: [], owner: [], label: [], relationship: [] },
+    }
+    const view = render(AppShell, {
+      props: {
+        route,
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onImportGitHub,
+      },
+    })
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
+    const options = screen.getByText('Show me around').closest('.first-run-options')
+    expect(options).not.toBeNull()
+    expect(options?.contains(field)).toBe(true)
+    expect(field.placeholder).toBe('dana/site')
+    expect(
+      screen.getByText('Uses your GitHub CLI sign-in; the Inbox shows the open ones'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/gh auth login/)).toBeNull()
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'gh auth login --hostname github.com',
+    )
+    expect(field.value).toBe('dana/site')
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Bring in' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Bring in' }))
+    await waitFor(() => expect(onImportGitHub).toHaveBeenCalledTimes(2))
+    await view.rerender({ route: { ...route, filters: { ...route.filters, text: 'not found' } } })
+    expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
+  })
 
   test('keeps a refused first task and retries in the created Inbox project', async () => {
     const empty = snapshot()
@@ -2844,6 +2933,7 @@ function mutationProps(overrides: Record<string, unknown> = {}) {
     onCloseIssue: vi.fn(async () => true),
     onReopenIssue: vi.fn(),
     onShowAround: vi.fn(async () => {}),
+    onImportGitHub: vi.fn(async () => {}),
     onCreateIssue: vi.fn(async () => {}),
     onCreateRecurrence: vi.fn(async () => {}),
     onPatchRecurrence: vi.fn(async () => {}),
