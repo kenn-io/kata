@@ -115,8 +115,6 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			stopKeepalive := startMCPIdleKeepalive(ctx, httpClient, baseURL, health)
-			defer stopKeepalive()
 			actor, _ := resolveActor(ctx, flags.As, nil)
 			apiClient, longRunningAPIClient, err := newMCPAPIClients(ctx, resolved, httpClient)
 			if err != nil {
@@ -174,6 +172,12 @@ func newMCPServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// keepAwake renews an idle-stopping daemon for as long as the server
+			// runs. It is called once nothing in startup can still fail, so a
+			// server that never served does not hold the daemon open.
+			keepAwake := func() context.CancelFunc {
+				return startMCPIdleKeepalive(ctx, httpClient, baseURL, health)
+			}
 			if strings.TrimSpace(httpAddress) != "" {
 				home, err := config.KataHome()
 				if err != nil {
@@ -187,20 +191,15 @@ func newMCPServeCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return serveMCPHTTP(ctx, command.ErrOrStderr(), httpAddress, httpToken, legacyServer, server, filepath.Join(home, "mcp"), backendURL)
+				return serveMCPHTTP(ctx, command.ErrOrStderr(), httpAddress, httpToken, legacyServer, server, filepath.Join(home, "mcp"), backendURL, keepAwake)
 			}
 			transport := mcpserver.NewStdioTransport(
 				asReadCloser(command.InOrStdin()),
 				command.OutOrStdout(),
 			)
-			err = server.Run(ctx, transport)
-			if err == nil || errors.Is(err, io.EOF) || errors.Is(err, sdkmcp.ErrConnectionClosed) {
-				return nil
-			}
-			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-				return nil
-			}
-			return err
+			stopKeepalive := keepAwake()
+			defer stopKeepalive()
+			return runMCPStdio(ctx, server, transport)
 		},
 	}
 	command.Flags().StringVar(&runtimeDirectory, "runtime-dir", "", "use an existing daemon runtime directory without starting a daemon")
@@ -214,6 +213,46 @@ func newMCPServeCmd() *cobra.Command {
 	command.Flags().StringVar(&httpTokenFile, "http-token-file", "", "require an inbound bearer read from this owner-only secret file (wins over --http-token-env)")
 	command.Flags().BoolVar(&trustPrivateNetwork, "trust-private-network", false, "trust plaintext MCP HTTP on a non-loopback private network")
 	return command
+}
+
+// runMCPStdio serves one session on transport until the client closes the
+// stream or ctx ends.
+//
+// The SDK lets a request in flight finish before it closes a cancelled
+// session, and never cancels it. A cancelled server therefore closes the
+// stream itself, which makes the SDK cancel the requests in flight. A request
+// that ignores cancellation holds the server for at most mcpShutdownTimeout.
+func runMCPStdio(ctx context.Context, server *sdkmcp.Server, transport *mcpserver.StdioTransport) error {
+	stopClosing := context.AfterFunc(ctx, func() { _ = transport.Close() })
+	defer stopClosing()
+	ended := make(chan error, 1)
+	go func() { ended <- server.Run(ctx, transport) }()
+	select {
+	case err := <-ended:
+		return mcpStdioResult(ctx, err)
+	case <-ctx.Done():
+	}
+	deadline := time.NewTimer(mcpShutdownTimeout)
+	defer deadline.Stop()
+	select {
+	case err := <-ended:
+		return mcpStdioResult(ctx, err)
+	case <-deadline.C:
+		// The session is left to the exiting process.
+		return fmt.Errorf("MCP stdio session did not stop within %s", mcpShutdownTimeout)
+	}
+}
+
+// mcpStdioResult reports how a stdio session ended. The client closing the
+// stream is a clean exit, and so is a session that ended because ctx did.
+func mcpStdioResult(ctx context.Context, err error) error {
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, sdkmcp.ErrConnectionClosed) {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 func newMCPAPIClients(ctx context.Context, resolved client.ResolvedDaemon, httpClient *http.Client) (*kataclient.Client, *kataclient.Client, error) {

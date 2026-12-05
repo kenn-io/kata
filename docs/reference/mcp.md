@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-11-28
+last_edited: 2026-12-05
 ---
 
 # Model Context Protocol server
@@ -63,7 +63,8 @@ requires a bearer token. Read the token from that private file; the status
 output never prints it.
 
 After startup, a listener publishes its actual bound port, including when you
-start it on port zero, and removes its record during orderly shutdown. Status
+start it on port zero. When it stops, it removes its record first, then ends
+the requests in flight and waits up to 10 seconds for them. Status
 skips records whose process has exited or whose PID now belongs to a different
 process, checked through the recorded process identity or start time. Stdio
 sessions do not listen on a port and do not appear in this list. An empty JSON
@@ -204,8 +205,9 @@ the [HTTP API version history](http-api.md)). If startup rejects the daemon,
 upgrade the daemon rather than the MCP client.
 
 When the selected daemon advertises effective auto-start idle shutdown in its
-health response, the MCP server sends a marked liveness ping right away and
-then waits half of the advertised timeout after each completed attempt. That
+health response, the MCP server sends a marked liveness ping as soon as it
+starts serving and then waits half of the advertised timeout after each
+completed attempt. A server that fails to start sends none. That
 marked keepalive uses `GET /api/v1/ping` and runs for the lifetime of the
 `kata mcp serve` process in both stdio and `--http` modes. It keeps a quiet
 stdio session usable and keeps a Streamable HTTP bridge ready for future
