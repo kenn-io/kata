@@ -111,11 +111,11 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	// reaches the upstream. Resume that namespace instead of fetching another
 	// snapshot; native upstream admission requires its retained checkpoint.
 	if handshake.ResetRequired && handshake.ResetEpoch+1 == c.ResetEpoch {
-		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil {
+		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil || turn.remaining {
 			return err
 		}
-		if turn.remaining {
-			return nil
+		if err := recoverRelayRootEpoch(ctx, store, c, remoteProjectID, client, validateLease); err != nil {
+			return err
 		}
 		return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
 	}
@@ -163,6 +163,30 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		binding = current
 	}
 	return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
+}
+
+// A root restored from before this replica's installed checkpoint never
+// activated that epoch: it prepares the epoch; acknowledged edits are reopened.
+func recoverRelayRootEpoch(ctx context.Context, store db.Storage, c *db.RelayBindingConfig, remoteProjectID int64, client *Client, validateLease func(context.Context) error) error {
+	checkpoint, err := client.RelayReset(ctx, remoteProjectID)
+	if err != nil {
+		return err
+	}
+	if checkpoint.Translation.Authority.Epoch != c.ResetEpoch {
+		return errors.New("relay reset differs from installed epoch")
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
+	}
+	n, err := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, 0)
+	return errors.Join(err, relayLostAcknowledgements(n))
+}
+
+func relayLostAcknowledgements(n int) error {
+	if n == 0 {
+		return nil
+	}
+	return fmt.Errorf("root hub lost %d acknowledged relay %s; resending", n, map[bool]string{true: "edit", false: "edits"}[n == 1])
 }
 
 // Drain the previous namespace before activating a checkpoint after restore.
@@ -353,15 +377,8 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 								return leaseErr
 							}
 							n, rewindErr := store.RewindRelayDeliveries(ctx, c.BindingUID, c.ResetEpoch, probe.Through)
-							if rewindErr != nil {
-								return rewindErr
-							}
-							if n > 0 {
-								noun := "edits"
-								if n == 1 {
-									noun = "edit"
-								}
-								return fmt.Errorf("root hub lost %d acknowledged relay %s; resending", n, noun)
+							if lost := errors.Join(rewindErr, relayLostAcknowledgements(n)); lost != nil {
+								return lost
 							}
 						}
 					}

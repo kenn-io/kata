@@ -256,6 +256,48 @@ func TestRelayRootRestorePreparedPriorEpoch(t *testing.T) {
 	}
 }
 
+func TestRelayRootRestoreBeforePurgeCheckpoint(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			purged, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Purged edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			rootIssue, err := root.store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.store.PurgeIssue(ctx, rootIssue.ID, "admin", nil)
+			require.NoError(t, err)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			syncRelayMatrixNode(t, relay)
+			first, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			later, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+			for range 3 {
+				syncRelayMatrixNode(t, relay)
+			}
+			for _, issue := range []db.Issue{first, later} {
+				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			}
+			_, err = restored.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
+}
+
 func TestRelayRootRestoreKeepsQuarantine(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
