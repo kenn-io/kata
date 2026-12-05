@@ -218,8 +218,9 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	server, listed, err := embedlocal.ServerFor(sharedServerApp)
 	if err != nil {
-		slog.Warn("could not read shared embedding server", "err", err)
-	} else if listed {
+		return current, err
+	}
+	if listed {
 		next := current
 		next.API, next.Local, next.BaseURL, next.Model, next.Dims = embedconfig.APIKit, false, server.URL, server.Model, server.Dimensions
 		next.APIKey, next.APIKeyFile, next.APIKeyEnv = "", "", ""

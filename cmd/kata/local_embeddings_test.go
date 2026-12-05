@@ -63,6 +63,24 @@ func TestSharedEmbeddingServerChoice(t *testing.T) {
 	require.Equal(t, builtIn, got)
 }
 
+func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	require.NoError(t, embedlocal.RecordChoice())
+	path := filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"future_access_rule":true}`), 0o600))
+
+	current := config.EmbeddingsConfig{}
+	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
+	require.ErrorContains(t, err, "decode embedding server")
+	require.Equal(t, current, got)
+
+	startup, err := preflightDaemonStartup(t.Context(), "", false, false)
+	require.NoError(t, err)
+	require.ErrorContains(t, startup.ChoiceErr, "decode embedding server")
+	require.False(t, startup.Config.Search.Embeddings.Enabled())
+}
+
 func TestLocalEmbeddingsSetup(t *testing.T) {
 	t.Run("recorded", func(t *testing.T) {
 		clearLocalEmbeddingsEnv(t)
