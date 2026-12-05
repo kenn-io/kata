@@ -8080,7 +8080,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.86.0
+  version: 0.87.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
