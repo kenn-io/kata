@@ -198,8 +198,7 @@ changes must preserve these boundaries:
   disabled while authority is stale or read-only or while another mutation is
   pending.
   A local browser can import a named GitHub repository into its own project
-  and read its sync status through the daemon serving the page. The daemon
-  gateway cannot forward either operation.
+  through the daemon serving the page. The daemon gateway cannot forward it.
 - **The daemon switcher is a credential broker, not an authority upgrade.**
   Configured target daemons and their tokens are operator-trusted, but target
   credentials stay server-side and exercise only the source browser principal's

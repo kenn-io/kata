@@ -108,15 +108,10 @@ describe('web daemon transport', () => {
     expect(request.headers.has('X-Kata-Web-Daemon')).toBe(false)
   })
 
-  test('keeps GitHub import and status on the serving daemon', async () => {
+  test('keeps GitHub import on the serving daemon', async () => {
     const upstream = vi.fn<typeof fetch>(async () => new Response('{}'))
     const fetcher = createDaemonFetch(() => 'example-local', upstream)
-    for (const path of [
-      '/api/v1/ui/github-import',
-      '/api/v1/projects/7/issue-sync/github/status',
-    ]) {
-      await fetcher(path)
-    }
+    await fetcher('/api/v1/ui/github-import')
     for (const [input, init] of upstream.mock.calls) {
       const request = new Request(new URL(requestURL(input), window.location.origin), init)
       expect(new URL(request.url).pathname).not.toContain('/ui/proxy/')

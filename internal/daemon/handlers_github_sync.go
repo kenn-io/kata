@@ -197,20 +197,10 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
-		if err != nil {
+		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
 		}
 		binding, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider)
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
-			if err != nil {
-				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only read their GitHub import status", "", nil)
-			}
-			decoded, decodeErr := githubsync.DecodeConfig(binding.Config)
-			if decodeErr != nil || !binding.Enabled || decoded.Host != "github.com" || !strings.EqualFold(project.Name, decoded.DisplayName()) || (decoded.StatusSync != "" && decoded.StatusSync != "one-way") {
-				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only read their GitHub import status", "", nil)
-			}
-		}
 		if errors.Is(err, db.ErrNotFound) {
 			return &api.IssueSyncResponse{Body: api.IssueSyncBody{
 				Status: api.IssueSyncStatusOut{

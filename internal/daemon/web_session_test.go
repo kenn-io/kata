@@ -98,7 +98,7 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "project creation", method: http.MethodPost, path: "/api/v1/projects", want: http.StatusNoContent},
 		{name: "telemetry", method: http.MethodPost, path: "/api/v1/ui/telemetry", want: http.StatusNoContent},
 		{name: "GitHub import", method: http.MethodPost, path: "/api/v1/ui/github-import", want: http.StatusNoContent},
-		{name: "GitHub status", method: http.MethodGet, path: "/api/v1/projects/7/issue-sync/github/status", want: http.StatusNoContent},
+		{name: "GitHub status", method: http.MethodGet, path: "/api/v1/projects/7/issue-sync/github/status", want: http.StatusForbidden},
 		{name: "proxied GitHub status", method: http.MethodGet, path: "/api/v1/ui/proxy/api/v1/projects/7/issue-sync/github/status", want: http.StatusForbidden},
 		{name: "proxied GitHub import", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/ui/github-import", want: http.StatusForbidden},
 		{name: "proxied telemetry", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/ui/telemetry", want: http.StatusForbidden},

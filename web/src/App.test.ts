@@ -3334,117 +3334,71 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
-  it.each(['success', 'error'])(
-    'finishes an import when %s follows an attempt within the same tenth of a second',
-    async (outcome) => {
-      history.replaceState(null, '', '/kata#direct=1')
-      sessionStorage.setItem(
-        'kata.web.session.v1',
-        JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
-      )
-      const current = snapshot()
-      const project = current.catalog[0]!.project
-      current.catalog = []
-      current.collection = []
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const request = requestOf(input, init)
-          const path = new URL(request.url).pathname
-          if (request.method === 'POST' && path === '/api/v1/ui/github-import') {
-            current.catalog = [
-              { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' } },
-            ]
-            return Response.json({ project, created: true })
-          }
-          if (path.endsWith('/issue-sync/github/status')) {
-            return Response.json({
-              status: {
-                last_attempt_at: '2026-08-01T12:00:00.12Z',
-                ...(outcome === 'success'
-                  ? { last_success_at: '2026-08-01T12:00:00.123Z' }
-                  : {
-                      last_error_at: '2026-08-01T12:00:00.123Z',
-                      last_error: 'GitHub sync failed',
-                    }),
-              },
-            })
-          }
-          return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
-        }),
-      )
-      render(App)
-      await fireEvent.input(await screen.findByRole('textbox', { name: 'GitHub repository' }), {
-        target: { value: 'dana/site' },
-      })
-      await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
-      if (outcome === 'error') expect(await screen.findByText('GitHub sync failed')).toBeTruthy()
-      await waitFor(() =>
-        expect(
-          screen.getByRole<HTMLButtonElement>('button', { name: 'Import and keep in sync' })
-            .disabled,
-        ).toBe(false),
-      )
-    },
-  )
-
-  it('imports GitHub issues and reports a failed first sync for retry', async () => {
+  it('shows an imported GitHub issue in Inbox after an event', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     const current = snapshot()
+    current.capabilities.updates = 'sse'
     current.capabilities.actor_policy = 'request'
-    const project = current.catalog[0]!.project
-    current.catalog = []
+    const existing = current.catalog[0]!
+    existing.project.metadata.role = 'inbox'
+    const issue = current.collection[0]!
+    const imported = {
+      ...existing.project,
+      id: 8,
+      uid: '01J00000000000000000000008',
+      name: 'dana/site',
+      metadata: {},
+    }
+    issue.title = 'Imported GitHub issue'
+    issue.project_id = imported.id
+    issue.project_uid = imported.uid
+    issue.project_name = imported.name
     current.collection = []
+    let stream: ReadableStreamDefaultController<Uint8Array> | undefined
     const writes: unknown[] = []
-    let attempts = 0
+    const snapshotViews: string[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = requestOf(input, init)
-        const path = new URL(request.url).pathname
-        if (request.method === 'POST' && path === '/api/v1/ui/github-import') {
+        const url = new URL(request.url)
+        if (url.pathname === '/api/v1/events/stream')
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                stream = controller
+              },
+            }),
+            { headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        if (request.method === 'POST' && url.pathname === '/api/v1/ui/github-import') {
           writes.push((await request.json()) as unknown)
-          attempts++
-          project.name = 'dana/site'
-          current.catalog = [
-            { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
-          ]
-          return Response.json({ project, created: attempts === 1 })
-        }
-        if (path.endsWith('/issue-sync/github/status')) {
-          return Response.json({
-            status:
-              attempts === 1
-                ? { last_error_at: '2026-08-01T12:00:00Z', last_error: 'GitHub sync failed' }
-                : { last_success_at: '2026-08-01T12:01:00Z' },
+          current.catalog.push({
+            project: imported,
+            stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00Z' },
           })
+          return Response.json({ project: imported, created: true })
         }
+        if (url.pathname === '/api/v1/ui/snapshot')
+          snapshotViews.push(url.searchParams.get('view') ?? '')
         return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
       }),
     )
     render(App)
-    const field = await screen.findByRole<HTMLInputElement>('textbox', {
-      name: 'GitHub repository',
-    })
+    const field = await screen.findByRole('textbox', { name: 'GitHub repository' })
+    await waitFor(() => expect(stream).toBeDefined())
     await fireEvent.input(field, { target: { value: 'dana/site' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
-    await screen.findByText('GitHub sync failed')
-    expect(field.value).toBe('dana/site')
-    await waitFor(() =>
-      expect(
-        screen.getByRole<HTMLButtonElement>('button', { name: 'Import and keep in sync' }).disabled,
-      ).toBe(false),
-    )
-    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
-    await waitFor(() => expect(writes).toHaveLength(2))
-    expect(writes).toEqual([
-      { repository: 'dana/site', actor: 'kata-web' },
-      { repository: 'dana/site', actor: 'kata-web' },
-    ])
+    await waitFor(() => expect(writes).toEqual([{ repository: 'dana/site', actor: 'kata-web' }]))
+    current.collection = [issue]
+    stream!.enqueue(new TextEncoder().encode('id: 13\nevent: issue.created\ndata: {}\n\n'))
+    expect(await screen.findByText('Imported GitHub issue')).toBeTruthy()
+    expect(existing.project.metadata.role).toBe('inbox')
+    expect(snapshotViews.every((view) => view === 'all-open')).toBe(true)
   })
 
   function stubFirstRunWrites() {

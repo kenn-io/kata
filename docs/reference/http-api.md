@@ -956,8 +956,8 @@ without disclosing the provider's raw diagnostic text.
 ## Browser UI endpoints
 
 Local browser sessions can import a named github.com repository into its own
-project and read its sync status. The daemon serving the page resolves
-credentials, and the daemon gateway cannot forward these operations.
+project. The daemon serving the page resolves credentials, and the daemon
+gateway cannot forward this operation.
 
 The daemon serves the production browser application and its canonical routes
 from the same origin as the API. Browser reads use two native projection

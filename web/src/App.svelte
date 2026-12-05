@@ -29,7 +29,6 @@
     initProject,
     importIssues,
     importGitHubProject,
-    getIssueSyncStatus,
     health,
     listTokens,
     moveIssue as moveIssueRequest,
@@ -655,35 +654,11 @@
   }
 
   async function importGitHubIssues(repository: string): Promise<void> {
-    const generation = draftFenceGeneration
-    let projectID = 0
-    const accepted = await runMutation({}, async (context) => {
-      const result = await importGitHubProject(context.body({ repository }, requestActor))
-      if (result.status === 200) projectID = result.data.project.id
-      return result
-    })
+    const accepted = await runMutation({}, (context) =>
+      importGitHubProject(context.body({ repository }, requestActor)),
+    )
     if (!accepted)
       throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
-    while (!destroyed && generation === draftFenceGeneration) {
-      const result = await getIssueSyncStatus(
-        { projectId: projectID, provider: 'github' },
-        { signal: AbortSignal.timeout(15000) },
-      )
-      if (destroyed || generation !== draftFenceGeneration) return
-      if (result.status !== 200) throw new Error('Could not read GitHub import status.')
-      const status = result.data.status
-      const attemptAt = status.last_attempt_at ? Date.parse(status.last_attempt_at) : undefined
-      const errorAt = status.last_error_at ? Date.parse(status.last_error_at) : undefined
-      const successAt = status.last_success_at ? Date.parse(status.last_success_at) : undefined
-      if (
-        errorAt !== undefined &&
-        (attemptAt === undefined || errorAt >= attemptAt) &&
-        (successAt === undefined || errorAt > successAt)
-      )
-        throw new Error(status.last_error ?? 'GitHub import failed.')
-      if (successAt !== undefined && (attemptAt === undefined || successAt >= attemptAt)) return
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-    }
   }
 
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
