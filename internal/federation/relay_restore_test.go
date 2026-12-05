@@ -298,6 +298,46 @@ func TestRelayRootRestoreBeforeResetWasRequired(t *testing.T) {
 	}
 }
 
+func TestRelayRootRestoreBeforePurgedCreation(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			purged, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Purged issue", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			rootIssue, err := root.store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.store.PurgeIssue(ctx, rootIssue.ID, "admin", nil)
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			kept, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Surviving issue", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+			for range 3 {
+				syncRelayMatrixNode(t, relay)
+			}
+			_, err = restored.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			_, err = relay.store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			_, err = restored.IssueByUID(ctx, kept.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestRelayRootRestoreBeforePurgeCheckpoint(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {

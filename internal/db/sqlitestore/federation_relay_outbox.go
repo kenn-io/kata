@@ -27,7 +27,7 @@ func (d *Store) RelayAcknowledgedThrough(ctx context.Context, bindingUID string,
 func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error) {
 	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
 	stream := db.RelayStreamEvent
-	var count int64
+	var count int
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
 		if err != nil {
@@ -47,17 +47,14 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if through >= acknowledged {
 			return nil
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>? AND acknowledged=1`, bindingUID, stream, epoch, through).Scan(&count); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_outbox SET acknowledged=0,emitted=0 WHERE binding_uid=? AND stream=? AND reset_epoch=? AND id>?`, bindingUID, stream, epoch, through)
+		count, err = d.relayReset(tx).ReopenRelayEvents(ctx, tx, *grant.ProjectID, bindingUID, epoch, through)
 		if err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET acknowledged_through=?,emitted_through=? WHERE binding_uid=? AND stream=? AND reset_epoch=?`, through, through, bindingUID, stream, epoch)
 		return err
 	})
-	return int(count), err
+	return count, err
 }
 
 // PendingRelayDeliveries durably marks the selected prefix emitted before the
