@@ -175,6 +175,12 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	disabled, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.False(t, disabled.Enabled)
+	twoWay, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: project.ID, Provider: twoWay.Provider, SourceKey: twoWay.SourceKey, RemoteID: twoWay.RemoteID,
+		DisplayName: twoWay.DisplayName, Config: twoWay.Config, IntervalSeconds: twoWay.IntervalSeconds,
+	})
+	require.NoError(t, err)
+	require.True(t, twoWay.Enabled)
 	h.fetcher.repo.NodeID = "R_other"
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
