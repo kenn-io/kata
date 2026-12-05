@@ -21,8 +21,7 @@ func federationEmbeddingRecipeCmd() *cobra.Command {
 				return err
 			}
 			effective := cfg.Embeddings
-			// Match daemon startup: only an explicitly configured provider outranks a named shared server.
-			if !effective.Enabled() || effective.UsesLocal() {
+			if !effective.Enabled() {
 				dsn, err := config.KataDSN(cmd.Context())
 				if err != nil {
 					return err

@@ -67,34 +67,24 @@ func TestFederationEmbeddingRecipeExport(t *testing.T) {
 	require.Equal(t, recipe, producer.Recipe)
 }
 
-// A named shared server replaces the built-in choice, as at daemon startup,
-// while an explicitly configured provider keeps precedence.
+// An unconfigured Kata exports the recipe of a named shared server.
 func TestFederationEmbeddingRecipeSharedServer(t *testing.T) {
 	clearLocalEmbeddingsEnv(t)
 	home := t.TempDir()
 	t.Setenv("KATA_HOME", home)
 	t.Setenv("KATA_DSN", "")
 	require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}))
-	export := func(t *testing.T, config string) embedding.ArtifactIdentity {
-		t.Helper()
-		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0600))
-		var output bytes.Buffer
-		cmd := newFederationCmd()
-		cmd.SilenceUsage = true
-		cmd.SetOut(&output)
-		cmd.SetErr(io.Discard)
-		cmd.SetArgs([]string{"embedding-recipe"})
-		require.NoError(t, cmd.Execute())
-		var recipe embedding.ArtifactIdentity
-		require.NoError(t, json.Unmarshal(output.Bytes(), &recipe))
-		return recipe
-	}
-	recipe := export(t, "[search.embeddings]\nlocal = true\nmodel = \"nomic-embed-text\"\ndims = 768\n")
+	var output bytes.Buffer
+	cmd := newFederationCmd()
+	cmd.SilenceUsage = true
+	cmd.SetOut(&output)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"embedding-recipe"})
+	require.NoError(t, cmd.Execute())
+	var recipe embedding.ArtifactIdentity
+	require.NoError(t, json.Unmarshal(output.Bytes(), &recipe))
 	require.Equal(t, "shared-model", recipe.Model)
 	require.Equal(t, 4, recipe.Dimensions)
-	recipe = export(t, "[search.embeddings]\nbase_url = \"https://example.com/v1\"\nmodel = \"own-model\"\ndims = 2\n")
-	require.Equal(t, "own-model", recipe.Model)
-	require.Equal(t, 2, recipe.Dimensions)
 }
 
 func TestFederationEmbeddingRecipeUnconfiguredAndSharedChoice(t *testing.T) {

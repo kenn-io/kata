@@ -203,7 +203,7 @@ const sharedServerApp = "kata"
 
 // applySharedEmbeddingChoice derives the active provider without changing the config file.
 func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, error) {
-	if current.Enabled() && !current.UsesLocal() {
+	if current.Enabled() {
 		return current, nil
 	}
 	backend, err := storeopen.BackendForDSN(dsn)
@@ -226,9 +226,6 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 		next.DocumentPrefix, next.DocumentSuffix, next.QueryPrefix, next.QuerySuffix = "", "", "", ""
 		next.FingerprintSalt, next.RequestDimensions = "", false
 		return next, nil
-	}
-	if current.Enabled() {
-		return current, nil
 	}
 	chosen, err := embedlocal.ChoiceRecorded()
 	if err != nil || !chosen {
