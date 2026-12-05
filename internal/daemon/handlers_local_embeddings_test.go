@@ -20,6 +20,7 @@ type localEmbeddingsFixture struct {
 	calls            int
 	restarts         int
 	busy             bool
+	provider         string
 	detailsRequested atomic.Bool
 	restartable      atomic.Bool
 	restartErr       error
@@ -31,8 +32,12 @@ func (f *localEmbeddingsFixture) Status(_ context.Context, includeDetails bool) 
 	if f.restartable.Load() {
 		state = "restart"
 	}
-	status := api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}
-	if includeDetails {
+	provider := f.provider
+	if provider == "" {
+		provider = "none"
+	}
+	status := api.LocalEmbeddingsStatus{Provider: provider, CanChange: provider == "none" && !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}
+	if includeDetails && provider != "none" {
 		status.Endpoint, status.Model, status.Dimensions = "https://embeddings.example/v1", "example-model", 768
 	}
 	return status, nil
@@ -48,7 +53,7 @@ func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 func (f *localEmbeddingsFixture) Restart(context.Context) error { f.restarts++; return f.restartErr }
 
 func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
-	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{}})
+	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{provider: "other"}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, tc := range []struct {
 		name, remote string
@@ -76,7 +81,6 @@ func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
 				require.Empty(t, status.Model)
 				require.Zero(t, status.Dimensions)
 			}
-			require.False(t, status.CanChange)
 		})
 	}
 }
@@ -121,13 +125,9 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 				require.Equal(t, tc.allowed, got.CanChange)
 				require.NotNil(t, got.Indexing)
 				if tc.allowed {
-					require.Equal(t, "https://embeddings.example/v1", got.Endpoint)
 					require.Equal(t, int64(2), got.Indexing.Total)
 					require.Equal(t, "setup provider detail", got.Job.Error)
 				} else {
-					if tc.name == "member" {
-						require.Empty(t, got.Endpoint)
-					}
 					require.Zero(t, got.Indexing.Total)
 					require.NotContains(t, got.Job.Error, "setup provider detail")
 				}

@@ -50,20 +50,23 @@ describe('SearchSettings', () => {
     'shows another tab restarting for admin=%s and host=%s',
     async (canAdministerDaemon, remoteHost) => {
       vi.useFakeTimers()
-      setGeneratedFetch(
-        vi.fn(async () =>
-          Response.json({
-            ...status({
-              can_change: false,
-              can_restart: false,
-              job: { state: 'restart', downloaded: 1, total: 1 },
-            }),
-            restart_in_progress: true,
+      const read = vi.fn<typeof fetch>(async () =>
+        Response.json({
+          ...status({
+            can_change: false,
+            can_restart: false,
+            job: { state: 'restart', downloaded: 1, total: 1 },
           }),
-        ),
+          restart_in_progress: true,
+        }),
       )
+      setGeneratedFetch(read)
       const { container } = renderSettings({ canAdministerDaemon, remoteHost })
       await settle()
+      expect(read.mock.calls.length).toBeGreaterThan(0)
+      const requestURLs = read.mock.calls.map(([input]) => new URL(requestURL(input)))
+      const detailOptions = requestURLs.map((url) => url.searchParams.get('include_provider_details'))
+      expect(detailOptions.every((option) => option === 'false')).toBe(true)
       expect(screen.getByText('Restarting…')).not.toBeNull()
       expect(container.textContent).not.toContain('Restart the server')
     },
@@ -559,7 +562,6 @@ describe('SearchSettings', () => {
     expect(new URL(requestURL(request[0])).pathname).toBe('/api/v1/embeddings/local')
     expect(request[1]?.method).toBe('POST')
     expect(read.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
-    expect(read.mock.calls.every(([input]) => new URL(requestURL(input)).searchParams.get('include_provider_details') === 'false')).toBe(true)
     expect(
       screen.getByText('Downloading 0 MB of 290 MB · Keyword search works meanwhile'),
     ).not.toBeNull()

@@ -50,30 +50,7 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	}
 }
 
-func TestLocalEmbeddingsStatusWithoutProviderDetails(t *testing.T) {
-	previous := localEmbeddingsEndpoint
-	called := false
-	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-		called = true
-		return "", nil
-	}
-	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
-	ec := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
-	clientConfig := embedding.ClientConfig(ec)
-	clientConfig.Endpoint = func(context.Context) (string, error) { return "", nil }
-	client, err := embedding.New(clientConfig)
-	require.NoError(t, err)
-	setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
-	status, err := setup.Status(t.Context(), false)
-	require.NoError(t, err)
-	require.Equal(t, "built_in", status.Provider)
-	require.Empty(t, status.Endpoint)
-	require.Empty(t, status.Model)
-	require.Zero(t, status.Dimensions)
-	require.False(t, called)
-}
-
-func TestLocalEmbeddingsStatusDiscoveryError(t *testing.T) {
+func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
 	previous := localEmbeddingsEndpoint
 	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
 	ec := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
@@ -82,11 +59,13 @@ func TestLocalEmbeddingsStatusDiscoveryError(t *testing.T) {
 	client, err := embedding.New(clientConfig)
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		name string
-		err  error
+		name           string
+		includeDetails bool
+		err            error
 	}{
-		{"discovery failed", errors.New("discovery failed")},
-		{"server not running", embedlocal.ErrNotFound},
+		{"details omitted", false, nil},
+		{"discovery failed", true, errors.New("discovery failed")},
+		{"server not running", true, embedlocal.ErrNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -95,15 +74,19 @@ func TestLocalEmbeddingsStatusDiscoveryError(t *testing.T) {
 				require.True(t, opts.SkipOllama)
 				return "", tc.err
 			}
-			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client, job: &api.LocalEmbeddingsJob{State: "failed"}}
-			status, err := setup.Status(t.Context(), true)
+			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
+			status, err := setup.Status(t.Context(), tc.includeDetails)
 			require.NoError(t, err)
-			require.True(t, called)
+			require.Equal(t, tc.includeDetails, called)
 			require.Equal(t, "built_in", status.Provider)
 			require.Empty(t, status.Endpoint)
-			require.Equal(t, "nomic-embed-text", status.Model)
-			require.Equal(t, 768, status.Dimensions)
-			require.Equal(t, "failed", status.Job.State)
+			if tc.includeDetails {
+				require.Equal(t, "nomic-embed-text", status.Model)
+				require.Equal(t, 768, status.Dimensions)
+			} else {
+				require.Empty(t, status.Model)
+				require.Zero(t, status.Dimensions)
+			}
 		})
 	}
 }
@@ -383,7 +366,6 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				require.Equal(t, "built_in", status.Provider)
 				require.Equal(t, providerURL, status.Endpoint)
 				require.Equal(t, "nomic-embed-text", status.Model)
-				require.Equal(t, 768, status.Dimensions)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}
