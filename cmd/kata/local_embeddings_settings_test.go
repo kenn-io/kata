@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -371,13 +372,19 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
 			projectURL := fmt.Sprintf("%s/api/v1/projects/%d", baseURL, project.Project.ID)
 			postJSONOK(t, projectURL+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
-			result := getJSON[struct {
-				Mode    string          `json:"mode"`
-				Results []api.SearchHit `json:"results"`
-			}](t, projectURL+"/search?q=bicycle")
+			type searchResult struct {
+				Mode           string          `json:"mode"`
+				DegradedReason string          `json:"degraded_reason"`
+				Results        []api.SearchHit `json:"results"`
+			}
+			var result searchResult
 			if scenario == "enabled" {
-				require.Equal(t, "hybrid", result.Mode)
+				require.EventuallyWithT(t, func(c *assert.CollectT) { //nolint:kennlint // sleeptest: waits for the initial embedding generation
+					result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
+					assert.Equal(c, "hybrid", result.Mode, "degraded reason: %s", result.DegradedReason)
+				}, 10*time.Second, 20*time.Millisecond)
 			} else {
+				result = getJSON[searchResult](t, projectURL+"/search?q=bicycle")
 				require.Equal(t, "lexical", result.Mode)
 			}
 			require.Len(t, result.Results, 1)
