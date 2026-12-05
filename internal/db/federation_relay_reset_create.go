@@ -97,7 +97,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		if err != nil {
 			return RelayResetCheckpoint{}, err
 		}
-		if !refresh && !(requestedEpoch == grant.RelayResetEpoch+1 && result.Translation.Authority.Epoch == grant.RelayResetEpoch && pin.AuthorityUID == p.InstanceUID) {
+		if !refresh && (requestedEpoch != grant.RelayResetEpoch+1 || result.Translation.Authority.Epoch != grant.RelayResetEpoch || pin.AuthorityUID != p.InstanceUID) {
 			return p.AuthorizeCheckpointDownload(ctx, bindingUID, result)
 		}
 	}
