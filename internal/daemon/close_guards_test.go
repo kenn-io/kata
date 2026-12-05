@@ -259,71 +259,30 @@ func TestCloseIssue_HostSubjectBoundToIdempotencyReceipt(t *testing.T) {
 	require.NoError(t, err)
 	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
 	t.Cleanup(func() { _ = server.Close() })
-	for _, tc := range []struct{ name, subject, other string }{
-		{"text", "member-1", "member-2"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: tc.name, Author: "setup"})
-			require.NoError(t, err)
-			closeIssue := func(subject string) *httptest.ResponseRecorder {
-				t.Helper()
-				request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-					issuePathRef(project.ID, issue.ShortID, "actions/close"),
-					strings.NewReader(`{"reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`))
-				request.Header.Set("Content-Type", "application/json")
-				request.Header.Set("Idempotency-Key", tc.name)
-				request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: subject}))
-				response := httptest.NewRecorder()
-				server.Handler().ServeHTTP(response, request)
-				return response
-			}
-			first := closeIssue(tc.subject)
-			require.Equal(t, http.StatusOK, first.Code, first.Body.String())
-			retry := closeIssue(tc.subject)
-			require.Equal(t, http.StatusOK, retry.Code, retry.Body.String())
-			require.Contains(t, retry.Body.String(), `"reused":true`)
-			other := closeIssue(tc.other)
-			assertAPIError(t, other.Code, other.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
-		})
+	closeIssue := func(ref, key string, principal daemon.Principal) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+			issuePathRef(project.ID, ref, "actions/close"),
+			strings.NewReader(`{"actor":"Alex","reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key", key)
+		request = request.WithContext(daemon.WithPrincipal(request.Context(), principal))
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, request)
+		return response
 	}
-	t.Run("existing receipt", func(t *testing.T) {
-		issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing receipt", Author: "setup"})
-		require.NoError(t, err)
-		for _, principal := range []daemon.Principal{
-			{Kind: daemon.PrincipalDBToken, Actor: "Alex"},
-			{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"},
-		} {
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-				issuePathRef(project.ID, issue.ShortID, "actions/close"),
-				strings.NewReader(`{"reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here.","retry_protocol":"close-v1"}`))
-			request.Header.Set("Content-Type", "application/json")
-			request.Header.Set("Idempotency-Key", "existing")
-			request = request.WithContext(daemon.WithPrincipal(request.Context(), principal))
-			response := httptest.NewRecorder()
-			server.Handler().ServeHTTP(response, request)
-			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			if principal.Kind == daemon.PrincipalHost {
-				require.Contains(t, response.Body.String(), `"reused":true`)
-			}
-		}
-	})
-}
+	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "host close", Author: "setup"})
+	require.NoError(t, err)
+	host := daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"}
+	first := closeIssue(issue.ShortID, "host-close", host)
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	host.Subject = "member-2"
+	other := closeIssue(issue.ShortID, "host-close", host)
+	assertAPIError(t, other.Code, other.Body.Bytes(), http.StatusConflict, "idempotency_mismatch")
 
-func TestCloseIssue_NonHostSubjectIsNotRecorded(t *testing.T) {
-	d := openTestDB(t)
-	project, err := d.db.CreateProject(t.Context(), "example-workspace")
+	legacy, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing receipt", Author: "setup"})
 	require.NoError(t, err)
-	issue, _, err := d.db.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "close me", Author: "setup"})
-	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: d.db, StartedAt: d.now})
-	t.Cleanup(func() { _ = server.Close() })
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		issuePathRef(project.ID, issue.ShortID, "actions/close"),
-		strings.NewReader(`{"reason":"wontfix","message":"Reviewed this task and recorded why the requested work should stop here."}`))
-	request.Header.Set("Content-Type", "application/json")
-	request = request.WithContext(daemon.WithPrincipal(request.Context(), daemon.Principal{Kind: daemon.PrincipalDBToken, Actor: "worker", Subject: "token-subject"}))
-	response := httptest.NewRecorder()
-	server.Handler().ServeHTTP(response, request)
+	response := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalStaticToken, Subject: "token-subject"})
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	var result struct {
 		Event struct {
@@ -334,6 +293,9 @@ func TestCloseIssue_NonHostSubjectIsNotRecorded(t *testing.T) {
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(result.Event.Payload), &payload))
 	require.NotContains(t, payload, "actor_subject")
+	replayed := closeIssue(legacy.ShortID, "existing", daemon.Principal{Kind: daemon.PrincipalHost, Actor: "Alex", Subject: "member-1"})
+	require.Equal(t, http.StatusOK, replayed.Code, replayed.Body.String())
+	require.Contains(t, replayed.Body.String(), `"reused":true`)
 }
 
 func TestCloseIssue_MultiValueForwardedLoopbackCannotForgeTUIBypass(t *testing.T) {

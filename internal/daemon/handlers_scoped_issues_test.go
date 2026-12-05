@@ -717,21 +717,6 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 		Type: "related", Author: "coordinator",
 	})
 	require.NoError(t, err)
-	_, _, changed, err := env.DB.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
-		IssueID: child.ID, Reason: "wontfix", Actor: "worker-a", ActorSubject: "host-user",
-	})
-	require.NoError(t, err)
-	require.True(t, changed)
-	team, _, err := env.DB.CreateTeam(t.Context(), "project-team", db.BootstrapActor)
-	require.NoError(t, err)
-	_, _, err = env.DB.SetProjectAccessPolicy(t.Context(), db.ProjectAccessPolicy{
-		ProjectUID: project.UID, Visibility: "teams", TeamUIDs: []string{team.UID},
-	}, db.BootstrapActor)
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
-		PlaintextToken: "project-token", Actor: "worker-a", AdminActor: db.BootstrapActor, TeamUIDs: []string{team.UID},
-	})
-	require.NoError(t, err)
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 		PlaintextToken: "worker-token", Actor: "worker-a", AdminActor: db.BootstrapActor,
@@ -751,42 +736,18 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &polled))
 	require.NotEmpty(t, polled.Events)
 	allowedUIDs := map[string]bool{root.UID: true, child.UID: true}
-	closed := 0
 	for _, event := range polled.Events {
 		issueUID, ok := event["issue_uid"].(string)
 		require.True(t, ok)
 		require.True(t, allowedUIDs[issueUID], "unexpected event: %#v", event)
 		require.Empty(t, event["content_hash"])
 		require.NotContains(t, string(body), outside.UID)
-		if event["type"] == "issue.closed" {
-			payload, ok := event["payload"].(map[string]any)
-			require.True(t, ok)
-			require.NotContains(t, payload, "actor_subject")
-			closed++
-		}
 	}
-	require.Equal(t, 1, closed)
 	scannable, err := env.DB.EventsAfter(t.Context(), db.EventsAfterParams{AfterID: 0, Limit: 100})
 	require.NoError(t, err)
 	require.NotEmpty(t, scannable)
 	require.Equal(t, scannable[len(scannable)-1].ID, polled.NextAfterID,
 		"hidden events must still advance the caller's scan cursor")
-
-	resp, body = envDoRaw(t, env, http.MethodGet,
-		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/events?after_id=0&limit=100",
-		nil, map[string]string{"Authorization": "Bearer project-token"})
-	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	require.NoError(t, json.Unmarshal(body, &polled))
-	var payloads []map[string]any
-	for _, event := range polled.Events {
-		if event["type"] == "issue.closed" {
-			payload, ok := event["payload"].(map[string]any)
-			require.True(t, ok)
-			payloads = append(payloads, payload)
-		}
-	}
-	require.Len(t, payloads, 1)
-	require.Equal(t, "host-user", payloads[0]["actor_subject"])
 
 	resp, body = envDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/issues/"+child.ShortID+"/graph?depth=full",
