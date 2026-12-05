@@ -30,10 +30,10 @@ func cronProjectObservations(runs []generated.CronRun, ref cronRef) []generated.
 
 // cronObservationSummary describes observations, not occurrences or a complete
 // time window. Sort a copy for the strip so navigation keeps its existing order.
-func cronObservationSummary(runs []generated.CronRun, skippedLeftOut bool) string {
+func cronObservationSummary(runs []generated.CronRun, skippedRunsCommand string) string {
 	if len(runs) == 0 {
-		if skippedLeftOut {
-			return "no matching runs in the latest project runs\n" + cronSkippedHint
+		if skippedRunsCommand != "" {
+			return "no matching runs in the latest project runs\n" + cronSkippedHint(skippedRunsCommand)
 		}
 		return "no matching runs in the latest project runs"
 	}
@@ -64,14 +64,40 @@ func cronObservationSummary(runs []generated.CronRun, skippedLeftOut bool) strin
 		counts[i]++
 		strip.WriteByte("SFCRK?"[i])
 	}
-	if skippedLeftOut {
+	if skippedRunsCommand != "" {
 		return fmt.Sprintf("%s\nsucceeded %d · failed %d · cancelled %d · running %d · unknown %d\nOrder: %s\nOldest left, newest right; S succeeded, F failed, C cancelled, R running, ? unknown\n%s",
-			sample, counts[0], counts[1], counts[2], counts[3], counts[5], strip.String(), cronSkippedHint)
+			sample, counts[0], counts[1], counts[2], counts[3], counts[5], strip.String(), cronSkippedHint(skippedRunsCommand))
 	}
 	return fmt.Sprintf("%s\nsucceeded %d · failed %d · cancelled %d · running %d · skipped %d · unknown %d\nOrder: %s\nOldest left, newest right; S succeeded, F failed, C cancelled, R running, K skipped, ? unknown",
 		sample, counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], strip.String())
 }
 
 // cronSkippedHint tells the reader of a run list loaded without skipped runs
-// where to find them.
-const cronSkippedHint = "Skipped runs are not loaded here; list them with kata cron run list --status skipped"
+// the command that lists them for the selection the list was loaded for.
+func cronSkippedHint(command string) string {
+	return "Skipped runs are not loaded here; list them with " + command
+}
+
+// skippedRunsCommand is the CLI command listing skipped runs for the selected
+// project and, when a named catalog daemon is active, that daemon.
+func skippedRunsCommand(project string, daemon daemonTarget) string {
+	command := "kata cron run list --status skipped --project " + shellArg(project)
+	if !daemon.Implicit && daemon.Name != "" {
+		command += " --daemon " + shellArg(daemon.Name)
+	}
+	return command
+}
+
+// shellArg quotes s for a POSIX shell unless it is only [A-Za-z0-9._-].
+func shellArg(s string) string {
+	plain := s != ""
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-') {
+			plain = false
+		}
+	}
+	if plain {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
