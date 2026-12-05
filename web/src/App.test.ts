@@ -819,13 +819,12 @@ describe('App', () => {
   })
 
   it.each([false, true])(
-    'refreshes the daemon menu without changing the workspace, failure: %s',
+    'shows the daemon switcher when a refreshed roster offers a choice, failure: %s',
     async (failure) => {
       sessionStorage.setItem(
         'kata.web.session.v1',
         JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
       )
-      let snapshotReads = 0
       let rosterRequests = 0
       const failedResponse = new Response('', { status: 403 })
       vi.stubGlobal(
@@ -869,30 +868,29 @@ describe('App', () => {
               ],
             })
           }
-          if (url.pathname.endsWith('/api/v1/ui/snapshot')) {
-            snapshotReads++
+          if (url.pathname.endsWith('/api/v1/ui/snapshot'))
             return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
-          }
           if (url.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }),
       )
       render(App)
       expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-      const reads = snapshotReads
+      expect(screen.queryByTestId('daemon-chip')).toBeNull()
       const route = window.location.href
-      await fireEvent.click(screen.getByTestId('daemon-chip'))
+      document.dispatchEvent(new Event('visibilitychange'))
       await waitFor(() => expect(rosterRequests).toBe(2))
       await tick()
       if (failure) {
         expect(screen.queryByRole('alert')).toBeNull()
+        expect(screen.queryByTestId('daemon-chip')).toBeNull()
       } else {
+        expect((await screen.findByTestId('daemon-chip')).textContent).toContain('local')
+        await fireEvent.click(screen.getByTestId('daemon-chip'))
         expect(await screen.findByTestId('daemon-row-hub')).not.toBeNull()
+        expect(screen.getByTestId('daemon-row-local')).not.toBeNull()
       }
-      expect(screen.getByTestId('daemon-row-local')).not.toBeNull()
-      expect(screen.getByTestId('daemon-chip').textContent).toContain('local')
       expect(screen.getByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-      expect(snapshotReads).toBe(reads)
       expect(window.location.href).toBe(route)
     },
   )
@@ -902,6 +900,9 @@ describe('App', () => {
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
+    const live = snapshot()
+    live.capabilities.updates = 'sse'
+    let hubDown = false
     const rosterHeaders: Array<string | null> = []
     vi.stubGlobal(
       'fetch',
@@ -910,46 +911,49 @@ describe('App', () => {
         const path = new URL(request.url).pathname
         if (path === '/api/v1/ui/daemons') {
           rosterHeaders.push(request.headers.get('X-Kata-Web-Daemon'))
-          const daemons =
-            rosterHeaders.length === 1 || rosterHeaders.at(-1) === 'hub'
-              ? [
-                  {
-                    id: 'hub',
-                    url: 'https://hub.example',
-                    default: true,
-                    auth: 'none',
-                    health: rosterHeaders.length === 1 ? 'connected' : 'down',
-                  },
-                ]
-              : [
-                  {
-                    id: 'local',
-                    url: '',
-                    local: true,
-                    default: true,
-                    auth: 'none',
-                    health: 'connected',
-                  },
-                ]
-          return Response.json({ daemons })
+          const hub = {
+            id: 'hub',
+            url: 'https://hub.example',
+            default: true,
+            auth: 'none',
+            health: hubDown ? 'down' : 'connected',
+          }
+          const local = {
+            id: 'local',
+            url: '',
+            local: true,
+            default: false,
+            auth: 'none',
+            health: 'connected',
+          }
+          return Response.json({ daemons: hubDown ? [hub, local] : [hub] })
+        }
+        if (path.endsWith('/api/v1/events/stream')) {
+          // The first stream ends as the hub goes away; later ones stay open.
+          const drop = !hubDown
+          hubDown = true
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                if (drop) controller.close()
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+          )
         }
         if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
         if (path.endsWith('/api/v1/ui/snapshot'))
-          return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
+          return Response.json(live, { headers: { ETag: '"snapshot-1"' } })
         return Response.json({ issues: [], labels: [], owners: [], projects: [] })
       }),
     )
     render(App)
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+    expect((await screen.findByTestId('daemon-chip')).textContent).toContain('hub')
+    expect(rosterHeaders.length).toBeGreaterThanOrEqual(2)
     await fireEvent.click(screen.getByTestId('daemon-chip'))
-    expect(await screen.findByTestId('daemon-row-local')).not.toBeNull()
-    expect(rosterHeaders).toEqual([null, null])
-    expect(screen.getByTestId('daemon-chip').textContent).toContain('hub')
-    expect(screen.getByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-    await fireEvent.click(screen.getByTestId('daemon-row-local'))
+    await fireEvent.click(await screen.findByTestId('daemon-row-local'))
     await waitFor(() => expect(screen.getByTestId('daemon-chip').textContent).toContain('local'))
-    await fireEvent.click(screen.getByTestId('daemon-chip'))
-    await waitFor(() => expect(rosterHeaders.at(-1)).toBe('local'))
   })
 
   it.each([false, true])(

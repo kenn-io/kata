@@ -352,6 +352,9 @@
     onState: (state) => {
       const wasReconnecting = liveUpdatesReconnecting
       liveUpdatesReconnecting = state === 'reconnecting'
+      // Losing a daemon can change which daemons the roster offers.
+      if (state === 'reconnecting' && !wasReconnecting && daemonRosterLoaded)
+        void refreshDaemonRoster()
       if (state === 'reconnecting' || (state === 'online' && wasReconnecting)) {
         invalidations.reconnect()
       } else if (state === 'online') {
@@ -428,6 +431,8 @@
       if (!document.hidden) {
         syncRefreshGeneration++
         if (!credentialLoading) void refreshCredentials()
+        // A daemon added while the tab was hidden becomes a choice in the switcher.
+        if (daemonRosterLoaded) void refreshDaemonRoster()
       }
     }
     const focus = () => {

@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-11-27
+last_edited: 2026-12-05
 ---
 
 # Web UI
@@ -63,7 +63,9 @@ The sidebar lists **Inbox**, **Today**, **Scheduled**, **Delegated**, **All open
   initial choice. With no projects, **New task** asks you to create one, makes
   it Inbox, and opens task capture. On an empty Inbox, type a task and press
   Enter to save it in an Inbox project, or choose **Show me around** to add a
-  Getting started project.
+  Getting started project. Until Kata has any tasks, an empty Inbox served by
+  the daemon on this machine also shows `kata init` for linking a Git
+  repository and a setup prompt you can copy for your coding agent.
   Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
   This is separate from `kata inbox`,
   which reads
@@ -198,13 +200,15 @@ the new issue. A minimap appears only when the graph is larger than the view.
 
 Running `kata ui` without `--daemon` opens the local browser gateway. When
 `<KATA_HOME>/config.toml` contains `[[daemon]]` entries, you can use the daemon
-switcher to move among them without leaving that browser origin. Configured
+switcher at the top of the sidebar to move among them without leaving that
+browser origin. The switcher appears only when there is more than one daemon to
+choose from. Configured
 bearer tokens stay server-side, and the application remembers the active route
 separately for each daemon.
 
 Project visibility can limit the switcher. If team visibility hides at least
 one project from your account, or if your token is limited to an issue subtree,
-the switcher lists only the local daemon. Configured target tokens do not carry
+the switcher lists only the local daemon and stays hidden. Configured target tokens do not carry
 your project limits, so the gateway refuses to use them for you. If you can see
 every project, or if you are signed in as the daemon owner, the switcher lists
 configured daemons. A server used only for project sync, with no token saved
