@@ -1471,6 +1471,14 @@
     border-radius: var(--radius-sm);
     padding: 6px 8px;
   }
+  @media (max-width: 480px) {
+    .github-import form {
+      flex-direction: column;
+    }
+    .github-import input {
+      flex: auto;
+    }
+  }
   .github-import p {
     margin: 8px 0 0;
     color: var(--text-secondary);
