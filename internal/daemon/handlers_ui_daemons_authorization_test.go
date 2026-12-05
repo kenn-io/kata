@@ -1113,20 +1113,15 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			var got api.LocalEmbeddingsStatus
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 			assert.False(t, got.CanChange)
-			fixture.provider = "other"
-			response = authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/embeddings/local", nil, "")
-			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			var providerStatus api.LocalEmbeddingsStatus
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &providerStatus))
-			assert.Empty(t, providerStatus.Endpoint)
-			assert.Empty(t, providerStatus.Model)
-			assert.Zero(t, providerStatus.Dimensions)
 			fixture.restartable.Store(true)
 			response = authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/embeddings/local", nil, "")
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			var restartStatus api.LocalEmbeddingsStatus
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &restartStatus))
 			assert.False(t, restartStatus.CanRestart)
+			assert.Empty(t, restartStatus.Endpoint)
+			assert.Empty(t, restartStatus.Model)
+			assert.Zero(t, restartStatus.Dimensions)
 			require.NotNil(t, got.Indexing)
 			if administrator {
 				assert.Equal(t, int64(212), got.Indexing.Total)

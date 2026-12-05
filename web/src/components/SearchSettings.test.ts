@@ -50,17 +50,18 @@ describe('SearchSettings', () => {
     'shows another tab restarting for admin=%s and host=%s',
     async (canAdministerDaemon, remoteHost) => {
       vi.useFakeTimers()
-      const read = vi.fn<typeof fetch>(async () =>
-        Response.json({
-          ...status({
-            can_change: false,
-            can_restart: false,
-            job: { state: 'restart', downloaded: 1, total: 1 },
+      setGeneratedFetch(
+        vi.fn(async () =>
+          Response.json({
+            ...status({
+              can_change: false,
+              can_restart: false,
+              job: { state: 'restart', downloaded: 1, total: 1 },
+            }),
+            restart_in_progress: true,
           }),
-          restart_in_progress: true,
-        }),
+        ),
       )
-      setGeneratedFetch(read)
       const { container } = renderSettings({ canAdministerDaemon, remoteHost })
       await settle()
       expect(screen.getByText('Restarting…')).not.toBeNull()

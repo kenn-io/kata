@@ -891,7 +891,7 @@ func restrictWebDaemonLocalEmbeddings(response *http.Response, administrator boo
 	}
 	status.CanChange = false
 	status.CanRestart = false
-	redactLocalEmbeddingsProvider(&status)
+	status.Endpoint, status.Model, status.Dimensions = "", "", 0
 	if !administrator {
 		redactLocalEmbeddingsStatus(&status)
 	}

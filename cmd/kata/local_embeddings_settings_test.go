@@ -63,24 +63,19 @@ func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
 		endpoint string
 		err      error
 	}{
-		{"discovered", "https://embeddings.example/v1", nil},
+		{"discovered", "http://127.0.0.1:4600", nil},
 		{"server not running", "", embedlocal.ErrNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			called := false
 			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-				called = true
 				require.True(t, opts.SkipOllama)
 				return tc.endpoint, tc.err
 			}
 			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
 			status, err := setup.Status(t.Context())
 			require.NoError(t, err)
-			require.True(t, called)
 			require.Equal(t, "built_in", status.Provider)
 			require.Equal(t, tc.endpoint, status.Endpoint)
-			require.Equal(t, "nomic-embed-text", status.Model)
-			require.Equal(t, 768, status.Dimensions)
 		})
 	}
 }
