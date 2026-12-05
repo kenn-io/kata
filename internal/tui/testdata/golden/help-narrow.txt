@@ -57,6 +57,9 @@ A              clear owner
 t              timed assignment
 !              set priority
 O              set repeat
+U              upload attachment
+w              save attachment to a file
+delete         unlink attachment
 
 Children
 N      new child

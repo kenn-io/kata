@@ -22,22 +22,24 @@ type inputKind int
 const (
 	inputNone inputKind = iota
 	inputSearchBar
-	inputLabelPrompt         // detail `+` — add label
-	inputRemoveLabelPrompt   // detail `-` — remove label
-	inputOwnerPrompt         // detail `a` — assign owner
-	inputAssignmentTTLPrompt // detail `t` — start or renew a timed assignment
-	inputParentPrompt        // detail `p` — set parent
-	inputBlockerPrompt       // detail `b` — add blocker
-	inputLinkPrompt          // detail `l` — add related link
-	inputPriorityPrompt      // detail `!` — set priority (0..4 or '-' to clear)
-	inputNewIssueForm        // list `n` — multi-field modal: Title/Body/Labels/Owner
-	inputBodyEditForm        // detail `e` — centered multi-line body editor
-	inputCommentForm         // detail `c` — centered multi-line comment editor
-	inputFilterForm          // list `f` — multi-axis filter modal: Status/Owner/Search
-	inputCloseForm           // list/detail `x` — authenticated close message + evidence
-	inputDatesForm           // list/detail `d` — Scheduled and Deadline dates
-	inputDeleteForm          // list or detail `X` — typed <project>#<id> confirmation
-	inputRecurrenceForm      // detail `O` — Rule, Start and Zone of a recurrence
+	inputLabelPrompt            // detail `+` — add label
+	inputRemoveLabelPrompt      // detail `-` — remove label
+	inputOwnerPrompt            // detail `a` — assign owner
+	inputAssignmentTTLPrompt    // detail `t` — start or renew a timed assignment
+	inputParentPrompt           // detail `p` — set parent
+	inputBlockerPrompt          // detail `b` — add blocker
+	inputLinkPrompt             // detail `l` — add related link
+	inputPriorityPrompt         // detail `!` — set priority (0..4 or '-' to clear)
+	inputAttachmentUploadPrompt // detail `U` — path of the file to attach
+	inputAttachmentSavePrompt   // detail `w` — path to save the focused attachment to
+	inputNewIssueForm           // list `n` — multi-field modal: Title/Body/Labels/Owner
+	inputBodyEditForm           // detail `e` — centered multi-line body editor
+	inputCommentForm            // detail `c` — centered multi-line comment editor
+	inputFilterForm             // list `f` — multi-axis filter modal: Status/Owner/Search
+	inputCloseForm              // list/detail `x` — authenticated close message + evidence
+	inputDatesForm              // list/detail `d` — Scheduled and Deadline dates
+	inputDeleteForm             // list or detail `X` — typed <project>#<id> confirmation
+	inputRecurrenceForm         // detail `O` — Rule, Start and Zone of a recurrence
 )
 
 type searchFocus int
@@ -53,7 +55,7 @@ func (k inputKind) isPanelPrompt() bool {
 	switch k {
 	case inputLabelPrompt, inputRemoveLabelPrompt, inputOwnerPrompt, inputAssignmentTTLPrompt,
 		inputParentPrompt, inputBlockerPrompt, inputLinkPrompt,
-		inputPriorityPrompt:
+		inputPriorityPrompt, inputAttachmentUploadPrompt, inputAttachmentSavePrompt:
 		return true
 	}
 	return false
@@ -388,6 +390,8 @@ type formTarget struct {
 	// contentRevision is the issue content_revision the body editor opened
 	// at; the save is refused if a title or body edit landed since.
 	contentRevision int64
+	// attachmentID names the attachment a save prompt writes out.
+	attachmentID string
 }
 
 // inputAction names what the caller should do after Update. Actions
@@ -833,6 +837,10 @@ func panelPromptTitle(kind inputKind, ref string) string {
 		return fmt.Sprintf("add related link to #%s", ref)
 	case inputPriorityPrompt:
 		return fmt.Sprintf("set priority of #%s (0..4 or '-')", ref)
+	case inputAttachmentUploadPrompt:
+		return fmt.Sprintf("attach file to #%s (path)", ref)
+	case inputAttachmentSavePrompt:
+		return fmt.Sprintf("save attachment of #%s to (path)", ref)
 	}
 	return ""
 }

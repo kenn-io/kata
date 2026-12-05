@@ -240,7 +240,7 @@ func (m Model) routeCronFormKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	f := m.cron.form
 	key := msg.String()
 	if key == "ctrl+c" {
-		return m, tea.Quit
+		return m, m.quitCmd()
 	}
 	if f.saving {
 		return m, nil

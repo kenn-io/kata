@@ -29,6 +29,7 @@ type detailFocus int
 const (
 	focusActivity detailFocus = iota
 	focusChildren
+	focusAttachments
 )
 
 // detailNavCap caps the nav stack at 1 prior entry — current + prior =
@@ -102,21 +103,25 @@ type detailModel struct {
 	reads *detailReadBatch
 	// readRef is the ref the current reads target. It lets a pane restart
 	// reads before its first issue response, such as a pending link jump.
-	readRef            string
-	issue              *Issue
-	parent             *IssueRef
-	children           []Issue
-	recurrence         *recurrenceclient.View
-	recurrenceErr      error
-	detailFocus        detailFocus
-	loading            bool
-	err                error
-	gen                int64
-	fetchSeq           detailFetchSequences
-	activeTab          detailTab
-	scroll             int // unified viewport offset in document lines
-	tabCursor          int // active-tab row cursor
-	childCursor        int
+	readRef       string
+	issue         *Issue
+	parent        *IssueRef
+	children      []Issue
+	recurrence    *recurrenceclient.View
+	recurrenceErr error
+	detailFocus   detailFocus
+	loading       bool
+	err           error
+	gen           int64
+	fetchSeq      detailFetchSequences
+	activeTab     detailTab
+	scroll        int // unified viewport offset in document lines
+	tabCursor     int // active-tab row cursor
+	childCursor   int
+	// attachmentsEnabled mirrors the daemon capability, set by Model. While
+	// false the Attachments section does not exist for this model.
+	attachmentsEnabled bool
+	attachmentCursor   int
 	comments           []CommentEntry
 	commentLinkCursor  int
 	selectedCommentUID string
@@ -350,6 +355,7 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 		}
 		dm.fetchSeq.issue = newestDetailFetchSeq(dm.fetchSeq.issue, m.requestSeq)
 		dm.loading = false
+		selectedAttachment := dm.selectedAttachmentID()
 		if m.issue != nil {
 			dm.issue = m.issue
 			dm.recurrence = m.recurrence
@@ -357,7 +363,7 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 		}
 		dm.parent = m.parent
 		dm.children = m.children
-		dm = dm.clampChildFocus()
+		dm = dm.clampChildFocus().keepAttachmentCursor(selectedAttachment)
 		dm.err = mergeErr(dm.err, m.err)
 	case commentsFetchedMsg:
 		if m.gen != dm.gen || detailFetchResultIsOlder(m.requestSeq, dm.fetchSeq.comments) {
@@ -666,6 +672,8 @@ func (dm detailModel) revealCursor() detailModel {
 	switch dm.detailFocus {
 	case focusChildren:
 		row = anchors.childCursor
+	case focusAttachments:
+		row = anchors.attachmentCursor
 	case focusActivity:
 		row = anchors.tabCursor
 		// When the active tab has no entries yet (loading / error /
@@ -692,6 +700,12 @@ func (dm detailModel) revealCursor() detailModel {
 // pin the activity header back into view and undo the scroll.
 // ↑/↓ have their own scroll handlers wired in handleNavKey.
 func (dm detailModel) handleUp() (detailModel, bool) {
+	if dm.detailFocus == focusAttachments {
+		if dm.attachmentCursor > 0 {
+			dm.attachmentCursor--
+		}
+		return dm, true
+	}
 	if dm.detailFocus == focusChildren {
 		if dm.childCursor > 0 {
 			dm.childCursor--
@@ -711,6 +725,12 @@ func (dm detailModel) handleUp() (detailModel, bool) {
 // row; spills to viewport scroll when there is no section cursor —
 // see handleUp for the rationale and the bool return contract.
 func (dm detailModel) handleDown() (detailModel, bool) {
+	if dm.detailFocus == focusAttachments {
+		if dm.attachmentCursor < len(dm.attachmentRows())-1 {
+			dm.attachmentCursor++
+		}
+		return dm, true
+	}
 	if dm.detailFocus == focusChildren {
 		if dm.childCursor < len(dm.children)-1 {
 			dm.childCursor++
@@ -748,6 +768,9 @@ func (dm detailModel) handleBack() (detailModel, tea.Cmd) {
 // returned unchanged because the navStack push and gen advance happen
 // at the Model level when it consumes jumpDetailMsg.
 func (dm detailModel) handleEnter(api detailAPI) (detailModel, tea.Cmd) {
+	if dm.detailFocus == focusAttachments {
+		return dm, nil
+	}
 	if api == nil || len(dm.navStack) >= detailNavCap {
 		return dm, nil
 	}
@@ -780,6 +803,14 @@ func (dm detailModel) cycleDetailFocus(delta int) detailModel {
 		return dm
 	}
 	idx := dm.currentFocusSlotIndex(slots)
+	if idx < 0 {
+		// Focus rests on no stop (the initial activity focus before any
+		// activity renders): move onto the first or last stop in render order.
+		idx = -1
+		if delta < 0 {
+			idx = len(slots)
+		}
+	}
 	idx = (idx + delta + len(slots)) % len(slots)
 	slot := slots[idx]
 	dm.detailFocus = slot.focus
@@ -789,6 +820,7 @@ func (dm detailModel) cycleDetailFocus(delta int) detailModel {
 		dm.tabExplicit = true
 	} else {
 		dm.childCursor = clampInt(dm.childCursor, 0, len(dm.children)-1)
+		dm = dm.clampAttachmentFocus()
 	}
 	return dm
 }
@@ -800,7 +832,10 @@ func (dm detailModel) cycleDetailFocus(delta int) detailModel {
 // only issue could Tab into invisible activity states and the cursor
 // would silently disappear (roborev #17131 finding 4).
 func (dm detailModel) detailFocusSlots() []detailFocusSlot {
-	slots := make([]detailFocusSlot, 0, 4)
+	slots := make([]detailFocusSlot, 0, 5)
+	if dm.hasAttachments() {
+		slots = append(slots, detailFocusSlot{focus: focusAttachments})
+	}
 	if len(dm.children) > 0 {
 		slots = append(slots, detailFocusSlot{focus: focusChildren})
 	}
@@ -819,11 +854,14 @@ func (dm detailModel) currentFocusSlotIndex(slots []detailFocusSlot) int {
 		if slot.focus == focusChildren && dm.detailFocus == focusChildren {
 			return i
 		}
+		if slot.focus == focusAttachments && dm.detailFocus == focusAttachments {
+			return i
+		}
 		if slot.focus == focusActivity && dm.detailFocus == focusActivity && slot.tab == dm.activeTab {
 			return i
 		}
 	}
-	return 0
+	return -1
 }
 
 func (dm detailModel) clampChildFocus() detailModel {

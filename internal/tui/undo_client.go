@@ -355,6 +355,37 @@ func (c *undoClient) ClaimTimedAssignment(ctx context.Context, projectID int64, 
 	})
 }
 
+// UploadAttachment and UnlinkAttachment change the issue's metadata and
+// revision, so earlier edits can no longer be written back: both are undo
+// boundaries. SaveAttachment only reads the daemon and passes straight through.
+func (c *undoClient) UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error) {
+	api, ok := c.KataAPI.(attachmentAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot upload attachments")
+	}
+	return c.boundaryWrite(ctx, "attaching a file cannot be undone", func() (*MutationResp, error) {
+		return api.UploadAttachment(ctx, projectID, ref, actor, path)
+	})
+}
+
+func (c *undoClient) SaveAttachment(ctx context.Context, projectID int64, ref, attachmentID string, size int64, dest string) error {
+	api, ok := c.KataAPI.(attachmentAPI)
+	if !ok {
+		return errors.New("connected client cannot save attachments")
+	}
+	return api.SaveAttachment(ctx, projectID, ref, attachmentID, size, dest)
+}
+
+func (c *undoClient) UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*MutationResp, error) {
+	api, ok := c.KataAPI.(attachmentAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot unlink attachments")
+	}
+	return c.boundaryWrite(ctx, "unlinking an attachment cannot be undone", func() (*MutationResp, error) {
+		return api.UnlinkAttachment(ctx, projectID, ref, attachmentID, actor, ifMatchRevision)
+	})
+}
+
 func (c *undoClient) ReportScreenViewed(ctx context.Context, screen string) error {
 	reporter, ok := c.KataAPI.(screenViewedAPI)
 	if !ok {

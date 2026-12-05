@@ -50,6 +50,9 @@ func (m Model) helpKeymap() keymap {
 	if m.moveHidden() {
 		km.MoveIssue = key{}
 	}
+	if !m.attachmentsEnabled {
+		km.UploadAttachment, km.SaveAttachment, km.UnlinkAttachment = key{}, key{}, key{}
+	}
 	return km
 }
 

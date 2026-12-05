@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -15,6 +15,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   command, `--agent` appends `next="..."`, and `--json` adds a `reset_required`
   entry to `hints` with `message` and `next`. `kata events --help` and
   `kata quickstart` now state that `reset_required` returns no events.
+- List, upload, save, and unlink an issue's attachments in `kata tui` when the daemon offers attachments: press `U` to attach a file, and `w` or `delete` on a focused attachment to save or unlink it. See [attachments in the TUI](guide/attachments.md#use-attachments-in-kata-tui).
 
 ## 0.25.0
 <small>2026-12-04</small>

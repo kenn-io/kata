@@ -223,8 +223,7 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		query := m.cron.lists[m.cron.tab].query
 		switch key {
 		case "ctrl+c":
-			m.detail.cancelReads()
-			return m, tea.Quit
+			return m, m.quitCmd()
 		case "enter":
 			m.cron.filtering = false
 		case "esc":

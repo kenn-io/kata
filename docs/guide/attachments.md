@@ -1,7 +1,7 @@
 ---
 title: Issue attachments
 description: Attach files through Docbank and view images and videos in Kata.
-last_edited: 2026-11-20
+last_edited: 2026-12-04
 ---
 
 # Issue attachments
@@ -252,6 +252,45 @@ Close history freezes the name, media type, size, and content version. The web
 UI links to the attachment panel only while the current reference still names
 that version. Removed or changed references keep their frozen description, and
 `kata show` displays these details for closed issues.
+
+## Use attachments in `kata tui`
+
+`kata tui` lists an issue's attachments and moves files in and out of them when
+the daemon offers attachments, the same condition that shows the attachment
+panel in the web UI. Without it, the issue detail has no Attachments section and
+the keys below do nothing.
+
+With valid attachment references, the issue detail shows an **Attachments**
+section between the body and the children, with each file's name, media type,
+and size. Press `tab` or `shift+tab` to focus it, and `j` and `k` to move the
+cursor.
+
+| Key | Where | Action |
+|---|---|---|
+| `U` | Anywhere in the issue detail | Opens a path prompt, then uploads that file. The attachment takes the file's base name. |
+| `w` | An attachment focused | Opens a path prompt, then saves the attachment's content to that path. |
+| `delete` | An attachment focused | Asks for `y` or `n`, then unlinks the attachment. |
+
+Paths accept a leading `~/`; a relative path starts from the directory where you
+ran `kata tui`. Uploads and saves stream the file, so size is limited only by
+the daemon's 256 MiB upload limit. Daemon errors, such as `attachment_too_large`
+or `docbank_unreachable`, appear in the prompt, which stays open for another
+path. Press `esc` while a transfer runs to cancel it; a cancelled save leaves no
+partial file. A transfer ends whenever its prompt closes, for example when the
+credential expires or the daemon stops offering attachments. A cancelled upload
+may already have reached the daemon, so Kata reports that the file may be
+attached and reloads the issue. `ctrl+c` and `q` still quit, and cancel the
+transfer first. A file that cannot be read locally sends nothing and keeps your
+undo history.
+
+Saving refuses a destination that already exists and leaves it untouched. Kata
+writes the content to a temporary file beside the destination, checks that its
+size matches the reference, and only then moves it into place.
+
+Unlinking clears the issue's reference, as `kata docbank attachments rm` does;
+the stored file stays in Docbank. It is guarded by the issue revision, so it
+fails if the issue changed since the detail loaded. Issue-scoped credentials
+cannot upload or unlink, but can save.
 
 ## Read references as metadata
 
