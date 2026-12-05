@@ -1995,11 +1995,11 @@
     background: var(--bg-surface-hover);
   }
 
-  .row.selected + .id-hover {
+  .row.selected ~ .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 12%, var(--bg-surface));
   }
 
-  .row:focus-visible + .id-hover {
+  .row:focus-visible ~ .id-hover {
     background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface));
   }
 
