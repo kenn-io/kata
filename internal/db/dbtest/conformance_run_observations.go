@@ -210,9 +210,10 @@ func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		return result.Run
 	}
-	// Recorded now for a decision 90 minutes ago: its end falls between the
-	// two failures below, while windows and buckets follow its creation.
-	decided := time.Now().UTC().Truncate(time.Second).Add(-90 * time.Minute)
+	// Recorded now for a decision 25 hours ago, so the decision is on another
+	// UTC date than the record: its end falls between the two failures below,
+	// while windows and buckets follow its creation.
+	decided := time.Now().UTC().Truncate(time.Second).Add(-25 * time.Hour)
 	skipped := observe("skipped", nil, &decided)
 	created := skipped.CreatedAt.UTC()
 	span := func(before time.Duration, length time.Duration) (*time.Time, *time.Time) {
@@ -220,14 +221,14 @@ func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
 		end := start.Add(length)
 		return &start, &end
 	}
-	start, end := span(3*time.Hour, time.Minute)
+	start, end := span(28*time.Hour, time.Minute)
 	observe("succeeded", start, end)
-	start, end = span(2*time.Hour, 30*time.Second)
+	start, end = span(26*time.Hour, 30*time.Second)
 	observe("failed", start, end)
-	start, end = span(time.Hour, 10*time.Second)
+	start, end = span(24*time.Hour, 10*time.Second)
 	observe("failed", start, end)
 
-	rows, truncated, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-24 * time.Hour), Until: created.Add(24 * time.Hour)})
+	rows, truncated, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-48 * time.Hour), Until: created.Add(24 * time.Hour)})
 	require.NoError(t, err)
 	require.False(t, truncated)
 	require.Len(t, rows, 4)
@@ -249,7 +250,7 @@ func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
 	require.Equal(t, 1, bucketed)
 	require.Equal(t, 1, createdDay, "bucketed by creation")
 
-	without, _, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-4 * time.Hour), Until: created.Add(-30 * time.Minute)})
+	without, _, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-30 * time.Hour), Until: created.Add(-30 * time.Minute)})
 	require.NoError(t, err)
 	require.Len(t, without, 3)
 	require.Equal(t, map[string]int{"running": 0, "succeeded": 1, "failed": 2, "cancelled": 0, "unknown": 0, "skipped": 0}, cron.SummarizeRuns(without, false, time.UTC).ByStatus)

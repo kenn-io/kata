@@ -70,19 +70,28 @@ func TestSummarizeRunsStatusMixes(t *testing.T) {
 
 // A skipped run has no start: it counts by creation but is not a finished run.
 func TestSummarizeRunsSkippedIsNotFinished(t *testing.T) {
-	at := func(h int) time.Time { return time.Date(2026, 1, 1, h, 0, 0, 0, time.UTC) }
-	start, end := at(1), at(1).Add(10*time.Second)
+	day := func(d, h int) time.Time { return time.Date(2026, 1, d, h, 0, 0, 0, time.UTC) }
+	earlyStart, earlyEnd := day(1, 22), day(1, 22).Add(10*time.Second)
+	lateStart, lateEnd := day(2, 2), day(2, 2).Add(10*time.Second)
+	decided := day(1, 23)
 	rows := []RunStatRow{
-		{Status: "failed", CreatedAt: at(5), StartedAt: &start, EndedAt: &end},
-		{Status: "skipped", CreatedAt: at(4), EndedAt: &end},
-		{Status: "failed", CreatedAt: at(3), StartedAt: &start, EndedAt: &end},
+		{Status: "failed", CreatedAt: day(2, 5), StartedAt: &lateStart, EndedAt: &lateEnd},
+		{Status: "skipped", CreatedAt: day(2, 4), EndedAt: &decided},
+		{Status: "failed", CreatedAt: day(1, 22), StartedAt: &earlyStart, EndedAt: &earlyEnd},
 	}
 	got := SummarizeRuns(rows, true, time.UTC)
 	require.Equal(t, 1, got.ByStatus["skipped"])
-	require.Equal(t, 2, got.ConsecutiveFailures)
+	require.Equal(t, 2, got.ConsecutiveFailures, "the skipped decision between the failures does not break the streak")
 	require.Equal(t, 0.0, *got.SuccessRate)
 	require.Equal(t, 2, got.DurationSeconds.Count)
-	require.Equal(t, map[string]int{"failed": 2, "skipped": 1}, got.Buckets[0].ByStatus)
+	byDate := map[string]map[string]int{}
+	for _, b := range got.Buckets {
+		byDate[b.Date] = b.ByStatus
+	}
+	require.Equal(t, map[string]map[string]int{
+		"2026-01-01": {"failed": 1},
+		"2026-01-02": {"failed": 1, "skipped": 1},
+	}, byDate, "a skipped run counts on its creation date, not its decision date")
 }
 
 func TestSummarizeRunsNearestRank(t *testing.T) {
