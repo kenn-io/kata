@@ -37,8 +37,15 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := ensureWebLocalGitHubEnableAllowed(ctx, provider, in); err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		if err != nil {
 			return nil, err
+		}
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+			name := strings.TrimSpace(issueSyncConfigString(in.Body.Config, "owner")) + "/" + strings.TrimSpace(issueSyncConfigString(in.Body.Config, "repo"))
+			if project.Name != name {
+				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only sync the named repository project", "", nil)
+			}
 		}
 		params, err := issueSyncEnableParams(ctx, cfg, provider, in)
 		if err != nil {
@@ -125,10 +132,20 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
+		if err != nil {
 			return nil, err
 		}
 		binding, err := issueSyncBindingByProjectProvider(ctx, cfg.DB, in.ProjectID, provider)
+		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
+			if err != nil {
+				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only read their GitHub import status", "", nil)
+			}
+			decoded, decodeErr := githubsync.DecodeConfig(binding.Config)
+			if decodeErr != nil || !binding.Enabled || decoded.Host != "github.com" || !strings.EqualFold(project.Name, decoded.Owner+"/"+decoded.Repo) || (decoded.StatusSync != "" && decoded.StatusSync != "one-way") {
+				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only read their GitHub import status", "", nil)
+			}
+		}
 		if errors.Is(err, db.ErrNotFound) {
 			return &api.IssueSyncResponse{Body: api.IssueSyncBody{
 				Status: api.IssueSyncStatusOut{
@@ -296,7 +313,11 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 	}
 	if existingErr == nil {
 		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
-			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions cannot change an existing sync binding", "", nil)
+			decoded, decodeErr := githubsync.DecodeConfig(existing.Config)
+			if decodeErr != nil || !existing.Enabled || existing.Provider != issueSyncProviderGitHub || decoded.Host != host || !strings.EqualFold(decoded.Owner, owner) || !strings.EqualFold(decoded.Repo, repoName) || (decoded.StatusSync != "" && decoded.StatusSync != "one-way") {
+				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions cannot change an existing sync binding", "", nil)
+			}
+			return db.UpsertIssueSyncBindingParams{ProjectID: in.ProjectID, Provider: existing.Provider, SourceKey: existing.SourceKey, RemoteID: existing.RemoteID, DisplayName: existing.DisplayName, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds, ExpectedBinding: &db.IssueSyncBindingPrecondition{ID: existing.ID, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds}}, nil
 		}
 		if existing.Provider != issueSyncProviderGitHub {
 			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderGitHub)
@@ -384,7 +405,7 @@ func ensureWebLocalGitHubEnableAllowed(ctx context.Context, provider string, in 
 	if !ok || principal.Kind != PrincipalWebLocal {
 		return nil
 	}
-	allowed := provider == issueSyncProviderGitHub && in.Body.StatusSync == nil && in.Body.Interval == "" && !in.Body.IntervalSecondsPresent && in.Body.IntervalSeconds == 0
+	allowed := provider == issueSyncProviderGitHub && in.Body.StatusSync == nil && in.Body.Interval == "" && !in.Body.IntervalSecondsPresent
 	for key := range in.Body.Config {
 		if key != "owner" && key != "repo" {
 			allowed = false

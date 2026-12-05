@@ -26,6 +26,9 @@ import (
 
 func TestGitHubSyncHandlers_WebLocalImport(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
+	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
+	require.NoError(t, err)
+	h.project = project
 	const origin = "http://127.0.0.1:27123"
 	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "githubimport", Writable: true, Updates: "sse", DB: h.store})
 	require.NoError(t, err)
@@ -68,7 +71,26 @@ func TestGitHubSyncHandlers_WebLocalImport(t *testing.T) {
 	mode, err := db.IssueStatusMode(binding.Config)
 	require.NoError(t, err)
 	require.Equal(t, "one-way", mode)
+	statusRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, origin+githubSyncEndpoint(h.project.ID, "status"), nil)
+	statusRequest.RemoteAddr = "127.0.0.1:40123"
+	statusRequest.Header.Set("X-Kata-Web-Session", issued.Session)
+	statusRequest.AddCookie(manager.Cookie(issued.Cookie))
+	statusRequest = statusRequest.WithContext(context.WithValue(statusRequest.Context(), http.LocalAddrContextKey, net.Addr(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 27123})))
+	statusResponse := httptest.NewRecorder()
+	handler.ServeHTTP(statusResponse, statusRequest)
+	require.Equal(t, http.StatusOK, statusResponse.Code, statusResponse.Body.String())
+	_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: binding.ProjectID, Provider: binding.Provider, SourceKey: binding.SourceKey,
+		RemoteID: binding.RemoteID, DisplayName: binding.DisplayName, Config: binding.Config,
+		IntervalSeconds: 600,
+	})
+	require.NoError(t, err)
 	response = request(`{"config":{"owner":"example-owner","repo":"example-repo"}}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	binding, err = h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	require.NoError(t, err)
+	require.Equal(t, 600, binding.IntervalSeconds)
+	response = request(`{"config":{"owner":"example-owner","repo":"different-repo"}}`)
 	require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
 }
 

@@ -126,7 +126,7 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "proxied GitHub import", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/projects/7/issue-sync/github/enable", want: http.StatusForbidden},
 		{name: "other integration", method: http.MethodPost, path: "/api/v1/projects/7/issue-sync/notion/enable", want: http.StatusForbidden},
 		{name: "disable integration", method: http.MethodPost, path: "/api/v1/projects/7/issue-sync/github/disable", want: http.StatusForbidden},
-		{name: "sync status", method: http.MethodGet, path: "/api/v1/projects/7/issue-sync/github/status", want: http.StatusForbidden},
+		{name: "sync status", method: http.MethodGet, path: "/api/v1/projects/7/issue-sync/github/status", want: http.StatusNoContent},
 		{name: "path resolution", method: http.MethodPost, path: "/api/v1/projects/resolve", want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {

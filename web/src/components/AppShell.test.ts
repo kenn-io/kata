@@ -2172,6 +2172,28 @@ describe('AppShell', () => {
       }
     },
   )
+  test('offers GitHub import with existing projects and shows an incoming task', async () => {
+    const empty = snapshot()
+    empty.collection = []
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('textbox', { name: 'GitHub repository' })).toBeTruthy()
+    await view.rerender({ snapshot: snapshot() })
+    expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
+  })
 
   test('imports a valid GitHub repository from the empty Inbox', async () => {
     const empty = snapshot()
@@ -2201,7 +2223,7 @@ describe('AppShell', () => {
     expect(onImportGitHub).not.toHaveBeenCalled()
     await fireEvent.input(field, { target: { value: 'dana/site' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
-    await waitFor(() => expect(onImportGitHub).toHaveBeenCalledWith('dana/site'))
+    await waitFor(() => expect(onImportGitHub).toHaveBeenCalledWith('dana', 'site'))
     expect(screen.getByRole('status').textContent).toContain('GitHub sync is enabled for dana/site')
   })
 

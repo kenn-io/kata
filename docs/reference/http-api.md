@@ -956,7 +956,7 @@ without disclosing the provider's raw diagnostic text.
 ## Browser UI endpoints
 
 Local browser sessions can enable one-way GitHub issue import for a named
-github.com repository on a project without a sync binding. The daemon serving
+github.com repository on its named project and read its import status. The daemon serving
 the page resolves credentials; this operation is unavailable through the
 daemon gateway. Other integration administration remains unavailable.
 

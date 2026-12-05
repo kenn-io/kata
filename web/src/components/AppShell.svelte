@@ -117,7 +117,7 @@
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
     onShowAround: () => Promise<void>
-    onImportGitHub: (repository: string) => Promise<void>
+    onImportGitHub: (owner: string, repo: string) => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
     onCreateIssue: (
       title: string,
@@ -602,11 +602,13 @@
   let githubRepository = $state('')
   let githubError = $state('')
   let githubEnabled = $state('')
+  let githubImporting = $state(false)
   $effect(() => {
     void draftFenceGeneration
     githubRepository = ''
     githubError = ''
     githubEnabled = ''
+    githubImporting = false
   })
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
@@ -664,12 +666,15 @@
     const generation = draftFenceGeneration
     firstRunOpen = true
     githubError = ''
+    githubImporting = true
     try {
-      await onImportGitHub(repository)
+      await onImportGitHub(parts[0]!, parts[1]!)
       if (generation === draftFenceGeneration) githubEnabled = repository
     } catch (error) {
       if (generation === draftFenceGeneration)
         githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
+    } finally {
+      if (generation === draftFenceGeneration) githubImporting = false
     }
   }
 
@@ -910,20 +915,16 @@
                 aria-label="GitHub repository"
                 placeholder="dana/site"
                 bind:value={githubRepository}
-                disabled={mutationPending}
+                disabled={mutationPending || githubImporting}
               />
               <Button
                 size="sm"
                 label="Import and keep in sync"
                 type="submit"
-                disabled={mutationPending || !githubRepository.trim()}
+                disabled={mutationPending || githubImporting || !githubRepository.trim()}
               />
             </form>
             {#if githubError}<p role="alert">{githubError}</p>{/if}
-            <p>
-              If Kata can't access GitHub, run <code>gh auth login --hostname github.com</code> on the
-              computer that runs Kata.
-            </p>
           {/if}
         </div>
       {/if}
