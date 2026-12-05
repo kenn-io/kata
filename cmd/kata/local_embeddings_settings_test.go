@@ -356,7 +356,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
 				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return provider.URL, nil }
 			}
-			baseURL := launchDaemon(t)
+			baseURL := launchDaemonWithTimeout(t, 10*time.Second)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
