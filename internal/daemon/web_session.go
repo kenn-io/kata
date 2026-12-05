@@ -508,7 +508,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 	switch parts[1] {
 	case "federation":
 		return len(parts) == 3 && parts[2] == "status" && r.Method == http.MethodGet
-	case "metadata":
+	case "metadata", "imports":
 		return len(parts) == 2 && r.Method == http.MethodPost
 	case "recurrences":
 		return (len(parts) == 2 && (r.Method == http.MethodGet || r.Method == http.MethodPost)) ||

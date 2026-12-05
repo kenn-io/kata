@@ -6,6 +6,22 @@ import QuickCapture from './QuickCapture.svelte'
 describe('QuickCapture', () => {
   afterEach(cleanup)
 
+  it('captures a trimmed inline title and deduplicates the mutation alert', async () => {
+    const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
+    const view = render(QuickCapture, {
+      props: { open: true, inline: true, onClose: vi.fn(), onSubmit },
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
+    expect(onSubmit).toHaveBeenCalledWith('Renew passport')
+    await view.rerender({ mutationMessage: 'Server unavailable' })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('selects a project and falls back to the Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const view = render(QuickCapture, {

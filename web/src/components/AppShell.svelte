@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import {
+    Button,
     DetailDrawer,
     EmptyState,
     MEDIA,
@@ -17,8 +18,10 @@
   import LayoutPanelTopIcon from '@lucide/svelte/icons/layout-panel-top'
   import MenuIcon from '@lucide/svelte/icons/menu'
   import PlusIcon from '@lucide/svelte/icons/plus'
+  import ListIcon from '@lucide/svelte/icons/list'
 
   import type { TokenOut, UIIssueReference } from '../lib/api/generated'
+  import { loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
   import {
@@ -113,6 +116,7 @@
     onRefreshCredentials?: (() => void | Promise<void>) | undefined
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
+    onShowAround: () => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
     onCreateIssue: (
       title: string,
@@ -187,6 +191,7 @@
     onRefreshCredentials = () => {},
     onSearchEmpty = undefined,
     onNavigate,
+    onShowAround,
     onCreateProject,
     onCreateIssue,
     searchReferences,
@@ -592,6 +597,57 @@
     graphSize = null
   })
 
+  let firstDraft = $state('')
+  let firstDraftKey: string | undefined
+  function firstTaskDraftKey(): string {
+    return `kata.web.first-task.${JSON.stringify([loadSessionCredentials()?.session ?? '', activeDaemonID ?? 'direct'])}`
+  }
+  let workspaceEmpty = $derived(
+    snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
+  )
+  let emptyInbox = $derived(
+    !route.projectUID &&
+      !route.filters.status.length &&
+      !route.filters.owner.length &&
+      !route.filters.label.length &&
+      !route.filters.relationship.length &&
+      !route.filters.text?.trim() &&
+      currentView.groups.every((group) => group.issues.length === 0),
+  )
+  let firstRun = $derived(
+    viewName === 'inbox' &&
+      !readOnly &&
+      snapshot.capabilities.writable &&
+      !scopedAuthority &&
+      ((!loading && emptyInbox) || firstDraft.trim() !== ''),
+  )
+  let lastFirstDraftFence: number | undefined
+  $effect(() => {
+    const generation = draftFenceGeneration
+    const key = firstTaskDraftKey()
+    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) {
+      if (firstDraftKey) sessionStorage.removeItem(firstDraftKey)
+      firstDraft = ''
+    } else if (firstDraftKey !== key) {
+      firstDraft = sessionStorage.getItem(key) ?? ''
+    }
+    firstDraftKey = key
+    lastFirstDraftFence = generation
+  })
+  $effect(() => {
+    const draft = firstDraft
+    const key = untrack(() => firstDraftKey && firstTaskDraftKey())
+    if (!key) return
+    firstDraftKey = key
+    if (draft) sessionStorage.setItem(key, draft)
+    else sessionStorage.removeItem(key)
+  })
+
+  async function writeFirstTask(title: string): Promise<void> {
+    if (!inboxProject) await onCreateProject('Inbox', true)
+    await onCreateIssue(title)
+  }
+
   function beginNewTask(): void {
     if (newTaskBlockedReason) return
     closeNavigation()
@@ -767,6 +823,49 @@
     New project
   </button>
 {/snippet}
+
+{#snippet firstTask()}
+  <EmptyState
+    title={workspaceEmpty ? 'Your Inbox is empty' : ''}
+    align="top"
+    class={workspaceEmpty ? 'no-projects first-run workspace-empty' : 'no-projects first-run'}
+  >
+    <div class="first-run-actions">
+      {#if workspaceEmpty}<p class="first-run-description">
+          Write a task and press Enter. You can sort it into a project later.
+        </p>{/if}
+      <QuickCapture
+        open
+        inline
+        bind:draft={firstDraft}
+        {mutationMessage}
+        disabled={mutationPending || loading || writeBlockedReason !== undefined}
+        {draftFenceGeneration}
+        onClose={() => {}}
+        onSubmit={writeFirstTask}
+      />
+      {#if workspaceEmpty}
+        <div class="first-run-options">
+          <div class="first-run-option">
+            <ListIcon size={16} />
+            <div class="first-run-option-copy">
+              <div>Show me around</div>
+              <span>Adds a short Getting started project you can work through</span>
+            </div>
+            <Button
+              size="sm"
+              label="Add"
+              disabled={mutationPending || loading || writeBlockedReason !== undefined}
+              onclick={() => void onShowAround()}
+            />
+          </div>
+        </div>
+      {/if}
+    </div>
+  </EmptyState>
+{/snippet}
+
+{#snippet blankEmpty()}{/snippet}
 
 {#snippet noProjects()}
   <EmptyState title="No projects yet" class="no-projects">
@@ -1067,6 +1166,7 @@
         {/if}
       {/snippet}
       <IssueCollection
+        lead={firstRun ? firstTask : undefined}
         toolbar={filtersToolbar}
         headerAccessory={projectRecurrences}
         now={connectionNow}
@@ -1096,7 +1196,11 @@
             }
           : undefined}
         onOpenGraph={(issue: KataTaskSummary) => openGraph(issue.uid)}
-        empty={!loading && projection.projects.length === 0 ? noProjects : undefined}
+        empty={firstRun && workspaceEmpty
+          ? blankEmpty
+          : !loading && projection.projects.length === 0
+            ? noProjects
+            : undefined}
       />
     {/if}
   </div>
@@ -1217,6 +1321,69 @@
     align-items: center;
     gap: var(--space-4);
   }
+  :global(.first-run .kit-empty-state__actions) {
+    width: 100%;
+    margin-top: 0;
+  }
+  :global(.first-run.workspace-empty) {
+    padding-top: 35px;
+  }
+  :global(.first-run.workspace-empty .kit-empty-state__title) {
+    width: min(620px, 100%);
+    max-width: none;
+    text-align: left;
+    color: var(--text-primary);
+    font-size: 18px;
+    line-height: 1.3;
+  }
+  :global(.first-run:not(.workspace-empty)) {
+    padding: 8px 12px;
+  }
+  :global(.first-run:not(.workspace-empty) .kit-empty-state__title) {
+    display: none;
+  }
+
+  .first-run-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    width: min(620px, 100%);
+  }
+  .first-run-description {
+    margin: 0 0 10px;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .first-run-options {
+    width: 100%;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    margin-top: 6px;
+  }
+  .first-run-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    color: var(--text-secondary);
+  }
+  .first-run-option-copy {
+    flex: 1;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    text-align: left;
+  }
+  .first-run-option-copy span {
+    color: var(--text-secondary);
+  }
+  .first-run-actions :global(.capture) {
+    width: 100%;
+  }
+  :global(.first-run:not(.workspace-empty)) .first-run-actions {
+    width: 100%;
+  }
+
   .no-projects-hint {
     margin: 0;
     color: var(--text-secondary);
