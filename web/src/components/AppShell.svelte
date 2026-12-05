@@ -117,7 +117,7 @@
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
     onShowAround: () => Promise<void>
-    onImportGitHub: (owner: string, repo: string) => Promise<void>
+    onImportGitHub: (repository: string) => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
     onCreateIssue: (
       title: string,
@@ -601,13 +601,11 @@
 
   let githubRepository = $state('')
   let githubError = $state('')
-  let githubEnabled = $state('')
   let githubImporting = $state(false)
   $effect(() => {
     void draftFenceGeneration
     githubRepository = ''
     githubError = ''
-    githubEnabled = ''
     githubImporting = false
   })
   let firstDraft = $state('')
@@ -657,19 +655,11 @@
   })
 
   async function importGitHub(): Promise<void> {
-    const parts = githubRepository.split('/').map((part) => part.trim())
-    if (parts.length !== 2 || parts.some((part) => !part)) {
-      githubError = 'Type a repository as owner/repo, like dana/site.'
-      return
-    }
-    const repository = parts.join('/')
-    const generation = draftFenceGeneration
-    firstRunOpen = true
     githubError = ''
     githubImporting = true
+    const generation = draftFenceGeneration
     try {
-      await onImportGitHub(parts[0]!, parts[1]!)
-      if (generation === draftFenceGeneration) githubEnabled = repository
+      await onImportGitHub(githubRepository.trim())
     } catch (error) {
       if (generation === draftFenceGeneration)
         githubError = error instanceof Error ? error.message : 'Could not import GitHub issues.'
@@ -898,34 +888,32 @@
       {/if}
       {#if !activeDaemonID || activeConnection?.local === true}
         <div class="github-import">
-          <div class="github-import-title">Bring in GitHub issues</div>
-          {#if githubEnabled}
-            <p role="status">
-              GitHub sync is enabled for {githubEnabled}; open issues will appear here as they
-              arrive.
-            </p>
-          {:else}
-            <form
-              onsubmit={(event) => {
-                event.preventDefault()
-                void importGitHub()
-              }}
-            >
-              <input
-                aria-label="GitHub repository"
-                placeholder="dana/site"
-                bind:value={githubRepository}
-                disabled={mutationPending || githubImporting}
-              />
-              <Button
-                size="sm"
-                label="Import and keep in sync"
-                type="submit"
-                disabled={mutationPending || githubImporting || !githubRepository.trim()}
-              />
-            </form>
-            {#if githubError}<p role="alert">{githubError}</p>{/if}
-          {/if}
+          <div>Bring in GitHub issues</div>
+          <form
+            onsubmit={(event) => {
+              event.preventDefault()
+              void importGitHub()
+            }}
+          >
+            <input
+              aria-label="GitHub repository"
+              placeholder="dana/site"
+              bind:value={githubRepository}
+              disabled={mutationPending || githubImporting}
+            />
+            <Button
+              size="sm"
+              label="Import and keep in sync"
+              type="submit"
+              disabled={mutationPending || githubImporting || !githubRepository.trim()}
+            />
+          </form>
+          {#if githubError}<p role="alert">{githubError}</p>{/if}
+          <p>
+            Needs a GitHub login on the computer running Kata: run <code
+              >gh auth login --hostname github.com</code
+            >.
+          </p>
         </div>
       {/if}
     </div>
@@ -1232,6 +1220,17 @@
           {/key}
         {/if}
       {/snippet}
+      {#if githubError && viewName === 'inbox' && currentView.groups.some((group) => group.issues.length > 0)}
+        <div class="github-import-error" role="alert">
+          <span>{githubError}</span>
+          <Button
+            size="sm"
+            label="Retry GitHub import"
+            disabled={mutationPending || githubImporting}
+            onclick={() => void importGitHub()}
+          />
+        </div>
+      {/if}
       <IssueCollection
         lead={firstRun ? firstTask : undefined}
         toolbar={filtersToolbar}
@@ -1457,11 +1456,6 @@
     border-radius: var(--radius-md);
     padding: 12px;
   }
-  .github-import-title {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
   .github-import form {
     display: flex;
     flex-wrap: wrap;
@@ -1481,6 +1475,14 @@
     margin: 8px 0 0;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+
+  .github-import-error {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
   }
 
   .no-projects-hint {

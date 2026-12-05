@@ -97,6 +97,10 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "proxied federation", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/federation/replicas", want: http.StatusForbidden},
 		{name: "project creation", method: http.MethodPost, path: "/api/v1/projects", want: http.StatusNoContent},
 		{name: "telemetry", method: http.MethodPost, path: "/api/v1/ui/telemetry", want: http.StatusNoContent},
+		{name: "GitHub import", method: http.MethodPost, path: "/api/v1/ui/github-import", want: http.StatusNoContent},
+		{name: "GitHub status", method: http.MethodGet, path: "/api/v1/projects/7/issue-sync/github/status", want: http.StatusNoContent},
+		{name: "proxied GitHub status", method: http.MethodGet, path: "/api/v1/ui/proxy/api/v1/projects/7/issue-sync/github/status", want: http.StatusForbidden},
+		{name: "proxied GitHub import", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/ui/github-import", want: http.StatusForbidden},
 		{name: "proxied telemetry", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/ui/telemetry", want: http.StatusForbidden},
 		{name: "project metadata", method: http.MethodPost, path: "/api/v1/projects/7/metadata", want: http.StatusNoContent},
 		{name: "project import", method: http.MethodPost, path: "/api/v1/projects/7/imports", want: http.StatusNoContent},
@@ -122,11 +126,7 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "federation", method: http.MethodPost, path: "/api/v1/federation/replicas", want: http.StatusForbidden},
 		{name: "project purge", method: http.MethodPost, path: "/api/v1/projects/7/actions/purge", want: http.StatusForbidden},
 		{name: "issue purge", method: http.MethodPost, path: "/api/v1/projects/7/issues/abc4/actions/purge", want: http.StatusForbidden},
-		{name: "GitHub import", method: http.MethodPost, path: "/api/v1/projects/7/issue-sync/github/enable", want: http.StatusNoContent},
-		{name: "proxied GitHub import", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/projects/7/issue-sync/github/enable", want: http.StatusForbidden},
-		{name: "other integration", method: http.MethodPost, path: "/api/v1/projects/7/issue-sync/notion/enable", want: http.StatusForbidden},
-		{name: "disable integration", method: http.MethodPost, path: "/api/v1/projects/7/issue-sync/github/disable", want: http.StatusForbidden},
-		{name: "sync status", method: http.MethodGet, path: "/api/v1/projects/7/issue-sync/github/status", want: http.StatusNoContent},
+		{name: "integration", method: http.MethodPost, path: "/api/v1/projects/7/issue-sync/github/enable", want: http.StatusForbidden},
 		{name: "path resolution", method: http.MethodPost, path: "/api/v1/projects/resolve", want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {

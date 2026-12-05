@@ -406,7 +406,7 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 		{name: "local embeddings restart", path: "/api/v1/embeddings/local/restart", body: `{}`, want: http.StatusForbidden},
 		{name: "daemon settings save", method: http.MethodPut, path: "/api/v1/daemon/settings", body: `{}`, want: http.StatusForbidden},
 		{name: "federation", path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
-		{name: "GitHub import", path: "/api/v1/projects/7/issue-sync/github/enable", body: `{}`, want: http.StatusForbidden},
+		{name: "GitHub import", path: "/api/v1/ui/github-import", body: `{}`, want: http.StatusForbidden},
 		{name: "purge", path: "/api/v1/projects/7/actions/purge", body: `{}`, want: http.StatusForbidden},
 	} {
 		t.Run(test.name, func(t *testing.T) {

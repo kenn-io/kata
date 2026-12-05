@@ -2172,35 +2172,17 @@ describe('AppShell', () => {
       }
     },
   )
-  test('offers GitHub import with existing projects and shows an incoming task', async () => {
+  test('keeps a GitHub retry available when a partial import adds tasks', async () => {
     const empty = snapshot()
     empty.collection = []
+    let rejectImport!: (error: Error) => void
+    const onImportGitHub = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectImport = reject
+        }),
+    )
     const view = render(AppShell, {
-      props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-      },
-    })
-    expect(screen.getByRole('textbox', { name: 'GitHub repository' })).toBeTruthy()
-    await view.rerender({ snapshot: snapshot() })
-    expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
-  })
-
-  test('imports a valid GitHub repository from the empty Inbox', async () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    const onImportGitHub = vi.fn(async () => {})
-    render(AppShell, {
       props: {
         route: {
           kind: 'kata',
@@ -2216,15 +2198,54 @@ describe('AppShell', () => {
         onImportGitHub,
       },
     })
-    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
-    await fireEvent.input(field, { target: { value: 'invalid' } })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'GitHub repository' }), {
+      target: { value: 'dana/site' },
+    })
     await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
-    expect(screen.getByRole('alert').textContent).toContain('owner/repo')
-    expect(onImportGitHub).not.toHaveBeenCalled()
+    await view.rerender({ snapshot: snapshot() })
+    rejectImport(new Error('GitHub sync failed'))
+    expect(await screen.findByRole('button', { name: 'Retry GitHub import' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('GitHub sync failed')
+  })
+
+  test('offers GitHub import in an unfiltered empty Inbox and keeps errors retryable', async () => {
+    const empty = snapshot()
+    empty.collection = []
+    const onImportGitHub = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('GitHub login required'))
+      .mockResolvedValue(undefined)
+    const route = {
+      kind: 'kata' as const,
+      view: 'inbox' as const,
+      graph: false,
+      filters: { status: [], owner: [], label: [], relationship: [] },
+    }
+    const view = render(AppShell, {
+      props: {
+        route,
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onImportGitHub,
+      },
+    })
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'GitHub repository' })
     await fireEvent.input(field, { target: { value: 'dana/site' } })
     await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
-    await waitFor(() => expect(onImportGitHub).toHaveBeenCalledWith('dana', 'site'))
-    expect(screen.getByRole('status').textContent).toContain('GitHub sync is enabled for dana/site')
+    expect(await screen.findByText('GitHub login required')).toBeTruthy()
+    expect(field.value).toBe('dana/site')
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Import and keep in sync' }).disabled,
+      ).toBe(false),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    await waitFor(() => expect(onImportGitHub).toHaveBeenCalledTimes(2))
+    await view.rerender({ route: { ...route, filters: { ...route.filters, text: 'not found' } } })
+    expect(screen.queryByRole('textbox', { name: 'GitHub repository' })).toBeNull()
   })
 
   test('keeps a refused first task and retries in the created Inbox project', async () => {

@@ -485,7 +485,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 		return r.Method == http.MethodGet
 	case "/api/v1/ui/session":
 		return r.Method == http.MethodDelete
-	case "/api/v1/projects", "/api/v1/ui/telemetry":
+	case "/api/v1/projects", "/api/v1/ui/telemetry", "/api/v1/ui/github-import":
 		return r.Method == http.MethodPost
 	}
 	if strings.HasPrefix(r.URL.Path, webDaemonProxyPrefix+"/") {
@@ -507,7 +507,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 
 	switch parts[1] {
 	case "issue-sync":
-		return len(parts) == 4 && parts[2] == "github" && ((parts[3] == "enable" && r.Method == http.MethodPost) || (parts[3] == "status" && r.Method == http.MethodGet))
+		return len(parts) == 4 && parts[2] == "github" && parts[3] == "status" && r.Method == http.MethodGet
 	case "federation":
 		return len(parts) == 3 && parts[2] == "status" && r.Method == http.MethodGet
 	case "metadata", "imports":

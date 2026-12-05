@@ -26,10 +26,10 @@
     createRecurrence as createRecurrenceRequest,
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
-    enableIssueSync,
-    getIssueSyncStatus,
     initProject,
     importIssues,
+    importGitHubProject,
+    getIssueSyncStatus,
     health,
     listTokens,
     moveIssue as moveIssueRequest,
@@ -654,24 +654,22 @@
     })
   }
 
-  async function importGitHubIssues(owner: string, repo: string): Promise<void> {
+  async function importGitHubIssues(repository: string): Promise<void> {
     const generation = draftFenceGeneration
     let projectID = 0
     const accepted = await runMutation({}, async (context) => {
-      const project = await initProject(context.body({ name: `${owner}/${repo}` }, requestActor))
-      if (project.status !== 200) return project
-      projectID = project.data.project.id
-      if (generation !== draftFenceGeneration) throw new Error('Authority changed.')
-      return enableIssueSync(
-        { projectId: project.data.project.id, provider: 'github' },
-        { config: { owner, repo } },
-      )
+      const result = await importGitHubProject(context.body({ repository }, requestActor))
+      if (result.status === 200) projectID = result.data.project.id
+      return result
     })
     if (!accepted)
       throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
-    for (let attempt = 0; attempt < 30 && generation === draftFenceGeneration; attempt++) {
-      const result = await getIssueSyncStatus({ projectId: projectID, provider: 'github' })
-      if (generation !== draftFenceGeneration) return
+    while (!destroyed && generation === draftFenceGeneration) {
+      const result = await getIssueSyncStatus(
+        { projectId: projectID, provider: 'github' },
+        { signal: AbortSignal.timeout(15000) },
+      )
+      if (destroyed || generation !== draftFenceGeneration) return
       if (result.status !== 200) throw new Error('Could not read GitHub import status.')
       const status = result.data.status
       if (
@@ -687,8 +685,6 @@
         return
       await new Promise((resolve) => setTimeout(resolve, 1000))
     }
-    if (generation === draftFenceGeneration)
-      throw new Error('GitHub import is still running. Try again to check its status.')
   }
 
   function patchInboxProject(project: ProjectOut, context: MutationContext) {

@@ -3796,6 +3796,15 @@ func (i ImportCommentInput) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(i))
 }
 
+type ImportGitHubProjectRequestBody struct {
+	Actor      *string `json:"actor,omitempty"`
+	Repository string  `json:"repository" validate:"required"`
+}
+
+func (i ImportGitHubProjectRequestBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(i))
+}
+
 type ImportIssueInput struct {
 	Author       string                        `json:"author" validate:"required"`
 	Body         *string                       `json:"body,omitempty"`

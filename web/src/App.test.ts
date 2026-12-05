@@ -3334,6 +3334,65 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
+  it('imports GitHub issues and reports a failed first sync for retry', async () => {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    current.capabilities.actor_policy = 'request'
+    const project = current.catalog[0]!.project
+    current.catalog = []
+    current.collection = []
+    const writes: unknown[] = []
+    let attempts = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (request.method === 'POST' && path === '/api/v1/ui/github-import') {
+          writes.push((await request.json()) as unknown)
+          attempts++
+          project.name = 'dana/site'
+          current.catalog = [
+            { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
+          ]
+          return Response.json({ project, created: attempts === 1 })
+        }
+        if (path.endsWith('/issue-sync/github/status')) {
+          return Response.json({
+            status:
+              attempts === 1
+                ? { last_error_at: '2026-08-01T12:00:00Z', last_error: 'GitHub sync failed' }
+                : { last_success_at: '2026-08-01T12:01:00Z' },
+          })
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    const field = await screen.findByRole<HTMLInputElement>('textbox', {
+      name: 'GitHub repository',
+    })
+    await fireEvent.input(field, { target: { value: 'dana/site' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    await screen.findByText('GitHub sync failed')
+    expect(field.value).toBe('dana/site')
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: 'Import and keep in sync' }).disabled,
+      ).toBe(false),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Import and keep in sync' }))
+    await waitFor(() => expect(writes).toHaveLength(2))
+    expect(writes).toEqual([
+      { repository: 'dana/site', actor: 'kata-web' },
+      { repository: 'dana/site', actor: 'kata-web' },
+    ])
+  })
+
   function stubFirstRunWrites() {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(

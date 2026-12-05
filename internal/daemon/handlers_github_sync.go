@@ -23,6 +23,81 @@ const issueSyncProviderGitHub = "github"
 
 func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "importGitHubProject",
+		Method:      "POST",
+		Path:        "/api/v1/ui/github-import",
+	}, func(ctx context.Context, in *api.ImportGitHubProjectRequest) (*api.InitProjectResponse, error) {
+		actor, err := projectMutationActor(ctx, in.Body.Actor)
+		if err != nil {
+			return nil, err
+		}
+		parts := strings.Split(in.Body.Repository, "/")
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+			return nil, api.NewError(http.StatusBadRequest, "validation", "type a repository as owner/repo", "", nil)
+		}
+		request := &api.EnableIssueSyncRequest{}
+		request.Body.Config = api.JSONMap{"owner": strings.TrimSpace(parts[0]), "repo": strings.TrimSpace(parts[1])}
+		params, err := githubSyncEnableParams(ctx, cfg, request)
+		if err != nil {
+			return nil, err
+		}
+		ghConfig, err := githubsync.DecodeConfig(params.Config)
+		if err != nil {
+			return nil, internalAPIError(err)
+		}
+		projectRequest := &api.InitProjectRequest{}
+		projectRequest.Body.Name = ghConfig.DisplayName()
+		out, mutation, created, initErr := initProject(ctx, cfg.DB, projectRequest, actor)
+		if err := finishProjectInit(cfg, mutation, initErr); err != nil {
+			return nil, err
+		}
+		params.ProjectID = out.Project.ID
+		existing, err := cfg.DB.IssueSyncBindingByProject(ctx, params.ProjectID)
+		if err == nil {
+			if existing.Provider != issueSyncProviderGitHub || existing.SourceKey != params.SourceKey {
+				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project is already bound to another issue source", "", nil)
+			}
+			storedConfig, decodeErr := githubsync.DecodeConfig(existing.Config)
+			if decodeErr != nil || storedConfig.Host != "github.com" || (storedConfig.StatusSync != "" && storedConfig.StatusSync != "one-way") {
+				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already has a different GitHub sync configuration", "", nil)
+			}
+			if !existing.Enabled {
+				params.Config = existing.Config
+				params.IntervalSeconds = existing.IntervalSeconds
+				params.ExpectedBinding = &db.IssueSyncBindingPrecondition{ID: existing.ID, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds}
+				if _, err := cfg.DB.UpsertIssueSyncBinding(ctx, params); err != nil {
+					return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
+				}
+				if cfg.GitHubSyncWake != nil {
+					cfg.GitHubSyncWake()
+				}
+			}
+			status, statusErr := cfg.DB.IssueSyncStatusByProject(ctx, params.ProjectID)
+			if statusErr != nil {
+				return nil, issueSyncStorageError(statusErr, issueSyncProviderGitHub)
+			}
+			if status.SyncStartedAt == nil && status.LastErrorAt != nil && (status.LastSuccessAt == nil || status.LastErrorAt.After(*status.LastSuccessAt)) {
+				if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, existing.ID); runErr != nil && !issuesync.IsBlockedStatusWarning(runErr) {
+					return nil, api.NewError(http.StatusBadRequest, "validation", runErr.Error(), "", nil)
+				}
+			}
+		} else if !errors.Is(err, db.ErrNotFound) {
+			return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
+		} else {
+			if _, err := cfg.DB.UpsertIssueSyncBinding(ctx, params); err != nil {
+				return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
+			}
+			if cfg.GitHubSyncWake != nil {
+				cfg.GitHubSyncWake()
+			}
+		}
+		resp := &api.InitProjectResponse{}
+		resp.Body.ProjectResolveBody = *out
+		resp.Body.Created = created
+		return resp, nil
+	})
+
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "enableIssueSync",
 		Method:      "POST",
 		Path:        "/api/v1/projects/{project_id}/issue-sync/{provider}/enable",
@@ -34,18 +109,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		if err := ensureWebLocalGitHubEnableAllowed(ctx, provider, in); err != nil {
+		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 			return nil, err
-		}
-		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
-			name := strings.TrimSpace(issueSyncConfigString(in.Body.Config, "owner")) + "/" + strings.TrimSpace(issueSyncConfigString(in.Body.Config, "repo"))
-			if project.Name != name {
-				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only sync the named repository project", "", nil)
-			}
 		}
 		params, err := issueSyncEnableParams(ctx, cfg, provider, in)
 		if err != nil {
@@ -142,7 +207,7 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only read their GitHub import status", "", nil)
 			}
 			decoded, decodeErr := githubsync.DecodeConfig(binding.Config)
-			if decodeErr != nil || !binding.Enabled || decoded.Host != "github.com" || !strings.EqualFold(project.Name, decoded.Owner+"/"+decoded.Repo) || (decoded.StatusSync != "" && decoded.StatusSync != "one-way") {
+			if decodeErr != nil || !binding.Enabled || decoded.Host != "github.com" || !strings.EqualFold(project.Name, decoded.DisplayName()) || (decoded.StatusSync != "" && decoded.StatusSync != "one-way") {
 				return nil, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only read their GitHub import status", "", nil)
 			}
 		}
@@ -312,13 +377,6 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, issueSyncProviderGitHub)
 	}
 	if existingErr == nil {
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Kind == PrincipalWebLocal {
-			decoded, decodeErr := githubsync.DecodeConfig(existing.Config)
-			if decodeErr != nil || !existing.Enabled || existing.Provider != issueSyncProviderGitHub || decoded.Host != host || !strings.EqualFold(decoded.Owner, owner) || !strings.EqualFold(decoded.Repo, repoName) || (decoded.StatusSync != "" && decoded.StatusSync != "one-way") {
-				return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions cannot change an existing sync binding", "", nil)
-			}
-			return db.UpsertIssueSyncBindingParams{ProjectID: in.ProjectID, Provider: existing.Provider, SourceKey: existing.SourceKey, RemoteID: existing.RemoteID, DisplayName: existing.DisplayName, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds, ExpectedBinding: &db.IssueSyncBindingPrecondition{ID: existing.ID, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds}}, nil
-		}
 		if existing.Provider != issueSyncProviderGitHub {
 			return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(db.ErrIssueSyncProjectAlreadyBound, issueSyncProviderGitHub)
 		}
@@ -398,23 +456,6 @@ func githubSyncEnableParams(ctx context.Context, cfg ServerConfig, in *api.Enabl
 		Config:          configJSON,
 		IntervalSeconds: intervalSeconds,
 	}, nil
-}
-
-func ensureWebLocalGitHubEnableAllowed(ctx context.Context, provider string, in *api.EnableIssueSyncRequest) error {
-	principal, ok := PrincipalFromContext(ctx)
-	if !ok || principal.Kind != PrincipalWebLocal {
-		return nil
-	}
-	allowed := provider == issueSyncProviderGitHub && in.Body.StatusSync == nil && in.Body.Interval == "" && !in.Body.IntervalSecondsPresent
-	for key := range in.Body.Config {
-		if key != "owner" && key != "repo" {
-			allowed = false
-		}
-	}
-	if !allowed {
-		return api.NewError(http.StatusForbidden, "web_local_operation_forbidden", "local web sessions can only set up inbound GitHub sync", "", nil)
-	}
-	return nil
 }
 
 func issueSyncConfigString(config map[string]any, key string) string {

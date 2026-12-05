@@ -24,11 +24,8 @@ import (
 	"go.kenn.io/kata/internal/issuesync"
 )
 
-func TestGitHubSyncHandlers_WebLocalImport(t *testing.T) {
+func TestGitHubImportWebLocal(t *testing.T) {
 	h := newGitHubSyncHandlerHarness(t)
-	project, err := h.store.CreateProject(t.Context(), "example-owner/example-repo")
-	require.NoError(t, err)
-	h.project = project
 	const origin = "http://127.0.0.1:27123"
 	manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "githubimport", Writable: true, Updates: "sse", DB: h.store})
 	require.NoError(t, err)
@@ -38,9 +35,8 @@ func TestGitHubSyncHandlers_WebLocalImport(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerBrowser, Origin: origin, RequireBrowserSession: true, AllowLocalSession: true})
 	require.NoError(t, err)
-	path := githubSyncEndpoint(h.project.ID, "enable")
 	request := func(body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+path, strings.NewReader(body))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/api/v1/ui/github-import", strings.NewReader(body))
 		req.RemoteAddr = "127.0.0.1:40123"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", origin)
@@ -52,46 +48,58 @@ func TestGitHubSyncHandlers_WebLocalImport(t *testing.T) {
 		handler.ServeHTTP(response, req)
 		return response
 	}
-	for _, body := range []string{
-		`{"config":{"owner":"example-owner","repo":"example-repo","host":"example.com"}}`,
-		`{"config":{"owner":"example-owner","repo":"example-repo","since":"2020-01-01"}}`,
-		`{"config":{"owner":"example-owner","repo":"example-repo","title_prefix":false}}`,
-		`{"config":{"owner":"example-owner","repo":"example-repo"},"interval_seconds":0}`,
-		`{"config":{"owner":"example-owner","repo":"example-repo"},"status_sync":"two-way"}`,
-	} {
-		response := request(body)
-		require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
-	}
-	require.Zero(t, h.fetcher.repositoryCalls)
-	response := request(`{"config":{"owner":"example-owner","repo":"example-repo"}}`)
+	response := request(`{"repository":"invalid","actor":"user-a"}`)
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	h.fetcher.repositoryErr = errors.New("no GitHub credentials; run gh auth login")
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	_, err = h.store.ProjectByName(t.Context(), "example-owner/example-repo")
+	require.ErrorIs(t, err, db.ErrNotFound)
+	h.fetcher.repositoryErr = errors.New("GitHub repository not found")
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	_, err = h.store.ProjectByName(t.Context(), "example-owner/example-repo")
+	require.ErrorIs(t, err, db.ErrNotFound)
+	h.fetcher.repositoryErr = nil
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Equal(t, 1, h.wakeCount())
-	binding, err := h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	project, err := h.store.ProjectByName(t.Context(), "example-owner/example-repo")
 	require.NoError(t, err)
+	binding, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.Equal(t, 300, binding.IntervalSeconds)
 	mode, err := db.IssueStatusMode(binding.Config)
 	require.NoError(t, err)
 	require.Equal(t, "one-way", mode)
-	statusRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, origin+githubSyncEndpoint(h.project.ID, "status"), nil)
-	statusRequest.RemoteAddr = "127.0.0.1:40123"
-	statusRequest.Header.Set("X-Kata-Web-Session", issued.Session)
-	statusRequest.AddCookie(manager.Cookie(issued.Cookie))
-	statusRequest = statusRequest.WithContext(context.WithValue(statusRequest.Context(), http.LocalAddrContextKey, net.Addr(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 27123})))
-	statusResponse := httptest.NewRecorder()
-	handler.ServeHTTP(statusResponse, statusRequest)
-	require.Equal(t, http.StatusOK, statusResponse.Code, statusResponse.Body.String())
-	_, err = h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
-		ProjectID: binding.ProjectID, Provider: binding.Provider, SourceKey: binding.SourceKey,
-		RemoteID: binding.RemoteID, DisplayName: binding.DisplayName, Config: binding.Config,
-		IntervalSeconds: 600,
-	})
-	require.NoError(t, err)
-	response = request(`{"config":{"owner":"example-owner","repo":"example-repo"}}`)
+	require.Equal(t, 1, h.wakeCount())
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	binding, err = h.store.IssueSyncBindingByProject(t.Context(), h.project.ID)
+	require.Equal(t, 1, h.wakeCount())
+	started := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	_, claimed, err := h.store.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", started, started.Add(-time.Hour))
 	require.NoError(t, err)
-	require.Equal(t, 600, binding.IntervalSeconds)
-	response = request(`{"config":{"owner":"example-owner","repo":"different-repo"}}`)
-	require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+	require.True(t, claimed)
+	_, err = h.store.RecordIssueSyncError(t.Context(), db.IssueSyncErrorParams{BindingID: binding.ID, StartedAt: started, At: started.Add(time.Second), Error: "example fetch failure"})
+	require.NoError(t, err)
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	status, err := h.store.IssueSyncStatusByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastSuccessAt)
+	binding, err = h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	_, err = h.store.DisableIssueSyncBinding(t.Context(), project.ID)
+	require.NoError(t, err)
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	reenabled, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.True(t, reenabled.Enabled)
+	require.Equal(t, binding.IntervalSeconds, reenabled.IntervalSeconds)
+	require.Equal(t, binding.LastCursorAt, reenabled.LastCursorAt)
+	h.fetcher.repo.NodeID = "R_other"
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
 }
 
 func TestGitHubSyncHandlers_EnableValidatesStoresStableSourceAndWakesRunner(t *testing.T) {

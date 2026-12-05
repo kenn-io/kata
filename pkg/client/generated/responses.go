@@ -685,6 +685,10 @@ type RevokeTokenResponse = RevokeTokenResponseBody
 
 type RevokeTokenErrorResponse = ErrorEnvelope
 
+type ImportGitHubProjectResponse = InitProjectResponseBody
+
+type ImportGitHubProjectErrorResponse = ErrorEnvelope
+
 type ResolveUIIssueReferenceResponse = UIIssueReferenceResponseBody
 
 type ResolveUIIssueReferenceErrorResponse = ErrorEnvelope
@@ -2177,6 +2181,14 @@ type RevokeTokenResp struct {
 	StatusCode   int
 	JSON200      *RevokeTokenResponse
 	JSONDefault  *RevokeTokenErrorResponse
+}
+
+type ImportGitHubProjectResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ImportGitHubProjectResponse
+	JSONDefault  *ImportGitHubProjectErrorResponse
 }
 
 type ResolveUIIssueReferenceResp struct {

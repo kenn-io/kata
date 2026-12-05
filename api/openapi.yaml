@@ -3606,6 +3606,16 @@ components:
         - body
         - created_at
       type: object
+    ImportGitHubProjectRequestBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        repository:
+          type: string
+      required:
+        - repository
+      type: object
     ImportIssueInput:
       additionalProperties: false
       properties:
@@ -13948,6 +13958,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RevokeTokenResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/ui/github-import:
+    post:
+      operationId: importGitHubProject
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportGitHubProjectRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InitProjectResponseBody"
           description: OK
         default:
           content:
