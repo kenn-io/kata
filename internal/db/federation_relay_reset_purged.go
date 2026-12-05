@@ -10,7 +10,7 @@ import (
 // the root accepted and then purged stay settled, so a restored root never
 // receives them again.
 func (p RelayResetProtocol) ReopenRelayEvents(ctx context.Context, tx Transaction, projectID int64, bindingUID string, epoch, through int64) (int, error) {
-	purged, err := p.purgedRelayDeliveries(ctx, projectID, bindingUID, epoch, through)
+	purged, err := p.purgedRelayDeliveries(ctx, tx, projectID, bindingUID, epoch, through)
 	if err != nil {
 		return 0, err
 	}
@@ -39,7 +39,7 @@ func (p RelayResetProtocol) ReopenRelayEvents(ctx context.Context, tx Transactio
 // purgedRelayDeliveries lists event rows above after whose receipt the checkpoint
 // carries without the event or its issue. A compacted event keeps its issue in
 // the snapshot, so it is never listed.
-func (p RelayResetProtocol) purgedRelayDeliveries(ctx context.Context, projectID int64, bindingUID string, epoch, after int64) ([]int64, error) {
+func (p RelayResetProtocol) purgedRelayDeliveries(ctx context.Context, tx Transaction, projectID int64, bindingUID string, epoch, after int64) ([]int64, error) {
 	projectUID, err := p.Backend.ProjectUID(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -88,11 +88,32 @@ func (p RelayResetProtocol) purgedRelayDeliveries(ctx context.Context, projectID
 			if err != nil {
 				return nil, err
 			}
-			if source.IssueUID != nil {
-				if _, live := projection.Issues[*source.IssueUID]; !live {
-					purged = append(purged, row.Sequence)
-				}
+			if gone, err := relayEventPurged(ctx, tx, projection.Issues, source); err != nil {
+				return nil, err
+			} else if gone {
+				purged = append(purged, row.Sequence)
 			}
 		}
 	}
+}
+
+// relayEventPurged reports whether the checkpoint dropped the event's issue, or
+// its link peer. A peer the checkpoint omits but this store still holds belongs
+// to another project, so its link stays owed.
+func relayEventPurged(ctx context.Context, tx Transaction, live map[string]FoldIssue, event RemoteEvent) (bool, error) {
+	if event.IssueUID == nil {
+		return false, nil
+	}
+	if _, ok := live[*event.IssueUID]; !ok {
+		return true, nil
+	}
+	if event.Type != "issue.linked" || event.RelatedIssueUID == nil {
+		return false, nil
+	}
+	if _, ok := live[*event.RelatedIssueUID]; ok {
+		return false, nil
+	}
+	var stored bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=$1)`, *event.RelatedIssueUID).Scan(&stored)
+	return !stored, err
 }

@@ -338,6 +338,131 @@ func TestRelayRootRestoreBeforePurgedCreation(t *testing.T) {
 	}
 }
 
+func TestRelayRootRestoreBeforePurgedLinkTarget(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			kept, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Surviving issue", Author: relay.account})
+			require.NoError(t, err)
+			purged, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Purged target", Author: relay.account})
+			require.NoError(t, err)
+			_, linkEvent, err := relay.store.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: kept.ID, ToIssueID: purged.ID, Type: "blocks", Author: relay.account}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: kept.ID, Actor: relay.account, FromUID: kept.UID, ToUID: purged.UID, FromShortID: kept.ShortID, ToShortID: purged.ShortID})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			rootIssue, err := root.store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.NoError(t, err)
+			_, err = root.store.PurgeIssue(ctx, rootIssue.ID, "admin", nil)
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			later, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Later edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+			_, err = relay.store.RewindRelayDeliveries(ctx, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch-1, 0)
+			require.NoError(t, err)
+			found := false
+			for record, err := range relay.store.ExportRelayState(ctx) {
+				require.NoError(t, err)
+				if row, ok := record.(*db.RelayOutboxExport); ok && row.SourceUID == linkEvent.UID {
+					found = true
+					require.True(t, row.Acknowledged, "a link to a purged target must stay settled")
+				}
+			}
+			require.True(t, found)
+			for range 3 {
+				syncRelayMatrixNode(t, relay)
+			}
+			for _, issue := range []db.Issue{kept, later} {
+				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+			}
+			_, err = restored.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			quarantines, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Empty(t, quarantines)
+		})
+	}
+}
+
+func TestRelayRewindKeepsUnlinkWithMissingForeignTarget(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "first-project", true)
+			syncRelayMatrixNode(t, relay)
+			otherProject, err := root.store.CreateProject(ctx, "other-project")
+			require.NoError(t, err)
+			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: otherProject.ID, Role: db.FederationRoleHub, HubProjectID: otherProject.ID, HubProjectUID: otherProject.UID, Enabled: true})
+			require.NoError(t, err)
+			otherRoot := *root
+			otherRoot.project = otherProject
+			otherRelay := *relay
+			enrollRelayMatrixReplica(t, &otherRoot, &otherRelay, "other-replica", true)
+			syncRelayMatrixNode(t, &otherRelay)
+			rootCtx := db.WithRootAttribution(ctx, root.signer, root.account)
+			first, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "First issue", Author: root.account})
+			require.NoError(t, err)
+			other, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: otherProject.ID, Title: "Other issue", Author: root.account})
+			require.NoError(t, err)
+			_, _, err = root.store.CreateLinkAndEvent(rootCtx, db.CreateLinkParams{FromIssueID: first.ID, ToIssueID: other.ID, Type: "blocks", Author: root.account}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: first.ID, Actor: root.account, FromUID: first.UID, ToUID: other.UID, FromShortID: first.ShortID, ToShortID: other.ShortID})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, &otherRelay)
+			syncRelayMatrixNode(t, relay)
+			localFirst, err := relay.store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			localOther, err := relay.store.IssueByUID(ctx, other.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			links, err := relay.store.LinksByIssue(ctx, localFirst.ID)
+			require.NoError(t, err)
+			require.Len(t, links, 1)
+			unlink, err := relay.store.DeleteLinkAndEvent(ctx, links[0], db.LinkEventParams{EventType: "issue.unlinked", EventIssueID: localFirst.ID, Actor: relay.account, FromUID: first.UID, ToUID: other.UID, FromShortID: first.ShortID, ToShortID: other.ShortID})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			executor := root.store.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			})
+			_, err = executor.ExecContext(ctx, `DELETE FROM events WHERE uid=$1`, unlink.UID)
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			_, err = root.store.(db.RelayResetStore).CreateRelayReset(db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures), binding.RelayConfig.BindingUID, root.signer)
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			_, err = relay.store.LeaveFederationReplica(ctx, otherRelay.project.ID)
+			require.NoError(t, err)
+			_, err = relay.store.PurgeIssue(ctx, localOther.ID, "admin", nil)
+			require.NoError(t, err)
+			binding, err = relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			_, err = relay.store.RewindRelayDeliveries(ctx, binding.RelayConfig.BindingUID, binding.RelayConfig.ResetEpoch-1, 0)
+			require.NoError(t, err)
+			found := false
+			for record, err := range relay.store.ExportRelayState(ctx) {
+				require.NoError(t, err)
+				if row, ok := record.(*db.RelayOutboxExport); ok && row.SourceUID == unlink.UID {
+					found = true
+					require.False(t, row.Acknowledged, "a foreign unlink must remain owed")
+				}
+			}
+			require.True(t, found)
+		})
+	}
+}
+
 func TestRelayRootRestoreBeforePurgeCheckpoint(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {

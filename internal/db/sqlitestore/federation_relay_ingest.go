@@ -71,12 +71,12 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			return fmt.Errorf("%w: relay offer skips the accepted prefix", db.ErrFederationIngestValidation)
 		}
 		if grant.ID == 0 {
-			divergence, err := relayIncomingConflictTx(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
+			divergence, err := db.RelayIncomingConflict(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
 			if err != nil {
 				return err
 			}
 			if divergence > 0 {
-				if err := rewindRelayIncomingTx(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
+				if err := db.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
 					return err
 				}
 				result.Through = divergence - 1
@@ -474,35 +474,4 @@ func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.Attribut
 		return reserveAttributionUIResetTx(ctx, tx, receipt.ProjectUID)
 	}
 	return nil
-}
-
-func relayIncomingConflictTx(ctx context.Context, tx *sql.Tx, bindingUID string, batch db.RelayBatch, epoch, through int64) (int64, error) {
-	var first int64
-	for _, envelope := range batch.Envelopes {
-		var digest string
-		err := tx.QueryRowContext(ctx, `SELECT envelope_digest FROM federation_relay_inbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND sequence=?`, bindingUID, batch.Stream, epoch, envelope.Sequence).Scan(&digest)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
-		}
-		if ((err == nil && digest != envelope.Digest) || (errors.Is(err, sql.ErrNoRows) && envelope.Sequence <= through)) && (first == 0 || envelope.Sequence < first) {
-			first = envelope.Sequence
-		}
-		var sequence int64
-		err = tx.QueryRowContext(ctx, `SELECT sequence FROM federation_relay_inbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND source_uid=? AND sequence<>?`, bindingUID, batch.Stream, epoch, envelope.SourceUID, envelope.Sequence).Scan(&sequence)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, err
-		}
-		if err == nil && (first == 0 || min(sequence, envelope.Sequence) < first) {
-			first = min(sequence, envelope.Sequence)
-		}
-	}
-	return first, nil
-}
-
-func rewindRelayIncomingTx(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=? AND stream=? AND reset_epoch=? AND sequence>=?`, bindingUID, stream, epoch, from); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=?,accepted_through=? WHERE binding_uid=? AND stream=? AND reset_epoch=?`, from-1, from-1, bindingUID, stream, epoch)
-	return err
 }

@@ -32,6 +32,39 @@ type DisplacedRelayReceipt struct {
 	EntityUID string             `json:"entity_uid"`
 }
 
+// RelayIncomingConflict finds the first changed position in an accepted prefix.
+func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, batch RelayBatch, epoch, through int64) (int64, error) {
+	var first int64
+	for _, envelope := range batch.Envelopes {
+		var digest string
+		err := tx.QueryRowContext(ctx, `SELECT envelope_digest FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence=$4`, bindingUID, batch.Stream, epoch, envelope.Sequence).Scan(&digest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if ((err == nil && digest != envelope.Digest) || (errors.Is(err, sql.ErrNoRows) && envelope.Sequence <= through)) && (first == 0 || envelope.Sequence < first) {
+			first = envelope.Sequence
+		}
+		var sequence int64
+		err = tx.QueryRowContext(ctx, `SELECT sequence FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND source_uid=$4 AND sequence<>$5`, bindingUID, batch.Stream, epoch, envelope.SourceUID, envelope.Sequence).Scan(&sequence)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if err == nil && (first == 0 || min(sequence, envelope.Sequence) < first) {
+			first = min(sequence, envelope.Sequence)
+		}
+	}
+	return first, nil
+}
+
+// RewindRelayIncoming clears the changed suffix and rewinds its cursor.
+func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`, bindingUID, stream, epoch, from); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=$1,accepted_through=$2 WHERE binding_uid=$3 AND stream=$4 AND reset_epoch=$5`, from-1, from-1, bindingUID, stream, epoch)
+	return err
+}
+
 // DisplacedRelayReceiptAlive checks the event and the entity it created.
 func DisplacedRelayReceiptAlive(ctx context.Context, tx Transaction, witness DisplacedRelayReceipt) (bool, error) {
 	var exists bool
