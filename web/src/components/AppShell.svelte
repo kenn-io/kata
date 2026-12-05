@@ -597,9 +597,9 @@
 
   let firstRun = $derived(
     viewName === 'inbox' &&
-      !writeBlockedReason &&
+      !readOnly &&
+      snapshot.capabilities.writable &&
       !scopedAuthority &&
-      !loading &&
       projection.projects.every((project) => project.open_count + project.closed_count === 0),
   )
 
@@ -794,12 +794,17 @@
       <QuickCapture
         open
         inline
-        disabled={mutationPending}
+        disabled={mutationPending || loading || writeBlockedReason !== undefined}
         {draftFenceGeneration}
         onClose={() => {}}
         onSubmit={writeFirstTask}
       />
-      <Button size="sm" label="Show me around" disabled={mutationPending} onclick={showAround} />
+      <Button
+        size="sm"
+        label="Show me around"
+        disabled={mutationPending || loading || writeBlockedReason !== undefined}
+        onclick={showAround}
+      />
       <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
     </div>
   </EmptyState>

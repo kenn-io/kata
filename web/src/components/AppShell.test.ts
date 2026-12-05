@@ -2240,6 +2240,48 @@ describe('AppShell', () => {
     expect(onCreateProject).toHaveBeenCalledTimes(1)
   })
 
+  test('keeps the first task draft while authority is stale or loading', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const onCreateProject = vi.fn().mockRejectedValue(new Error('Connection lost'))
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject,
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateProject).toHaveBeenCalledOnce())
+    await view.rerender({ stale: true, canMutate: false, mutationMessage: 'Connection lost' })
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
+    expect(input.value).toBe('Renew passport')
+    expect(input.disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Show me around' }).disabled).toBe(
+      true,
+    )
+    await view.rerender({ stale: false, loading: true })
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
+    expect(input.value).toBe('Renew passport')
+    expect(input.disabled).toBe(true)
+    await view.rerender({ loading: false, canMutate: true })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'Renew passport',
+    )
+    expect(input.disabled).toBe(false)
+  })
+
   test('keeps the project prompt for a read-only empty workspace', () => {
     const empty = snapshot()
     empty.catalog = []
