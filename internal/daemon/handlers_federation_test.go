@@ -1469,6 +1469,35 @@ func TestFederationStatusReadableHubErrors(t *testing.T) {
 	assert.NotEqual(t, quarantine.Error(), got.Statuses[0].ActiveQuarantines[0].Error)
 }
 
+// A reader decides what a failed sync needs from each hub error's code, so it
+// never has to parse the display text in last_error.
+func TestFederationStatusLastHubErrors(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "spoke")
+	require.NoError(t, err)
+	_, err = env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 7, HubProjectUID: project.UID, Actor: "tester", Enabled: true})
+	require.NoError(t, err)
+	refused := &federation.HubStatusError{Path: "/pull", StatusCode: http.StatusForbidden, Body: `{"status":403,"error":{"code":"auth_invalid","message":"federation credential is not currently authorized"}}`}
+	unsupported := &federation.HubStatusError{Path: "/push", StatusCode: http.StatusConflict, Body: `{"status":409,"error":{"code":"unsupported","message":"upgrade","hint":"Run kata upgrade","data":{"features":["cron"]}}}`}
+	require.NoError(t, env.DB.RecordFederationSyncError(t.Context(), project.ID, errors.Join(errors.New("push unavailable"), refused, errors.New(`relay replied {"retry":true}`), unsupported), time.Now()))
+
+	read := func(query string) json.RawMessage {
+		var body struct {
+			Statuses []struct {
+				LastHubErrors json.RawMessage `json:"last_hub_errors"`
+			} `json:"statuses"`
+		}
+		envGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status%s", project.ID, query), &body)
+		require.Len(t, body.Statuses, 1)
+		return body.Statuses[0].LastHubErrors
+	}
+	assert.JSONEq(t, `[
+		{"code":"auth_invalid","message":"federation credential is not currently authorized"},
+		{"code":"unsupported","message":"upgrade","hint":"Run kata upgrade","data":{"features":["cron"]}}
+	]`, string(read("")))
+	assert.Empty(t, read("?omit_errors=true"), "omit_errors removes hub error messages with the rest of the error text")
+}
+
 func TestFederationStatusSpokeIncludesBindingAndCredentialMetadata(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
