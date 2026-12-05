@@ -122,7 +122,7 @@ func TestCronClientRunFetchFiltersSkippedOnlyOnCapableDaemons(t *testing.T) {
 		version string
 		want    []string
 	}{
-		{"0.90.0", []string{"running", "succeeded", "failed", "cancelled", "unknown"}},
+		{"0.91.0", []string{"running", "succeeded", "failed", "cancelled", "unknown"}},
 		{"0.81.0", nil},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
@@ -146,7 +146,7 @@ func TestCronClientRunFetchFiltersSkippedOnlyOnCapableDaemons(t *testing.T) {
 }
 
 func TestCronClientProbesHealthOncePerConnection(t *testing.T) {
-	version := "0.90.0"
+	version := "0.91.0"
 	var health, runs int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -184,7 +184,7 @@ func TestCronClientFailedProbeDoesNotFlipFiltering(t *testing.T) {
 				http.Error(w, `{}`, http.StatusInternalServerError)
 				return
 			}
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.90.0"}`))
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.91.0"}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"runs":[]}`))

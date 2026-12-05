@@ -397,7 +397,7 @@ flags and fall outside these default catalogs.
 | --- | --- |
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
-| `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
+| `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
 | `kata_load_cron` | `kata_cron_capabilities`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
 | `kata_load_issue_lifecycle` | `kata_close`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
@@ -625,15 +625,55 @@ For local CLI installation and switching back to CLI guidance, see
 read arbitrary files or other skills. For reference documentation, load
 `kata_load_docs` and use `kata_search_docs` and `kata_read_doc`.
 
-Some workflows have no equivalent MCP call in this version. Sending or
-clearing notification requests requires an operator with CLI access, and
-`kata_wait` waits on issue status only. For an attention wait, poll
-`kata_show` for every watched ref with your own deadline; a closed issue
-completes first, then `work.attention` of `needs-human` or `stuck`, and report
-timeouts distinctly. `kata_inbox` lists notifications on open issues and does
-not replace an attention wait. In multi-project scope, use `project#ref` for
-existing-issue calls and pass `project` only where the tool's schema includes
-it.
+In multi-project scope, use `project#ref` for existing-issue calls and pass
+`project` only where the tool's schema includes it.
+
+## Attention requests and waits
+
+Load `kata_load_coordination` to send or clear requests with `kata_notify`.
+Send `{ref, to, message}` to one exact `actor` or `actor/teammate` inbox.
+Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
+comment handle or UID that needs an answer. The daemon resolves that reference
+and fixes the sender's actor; `teammate` overrides the startup teammate, with
+an empty string suppressing it. Targeted identical retries make no change.
+
+After handling a request, call `{ref, to, clear: true}` to remove only that
+recipient's slot. Clear cannot include `message`, `re`, `broadcast`, or
+`teammates`. To request attention from the daemon's bounded participant
+audience, use `broadcast: true` instead of `to`; optional `teammates: true`
+includes teammate inboxes. Broadcast retries remain rate limited.
+`kata_inbox` returns linked comment and reply-kind fields without consuming
+requests. Notifications do not change the delegated worker's `work.attention`.
+
+Load `kata_load_issue_lifecycle` to use `kata_wait`. Pass `refs` and either
+`status: "open"|"closed"|"deleted"` or
+`until: "closed"|"attention"|"needs-human"|"stuck"|"reply"`.
+Omitting both waits for closed status. Attention matches any nonempty string
+other than `ok` in `work.attention`; the narrower levels match exactly.
+A closed issue completes every `until` mode with per-state `reason: "closed"`.
+Attention completions include `reason: "attention"`, `attention`, and the
+available `attention_msg`.
+
+`until: "reply"` watches the exact notification slot named by optional `for`.
+It defaults to the daemon's effective actor plus the startup teammate (requiring
+daemon API `0.90.0` or newer; pass `for` explicitly against older daemons) and
+keeps that recipient if the issue moves. The first successful poll establishes
+the baseline; a later change or clear returns
+`reason: "reply"`. Existing requests, JSON property order changes, and absent
+versus null values do not wake it. Waiting never clears a request.
+
+The default timeout is 30 seconds; `timeout_seconds` accepts 1–300 and covers
+setup as well as polling. Top-level `reason` remains `matched` or `timeout`.
+With `any: true`, an `until` wait returns after the first matching issue. A
+status wait reads the current snapshot before returning a match, or returns at
+the deadline if a completed read matched. Otherwise every issue must match;
+observed `until` completions are retained while the others finish. An `until`
+wait with `any: true` omits issues with permanent lookup errors or three
+consecutive transient errors. If no issues remain, it returns a lookup error.
+If the deadline arrives without a match and an issue initially had a permanent
+lookup error, it returns that error.
+Before the deadline, a status wait returns a lookup error even if another issue
+matched.
 
 ## Scheduling and someday
 
@@ -845,7 +885,7 @@ capability described in [Native inbox events](#native-inbox-events). It does
 not advertise prompts, resources, roots, logging, sampling, subscriptions, or
 server-to-client requests. Discovery uses a five-minute private cache hint.
 Tool execution allows 20 starts per second, a burst of 20, and at most eight
-concurrent daemon calls. The standalone and static daemon mount share limits
+concurrent tool calls. The standalone and static daemon mount share limits
 across protocol paths. Identity mounts keep per-session limits for legacy
 clients, while modern requests share limits by exact token ID independently of
 other tokens. Modern clients using the same token also share loaded

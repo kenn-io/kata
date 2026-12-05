@@ -349,6 +349,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_list",
 		"kata_move",
 		"kata_next",
+		"kata_notify",
 		"kata_project_create",
 		"kata_project_merge",
 		"kata_project_purge",

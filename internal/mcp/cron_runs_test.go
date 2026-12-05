@@ -182,7 +182,7 @@ func TestCronRunsStatusFilterRequiresNewerDaemon(t *testing.T) {
 	require.NoError(t, err)
 	h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
 	_, _, err = h.cronRuns(t.Context(), nil, CronRunsInput{Status: []string{"skipped", "failed"}})
-	require.ErrorContains(t, err, "requires daemon API 0.90.0 or newer")
+	require.ErrorContains(t, err, "requires daemon API 0.91.0 or newer")
 	require.Zero(t, runCalls.Load())
 }
 

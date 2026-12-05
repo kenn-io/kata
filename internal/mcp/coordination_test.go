@@ -19,16 +19,18 @@ import (
 
 func TestNewSectionLoadersRegisterOnlyTheirTools(t *testing.T) {
 	for _, test := range []struct {
-		loader, section string
-		tools           []string
+		name, loader, section string
+		tools                 []string
+		events                bool
 	}{
-		{"kata_load_coordination", "coordination", []string{"kata_assign", "kata_inbox", "kata_status", "kata_unassign"}},
-		{"kata_load_docs", "docs", []string{"kata_read_doc", "kata_search_docs"}},
+		{"coordination", "kata_load_coordination", "coordination", []string{"kata_assign", "kata_inbox", "kata_notify", "kata_status", "kata_unassign"}, false},
+		{"coordination-events", "kata_load_coordination", "coordination", []string{"kata_assign", "kata_event_subscriptions", "kata_inbox", "kata_notify", "kata_status", "kata_unassign"}, true},
+		{"docs", "kata_load_docs", "docs", []string{"kata_read_doc", "kata_search_docs"}, false},
 	} {
-		t.Run(test.section, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			session := connectRawTestServerWithOptions(t, Options{
 				Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project",
-				Actor: "example-agent", Version: "test-version",
+				Actor: "example-agent", Version: "test-version", Events: test.events,
 			})
 			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: test.loader, Arguments: map[string]any{}})
 			require.NoError(t, err)
@@ -118,15 +120,21 @@ func TestInboxReadsAttentionRequestsAgainstDaemon(t *testing.T) {
 	key := notification.MetadataKey("reviewer-agent")
 	actor := "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	requests := []map[string]any{
-		{"from": actor, "message": "Please review"},
-		{"from": "example-agent", "teammate": "planner", "message": "Second look"},
+		{"from": actor, "message": "Please review", "kind": "reply"},
+		{"from": "example-agent", "teammate": "planner", "message": "Second look", "broadcast": true},
 		{"from": "", "message": "Malformed request"},
 	}
+	var linkedUID string
 	for i, value := range requests {
 		created := callAdministrationTool(t, session, "kata_create", map[string]any{
 			"title": "Attention issue " + string(rune('a'+i)), "idempotency_key": "attention-" + string(rune('a'+i)),
 		})
 		ref := created["issue"].(map[string]any)["ref"].(string)
+		if i == 0 {
+			comment := callAdministrationTool(t, session, "kata_comment", map[string]any{"ref": ref, "body": "Finding", "idempotency_key": "attention-finding"})
+			linkedUID = comment["comment"].(map[string]any)["uid"].(string)
+			value["re"] = linkedUID
+		}
 		callAdministrationTool(t, session, "kata_set_metadata", map[string]any{"ref": ref, "patch": map[string]any{key: value}})
 	}
 	callAdministrationTool(t, session, "kata_create", map[string]any{"title": "Quiet issue", "idempotency_key": "quiet"})
@@ -150,6 +158,9 @@ func TestInboxReadsAttentionRequestsAgainstDaemon(t *testing.T) {
 		require.NotEmpty(t, request["qualified_ref"])
 	}
 	require.Equal(t, "planner", messages["Second look"]["teammate"])
+	require.Equal(t, linkedUID, messages["Please review"]["re"])
+	require.Equal(t, "reply", messages["Please review"]["kind"])
+	require.Equal(t, true, messages["Second look"]["broadcast"])
 	require.NotContains(t, messages["Please review"], "teammate")
 	require.Contains(t, messages, "Please review")
 
