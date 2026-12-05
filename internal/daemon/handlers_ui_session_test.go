@@ -335,6 +335,24 @@ func TestWebLocalTourImport(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, issues, 2)
 			assert.ElementsMatch(t, []string{"Move a task to Today", "Hand a task to your coding agent"}, []string{issues[0].Title, issues[1].Title})
+			for _, denied := range []struct{ name, method, suffix string }{
+				{name: "other method", method: http.MethodGet},
+				{name: "subpath", method: http.MethodPost, suffix: "/extra"},
+			} {
+				t.Run(denied.name, func(t *testing.T) {
+					request := httptest.NewRequestWithContext(t.Context(), denied.method, fmt.Sprintf("http://127.0.0.1:27123%s/api/v1/projects/%d/imports%s", tc.prefix, project.ID, denied.suffix), strings.NewReader(body))
+					request.Host = "127.0.0.1:27123"
+					request.RemoteAddr = "127.0.0.1:40123"
+					request.Header.Set("Origin", "http://127.0.0.1:27123")
+					request.Header.Set("Content-Type", "application/json")
+					request.Header.Set(webSessionHeader, issued.Session)
+					request.Header.Set(webCSRFHeader, issued.CSRF)
+					request.AddCookie(manager.Cookie(issued.Cookie))
+					response := httptest.NewRecorder()
+					handler.ServeHTTP(response, request)
+					assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+				})
+			}
 		})
 	}
 }
