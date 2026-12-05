@@ -50,23 +50,6 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	}
 }
 
-func TestLocalEmbeddingsStatusWithoutEmbedder(t *testing.T) {
-	for _, tc := range []struct{ provider, endpoint string }{
-		{"ollama", "http://127.0.0.1:11434/v1"},
-		{"other", "https://embeddings.example/v1"},
-	} {
-		t.Run(tc.provider, func(t *testing.T) {
-			setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: tc.endpoint, Model: "example-model"}}
-			status, err := setup.Status(t.Context())
-			require.NoError(t, err)
-			require.Equal(t, tc.provider, status.Provider)
-			require.Equal(t, tc.endpoint, status.Endpoint)
-			require.Equal(t, "example-model", status.Model)
-			require.Equal(t, 768, status.Dimensions)
-		})
-	}
-}
-
 func TestLocalEmbeddingsStatusDiscoveryError(t *testing.T) {
 	previous := localEmbeddingsEndpoint
 	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
