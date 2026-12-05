@@ -3329,6 +3329,91 @@ describe('App', () => {
     expect(requests.at(-1)?.headers.has('If-None-Match')).toBe(false)
   })
 
+  it.each(['first task', 'getting started'])('writes %s from the empty Inbox', async (flow) => {
+    history.replaceState(null, '', '/kata#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    const project = current.catalog[0]!.project
+    current.catalog = []
+    current.collection = []
+    const writes: { path: string; body: Record<string, string>; key: string | null }[] = []
+    let secondRefused = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (request.method === 'POST' && path.startsWith('/api/v1/projects')) {
+          const body = await request.json()
+          writes.push({ path, body, key: request.headers.get('Idempotency-Key') })
+          if (path === '/api/v1/projects') {
+            project.name = body.name
+            current.catalog = [
+              { project, stats: { Open: 0, Closed: 0, LastEventAt: '2026-08-01T12:00:00.000Z' } },
+            ]
+            return Response.json({ created: true, project })
+          }
+          if (path.endsWith('/metadata')) {
+            project.metadata.role = 'inbox'
+            return Response.json({ changed: true, project })
+          }
+          if (path.endsWith('/issues')) {
+            if (
+              flow === 'getting started' &&
+              body.title === 'Hand a task to your coding agent' &&
+              !secondRefused
+            ) {
+              secondRefused = true
+              return Response.json(
+                { error: { code: 'validation', message: 'Try again' } },
+                { status: 422 },
+              )
+            }
+            return Response.json({ issue: { uid: 'example' } }, { status: 201 })
+          }
+        }
+        return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    const input = await screen.findByRole('textbox', { name: 'Quick capture' })
+    if (flow === 'first task') {
+      await fireEvent.input(input, { target: { value: 'Renew passport' } })
+      await fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(writes.length).toBe(3))
+      expect(writes.map(({ path }) => path)).toEqual([
+        '/api/v1/projects',
+        '/api/v1/projects/7/metadata',
+        '/api/v1/projects/7/issues',
+      ])
+      expect(writes[2]!.body.title).toBe('Renew passport')
+    } else {
+      await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
+      await waitFor(() => expect(secondRefused).toBe(true))
+      await waitFor(() =>
+        expect(
+          screen.getByRole<HTMLButtonElement>('button', { name: 'Show me around' }).disabled,
+        ).toBe(false),
+      )
+      await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
+      await waitFor(() =>
+        expect(writes.filter(({ path }) => path.endsWith('/issues')).length).toBe(4),
+      )
+      const lessons = writes.filter(({ path }) => path.endsWith('/issues'))
+      expect(lessons.map(({ key }) => key)).toEqual([
+        lessons[2]!.key,
+        lessons[3]!.key,
+        lessons[0]!.key,
+        lessons[1]!.key,
+      ])
+      expect(lessons[0]!.body.body).toContain('Scheduled')
+      expect(lessons[1]!.body.body).toContain('Owner')
+    }
+  })
+
   it('keeps the Inbox unchanged and creates in the chosen project', async () => {
     history.replaceState(null, '', '/kata#direct=1')
     sessionStorage.setItem(

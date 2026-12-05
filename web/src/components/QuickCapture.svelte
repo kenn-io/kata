@@ -6,6 +6,7 @@
 
   interface Props {
     open: boolean
+    inline?: boolean | undefined
     disabled?: boolean | undefined
     draftFenceGeneration?: number | undefined
     projects?: { uid: string; name: string }[] | undefined
@@ -16,6 +17,7 @@
 
   let {
     open,
+    inline = false,
     disabled = false,
     draftFenceGeneration = 0,
     projects = undefined,
@@ -89,8 +91,9 @@
   }
 </script>
 
-<Modal {open} title="New task" {onClose} width={560}>
+{#snippet form()}
   <form
+    class:inline
     class="capture"
     onsubmit={(event) => {
       event.preventDefault()
@@ -98,18 +101,28 @@
     }}
   >
     <label
-      >Title
+      >{#if !inline}Title{/if}
       <input
         bind:this={input}
         class="capture-input"
         type="text"
         aria-label="Quick capture"
-        placeholder="Task title"
+        placeholder={inline ? 'Renew passport' : 'Task title'}
         bind:value={title}
         onkeydown={handleKeydown}
         disabled={pending || disabled}
       />
     </label>
+    {#if inline}
+      <Button
+        size="sm"
+        tone="info"
+        surface="solid"
+        label="Add"
+        onclick={() => void submit()}
+        disabled={disabled || pending || title.trim().length === 0}
+      />
+    {/if}
     {#if error}<p class="capture-error" role="alert">{error}</p>{/if}
     {#if projects}
       <div class="project-row">
@@ -127,26 +140,47 @@
       </div>
     {/if}
   </form>
-  {#snippet footer()}
-    <Button size="sm" label="Cancel" onclick={onClose} disabled={pending} />
-    <Button
-      size="sm"
-      tone="info"
-      surface="solid"
-      label="Add"
-      onclick={() => void submit()}
-      disabled={disabled || pending || title.trim().length === 0 || !projectReady}
-    >
-      <PlusIcon size={12} strokeWidth={2} />
-    </Button>
-  {/snippet}
-</Modal>
+{/snippet}
+
+{#if inline}
+  {@render form()}
+{:else}
+  <Modal {open} title="New task" {onClose} width={560}>
+    {@render form()}
+    {#snippet footer()}
+      <Button size="sm" label="Cancel" onclick={onClose} disabled={pending} />
+      <Button
+        size="sm"
+        tone="info"
+        surface="solid"
+        label="Add"
+        onclick={() => void submit()}
+        disabled={disabled || pending || title.trim().length === 0 || !projectReady}
+      >
+        <PlusIcon size={12} strokeWidth={2} />
+      </Button>
+    {/snippet}
+  </Modal>
+{/if}
 
 <style>
   .capture {
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+
+  .capture.inline {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .capture.inline label {
+    display: block;
+  }
+  .capture.inline .capture-error {
+    grid-column: 1 / -1;
   }
 
   .capture-input {
@@ -178,6 +212,9 @@
   }
 
   @media (max-width: 640px) {
+    .capture.inline {
+      grid-template-columns: 1fr;
+    }
     .capture label,
     .project-row {
       grid-template-columns: 1fr;

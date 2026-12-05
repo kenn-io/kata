@@ -613,6 +613,41 @@
     return { changed }
   }
 
+  async function createGettingStarted(): Promise<void> {
+    const generation = draftFenceGeneration
+    const accepted = await runMutation({}, async (context) => {
+      const project = await initProject(context.body({ name: 'Getting started' }, requestActor))
+      if (project.status !== 200) return project
+      const lessons = [
+        {
+          title: 'Move a task to Today',
+          body: "Open this task, choose Scheduled in its properties, and pick today's date. It will appear under Today.",
+        },
+        {
+          title: 'Hand a task to your coding agent',
+          body: "With a coding agent that works with Kata installed, give it this task's ID from the header and ask it to work on the task. Once it claims the task, Owner shows who has it.",
+        },
+      ]
+      for (const [index, lesson] of lessons.entries()) {
+        if (generation !== draftFenceGeneration) throw new Error('Authority changed.')
+        const result = await createIssueRequest(
+          { projectId: String(project.data.project.id) },
+          context.body(lesson, requestActor),
+          {
+            headers: {
+              'Idempotency-Key': `getting-started-${project.data.project.uid}-${index + 1}`,
+              'X-Kata-Surface': 'web',
+            },
+          },
+        )
+        if (result.status < 200 || result.status >= 300) return result
+      }
+      return project
+    })
+    if (!accepted)
+      throw new Error(mutationMessage(mutationState) ?? 'Could not create getting started tasks.')
+  }
+
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
     context.headers.set('If-Match', `"rev-${project.revision}"`)
     return patchProjectMetadata(
@@ -1591,6 +1626,7 @@
         onPreferencesChange={updatePreferences}
         ownerOptions={(references?.owners ?? []).map((owner) => ({ name: owner, label: owner }))}
         onNavigate={navigate}
+        onShowAround={createGettingStarted}
         onCreateProject={createProject}
         onCreateIssue={createIssue}
         {searchReferences}

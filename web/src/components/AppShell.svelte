@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import {
+    Button,
     DetailDrawer,
     EmptyState,
     MEDIA,
@@ -113,6 +114,7 @@
     onRefreshCredentials?: (() => void | Promise<void>) | undefined
     onSearchEmpty?: (() => void) | undefined
     onNavigate: (route: AppRoute) => void | Promise<void>
+    onShowAround: () => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
     onCreateIssue: (
       title: string,
@@ -187,6 +189,7 @@
     onRefreshCredentials = () => {},
     onSearchEmpty = undefined,
     onNavigate,
+    onShowAround,
     onCreateProject,
     onCreateIssue,
     searchReferences,
@@ -592,6 +595,39 @@
     graphSize = null
   })
 
+  let firstRunOpen = $state(false)
+  let firstRunCaptureError = $state(false)
+  $effect(() => {
+    void draftFenceGeneration
+    firstRunOpen = false
+    firstRunCaptureError = false
+  })
+
+  async function writeFirstTask(title: string): Promise<void> {
+    firstRunOpen = true
+    firstRunCaptureError = false
+    const generation = draftFenceGeneration
+    try {
+      if (!inboxProject) await onCreateProject('Inbox', true)
+      if (generation !== draftFenceGeneration) return
+      await onCreateIssue(title)
+    } catch (error) {
+      if (generation === draftFenceGeneration) firstRunCaptureError = true
+      throw error
+    }
+  }
+
+  async function showAround(): Promise<void> {
+    firstRunCaptureError = false
+    firstRunOpen = true
+    try {
+      await onShowAround()
+      firstRunOpen = false
+    } catch {
+      // The mutation message reports the failure and the panel stays available for retry.
+    }
+  }
+
   function beginNewTask(): void {
     if (newTaskBlockedReason) return
     closeNavigation()
@@ -768,6 +804,28 @@
   </button>
 {/snippet}
 
+{#snippet emptyInbox()}
+  <EmptyState title="Write your first task" align="top" class="no-projects first-run">
+    <div class="first-run-actions">
+      <QuickCapture
+        open
+        inline
+        disabled={mutationPending}
+        {draftFenceGeneration}
+        onClose={() => (firstRunOpen = false)}
+        onSubmit={writeFirstTask}
+      />
+      <Button
+        size="sm"
+        label="Show me around"
+        disabled={mutationPending}
+        onclick={() => void showAround()}
+      />
+      <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
+    </div>
+  </EmptyState>
+{/snippet}
+
 {#snippet noProjects()}
   <EmptyState title="No projects yet" class="no-projects">
     {#if projectCreationBlockedReason}
@@ -906,7 +964,7 @@
       {/if}
     </div>
     <div class="kata-main">
-      {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
+      {#if mutationMessage && !captureOpen && !(firstRunCaptureError && firstRunOpen && viewName === 'inbox') && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
         <p class="mutation-message" role="alert">{mutationMessage}</p>
       {/if}
       {#snippet daemonSettings(part: 'general' | 'backups')}
@@ -1096,7 +1154,14 @@
             }
           : undefined}
         onOpenGraph={(issue: KataTaskSummary) => openGraph(issue.uid)}
-        empty={!loading && projection.projects.length === 0 ? noProjects : undefined}
+        empty={viewName === 'inbox' &&
+        !writeBlockedReason &&
+        !scopedAuthority &&
+        ((!loading && projection.projects.length === 0) || firstRunOpen)
+          ? emptyInbox
+          : !loading && projection.projects.length === 0
+            ? noProjects
+            : undefined}
       />
     {/if}
   </div>
@@ -1217,6 +1282,21 @@
     align-items: center;
     gap: var(--space-4);
   }
+  :global(.first-run .kit-empty-state__actions) {
+    width: 100%;
+  }
+
+  .first-run-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    width: min(480px, 100%);
+  }
+  .first-run-actions :global(.capture) {
+    width: 100%;
+  }
+
   .no-projects-hint {
     margin: 0;
     color: var(--text-secondary);

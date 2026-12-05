@@ -2132,6 +2132,80 @@ describe('AppShell', () => {
     )
   })
 
+  test('captures the first Inbox task and offers the getting started lessons', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const onCreateProject = vi.fn(async () => ({ changed: true }))
+    const onCreateIssue = vi.fn(async () => {})
+    const onShowAround = vi.fn(async () => {})
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject,
+        onCreateIssue,
+        onShowAround,
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
+    expect(onCreateProject).toHaveBeenCalledWith('Inbox', true)
+    expect(onCreateProject.mock.invocationCallOrder[0]).toBeLessThan(
+      onCreateIssue.mock.invocationCallOrder[0]!,
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
+    expect(onShowAround).toHaveBeenCalledOnce()
+  })
+
+  test('stops first task capture when authority changes during project creation', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    let finish!: () => void
+    const onCreateProject = vi.fn(
+      () =>
+        new Promise<{ changed: boolean }>((resolve) => {
+          finish = () => resolve({ changed: true })
+        }),
+    )
+    const onCreateIssue = vi.fn(async () => {})
+    const view = render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject,
+        onCreateIssue,
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Old task' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await view.rerender({ draftFenceGeneration: 1 })
+    finish()
+    await waitFor(() => expect(input.value).toBe(''))
+    expect(onCreateIssue).not.toHaveBeenCalled()
+  })
+
   test('distinguishes empty projects from empty tasks and keeps refused capture closed', async () => {
     const empty = snapshot()
     empty.catalog = []
@@ -2558,6 +2632,7 @@ function mutationProps(overrides: Record<string, unknown> = {}) {
     onRemoveLabel: vi.fn(),
     onCloseIssue: vi.fn(async () => true),
     onReopenIssue: vi.fn(),
+    onShowAround: vi.fn(async () => {}),
     onCreateIssue: vi.fn(async () => {}),
     onCreateRecurrence: vi.fn(async () => {}),
     onPatchRecurrence: vi.fn(async () => {}),
