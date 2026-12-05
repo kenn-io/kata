@@ -389,14 +389,29 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			t.Setenv("KATA_DSN", "")
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+			var projectIDs []int64
+			require.True(t, t.Run("create tasks", func(t *testing.T) {
+				baseURL := launchDaemon(t)
+				for _, name := range []string{"bicycle", "garden"} {
+					project := postJSON[struct {
+						Project struct {
+							ID int64 `json:"id"`
+						} `json:"project"`
+					}](t, baseURL+"/api/v1/projects", map[string]string{"name": name, "actor": "user-a"})
+					projectIDs = append(projectIDs, project.Project.ID)
+					projectURL := fmt.Sprintf("%s/api/v1/projects/%d", baseURL, project.Project.ID)
+					postJSONOK(t, projectURL+"/issues", map[string]string{"title": "Repair " + name, "actor": "user-a"})
+				}
+			}))
+			require.Len(t, projectIDs, 2)
 			var mu sync.Mutex
 			roles := map[string]bool{}
-			documentSeen := make(chan struct{})
-			var documentOnce sync.Once
+			var documents []string
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					Inputs []struct {
 						Role string `json:"role"`
+						Text string `json:"text"`
 					} `json:"inputs"`
 				}
 				if r.URL.Path != "/v1/embed" || json.NewDecoder(r.Body).Decode(&req) != nil {
@@ -404,18 +419,18 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 					return
 				}
 				data := make([]map[string]any, len(req.Inputs))
-				var document bool
-				mu.Lock()
-				for i, input := range req.Inputs {
-					document = document || input.Role == "document"
-					roles[input.Role] = true
+				for i := range req.Inputs {
 					data[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
 				}
-				mu.Unlock()
 				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": data}))
-				if document {
-					documentOnce.Do(func() { close(documentSeen) })
+				mu.Lock()
+				for _, input := range req.Inputs {
+					if input.Role == "document" {
+						documents = append(documents, input.Text)
+					}
+					roles[input.Role] = true
 				}
+				mu.Unlock()
 			}))
 			t.Cleanup(provider.Close)
 			apps := []string{"other"}
@@ -425,42 +440,43 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
 			baseURL := launchDaemon(t)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
-			project := postJSON[struct {
-				Project struct {
-					ID int64 `json:"id"`
-				} `json:"project"`
-			}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
-			projectURL := fmt.Sprintf("%s/api/v1/projects/%d", baseURL, project.Project.ID)
-			postJSONOK(t, projectURL+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
 			seen := func() map[string]bool {
 				mu.Lock()
 				defer mu.Unlock()
 				return maps.Clone(roles)
 			}
 			if !listed {
-				result := getJSON[struct {
-					Mode string `json:"mode"`
-				}](t, projectURL+"/search?q=bicycle")
 				require.Empty(t, status.Endpoint)
-				require.Equal(t, "lexical", result.Mode)
+			} else {
+				require.Equal(t, provider.URL+"/v1", status.Endpoint)
+				require.Equal(t, "shared-model", status.Model)
+				require.Equal(t, 2, status.Dimensions)
+				require.Eventually(t, func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					joined := strings.Join(documents, "\n")
+					return strings.Contains(joined, "Repair bicycle") && strings.Contains(joined, "Repair garden")
+				}, 30*time.Second, 10*time.Millisecond)
+			}
+			for i, name := range []string{"bicycle", "garden"} {
+				projectURL := fmt.Sprintf("%s/api/v1/projects/%d", baseURL, projectIDs[i])
+				result := getJSON[struct {
+					Mode    string          `json:"mode"`
+					Results []api.SearchHit `json:"results"`
+				}](t, projectURL+"/search?q="+name)
+				if listed {
+					require.Equal(t, "hybrid", result.Mode)
+				} else {
+					require.Equal(t, "lexical", result.Mode)
+				}
+				require.Len(t, result.Results, 1)
+				require.Equal(t, "Repair "+name, result.Results[0].Issue.Title)
+			}
+			if listed {
+				require.Equal(t, map[string]bool{"document": true, "query": true}, seen())
+			} else {
 				require.Empty(t, seen())
-				return
 			}
-			require.Equal(t, provider.URL+"/v1", status.Endpoint)
-			require.Equal(t, "shared-model", status.Model)
-			require.Equal(t, 2, status.Dimensions)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			select {
-			case <-documentSeen:
-			case <-ctx.Done():
-				t.Fatal("tasks were not indexed as documents:", ctx.Err())
-			}
-			result := getJSON[struct {
-				Mode string `json:"mode"`
-			}](t, projectURL+"/search?q=bicycle")
-			require.Equal(t, "hybrid", result.Mode)
-			require.Equal(t, map[string]bool{"document": true, "query": true}, seen())
 		})
 	}
 }
