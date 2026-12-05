@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 # Data model and durability
@@ -117,6 +117,11 @@ list. An agent that polls therefore cannot silently miss events any more than a
 TUI tailing the SSE stream can: both paths honor the same reset boundary, so the
 choice between polling and streaming is a performance decision, never a
 correctness one.
+
+A poll whose cursor sits past the daemon's current event and reset-cursor head,
+as after a restore, also sets `reset_required: true`, with that head as the new
+cursor. History filtered to one issue is the exception and never requires a
+reset.
 
 ## Idempotency and duplicate avoidance
 
