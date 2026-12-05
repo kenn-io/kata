@@ -50,6 +50,44 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsStatusWithoutEmbedder(t *testing.T) {
+	for _, tc := range []struct{ provider, endpoint string }{
+		{"ollama", "http://127.0.0.1:11434/v1"},
+		{"other", "https://embeddings.example/v1"},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			setup := &localEmbeddingsSetup{embeddings: config.EmbeddingsConfig{BaseURL: tc.endpoint, Model: "example-model"}}
+			status, err := setup.Status(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, tc.provider, status.Provider)
+			require.Equal(t, tc.endpoint, status.Endpoint)
+			require.Equal(t, "example-model", status.Model)
+			require.Equal(t, 768, status.Dimensions)
+		})
+	}
+}
+
+func TestLocalEmbeddingsStatusDiscoveryError(t *testing.T) {
+	previous := localEmbeddingsEndpoint
+	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+		return "", errors.New("discovery failed")
+	}
+	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
+	ec := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
+	clientConfig := embedding.ClientConfig(ec)
+	clientConfig.Endpoint = func(context.Context) (string, error) { return "", nil }
+	client, err := embedding.New(clientConfig)
+	require.NoError(t, err)
+	setup := &localEmbeddingsSetup{embeddings: ec, embedder: client, job: &api.LocalEmbeddingsJob{State: "failed"}}
+	status, err := setup.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "built_in", status.Provider)
+	require.Empty(t, status.Endpoint)
+	require.Equal(t, "nomic-embed-text", status.Model)
+	require.Equal(t, 768, status.Dimensions)
+	require.Equal(t, "failed", status.Job.State)
+}
+
 func TestLocalEmbeddingsStatusLocalServerNotRunning(t *testing.T) {
 	previous := localEmbeddingsEndpoint
 	localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
