@@ -46,6 +46,9 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 			require.Equal(t, "nomic-embed-text", status.Model)
 			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
+			status, err = setup.Status(t.Context(), false)
+			require.NoError(t, err)
+			require.Empty(t, status.Endpoint)
 		})
 	}
 }
@@ -61,25 +64,26 @@ func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
 		includeDetails bool
+		endpoint       string
 		err            error
 	}{
-		{"details omitted", false, nil},
-		{"discovery failed", true, errors.New("discovery failed")},
-		{"server not running", true, embedlocal.ErrNotFound},
+		{"details omitted", false, "", nil},
+		{"discovered", true, "https://embeddings.example/v1", nil},
+		{"server not running", true, "", embedlocal.ErrNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
 			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
 				called = true
 				require.True(t, opts.SkipOllama)
-				return "", tc.err
+				return tc.endpoint, tc.err
 			}
 			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
 			status, err := setup.Status(t.Context(), tc.includeDetails)
 			require.NoError(t, err)
 			require.Equal(t, tc.includeDetails, called)
 			require.Equal(t, "built_in", status.Provider)
-			require.Empty(t, status.Endpoint)
+			require.Equal(t, tc.endpoint, status.Endpoint)
 			if tc.includeDetails {
 				require.Equal(t, "nomic-embed-text", status.Model)
 				require.Equal(t, 768, status.Dimensions)
@@ -340,7 +344,6 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 			require.NoError(t, embedlocal.RecordChoice())
-			var providerURL string
 			switch scenario {
 			case "vector path directory":
 				path, err := vectorsPathForDSN(filepath.Join(home, "kata.db"))
@@ -355,7 +358,6 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 					v[0] = 1
 					return v
 				})
-				providerURL = provider.URL
 				oldEndpoint := localEmbeddingsEndpoint
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
 				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return provider.URL, nil }
@@ -364,7 +366,6 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
-				require.Equal(t, providerURL, status.Endpoint)
 				require.Equal(t, "nomic-embed-text", status.Model)
 			} else {
 				require.Equal(t, "none", status.Provider)

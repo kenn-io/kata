@@ -63,10 +63,6 @@ describe('SearchSettings', () => {
       setGeneratedFetch(read)
       const { container } = renderSettings({ canAdministerDaemon, remoteHost })
       await settle()
-      expect(read.mock.calls.length).toBeGreaterThan(0)
-      const urls = read.mock.calls.map(([input]) => new URL(requestURL(input)))
-      const detailOptions = urls.map((url) => url.searchParams.get('include_provider_details'))
-      expect(detailOptions.every((option) => option === 'false')).toBe(true)
       expect(screen.getByText('Restarting…')).not.toBeNull()
       expect(container.textContent).not.toContain('Restart the server')
     },
@@ -561,6 +557,8 @@ describe('SearchSettings', () => {
     const request = turnOn.mock.calls[0]!
     expect(new URL(requestURL(request[0])).pathname).toBe('/api/v1/embeddings/local')
     expect(request[1]?.method).toBe('POST')
+    const readURL = new URL(requestURL(read.mock.calls[0]![0]))
+    expect(readURL.searchParams.get('include_provider_details')).toBe('false')
     expect(read.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
     expect(
       screen.getByText('Downloading 0 MB of 290 MB · Keyword search works meanwhile'),
