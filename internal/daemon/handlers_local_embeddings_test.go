@@ -17,19 +17,25 @@ import (
 )
 
 type localEmbeddingsFixture struct {
-	calls       int
-	restarts    int
-	busy        bool
-	restartable atomic.Bool
-	restartErr  error
+	calls            int
+	restarts         int
+	busy             bool
+	detailsRequested atomic.Bool
+	restartable      atomic.Bool
+	restartErr       error
 }
 
-func (f *localEmbeddingsFixture) Status(context.Context) (api.LocalEmbeddingsStatus, error) {
+func (f *localEmbeddingsFixture) Status(_ context.Context, includeDetails bool) (api.LocalEmbeddingsStatus, error) {
+	f.detailsRequested.Store(includeDetails)
 	state := "failed"
 	if f.restartable.Load() {
 		state = "restart"
 	}
-	return api.LocalEmbeddingsStatus{Provider: "none", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768, CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}, nil
+	status := api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}
+	if includeDetails {
+		status.Endpoint, status.Model, status.Dimensions = "https://embeddings.example/v1", "example-model", 768
+	}
+	return status, nil
 }
 func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 	if f.busy {
@@ -109,6 +115,7 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 					want = 202
 				}
 				require.Equal(t, want, response.Code, response.Body.String())
+				require.Equal(t, tc.allowed, fixture.detailsRequested.Load())
 				var got api.LocalEmbeddingsStatus
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 				require.Equal(t, tc.allowed, got.CanChange)
@@ -118,7 +125,9 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 					require.Equal(t, int64(2), got.Indexing.Total)
 					require.Equal(t, "setup provider detail", got.Job.Error)
 				} else {
-					require.Empty(t, got.Endpoint)
+					if tc.name == "member" {
+						require.Empty(t, got.Endpoint)
+					}
 					require.Zero(t, got.Indexing.Total)
 					require.NotContains(t, got.Job.Error, "setup provider detail")
 				}

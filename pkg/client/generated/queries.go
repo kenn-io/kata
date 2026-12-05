@@ -34,6 +34,10 @@ func (d DigestGlobalQuery) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 
+type GetLocalEmbeddingsQuery struct {
+	IncludeProviderDetails *bool `json:"include_provider_details,omitempty"`
+}
+
 type PollEventsQuery struct {
 	AfterID *int64 `json:"after_id,omitempty"`
 	Limit   *int64 `json:"limit,omitempty"`

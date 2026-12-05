@@ -427,26 +427,27 @@ type localEmbeddingsSetup struct {
 	restarting  bool
 }
 
-func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
+func (s *localEmbeddingsSetup) Status(ctx context.Context, includeDetails bool) (api.LocalEmbeddingsStatus, error) {
 	status := api.LocalEmbeddingsStatus{Provider: "none"}
 	if s.embeddings.UsesLocal() {
 		status.Provider = "built_in"
-		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true})
-		if err == nil {
-			status.Endpoint = endpoint
+		if includeDetails {
+			if endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true}); err == nil {
+				status.Endpoint = endpoint
+			}
 		}
 	} else if s.embeddings.Enabled() {
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.
-		if s.embedder != nil {
-			status.Endpoint = s.embedder.Space().Deployment.BaseURL
-		}
-		endpoint, err := url.Parse(status.Endpoint)
+		endpoint, err := url.Parse(s.embeddings.BaseURL)
 		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
 			status.Provider = "ollama"
 		}
+		if includeDetails && s.embedder != nil {
+			status.Endpoint = s.embedder.Space().Deployment.BaseURL
+		}
 	}
-	if s.embedder != nil {
+	if includeDetails && s.embedder != nil {
 		status.Model, status.Dimensions = s.embedder.Space().Model.Name, s.embedder.Dims()
 	}
 	// Only an unconfigured daemon depends on the shared installation files.

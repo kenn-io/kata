@@ -137,6 +137,7 @@ import type {
   GetIssueMetadataPathParameters,
   GetIssueMetadataResponseBody,
   GetIssueSyncStatusPathParameters,
+  GetLocalEmbeddingsParams,
   GetProjectAccessPathParameters,
   GetProjectFederationParams,
   GetProjectFederationPathParameters,
@@ -937,6 +938,11 @@ export type getLocalEmbeddingsResponse404 = {
   status: 404
 }
 
+export type getLocalEmbeddingsResponse422 = {
+  data: ErrorEnvelope
+  status: 422
+}
+
 export type getLocalEmbeddingsResponse500 = {
   data: ErrorEnvelope
   status: 500
@@ -947,6 +953,7 @@ export type getLocalEmbeddingsResponseSuccess = getLocalEmbeddingsResponse200 & 
 }
 export type getLocalEmbeddingsResponseError = (
   | getLocalEmbeddingsResponse404
+  | getLocalEmbeddingsResponse422
   | getLocalEmbeddingsResponse500
 ) & {
   headers: Headers
@@ -956,14 +963,27 @@ export type getLocalEmbeddingsResponse =
   | getLocalEmbeddingsResponseSuccess
   | getLocalEmbeddingsResponseError
 
-export const getGetLocalEmbeddingsUrl = () => {
-  return `/api/v1/embeddings/local`
+export const getGetLocalEmbeddingsUrl = (params?: GetLocalEmbeddingsParams) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/embeddings/local?${stringifiedParams}`
+    : `/api/v1/embeddings/local`
 }
 
 export const getLocalEmbeddings = async (
+  params?: GetLocalEmbeddingsParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<getLocalEmbeddingsResponse> => {
-  return orvalFetch<getLocalEmbeddingsResponse>(getGetLocalEmbeddingsUrl(), {
+  return orvalFetch<getLocalEmbeddingsResponse>(getGetLocalEmbeddingsUrl(params), {
     ...options,
     method: 'GET',
   })

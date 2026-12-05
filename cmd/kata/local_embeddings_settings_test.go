@@ -29,25 +29,48 @@ import (
 func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	home := clearLocalEmbeddingsEnv(t)
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn"), []byte("unrelated file"), 0o600))
-	for _, tc := range []struct{ name, provider, url, endpoint string }{
-		{"ollama", "ollama", "http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1"},
-		{"other", "other", "https://embeddings.example/v1", "https://embeddings.example/v1"},
+	for _, tc := range []struct{ provider, url string }{
+		{"ollama", "http://127.0.0.1:11434/v1"},
+		{"other", "https://embeddings.example/v1"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.provider, func(t *testing.T) {
 			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
 			require.NoError(t, err)
 			client, err := embedding.New(embedding.ClientConfig(cfg.Embeddings))
 			require.NoError(t, err)
 			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, embedder: client}
-			status, err := setup.Status(t.Context())
+			status, err := setup.Status(t.Context(), true)
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
-			require.Equal(t, tc.endpoint, status.Endpoint)
+			require.Equal(t, tc.url, status.Endpoint)
 			require.Equal(t, "nomic-embed-text", status.Model)
 			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
 		})
 	}
+}
+
+func TestLocalEmbeddingsStatusWithoutProviderDetails(t *testing.T) {
+	previous := localEmbeddingsEndpoint
+	called := false
+	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+		called = true
+		return "", nil
+	}
+	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
+	ec := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
+	clientConfig := embedding.ClientConfig(ec)
+	clientConfig.Endpoint = func(context.Context) (string, error) { return "", nil }
+	client, err := embedding.New(clientConfig)
+	require.NoError(t, err)
+	setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
+	status, err := setup.Status(t.Context(), false)
+	require.NoError(t, err)
+	require.Equal(t, "built_in", status.Provider)
+	require.Empty(t, status.Endpoint)
+	require.Empty(t, status.Model)
+	require.Zero(t, status.Dimensions)
+	require.False(t, called)
 }
 
 func TestLocalEmbeddingsStatusDiscoveryError(t *testing.T) {
@@ -66,13 +89,16 @@ func TestLocalEmbeddingsStatusDiscoveryError(t *testing.T) {
 		{"server not running", embedlocal.ErrNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			called := false
 			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				called = true
 				require.True(t, opts.SkipOllama)
 				return "", tc.err
 			}
 			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client, job: &api.LocalEmbeddingsJob{State: "failed"}}
-			status, err := setup.Status(t.Context())
+			status, err := setup.Status(t.Context(), true)
 			require.NoError(t, err)
+			require.True(t, called)
 			require.Equal(t, "built_in", status.Provider)
 			require.Empty(t, status.Endpoint)
 			require.Equal(t, "nomic-embed-text", status.Model)
@@ -107,7 +133,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			if tc.callback {
 				setup.restart = func() error { calls++; return tc.startErr }
 			}
-			status, err := setup.Status(t.Context())
+			status, err := setup.Status(t.Context(), true)
 			require.NoError(t, err)
 			require.Equal(t, tc.callback, status.CanRestart)
 			for range tc.attempts {
@@ -116,7 +142,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			if tc.exitErr != nil {
 				setup.restartExited(tc.exitErr)
 			}
-			status, err = setup.Status(t.Context())
+			status, err = setup.Status(t.Context(), true)
 			require.NoError(t, err)
 			require.Equal(t, "restart", status.Job.State)
 			require.Equal(t, tc.canRestart, status.CanRestart)
@@ -140,7 +166,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		defer func() { close(release); <-finished }()
 		<-started
 		statusDone := make(chan api.LocalEmbeddingsStatus, 1)
-		go func() { status, _ := setup.Status(t.Context()); statusDone <- status }()
+		go func() { status, _ := setup.Status(t.Context(), true); statusDone <- status }()
 		select {
 		case status := <-statusDone:
 			require.Equal(t, "restart", status.Job.State)
@@ -349,12 +375,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				providerURL = provider.URL
 				oldEndpoint := localEmbeddingsEndpoint
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
-				localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-					if !opts.SkipOllama {
-						return "http://127.0.0.1:11434/v1", nil
-					}
-					return provider.URL, nil
-				}
+				localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return provider.URL, nil }
 			}
 			baseURL := launchDaemon(t)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")

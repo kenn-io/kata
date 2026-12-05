@@ -736,6 +736,11 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 		FlushInterval: -1,
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.SetURL(target)
+			if request.Out.Method == http.MethodGet && request.Out.URL.Path == "/api/v1/embeddings/local" {
+				query := request.Out.URL.Query()
+				query.Set("include_provider_details", "false")
+				request.Out.URL.RawQuery = query.Encode()
+			}
 			request.Out.Host = target.Host
 			request.Out.Header = webDaemonOutboundHeaders(request.In.Header)
 		},
@@ -891,10 +896,8 @@ func restrictWebDaemonLocalEmbeddings(response *http.Response, administrator boo
 	}
 	status.CanChange = false
 	status.CanRestart = false
-	if administrator {
-		status.Endpoint, status.Model, status.Dimensions = "", "", 0
-	} else {
-		redactLocalEmbeddingsStatus(&status, false)
+	if !administrator {
+		redactLocalEmbeddingsStatus(&status)
 	}
 	body, err = json.Marshal(status)
 	if err != nil {

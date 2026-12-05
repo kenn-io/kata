@@ -17,7 +17,7 @@ var ErrLocalEmbeddingsConfigured = errors.New("search by meaning is already conf
 
 // LocalEmbeddings provides setup owned by the daemon process.
 type LocalEmbeddings interface {
-	Status(context.Context) (api.LocalEmbeddingsStatus, error)
+	Status(context.Context, bool) (api.LocalEmbeddingsStatus, error)
 	TurnOn(context.Context) error
 	Restart(context.Context) error
 }
@@ -28,12 +28,9 @@ func localEmbeddingsAdministrator(ctx context.Context, insecureReadonly bool, se
 
 // redactLocalEmbeddingsStatus removes the setup detail and indexing counts
 // reserved for daemon administrators while keeping the active indexing state.
-func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus, providerVisible bool) {
+func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 	snapshot.CanChange = false
 	snapshot.CanRestart = false
-	if !providerVisible {
-		snapshot.Endpoint, snapshot.Model, snapshot.Dimensions = "", "", 0
-	}
 	if snapshot.Job != nil && snapshot.Job.Error != "" {
 		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
 	}
@@ -47,18 +44,20 @@ func localEmbeddingsProviderVisible(ctx context.Context, insecureReadonly bool) 
 }
 
 func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
-	setupStatus := func(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
+	setupStatus := func(ctx context.Context, includeDetails bool) (api.LocalEmbeddingsStatus, error) {
 		if cfg.LocalEmbeddings == nil {
 			return api.LocalEmbeddingsStatus{}, api.NewError(404, "not_found", "local embeddings setup is unavailable", "", nil)
 		}
-		snapshot, err := cfg.LocalEmbeddings.Status(ctx)
+		snapshot, err := cfg.LocalEmbeddings.Status(ctx, includeDetails)
 		if err != nil {
 			return snapshot, internalAPIError(err)
 		}
 		return snapshot, nil
 	}
-	status := func(ctx context.Context) (*api.LocalEmbeddingsResponse, error) {
-		snapshot, err := setupStatus(ctx)
+	status := func(ctx context.Context, includeDetails bool) (*api.LocalEmbeddingsResponse, error) {
+		administrator := localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions)
+		providerVisible := administrator || localEmbeddingsProviderVisible(ctx, cfg.InsecureReadonly)
+		snapshot, err := setupStatus(ctx, includeDetails && providerVisible)
 		if err != nil {
 			return nil, err
 		}
@@ -71,12 +70,16 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				}
 			}
 		}
-		if !localEmbeddingsAdministrator(ctx, cfg.InsecureReadonly, cfg.WebSessions) {
-			redactLocalEmbeddingsStatus(&snapshot, localEmbeddingsProviderVisible(ctx, cfg.InsecureReadonly))
+		if !administrator {
+			redactLocalEmbeddingsStatus(&snapshot)
 		}
 		return &api.LocalEmbeddingsResponse{Body: snapshot}, nil
 	}
-	huma.Register(humaAPI, huma.Operation{OperationID: "getLocalEmbeddings", Method: http.MethodGet, Path: "/api/v1/embeddings/local", Errors: []int{404}}, func(ctx context.Context, _ *struct{}) (*api.LocalEmbeddingsResponse, error) { return status(ctx) })
+	huma.Register(humaAPI, huma.Operation{OperationID: "getLocalEmbeddings", Method: http.MethodGet, Path: "/api/v1/embeddings/local", Errors: []int{404}}, func(ctx context.Context, input *struct {
+		IncludeProviderDetails bool `query:"include_provider_details" default:"true"`
+	}) (*api.LocalEmbeddingsResponse, error) {
+		return status(ctx, input.IncludeProviderDetails)
+	})
 	huma.Register(humaAPI, huma.Operation{OperationID: "turnOnLocalEmbeddings", Method: http.MethodPost, Path: "/api/v1/embeddings/local", DefaultStatus: http.StatusAccepted, Errors: []int{403, 404, 409}}, func(ctx context.Context, _ *struct{}) (*api.LocalEmbeddingsResponse, error) {
 		if cfg.LocalEmbeddings == nil {
 			return nil, api.NewError(404, "not_found", "local embeddings setup is unavailable", "", nil)
@@ -91,7 +94,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			}
 			return nil, internalAPIError(err)
 		}
-		return status(ctx)
+		return status(ctx, true)
 	})
 	huma.Register(humaAPI, huma.Operation{OperationID: "restartLocalEmbeddings", Method: http.MethodPost, Path: "/api/v1/embeddings/local/restart", DefaultStatus: http.StatusAccepted, Errors: []int{403, 404, 409}}, func(ctx context.Context, _ *struct{}) (*struct{}, error) {
 		if cfg.LocalEmbeddings == nil {

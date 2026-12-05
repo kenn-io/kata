@@ -39,7 +39,8 @@ endpoint, model, and dimensions are shown to administrators and to the local
 owner of a read-only daemon. Issue-scoped credentials and remote daemon views
 get progress and failure state without provider details. For the built-in
 provider, `endpoint` is omitted until its local server is running; reading
-status does not start a server.
+status does not start a server. Pass `include_provider_details=false` to omit
+the endpoint, model, and dimensions without discovering the built-in server.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves

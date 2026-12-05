@@ -1081,14 +1081,8 @@ func TestWebDaemonGatewayStreamsEventsForTokenSessionOnLocalTarget(t *testing.T)
 }
 
 func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		administrator bool
-	}{
-		{name: "member"},
-		{name: "administrator", administrator: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, administrator := range []bool{false, true} {
+		t.Run(fmt.Sprintf("viewer administrator=%t", administrator), func(t *testing.T) {
 			fixture := &localEmbeddingsFixture{}
 			targetDaemon := NewServer(ServerConfig{
 				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
@@ -1105,7 +1099,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 				Name: "example-remote", URL: target.URL, Token: "target-token", AllowInsecure: true,
 			})
 			principal := Principal{Kind: PrincipalBootstrap}
-			if !tc.administrator {
+			if !administrator {
 				token, _, err := manager.db.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
 					PlaintextToken: "member-token", Actor: "member", AdminActor: db.BootstrapActor,
 				})
@@ -1116,6 +1110,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			require.NoError(t, err)
 			response := authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/embeddings/local", nil, "")
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			assert.False(t, fixture.detailsRequested.Load())
 			var got api.LocalEmbeddingsStatus
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 			assert.False(t, got.CanChange)
@@ -1129,7 +1124,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			assert.Empty(t, got.Endpoint)
 			assert.Empty(t, got.Model)
 			assert.Zero(t, got.Dimensions)
-			if tc.administrator {
+			if administrator {
 				assert.Equal(t, int64(212), got.Indexing.Total)
 				require.NotNil(t, got.Indexing.ETASeconds)
 				assert.Equal(t, int64(30), *got.Indexing.ETASeconds)

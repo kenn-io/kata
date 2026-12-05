@@ -72,6 +72,8 @@ type GetLocalEmbeddingsErrorResponse = ErrorEnvelope
 
 type GetLocalEmbeddingsErrorResponseJSON = ErrorEnvelope
 
+type GetLocalEmbeddingsErrorResponseJSON500 = ErrorEnvelope
+
 type TurnOnLocalEmbeddingsResponse = LocalEmbeddingsStatus
 
 type TurnOnLocalEmbeddingsErrorResponse = ErrorEnvelope
@@ -802,7 +804,8 @@ type GetLocalEmbeddingsResp struct {
 	StatusCode   int
 	JSON200      *GetLocalEmbeddingsResponse
 	JSON404      *GetLocalEmbeddingsErrorResponse
-	JSON500      *GetLocalEmbeddingsErrorResponseJSON
+	JSON422      *GetLocalEmbeddingsErrorResponseJSON
+	JSON500      *GetLocalEmbeddingsErrorResponseJSON500
 }
 
 type TurnOnLocalEmbeddingsResp struct {
