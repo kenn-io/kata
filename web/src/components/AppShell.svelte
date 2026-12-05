@@ -599,12 +599,21 @@
   let workspaceEmpty = $derived(
     snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
   )
+  let emptyInbox = $derived(
+    !route.projectUID &&
+      !route.filters.status.length &&
+      !route.filters.owner.length &&
+      !route.filters.label.length &&
+      !route.filters.relationship.length &&
+      !route.filters.text?.trim() &&
+      currentView.groups.every((group) => group.issues.length === 0),
+  )
   let firstRun = $derived(
     viewName === 'inbox' &&
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&
-      ((!loading && workspaceEmpty) || firstDraft.trim() !== ''),
+      ((!loading && (workspaceEmpty || emptyInbox)) || firstDraft.trim() !== ''),
   )
   let lastFirstDraftFence: number | undefined
   $effect(() => {

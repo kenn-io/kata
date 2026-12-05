@@ -2285,14 +2285,40 @@ describe('AppShell', () => {
     },
   )
 
-  test('does not show first-run capture when a project has closed tasks', () => {
+  test.each(['closed', 'scheduled'])('offers capture when other tasks are %s', (kind) => {
     const current = snapshot()
-    current.collection = []
-    current.catalog[0]!.stats!.Open = 0
-    current.catalog[0]!.stats!.Closed = 1
+    if (kind === 'closed') {
+      current.collection = []
+      current.catalog[0]!.stats!.Open = 0
+      current.catalog[0]!.stats!.Closed = 1
+    } else {
+      current.collection[0]!.metadata = { scheduled_on: '2999-01-01' }
+    }
     render(AppShell, {
       props: {
         route: inboxRoute(),
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBeTruthy()
+    expect(screen.queryByText('Write your first task')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Show me around' })).toBeNull()
+    expect(screen.getByText('No tasks')).toBeTruthy()
+  })
+
+  test('does not offer capture for a filtered empty Inbox', () => {
+    const current = snapshot()
+    current.collection[0]!.metadata = { scheduled_on: '2999-01-01' }
+    const route = inboxRoute()
+    if (route.kind !== 'kata') throw new Error('Expected a Kata route')
+    route.filters.owner = ['someone']
+    render(AppShell, {
+      props: {
+        route,
         snapshot: current,
         loading: false,
         ...mutationProps(),
