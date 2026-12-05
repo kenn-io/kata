@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// RunRelayResetRecoveryDelivery checks event delivery after ordinary and recovery resets.
 func RunRelayResetRecoveryDelivery(t *testing.T, store db.Storage) {
 	for _, recovery := range []bool{false, true} {
 		t.Run(map[bool]string{false: "ordinary", true: "recovery"}[recovery], func(t *testing.T) {
