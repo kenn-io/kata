@@ -59,6 +59,8 @@ type Store struct {
 	relayHistoryFullScanObserver func()
 	relayCheckpointCapacityBytes int64
 	relayHistoryCache            *relayHistoryValidationCache
+	labelsByIssuesChunkSize      int
+	lookalikeLargeStoreThreshold int
 }
 
 // readQuerier is the read-only query surface shared between *sql.DB and *sql.Tx.

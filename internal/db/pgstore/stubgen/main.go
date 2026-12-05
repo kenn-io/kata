@@ -90,6 +90,8 @@ var alreadyImplemented = map[string]bool{
 	"CronWorkflowMetadata": true,
 	"ListCronJobs":        true,
 	"ListCronWorkflows":   true,
+	"ListCronJobVersions": true, // cron_versions.go
+	"ListCronWorkflowVersions": true, // cron_versions.go
 	"ExportCronJobs":      true,
 	"ExportCronWorkflows": true,
 	"ExportCronRuns":      true,
@@ -160,6 +162,7 @@ var alreadyImplemented = map[string]bool{
 	"FederationBindingByProject":           true, // federation_control.go
 	"FederationEnrollmentTransactionFence": true, // federation_control.go
 	"FederationSyncStatusByProject":        true, // federation_control.go
+	"FinishClaimCleanup":                   true, // claims_pending.go
 	"FindActiveFederationEnrollment":       true, // federation_control.go
 	"ListFederationBindings":               true, // federation_control.go
 	"ListFederationSpokeNames":             true, // spoke_names.go
@@ -186,6 +189,7 @@ var alreadyImplemented = map[string]bool{
 	"AliasByIdentity":                      true, // aliases.go
 	"AddLabel":                             true, // labels.go
 	"AddLabelAndEvent":                     true, // labels.go
+	"ClaimCleanupRequests":                 true, // claims_pending.go
 	"AcquireClaim":                         true, // claims_core.go
 	"AcquireIdempotencyLock":               true, // idempotency_lock.go
 	"ApplyClaimStatus":                     true, // claims_pending.go
@@ -332,6 +336,7 @@ var alreadyImplemented = map[string]bool{
 	"MaxFederationBaselineEventID":         true, // events.go
 	"MaxLocalOriginEventID":                true, // events.go
 	"MarkClaimStatusRefreshError":          true, // claims_pending.go
+	"MarkPendingClaimAccepted":             true, // claims_pending.go
 	"MarkPendingClaimAttempt":              true, // claims_pending.go
 	"MaterializeNext":                      true, // recurrences.go
 	"MergeProjects":                        true, // project_merge.go

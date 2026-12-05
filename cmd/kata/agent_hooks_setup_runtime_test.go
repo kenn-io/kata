@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -102,11 +103,19 @@ func TestAgentHooksRuntimeOpenCodeMismatchPreservesFiles(t *testing.T) {
 
 func TestAgentHooksRuntimeOpenCodeTimeoutAndAutomaticSkip(t *testing.T) {
 	home := isolateAgentHookHomes(t)
-	installOpenCodeVersionFixture(t, "exec /bin/sleep 30")
-	started := time.Now()
-	_, err := runHookSetup(t, "install", "opencode", "--executable", os.Args[0])
+	installOpenCodeVersionFixture(t, "exec sleep 30")
+	resetFlags(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := newRootCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetIn(unreadableHookInput{})
+	cmd.SetArgs([]string{"agent-hook", "install", "opencode", "--executable", os.Args[0]})
+	err := cmd.ExecuteContext(ctx)
 	require.ErrorContains(t, err, "--api")
-	require.Less(t, time.Since(started), 15*time.Second)
+	require.ErrorContains(t, err, context.DeadlineExceeded.Error())
+	require.NoError(t, ctx.Err(), "opencode probe must time out before the caller deadline")
 	require.NoDirExists(t, filepath.Join(home, ".config", "opencode"))
 	installOpenCodeVersionFixture(t, "exit 3")
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "opencode"), 0700))

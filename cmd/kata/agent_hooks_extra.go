@@ -190,30 +190,20 @@ func writeExtraAgentContract(target string, input io.Reader, output io.Writer, t
 		}
 		response = map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "SessionStart", "additionalContext": text}}
 	case "antigravity":
-		if err := requiredString("conversationId"); err != nil {
+		if err := validateAntigravitySessionStartPayload(payload); err != nil {
 			return err
-		}
-		paths, ok := payload["workspacePaths"].([]any)
-		if !ok {
-			return errors.New("Antigravity requires workspacePaths") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
-		}
-		for _, path := range paths {
-			if _, ok := path.(string); !ok {
-				return errors.New("Antigravity workspacePaths must contain strings") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
-			}
-		}
-		var invocation struct {
-			Num *int `json:"invocationNum"`
-		}
-		if err := json.Unmarshal(data, &invocation); err != nil {
-			return err
-		}
-		if invocation.Num == nil || *invocation.Num < 0 {
-			return errors.New("Antigravity requires a nonnegative invocationNum") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
 		}
 		response = map[string]any{}
-		if *invocation.Num == 0 && text != "" {
-			response = map[string]any{"injectSteps": []any{map[string]any{"ephemeralMessage": text}}}
+		if text != "" {
+			response = map[string]any{
+				"injectSteps": []any{
+					map[string]any{
+						"systemMessage": map[string]any{
+							"systemMessage": text,
+						},
+					},
+				},
+			}
 		}
 	default:
 		return fmt.Errorf("unsupported contract target %q", target)
@@ -227,13 +217,55 @@ func writeExtraAgentContract(target string, input io.Reader, output io.Writer, t
 	return err
 }
 
+var antigravityNonSessionStartFields = []string{"invocationNum", "initialNumSteps", "toolCall", "stepIdx", "executionNum", "terminationReason", "fullyIdle"}
+
+func isAntigravityFlatEvent(event string) bool {
+	return event == "SessionStart" || event == "PreInvocation" || event == "PostInvocation" || event == "Stop"
+}
+
+func antigravityHasNonSessionStartField(payload map[string]any) bool {
+	for _, key := range antigravityNonSessionStartFields {
+		if _, exists := payload[key]; exists {
+			return true
+		}
+	}
+	return false
+}
+
+func validateAntigravitySessionStartPayload(payload map[string]any) error {
+	if raw, exists := payload["hookEventName"]; exists {
+		if value, ok := raw.(string); !ok || value != "SessionStart" {
+			return errors.New("Antigravity contract requires native SessionStart") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
+		}
+	}
+	if antigravityHasNonSessionStartField(payload) {
+		return errors.New("Antigravity contract requires native SessionStart") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
+	}
+	if value, ok := payload["conversationId"].(string); !ok || strings.TrimSpace(value) == "" {
+		return errors.New("native hook requires conversationId")
+	}
+	paths, ok := payload["workspacePaths"].([]any)
+	if !ok {
+		return errors.New("Antigravity requires workspacePaths") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
+	}
+	for _, path := range paths {
+		if _, ok := path.(string); !ok {
+			return errors.New("Antigravity workspacePaths must contain strings") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
+		}
+	}
+	if raw, exists := payload["cwd"]; exists {
+		if _, ok := raw.(string); !ok {
+			return errors.New("Antigravity cwd must be a string") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
+		}
+	}
+	return nil
+}
+
 func extraHookCapabilities(target string) (contract, start, end bool) {
 	switch target {
 	case "droid", "kimi-code", "muse":
 		return true, true, true
-	case "antigravity":
-		return true, false, false
-	case "zcode":
+	case "antigravity", "zcode":
 		return true, true, false
 	case "kimi", "grok":
 		return false, true, true
@@ -267,7 +299,7 @@ func extraHookPlan(path string, current, desired [3]bool, target string) nativeA
 	plan := nativeAgentHookPlan{Path: path, CurrentContract: current[0], CurrentAttentionStart: current[1], CurrentAttentionEnd: current[2], Contract: desired[0], AttentionStart: desired[1], AttentionEnd: desired[2]}
 	switch target {
 	case "antigravity":
-		plan.Warnings = []string{"Antigravity has no native session start/end lifecycle; use the Kata launcher for attention"}
+		plan.Warnings = []string{"Antigravity has no native SessionEnd and does not fire SessionStart on --conversation resume; use the Kata launcher for terminal attention cleanup and resumed sessions"}
 	case "zcode":
 		plan.Warnings = []string{"ZCode has no native SessionEnd; use the Kata launcher for terminal attention cleanup"}
 	case "kimi":
@@ -284,9 +316,6 @@ func extraHookEvent(target string, kind agentHookKind) string {
 	}
 	if kind == contractHook && target == "kimi-code" {
 		return "UserPromptSubmit"
-	}
-	if target == "antigravity" {
-		return "PreInvocation"
 	}
 	return "SessionStart"
 }

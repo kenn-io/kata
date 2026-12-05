@@ -2443,6 +2443,9 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 		reason = "hub refused the credential"
 	case "unavailable":
 		reason = "hub unavailable"
+		if retry.HTTPStatus == 0 {
+			reason = "no answer from hub"
+		}
 	case "relay_cross_project_links":
 		reason = "relay hub refused cross-project links"
 	}
@@ -2450,8 +2453,11 @@ func formatFederationSyncRetry(retry api.FederationSyncRetry, providerManaged bo
 	if retry.Failures == 1 {
 		attempts = "attempt"
 	}
-	line := fmt.Sprintf("%s (%d) on %d %s; next attempt %s",
-		reason, retry.HTTPStatus, retry.Failures, attempts, retry.NextAttemptAt.UTC().Format(time.RFC3339))
+	if retry.HTTPStatus != 0 {
+		reason = fmt.Sprintf("%s (%d)", reason, retry.HTTPStatus)
+	}
+	line := fmt.Sprintf("%s on %d %s; next attempt %s",
+		reason, retry.Failures, attempts, retry.NextAttemptAt.UTC().Format(time.RFC3339))
 	if retry.Reason == "refused" && !providerManaged {
 		// A new credential resets the schedule; a hub-side grant waits for
 		// the next attempt.

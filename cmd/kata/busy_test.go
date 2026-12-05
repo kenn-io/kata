@@ -23,52 +23,54 @@ func TestRetryBusy(t *testing.T) {
 		want                   string
 		wait                   time.Duration
 	}{
-		{"admission exhausted", `{"error":{"code":"admission_limited"}}`, "2", time.Second, 1, false, false, "127.0.0.1 is busy", 0},
+		{"admission exhausted", `{"error":{"code":"admission_limited"}}`, "2", time.Second, 1, false, false, "example.com is busy", 0},
 		{"rule", `{"error":{"code":"sibling_throttle","message":"wait"}}`, "", time.Second, 1, false, false, "sibling_throttle", 0},
 		{"relay", `{"error":{"code":"server_busy","message":"root.example is busy; try again in a minute"}}`, "0", time.Second, 4, false, false, "root.example is busy", 0},
-		{"non-replayable", "Rate exceeded.", "", time.Second, 1, false, true, "127.0.0.1 is busy", 0},
+		{"non-replayable", "Rate exceeded.", "", time.Second, 1, false, true, "example.com is busy", 0},
 		{"hint waits", "Rate exceeded.", "1", 3 * time.Second, 2, true, false, "", time.Second},
-		{"unbounded request long hint", "Rate exceeded.", "60", 0, 1, false, false, "127.0.0.1 is busy", 0},
+		{"unbounded request long hint", "Rate exceeded.", "60", 0, 1, false, false, "example.com is busy", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			calls := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls++
-				body, err := io.ReadAll(r.Body)
-				require.NoError(t, err)
-				assert.Equal(t, "payload", string(body))
-				if !tc.recover || calls == 1 {
-					if tc.retryAfter != "" {
-						w.Header().Set("Retry-After", tc.retryAfter)
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					body, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					assert.Equal(t, "payload", string(body))
+					if !tc.recover || calls == 1 {
+						if tc.retryAfter != "" {
+							w.Header().Set("Retry-After", tc.retryAfter)
+						}
+						w.WriteHeader(429)
+						_, _ = w.Write([]byte(tc.body))
+						return
 					}
-					w.WriteHeader(429)
-					_, _ = w.Write([]byte(tc.body))
-					return
+					w.WriteHeader(200)
+				}))
+				hc := server.Client()
+				hc.Timeout = tc.timeout
+				configureBusy(hc, BusyRetryBudget, false)
+				var body io.Reader = strings.NewReader("payload")
+				if tc.noReplay {
+					body = io.NopCloser(body)
 				}
-				w.WriteHeader(200)
-			}))
-			t.Cleanup(server.Close)
-			hc := &http.Client{Timeout: tc.timeout}
-			configureBusy(hc, BusyRetryBudget, false)
-			var body io.Reader = strings.NewReader("payload")
-			if tc.noReplay {
-				body = io.NopCloser(body)
-			}
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, body)
-			require.NoError(t, err)
-			start := time.Now()
-			resp, err := hc.Do(req) //nolint:gosec // loopback fixture
-			require.NoError(t, err)
-			raw, err := io.ReadAll(resp.Body)
-			require.NoError(t, err)
-			require.NoError(t, resp.Body.Close())
-			assert.Equal(t, tc.wantCalls, calls)
-			if tc.want != "" {
-				assert.Contains(t, string(raw), tc.want)
-			}
-			if tc.wait > 0 {
-				assert.GreaterOrEqual(t, time.Since(start), tc.wait)
-			}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, body)
+				require.NoError(t, err)
+				start := time.Now()
+				resp, err := hc.Do(req) //nolint:gosec // loopback fixture
+				require.NoError(t, err)
+				raw, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+				assert.Equal(t, tc.wantCalls, calls)
+				if tc.want != "" {
+					assert.Contains(t, string(raw), tc.want)
+				}
+				if tc.wait > 0 {
+					assert.GreaterOrEqual(t, time.Since(start), tc.wait)
+				}
+			})
 		})
 	}
 }

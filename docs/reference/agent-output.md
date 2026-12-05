@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-11-20
+last_edited: 2026-12-04
 ---
 
 # Agent output format
@@ -334,13 +334,21 @@ OK events count=2 next_after_id=44
 - id=43 type=issue.commented issue=abc4 actor=codex
 ```
 
+When one-shot `--after` predates a purge or scope reset, the response carries no
+events and appends the follow-up command as `next=`:
+
+```text
+OK events reset_required=true reset_after_id=4 next="kata events --after 4 --agent"
+```
+
 ```text
 OK event id=42 type=issue.created issue=abc4 actor=agent-a
 ```
 
 `kata events --tail --json` emits newline-delimited JSON.
 `kata events --tail --agent` emits one agent line per event and never prints
-multi-line blocks.
+multi-line blocks. When a live stream resets, it emits
+`OK events reset_required=true reset_after_id=<id>` and reconnects on its own.
 
 ## Multiline text
 

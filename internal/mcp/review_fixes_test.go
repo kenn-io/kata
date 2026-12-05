@@ -665,9 +665,14 @@ func TestEventsWaitDeadlineDuringPollReturnsTimeout(t *testing.T) {
 // catalog: the wait_seconds deadline must bound the scope lookup that
 // precedes the stream, not only the stream itself.
 func TestEventsWaitDeadlineBoundsScopeResolution(t *testing.T) {
+	canceled := make(chan struct{}, 1)
 	client := reviewClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		select {
 		case <-request.Context().Done():
+			select {
+			case canceled <- struct{}{}:
+			default:
+			}
 		case <-time.After(10 * time.Second):
 		}
 		http.NotFound(writer, request)
@@ -678,11 +683,14 @@ func TestEventsWaitDeadlineBoundsScopeResolution(t *testing.T) {
 	require.NoError(t, err)
 	handlers := toolHandlers{options: Options{Client: client, LongRunningClient: client, Scope: scope}}
 
-	started := time.Now()
 	_, output, err := handlers.events(t.Context(), nil, EventsInput{Mode: "wait", Project: "spoke-project", WaitSeconds: 1})
 	require.NoError(t, err, "a deadline expiring during scope resolution is the documented timeout outcome")
 	require.True(t, output.TimedOut)
-	require.Less(t, time.Since(started), 5*time.Second, "wait_seconds must bound the scope lookup")
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wait_seconds must cancel the scope lookup request")
+	}
 }
 
 func TestScopedFederationStatusRedactsErrorText(t *testing.T) {

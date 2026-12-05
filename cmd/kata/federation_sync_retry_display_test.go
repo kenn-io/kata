@@ -21,6 +21,8 @@ func TestFederationStatusSyncRetryPresentation(t *testing.T) {
 			"sync retry: hub refused the credential (403) on 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry now, enroll again on the hub and run the join command it prints"},
 		{"unavailable", api.FederationSyncRetry{Reason: "unavailable", HTTPStatus: 503, Failures: 1, NextAttemptAt: next},
 			"sync retry: hub unavailable (503) on 1 attempt; next attempt 2026-01-01T00:15:00Z"},
+		{"no answer", api.FederationSyncRetry{Reason: "unavailable", Failures: 1, NextAttemptAt: next},
+			"sync retry: no answer from hub on 1 attempt; next attempt 2026-01-01T00:15:00Z"},
 		{"relay links", api.FederationSyncRetry{Reason: "relay_cross_project_links", HTTPStatus: 409, Failures: 2, NextAttemptAt: next},
 			"sync retry: relay hub refused cross-project links (409) on 2 attempts; next attempt 2026-01-01T00:15:00Z"},
 	} {

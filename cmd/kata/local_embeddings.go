@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -197,6 +198,9 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	return index, nil
 }
 
+// sharedServerApp is the name a shared embedding server lists to let Kata use it.
+const sharedServerApp = "kata"
+
 // applySharedEmbeddingChoice derives the active provider without changing the config file.
 func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, error) {
 	if current.Enabled() {
@@ -212,9 +216,14 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	if err := ctx.Err(); err != nil {
 		return current, err
 	}
+	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
+	if listed {
+		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
+		return next, nil
+	}
 	chosen, err := embedlocal.ChoiceRecorded()
 	if err != nil || !chosen {
-		return current, err
+		return current, errors.Join(serverErr, err)
 	}
 	next := current
 	next.Local = true
@@ -226,7 +235,7 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 		next.FingerprintSalt = ""
 		next.RequestDimensions = false
 	}
-	return next, nil
+	return next, serverErr
 }
 
 func localEmbeddingRecipeNeedsReset(written, current config.EmbeddingsConfig) bool {
@@ -417,6 +426,7 @@ func localTOMLComments(node *unstable.Node, out *bytes.Buffer) {
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
 	embeddings  config.EmbeddingsConfig
+	embedder    *embedding.Client
 	idle        daemon.IdleForegroundAdmission
 	start       func(func(context.Context)) bool
 	vectorReady func(context.Context) error
@@ -430,6 +440,9 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	status := api.LocalEmbeddingsStatus{Provider: "none"}
 	if s.embeddings.UsesLocal() {
 		status.Provider = "built_in"
+		if endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true}); err == nil {
+			status.Endpoint = endpoint
+		}
 	} else if s.embeddings.Enabled() {
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.
@@ -437,6 +450,12 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
 			status.Provider = "ollama"
 		}
+		if s.embedder != nil {
+			status.Endpoint = s.embedder.Space().Deployment.BaseURL
+		}
+	}
+	if s.embedder != nil {
+		status.Model, status.Dimensions = s.embedder.Space().Model.Name, s.embedder.Dims()
 	}
 	// Only an unconfigured daemon depends on the shared installation files.
 	if status.Provider == "none" {

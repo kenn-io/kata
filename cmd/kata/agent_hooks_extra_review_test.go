@@ -38,7 +38,8 @@ func TestExtraJSONStatusAndRepairHonorNativeEligibility(t *testing.T) {
 		{"grok", "SessionEnd", `"matcher":"^never$",`, `"type":"command","command":"kata agent-hook attention-native grok end","timeout":10`, false, false, true},
 		{"muse", "SessionStart", "", `"type":"command","command":"kata agent-hook contract muse","timeout":10,"async":true`, true, false, false},
 		{"muse", "SessionStart", "", `"type":"command","command":"kata agent-hook contract muse","timeout":10,"if":"condition"`, true, false, false},
-		{"antigravity", "PreInvocation", "", `"type":"command","command":"kata agent-hook contract antigravity","timeout":10,"enabled":false`, true, false, false},
+		{"antigravity", "SessionStart", "", `"type":"command","command":"kata agent-hook contract antigravity","timeout":10,"enabled":false`, true, false, false},
+		{"antigravity", "SessionStart", "", `"type":"command","command":"kata agent-hook attention-native antigravity start","timeout":10,"enabled":false`, false, true, false},
 	} {
 		t.Run(tc.target+tc.handler, func(t *testing.T) {
 			opts := extraOptions(t, tc.target)
@@ -218,6 +219,89 @@ func TestAntigravityInstallAndRemovalPreserveEmptyAuthoredBlocks(t *testing.T) {
 	data, err = os.ReadFile(opts.ConfigPath)
 	require.NoError(t, err)
 	require.JSONEq(t, string(before), string(data))
+}
+
+func TestAntigravitySessionStartCoexistsAndUpgradesPreInvocation(t *testing.T) {
+	t.Run("coexists with user SessionStart hook", func(t *testing.T) {
+		opts := extraOptions(t, "antigravity")
+		opts.ConfigPath = filepath.Join(opts.Home, "hooks.json")
+		userHooks := []byte("{\n  \"session-init\": {\n    \"SessionStart\": [\n      { \"type\": \"command\", \"command\": \"./scripts/init-env.sh\" }\n    ]\n  }\n}\n")
+		require.NoError(t, os.WriteFile(opts.ConfigPath, userHooks, 0600))
+
+		inspect := opts
+		inspect.Contract = false
+		inspect.Attention = false
+		before, err := planExtraAgentHooks(inspect, true)
+		require.NoError(t, err)
+		require.False(t, before.CurrentContract)
+		require.False(t, before.CurrentAttentionStart)
+		require.False(t, before.CurrentAttentionEnd)
+
+		installed, err := planExtraAgentHooks(opts, false)
+		require.NoError(t, err)
+		require.True(t, installed.Contract)
+		require.True(t, installed.AttentionStart)
+		require.False(t, installed.AttentionEnd)
+		_, err = publishNativeAgentHookPlan(installed)
+		require.NoError(t, err)
+
+		data, err := os.ReadFile(opts.ConfigPath)
+		require.NoError(t, err)
+		root, err := parseExtraJSON(data, true)
+		require.NoError(t, err)
+		require.Contains(t, root, "session-init")
+		require.Contains(t, root, "kata")
+		require.NotContains(t, root, "kata-2")
+		kataBlock := root["kata"].(map[string]any)
+		handlers := kataBlock["SessionStart"].([]any)
+		require.Len(t, handlers, 2)
+
+		after, err := planExtraAgentHooks(inspect, true)
+		require.NoError(t, err)
+		require.True(t, after.CurrentContract)
+		require.True(t, after.CurrentAttentionStart)
+		require.False(t, after.CurrentAttentionEnd)
+
+		removed, err := planExtraAgentHooks(opts, true)
+		require.NoError(t, err)
+		_, err = publishNativeAgentHookPlan(removed)
+		require.NoError(t, err)
+		finalData, err := os.ReadFile(opts.ConfigPath)
+		require.NoError(t, err)
+		require.JSONEq(t, string(userHooks), string(finalData))
+	})
+
+	t.Run("upgrades legacy PreInvocation contract to SessionStart in kata block", func(t *testing.T) {
+		opts := extraOptions(t, "antigravity")
+		opts.ConfigPath = filepath.Join(opts.Home, "hooks.json")
+		legacy := []byte(`{"kata":{"PreInvocation":[{"type":"command","command":"/opt/example/kata agent-hook contract antigravity","timeout":10}]}}`)
+		require.NoError(t, os.WriteFile(opts.ConfigPath, legacy, 0600))
+
+		inspect := opts
+		inspect.Contract = false
+		inspect.Attention = false
+		status, err := planExtraAgentHooks(inspect, true)
+		require.NoError(t, err)
+		require.False(t, status.CurrentContract)
+		require.False(t, status.CurrentAttentionStart)
+
+		plan, err := planExtraAgentHooks(opts, false)
+		require.NoError(t, err)
+		require.True(t, plan.Contract)
+		require.True(t, plan.AttentionStart)
+		_, err = publishNativeAgentHookPlan(plan)
+		require.NoError(t, err)
+
+		data, err := os.ReadFile(opts.ConfigPath)
+		require.NoError(t, err)
+		root, err := parseExtraJSON(data, true)
+		require.NoError(t, err)
+		require.Contains(t, root, "kata")
+		require.NotContains(t, root, "kata-2")
+		kataBlock := root["kata"].(map[string]any)
+		require.NotContains(t, kataBlock, "PreInvocation")
+		require.Len(t, kataBlock["SessionStart"].([]any), 2)
+	})
 }
 
 func TestMuseRepairsInactiveManagedContractsWithoutDuplication(t *testing.T) {

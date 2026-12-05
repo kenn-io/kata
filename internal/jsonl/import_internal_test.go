@@ -262,6 +262,37 @@ func TestKindOrderPlacesGitHubSyncAfterProjectAlias(t *testing.T) {
 	assert.Equal(t, kindOrder[KindIssueSyncStatus]+1, kindOrder[KindRecurrence])
 }
 
+func TestLegacyPendingClaimImportPreservesPossibleAcceptance(t *testing.T) {
+	for _, tc := range []struct {
+		version  int
+		data     jsontext.Value
+		accepted bool
+	}{
+		{56, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z","last_attempt_at":"2026-01-02T00:00:00Z","last_error":"refresh failed"}`), true},
+		{56, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z"}`), false},
+		{57, jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z","last_attempt_at":"2026-01-02T00:00:00Z","last_error":"refresh failed"}`), false},
+	} {
+		rec, err := toImportRecord(Envelope{Kind: KindPendingClaimRequest, Data: tc.data}, tc.version, "", nil)
+		require.NoError(t, err)
+		assert.Equal(t, tc.accepted, recordAs[db.PendingClaimRequestExport](t, rec).AcceptedUpstream)
+	}
+}
+
+func TestImportSetsAsidePreUpgradePendingClaims(t *testing.T) {
+	for _, version := range []int{40, 41, 57, db.CurrentSchemaVersion()} {
+		rec, err := toImportRecord(Envelope{Kind: KindPendingClaimRequest, Data: jsontext.Value(`{"requested_at":"2026-01-01T00:00:00Z"}`)}, version, "", nil)
+		require.NoError(t, err)
+		request := recordAs[db.PendingClaimRequestExport](t, rec)
+		if version < 58 {
+			require.NotNil(t, request.RejectedAt)
+			require.NotNil(t, request.LastAttemptAt)
+			require.Equal(t, "set aside at upgrade", *request.LastError)
+		} else {
+			require.Nil(t, request.RejectedAt)
+		}
+	}
+}
+
 func stringOf(s string, n int) string {
 	out := ""
 	for range n {

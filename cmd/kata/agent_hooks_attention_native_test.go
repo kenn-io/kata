@@ -368,6 +368,7 @@ func TestE2E_NativeAttentionRejectsWrongEventAndSubagent(t *testing.T) {
 func TestNativeAttentionLifecyclePayload(t *testing.T) {
 	cursorWorkspace := nativeAttentionTestWorkspace(t, "cursor")
 	copilotWorkspace := nativeAttentionTestWorkspace(t, "copilot")
+	antigravityWorkspace := nativeAttentionTestWorkspace(t, "antigravity")
 	unsupportedStopReasonWorkspace := nativeAttentionTestWorkspace(t, "unsupported-stop-reason")
 	for _, tc := range []struct {
 		name, target, mode, raw string
@@ -380,6 +381,13 @@ func TestNativeAttentionLifecyclePayload(t *testing.T) {
 		{"copilot start", "copilot", "start", nativeAttentionTestPayload(t, map[string]any{"sessionId": "one", "source": "resume", "cwd": copilotWorkspace}), true},
 		{"copilot end", "copilot", "end", nativeAttentionTestPayload(t, map[string]any{"sessionId": "one", "reason": "user_exit", "cwd": copilotWorkspace}), true},
 		{"copilot rejects unsupported stop reason", "copilot", "end", nativeAttentionTestPayload(t, map[string]any{"sessionId": "one", "stopReason": "end_turn", "cwd": unsupportedStopReasonWorkspace}), false},
+		{"antigravity start with hookEventName", "antigravity", "start", nativeAttentionTestPayload(t, map[string]any{"conversationId": "one", "hookEventName": "SessionStart", "workspacePaths": []string{antigravityWorkspace}, "cwd": antigravityWorkspace}), true},
+		{"antigravity start without hookEventName", "antigravity", "start", nativeAttentionTestPayload(t, map[string]any{"conversationId": "one", "workspacePaths": []string{antigravityWorkspace}}), true},
+		{"antigravity rejects PreInvocation", "antigravity", "start", nativeAttentionTestPayload(t, map[string]any{"conversationId": "one", "workspacePaths": []string{antigravityWorkspace}, "invocationNum": 0}), false},
+		{"antigravity rejects Stop", "antigravity", "start", nativeAttentionTestPayload(t, map[string]any{"conversationId": "one", "hookEventName": "Stop", "workspacePaths": []string{antigravityWorkspace}}), false},
+		{"antigravity rejects parentConversationId", "antigravity", "start", nativeAttentionTestPayload(t, map[string]any{"conversationId": "child", "parentConversationId": "parent", "hookEventName": "SessionStart", "workspacePaths": []string{antigravityWorkspace}}), false},
+		{"antigravity rejects mismatched rootConversationId", "antigravity", "start", nativeAttentionTestPayload(t, map[string]any{"conversationId": "child", "rootConversationId": "root", "hookEventName": "SessionStart", "workspacePaths": []string{antigravityWorkspace}}), false},
+		{"antigravity allows matching rootConversationId", "antigravity", "start", nativeAttentionTestPayload(t, map[string]any{"conversationId": "root", "rootConversationId": "root", "hookEventName": "SessionStart", "workspacePaths": []string{antigravityWorkspace}}), true},
 		{"claude rejects unsupported SessionEnd", "claude", "start", `{"session_id":"one","hook_event_name":"SessionEnd"}`, false},
 		{"grok rejects conflicting lifecycle fields", "grok", "end", `{"sessionId":"one","hookEventName":"SessionEnd","hook_event_name":"Stop"}`, false},
 	} {
@@ -392,4 +400,46 @@ func TestNativeAttentionLifecyclePayload(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestE2E_NativeAttentionAntigravitySubagentPreservesHandoff(t *testing.T) {
+	env, dir, pid := setupCLIWorkspace(t)
+	ref := createIssue(t, env, pid, "antigravity session work")
+	t.Setenv("KATA_REF", ref)
+	t.Setenv("KATA_SESSION_ID", "antigravity-launch-1")
+
+	invoke := func(conversationID string) {
+		t.Helper()
+		resetFlags(t)
+		payload := nativeAttentionTestPayload(t, map[string]any{
+			"hookEventName":  "SessionStart",
+			"conversationId": conversationID,
+			"workspacePaths": []string{dir},
+			"cwd":            dir,
+		})
+		out, stderr, err := executeAttentionAtDaemon(t, env, strings.NewReader(payload), "agent-hook", "attention-native", "antigravity", "start")
+		require.NoError(t, err)
+		require.Empty(t, out)
+		require.Empty(t, stderr)
+	}
+
+	invoke("root-conversation")
+	got, _ := attnMetaValue(t, env, pid, ref, attentionKey)
+	require.Equal(t, "ok", got)
+
+	runCLI(t, env, dir, "meta", "set", ref, attentionKey, "stuck")
+	beforeChild := attentionSnapshot(t, env, pid, ref)
+
+	// Subagents fire SessionStart with a new conversationId and no parent id
+	// inside the same host launch. They must not clobber an explicit handoff.
+	invoke("child-subagent-conversation")
+	afterChild := attentionSnapshot(t, env, pid, ref)
+	require.Equal(t, `"stuck"`, string(afterChild.Issue.Metadata[attentionKey]))
+	require.Equal(t, beforeChild.Issue.Revision, afterChild.Issue.Revision)
+
+	// A new launch establishes a fresh baseline.
+	t.Setenv("KATA_SESSION_ID", "antigravity-launch-2")
+	invoke("next-launch-conversation")
+	got, _ = attnMetaValue(t, env, pid, ref, attentionKey)
+	require.Equal(t, "ok", got)
 }

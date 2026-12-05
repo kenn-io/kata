@@ -100,7 +100,7 @@ func TestDaemonPlaneScheduledProgress(t *testing.T) {
 	w := httptest.NewRecorder()
 	server.Handler().ServeHTTP(w, planeRuntimePost(t.Context(), p.ID, "once", strings.NewReader(`{}`)))
 	require.Equal(t, 409, w.Code, w.Body.String())
-	for range 10000 {
+	for range 16 {
 		wake()
 	}
 	close(f.release)

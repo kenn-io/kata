@@ -135,7 +135,7 @@ func doPollEvents(
 		return out, nil
 	}
 
-	rows, nextCursor, scopedResetTo, err := readVisibleEvents(ctx, cfg.DB, afterID, projectID, 0, limit)
+	rows, nextCursor, scopedResetTo, err := readVisibleEventsWithScanLimit(ctx, cfg.DB, afterID, projectID, 0, limit, cfg.scopedPollScanLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,11 @@ func doPollEvents(
 
 // Resolve hub-local labels once per visible response batch, including SSE.
 func readVisibleEvents(ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit int) ([]db.Event, int64, int64, error) {
-	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, afterID, projectID, throughID, limit)
+	return readVisibleEventsWithScanLimit(ctx, store, afterID, projectID, throughID, limit, 0)
+}
+
+func readVisibleEventsWithScanLimit(ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit, scanBudget int) ([]db.Event, int64, int64, error) {
+	rows, next, reset, err := readVisibleEventsWithoutNames(ctx, store, afterID, projectID, throughID, limit, scanBudget)
 	if err != nil || len(rows) == 0 {
 		return rows, next, reset, err
 	}
@@ -172,7 +176,7 @@ func readVisibleEvents(ctx context.Context, store db.Storage, afterID, projectID
 }
 
 func readVisibleEventsWithoutNames(
-	ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit int,
+	ctx context.Context, store db.Storage, afterID, projectID, throughID int64, limit, scanBudget int,
 ) ([]db.Event, int64, int64, error) {
 	scope := issueScopeFromContext(ctx)
 	if scope == nil {
@@ -210,12 +214,15 @@ func readVisibleEventsWithoutNames(
 	// Count hidden rows against each scan budget. Polling returns a partial
 	// cursor; an exhausted SSE window resets to its captured high-water mark.
 	scanLimit := pollLimitMax
+	if scanBudget > 0 {
+		scanLimit = scanBudget
+	}
 	if throughID > 0 {
 		scanLimit = limit
 	}
 	scanned := 0
 	for len(visible) < limit && scanned < scanLimit {
-		batchLimit := min(pollLimitMax, max(limit-len(visible), 100), scanLimit-scanned)
+		batchLimit := min(scanLimit, max(limit-len(visible), 100), scanLimit-scanned)
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{
 			AfterID: cursor, ProjectID: scanProjectID, ThroughID: throughID, Limit: batchLimit,
 		})
@@ -767,9 +774,11 @@ func registerEventsStreamMethodGuards(mux *http.ServeMux) {
 // (2) cursor parse — 400 cursor_conflict if both header and ?after_id set;
 // (3) write SSE handshake bytes and flush; (4) subscribe to broadcaster;
 // (5) capture hwm = MaxEventID; (6) PurgeResetCheck — if hit, write reset
-// frame and return; (7) drain events (cursor, hwm] up to sseDrainCap+1;
-// (8) if drain hit cap+1, emit reset frame at hwm and return (stale-cap);
-// (9) write drained frames in id order; (10) live phase (Task 7).
+// frame and return; (7) if cursor > hwm, check the durable cursor head
+// (including reserved reset cursors) and emit a reset frame at head if cursor
+// is still ahead; (8) drain events (cursor, hwm] up to sseDrainCap+1;
+// (9) if drain hit cap+1, emit reset frame at hwm and return (stale-cap);
+// (10) write drained frames in id order; (11) live phase.
 //
 // Steps 4–6 are Subscribe-first / check-second so a purge that fires between
 // cursor parse and Subscribe lands on sub.Ch via the live channel; one
@@ -840,6 +849,19 @@ func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, 
 		_ = writeSSEFrame(w, flusher, resetFrameBytes(resetTo))
 		return
 	}
+	if cursor > hwm {
+		head, err := currentEventHead(ctx, cfg, hwm)
+		if err != nil {
+			return
+		}
+		if cursor > head {
+			if _, err := revalidateEventStreamAuthority(ctx, cfg.DB); err != nil {
+				return
+			}
+			_ = writeSSEFrame(w, flusher, resetFrameBytes(head))
+			return
+		}
+	}
 
 	// A project created between admission and the subscription has its
 	// lifecycle event inside this first window; re-read the project set so the
@@ -879,6 +901,26 @@ func runSSEStream(hctx huma.Context, cfg ServerConfig, cursor, projectID int64, 
 	advanceProjectAccessStreamCursor(ctx, lastSent)
 
 	runLivePhase(ctx, livePhaseDeps{w: w, flusher: flusher, cfg: cfg, ch: sub.Ch}, projectID, lastSent)
+}
+
+// currentEventHead returns the highest durable cursor this store has issued,
+// covering both retained events and reserved reset cursors. It runs only when
+// a client's cursor sits above MaxEventID (either after a purge with no newer
+// events or when the cursor is ahead of this daemon's history).
+func currentEventHead(ctx context.Context, cfg ServerConfig, hwm int64) (int64, error) {
+	head := hwm
+	if cfg.UIStore != nil {
+		uiCursor, err := cfg.UIStore.UIEventCursor(ctx)
+		if err != nil {
+			return 0, err
+		}
+		head = max(head, uiCursor)
+	}
+	resetHead, err := cfg.DB.PurgeResetCheck(ctx, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	return max(head, resetHead), nil
 }
 
 func parseSSECursor(in *eventsStreamInput) (int64, error) {

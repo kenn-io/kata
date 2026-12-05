@@ -876,9 +876,10 @@ func TestAdapterRecoversMissingAtUniqueTaskLimit(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Minute)
 	_, err := NewRunner(RunnerConfig{Store: s, Fetcher: f, Clock: func() time.Time { return at }}).RunOnce(ctx, b.ID)
 	require.NoError(t, err)
+	const taskLimit = 5
 	f.missing["task-1"] = f.data.Tasks[0]
 	f.data.Tasks = nil
-	for i := range maxTasks - 1 {
+	for i := range taskLimit - 1 {
 		f.data.Tasks = append(f.data.Tasks, Task{ID: fmt.Sprintf("active-%d", i), ProjectID: "project-1", Title: "Task", Status: new(0)})
 	}
 	f.data.Tasks = append(f.data.Tasks, f.data.Tasks[0])
@@ -886,17 +887,19 @@ func TestAdapterRecoversMissingAtUniqueTaskLimit(t *testing.T) {
 	current, claimed, err := s.ClaimIssueSyncBinding(ctx, b.ID, "ticktick", at, at.Add(-30*time.Minute))
 	require.NoError(t, err)
 	require.True(t, claimed)
-	prepared, err := NewAdapter(s, f).Prepare(ctx, current, at)
+	adapter := NewAdapter(s, f)
+	adapter.maxTasks = taskLimit
+	prepared, err := adapter.Prepare(ctx, current, at)
 	require.NoError(t, err)
-	require.Len(t, prepared.Batch.Items, maxTasks)
+	require.Len(t, prepared.Batch.Items, taskLimit)
 	require.Equal(t, []string{"task-1"}, f.reads)
 	cp, err := DecodeCheckpoint(prepared.Binding.Config)
 	require.NoError(t, err)
-	require.Len(t, cp.Versions, maxTasks)
+	require.Len(t, cp.Versions, taskLimit)
 	// A new unique task still exceeds the documented durable tracking limit.
 	f.data.Tasks[len(f.data.Tasks)-1] = Task{ID: "active-overflow", ProjectID: "project-1", Title: "Task", Status: new(0)}
-	_, err = NewAdapter(s, f).Prepare(ctx, prepared.Binding, at)
-	require.ErrorContains(t, err, "10000 tracked tasks")
+	_, err = adapter.Prepare(ctx, prepared.Binding, at)
+	require.ErrorContains(t, err, fmt.Sprintf("%d tracked tasks", taskLimit))
 	saved, err := s.IssueSyncBindingByID(ctx, b.ID)
 	require.NoError(t, err)
 	require.Equal(t, string(prepared.Binding.Config), string(saved.Config))

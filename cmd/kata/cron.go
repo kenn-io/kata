@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/api"
@@ -45,11 +46,12 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 		switch resource {
 		case "job":
 			group.Short = "manage recurring issue and adapter job definitions"
+			group.AddCommand(newCronOperationCmd(resource, "next"))
 			group.Long = "Manage shared jobs. Enabled notify jobs with a per-run parent issue are delivered by the owning daemon; other jobs require an external adapter."
 		case "workflow":
 			group.Long = "Manage reusable command or prompt steps. For issue stages with human approval, see docs/workflows/gated-workflows.md."
 		}
-		for _, action := range []string{"list", "show", "create", "update", "edit", "delete", "restore"} {
+		for _, action := range []string{"list", "show", "create", "update", "edit", "delete", "restore", "history"} {
 			group.AddCommand(newCronOperationCmd(resource, action))
 		}
 		if resource == "job" {
@@ -75,11 +77,14 @@ type cronCLIOptions struct {
 	includeDeleted                   bool
 	limit                            int64
 	beforeUID, jobUID                string
+	beforeEventUID                   string
+	diff                             bool
 	author                           *cronAuthorOptions
+	from                             string
 }
 
 func (o cronCLIOptions) mutation() bool {
-	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "edit"
+	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "history" && o.action != "edit" && o.action != "next"
 }
 func (o cronCLIOptions) definition() bool { return o.resource == "job" || o.resource == "workflow" }
 func newCronOperationCmd(resource, action string) *cobra.Command {
@@ -127,10 +132,20 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		options.author = &cronAuthorOptions{}
 		options.author.register(command)
 	}
+	if action == "history" {
+		command.Flags().Int64Var(&options.limit, "limit", 20, "maximum versions in one page (1-100)")
+		command.Flags().StringVar(&options.beforeEventUID, "before-event-uid", "", "next_before_event_uid for the next live page")
+		command.Flags().BoolVar(&options.diff, "diff", false, "compare name, definition and deletion state against the next older available version")
+	}
 	if resource == "run" && action == "list" {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
 		command.Flags().StringVar(&options.jobUID, "job-uid", "", "list only runs of this job")
+	}
+	if resource == "job" && action == "next" {
+		command.Short = "preview future occurrences of a saved job without changing it"
+		command.Flags().Int64Var(&options.limit, "count", 3, "number of future occurrences (1–100)")
+		command.Flags().StringVar(&options.from, "from", "", "RFC3339 lower bound (defaults to now)")
 	}
 	return command
 }
@@ -139,6 +154,9 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 func cronOperationHelp(resource, action string) (string, string) {
 	cmd := "kata cron " + resource + " " + action
 	switch resource + " " + action {
+	case "job next":
+		return `Preview future times from a saved job and its delivery progress.
+--from cannot rewind delivered progress. Adapter times are triggers and do not promise execution.`, "  " + cmd + " <job-uid> --count 3 --json\n  " + cmd + " <job-uid> --from 2026-11-08T12:00:00Z"
 	case "capabilities show":
 		return `Show whether the daemon supports shared cron and recurring child issues for
 this project (cron_v1 covers all cron features), plus its local execution policy.
@@ -148,6 +166,9 @@ admission before launching. Reads only; creates no cron state.`, "  kata cron ca
 		return `List the project's recorded runs, newest first. --job-uid lists one job's runs.
 For the next page, pass the response's next_before_uid as --before-uid.`,
 			"  " + cmd + " --json\n  " + cmd + " --job-uid <job-uid> --before-uid <run-uid> --json"
+	case "job history", "workflow history":
+		return "List locally retained " + resource + ` versions, newest first, with actor and time.
+A baseline has no known editor; history can be incomplete.`, "  " + cmd + " <" + resource + "-uid> --diff --json\n  " + cmd + " <" + resource + "-uid> --limit 20 --before-event-uid <event-uid> --json"
 	case "job inputs":
 		return "Show a job’s declared inputs, resolved values, and errors.", "  " + cmd + " <job-uid> --json"
 	case "run show":
@@ -243,7 +264,10 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if cmd.Flags().Changed("parent") && strings.TrimSpace(o.parent) == "" {
 		return cronCLIValidation("--parent must not be empty")
 	}
-	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID} {
+	if o.action == "next" && o.identity == "" {
+		return cronCLIValidation("cron identity must be a 26-character ULID")
+	}
+	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID, &o.beforeEventUID} {
 		if *value != "" {
 			normalized, err := normalizedCronCLIUID(*value)
 			if err != nil {
@@ -253,7 +277,18 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		}
 	}
 	if o.limit < 1 || o.limit > 100 {
+		if o.action == "next" {
+			return cronCLIValidation("count must be between 1 and 100")
+		}
 		return cronCLIValidation("limit must be between 1 and 100")
+	}
+	from := time.Now().UTC()
+	if o.action == "next" && cmd.Flags().Changed("from") {
+		var err error
+		from, err = time.Parse(time.RFC3339, o.from)
+		if err != nil {
+			return cronCLIValidation("from must be RFC3339")
+		}
 	}
 	var body []byte
 	if o.mutation() {
@@ -321,6 +356,13 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	}
 	if o.action == "edit" {
 		return o.edit(cmd.Context(), cmd, daemon, client, project.ID)
+	}
+	if o.action == "next" {
+		result, err := readCronNext(daemon, client, project.ID, o.identity, from, int(o.limit))
+		if err != nil {
+			return err
+		}
+		return emitCronNext(cmd, result)
 	}
 	raw, err := o.call(daemon, client, project.ID, body)
 	if err != nil {
@@ -660,6 +702,11 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 	switch {
 	case o.resource == "capabilities":
 		return o.callCapabilities(a, c, projectID)
+	case o.action == "history":
+		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionCronHistory, "cron definition history"); err != nil {
+			return nil, err
+		}
+		return o.callHistory(a.ctx, c, projectID)
 	case o.action == "list" || o.action == "show" || o.action == "inputs":
 		return o.callRead(a, c, projectID)
 	case o.action == "delete" || o.action == "restore":

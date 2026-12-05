@@ -33,10 +33,13 @@ aliases or filesystem paths.
 `GET /api/v1/embeddings/local` returns the configured provider, missing download
 bytes, Ollama availability, setup job, indexing progress, `can_change`, and
 `can_restart`. While the daemon keeps retrying after an indexing error,
-`indexing.failed` reports that error. Only daemon owners can see aggregate
-indexing counts, time estimates, and detailed setup errors; other viewers get
-progress and failure state without those details. Issue-scoped credentials can
-read this status.
+`indexing.failed` reports that error. Daemon administrators also see aggregate
+indexing counts, time estimates, and detailed setup errors. The provider's
+endpoint, model, and dimensions are shown to administrators and to the local
+owner of a read-only daemon. Issue-scoped credentials and remote daemon views
+get progress and failure state without provider details. For the built-in
+provider, `endpoint` is omitted until its local server is running; reading
+status does not start a server.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
@@ -139,6 +142,10 @@ checks the token against the project first, so a missing or archived project
 returns `403 auth_invalid` without the hint. `federation/relay:disconnect` is an
 exception: whenever the presented relay token matches, it revokes that token
 even in an archived project, and otherwise it returns `404 not_found`.
+
+When a spoke or relay forwards a lease action and the upstream rejects its
+credential with `401` or `403 auth_invalid`, the client receives
+`502 hub_credential_rejected`.
 
 ## Editing an issue safely
 
@@ -317,6 +324,8 @@ Guarded close requests check compatibility in the request itself rather than
 with a separate health probe. Whenever you send `Idempotency-Key` or `If-Match`,
 also send `retry_protocol: "close-v1"`. Current daemons require that marker, and
 older daemons reject the unknown field before the close can run.
+Choose a unique key for each close request. A receipt that carries
+`actor_subject` replays only for the same host principal subject.
 
 Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
@@ -406,6 +415,11 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.86.0` | Read locally retained cron job and workflow definition history. |
+| `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
+| `0.84.0` | Close events can include the host principal subject. |
+| `0.83.0` | Federation claim requests accept `queued_age_seconds` to account for time spent waiting to reach the hub. |
+| `0.82.0` | Federation `sync_retry` reports hub errors 500, 502, and 504, and sets `http_status` to 0 when the hub gives no answer. |
 | `0.81.0` | Federation polls return `409 federation_cursor_ahead` when the spoke's cursor is ahead of the hub's history. |
 | `0.80.0` | Daemon administrators can read and update the default time zone and backup schedule at `/api/v1/daemon/settings`; a save applies without a restart. The health response advertises `default_timezone` for clients creating repeats. |
 | `0.79.0` | Cron capabilities include the daemon-local replica execution policy. New ineligible run observations return `403 cron_execution_not_enabled`; existing-run updates and replicated ingest remain available. |
@@ -991,6 +1005,15 @@ If a snapshot request sends a matching `If-None-Match`, the daemon returns
 daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
+
+An `issue.closed` event includes `actor_subject` when an embedding host supplies
+a nonempty closing principal subject that is valid UTF-8 without NUL bytes.
+The field is absent for other principals, empty or invalid subjects, and older
+events. Issue-scoped readers do not receive it; project-scoped readers can read
+it in project history.
+Federation carries the payload to peers, so consumers must check
+the event's origin before treating the subject as an identity from their own
+host.
 
 The browser-session routes are deliberately outside the generated client
 contract. A fresh tab on a direct-loopback origin calls

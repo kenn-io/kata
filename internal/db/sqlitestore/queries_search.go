@@ -110,12 +110,16 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	var issueCount int
 	var eligibleIDs []int64
 	var searchQ readQuerier = d
+	largeStoreThreshold := d.lookalikeLargeStoreThreshold
+	if largeStoreThreshold <= 0 {
+		largeStoreThreshold = 5_000
+	}
 	if r.mode == searchAny && r.params.TitleQuery != "" && strings.IndexFunc(r.params.TitleQuery, func(r rune) bool { return r > unicode.MaxASCII }) < 0 {
-		if err := d.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM issues LIMIT 5000)`).Scan(&issueCount); err != nil {
+		if err := d.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM issues LIMIT ?)`, largeStoreThreshold).Scan(&issueCount); err != nil {
 			return nil, err
 		}
 	}
-	if issueCount == 5_000 {
+	if issueCount == largeStoreThreshold {
 		titleMatch, common, err := d.lookalikeMatch(ctx, r.params.TitleQuery)
 		if err != nil {
 			return nil, err

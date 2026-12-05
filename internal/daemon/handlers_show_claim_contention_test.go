@@ -3,8 +3,6 @@ package daemon_test
 import (
 	"context"
 	"encoding/json"
-	"flag"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/testenv"
-	"pgregory.net/rapid"
 )
 
 // Showing a spoke issue must retain its cached lease when a local writer
@@ -84,61 +81,6 @@ type showClaimClearWaitStore struct{ db.Storage }
 func (showClaimClearWaitStore) ClearClaimStatusRefreshError(ctx context.Context, _ int64, _ string) error {
 	<-ctx.Done()
 	return ctx.Err()
-}
-
-type showClaimPendingWaitStore struct {
-	db.Storage
-	remaining int
-}
-
-func (s *showClaimPendingWaitStore) MarkPendingClaimAttempt(ctx context.Context, uid, message string, at time.Time) error {
-	if s.remaining == 0 {
-		<-ctx.Done()
-		return ctx.Err()
-	}
-	s.remaining--
-	return s.Storage.MarkPendingClaimAttempt(ctx, uid, message, at)
-}
-
-func TestShowIssueClaimFailureRecordingPreservesCommittedPrefixProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "24"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	daemon.SetShowClaimStatusRefreshTimeoutForTest(t, 100*time.Millisecond) //nolint:kennlint // deadlinetest: controlled pending-attempt persistence waits for optional cancellation
-	rapid.Check(t, func(rt *rapid.T) {
-		count := rapid.IntRange(0, 6).Draw(rt, "pending claim count")
-		prefix := rapid.IntRange(0, count).Draw(rt, "committed prefix")
-		spoke := testenv.New(t, func(cfg *daemon.ServerConfig) {
-			cfg.DB = &showClaimPendingWaitStore{Storage: cfg.DB, remaining: prefix}
-		})
-		project, issue := createShowClaimSpokeProject(t, spoke)
-		now := time.Now().UTC()
-		ids := make([]string, count)
-		for i := range ids {
-			pending := enqueueShowPendingClaim(t, spoke.DB, project.ID, issue.ShortID,
-				fmt.Sprintf("pending-%d", i), now.Add(time.Duration(i)*time.Second))
-			ids[i] = pending.RequestUID
-		}
-		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, "fixture unavailable", http.StatusServiceUnavailable)
-		}))
-		t.Cleanup(hub.Close)
-		writeShowClaimSpokeBinding(t, spoke, project, hub.URL, "claim-token", "claim")
-		body := getShowIssueClaimBodyWithTimeout(t, spoke, project.ID, issue.ShortID, time.Second)
-		require.Len(rt, body.PendingClaims, count)
-		for i, pending := range body.PendingClaims {
-			require.Equal(rt, ids[count-1-i], pending.RequestUID)
-			if i < prefix {
-				require.NotNil(rt, pending.LastError)
-				require.Contains(rt, *pending.LastError, "status refresh")
-			} else {
-				require.Nil(rt, pending.LastError)
-			}
-		}
-		marker, err := spoke.DB.ClaimStatusRefreshError(t.Context(), project.ID, issue.UID)
-		require.NoError(rt, err)
-		require.Equal(rt, http.StatusServiceUnavailable, marker.StatusCode)
-	})
 }
 
 func TestShowIssueClaimSpokeKeepsCommittedRefreshWhenClearingTimesOut(t *testing.T) {

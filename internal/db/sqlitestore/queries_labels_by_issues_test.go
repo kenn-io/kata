@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 // TestLabelsByIssues_EmptyInput_ReturnsEmptyMap verifies the
@@ -84,8 +85,9 @@ func TestLabelsByIssues_MultiIssue_HappyPath(t *testing.T) {
 func TestLabelsByIssues_LargeBatch_ChunksUnderSQLiteLimit(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
+	sqlitestore.SetLabelsByIssuesChunkSizeForTest(d, 3)
 
-	const n = 1500
+	const n = 8
 	ids := make([]int64, 0, n)
 	for range n {
 		issue := makeIssueWithLabels(t, ctx, d, p.ID, "i", "tester", "bug")
@@ -93,7 +95,7 @@ func TestLabelsByIssues_LargeBatch_ChunksUnderSQLiteLimit(t *testing.T) {
 	}
 
 	got, err := d.LabelsByIssues(ctx, p.ID, ids)
-	require.NoError(t, err, "1500-issue batch must not exceed SQLite parameter limit")
+	require.NoError(t, err, "multi-chunk issue batch must succeed across chunk boundaries")
 	assert.Len(t, got, n, "every issue's labels must be returned, regardless of chunking")
 	for _, id := range ids {
 		assert.Equal(t, []string{"bug"}, got[id])

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -161,7 +162,7 @@ func TestAgentSetupNoDetectedAgent(t *testing.T) {
 	isolateAgentHookHomes(t)
 	t.Setenv("PATH", t.TempDir())
 	_, _, err := executeAgentHook(t, unreadableHookInput{}, "agent", "setup", "--check")
-	require.ErrorContains(t, err, "no supported agent found; install Claude Code or Codex, or name an agent")
+	require.ErrorContains(t, err, "no supported agent found")
 }
 
 func TestAgentSetupUnknownAgentDoesNotInstall(t *testing.T) {
@@ -193,10 +194,11 @@ func TestAgentSetupCodexTrustAndDeadlines(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(status.State), status.Reason)
 	t.Setenv("KATA_TEST_CODEX_AGENT", "hang")
-	start := time.Now()
-	status, err = checkAgentSetup(t.Context(), "codex")
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	status, err = checkAgentSetup(ctx, "codex")
 	require.NoError(t, err)
-	require.Less(t, time.Since(start), 8*time.Second)
+	require.NoError(t, ctx.Err(), "codex probe must enforce its own deadline before the caller timeout")
 	require.Contains(t, status.Reason, "deadline exceeded")
 }
 

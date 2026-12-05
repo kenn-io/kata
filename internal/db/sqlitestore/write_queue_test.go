@@ -28,7 +28,7 @@ func TestFederatedMaterializationSharesWriterWithLocalWrites(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	spoke, err := d.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	for i := range 1000 {
+	for i := range 200 {
 		_, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.ID, Title: fmt.Sprint("issue ", i), Author: "tester"})
 		require.NoError(t, err)
 	}

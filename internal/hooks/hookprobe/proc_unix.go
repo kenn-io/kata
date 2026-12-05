@@ -18,14 +18,18 @@ import (
 // normally" because neither the parent nor the child terminates on
 // SIGTERM. Used by the runner test suite to verify Setpgid + group
 // SIGKILL escalation.
-func spawnOrphanAndExit(d time.Duration) {
+func spawnOrphanAndExit(d time.Duration, readyAddr string) {
 	exe, err := os.Executable()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	args := []string{"term-ignore", d.String()}
+	if readyAddr != "" {
+		args = append(args, readyAddr)
+	}
 	// Re-exec ourselves; exe path is from os.Executable, not user input.
-	cmd := exec.Command(exe, "term-ignore", d.String()) //nolint:gosec,noctx // self-exec for orphan-spawn test helper; the child must outlive this process
+	cmd := exec.Command(exe, args...) //nolint:gosec,noctx // self-exec for orphan-spawn test helper; the child must outlive this process
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: false}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

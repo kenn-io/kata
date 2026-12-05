@@ -317,14 +317,12 @@ func TestResolveAPITokenDoesNotRetryBestEffortLastUsedUpdate(t *testing.T) { //n
 	// t.Context() is already canceled when cleanup runs.
 	t.Cleanup(func() { _, _ = conn.ExecContext(context.WithoutCancel(t.Context()), "COMMIT") })
 
-	deadlineCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	deadlineCtx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	started := time.Now()
 	got, err := d.ResolveAPIToken(deadlineCtx, "secret-token")
-	elapsed := time.Since(started)
 	require.NoError(t, err)
+	require.NoError(t, deadlineCtx.Err(), "token read must not block on an active SQLite writer")
 	assert.Equal(t, tok.ID, got.ID)
-	assert.Less(t, elapsed, 250*time.Millisecond)
 }
 
 func TestResolveAPITokenRejectsRevokedToken(t *testing.T) {

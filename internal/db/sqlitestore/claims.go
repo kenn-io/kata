@@ -358,7 +358,14 @@ func (d *Store) EnqueuePendingClaim(ctx context.Context, p db.PendingClaimParams
 		}
 		out, err = activePendingClaimRequestForPrincipalTx(ctx, conn, issue.UID, p.Principal)
 		if err == nil {
-			return nil
+			if !db.PendingClaimExpired(out, now) {
+				return nil
+			}
+			stamp := now.UTC().Format(sqliteTimeFormat)
+			if _, err := conn.ExecContext(ctx, `UPDATE pending_claim_requests SET rejected_at = ?, last_attempt_at = ?, last_error = ? WHERE request_uid = ?`, stamp, stamp, "set aside: waited past limit", out.RequestUID); err != nil {
+				return err
+			}
+			err = db.ErrNotFound
 		}
 		if !errors.Is(err, db.ErrNotFound) {
 			return err
@@ -375,7 +382,7 @@ func (d *Store) EnqueuePendingClaim(ctx context.Context, p db.PendingClaimParams
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			requestUID, issue.ProjectID, issue.ID, issue.UID, p.Principal.Holder,
 			p.Principal.HolderInstanceUID, p.Principal.ClientKind, p.ClaimKind, ttlSeconds,
-			p.Purpose, now.UTC().Format(sqliteTimeFormat))
+			p.Purpose, now.Add(-p.QueuedAge).UTC().Format(sqliteTimeFormat))
 		if err != nil {
 			return fmt.Errorf("insert pending claim request: %w", err)
 		}
@@ -531,6 +538,15 @@ func (d *Store) ListPendingClaimRequestsForIssue(
 
 // MarkPendingClaimAttempt records a retry attempt and latest retry error.
 func (d *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time) error {
+	return d.markPendingClaimAttempt(ctx, requestUID, lastError, now, false)
+}
+
+// MarkPendingClaimAccepted records that the hub accepted a pending request.
+func (d *Store) MarkPendingClaimAccepted(ctx context.Context, requestUID, lastError string, now time.Time) error {
+	return d.markPendingClaimAttempt(ctx, requestUID, lastError, now, true)
+}
+
+func (d *Store) markPendingClaimAttempt(ctx context.Context, requestUID, lastError string, now time.Time, accepted bool) error {
 	requestUID = strings.TrimSpace(requestUID)
 	if requestUID == "" {
 		return db.ErrNotFound
@@ -539,9 +555,9 @@ func (d *Store) MarkPendingClaimAttempt(ctx context.Context, requestUID, lastErr
 	return d.withImmediateClaimTx(ctx, func(conn *sql.Conn) error {
 		res, err := conn.ExecContext(ctx, `
 			UPDATE pending_claim_requests
-			   SET last_attempt_at = ?, last_error = ?
+			   SET last_attempt_at = ?, last_error = ?, accepted_upstream = accepted_upstream OR ?
 			 WHERE request_uid = ? AND rejected_at IS NULL AND resolved_at IS NULL`,
-			stamp, lastError, requestUID)
+			stamp, lastError, accepted, requestUID)
 		if err != nil {
 			return fmt.Errorf("mark pending claim attempt: %w", err)
 		}
@@ -1793,7 +1809,7 @@ func claimByIDTx(ctx context.Context, tx claimStore, id int64) (db.IssueClaim, e
 
 const pendingClaimRequestSelect = `SELECT id, request_uid, project_id, issue_id, issue_uid,
        holder, holder_instance_uid, client_kind, claim_kind, ttl_seconds, purpose, requested_at,
-       last_attempt_at, last_error, rejected_at, resolved_at
+       last_attempt_at, last_error, rejected_at, resolved_at, accepted_upstream
   FROM pending_claim_requests`
 
 func pendingClaimRequestByIDTx(ctx context.Context, tx claimStore, id int64) (db.PendingClaimRequest, error) {
@@ -1981,7 +1997,7 @@ func scanPendingClaimRequest(r rowScanner) (db.PendingClaimRequest, error) {
 	)
 	err := r.Scan(&p.ID, &p.RequestUID, &p.ProjectID, &p.IssueID, &p.IssueUID,
 		&p.Holder, &p.HolderInstanceUID, &p.ClientKind, &p.ClaimKind, &ttlSeconds,
-		&p.Purpose, &p.RequestedAt, &lastAttemptAt, &lastError, &rejectedAt, &resolvedAt)
+		&p.Purpose, &p.RequestedAt, &lastAttemptAt, &lastError, &rejectedAt, &resolvedAt, &p.AcceptedUpstream)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.PendingClaimRequest{}, db.ErrNotFound
 	}
@@ -2075,4 +2091,14 @@ func (d *Store) CountPendingClaims(ctx context.Context, projectID int64) (int64,
 		return 0, fmt.Errorf("count pending claims: %w", err)
 	}
 	return count, nil
+}
+
+// ClaimCleanupRequests lists rejected claims whose issues need rebuilding.
+func (d *Store) ClaimCleanupRequests(ctx context.Context, projectID int64) ([]string, error) {
+	return db.ClaimCleanupRequests(ctx, d, projectID)
+}
+
+// FinishClaimCleanup acknowledges the requests included in a rebuild.
+func (d *Store) FinishClaimCleanup(ctx context.Context, requests []string) error {
+	return db.FinishClaimCleanup(ctx, d, requests)
 }

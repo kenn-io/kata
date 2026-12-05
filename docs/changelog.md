@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,13 +9,20 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
-- Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
+- Inspect locally retained cron job and workflow versions with the CLI or HTTP API, and compare adjacent versions with the CLI.
+- One-shot `kata events` now includes the follow-up `--after <reset_after_id>`
+  command when a cursor predates a purge or scope reset: human output prints the
+  command, `--agent` appends `next="..."`, and `--json` adds a `reset_required`
+  entry to `hints` with `message` and `next`. `kata events --help` and
+  `kata quickstart` now state that `reset_required` returns no events.
 - List, upload, save, and unlink an issue's attachments in `kata tui` when the daemon offers attachments: press `U` to attach a file, and `w` or `delete` on a focused attachment to save or unlink it. See [attachments in the TUI](guide/attachments.md#use-attachments-in-kata-tui).
 
 ## 0.25.0
-<small>2026-12-02</small>
+<small>2026-12-04</small>
 
+- `kata events --tail` and `GET /api/v1/events/stream` now emit `sync.reset_required` with the daemon's current head when given a cursor past the head, so streaming clients recover and keep receiving new events after a daemon reset or restore.
+- Federation resumes syncing after PostgreSQL stops refusing its runner lock, without a daemon restart. Failed attempts are logged and retry at intervals of up to one minute.
+- Preview native `agent-hook install` and `uninstall` with `--dry` before changing hook files.
 - Use Kata MCP tools with clients that reject periods in tool names, including
   Antigravity. Tool names now use underscores, such as `kata_search`; update
   scripts, saved instructions, and client allowlists or blocklists that name
@@ -33,6 +40,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   fresh run before launch; existing-run updates and replicated ingest continue.
   `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
   See the [adapter contract](reference/cron.md#adapter-responsibilities).
+- Preview a saved job’s next times with `kata cron job next`. `Local` times display in UTC; adapter cron schedules with `Local` or no timezone are unavailable. See [Cron](reference/cron.md#preview-saved-jobs).
 
 - Receive hub updates on a direct spoke while its pending push waits for a hub upgrade or an operator to retry a quarantined batch.
 
@@ -46,6 +54,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Send a [request without replacing one](reference/cli.md#teammate-requests) the recipient still holds with `kata notify --no-replace`, and clear a request only while its stored `from` field is a given actor with `kata notify --clear --if-from <actor>`. `--no-replace` does not combine with `--broadcast` or `--clear`; `--if-from` needs `--clear`, compares the stored `from` and does not verify who wrote the request, and a plain `--clear` still clears unconditionally. If no visible request has a matching stored `from`, or the request changes before the clear, the request is left unchanged. `--no-replace` needs a daemon on API 0.78.0 or newer.
 
 - Declare and resolve typed cron job inputs through a paired CLI or the HTTP API on daemon API 0.76.0 or newer. See [declared inputs](reference/cron.md#declared-inputs).
+
+- Operate cron across a company hub, personal hubs and multiple adapter
+  runtimes with the [team operations guide](operations/cron-teams.md).
 
 - Say why you delete an issue with `kata delete --reason <text>`. The reason
   is recorded on the `issue.soft_deleted` event, so the deleted issue's

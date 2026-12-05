@@ -33,12 +33,15 @@ func TestExternalShowMarkdownRendererTimeoutBoundsInheritedDescendantStdout(t *t
 	pid := waitForWindowsHelperPID(t, renderer.argv[len(renderer.argv)-1])
 	t.Cleanup(func() { killWindowsHelper(pid) })
 
-	started := time.Now()
-	err := <-errCh
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	// The descendant holds stdout open forever; the assertion only needs to
+	// The descendant holds stdout open forever; the select only needs to
 	// prove the pipe wait is bounded, not tightly timed.
-	require.Less(t, time.Since(started), 10*time.Second)
+	var err error
+	select {
+	case err = <-errCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("renderer did not return within 10s, suggests inherited descendant stdout blocked pipe wait")
+	}
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestExternalShowMarkdownRendererCancellationBoundsInheritedDescendantStdout(t *testing.T) {
@@ -57,13 +60,16 @@ func TestExternalShowMarkdownRendererCancellationBoundsInheritedDescendantStdout
 	pid := waitForWindowsHelperPID(t, renderer.argv[len(renderer.argv)-1])
 	t.Cleanup(func() { killWindowsHelper(pid) })
 
-	started := time.Now()
 	cancel()
-	err := <-errCh
-	require.ErrorIs(t, err, context.Canceled)
-	// The descendant holds stdout open forever; the assertion only needs to
+	// The descendant holds stdout open forever; the select only needs to
 	// prove the pipe wait is bounded, not tightly timed.
-	require.Less(t, time.Since(started), 10*time.Second)
+	var err error
+	select {
+	case err = <-errCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("renderer did not return within 10s, suggests inherited descendant stdout blocked pipe wait")
+	}
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func waitForWindowsHelperPID(t *testing.T, readyPath string) int {

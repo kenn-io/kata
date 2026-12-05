@@ -10,6 +10,93 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// RunFederationClaimCleanupUpdatesSnapshot checks when claim cleanup advances the UI snapshot cursor.
+func RunFederationClaimCleanupUpdatesSnapshot(t *testing.T, store db.Storage) {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "claim-cleanup")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Pending", Author: "member"})
+	require.NoError(t, err)
+	pending, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+		ProjectID: project.ID, IssueRef: issue.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "member", ClientKind: "cli"},
+		ClaimKind: "hard", Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 42, HubProjectUID: project.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, project.ID, 1, 0))
+	ui := store.(db.UIStore)
+	before, err := ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	require.NoError(t, store.RejectPendingClaim(ctx, pending.RequestUID, "denied", time.Now().UTC()))
+	applyCtx, capture := db.WithFederationMoveResetCapture(ctx)
+	require.NoError(t, store.MaterializeFederatedProject(applyCtx, project.ID))
+	_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	after, err := ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	require.Greater(t, after, before)
+	require.Len(t, capture.Resets, 1)
+	require.Equal(t, project.ID, capture.Resets[0].ProjectID)
+	require.Equal(t, after, capture.Resets[0].EventID)
+
+	retained, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "With history", Author: "member"})
+	require.NoError(t, err)
+	request, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{
+		ProjectID: project.ID, IssueRef: retained.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "member", ClientKind: "cli"},
+		ClaimKind: "hard", Now: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.RejectPendingClaim(ctx, request.RequestUID, "denied", time.Now().UTC()))
+	before, err = ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	applyCtx, capture = db.WithFederationMoveResetCapture(ctx)
+	require.NoError(t, store.MaterializeFederatedProject(applyCtx, project.ID))
+	_, err = store.IssueByUID(ctx, retained.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	after, err = ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Empty(t, capture.Resets)
+
+	otherProject, err := store.CreateProject(ctx, "other-claim")
+	require.NoError(t, err)
+	shared, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: otherProject.ID, Title: "Shared", Author: "member"})
+	require.NoError(t, err)
+	params := db.PendingClaimParams{
+		ProjectID: otherProject.ID, IssueRef: shared.UID,
+		Principal: db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "member", ClientKind: "cli"},
+		ClaimKind: "hard", Now: time.Now().UTC(),
+	}
+	first, err := store.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	params.Principal.Holder = "other"
+	_, err = store.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID: otherProject.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+		HubProjectID: 42, HubProjectUID: otherProject.UID, ReplayHorizonEventID: 1, Actor: "member", Enabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, store.ResetFederatedProject(ctx, otherProject.ID, 1, 0))
+	require.NoError(t, store.RejectPendingClaim(ctx, first.RequestUID, "denied", time.Now().UTC()))
+	before, err = ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	applyCtx, capture = db.WithFederationMoveResetCapture(ctx)
+	require.NoError(t, store.MaterializeFederatedProject(applyCtx, otherProject.ID))
+	_, err = store.IssueByUID(ctx, shared.UID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	after, err = ui.UIEventCursor(ctx)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Empty(t, capture.Resets)
+}
+
 // RunFederationResetIgnoresRejectedPendingClaims verifies terminal claim
 // requests no longer block lifecycle cleanup after they stop awaiting a hub.
 func RunFederationResetIgnoresRejectedPendingClaims(t *testing.T, store db.Storage) {

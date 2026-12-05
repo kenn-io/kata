@@ -42,6 +42,7 @@ func TestReadUISnapshotPastPostgresParameterLimit(t *testing.T) {
 		FromIssueID: source.ID, ToIssueID: neighbor.ID, Type: "blocks", Author: "user-a",
 	})
 	require.NoError(t, err)
+	//nolint:kennlint // benchtest: exceeds PostgreSQL's 65535 wire-protocol parameter cap (32768 issues x 2 allowlist bindings).
 	_, err = store.ExecContext(ctx, `
 		INSERT INTO issues (uid, project_id, short_id, title, author)
 		SELECT lpad(n::text, 26, '0'), $1, lpad(n::text, 8, '0'), 'Filler issue', 'user-a'

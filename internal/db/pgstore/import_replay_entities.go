@@ -353,14 +353,14 @@ func pgReplayPendingClaim(
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO pending_claim_requests(
 id,request_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,
-claim_kind,ttl_seconds,purpose,requested_at,last_attempt_at,last_error,rejected_at,resolved_at
+claim_kind,ttl_seconds,purpose,requested_at,last_attempt_at,last_error,rejected_at,resolved_at,accepted_upstream
 ) OVERRIDING SYSTEM VALUE VALUES(
 $1,$2,$3,$4,COALESCE(NULLIF($5,''),(SELECT uid FROM issues WHERE id=$4)),
-$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
+$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17
 )`, request.ID, request.RequestUID, request.ProjectID, request.IssueID, request.IssueUID,
 		request.Holder, request.HolderInstanceUID, request.ClientKind, request.ClaimKind,
 		request.TTLSeconds, request.Purpose, request.RequestedAt, request.LastAttemptAt,
-		request.LastError, request.RejectedAt, request.ResolvedAt)
+		request.LastError, request.RejectedAt, request.ResolvedAt, request.AcceptedUpstream)
 	return pgReplayError(db.ImportKindPendingClaimRequest, err)
 }
 

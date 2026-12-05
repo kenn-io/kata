@@ -1,0 +1,20 @@
+version: "2"
+run:
+  tests: false
+linters:
+  default: none
+  enable:
+    - nilaway
+  settings:
+    custom:
+      nilaway:
+        type: module
+        description: Static analysis tool to detect potential nil panics in Go code.
+        original-url: go.uber.org/nilaway
+        settings:
+          include-pkgs: go.kenn.io/kata
+          exclude-pkgs: go.kenn.io/kata/web/node_modules
+issues:
+  # Report every finding, as the standalone nilaway command did.
+  max-issues-per-linter: 0
+  max-same-issues: 0

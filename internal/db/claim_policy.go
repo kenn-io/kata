@@ -15,6 +15,30 @@ const (
 	MaxTimedClaimTTL = 24 * time.Hour
 )
 
+// PendingClaimExpired reports whether a queued request has waited too long.
+func PendingClaimExpired(pending PendingClaimRequest, now time.Time) bool {
+	var ttl time.Duration
+	if pending.TTLSeconds != nil {
+		ttl = time.Duration(*pending.TTLSeconds) * time.Second
+	}
+	age := now.Sub(pending.RequestedAt)
+	return pending.ClaimKind == "hard" && age > 24*time.Hour || pending.ClaimKind == "timed" && ttl > 0 && age >= ttl
+}
+
+// ClaimReceivedAge clamps an incoming queued request's age.
+func ClaimReceivedAge(seconds int64) time.Duration {
+	seconds = min(max(seconds, 0), int64(24*60*60+1))
+	return time.Duration(seconds) * time.Second
+}
+
+// ClaimAgeSeconds rounds queued age down to whole seconds.
+func ClaimAgeSeconds(age time.Duration) int64 {
+	if age <= 0 {
+		return 0
+	}
+	return int64(min(age, 24*time.Hour+time.Second) / time.Second)
+}
+
 // ClaimNow normalizes an optional caller timestamp for claim arbitration.
 func ClaimNow(now time.Time) time.Time {
 	if now.IsZero() {

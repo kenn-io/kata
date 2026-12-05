@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-03
+last_edited: 2026-12-04
 ---
 
 # CLI reference
@@ -1917,6 +1917,18 @@ kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...
 kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
+When `--after` predates a purge or scope reset, one-shot `kata events` sets
+`reset_required`, returns no events, and advances `next_after_id` to
+`reset_after_id`. Reload current state, then run the follow-up command with
+`--after <reset_after_id>`. Human output prints that command, `--agent` appends
+`next="..."` to the `OK events` line, and `--json` adds a `reset_required`
+entry to `hints` with `message` and `next`. Each follow-up command keeps your
+scope, output, and `--limit` flags and omits `--as`.
+
+`kata events --tail` follows live events over SSE. When `--last-event-id` falls
+behind a purge or sits past the daemon's current head, the stream emits a reset
+signal with `reset_after_id` and reconnects from that cursor.
+
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
 close discipline and find lazy or duplicate closes.
 
@@ -2326,6 +2338,12 @@ closed or deleted also shows none, because the daemon delivers only while the
 parent is open. A native job whose parent or progress cannot be read shows
 **unavailable**. Kata reads an adapter cron expression in its own `TZ=` or
 `CRON_TZ=` zone when it has one, and an `@every` expression shows no time.
+
+Adapter cron previews are **unavailable** when the effective timezone is
+`Local` or unspecified because the adapter's execution timezone is unknown. An
+embedded timezone directive takes precedence.
+
+See [Cron](cron.md#preview-saved-jobs) for timezone rules and preview availability.
 
 | Key | Cron lists and details |
 | --- | --- |
@@ -2777,7 +2795,8 @@ and revoke the token during teardown.
 
 `kata cron` stores shared jobs, workflows, and independent attributed run
 evidence. Its commands return JSON, while external adapters schedule and launch
-their own work. See [Cron](cron.md) for bounded documents and retry semantics.
+their own work. See [Cron](cron.md) for bounded documents, retry semantics, and
+[saved job previews](cron.md#preview-saved-jobs).
 For common native child jobs and adapter prompt jobs, use
 [typed creation flags](cron.md#create-with-typed-flags) instead of a JSON file.
 You must supply explicit `--enabled`, `--catchup`, `--overlap`, schedule, and
@@ -2789,8 +2808,11 @@ kata cron job create --uid <job-uid> --file job.json --json
 kata cron job list [--include-deleted] --json
 kata cron job show <job-uid> --json
 kata cron job inputs <job-uid> --json
+kata cron job next <job-uid> --count 5 --json
 kata cron job edit <job-uid>
 kata cron workflow edit <workflow-uid>
+kata cron job history <job-uid> [--diff] [--limit 20] [--before-event-uid <event-uid>] --json
+kata cron workflow history <workflow-uid> [--diff] [--limit 20] [--before-event-uid <event-uid>] --json
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
 kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 kata cron job restore <job-uid> --expected-event-uid <event-uid> --json

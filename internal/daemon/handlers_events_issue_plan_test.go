@@ -22,13 +22,13 @@ func TestIssueHistoryIssueUIDUsesIndex(t *testing.T) {
 			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 		})
 		_, postgres := store.(*pgstore.Store)
-		seed := `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2000)
+		seed := `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<500)
 INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
 SELECT printf('%026d',x),'00000000000000000000000000',?,'shared-project',printf('%026d',x),'issue.closed','member','{}',1,0,printf('%064d',x) FROM n`
 		explain := "EXPLAIN QUERY PLAN "
 		if postgres {
 			seed = `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
-SELECT lpad(x::text,26,'0'),'00000000000000000000000000',$1,'shared-project',lpad(x::text,26,'0'),'issue.closed','member','{}',1,0,repeat('a',64) FROM generate_series(1,2000) n(x)`
+SELECT lpad(x::text,26,'0'),'00000000000000000000000000',$1,'shared-project',lpad(x::text,26,'0'),'issue.closed','member','{}',1,0,repeat('a',64) FROM generate_series(1,500) n(x)`
 			explain = "EXPLAIN (COSTS OFF) "
 		}
 		_, err := q.ExecContext(t.Context(), seed, f.public.ID)

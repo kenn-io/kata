@@ -19,14 +19,22 @@ import (
 
 // Adapter stages complete validated observations before guarded native imports.
 type Adapter struct {
-	store   db.Storage
-	fetcher Fetcher
-	now     func() time.Time
+	store    db.Storage
+	fetcher  Fetcher
+	now      func() time.Time
+	maxTasks int
 }
 
 // NewAdapter connects scoped observations to durable shared sync storage.
 func NewAdapter(store db.Storage, fetcher Fetcher) *Adapter {
 	return &Adapter{store: store, fetcher: fetcher, now: time.Now}
+}
+
+func (a *Adapter) taskLimit() int {
+	if a.maxTasks > 0 {
+		return a.maxTasks
+	}
+	return maxTasks
 }
 
 // Provider names this adapter for binding selection.
@@ -55,7 +63,7 @@ func (a *Adapter) Prepare(ctx context.Context, b db.IssueSyncBinding, started ti
 	if err != nil {
 		return p, err
 	}
-	cp, err := DecodeCheckpoint(b.Config)
+	cp, err := decodeCheckpointWithLimit(b.Config, a.taskLimit())
 	if err != nil {
 		return p, err
 	}
@@ -86,7 +94,7 @@ func (a *Adapter) Prepare(ctx context.Context, b db.IssueSyncBinding, started ti
 	if err = a.seedReturningTasks(ctx, b, data, &cp); err != nil {
 		return p, err
 	}
-	batch, next, err := BuildImportBatch(c, data, cp, observedAt)
+	batch, next, err := buildImportBatchWithLimit(c, data, cp, observedAt, a.taskLimit())
 	if err != nil {
 		return p, err
 	}

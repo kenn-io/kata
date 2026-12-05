@@ -91,11 +91,12 @@ func TestExternalShowMarkdownRendererTimesOutPerInvocation(t *testing.T) {
 	renderer := helperRenderer(t, "wait")
 	renderer.timeout = 50 * time.Millisecond //nolint:kennlint // deadlinetest: the helper waits indefinitely; per-invocation deadline expiry is the asserted result
 
-	started := time.Now()
-	_, err := renderer.Render(t.Context(), markdownDescription, "body", 80)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err := renderer.Render(ctx, markdownDescription, "body", 80)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Less(t, time.Since(started), time.Second)
+	require.NoError(t, ctx.Err(), "renderer timeout must expire before the caller deadline")
 }
 
 func TestExternalShowMarkdownRendererPreservesParentCancellation(t *testing.T) {

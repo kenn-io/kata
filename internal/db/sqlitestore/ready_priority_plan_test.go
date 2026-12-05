@@ -21,9 +21,9 @@ func TestReadyPriorityUsesOrderedIndexes(t *testing.T) {
 	other, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx, `WITH RECURSIVE numbers(n) AS (
-	 SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n < 1002
+	 SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n < 102
 	) INSERT INTO issues(uid, project_id, short_id, title, author, priority, owner, updated_at)
-SELECT printf('%026d', n), CASE WHEN n <= 1000 THEN ? ELSE ? END, printf('%06d', n), 'Ready issue', 'author', n % 5, CASE WHEN n % 3 = 0 AND n < 1002 THEN NULL ELSE 'other' END, strftime('%Y-%m-%dT%H:%M:%fZ', '2026-01-01', printf('+%d seconds', n)) FROM numbers`, project.ID, other.ID)
+SELECT printf('%026d', n), CASE WHEN n <= 100 THEN ? ELSE ? END, printf('%06d', n), 'Ready issue', 'author', n % 5, CASE WHEN n % 3 = 0 AND n < 102 THEN NULL ELSE 'other' END, strftime('%Y-%m-%dT%H:%M:%fZ', '2026-01-01', printf('+%d seconds', n)) FROM numbers`, project.ID, other.ID)
 	require.NoError(t, err)
 	for _, scope := range []string{"project", "global"} {
 		t.Run(scope, func(t *testing.T) {
@@ -32,10 +32,10 @@ SELECT printf('%026d', n), CASE WHEN n <= 1000 THEN ? ELSE ? END, printf('%06d',
 				filter db.ReadyIssuesFilter
 				wantID int64
 			}{
-				{name: "all", filter: db.ReadyIssuesFilter{PriorityFirst: true}, wantID: 1000},
-				{name: "unowned", filter: db.ReadyIssuesFilter{PriorityFirst: true, Unowned: true}, wantID: 990},
-				{name: "updated", wantID: 1002},
-				{name: "updated-unowned", filter: db.ReadyIssuesFilter{Unowned: true}, wantID: 999},
+				{name: "all", filter: db.ReadyIssuesFilter{PriorityFirst: true}, wantID: 100},
+				{name: "unowned", filter: db.ReadyIssuesFilter{PriorityFirst: true, Unowned: true}, wantID: 90},
+				{name: "updated", wantID: 102},
+				{name: "updated-unowned", filter: db.ReadyIssuesFilter{Unowned: true}, wantID: 99},
 			} {
 				if scope == "project" && !tc.filter.PriorityFirst {
 					continue

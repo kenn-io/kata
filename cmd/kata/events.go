@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,9 @@ func newEventsCmd() *cobra.Command {
 		Long: `kata events lists recent events. With --tail, it streams them live over SSE.
 
 Without --tail, prints up to --limit events ordered by id ASC and exits.
+When --after predates a purge or scope reset, one-shot mode sets
+reset_required and returns no events; reload current state, then resume
+with --after <reset_after_id>.
 With --tail, opens an SSE connection and emits one NDJSON envelope per
 line. The stream reconnects with exponential backoff on disconnect and
 runs until SIGINT/SIGTERM.`,
@@ -121,6 +125,23 @@ func runEventsPoll(cmd *cobra.Command, opts eventsPollOptions) error {
 	}
 	mode := currentOutputMode()
 	if mode == outputJSON {
+		var meta struct {
+			ResetRequired bool  `json:"reset_required"`
+			ResetAfterID  int64 `json:"reset_after_id"`
+		}
+		if err := json.Unmarshal(bs, &meta); err != nil {
+			return err
+		}
+		if meta.ResetRequired {
+			next, err := eventsResetNextCommand(cmd, meta.ResetAfterID)
+			if err != nil {
+				return err
+			}
+			bs, err = reportHint(cmd, bs, eventsResetHint(next))
+			if err != nil {
+				return err
+			}
+		}
 		var buf bytes.Buffer
 		if err := emitJSON(&buf, jsontext.Value(bs)); err != nil {
 			return err
@@ -170,6 +191,29 @@ func pollEvents(ctx context.Context, client *http.Client, baseURL string, opts e
 	return response.Body, nil
 }
 
+func eventsResetNextCommand(cmd *cobra.Command, resetAfterID int64) (string, error) {
+	commands, err := retryCommand(cmd, "events", []string{"--after", strconv.FormatInt(resetAfterID, 10)}, []string{"all", "project-id", "limit"})
+	if err != nil {
+		return "", err
+	}
+	if runtime.GOOS == "windows" {
+		return commands.PowerShell, nil
+	}
+	return commands.POSIX, nil
+}
+
+func eventsResetMessage(next string) string {
+	return "reload current state, then resume with " + next
+}
+
+func eventsResetHint(next string) cliHint {
+	return cliHint{
+		Code:    "reset_required",
+		Message: eventsResetMessage(next),
+		Next:    next,
+	}
+}
+
 func printEventsHuman(cmd *cobra.Command, bs []byte) error {
 	var b struct {
 		ResetRequired bool  `json:"reset_required"`
@@ -188,8 +232,11 @@ func printEventsHuman(cmd *cobra.Command, bs []byte) error {
 		return err
 	}
 	if b.ResetRequired {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"reset_required: reload your data, then resume with --after %d\n", b.ResetAfterID)
+		next, err := eventsResetNextCommand(cmd, b.ResetAfterID)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "reset_required: %s\n", eventsResetMessage(next))
 		return err
 	}
 	for _, e := range b.Events {
@@ -224,7 +271,11 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 	}
 	out := cmd.OutOrStdout()
 	if b.ResetRequired {
-		_, err := fmt.Fprintf(out, "OK events reset_required=true reset_after_id=%d\n", b.ResetAfterID)
+		next, err := eventsResetNextCommand(cmd, b.ResetAfterID)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "OK events reset_required=true reset_after_id=%d next=%s\n", b.ResetAfterID, agentValue(next))
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "OK events count=%d next_after_id=%d\n", len(b.Events), b.NextAfterID); err != nil {
@@ -322,6 +373,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 		}
 		if res.Reset != nil {
 			cursor = res.Reset.newCursor
+			bo.Reset()
 			return struct{}{}, backoff.RetryAfter(0, io.EOF)
 		}
 		if res.Progress.lastID > cursor {

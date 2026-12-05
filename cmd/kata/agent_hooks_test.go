@@ -195,13 +195,13 @@ func TestAgentHooksContractOnlyInKataWorkspaces(t *testing.T) {
 			return fmt.Sprintf(`{"hook_event_name":"SessionStart","session_id":"s","source":"startup","cwd":%q}`, dir)
 		}, func(t *testing.T, out, text string) { assertContractOrNone(t, agenthook.AgentClaude, out, text) }},
 		{"antigravity", func(dir string) string {
-			return fmt.Sprintf(`{"conversationId":"s","workspacePaths":[%q],"invocationNum":0,"initialNumSteps":0}`, dir)
+			return fmt.Sprintf(`{"hookEventName":"SessionStart","conversationId":"s","workspacePaths":[%q],"cwd":%q}`, dir, dir)
 		}, func(t *testing.T, out, text string) {
 			if text == "" {
 				assert.JSONEq(t, `{}`, out)
 				return
 			}
-			assert.JSONEq(t, fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":%q}]}`, text), out)
+			assert.JSONEq(t, fmt.Sprintf(`{"injectSteps":[{"systemMessage":{"systemMessage":%q}}]}`, text), out)
 		}},
 		{"kimi-code", func(dir string) string {
 			return fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"hello","cwd":%q}`, dir)

@@ -93,6 +93,9 @@ type ServerConfig struct {
 	// supplied binding and credential. It is used when a forwarded claim
 	// discovers that the issue has moved into another joined hub project.
 	FederationPullOnce func(context.Context, db.FederationBinding, config.FederationCredential) error
+	// scopedPollScanLimit overrides the hidden-row scan budget per scoped poll
+	// page in tests; non-positive values use pollLimitMax.
+	scopedPollScanLimit int
 	// FederationSyncOnce exchanges pending project events before an origin write.
 	FederationSyncOnce func(context.Context, db.FederationBinding, config.FederationCredential) error
 	// EmbeddingWake notifies the existing local worker after artifact commit.

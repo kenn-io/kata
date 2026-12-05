@@ -522,6 +522,24 @@ func TestHeldPollDoesNotFollowRedirect(t *testing.T) {
 	require.Zero(t, redirected.Load())
 }
 
+func TestHeldPollUnavailableRecordsRetry(t *testing.T) {
+	h := newHubSpokeHarness(t, false)
+	h.bindThrough(t, func(w http.ResponseWriter, r *http.Request, hub http.Handler) {
+		if isHeldPoll(r) {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		hub.ServeHTTP(w, r)
+	})
+	retries := NewSyncRetries()
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Second, Retries: retries})
+	//nolint:kennlint // sleeptest: the held poll runs over HTTP.
+	require.Eventually(t, func() bool {
+		retry, ok := retries.FederationSyncRetry(h.spokeProject.ID)
+		return ok && retry.Reason == syncRetryUnavailable && retry.HTTPStatus == http.StatusInternalServerError
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
 func TestHeldPollThrottleDelaysIntervalSync(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(status), func(t *testing.T) {

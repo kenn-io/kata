@@ -14,6 +14,7 @@ func TestReadUIGraphLinksLargeIssueSet(t *testing.T) {
 	store, path := openTestDBWithPath(t)
 	project, err := store.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
+	//nolint:kennlint // benchtest: exceeds SQLite's 32766 bound-parameter cap (16384 visible issues x 2 allowlist bindings).
 	_, err = store.ExecContext(t.Context(), `
 		WITH RECURSIVE filler(n) AS (
 			SELECT 1 UNION ALL SELECT n + 1 FROM filler WHERE n < 16386

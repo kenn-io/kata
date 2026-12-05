@@ -773,7 +773,7 @@ func (s *Store) ExportPendingClaimRequests(ctx context.Context, filter db.Export
        pending_claim_requests.claim_kind, pending_claim_requests.ttl_seconds,
        pending_claim_requests.purpose, pending_claim_requests.requested_at,
        pending_claim_requests.last_attempt_at, pending_claim_requests.last_error,
-       pending_claim_requests.rejected_at, pending_claim_requests.resolved_at
+       pending_claim_requests.rejected_at, pending_claim_requests.resolved_at, pending_claim_requests.accepted_upstream
   FROM pending_claim_requests JOIN issues ON issues.id=pending_claim_requests.issue_id`
 	var clauses []string
 	var args []any
@@ -791,7 +791,7 @@ func (s *Store) ExportPendingClaimRequests(ctx context.Context, filter db.Export
 			if err := rows.Scan(&record.ID, &record.RequestUID, &record.ProjectID, &record.IssueID,
 				&record.IssueUID, &record.Holder, &record.HolderInstanceUID, &record.ClientKind,
 				&record.ClaimKind, &record.TTLSeconds, &record.Purpose, &record.RequestedAt,
-				&record.LastAttemptAt, &record.LastError, &record.RejectedAt, &record.ResolvedAt); err != nil {
+				&record.LastAttemptAt, &record.LastError, &record.RejectedAt, &record.ResolvedAt, &record.AcceptedUpstream); err != nil {
 				return db.PendingClaimRequestExport{}, pgExportScanError("pending_claim_request", err)
 			}
 			return record, nil

@@ -61,6 +61,10 @@ func DecodeConfig(raw jsontext.Value) (Config, error) {
 
 // DecodeCheckpoint validates durable task versions and missing-task position.
 func DecodeCheckpoint(raw jsontext.Value) (Checkpoint, error) {
+	return decodeCheckpointWithLimit(raw, maxTasks)
+}
+
+func decodeCheckpointWithLimit(raw jsontext.Value, taskLimit int) (Checkpoint, error) {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return Checkpoint{}, fmt.Errorf("invalid TickTick checkpoint container")
@@ -74,8 +78,8 @@ func DecodeCheckpoint(raw jsontext.Value) (Checkpoint, error) {
 	if cp.Versions == nil {
 		cp.Versions = map[string]TaskVersion{}
 	}
-	if len(cp.Versions) > maxTasks {
-		return cp, fmt.Errorf("TickTick checkpoint exceeds 10000 tasks")
+	if len(cp.Versions) > taskLimit {
+		return cp, fmt.Errorf("TickTick checkpoint exceeds %d tasks", taskLimit)
 	}
 	if cp.MissingAfter != "" {
 		if err := ValidateID(cp.MissingAfter); err != nil {

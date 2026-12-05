@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/embedding"
@@ -20,7 +21,10 @@ func reloadEmbeddingCredentials(ctx context.Context, initial config.EmbeddingsCo
 	}
 	current, err := applySharedEmbeddingChoice(ctx, cfg.Search.Embeddings, dsn)
 	if err != nil {
-		return err
+		if !current.Enabled() {
+			return err
+		}
+		slog.Warn("shared embeddings choice", "err", err)
 	}
 	if embeddingProviderIdentity(current) != embeddingProviderIdentity(initial) {
 		return fmt.Errorf("embedding provider settings changed; restart the daemon to apply them (keeping the running credential)")

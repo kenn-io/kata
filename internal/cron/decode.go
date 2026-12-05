@@ -5,6 +5,12 @@ import (
 	"encoding/json/v2"
 )
 
+// SupportedVersion reports whether this reader understands the definition.
+func (j JobDefinition) SupportedVersion() bool { return j.Version == 1 }
+
+// SupportedVersion reports whether this reader understands the definition.
+func (f WorkflowDefinition) SupportedVersion() bool { return f.Version == 1 }
+
 // DecodeJob strictly decodes a stored job document without applying the
 // current validation rules. Stored rows and accepted events were validated
 // when written; re-validating them on read would make one row that a later

@@ -380,8 +380,9 @@ const fragEvents = `For long-running agents, poll events:
 
    kata events --after 0 --limit 100 --agent
 
-Remember the returned cursor and resume from it. If a response says
-reset_required, discard cached kata state and resume from the reset cursor.
+Remember the returned cursor and resume from it. When --after predates a
+purge or scope reset, the response sets reset_required with no events;
+reload current state and resume with --after <reset_after_id>.
 
 For live streams:
 

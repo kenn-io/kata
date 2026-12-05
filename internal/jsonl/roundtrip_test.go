@@ -677,9 +677,9 @@ func TestClaimRoundTripRows(t *testing.T) {
 		INSERT INTO pending_claim_requests(
 		  request_uid, project_id, issue_id, issue_uid, holder,
 		  holder_instance_uid, client_kind, claim_kind, ttl_seconds, purpose, requested_at,
-		  last_attempt_at, last_error
+		  last_attempt_at, last_error, accepted_upstream
 		)
-		VALUES(?, ?, ?, ?, ?, ?, 'cli', 'timed', 900, ?, ?, ?, ?)`,
+		VALUES(?, ?, ?, ?, ?, ?, 'cli', 'timed', 900, ?, ?, ?, ?, 1)`,
 		requestUID, p.ID, issue.ID, issue.UID, "tester",
 		holderInstanceUID, "offline edit", "2026-05-23T12:01:00.000Z",
 		"2026-05-23T12:02:00.000Z", "hub offline")
@@ -707,18 +707,20 @@ func TestClaimRoundTripRows(t *testing.T) {
 
 	var gotRequestUID, gotPendingIssueUID, gotPendingHolderInstanceUID, gotPendingClientKind string
 	var gotRejectedAt, gotResolvedAt sql.NullString
+	var accepted bool
 	require.NoError(t, dstDB.QueryRowContext(ctx, `
-		SELECT request_uid, issue_uid, holder_instance_uid, client_kind, CAST(rejected_at AS TEXT), CAST(resolved_at AS TEXT)
+		SELECT request_uid, issue_uid, holder_instance_uid, client_kind, CAST(rejected_at AS TEXT), CAST(resolved_at AS TEXT), accepted_upstream
 		  FROM pending_claim_requests
 		 WHERE request_uid = ?`, requestUID).Scan(
 		&gotRequestUID, &gotPendingIssueUID, &gotPendingHolderInstanceUID,
-		&gotPendingClientKind, &gotRejectedAt, &gotResolvedAt))
+		&gotPendingClientKind, &gotRejectedAt, &gotResolvedAt, &accepted))
 	assert.Equal(t, requestUID, gotRequestUID)
 	assert.Equal(t, issue.UID, gotPendingIssueUID)
 	assert.Equal(t, holderInstanceUID, gotPendingHolderInstanceUID)
 	assert.Equal(t, "cli", gotPendingClientKind)
 	assert.False(t, gotRejectedAt.Valid, "pending request must stay unrejected")
 	assert.False(t, gotResolvedAt.Valid, "pending request must stay unresolved")
+	assert.True(t, accepted)
 }
 
 func assertSQLiteSequenceRows(t *testing.T, src, dst *sqlitestore.Store) {

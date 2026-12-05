@@ -82,7 +82,14 @@ func newNativeAgentAttentionCmd() *cobra.Command {
 			if err != nil {
 				return nil
 			}
-			sum := sha256.Sum256([]byte(target + "\x00" + generation + "\x00" + session))
+			ownerInput := target + "\x00" + generation + "\x00" + session
+			if target == "antigravity" {
+				// Antigravity fires SessionStart for subagent conversations with
+				// child conversationIds and no parent identifier. Key ownership on
+				// the host launch generation so child starts stay idempotent.
+				ownerInput = target + "\x00" + generation
+			}
+			sum := sha256.Sum256([]byte(ownerInput))
 			owner := hex.EncodeToString(sum[:])
 			// Native routing is authoritative; do not apply Claude's legacy fallback.
 			if flags.Workspace == "" && cwd != "" {
@@ -164,10 +171,18 @@ func readNativeAttentionPayloadFor(target, mode string, input io.Reader) (string
 		return "", "", err
 	}
 	// Per-turn and child-session completions never end the tracked host session.
-	for _, key := range []string{"subagentType", "subagent_type", "parent_session_id", "parentSessionId"} {
+	for _, key := range []string{"subagentType", "subagent_type", "parent_session_id", "parentSessionId", "parentConversationId"} {
 		if value, exists := payload[key]; exists && value != nil && value != "" {
 			return "", "", errors.New("child session attention is not host attention")
 		}
+	}
+	if rootID, ok := payload["rootConversationId"].(string); ok && rootID != "" {
+		if convID, _ := payload["conversationId"].(string); convID != "" && rootID != convID {
+			return "", "", errors.New("child session attention is not host attention")
+		}
+	}
+	if target == "antigravity" && mode == "start" && antigravityHasNonSessionStartField(payload) {
+		return "", "", errors.New("unexpected native lifecycle event")
 	}
 	expected := "session" + mode
 	if target == "hermes" {
@@ -200,6 +215,10 @@ func readNativeAttentionPayloadFor(target, mode string, input io.Reader) (string
 				reason, _ := payload["reason"].(string)
 				valid = reason == "complete" || reason == "error" || reason == "abort" || reason == "timeout" || reason == "user_exit"
 			}
+		} else if target == "antigravity" && mode == "start" {
+			// Antigravity SessionStart added hookEventName in 1.5.4; earlier
+			// versions send only the common fields without event-specific keys.
+			valid = validateAntigravitySessionStartPayload(payload) == nil
 		}
 		if !valid {
 			return "", "", errors.New("native lifecycle event missing")

@@ -6,8 +6,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +45,7 @@ const (
 	// or 403).
 	syncRetryRefused = "refused"
 	// syncRetryUnavailable means the hub throttled the request or was
-	// temporarily unavailable (429 or 503).
+	// temporarily unavailable or gave no answer.
 	syncRetryUnavailable = "unavailable"
 	// syncRetryRelayCrossProjectLinks means a relay hub refused the project
 	// because it has cross-project issue links.
@@ -485,14 +488,38 @@ func classifySyncRetry(err error) (reason string, status int, retryAfter time.Du
 			if reason != syncRetryRefused {
 				reason, status = syncRetryRefused, hubErr.StatusCode
 			}
-		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		default:
+			if !hubUnavailable(hubErr.StatusCode) {
+				continue
+			}
 			if reason == "" {
 				reason, status = syncRetryUnavailable, hubErr.StatusCode
 			}
 			retryAfter = max(retryAfter, hubErr.RetryAfter)
 		}
 	}
+	if reason == "" && noAnswer(err) {
+		return syncRetryUnavailable, 0, 0
+	}
 	return reason, status, retryAfter
+}
+
+func hubUnavailable(code int) bool {
+	return code == http.StatusTooManyRequests || code == http.StatusInternalServerError || code == http.StatusBadGateway || code == http.StatusServiceUnavailable || code == http.StatusGatewayTimeout
+}
+
+func noAnswer(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, errIncompleteHubResponse) {
+		return true
+	}
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		err = errors.Unwrap(urlErr)
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // hubAskedToWait reports whether the hub throttled a request or said it was

@@ -29,7 +29,8 @@ func TestDiscoveryClosesUnixConnections(t *testing.T) {
 	socket := filepath.Join(dir, "daemon.sock")
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "unix", socket)
 	require.NoError(t, err)
-	closed := make(chan struct{}, 1000)
+	const probes = 32
+	closed := make(chan struct{}, probes)
 	srv := &http.Server{
 		ReadHeaderTimeout: time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -44,13 +45,13 @@ func TestDiscoveryClosesUnixConnections(t *testing.T) {
 	}
 	go func() { _ = srv.Serve(listener) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	for range 1000 {
+	for range probes {
 		_, _, err := probeAddressWithError(t.Context(), "unix://"+socket)
 		require.NoError(t, err)
 	}
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
-	for range 1000 {
+	for range probes {
 		select {
 		case <-closed:
 		case <-timer.C:

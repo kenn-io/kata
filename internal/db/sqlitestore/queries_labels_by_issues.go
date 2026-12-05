@@ -44,8 +44,12 @@ func (d *Store) LabelsByIssues(
 	if len(issueIDs) == 0 {
 		return out, nil
 	}
-	for i := 0; i < len(issueIDs); i += labelsByIssuesChunkSize {
-		end := min(i+labelsByIssuesChunkSize, len(issueIDs))
+	chunkSize := d.labelsByIssuesChunkSize
+	if chunkSize <= 0 {
+		chunkSize = labelsByIssuesChunkSize
+	}
+	for i := 0; i < len(issueIDs); i += chunkSize {
+		end := min(i+chunkSize, len(issueIDs))
 		if err := d.appendLabelsForChunk(ctx, projectID, issueIDs[i:end], out); err != nil {
 			return nil, err
 		}

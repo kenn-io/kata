@@ -76,6 +76,15 @@
   let turning = $derived(restarting || countFree)
   let row = $derived(turning ? turningOn : base)
   let count = $derived(row?.kind === 'indexing' ? row.total : 0)
+  let server = $derived(
+    // The daemon reports an endpoint only for its active server, which stays
+    // in use while it rebuilds existing tasks.
+    !restarting && status?.endpoint
+      ? [status.endpoint, status.model, status.dimensions ? `${status.dimensions} dimensions` : '']
+          .filter(Boolean)
+          .join(' · ')
+      : '',
+  )
   let restartLabels = $derived({
     name: 'Status',
     off: restartPending || status?.restart_in_progress ? 'Restarting…' : 'Turning on',
@@ -290,6 +299,9 @@
             onusebuiltin={() => {}}
           />
         </fieldset>
+        {#if server}
+          <p class="settings-note server-detail">{server}</p>
+        {/if}
         {#if failure}
           <Notice variant="inline" live tone="error" icon={errorIcon} message={failure} />
         {/if}
@@ -359,6 +371,11 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     line-height: 1.45;
+  }
+
+  /* Matches the row's own detail lines, such as "Already on this computer". */
+  .server-detail {
+    color: var(--text-muted);
   }
 
   /* An error sits apart from the details above it, but no farther below a

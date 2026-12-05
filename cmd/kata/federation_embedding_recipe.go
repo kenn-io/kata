@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
@@ -28,7 +29,10 @@ func federationEmbeddingRecipeCmd() *cobra.Command {
 				}
 				effective, err = applySharedEmbeddingChoice(cmd.Context(), effective, dsn)
 				if err != nil {
-					return err
+					if !effective.Enabled() {
+						return err
+					}
+					slog.Warn("shared embeddings choice", "err", err)
 				}
 			}
 			encoder, _, err := preflightEmbeddingStartup(effective, "")

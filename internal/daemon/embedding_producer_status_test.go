@@ -405,12 +405,28 @@ func TestEmbeddingProducerStatusHeadlineBeyondWindow(t *testing.T) {
 		require.True(t, durable)
 		got = read()
 		require.True(t, got.Limited)
-		require.Equal(t, "reused", got.State)
+		require.Equal(t, "limited", got.State)
 		require.Equal(t, 32, got.ArtifactCounts()["incompatible"])
 		require.Len(t, got.Artifacts, 32)
 		for i, manifest := range sampled {
 			require.Equal(t, manifest.Digest, got.Artifacts[i].Digest)
 		}
+		for n := 1; ; n++ {
+			inside, err := embedding.NewArtifact(identity, input, [][]float32{{2, float32(n)}})
+			require.NoError(t, err)
+			if inside.Digest >= sampled[31].Digest {
+				continue
+			}
+			durable, err := artifacts.RetainEmbeddingArtifact(ctx, inside)
+			require.NoError(t, err)
+			require.True(t, durable)
+			break
+		}
+		got = read()
+		require.True(t, got.Limited)
+		require.Equal(t, "limited", got.State)
+		require.Equal(t, 31, got.ArtifactCounts()["incompatible"])
+		require.Equal(t, 1, got.ArtifactCounts()["reused"])
 	})
 }
 

@@ -5,8 +5,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -80,6 +82,24 @@ func main() {
 		time.Sleep(d)
 	case "term-ignore":
 		signal.Ignore(syscall.SIGTERM)
+		var readyAddr string
+		if len(os.Args) >= 4 {
+			readyAddr = os.Args[3]
+		}
+		var readyConn net.Conn
+		if readyAddr != "" {
+			var err error
+			readyConn, err = new(net.Dialer).DialContext(context.Background(), "tcp", readyAddr)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			defer func() { _ = readyConn.Close() }()
+			if _, err := fmt.Fprintf(readyConn, "%d\n", os.Getpid()); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
 		if len(os.Args) >= 3 {
 			d, err := time.ParseDuration(os.Args[2])
 			if err != nil {
@@ -96,8 +116,8 @@ func main() {
 			time.Sleep(time.Hour)
 		}
 	case "spawn-orphan":
-		if len(os.Args) != 3 {
-			fmt.Fprintln(os.Stderr, "usage: hookprobe spawn-orphan DURATION")
+		if len(os.Args) != 3 && len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "usage: hookprobe spawn-orphan DURATION [READY_ADDR]")
 			os.Exit(2)
 		}
 		d, err := time.ParseDuration(os.Args[2])
@@ -105,7 +125,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
-		spawnOrphanAndExit(d)
+		var readyAddr string
+		if len(os.Args) == 4 {
+			readyAddr = os.Args[3]
+		}
+		spawnOrphanAndExit(d, readyAddr)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand: %q\n", os.Args[1]) //nolint:gosec // G705: diagnostic echo in test helper
 		os.Exit(2)

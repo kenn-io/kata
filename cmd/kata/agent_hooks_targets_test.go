@@ -20,6 +20,7 @@ func TestAgentHookCapabilitiesAndScopes(t *testing.T) {
 		default:
 			require.True(t, capability.Contract)
 		}
+		require.True(t, capability.AttentionStart)
 		switch name {
 		case "antigravity", "amp", "opencode", "zcode":
 			require.False(t, capability.AttentionEnd)
