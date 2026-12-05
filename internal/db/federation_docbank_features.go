@@ -103,13 +103,11 @@ func RelayBatchRequiredFeatures(batch RelayBatch) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		origin, err := payloadHasDocbankOrigin(event.Type, string(event.Payload))
+		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
 		if err != nil {
 			return "", err
 		}
-		if origin {
-			required = DocbankOriginEventFeature
-		}
+		required = MergeEventFeatures(required, features)
 	}
 	return required, nil
 }
@@ -131,13 +129,11 @@ func RelayResetRequiredFeatures(snapshot RootResetSnapshot) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			origin, err := payloadHasDocbankOrigin(event.Type, string(event.Payload))
+			features, err := relayPayloadFeatures(event.Type, string(event.Payload))
 			if err != nil {
 				return "", err
 			}
-			if origin {
-				required = DocbankOriginEventFeature
-			}
+			required = MergeEventFeatures(required, features)
 		}
 	}
 	return required, nil

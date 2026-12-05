@@ -2,6 +2,8 @@ package tui
 
 import (
 	"encoding/json/v2"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,8 +77,9 @@ func TestCronClientReadsStoredRecords(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, workflows, 1)
 	require.Equal(t, "Summary flow", workflows[0].Name)
-	runs, err := c.ListCronRuns(ctx, project.ID)
+	list, err := c.ListCronRuns(ctx, project.ID)
 	require.NoError(t, err)
+	runs := list.runs
 	require.Len(t, runs, 1)
 	require.Equal(t, "Report ready", deref(runs[0].Summary.Message))
 	require.Equal(t, project.ID, runs[0].ProjectID)
@@ -112,4 +115,86 @@ func TestCronJobRecordRefusesDefinitionsItWouldDrop(t *testing.T) {
 	_, err := decodeCronJobRecord([]byte(body))
 	require.ErrorContains(t, err, "newer_member")
 	require.ErrorContains(t, err, "newer kata")
+}
+
+func TestCronClientRunFetchFiltersSkippedOnlyOnCapableDaemons(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		want    []string
+	}{
+		{"0.87.0", []string{"running", "succeeded", "failed", "cancelled", "unknown"}},
+		{"0.81.0", nil},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			var got []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/health" {
+					_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + tc.version + `"}`))
+					return
+				}
+				got = r.URL.Query()["status"]
+				_, _ = w.Write([]byte(`{"runs":[]}`))
+			}))
+			t.Cleanup(server.Close)
+			list, err := NewClient(server.URL, server.Client()).ListCronRuns(t.Context(), 1)
+			require.NoError(t, err)
+			require.ElementsMatch(t, tc.want, got)
+			require.Equal(t, tc.want != nil, list.filtered)
+		})
+	}
+}
+
+func TestCronClientProbesHealthOncePerConnection(t *testing.T) {
+	version := "0.87.0"
+	var health, runs int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/health" {
+			health++
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"` + version + `"}`))
+			return
+		}
+		runs++
+		_, _ = w.Write([]byte(`{"runs":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	c := NewClient(server.URL, server.Client())
+	for range 3 {
+		list, err := c.ListCronRuns(t.Context(), 1)
+		require.NoError(t, err)
+		require.True(t, list.filtered)
+	}
+	require.Equal(t, 1, health)
+	require.Equal(t, 3, runs)
+
+	version = "0.81.0"
+	list, err := NewClient(server.URL, server.Client()).ListCronRuns(t.Context(), 1)
+	require.NoError(t, err)
+	require.False(t, list.filtered)
+	require.Equal(t, 2, health)
+}
+
+func TestCronClientFailedProbeDoesNotFlipFiltering(t *testing.T) {
+	healthy := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/health" {
+			if !healthy {
+				http.Error(w, `{}`, http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.87.0"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"runs":[]}`))
+	}))
+	t.Cleanup(server.Close)
+	c := NewClient(server.URL, server.Client())
+	_, err := c.ListCronRuns(t.Context(), 1)
+	require.Error(t, err)
+	healthy = true
+	list, err := c.ListCronRuns(t.Context(), 1)
+	require.NoError(t, err)
+	require.True(t, list.filtered)
 }

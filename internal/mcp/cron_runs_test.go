@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"encoding/json"
 	"maps"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,4 +145,43 @@ func TestCronRunProjectSelectionAndInvalidEvidence(t *testing.T) {
 		require.True(t, cronCall(t, f.session, "cron_run_observe", args).IsError)
 	}
 	require.Empty(t, cronOK(t, f.session, "cron_runs", map[string]any{})["runs"])
+}
+
+func TestCronRunsStatusFilter(t *testing.T) {
+	f := newCronFixture(t)
+	ended := time.Now().UTC().Format(time.RFC3339Nano)
+	job := cronTestJob(t, f)
+	skippedID := cronNewUID(t, f.session)
+	skip := cronObservation(skippedID, job)
+	skip["status"], skip["ended_at"] = "skipped", ended
+	cronOK(t, f.session, "cron_run_observe", skip)
+	cronOK(t, f.session, "cron_run_observe", cronObservation(cronNewUID(t, f.session), job))
+	runs := cronOK(t, f.session, "cron_runs", map[string]any{"status": []string{"skipped"}})["runs"].([]any)
+	require.Len(t, runs, 1)
+	require.Equal(t, skippedID, runs[0].(map[string]any)["uid"])
+	require.Len(t, cronOK(t, f.session, "cron_runs", map[string]any{})["runs"].([]any), 2)
+	require.Len(t, cronOK(t, f.session, "cron_runs", map[string]any{"status": []string{"skipped", "running"}})["runs"].([]any), 2)
+	require.Len(t, cronOK(t, f.session, "cron_runs", map[string]any{"status": []string{"running", "failed"}, "job_uid": job["uid"], "before_uid": skippedID})["runs"].([]any), 0)
+	require.True(t, cronCall(t, f.session, "cron_runs", map[string]any{"status": []string{"skipped", "bogus"}}).IsError)
+}
+
+func TestCronRunsStatusFilterRequiresNewerDaemon(t *testing.T) {
+	var runCalls atomic.Int32
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/health":
+			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.81.0"})
+		case "/api/v1/projects":
+			writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "example-project")}})
+		default:
+			runCalls.Add(1)
+			http.NotFound(w, r)
+		}
+	})
+	scope, err := NewAllowlistScope([]ProjectIdentity{{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example-project"}})
+	require.NoError(t, err)
+	h := toolHandlers{options: Options{Client: client, Scope: scope, Actor: "worker"}}
+	_, _, err = h.cronRuns(t.Context(), nil, CronRunsInput{Status: []string{"skipped", "failed"}})
+	require.ErrorContains(t, err, "requires daemon API 0.87.0 or newer")
+	require.Zero(t, runCalls.Load())
 }

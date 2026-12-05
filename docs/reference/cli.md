@@ -2818,7 +2818,7 @@ kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 kata cron job restore <job-uid> --expected-event-uid <event-uid> --json
 kata cron capabilities --json
 kata cron run observe <run-uid> --json-input observation.json --json
-kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] --json
+kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] [--status <status>[,<status>...]] --json
 kata cron run show <run-uid> --json
 kata show <issue-ref> --planning-dates --json
 ```

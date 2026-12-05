@@ -77,6 +77,7 @@ type cronCLIOptions struct {
 	includeDeleted                   bool
 	limit                            int64
 	beforeUID, jobUID                string
+	status                           []string
 	beforeEventUID                   string
 	diff                             bool
 	author                           *cronAuthorOptions
@@ -141,6 +142,7 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
 		command.Flags().StringVar(&options.beforeUID, "before-uid", "", "run UID cursor from next_before_uid")
 		command.Flags().StringVar(&options.jobUID, "job-uid", "", "list only runs of this job")
+		command.Flags().StringSliceVar(&options.status, "status", nil, "list only runs with any of these statuses (running, succeeded, failed, cancelled, unknown, skipped); repeat or comma-separate")
 	}
 	if resource == "job" && action == "next" {
 		command.Short = "preview future occurrences of a saved job without changing it"
@@ -159,13 +161,15 @@ func cronOperationHelp(resource, action string) (string, string) {
 --from cannot rewind delivered progress. Adapter times are triggers and do not promise execution.`, "  " + cmd + " <job-uid> --count 3 --json\n  " + cmd + " <job-uid> --from 2026-11-08T12:00:00Z"
 	case "capabilities show":
 		return `Show whether the daemon supports shared cron and recurring child issues for
-this project (cron_v1 covers all cron features), plus its local execution policy.
+this project (cron_v1 covers cron and recurring child issues; cron_run_skipped_v1
+means runs may be skipped), plus its local execution policy.
 Read before each execution, then record a fresh running observation and wait for
 admission before launching. Reads only; creates no cron state.`, "  kata cron capabilities --json"
 	case "run list":
-		return `List the project's recorded runs, newest first. --job-uid lists one job's runs.
+		return `List the project's recorded runs, newest first. --job-uid lists one job's runs; --status lists only runs with any of those statuses
+(running, succeeded, failed, cancelled, unknown or skipped); repeat it or comma-separate values.
 For the next page, pass the response's next_before_uid as --before-uid.`,
-			"  " + cmd + " --json\n  " + cmd + " --job-uid <job-uid> --before-uid <run-uid> --json"
+			"  " + cmd + " --json\n  " + cmd + " --status skipped --json\n  " + cmd + " --status failed,cancelled --json\n  " + cmd + " --job-uid <job-uid> --before-uid <run-uid> --json"
 	case "job history", "workflow history":
 		return "List locally retained " + resource + ` versions, newest first, with actor and time.
 A baseline has no known editor; history can be incomplete.`, "  " + cmd + " <" + resource + "-uid> --diff --json\n  " + cmd + " <" + resource + "-uid> --limit 20 --before-event-uid <event-uid> --json"
@@ -315,6 +319,14 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	}
 	if o.resource == "job" && o.action == "inputs" {
 		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, cron.APIVersionJobInputs, "cron job inputs"); err != nil {
+			return err
+		}
+	}
+	if o.resource == "run" && o.action == "list" && len(o.status) > 0 {
+		if _, err := cronRunStatuses(o.status); err != nil {
+			return cronCLIValidation(err.Error())
+		}
+		if err := requireDaemonAPIVersion(cmd.Context(), daemon.client, daemon.baseURL, apiVersionCronRunStatusFilter, "cron run list --status"); err != nil {
 			return err
 		}
 	}
@@ -749,7 +761,11 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		}
 		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "run" && o.action == "list":
-		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID}})
+		statuses, err := cronRunStatuses(o.status)
+		if err != nil {
+			return nil, cronCLIValidation(err.Error())
+		}
+		response, err := c.ListCronRunsWithResponse(a.ctx, &generated.ListCronRunsRequestOptions{PathParams: &generated.ListCronRunsPath{ProjectID: projectID}, Query: &generated.ListCronRunsQuery{Limit: &o.limit, BeforeUID: &o.beforeUID, JobUID: &o.jobUID, Status: statuses}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}
@@ -876,4 +892,16 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 	}
 	body["event_features"] = encoded
 	return json.Marshal(body)
+}
+
+func cronRunStatuses(raw []string) ([]generated.ListCronRunsQueryStatus, error) {
+	var out []generated.ListCronRunsQueryStatus
+	for _, status := range raw {
+		value := generated.ListCronRunsQueryStatus(strings.TrimSpace(status))
+		if err := value.Validate(); err != nil || value == "" {
+			return nil, fmt.Errorf("--status %q must be one of running, succeeded, failed, cancelled, unknown, skipped", status)
+		}
+		out = append(out, value)
+	}
+	return out, nil
 }

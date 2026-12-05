@@ -33,7 +33,7 @@ func TestCronHistoryObservationCounts(t *testing.T) {
 	// Every loaded record is an observation, including repeated occurrence keys
 	// and the supported unknown status. No duration or scheduled time is inferred.
 	hegel.Test(t, func(ht *hegel.T) {
-		statuses := hegel.Draw(ht, hegel.Lists(hegel.SampledFrom([]string{"succeeded", "failed", "cancelled", "running", "unknown"})))
+		statuses := hegel.Draw(ht, hegel.Lists(hegel.SampledFrom([]string{"succeeded", "failed", "cancelled", "running", "skipped", "unknown"})))
 		p := cronData{}
 		counts := map[string]int{}
 		for i, status := range statuses {
@@ -52,8 +52,8 @@ func TestCronHistoryObservationCounts(t *testing.T) {
 		if !slices.Contains(strings.Split(text, "\n"), "Sample: "+cronCount(len(statuses), "observation")) {
 			ht.Fatalf("sample size missing from %q", text)
 		}
-		want := fmt.Sprintf("succeeded %d · failed %d · cancelled %d · running %d · unknown %d",
-			counts["succeeded"], counts["failed"], counts["cancelled"], counts["running"], counts["unknown"])
+		want := fmt.Sprintf("succeeded %d · failed %d · cancelled %d · running %d · skipped %d · unknown %d",
+			counts["succeeded"], counts["failed"], counts["cancelled"], counts["running"], counts["skipped"], counts["unknown"])
 		if !slices.Contains(strings.Split(text, "\n"), want) {
 			ht.Fatalf("missing exact status counts %q in %q", want, text)
 		}
@@ -103,7 +103,7 @@ func TestCronHistoryRecordedIdentityAndCreationOrder(t *testing.T) {
 			require.Contains(t, text, "Sample: 5 observations")
 			require.Contains(t, text, "Loaded run links · newest 100")
 			require.NotContains(t, text, "Loaded runs (", "the observation sample already states its size")
-			require.Contains(t, text, "succeeded 1 · failed 1 · cancelled 1 · running 1 · unknown 1")
+			require.Contains(t, text, "succeeded 1 · failed 1 · cancelled 1 · running 1 · skipped 0 · unknown 1")
 			require.Contains(t, text, "Order: SFCR?")
 			require.Contains(t, text, "Oldest left, newest right")
 			require.Equal(t, []cronRef{{cronRuns, "z"}, {cronRuns, "c"}, {cronRuns, "b"}, {cronRuns, "a"}, {cronRuns, "d"}}, links)
@@ -159,7 +159,7 @@ func TestCronHistoryNarrowLayout(t *testing.T) {
 func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 	// The client loads at most 100 project observations. Even a full page is
 	// incomplete history; the strip sorts while every link keeps read order.
-	statuses := []string{"succeeded", "failed", "cancelled", "running", "unknown"}
+	statuses := []string{"succeeded", "failed", "cancelled", "running", "skipped", "unknown"}
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	p := cronData{}
 	var wantLinks []cronRef
@@ -186,10 +186,10 @@ func TestCronHistoryFullLoadedWindowNarrowLayout(t *testing.T) {
 			}
 		}
 	}
-	summary := strings.Split(cronObservationSummary(p.runs), "\n")
+	summary := strings.Split(cronObservationSummary(p.runs, false), "\n")
 	require.Equal(t, "Sample: 100 observations", summary[0])
-	require.Equal(t, "succeeded 20 · failed 20 · cancelled 20 · running 20 · unknown 20", summary[1])
-	require.Equal(t, "Order: "+strings.Repeat("SFCR?", 20), summary[2])
+	require.Equal(t, "succeeded 17 · failed 17 · cancelled 17 · running 17 · skipped 16 · unknown 16", summary[1])
+	require.Equal(t, "Order: "+strings.Repeat("SFCRK?", 16)+"SFCR", summary[2])
 	require.Equal(t, before, p.runs)
 }
 
@@ -245,4 +245,22 @@ func cronHistoryLinesText(lines []cronLine) string {
 		text.WriteString(line.text + "\n")
 	}
 	return text.String()
+}
+
+func TestCronSkippedRunsCountSeparatelyAndNeverShowAsLast(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	runs := []generated.CronRun{
+		{UID: "new", JobUID: new("job"), Status: "skipped", CreatedAt: at.Add(time.Hour)},
+		{UID: "old", JobUID: new("job"), Status: "failed", CreatedAt: at},
+		{UID: "only", JobUID: new("lone"), Status: "skipped", CreatedAt: at},
+	}
+	summary := cronObservationSummary(runs[:2], false)
+	require.Contains(t, summary, "failed 1 · cancelled 0 · running 0 · skipped 1 · unknown 0")
+	require.Contains(t, summary, "Order: FK")
+	require.Contains(t, summary, "K skipped")
+	filtered := cronObservationSummary(runs[1:2], true)
+	require.Contains(t, filtered, "failed 1 · cancelled 0 · running 0 · unknown 0")
+	require.NotContains(t, filtered, "skipped")
+	require.True(t, strings.HasPrefix(cronLast(runs, "job", false), "failed "))
+	require.Equal(t, "—", cronLast(runs, "lone", false))
 }

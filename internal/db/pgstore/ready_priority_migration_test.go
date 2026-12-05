@@ -39,8 +39,7 @@ func TestReadyIndexMigrationUpgrades(t *testing.T) {
 				require.NoError(t, err)
 				dropMCPEventSubscriptionsSchema(ctx, t, admin, schema)
 			}
-			_, err = admin.ExecContext(ctx, `UPDATE ready_priority_upgrade.meta SET value=$1 WHERE key='schema_version'`, fmt.Sprint(sourceVersion))
-			require.NoError(t, err)
+			stampSchemaVersion(ctx, t, admin, "ready_priority_upgrade", fmt.Sprint(sourceVersion))
 			upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = upgraded.Close() })

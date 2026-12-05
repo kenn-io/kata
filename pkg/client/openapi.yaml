@@ -5178,6 +5178,7 @@ components:
             - failed
             - cancelled
             - unknown
+            - skipped
           type: string
         summary:
           $ref: "#/components/schemas/Summary"
@@ -9678,6 +9679,23 @@ paths:
           name: job_uid
           schema:
             type: string
+        - description: List only runs with any of these statuses; repeat the parameter for several
+          explode: true
+          in: query
+          name: status
+          schema:
+            description: List only runs with any of these statuses; repeat the parameter for several
+            items:
+              enum:
+                - running
+                - succeeded
+                - failed
+                - cancelled
+                - unknown
+                - skipped
+              type: string
+            maxItems: 6
+            type: array
         - explode: false
           in: query
           name: limit

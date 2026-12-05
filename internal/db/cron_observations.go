@@ -176,6 +176,8 @@ func (v *CronReplayValidator) Validate(ctx context.Context, projectID int64, eve
 				run.ProjectID = projectID
 				if old, ok := v.runs[run.UID]; ok && (old.ProjectID != projectID || !sameCronRunIdentity(old, run)) {
 					return fmt.Errorf("%w: run identity changed", ErrFederationIngestValidation)
+				} else if ok && cronRunStatusFinal(old.Status, run.Status) {
+					return fmt.Errorf("%w: skipped run status changed", ErrFederationIngestValidation)
 				}
 				v.runs[run.UID] = run
 			}
@@ -200,6 +202,9 @@ func (v *CronReplayValidator) Validate(ctx context.Context, projectID int64, eve
 	}
 	if known && (previous.ProjectID != projectID || !sameCronRunIdentity(previous, incoming.CronRun)) {
 		return fmt.Errorf("%w: run identity changed", ErrFederationIngestValidation)
+	}
+	if known && cronRunStatusFinal(previous.Status, incoming.Status) {
+		return fmt.Errorf("%w: skipped run status changed", ErrFederationIngestValidation)
 	}
 	v.runs[incoming.UID] = incoming.CronRun
 	// Observation envelopes themselves cannot be used as definition versions.
@@ -315,6 +320,9 @@ func materializeCronRuns(ctx context.Context, tx *sql.Tx, projectID int64, proje
 		existing := CronRun(old)
 		if existing.ProjectID != projectID || !sameCronRunIdentity(existing, run) {
 			return fmt.Errorf("%w: run identity changed", ErrFederationIngestValidation)
+		}
+		if cronRunStatusFinal(existing.Status, run.Status) {
+			return fmt.Errorf("%w: skipped run status changed", ErrFederationIngestValidation)
 		}
 		if sameCronRunEvidence(existing, run) {
 			// A replica may have advanced its local CAS revision when a winning

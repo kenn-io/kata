@@ -3,39 +3,46 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"go.kenn.io/kata/internal/db"
 )
 
-// inPlaceUpgrades run additive statements, drop retired indexes, then add
-// canonical tables and indexes. A table is added only when it starts empty, so no existing row
-// needs converting. An index that a later step drops is no longer canonical,
-// so an upgrade that runs both steps never creates it.
+// inPlaceUpgrades run additive statements, rebuild tables whose canonical DDL
+// changed, drop retired indexes, then add canonical tables and indexes. A table
+// is added only when it starts empty. A rebuilt table keeps every row, its
+// AUTOINCREMENT high-water mark, and each of its indexes that is still
+// canonical. An index that a later step drops is no longer canonical, so an
+// upgrade that runs both steps never creates it.
 var inPlaceUpgrades = []struct {
-	From, To    int
-	Tables      []string
-	Indexes     []string
-	DropIndexes []string
-	Statements  []string
+	From, To      int
+	Tables        []string
+	Indexes       []string
+	DropIndexes   []string
+	Statements    []string
+	RebuildTables []string
 }{
-	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil, nil},
-	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil, nil},
-	{43, 44, nil, []string{"idx_events_reset_from"}, nil, nil},
-	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}, nil, nil},
-	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}, nil, nil},
-	{46, 47, nil, []string{"idx_issues_ready_updated"}, nil, nil},
-	{47, 48, nil, []string{"idx_events_moved_from_id"}, nil, nil},
-	{48, 49, nil, []string{"idx_events_cron_run_uid"}, nil, nil},
-	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}, nil, nil},
-	{50, 51, nil, []string{"idx_events_issue_uid_id"}, []string{"idx_events_resolved_issue_uid"}, nil},
-	{51, 52, nil, nil, nil, nil},
-	{52, 53, nil, []string{"idx_events_project_moves"}, nil, nil},
-	{53, 54, nil, nil, nil, nil},
-	{54, 55, nil, nil, nil, nil},
-	{55, 56, nil, nil, nil, nil},
-	{56, 57, nil, nil, nil, []string{`ALTER TABLE pending_claim_requests ADD COLUMN accepted_upstream INTEGER NOT NULL DEFAULT 0`, `UPDATE pending_claim_requests SET accepted_upstream = 1 WHERE last_attempt_at IS NOT NULL AND rejected_at IS NULL AND resolved_at IS NULL`}},
-	{57, 58, nil, nil, nil, []string{`UPDATE pending_claim_requests SET rejected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = 'set aside at upgrade' WHERE rejected_at IS NULL AND resolved_at IS NULL`}},
+	{41, 42, nil, []string{"idx_issues_project_created", "idx_issues_created"}, nil, nil, nil},
+	{42, 43, nil, []string{"idx_events_resolved_issue_uid"}, nil, nil, nil},
+	{43, 44, nil, []string{"idx_events_reset_from"}, nil, nil, nil},
+	{44, 45, nil, []string{"idx_issues_uid_prefix", "idx_issues_project_uid_prefix"}, nil, nil, nil},
+	{45, 46, nil, []string{"idx_issues_project_ready_priority", "idx_issues_ready_priority"}, nil, nil, nil},
+	{46, 47, nil, []string{"idx_issues_ready_updated"}, nil, nil, nil},
+	{47, 48, nil, []string{"idx_events_moved_from_id"}, nil, nil, nil},
+	{48, 49, nil, []string{"idx_events_cron_run_uid"}, nil, nil, nil},
+	{49, 50, []string{"mcp_event_subscriptions"}, []string{"idx_mcp_event_subscriptions_due", "idx_mcp_event_subscriptions_principal_callback", "idx_mcp_event_subscriptions_ended"}, nil, nil, nil},
+	{50, 51, nil, []string{"idx_events_issue_uid_id"}, []string{"idx_events_resolved_issue_uid"}, nil, nil},
+	{51, 52, nil, nil, nil, nil, nil},
+	{52, 53, nil, []string{"idx_events_project_moves"}, nil, nil, nil},
+	{53, 54, nil, nil, nil, nil, nil},
+	{54, 55, nil, nil, nil, nil, nil},
+	{55, 56, nil, nil, nil, nil, nil},
+	{56, 57, nil, nil, nil, []string{`ALTER TABLE pending_claim_requests ADD COLUMN accepted_upstream INTEGER NOT NULL DEFAULT 0`, `UPDATE pending_claim_requests SET accepted_upstream = 1 WHERE last_attempt_at IS NOT NULL AND rejected_at IS NULL AND resolved_at IS NULL`}, nil},
+	{57, 58, nil, nil, nil, []string{`UPDATE pending_claim_requests SET rejected_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), last_error = 'set aside at upgrade' WHERE rejected_at IS NULL AND resolved_at IS NULL`}, nil},
+	{58, 59, nil, []string{"idx_cron_runs_project_skipped"}, nil, nil, []string{"cron_runs"}},
 }
 
 // UpgradesInPlace reports whether in-place steps reach the current schema.
@@ -105,6 +112,11 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 					return fmt.Errorf("upgrade schema %d to %d: %w", step.From, step.To, err)
 				}
 			}
+			for _, name := range step.RebuildTables {
+				if err := rebuildTable(ctx, tx, name, tables, indexes); err != nil {
+					return err
+				}
+			}
 			for _, name := range step.DropIndexes {
 				if skipped[name] {
 					continue
@@ -141,6 +153,146 @@ func UpgradeInPlace(ctx context.Context, path string) error {
 		}
 		return tx.Commit()
 	})
+}
+
+// rebuildTable replaces name with its canonical DDL, keeping all rows, the
+// AUTOINCREMENT sequence, and the table's indexes that are still canonical.
+// It refuses a table that another table's foreign key, a trigger or a view
+// references, because renaming the table aside would rewrite or break those
+// references, and a table whose columns differ from the canonical ones, because
+// the copy is by column name.
+func rebuildTable(ctx context.Context, tx *sql.Tx, name string, tables, indexes map[string]string) error {
+	ddl, ok := tables[name]
+	if !ok {
+		return fmt.Errorf("canonical table %s is missing", name)
+	}
+	if err := refuseReferencedTable(ctx, tx, name); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name`, name)
+	if err != nil {
+		return fmt.Errorf("list indexes of %s: %w", name, err)
+	}
+	var existing []string
+	for rows.Next() {
+		var index string
+		if err := rows.Scan(&index); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("read index of %s: %w", name, err)
+		}
+		existing = append(existing, index)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("list indexes of %s: %w", name, err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list indexes of %s: %w", name, err)
+	}
+	old := name + "_pre_upgrade"
+	for _, index := range existing {
+		if _, err := tx.ExecContext(ctx, `DROP INDEX `+index); err != nil {
+			return fmt.Errorf("drop index %s: %w", index, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE `+name+` RENAME TO `+old); err != nil {
+		return fmt.Errorf("rename table %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("rebuild table %s: %w", name, err)
+	}
+	columns, err := sameColumns(ctx, tx, name, old)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+name+`(`+columns+`) SELECT `+columns+` FROM `+old); err != nil { //nolint:gosec // name comes from the fixed inPlaceUpgrades list and columns from the canonical table; no value enters SQL.
+		return fmt.Errorf("copy rows of %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name=?`, name); err != nil {
+		return fmt.Errorf("reset sequence of %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence(name, seq) SELECT ?, seq FROM sqlite_sequence WHERE name=?`, name, old); err != nil {
+		return fmt.Errorf("copy sequence of %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE `+old); err != nil {
+		return fmt.Errorf("drop old %s: %w", name, err)
+	}
+	for _, index := range existing {
+		indexDDL, ok := indexes[index]
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, indexDDL); err != nil {
+			return fmt.Errorf("recreate index %s: %w", index, err)
+		}
+	}
+	return nil
+}
+
+// refuseReferencedTable errors when a foreign key of another table, a trigger
+// or a view refers to name. Matching trigger and view text by name is
+// deliberately conservative.
+func refuseReferencedTable(ctx context.Context, tx *sql.Tx, name string) error {
+	var referrer string
+	err := tx.QueryRowContext(ctx, `SELECT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+WHERE m.type='table' AND m.name<>?1 AND lower(f."table")=lower(?1) LIMIT 1`, name).Scan(&referrer)
+	if err == nil {
+		return fmt.Errorf("cannot rebuild table %s: table %s has a foreign key to it", name, referrer)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check foreign keys to %s: %w", name, err)
+	}
+	var kind string
+	err = tx.QueryRowContext(ctx, `SELECT type||' '||name FROM sqlite_master
+WHERE type IN ('trigger','view') AND (lower(tbl_name)=lower(?1) OR instr(lower(sql), lower(?1))>0) LIMIT 1`, name).Scan(&kind)
+	if err == nil {
+		return fmt.Errorf("cannot rebuild table %s: %s references it", name, kind)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check triggers and views on %s: %w", name, err)
+	}
+	return nil
+}
+
+// tableColumns lists a table's columns in order.
+func tableColumns(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
+	if err != nil {
+		return nil, fmt.Errorf("list columns of %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var columns []string
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			return nil, fmt.Errorf("read column of %s: %w", table, err)
+		}
+		columns = append(columns, column)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list columns of %s: %w", table, err)
+	}
+	return columns, nil
+}
+
+// sameColumns returns the canonical table's quoted column list after checking
+// that the old table has exactly those columns.
+func sameColumns(ctx context.Context, tx *sql.Tx, name, old string) (string, error) {
+	want, err := tableColumns(ctx, tx, name)
+	if err != nil {
+		return "", err
+	}
+	have, err := tableColumns(ctx, tx, old)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(want)), slices.Sorted(slices.Values(have))) {
+		return "", fmt.Errorf("cannot rebuild table %s: its columns %v differ from the canonical columns %v", name, have, want)
+	}
+	quoted := make([]string, len(want))
+	for i, column := range want {
+		quoted[i] = `"` + column + `"`
+	}
+	return strings.Join(quoted, ","), nil
 }
 
 // canonicalSQL reads the canonical schema's table and index DDL by name.

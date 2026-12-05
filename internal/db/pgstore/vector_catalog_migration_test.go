@@ -65,9 +65,9 @@ func TestVectorCatalogMigrationPreservesVectors(t *testing.T) {
 		CREATE INDEX idx_issue_vector_chunks_generation ON issue_vector_chunks(gen_key);
 		DROP INDEX idx_events_project_moves;
 		DROP INDEX idx_issues_metadata;
-		ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream;
-		UPDATE meta SET value='51' WHERE key='schema_version'`)
+		ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "vector_upgrade", "51")
 	for i, issue := range issues {
 		embedGen := key
 		if i == 1 {

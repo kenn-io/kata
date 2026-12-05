@@ -11,4 +11,5 @@ export const ObserveCronRunBodyStatus = {
   failed: 'failed',
   cancelled: 'cancelled',
   unknown: 'unknown',
+  skipped: 'skipped',
 } as const

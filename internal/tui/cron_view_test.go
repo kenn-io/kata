@@ -377,11 +377,11 @@ func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64) ([]gene
 	}
 	return slices.Clone(a.data.workflows), a.data.workflowsErr
 }
-func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) ([]generated.CronRun, error) {
+func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) (CronRunPage, error) {
 	if id != 7 {
-		return nil, fmt.Errorf("unexpected project %d", id)
+		return CronRunPage{}, fmt.Errorf("unexpected project %d", id)
 	}
-	return slices.Clone(a.data.runs), a.data.runsErr
+	return CronRunPage{runs: slices.Clone(a.data.runs), filtered: a.data.runsFiltered}, a.data.runsErr
 }
 
 func TestCronReturnToKata(t *testing.T) {

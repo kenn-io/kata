@@ -17,6 +17,10 @@ import (
 // APIVersionJobInputs is the first daemon API with input resolution.
 const APIVersionJobInputs = "0.76.0"
 
+// APIVersionRunStatusFilter is the first daemon API whose run list accepts a
+// status filter and whose runs may be skipped.
+const APIVersionRunStatusFilter = "0.87.0"
+
 var inputName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 type inputDeclaration struct {

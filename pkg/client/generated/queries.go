@@ -172,13 +172,35 @@ func (l ListCronJobVersionsQuery) Validate() error {
 }
 
 type ListCronRunsQuery struct {
-	JobUID    *string `json:"job_uid,omitempty"`
-	Limit     *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
-	BeforeUID *string `json:"before_uid,omitempty"`
+	JobUID *string `json:"job_uid,omitempty"`
+
+	// Status List only runs with any of these statuses; repeat the parameter for several
+	Status    []ListCronRunsQueryStatus `json:"status,omitempty"`
+	Limit     *int64                    `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
+	BeforeUID *string                   `json:"before_uid,omitempty"`
 }
 
 func (l ListCronRunsQuery) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+	var errors runtime.ValidationErrors
+	if len(l.Status) > 6 {
+		errors = errors.Add("Status", fmt.Sprintf("must have at most 6 items, got %d", len(l.Status)))
+	}
+	for i, item := range l.Status {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Status[%d]", i), err)
+			}
+		}
+	}
+	if l.Limit != nil {
+		if err := typesValidator.Var(l.Limit, "omitempty,gte=0,lte=100"); err != nil {
+			errors = errors.Append("Limit", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ListCronWorkflowsQuery struct {

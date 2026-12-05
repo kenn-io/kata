@@ -500,7 +500,10 @@ requires the server's positive support advertisement.
 Wire envelope compatibility is independent of database schema upgrades.
 `db.FederationEventWireVersion` explicitly maps the supported legacy publication
 events to envelope version 30 and cron events to version 31 plus
-`cron_v1`. Future event types require a new mapping before publication;
+`cron_v1`. Cron run events with status `skipped` additionally require
+`cron_run_skipped_v1`; peers without it refuse them with the usual
+unsupported-feature response. A spoke whose hub lacks it holds that project's
+pushes until the hub upgrades, so upgrade the hub first. Future event types require a new mapping before publication;
 a future storage version does not automatically change existing wire contents.
 This keeps ordinary traffic compatible with actual schema30 daemons, whose
 ingest handler refuses newer envelope versions before inspecting their events.

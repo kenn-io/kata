@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/pkg/client/generated"
+	"golang.org/x/mod/semver"
 )
 
 type cronAPI interface {
@@ -23,7 +24,7 @@ type cronAPI interface {
 	ListCronWorkflows(context.Context, int64) ([]generated.CronWorkflow, error)
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
-	ListCronRuns(context.Context, int64) ([]generated.CronRun, error)
+	ListCronRuns(context.Context, int64) (CronRunPage, error)
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
@@ -79,24 +80,65 @@ func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64) ([]gene
 	return wire.JSON200.Workflows, nil
 }
 
-// ListCronRuns reads the newest 100 observations.
-func (c *Client) ListCronRuns(ctx context.Context, projectID int64) ([]generated.CronRun, error) {
+// cronRealRunStatuses is every run status but skipped. A daemon that can filter
+// is asked for these so a burst of skipped runs cannot push real outcomes out
+// of the 100-run window.
+var cronRealRunStatuses = []generated.ListCronRunsQueryStatus{"running", "succeeded", "failed", "cancelled", "unknown"}
+
+// CronRunPage is the loaded runs and whether skipped runs were left out of the
+// request, in which case a skipped count would always read zero.
+type CronRunPage struct {
+	runs     []generated.CronRun
+	filtered bool
+}
+
+// cronAPIVersion returns the daemon's API version, asking /health once per
+// connection. A failed probe is not cached and fails the read, so the run list
+// never flips between filtered and unfiltered across refreshes.
+func (c *Client) cronAPIVersion(ctx context.Context, client *generated.Client) (string, error) {
+	c.mu.RLock()
+	version := c.apiVersion
+	c.mu.RUnlock()
+	if version != "" {
+		return version, nil
+	}
+	version, err := daemonAPIVersion(ctx, client, "reading cron runs")
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	c.apiVersion = version
+	c.mu.Unlock()
+	return version, nil
+}
+
+// ListCronRuns reads the newest 100 observations, leaving out skipped runs when
+// the daemon can filter by status.
+func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (CronRunPage, error) {
 	client, err := c.generatedClient()
 	if err != nil {
-		return nil, err
+		return CronRunPage{}, err
 	}
 	query := &generated.ListCronRunsQuery{Limit: new(int64(100))}
+	version, err := c.cronAPIVersion(ctx, client)
+	if err != nil {
+		return CronRunPage{}, err
+	}
+	filtered := semver.Compare(version, "v"+cron.APIVersionRunStatusFilter) >= 0
+	if filtered {
+		query.Status = cronRealRunStatuses
+	}
 	wire, callErr := client.ListCronRunsWithResponse(ctx, &generated.ListCronRunsRequestOptions{
 		PathParams: &generated.ListCronRunsPath{ProjectID: projectID},
 		Query:      query,
 	})
 	if wire == nil {
-		return nil, callErr
+		return CronRunPage{}, callErr
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return nil, err
+		return CronRunPage{}, err
 	}
-	return wire.JSON200.Runs, nil
+	return CronRunPage{runs: wire.JSON200.Runs, filtered: filtered}, nil
 }
 
 // cronParent is what a native job's parent issue tells the Jobs tab: whether

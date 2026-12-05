@@ -48,7 +48,7 @@ type ObserveCronRunBody struct {
 	IssueUID                   *string      `json:"issue_uid,omitempty"`
 	Teammate                   *string      `json:"teammate,omitempty" nullable:"true"`
 	ExecutorLabel              *string      `json:"executor_label,omitempty"`
-	Status                     string       `json:"status" enum:"running,succeeded,failed,cancelled,unknown"`
+	Status                     string       `json:"status" enum:"running,succeeded,failed,cancelled,unknown,skipped"`
 	Summary                    cron.Summary `json:"summary"`
 	StartedAt                  *time.Time   `json:"started_at,omitempty"`
 	EndedAt                    *time.Time   `json:"ended_at,omitempty"`
@@ -91,9 +91,10 @@ type ObserveCronRunResponse struct {
 // CronRunsRequest selects a bounded project-scoped history page.
 type CronRunsRequest struct {
 	CronProjectRequest
-	JobUID    string `query:"job_uid"`
-	Limit     int    `query:"limit" minimum:"0" maximum:"100"`
-	BeforeUID string `query:"before_uid"`
+	JobUID    string   `query:"job_uid"`
+	Statuses  []string `query:"status,explode" maxItems:"6" enum:"running,succeeded,failed,cancelled,unknown,skipped" doc:"List only runs with any of these statuses; repeat the parameter for several"`
+	Limit     int      `query:"limit" minimum:"0" maximum:"100"`
+	BeforeUID string   `query:"before_uid"`
 }
 
 // CronRunsResponse returns evidence and an optional ordinary page cursor.

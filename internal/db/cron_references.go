@@ -133,6 +133,8 @@ func validateCronImportReferences(records []ImportRecord) error {
 	rememberRun := func(run CronRun) error {
 		if old, exists := runs[run.UID]; exists && (old.ProjectID != run.ProjectID || !sameCronRunIdentity(old, run)) {
 			return invalidCronReference(fmt.Errorf("run %s immutable identity changed in import", run.UID))
+		} else if exists && cronRunStatusFinal(old.Status, run.Status) {
+			return invalidCronReference(fmt.Errorf("run %s skipped status changed in import", run.UID))
 		}
 		runs[run.UID] = run
 		return nil

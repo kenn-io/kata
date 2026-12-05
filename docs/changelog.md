@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Record cron runs that were due but deliberately not run with the new `skipped` status, and list them with `kata cron run list --status skipped`; `--status` can be repeated to list several statuses. A skipped run is final. `kata tui` leaves skipped runs out of a job's last run (it shows — when the job has none) and keeps them from crowding out real runs on 0.87.0+ daemons. Adapters check for `cron_run_skipped_v1` in `kata cron capabilities` first; old peers refuse a project once it holds a skipped run, not only the run, so upgrade the hub first. This is schema 59: SQLite upgrades in place, and PostgreSQL needs `kata storage postgres migrate`; see the [schema 59 notes](development/postgres-migrations.md#schema-59-unchecked-cron-run-status).
 - Inspect locally retained cron job and workflow versions with the CLI or HTTP API, and compare adjacent versions with the CLI.
 - One-shot `kata events` now includes the follow-up `--after <reset_after_id>`
   command when a cursor predates a purge or scope reset: human output prints the

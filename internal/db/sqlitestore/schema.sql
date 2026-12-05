@@ -731,7 +731,7 @@ CREATE TABLE cron_runs (
   actor TEXT NOT NULL CHECK (length(trim(actor)) > 0 AND length(CAST(actor AS BLOB)) <= 256),
   teammate TEXT CHECK (teammate IS NULL OR (length(trim(teammate)) > 0 AND length(CAST(teammate AS BLOB)) <= 256)),
   executor_label TEXT CHECK (executor_label IS NULL OR (length(trim(executor_label)) > 0 AND length(CAST(executor_label AS BLOB)) <= 256)),
-  status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','cancelled','unknown')),
+  status TEXT NOT NULL,
   summary_json TEXT NOT NULL DEFAULT '{"version":1}' CHECK (COALESCE((length(CAST(summary_json AS BLOB)) <= 65536 AND json_valid(summary_json) AND json_type(summary_json) = 'object' AND json_extract(summary_json, '$.version') = 1 AND json_type(summary_json, '$.version') = 'integer' AND (json_type(summary_json, '$.input_tokens') IS NULL OR (json_type(summary_json, '$.input_tokens') = 'integer' AND json_extract(summary_json, '$.input_tokens') >= 0)) AND (json_type(summary_json, '$.output_tokens') IS NULL OR (json_type(summary_json, '$.output_tokens') = 'integer' AND json_extract(summary_json, '$.output_tokens') >= 0))), 0)),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f','now') || '000000Z') CHECK (length(created_at) = 30 AND created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z'),
@@ -744,6 +744,7 @@ CREATE TABLE cron_runs (
 );
 CREATE INDEX idx_cron_runs_project_time ON cron_runs(project_id,created_at,uid);
 CREATE INDEX idx_cron_runs_job_time ON cron_runs(project_id,job_uid,created_at,uid);
+CREATE INDEX idx_cron_runs_project_skipped ON cron_runs(project_id) WHERE status='skipped';
 CREATE INDEX idx_events_project_cron ON events(project_id) WHERE type LIKE 'cron.%';
 CREATE INDEX idx_events_cron_run_uid ON events(project_id, type, json_extract(payload,'$.uid')) WHERE type LIKE 'cron.%';
 

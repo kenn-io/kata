@@ -616,6 +616,7 @@ const (
 	Cancelled ObserveCronRunBodyStatus = "cancelled"
 	Failed    ObserveCronRunBodyStatus = "failed"
 	Running   ObserveCronRunBodyStatus = "running"
+	Skipped   ObserveCronRunBodyStatus = "skipped"
 	Succeeded ObserveCronRunBodyStatus = "succeeded"
 	Unknown   ObserveCronRunBodyStatus = "unknown"
 )
@@ -623,7 +624,7 @@ const (
 // Validate checks if the ObserveCronRunBodyStatus value is valid
 func (o ObserveCronRunBodyStatus) Validate() error {
 	switch o {
-	case Cancelled, Failed, Running, Succeeded, Unknown:
+	case Cancelled, Failed, Running, Skipped, Succeeded, Unknown:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ObserveCronRunBodyStatus value, got: %v", o))
@@ -926,6 +927,27 @@ func (s ShowIssueByUIDQueryKind) Validate() error {
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ShowIssueByUIDQueryKind value, got: %v", s))
+	}
+}
+
+type ListCronRunsQueryStatus string
+
+const (
+	ListCronRunsQueryStatusCancelled ListCronRunsQueryStatus = "cancelled"
+	ListCronRunsQueryStatusFailed    ListCronRunsQueryStatus = "failed"
+	ListCronRunsQueryStatusRunning   ListCronRunsQueryStatus = "running"
+	ListCronRunsQueryStatusSkipped   ListCronRunsQueryStatus = "skipped"
+	ListCronRunsQueryStatusSucceeded ListCronRunsQueryStatus = "succeeded"
+	ListCronRunsQueryStatusUnknown   ListCronRunsQueryStatus = "unknown"
+)
+
+// Validate checks if the ListCronRunsQueryStatus value is valid
+func (l ListCronRunsQueryStatus) Validate() error {
+	switch l {
+	case ListCronRunsQueryStatusCancelled, ListCronRunsQueryStatusFailed, ListCronRunsQueryStatusRunning, ListCronRunsQueryStatusSkipped, ListCronRunsQueryStatusSucceeded, ListCronRunsQueryStatusUnknown:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ListCronRunsQueryStatus value, got: %v", l))
 	}
 }
 
