@@ -107,10 +107,9 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 			return err
 		}
 	}
-	// Projection installation may commit before the first new-epoch request
-	// reaches the upstream. Resume that namespace instead of fetching another
-	// snapshot; native upstream admission requires its retained checkpoint.
-	if handshake.ResetRequired && handshake.ResetEpoch+1 == c.ResetEpoch {
+	// Installation may precede activation, or the upstream may have been
+	// restored to the previous epoch before it needed a reset.
+	if handshake.ResetEpoch+1 == c.ResetEpoch {
 		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil || turn.remaining {
 			return err
 		}
