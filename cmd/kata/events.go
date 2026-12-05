@@ -38,9 +38,9 @@ func newEventsCmd() *cobra.Command {
 		Long: `kata events lists recent events. With --tail, it streams them live over SSE.
 
 Without --tail, prints up to --limit events ordered by id ASC and exits.
-When --after predates a purge or scope reset, one-shot mode sets
-reset_required and returns no events; reload current state, then resume
-with --after <reset_after_id>.
+When --after predates a purge or scope reset, or sits past the daemon's
+current head, one-shot mode sets reset_required and returns no events;
+reload current state, then resume with --after <reset_after_id>.
 With --tail, opens an SSE connection and emits one NDJSON envelope per
 line. The stream reconnects with exponential backoff on disconnect and
 runs until SIGINT/SIGTERM.`,

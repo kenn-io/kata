@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-04
+last_edited: 2026-12-05
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -10,6 +10,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Inspect locally retained cron job and workflow versions with the CLI or HTTP API, and compare adjacent versions with the CLI.
+- Polling with `kata events --after` and the events endpoints now returns `reset_required` with the daemon's current head when given a cursor past the head, so pollers recover after a daemon reset or restore.
 - One-shot `kata events` now includes the follow-up `--after <reset_after_id>`
   command when a cursor predates a purge or scope reset: human output prints the
   command, `--agent` appends `next="..."`, and `--json` adds a `reset_required`
