@@ -432,7 +432,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			if listed {
 				apps = append(apps, "kata")
 			}
-			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
+			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
 			baseURL := launchDaemonWithTimeout(t, 30*time.Second)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if listed {

@@ -36,7 +36,7 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, config.EmbeddingsConfig{}, got)
 	server := embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}
-	require.NoError(t, embedlocal.RecordServer(server))
+	require.NoError(t, embedlocal.RecordServer(t.Context(), server))
 	configured := config.EmbeddingsConfig{BaseURL: "https://example.com/v1", Model: "own"}
 	got, err = applySharedEmbeddingChoice(t.Context(), configured, "kata.db")
 	require.NoError(t, err)

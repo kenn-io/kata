@@ -87,7 +87,8 @@ func TestFederationEmbeddingRecipeUnconfiguredAndSharedChoice(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	require.Contains(t, output.String(), "nomic-embed-text")
 	output.Reset()
-	require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}))
+	require.NoError(t, os.Remove(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json")))
+	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}))
 	require.NoError(t, cmd.Execute())
 	var recipe embedding.ArtifactIdentity
 	require.NoError(t, json.Unmarshal(output.Bytes(), &recipe))
