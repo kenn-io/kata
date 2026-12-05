@@ -57,19 +57,16 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if existing.Provider != issueSyncProviderGitHub || existing.SourceKey != params.SourceKey {
 				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project is already bound to another issue source", "", nil)
 			}
-			storedConfig, decodeErr := githubsync.DecodeConfig(existing.Config)
-			if decodeErr != nil || storedConfig.Host != "github.com" || (storedConfig.StatusSync != "" && storedConfig.StatusSync != "one-way") {
-				return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already has a different GitHub sync configuration", "", nil)
-			}
 			if !existing.Enabled {
+				storedConfig, decodeErr := githubsync.DecodeConfig(existing.Config)
+				if decodeErr != nil || storedConfig.Host != "github.com" || (storedConfig.StatusSync != "" && storedConfig.StatusSync != "one-way") {
+					return nil, api.NewError(http.StatusConflict, "issue_sync_project_bound", "project already has a different GitHub sync configuration", "", nil)
+				}
 				params.Config = existing.Config
 				params.IntervalSeconds = existing.IntervalSeconds
 				params.ExpectedBinding = &db.IssueSyncBindingPrecondition{ID: existing.ID, Config: existing.Config, IntervalSeconds: existing.IntervalSeconds}
-				if _, err := cfg.DB.UpsertIssueSyncBinding(ctx, params); err != nil {
-					return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
-				}
-				if cfg.GitHubSyncWake != nil {
-					cfg.GitHubSyncWake()
+				if _, err := upsertAndWakeIssueSync(ctx, cfg, issueSyncProviderGitHub, params); err != nil {
+					return nil, err
 				}
 			}
 			status, statusErr := cfg.DB.IssueSyncStatusByProject(ctx, params.ProjectID)
@@ -84,11 +81,12 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		} else if !errors.Is(err, db.ErrNotFound) {
 			return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
 		} else {
-			if _, err := cfg.DB.UpsertIssueSyncBinding(ctx, params); err != nil {
-				return nil, issueSyncStorageError(err, issueSyncProviderGitHub)
+			binding, err := upsertAndWakeIssueSync(ctx, cfg, issueSyncProviderGitHub, params)
+			if err != nil {
+				return nil, err
 			}
-			if cfg.GitHubSyncWake != nil {
-				cfg.GitHubSyncWake()
+			if _, runErr := githubSyncRunner(cfg).RunOnce(ctx, binding.ID); runErr != nil && !issuesync.IsBlockedStatusWarning(runErr) {
+				return nil, api.NewError(http.StatusBadRequest, "validation", runErr.Error(), "", nil)
 			}
 		}
 		resp := &api.InitProjectResponse{}
@@ -116,27 +114,9 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err != nil {
 			return nil, err
 		}
-		binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
+		binding, err := upsertAndWakeIssueSync(ctx, cfg, provider, params)
 		if err != nil {
-			return nil, issueSyncStorageError(err, provider)
-		}
-		wake := cfg.GitHubSyncWake
-		switch provider {
-		case issueSyncProviderNotion:
-			wake = cfg.NotionSyncWake
-		case issueSyncProviderTodoist:
-			wake = cfg.TodoistSyncWake
-		case issueSyncProviderPlane:
-			wake = cfg.PlaneSyncWake
-		case issueSyncProviderLinear:
-			wake = cfg.LinearSyncWake
-		case issueSyncProviderTwenty:
-			wake = cfg.TwentySyncWake
-		case issueSyncProviderTickTick:
-			wake = cfg.TickTickSyncWake
-		}
-		if wake != nil {
-			wake()
+			return nil, err
 		}
 		status, err := cfg.DB.IssueSyncStatusByProject(ctx, in.ProjectID)
 		if err != nil {
@@ -310,6 +290,32 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg ServerConfig) {
 			Import:        result.Import,
 		}}, nil
 	})
+}
+
+func upsertAndWakeIssueSync(ctx context.Context, cfg ServerConfig, provider string, params db.UpsertIssueSyncBindingParams) (db.IssueSyncBinding, error) {
+	binding, err := cfg.DB.UpsertIssueSyncBinding(ctx, params)
+	if err != nil {
+		return db.IssueSyncBinding{}, issueSyncStorageError(err, provider)
+	}
+	wake := cfg.GitHubSyncWake
+	switch provider {
+	case issueSyncProviderNotion:
+		wake = cfg.NotionSyncWake
+	case issueSyncProviderTodoist:
+		wake = cfg.TodoistSyncWake
+	case issueSyncProviderPlane:
+		wake = cfg.PlaneSyncWake
+	case issueSyncProviderLinear:
+		wake = cfg.LinearSyncWake
+	case issueSyncProviderTwenty:
+		wake = cfg.TwentySyncWake
+	case issueSyncProviderTickTick:
+		wake = cfg.TickTickSyncWake
+	}
+	if wake != nil {
+		wake()
+	}
+	return binding, nil
 }
 
 func validateIssueSyncProvider(provider string) (string, error) {

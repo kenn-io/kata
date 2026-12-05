@@ -61,6 +61,11 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	_, err = h.store.ProjectByName(t.Context(), "example-owner/example-repo")
 	require.ErrorIs(t, err, db.ErrNotFound)
 	h.fetcher.repositoryErr = nil
+	h.fetcher.issuesErr = errors.New("example issue fetch failure")
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "example issue fetch failure")
+	h.fetcher.issuesErr = nil
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	project, err := h.store.ProjectByName(t.Context(), "example-owner/example-repo")
@@ -72,20 +77,14 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "one-way", mode)
 	require.Equal(t, 1, h.wakeCount())
-	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	require.Equal(t, 1, h.wakeCount())
-	started := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
-	_, claimed, err := h.store.ClaimIssueSyncBinding(t.Context(), binding.ID, "github", started, started.Add(-time.Hour))
-	require.NoError(t, err)
-	require.True(t, claimed)
-	_, err = h.store.RecordIssueSyncError(t.Context(), db.IssueSyncErrorParams{BindingID: binding.ID, StartedAt: started, At: started.Add(time.Second), Error: "example fetch failure"})
-	require.NoError(t, err)
-	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	status, err := h.store.IssueSyncStatusByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastSuccessAt)
+	require.Equal(t, 2, h.fetcher.issueCalls)
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, 1, h.wakeCount())
+	require.Equal(t, 2, h.fetcher.issueCalls)
 	binding, err = h.store.IssueSyncBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err)
 	_, err = h.store.DisableIssueSyncBinding(t.Context(), project.ID)
@@ -97,6 +96,30 @@ func TestGitHubImportWebLocal(t *testing.T) {
 	require.True(t, reenabled.Enabled)
 	require.Equal(t, binding.IntervalSeconds, reenabled.IntervalSeconds)
 	require.Equal(t, binding.LastCursorAt, reenabled.LastCursorAt)
+	config, err := githubsync.DecodeConfig(reenabled.Config)
+	require.NoError(t, err)
+	config.StatusSync = "two-way"
+	twoWayConfig, err := githubsync.EncodeConfig(config)
+	require.NoError(t, err)
+	twoWay, err := h.store.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: project.ID, Provider: reenabled.Provider, SourceKey: reenabled.SourceKey, RemoteID: reenabled.RemoteID,
+		DisplayName: reenabled.DisplayName, Config: twoWayConfig, IntervalSeconds: reenabled.IntervalSeconds,
+	})
+	require.NoError(t, err)
+	wakes := h.wakeCount()
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	unchanged, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.Equal(t, twoWay, unchanged)
+	require.Equal(t, wakes, h.wakeCount())
+	_, err = h.store.DisableIssueSyncBinding(t.Context(), project.ID)
+	require.NoError(t, err)
+	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
+	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+	disabled, err := h.store.IssueSyncBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	require.False(t, disabled.Enabled)
 	h.fetcher.repo.NodeID = "R_other"
 	response = request(`{"repository":"example-owner/example-repo","actor":"user-a"}`)
 	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
@@ -748,6 +771,7 @@ type fakeGitHubSyncFetcher struct {
 	issuesRelease     chan struct{}
 	repo              githubsync.Repository
 	repositoryErr     error
+	issuesErr         error
 	issues            []githubsync.Issue
 	comments          map[int][]githubsync.Comment
 	repositoryCalls   int
@@ -771,7 +795,7 @@ func (f *fakeGitHubSyncFetcher) Issues(_ context.Context, _ githubsync.Binding, 
 		close(f.issuesBlocked)
 		<-f.issuesRelease
 	}
-	return f.issues, nil
+	return f.issues, f.issuesErr
 }
 
 func (f *fakeGitHubSyncFetcher) Comments(_ context.Context, _ githubsync.Binding, issueNumber int) ([]githubsync.Comment, error) {
