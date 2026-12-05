@@ -14,7 +14,6 @@ const projects: KataProjectSummary[] = [
     name: 'Inbox',
     metadata: { role: 'inbox' },
     open_count: 2,
-    closed_count: 0,
   }),
   project({
     id: 2,
@@ -22,7 +21,6 @@ const projects: KataProjectSummary[] = [
     name: 'example-project',
     metadata: { area: 'Personal' },
     open_count: 1,
-    closed_count: 0,
   }),
   project({
     id: 3,
@@ -30,7 +28,6 @@ const projects: KataProjectSummary[] = [
     name: 'example-workspace',
     metadata: { area: 'Work' },
     open_count: 4,
-    closed_count: 0,
   }),
 ]
 
@@ -315,7 +312,6 @@ function project(overrides: Partial<KataProjectSummary>): KataProjectSummary {
     name: 'Project',
     metadata: {},
     open_count: 0,
-    closed_count: 0,
     ...overrides,
   }
 }

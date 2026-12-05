@@ -13,14 +13,7 @@ import type {
 } from './types'
 
 const projects: KataProjectSummary[] = [
-  {
-    id: 1,
-    uid: 'project-work',
-    name: 'example-project',
-    metadata: {},
-    open_count: 2,
-    closed_count: 0,
-  },
+  { id: 1, uid: 'project-work', name: 'example-project', metadata: {}, open_count: 2 },
 ]
 
 function issue(uid: string, metadata: KataTaskSummary['metadata'] = {}): KataTaskSummary {
@@ -188,23 +181,14 @@ describe('deriveKataAreas', () => {
         name: 'example-workspace',
         metadata: { area: 'Work' },
         open_count: 0,
-        closed_count: 0,
       },
-      {
-        id: 2,
-        uid: 'p-plain',
-        name: 'example-project',
-        metadata: {},
-        open_count: 0,
-        closed_count: 0,
-      },
+      { id: 2, uid: 'p-plain', name: 'example-project', metadata: {}, open_count: 0 },
       {
         id: 3,
         uid: 'p-legacy',
         name: 'legacy-project',
         metadata: { area: 'Unfiled' },
         open_count: 0,
-        closed_count: 0,
       },
       {
         id: 4,
@@ -212,7 +196,6 @@ describe('deriveKataAreas', () => {
         name: 'capture-project',
         metadata: { role: 'inbox' },
         open_count: 0,
-        closed_count: 0,
       },
     ])
 

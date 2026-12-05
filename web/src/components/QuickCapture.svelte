@@ -7,6 +7,8 @@
   interface Props {
     open: boolean
     inline?: boolean | undefined
+    draft?: string | undefined
+    mutationMessage?: string | undefined
     disabled?: boolean | undefined
     draftFenceGeneration?: number | undefined
     projects?: { uid: string; name: string }[] | undefined
@@ -18,6 +20,8 @@
   let {
     open,
     inline = false,
+    draft: title = $bindable(''),
+    mutationMessage = undefined,
     disabled = false,
     draftFenceGeneration = 0,
     projects = undefined,
@@ -27,7 +31,6 @@
   }: Props = $props()
 
   let input = $state<HTMLInputElement>()
-  let title = $state('')
   let pending = $state(false)
   let error = $state<string | null>(null)
   let lastDraftFenceGeneration = $state<number | null>(null)
@@ -113,17 +116,9 @@
         disabled={pending || disabled}
       />
     </label>
-    {#if inline}
-      <Button
-        size="sm"
-        tone="info"
-        surface="solid"
-        label="Add"
-        onclick={() => void submit()}
-        disabled={disabled || pending || title.trim().length === 0}
-      />
-    {/if}
-    {#if error && !inline}<p class="capture-error" role="alert">{error}</p>{/if}
+    {#if error && (!inline || error !== mutationMessage)}<p class="capture-error" role="alert">
+        {error}
+      </p>{/if}
     {#if projects}
       <div class="project-row">
         <span>Project</span>
@@ -170,17 +165,8 @@
     gap: 8px;
   }
 
-  .capture.inline {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-
   .capture.inline label {
     display: block;
-  }
-  .capture.inline .capture-error {
-    grid-column: 1 / -1;
   }
 
   .capture-input {
@@ -217,9 +203,6 @@
   }
 
   @media (max-width: 640px) {
-    .capture.inline {
-      grid-template-columns: 1fr;
-    }
     .capture label,
     .project-row {
       grid-template-columns: 1fr;

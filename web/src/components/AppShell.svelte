@@ -595,13 +595,23 @@
     graphSize = null
   })
 
+  let firstDraft = $state('')
+  let workspaceEmpty = $derived(
+    snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
+  )
   let firstRun = $derived(
     viewName === 'inbox' &&
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&
-      projection.projects.every((project) => project.open_count + project.closed_count === 0),
+      ((!loading && workspaceEmpty) || firstDraft.trim() !== ''),
   )
+  let lastFirstDraftFence: number | undefined
+  $effect(() => {
+    const generation = draftFenceGeneration
+    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) firstDraft = ''
+    lastFirstDraftFence = generation
+  })
 
   async function writeFirstTask(title: string): Promise<void> {
     if (!inboxProject) await onCreateProject('Inbox', true)
@@ -788,27 +798,37 @@
   </button>
 {/snippet}
 
-{#snippet emptyInbox()}
-  <EmptyState title="Write your first task" align="top" class="no-projects first-run">
+{#snippet firstTask()}
+  <EmptyState
+    title={workspaceEmpty ? 'Write your first task' : ''}
+    align="top"
+    class={workspaceEmpty ? 'no-projects first-run workspace-empty' : 'no-projects first-run'}
+  >
     <div class="first-run-actions">
       <QuickCapture
         open
         inline
+        bind:draft={firstDraft}
+        {mutationMessage}
         disabled={mutationPending || loading || writeBlockedReason !== undefined}
         {draftFenceGeneration}
         onClose={() => {}}
         onSubmit={writeFirstTask}
       />
-      <Button
-        size="sm"
-        label="Show me around"
-        disabled={mutationPending || loading || writeBlockedReason !== undefined}
-        onclick={showAround}
-      />
-      <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
+      {#if workspaceEmpty}
+        <Button
+          size="sm"
+          label="Show me around"
+          disabled={mutationPending || loading || writeBlockedReason !== undefined}
+          onclick={showAround}
+        />
+        <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
+      {/if}
     </div>
   </EmptyState>
 {/snippet}
+
+{#snippet blankEmpty()}{/snippet}
 
 {#snippet noProjects()}
   <EmptyState title="No projects yet" class="no-projects">
@@ -1109,6 +1129,7 @@
         {/if}
       {/snippet}
       <IssueCollection
+        lead={firstRun ? firstTask : undefined}
         toolbar={filtersToolbar}
         headerAccessory={projectRecurrences}
         now={connectionNow}
@@ -1138,8 +1159,8 @@
             }
           : undefined}
         onOpenGraph={(issue: KataTaskSummary) => openGraph(issue.uid)}
-        empty={firstRun
-          ? emptyInbox
+        empty={firstRun && workspaceEmpty
+          ? blankEmpty
           : !loading && projection.projects.length === 0
             ? noProjects
             : undefined}
@@ -1265,6 +1286,12 @@
   }
   :global(.first-run .kit-empty-state__actions) {
     width: 100%;
+  }
+  :global(.first-run:not(.workspace-empty)) {
+    padding: 8px 16px;
+  }
+  :global(.first-run:not(.workspace-empty) .kit-empty-state__title) {
+    display: none;
   }
 
   .first-run-actions {

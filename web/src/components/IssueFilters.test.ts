@@ -172,7 +172,6 @@ const projects: KataProjectSummary[] = [
     uid: 'project-workspace',
     name: 'example-workspace',
     open_count: 4,
-    closed_count: 0,
     metadata: {},
   },
   {
@@ -180,7 +179,6 @@ const projects: KataProjectSummary[] = [
     uid: 'project-example',
     name: 'example-project',
     open_count: 2,
-    closed_count: 0,
     metadata: {},
   },
 ]

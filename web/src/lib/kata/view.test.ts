@@ -25,7 +25,6 @@ function project(
     name,
     metadata,
     open_count: 0,
-    closed_count: 0,
   }
 }
 

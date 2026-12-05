@@ -48,7 +48,6 @@ function makeProject(uid: string, name: string, role = ''): KataProjectSummary {
     name,
     metadata: role ? { role } : {},
     open_count: 1,
-    closed_count: 0,
     revision: 1,
     created_at: '2026-06-01T12:00:00Z',
   }

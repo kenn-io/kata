@@ -13,14 +13,33 @@ describe('QuickCapture', () => {
       .mockResolvedValueOnce(undefined)
     render(QuickCapture, { props: { open: true, inline: true, onClose: vi.fn(), onSubmit } })
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce())
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
     expect(input.value).toBe('  Renew passport  ')
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith('Renew passport'))
+  })
+
+  it('lets the global alert show a matching mutation failure', async () => {
+    const view = render(QuickCapture, {
+      props: {
+        open: true,
+        inline: true,
+        onClose: vi.fn(),
+        onSubmit: vi.fn().mockRejectedValue(new Error('Task refused')),
+      },
+    })
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('Task refused')
+    await view.rerender({ mutationMessage: 'Task refused' })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect((input as HTMLInputElement).value).toBe('Renew passport')
   })
 
   it('keeps modal submission behavior when authority changes', async () => {

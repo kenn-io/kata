@@ -2169,6 +2169,51 @@ describe('AppShell', () => {
     expect(onShowAround).toHaveBeenCalledOnce()
   })
 
+  test.each([true, false])(
+    'shows an arriving task while preserving a draft: %s',
+    async (hasDraft) => {
+      const initial = snapshot()
+      initial.catalog = []
+      initial.collection = []
+      const onCreateIssue = vi.fn(async () => {})
+      const view = render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            view: 'inbox',
+            graph: false,
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+          snapshot: initial,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onCreateIssue,
+        },
+      })
+      const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+      if (hasDraft) {
+        input.focus()
+        await fireEvent.input(input, { target: { value: 'Renew passport' } })
+      }
+      const updated = snapshot()
+      updated.collection[0]!.title = 'Fix build'
+      updated.catalog[0]!.project.metadata.role = 'inbox'
+      await view.rerender({ snapshot: updated })
+      expect(screen.getByText('Fix build')).toBeTruthy()
+      if (hasDraft) {
+        expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
+        expect(input.value).toBe('Renew passport')
+        expect(document.activeElement).toBe(input)
+        await fireEvent.keyDown(input, { key: 'Enter' })
+        await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
+      } else {
+        expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
+      }
+    },
+  )
+
   test('captures an Inbox task when its project already exists', async () => {
     const empty = snapshot()
     empty.collection = []
@@ -2197,6 +2242,33 @@ describe('AppShell', () => {
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
     expect(onCreateProject).not.toHaveBeenCalled()
+  })
+
+  test('shows a preflight failure under the first task field', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+        onCreateIssue: vi.fn().mockRejectedValue(new Error('Task project is not available.')),
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    expect((await screen.findByRole('alert')).textContent).toBe('Task project is not available.')
+    expect(input.value).toBe('Renew passport')
   })
 
   test('keeps a refused first task and retries in the created Inbox project', async () => {
@@ -2280,6 +2352,8 @@ describe('AppShell', () => {
       'Renew passport',
     )
     expect(input.disabled).toBe(false)
+    await view.rerender({ draftFenceGeneration: 1 })
+    expect(input.value).toBe('')
   })
 
   test('keeps the project prompt for a read-only empty workspace', () => {
