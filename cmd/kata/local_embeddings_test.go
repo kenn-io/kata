@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -34,6 +35,37 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{}, "postgres://example.invalid/kata")
 	require.NoError(t, err)
 	require.Equal(t, config.EmbeddingsConfig{}, got)
+	server := embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}
+	require.NoError(t, embedlocal.RecordServer(t.Context(), server))
+	configured := config.EmbeddingsConfig{BaseURL: "https://example.com/v1", Model: "own"}
+	got, err = applySharedEmbeddingChoice(t.Context(), configured, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, configured, got)
+	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key", BatchSize: 8, ModelContextTokens: 512, MaxBatchTokens: 1024, TimeoutSeconds: 30, TrustPrivateNetwork: true}, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: 8, ModelContextTokens: 512, MaxBatchTokens: 1024, TimeoutSeconds: 30, TrustPrivateNetwork: true}, got)
+}
+
+func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
+	clearLocalEmbeddingsEnv(t)
+	home := setupKataEnv(t)
+	require.NoError(t, embedlocal.RecordChoice())
+	path := filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"future_access_rule":true}`), 0o600))
+
+	current := config.EmbeddingsConfig{}
+	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
+	require.ErrorContains(t, err, "decode embedding server")
+	require.True(t, got.UsesLocal())
+	require.Equal(t, "nomic-embed-text", got.Model)
+	startup, err := preflightDaemonStartup(t.Context(), "", false, false)
+	require.NoError(t, err)
+	require.ErrorContains(t, startup.ChoiceErr, "decode embedding server")
+	require.True(t, startup.Config.Search.Embeddings.UsesLocal())
+	require.NoError(t, os.Remove(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning")))
+	got, err = applySharedEmbeddingChoice(t.Context(), current, "kata.db")
+	require.ErrorContains(t, err, "decode embedding server")
+	require.False(t, got.Enabled())
 }
 
 func TestLocalEmbeddingsSetup(t *testing.T) {

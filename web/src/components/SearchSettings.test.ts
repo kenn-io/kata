@@ -486,6 +486,39 @@ describe('SearchSettings', () => {
     expect(screen.queryByText(/Downloads 290 MB/)).toBeNull()
   })
 
+  test.each([false, true])(
+    'shows the server details during indexing unless restarting=%s',
+    async (restarting) => {
+      vi.useFakeTimers()
+      setGeneratedFetch(
+        vi.fn(async () =>
+          Response.json(
+            status({
+              provider: 'other',
+              endpoint: 'http://127.0.0.1:4600/v1',
+              model: 'shared-model',
+              dimensions: 768,
+              can_change: false,
+              download_bytes: 0,
+              indexing: { done: 1, total: 3, failed: false },
+              ...(restarting ? { job: { state: 'restart', downloaded: 1, total: 1 } } : {}),
+            }),
+          ),
+        ),
+      )
+      renderSettings()
+      await settle()
+      const details = screen.queryByText(
+        'http://127.0.0.1:4600/v1 · shared-model · 768 dimensions',
+        {
+          exact: true,
+        },
+      )
+      if (restarting) expect(details).toBeNull()
+      else expect(details).not.toBeNull()
+    },
+  )
+
   test.each([undefined, 'daemon.example'])(
     'shows the manual restart step for host=%s after download',
     async (remoteHost) => {
