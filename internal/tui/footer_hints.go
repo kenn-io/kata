@@ -382,3 +382,16 @@ func convertAndReflowHelpRows(
 ) [][]helplayout.HelpItem {
 	return helplayout.ReflowRows(rows, width, helprender.ColumnGap)
 }
+
+func (m Model) activeModalHelpRows() [][]helplayout.HelpItem {
+	if m.modal != modalCronAction {
+		return modalHelpRows(m.modal, m.move.step())
+	}
+	switch a := m.cron.action; {
+	case a.request():
+		return [][]helplayout.HelpItem{{{Key: "y", Description: "send/retry"}, {Key: "n/esc", Description: "dismiss"}}}
+	case a.allowDiscard:
+		return [][]helplayout.HelpItem{{{Key: "y", Description: "resume"}, {Key: "d", Description: "discard missed"}, {Key: "n/esc", Description: "cancel"}}}
+	}
+	return [][]helplayout.HelpItem{{{Key: "y", Description: "resume"}, {Key: "n/esc", Description: "cancel"}}}
+}

@@ -1047,17 +1047,41 @@ components:
       type: object
     CronCapabilitiesResponseBody:
       properties:
+        controls:
+          items:
+            type: string
+          type: array
         event_features:
           items:
             type: string
           type: array
         execution:
           $ref: "#/components/schemas/CronExecutionPolicy"
+        project_pause:
+          nullable: true
+          properties:
+            invalid:
+              type: boolean
+            paused_at:
+              format: date-time
+              type: string
+            paused_by:
+              type: string
+            reason:
+              type: string
+          required:
+            - reason
+          type: object
+        project_revision:
+          format: int64
+          type: integer
         project_uid:
           type: string
       required:
+        - project_revision
         - project_uid
         - event_features
+        - project_pause
       type: object
     CronDefinitionActionBody:
       additionalProperties: false
@@ -1259,6 +1283,14 @@ components:
         - overlap
         - catchup
       type: object
+    CronJobEnabledActionBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        expected_event_uid:
+          type: string
+      type: object
     CronJobInputsResponseBody:
       properties:
         declared_by:
@@ -1294,8 +1326,128 @@ components:
           type: array
         job:
           $ref: "#/components/schemas/CronJob"
+        passover:
+          nullable: true
+          properties:
+            invalid:
+              type: boolean
+            scope:
+              type: string
+            through:
+              format: date-time
+              type: string
+          type: object
       required:
         - job
+        - passover
+      type: object
+    CronJobResumeBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        discard_missed:
+          type: boolean
+        expected_event_uid:
+          type: string
+      type: object
+    CronProjectPauseBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        reason:
+          type: string
+      type: object
+    CronProjectPauseResponseBody:
+      properties:
+        changed:
+          type: boolean
+        project_pause:
+          nullable: true
+          properties:
+            invalid:
+              type: boolean
+            paused_at:
+              format: date-time
+              type: string
+            paused_by:
+              type: string
+            reason:
+              type: string
+          required:
+            - reason
+          type: object
+      required:
+        - project_pause
+        - changed
+      type: object
+    CronRequest:
+      properties:
+        definition_event_uid:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        job_uid:
+          type: string
+        kind:
+          type: string
+        requested_at:
+          format: date-time
+          type: string
+        requested_by:
+          type: string
+        run_uid:
+          type: string
+        state:
+          type: string
+        uid:
+          type: string
+      required:
+        - uid
+        - kind
+        - requested_by
+        - requested_at
+        - expires_at
+      type: object
+    CronRequestBody:
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+        ttl_seconds:
+          format: int64
+          maximum: 86400
+          minimum: 60
+          type: integer
+        uid:
+          maxLength: 26
+          minLength: 26
+          type: string
+      required:
+        - uid
+      type: object
+    CronRequestListResponseBody:
+      properties:
+        requests:
+          items:
+            $ref: "#/components/schemas/CronRequest"
+          type: array
+      required:
+        - requests
+      type: object
+    CronRequestResponseBody:
+      properties:
+        event:
+          $ref: "#/components/schemas/Event"
+        replayed:
+          type: boolean
+        request:
+          $ref: "#/components/schemas/CronRequest"
+      required:
+        - request
+        - replayed
       type: object
     CronResolvedInput:
       properties:
@@ -4463,12 +4615,46 @@ components:
       type: object
     ListCronJobsResponseBody:
       properties:
+        controls:
+          items:
+            type: string
+          type: array
         jobs:
           items:
             $ref: "#/components/schemas/CronJob"
           type: array
+        passovers:
+          additionalProperties:
+            nullable: true
+            properties:
+              invalid:
+                type: boolean
+              scope:
+                type: string
+              through:
+                format: date-time
+                type: string
+            type: object
+          type: object
+        project_pause:
+          nullable: true
+          properties:
+            invalid:
+              type: boolean
+            paused_at:
+              format: date-time
+              type: string
+            paused_by:
+              type: string
+            reason:
+              type: string
+          required:
+            - reason
+          type: object
       required:
         - jobs
+        - passovers
+        - project_pause
       type: object
     ListCronVersionsResponseBody:
       properties:
@@ -7844,7 +8030,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.87.0
+  version: 0.88.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -9583,6 +9769,77 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
           description: Error
+  /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/pause:
+    post:
+      operationId: pauseCronJob
+      parameters:
+        - in: header
+          name: Authorization
+          schema:
+            type: string
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: cron_uid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CronJobEnabledActionBody"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronJobResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/requests:
+    post:
+      operationId: requestCronJobRun
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: cron_uid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CronRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronRequestResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
   /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/restore:
     post:
       operationId: restoreCronJob
@@ -9608,6 +9865,43 @@ paths:
             schema:
               $ref: "#/components/schemas/CronDefinitionActionBody"
         required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronJobResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/jobs/{cron_uid}/resume:
+    post:
+      operationId: resumeCronJob
+      parameters:
+        - in: header
+          name: Authorization
+          schema:
+            type: string
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: cron_uid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CronJobResumeBody"
       responses:
         "200":
           content:
@@ -9656,6 +9950,111 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ListCronVersionsResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/pause:
+    delete:
+      operationId: resumeCronProject
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - explode: false
+          in: query
+          name: discard_missed
+          schema:
+            type: boolean
+        - in: header
+          name: If-Match
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CronProjectPauseBody"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronProjectPauseResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+    put:
+      operationId: pauseCronProject
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - explode: false
+          in: query
+          name: discard_missed
+          schema:
+            type: boolean
+        - in: header
+          name: If-Match
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CronProjectPauseBody"
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronProjectPauseResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/requests:
+    get:
+      operationId: listCronRequests
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - explode: false
+          in: query
+          name: state
+          schema:
+            enum:
+              - pending
+              - answered
+              - expired
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronRequestListResponseBody"
           description: OK
         default:
           content:
@@ -9758,6 +10157,40 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ObserveCronRunResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/runs/{run_uid}/cancel-request:
+    post:
+      operationId: requestCronRunCancel
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: run_uid
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CronRequestBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CronRequestResponseBody"
           description: OK
         default:
           content:

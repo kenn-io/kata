@@ -20,7 +20,7 @@ import (
 
 const (
 	testProjectUID = "01ARZ3NDEKTSV4RRFFQ69G5FAA"
-	testEventName  = "kata.inbox.changed"
+	testEventName  = "kata_inbox.changed"
 	testCallback   = "https://receiver.example/inbox"
 	testSecret     = "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 )
@@ -55,7 +55,7 @@ func (d *recordingDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	switch r.URL.Path {
 	case "/api/v1/mcp-events/list":
-		_, _ = io.WriteString(w, `{"events":[{"name":"kata.inbox.changed","description":"d","delivery":["webhook"],"input_schema":{"type":"object"},"payload_schema":{"type":"object"}}]}`)
+		_, _ = io.WriteString(w, `{"events":[{"name":"kata_inbox.changed","description":"d","delivery":["webhook"],"input_schema":{"type":"object"},"payload_schema":{"type":"object"}}]}`)
 	case "/api/v1/mcp-events/subscribe":
 		_, _ = io.WriteString(w, `{"id":"sub_fixture","refresh_before":null,"delivery_status":{"active":true}}`)
 	case "/api/v1/mcp-events/unsubscribe":
@@ -118,7 +118,7 @@ func boundTestScope(t *testing.T) *Scope {
 const currentMetaJSON = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
 
 func eventsParams(extra string) string {
-	body := `"name":"kata.inbox.changed","arguments":{"for":"example-agent/worker"},"delivery":{"mode":"webhook","url":"` + testCallback + `","secret":"` + testSecret + `"}`
+	body := `"name":"kata_inbox.changed","arguments":{"for":"example-agent/worker"},"delivery":{"mode":"webhook","url":"` + testCallback + `","secret":"` + testSecret + `"}`
 	if extra != "" {
 		body += "," + extra
 	}

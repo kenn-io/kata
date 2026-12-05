@@ -55,7 +55,7 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 			group.AddCommand(newCronOperationCmd(resource, action))
 		}
 		if resource == "job" {
-			group.AddCommand(newCronOperationCmd("job", "inputs"))
+			group.AddCommand(newCronOperationCmd("job", "inputs"), newCronRequestWriteCmd(false), newCronOperationCmd(resource, "pause"), newCronOperationCmd(resource, "resume"))
 		}
 		command.AddCommand(group)
 	}
@@ -63,10 +63,14 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 	for _, action := range []string{"list", "show", "observe"} {
 		runs.AddCommand(newCronOperationCmd("run", action))
 	}
+	runs.AddCommand(newCronRequestWriteCmd(true))
+	requests := &cobra.Command{Use: "request", Short: "inspect advisory runtime requests"}
+	requests.AddCommand(newCronRequestListCmd())
+	command.AddCommand(requests)
 	capabilities := newCronOperationCmd("capabilities", "show")
 	capabilities.Use = "capabilities"
-	capabilities.Short = "show local protocol support and execution policy"
-	command.AddCommand(runs, capabilities)
+	capabilities.Short = "discover local protocol support without creating cron state"
+	command.AddCommand(runs, capabilities, newCronProjectPauseCmd(true), newCronProjectPauseCmd(false), newCronNewUIDCmd())
 	return command
 }
 
@@ -75,6 +79,7 @@ type cronCLIOptions struct {
 	file, identity, expectedEventUID string
 	parent                           string
 	includeDeleted                   bool
+	discardMissed                    bool
 	limit                            int64
 	beforeUID, jobUID                string
 	beforeEventUID                   string
@@ -136,6 +141,9 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().Int64Var(&options.limit, "limit", 20, "maximum versions in one page (1-100)")
 		command.Flags().StringVar(&options.beforeEventUID, "before-event-uid", "", "next_before_event_uid for the next live page")
 		command.Flags().BoolVar(&options.diff, "diff", false, "compare name, definition and deletion state against the next older available version")
+	}
+	if resource == "job" && action == "resume" {
+		command.Flags().BoolVar(&options.discardMissed, "discard-missed", false, "discard all undelivered scheduled occurrences through the resume cutoff (root only)")
 	}
 	if resource == "run" && action == "list" {
 		command.Flags().Int64Var(&options.limit, "limit", 100, "maximum results in one page (1-100)")
@@ -233,6 +241,15 @@ For interactive changes, use kata cron ` + resource + ` edit.`
 			long += "\nUse --parent <ref> to set definition.issue.parent_uid; an existing native parent binding cannot change."
 		}
 		return long + "\n\n" + cronRequestHelp(resource), cronRequestExamples(resource, action)
+	case "pause":
+		return `Pause a job without changing the rest of its definition. Without
+--expected-event-uid, the write is guarded by the job's current revision; with
+it, a stale revision fails with a conflict.`, "  " + cmd + " <job-uid> --json"
+	case "resume":
+		return `Resume a job without changing the rest of its definition. Without
+--expected-event-uid, the write is guarded by the job's current revision; with
+it, a stale revision fails with a conflict. A native job with catchup "all"
+backfills the children missed while it was paused.`, "  " + cmd + " <job-uid> --json"
 	case "delete":
 		long := "Delete a " + resource + ` definition. Requires the current --expected-event-uid.
 The definition stays readable and kata cron ` + resource + ` restore brings it back.`
@@ -364,6 +381,20 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 		}
 		return emitCronNext(cmd, result)
 	}
+	if o.discardMissed {
+		if _, err = cronDiscardCapabilities(cmd.Context(), client, project.ID, false); err != nil {
+			return err
+		}
+		if o.expectedEventUID == "" {
+			shown, showErr := client.ShowCronJob(cmd.Context(), &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: project.ID, CronUID: o.identity}})
+			if showErr != nil {
+				return showErr
+			}
+			if o.expectedEventUID, err = normalizedCronCLIUID(shown.Job.DefinitionEventUID); err != nil {
+				return err
+			}
+		}
+	}
 	raw, err := o.call(daemon, client, project.ID, body)
 	if err != nil {
 		return err
@@ -481,6 +512,9 @@ func (o *cronCLIOptions) requestBody(cmd *cobra.Command) ([]byte, error) {
 	if err := o.applyExpectedEventUID(fields); err != nil {
 		return nil, err
 	}
+	if o.resource == "job" && o.action == "resume" && o.discardMissed {
+		fields["discard_missed"] = jsontext.Value("true")
+	}
 	return json.Marshal(fields)
 }
 
@@ -560,6 +594,10 @@ func (o *cronCLIOptions) requestShape() (any, error) {
 		return &api.PutCronWorkflowBody{}, nil
 	case o.resource == "run" && o.action == "observe":
 		return &api.ObserveCronRunBody{}, nil
+	case o.resource == "job" && o.action == "resume":
+		return &api.CronJobResumeBody{}, nil
+	case o.resource == "job" && o.action == "pause":
+		return &api.CronJobEnabledActionBody{}, nil
 	case o.definition():
 		return &api.CronDefinitionActionBody{}, nil
 	default:
@@ -674,7 +712,7 @@ func (o *cronCLIOptions) applyExpectedEventUID(fields map[string]jsontext.Value)
 // checkExpectedEventUID requires a definition create to be unconditional and
 // every other definition mutation to name the event it replaces.
 func (o *cronCLIOptions) checkExpectedEventUID() error {
-	if !o.definition() {
+	if !o.definition() || o.action == "pause" || o.action == "resume" {
 		return nil
 	}
 	if o.action == "create" && o.expectedEventUID != "" {
@@ -709,7 +747,7 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 		return o.callHistory(a.ctx, c, projectID)
 	case o.action == "list" || o.action == "show" || o.action == "inputs":
 		return o.callRead(a, c, projectID)
-	case o.action == "delete" || o.action == "restore":
+	case o.action == "delete" || o.action == "restore" || o.action == "pause" || o.action == "resume":
 		return o.callLifecycle(a, c, projectID, raw)
 	default:
 		return o.callWrite(a, c, projectID, raw)
@@ -818,6 +856,27 @@ func (o cronCLIOptions) callWrite(a daemonAPI, c *kataclient.Client, projectID i
 }
 
 func (o cronCLIOptions) callLifecycle(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {
+	if o.resource == "job" && (o.action == "pause" || o.action == "resume") {
+		var body generated.CronJobResumeBody
+		if err := decodeCronCLIRequest(raw, &body); err != nil {
+			return nil, err
+		}
+		if o.expectedEventUID != "" {
+			body.ExpectedEventUID = &o.expectedEventUID
+		}
+		if o.action == "pause" {
+			response, err := c.PauseCronJobWithResponse(a.ctx, &generated.PauseCronJobRequestOptions{PathParams: &generated.PauseCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &generated.CronJobEnabledActionBody{Actor: body.Actor, ExpectedEventUID: body.ExpectedEventUID}})
+			if response == nil {
+				return nil, externalCLITransportError(response, err)
+			}
+			return cronCLIResponse(response.StatusCode, response.Body, err)
+		}
+		response, err := c.ResumeCronJobWithResponse(a.ctx, &generated.ResumeCronJobRequestOptions{PathParams: &generated.ResumeCronJobPath{ProjectID: projectID, CronUID: o.identity}, Body: &body})
+		if response == nil {
+			return nil, externalCLITransportError(response, err)
+		}
+		return cronCLIResponse(response.StatusCode, response.Body, err)
+	}
 	if o.definition() {
 		var body generated.CronDefinitionActionBody
 		if err := decodeCronCLIRequest(raw, &body); err != nil {

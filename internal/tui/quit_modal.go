@@ -22,6 +22,7 @@ const (
 	modalDiscardCronJob
 	modalReopenBacklog
 	modalMoveIssue
+	modalCronAction
 )
 
 // renderQuitConfirmModal returns the centered "Are you sure?" panel.
@@ -69,7 +70,7 @@ func renderConfirmModal(kind modalKind, reopen *reopenPrompt) string {
 	case modalDiscardNewIssue:
 		return renderDiscardNewIssueModal()
 	case modalDiscardCronJob:
-		return renderDiscardDraftModal("Discard draft?", "Your unsaved changes will be lost.")
+		return renderDiscardDraftModal("Discard job draft?", "Your unsaved job changes will be lost.")
 	}
 	return ""
 }
@@ -208,4 +209,11 @@ func ansiEscapeLen(s string) int {
 		}
 	}
 	return 2
+}
+
+func (m Model) renderActiveConfirmModal() string {
+	if m.modal == modalCronAction {
+		return renderCronActionModal(m.cron.action)
+	}
+	return renderConfirmModal(m.modal, m.reopenPrompt)
 }

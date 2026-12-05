@@ -199,12 +199,39 @@ func (g GetCronJobInputsPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
 }
 
+type PauseCronJobPath struct {
+	ProjectID int64  `json:"project_id"`
+	CronUID   string `json:"cron_uid" validate:"required"`
+}
+
+func (p PauseCronJobPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(p))
+}
+
+type RequestCronJobRunPath struct {
+	ProjectID int64  `json:"project_id"`
+	CronUID   string `json:"cron_uid" validate:"required"`
+}
+
+func (r RequestCronJobRunPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
 type RestoreCronJobPath struct {
 	ProjectID int64  `json:"project_id"`
 	CronUID   string `json:"cron_uid" validate:"required"`
 }
 
 func (r RestoreCronJobPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
+}
+
+type ResumeCronJobPath struct {
+	ProjectID int64  `json:"project_id"`
+	CronUID   string `json:"cron_uid" validate:"required"`
+}
+
+func (r ResumeCronJobPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
@@ -215,6 +242,18 @@ type ListCronJobVersionsPath struct {
 
 func (l ListCronJobVersionsPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
+type ResumeCronProjectPath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
+type PauseCronProjectPath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
+type ListCronRequestsPath struct {
+	ProjectID int64 `json:"project_id"`
 }
 
 type ListCronRunsPath struct {
@@ -237,6 +276,15 @@ type ObserveCronRunPath struct {
 
 func (o ObserveCronRunPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(o))
+}
+
+type RequestCronRunCancelPath struct {
+	ProjectID int64  `json:"project_id"`
+	RunUID    string `json:"run_uid" validate:"required"`
+}
+
+func (r RequestCronRunCancelPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(r))
 }
 
 type ListCronWorkflowsPath struct {

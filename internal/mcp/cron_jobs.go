@@ -45,24 +45,6 @@ func (h toolHandlers) cronJob(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	}
 	return cronResult(h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: p.ID, CronUID: id}}))
 }
-func (h toolHandlers) cronJobInputs(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.GetCronJobInputsResponse, error) {
-	id, err := cronUID(in.UID)
-	if err != nil {
-		return nil, generated.GetCronJobInputsResponse{}, err
-	}
-	supported, err := h.daemonSupportsAPIVersion(ctx, cron.APIVersionJobInputs)
-	if err != nil {
-		return nil, generated.GetCronJobInputsResponse{}, err
-	}
-	if !supported {
-		return nil, generated.GetCronJobInputsResponse{}, fmt.Errorf("cron job inputs requires daemon API %s or newer", cron.APIVersionJobInputs)
-	}
-	p, err := h.createTarget(ctx, in.Project)
-	if err != nil {
-		return nil, generated.GetCronJobInputsResponse{}, err
-	}
-	return cronResult(h.options.Client.GetCronJobInputs(ctx, &generated.GetCronJobInputsRequestOptions{PathParams: &generated.GetCronJobInputsPath{ProjectID: p.ID, CronUID: id}}))
-}
 func (h toolHandlers) cronJobCreate(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronJobCreateInput) (*sdkmcp.CallToolResult, generated.ReplaceCronJobResponse, error) {
 	return h.cronPutJob(ctx, in, nil)
 }
@@ -157,4 +139,87 @@ func (h toolHandlers) cronJobRestore(ctx context.Context, _ *sdkmcp.CallToolRequ
 		return nil, generated.RestoreCronJobResponse{}, err
 	}
 	return cronResult(h.options.Client.RestoreCronJob(ctx, &generated.RestoreCronJobRequestOptions{PathParams: &generated.RestoreCronJobPath{ProjectID: p.ID, CronUID: id}, Body: &generated.RestoreCronJobBody{Actor: &h.options.Actor, ExpectedEventUID: expected}}))
+}
+
+func (h toolHandlers) cronEnabledTarget(ctx context.Context, in CronEnabledActionInput) (int64, string, *string, error) {
+	id, err := cronUID(in.UID)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	expected, err := cronOptionalExpected(in.ExpectedEventUID)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	p, err := h.createTarget(ctx, in.Project)
+	return p.ID, id, expected, err
+}
+func (h toolHandlers) cronJobPause(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronEnabledActionInput) (*sdkmcp.CallToolResult, generated.PauseCronJobResponse, error) {
+	h = h.withLongRunningClient()
+	projectID, id, expected, err := h.cronEnabledTarget(ctx, in)
+	if err != nil {
+		return nil, generated.PauseCronJobResponse{}, err
+	}
+	return cronResult(h.options.Client.PauseCronJob(ctx, &generated.PauseCronJobRequestOptions{PathParams: &generated.PauseCronJobPath{ProjectID: projectID, CronUID: id}, Body: &generated.PauseCronJobBody{Actor: &h.options.Actor, ExpectedEventUID: expected}}))
+}
+func (h toolHandlers) cronJobResume(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronResumeActionInput) (*sdkmcp.CallToolResult, generated.ResumeCronJobResponse, error) {
+	h = h.withLongRunningClient()
+	projectID, id, expected, err := h.cronEnabledTarget(ctx, in.CronEnabledActionInput)
+	if err != nil {
+		return nil, generated.ResumeCronJobResponse{}, err
+	}
+	body := &generated.ResumeCronJobBody{Actor: &h.options.Actor, ExpectedEventUID: expected}
+	if in.DiscardMissed {
+		body.DiscardMissed = &in.DiscardMissed
+		if _, err = h.cronDiscardCapabilities(ctx, projectID, false); err != nil {
+			return nil, generated.ResumeCronJobResponse{}, err
+		}
+		// Retain one revision guard; an absent revision fails before the write.
+		if expected == nil {
+			shown, err := h.options.Client.ShowCronJob(ctx, &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: projectID, CronUID: id}})
+			if err != nil {
+				return nil, generated.ResumeCronJobResponse{}, err
+			}
+			guard, err := cronExpected(shown.Job.DefinitionEventUID)
+			if err != nil {
+				return nil, generated.ResumeCronJobResponse{}, err
+			}
+			body.ExpectedEventUID = &guard
+		}
+	}
+	return cronResult(h.options.Client.ResumeCronJob(ctx, &generated.ResumeCronJobRequestOptions{PathParams: &generated.ResumeCronJobPath{ProjectID: projectID, CronUID: id}, Body: body}))
+}
+func cronOptionalExpected(value string) (*string, error) {
+	if value == "" {
+		return nil, nil
+	}
+	expected, err := cronExpected(value)
+	if err != nil {
+		return nil, err
+	}
+	return &expected, nil
+}
+
+// CronResumeActionInput adds explicitly requested backlog discard to resume.
+type CronResumeActionInput struct {
+	CronEnabledActionInput
+	DiscardMissed bool `json:"discard_missed,omitempty" jsonschema:"Discard all undelivered scheduled occurrences through the resume cutoff; root support required"`
+}
+
+func (h toolHandlers) cronJobInputs(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronIdentityInput) (*sdkmcp.CallToolResult, generated.GetCronJobInputsResponse, error) {
+	id, err := cronUID(in.UID)
+	if err != nil {
+		return nil, generated.GetCronJobInputsResponse{}, err
+	}
+	supported, err := h.daemonSupportsAPIVersion(ctx, cron.APIVersionJobInputs)
+	if err != nil {
+		return nil, generated.GetCronJobInputsResponse{}, err
+	}
+	if !supported {
+		return nil, generated.GetCronJobInputsResponse{}, fmt.Errorf("cron job inputs requires daemon API %s or newer", cron.APIVersionJobInputs)
+	}
+	p, err := h.createTarget(ctx, in.Project)
+	if err != nil {
+		return nil, generated.GetCronJobInputsResponse{}, err
+	}
+	return cronResult(h.options.Client.GetCronJobInputs(ctx, &generated.GetCronJobInputsRequestOptions{PathParams: &generated.GetCronJobInputsPath{ProjectID: p.ID, CronUID: id}}))
 }

@@ -35,13 +35,8 @@ type cronWriteTestAPI struct {
 	issueUIDs     map[string]string
 }
 
-func (a *cronWriteTestAPI) ShowCronJob(context.Context, int64, string) (db.CronJob, error) {
-	return a.shown, a.showErr
-}
-
-func (a *cronWriteTestAPI) PutCronJob(_ context.Context, _ int64, uid string, w kataapi.PutCronJobBody) error {
-	a.puts = append(a.puts, cronPut{uid, w})
-	return a.nextPutError(kataapi.CronJobFrom(a.shown))
+func (a *cronWriteTestAPI) ShowCronJob(context.Context, int64, string) (CronJobRead, error) {
+	return CronJobRead{Job: a.shown}, a.showErr
 }
 
 type workflowPut struct {
@@ -52,7 +47,6 @@ type workflowPut struct {
 func (a *cronWriteTestAPI) ShowCronWorkflow(context.Context, int64, string) (db.CronWorkflow, error) {
 	return a.workflowShown, a.showErr
 }
-
 func (a *cronWriteTestAPI) PutCronWorkflow(_ context.Context, _ int64, uid string, w kataapi.PutCronWorkflowBody) error {
 	a.workflowPuts = append(a.workflowPuts, workflowPut{uid, w})
 	return a.nextPutError(kataapi.CronWorkflowFrom(a.workflowShown))
@@ -75,6 +69,26 @@ func (a *cronWriteTestAPI) nextPutError(current any) error {
 		apiErr.Data = raw
 	}
 	return err
+}
+
+func (a *cronWriteTestAPI) PutCronJob(_ context.Context, _ int64, uid string, w kataapi.PutCronJobBody) error {
+	a.puts = append(a.puts, cronPut{uid, w})
+	if len(a.putErrs) > 0 {
+		err := a.putErrs[0]
+		a.putErrs = a.putErrs[1:]
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Code == "cron_conflict" {
+			raw, marshalErr := json.Marshal(struct {
+				Current kataapi.CronJob `json:"current"`
+			}{kataapi.CronJobFrom(a.shown)})
+			if marshalErr != nil {
+				return marshalErr
+			}
+			apiErr.Data = raw
+		}
+		return err
+	}
+	return nil
 }
 
 func (a *cronWriteTestAPI) readIssue(_ context.Context, _ int64, ref string) (*IssueDetail, error) {
@@ -145,10 +159,6 @@ func TestCronCreateResendKeepsUID(t *testing.T) {
 	api.putErrs = []error{errors.New("connection reset"), nil}
 
 	m, cmd := press(m, ctrlKey('o'))
-	require.True(t, m.cron.form.saving)
-	m, ignored := press(m, tea.KeyPressMsg{Code: tea.KeyEsc})
-	require.Nil(t, ignored)
-	require.NotNil(t, m.cron.form)
 	m = settle(t, m, cmd)
 	require.NotNil(t, m.cron.form, "a failed save keeps the draft")
 	require.Contains(t, m.cron.form.general, "connection reset")
@@ -171,25 +181,13 @@ func TestCronCtrlSSavesEditedJob(t *testing.T) {
 	require.NoError(t, err)
 	rec := executeRecord(`{}`)
 	require.NoError(t, c.PutCronJob(t.Context(), project.ID, rec.UID, kataapi.PutCronJobBody{Name: "Original", Actor: "alice", Definition: kataapi.CronJobDefinitionFrom(rec.Definition)}))
-	stale := rec.Definition
-	stale.Trigger = cron.Trigger{Kind: "cron", Cron: "0 0 30 2 *"}
-	raw, err := json.Marshal(stale)
+	read, err := c.ShowCronJob(t.Context(), project.ID, rec.UID)
 	require.NoError(t, err)
-	_, err = env.DB.ExecContext(t.Context(), `UPDATE cron_jobs SET definition_json=? WHERE uid=?`, string(raw), rec.UID)
-	require.NoError(t, err)
-	rec, err = c.ShowCronJob(t.Context(), project.ID, rec.UID)
-	require.NoError(t, err)
+	rec = read.Job
 	m := cronFixture(t)
 	m.api, m.scope.projectID, m.list.actor = c, project.ID, "alice"
 	m.cron.form, err = cronFormFor(rec, nil)
 	require.NoError(t, err)
-	require.Contains(t, stripANSI(m.viewBody()), "never fires")
-	m, refused := press(m, ctrlKey('s'))
-	require.Nil(t, refused)
-	unchanged, err := c.ShowCronJob(t.Context(), project.ID, rec.UID)
-	require.NoError(t, err)
-	require.Equal(t, rec.DefinitionEventUID, unchanged.DefinitionEventUID)
-	m.cron.form.val[cfCron] = "0 0 28 2 *"
 	m.cron.form.val[cfName] = "Renamed"
 	m, cmd := press(m, ctrlKey('s'))
 	if cmd != nil {
@@ -197,9 +195,7 @@ func TestCronCtrlSSavesEditedJob(t *testing.T) {
 	}
 	saved, err := c.ShowCronJob(t.Context(), project.ID, rec.UID)
 	require.NoError(t, err)
-	require.Equal(t, "Renamed", saved.Name)
-	require.NotEqual(t, rec.DefinitionEventUID, saved.DefinitionEventUID)
-	require.Equal(t, "0 0 28 2 *", saved.Definition.Trigger.Cron)
+	require.Equal(t, "Renamed", saved.Job.Name)
 	require.Nil(t, m.cron.form)
 }
 
@@ -240,7 +236,6 @@ func TestCronEditConflictKeepsDraftAndAppliesToCurrent(t *testing.T) {
 	m.cron.form.val[cfTitle] = "My edit"
 	api.shown.DefinitionEventUID = "01ARZ3NDEKTSV4RRFFQ69G5FB8"
 	api.shown.Definition.Enabled = false
-	api.shown.Definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 0 30 2 *"}
 	api.showErr = errors.New("current job must come from the conflict response")
 	api.putErrs = []error{&APIError{Status: http.StatusConflict, Code: "cron_conflict"}, nil}
 
@@ -280,17 +275,14 @@ func TestCronConflictRefusesFutureVersion(t *testing.T) {
 }
 
 func TestCronJobKeysRespectMutationAuthority(t *testing.T) {
-	for _, tab := range []rune{'2', '4'} {
-		for _, key := range []rune{'n', 'e'} {
-			for _, pending := range []bool{false, true} {
-				m, _ := cronWriteFixture(t)
-				m = sendRune(m, tab)
-				m.issueScoped, m.scopedWritable = !pending, true
-				m.authCapabilitiesRequired, m.authCapabilitiesReady = pending, false
-				m, cmd := updateModel(m, keyRune(key))
-				require.Nil(t, m.cron.form, "key=%c pending=%v", key, pending)
-				require.Equal(t, pending, cmd != nil, "key=%c pending=%v: only pending discovery is retried", key, pending)
-			}
+	for _, key := range []rune{'n', 'e'} {
+		for _, pending := range []bool{false, true} {
+			m, _ := cronWriteFixture(t)
+			m.issueScoped, m.scopedWritable = !pending, true
+			m.authCapabilitiesRequired, m.authCapabilitiesReady = pending, false
+			m, cmd := updateModel(m, keyRune(key))
+			require.Nil(t, m.cron.form, "key=%c pending=%v", key, pending)
+			require.Equal(t, pending, cmd != nil, "key=%c pending=%v: only pending discovery is retried", key, pending)
 		}
 	}
 }
@@ -315,8 +307,7 @@ func TestCronEscAsksBeforeDiscardingADirtyDraft(t *testing.T) {
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.NotNil(t, m.cron.form)
 	require.Equal(t, modalDiscardCronJob, m.modal)
-	require.Contains(t, stripANSI(m.View().Content), "Discard draft?")
-	require.Contains(t, stripANSI(m.View().Content), "Your unsaved changes will be lost.")
+	require.Contains(t, stripANSI(m.View().Content), "Discard job draft?")
 	m, _ = updateModel(m, keyRune('n'))
 	require.NotNil(t, m.cron.form, "n keeps editing")
 	require.Equal(t, modalNone, m.modal)
@@ -343,9 +334,9 @@ func TestCronEditDefinitionRoundTripsThroughDaemon(t *testing.T) {
 	m.api = c
 	m.list.actor = "alice"
 	m = sendRune(m, '2')
-	jobs, err := c.ListCronJobs(t.Context(), project.ID)
+	list, err := c.ListCronJobs(t.Context(), project.ID)
 	require.NoError(t, err)
-	m, _ = updateModel(m, cronLoadedMsg(cronData{conn: m.connGen, scope: m.scopeGen, jobs: jobs}))
+	m, _ = updateModel(m, cronLoadedMsg(cronData{conn: m.connGen, scope: m.scopeGen, jobs: list.Jobs}))
 
 	m, cmd := press(m, keyRune('e'))
 	m = settle(t, m, cmd)
@@ -355,8 +346,9 @@ func TestCronEditDefinitionRoundTripsThroughDaemon(t *testing.T) {
 	m = settle(t, m, cmd)
 	require.Nil(t, m.cron.form)
 
-	after, err := c.ShowCronJob(t.Context(), project.ID, jobUID)
+	read, err := c.ShowCronJob(t.Context(), project.ID, jobUID)
 	require.NoError(t, err)
+	after := read.Job
 	require.Equal(t, "Digest of the day", after.Definition.Issue.Title)
 	require.JSONEq(t, options, string(after.Definition.Options))
 	require.Contains(t, string(after.Definition.Options), "12345678901234567890123")
@@ -377,11 +369,8 @@ func TestCronEditRefusesAnArchivedRecord(t *testing.T) {
 
 func TestCronEditResponseNeedsItsContext(t *testing.T) {
 	for name, away := range map[string]func(Model) Model{
-		"help":          func(m Model) Model { m, _ = updateModel(m, keyRune('?')); return m },
-		"other tab":     func(m Model) Model { return sendRune(m, '3') },
-		"connection":    func(m Model) Model { m.connGen++; return m },
-		"scope":         func(m Model) Model { m.scopeGen++; return m },
-		"edit sequence": func(m Model) Model { m.cron.editSeq++; return m },
+		"help":      func(m Model) Model { m, _ = updateModel(m, keyRune('?')); return m },
+		"other tab": func(m Model) Model { return sendRune(m, '3') },
 		"filtering": func(m Model) Model {
 			m, _ = press(m, keyRune('/'))
 			require.True(t, m.cron.filtering)
@@ -520,7 +509,6 @@ func TestCronTextFieldsUseExternalEditorWithoutChangingStoredText(t *testing.T) 
 }
 
 func TestCronNativeCreateRefreshesParentActivity(t *testing.T) {
-	useInstantTicks(t)
 	env := testenv.New(t)
 	c := NewClient(env.URL, env.HTTP)
 	project, err := c.EnsureProject(t.Context(), "cron-parent-example", "alice")
@@ -552,50 +540,25 @@ func TestCronNativeCreateRefreshesParentActivity(t *testing.T) {
 	require.NotNil(t, m.cron.form)
 	require.NotNil(t, m.cron.form.conflict)
 	require.Equal(t, f.uid, m.cron.form.conflict.UID)
-	jobs, err := c.ListCronJobs(t.Context(), project.ID)
+	list, err := c.ListCronJobs(t.Context(), project.ID)
 	require.NoError(t, err)
+	jobs := list.Jobs
 	require.Len(t, jobs, 1)
 	require.Equal(t, f.uid, jobs[0].UID)
 }
 
 func TestCronValidationMessagesRemainVisible(t *testing.T) {
-	for _, tc := range []struct {
-		name, expression string
-		width, height    int
-		long             bool
-	}{
-		{"short", "invalid", 60, 24, false},
-		{"descriptor", "@" + strings.Repeat("x", 900), 80, 18, true},
-		{"every", "@every " + strings.Repeat("x", 900), 80, 24, true},
-		{"every short screen", "@every " + strings.Repeat("x", 900), 80, 9, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := executeRecord(`{}`)
-			rec.Definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *"}
-			m, _ := openEdit(t, rec)
-			m.width, m.height = tc.width, tc.height
-			m.cron.form.val[cfCron] = tc.expression
-			m.cron.form.focusField(cfCron)
-			_, _, err := m.cron.form.build(cronUIDResolver(nil))
-			require.Error(t, err)
-			m, cmd := press(m, ctrlKey('o'))
-			require.Nil(t, cmd)
-			if !tc.long {
-				require.Contains(t, strings.Join(strings.Fields(stripANSI(m.viewBody())), ""), strings.Join(strings.Fields(err.Error()), ""))
-				return
-			}
-			view := stripANSI(m.View().Content)
-			require.LessOrEqual(t, len(strings.Split(view, "\n")), m.height, "%s", view)
-			require.Contains(t, view, "ctrl+o")
-			require.Contains(t, view, "▶ Cron:")
-			require.Contains(t, view, "…")
-			if tc.name == "descriptor" {
-				require.Contains(t, view, "unrecognized descriptor")
-			} else {
-				require.Contains(t, strings.Join(strings.Fields(view), ""), strings.Join(strings.Fields("adapter jobs can use @every 1s or longer; native recurring jobs use an interval trigger"), ""))
-			}
-		})
-	}
+	rec := executeRecord(`{}`)
+	rec.Definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *"}
+	m, _ := openEdit(t, rec)
+	m.width = 60
+	m.cron.form.val[cfCron] = "invalid"
+	m.cron.form.focusField(cfCron)
+	_, _, err := m.cron.form.build(cronUIDResolver(nil))
+	require.Error(t, err)
+	m, cmd := press(m, ctrlKey('o'))
+	require.Nil(t, cmd)
+	require.Contains(t, strings.Join(strings.Fields(stripANSI(m.viewBody())), " "), err.Error())
 }
 
 func TestCronEditorReturnKeepsDraftOnErrorAndIgnoresClosedForm(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -130,4 +131,67 @@ func TestCronRecurringChildrenContract(t *testing.T) {
 	parent, e = env.DB.IssueByID(t.Context(), parent.ID)
 	require.NoError(t, e)
 	require.Equal(t, "open", parent.Status)
+}
+
+// Contract: job and project controls and runtime requests need no request file,
+// attribute the configured actor, and print the daemon's JSON.
+func TestCronControlCommands(t *testing.T) {
+	t.Setenv("KATA_AUTHOR", "operator")
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	definition := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "manual"}, Action: cron.Action{Kind: "execute", Prompt: "Inspect"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Result"}, Overlap: "forbid", Catchup: "skip"}
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Inspect", Actor: "operator", Definition: definition})
+	require.NoError(t, err)
+	run := func(out any, args ...string) error {
+		t.Helper()
+		raw, _, err := executeCronCLI(t, env.URL, nil, args...)
+		if err == nil {
+			require.NoError(t, json.Unmarshal([]byte(raw), out), raw)
+		}
+		return err
+	}
+
+	var paused, resumed api.CronJobResponse
+	require.NoError(t, run(&paused.Body, "job", "pause", job.UID))
+	require.False(t, paused.Body.Job.Definition.Enabled)
+	require.Equal(t, "operator", paused.Body.Events[0].Actor)
+	require.Error(t, run(&resumed.Body, "job", "resume", job.UID, "--expected-event-uid", job.DefinitionEventUID))
+	require.NoError(t, run(&resumed.Body, "job", "resume", job.UID, "--expected-event-uid", paused.Body.Job.DefinitionEventUID))
+	require.True(t, resumed.Body.Job.Definition.Enabled)
+
+	var policy struct {
+		Pause   *db.CronProjectPause `json:"project_pause"`
+		Changed bool                 `json:"changed"`
+	}
+	require.NoError(t, run(&policy, "pause", "--reason", "Maintenance"))
+	require.True(t, policy.Changed)
+	require.Equal(t, "operator", policy.Pause.PausedBy)
+	require.Equal(t, "Maintenance", policy.Pause.Reason)
+	require.NoError(t, run(&policy, "resume"))
+	require.True(t, policy.Changed)
+	require.Nil(t, policy.Pause)
+
+	var fresh struct {
+		UID string `json:"uid"`
+	}
+	require.NoError(t, run(&fresh, "new-uid"))
+	var request, cancel db.RequestCronOut
+	require.NoError(t, run(&request, "job", "request-run", job.UID, "--request-uid", fresh.UID, "--ttl", "60"))
+	require.Equal(t, fresh.UID, request.Request.UID)
+	require.Equal(t, job.UID, request.Request.JobUID)
+	require.Equal(t, "operator", request.Request.RequestedBy)
+	require.Equal(t, time.Minute, request.Request.ExpiresAt.Sub(request.Request.RequestedAt))
+	require.ErrorContains(t, run(&request, "job", "request-run", job.UID), "request-uid")
+	runID := cronCLIUID(t)
+	_, err = env.DB.ObserveCronRun(t.Context(), db.ObserveCronRun{ProjectID: project.ID, UID: runID, Actor: "operator", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "running", Summary: cron.Summary{Version: 1}})
+	require.NoError(t, err)
+	require.NoError(t, run(&cancel, "run", "request-cancel", runID, "--request-uid", cronCLIUID(t)))
+	require.Equal(t, "cancel", cancel.Request.Kind)
+	require.Equal(t, runID, *cancel.Request.RunUID)
+	var list struct {
+		Requests []db.CronRequest `json:"requests"`
+	}
+	require.NoError(t, run(&list, "request", "list", "--state", "pending"))
+	require.Len(t, list.Requests, 2)
 }

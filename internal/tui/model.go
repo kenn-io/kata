@@ -889,6 +889,9 @@ func projectIDFromMutation(m Model, mut mutationDoneMsg) int64 {
 // open/key. ok=true means the message was handled here.
 func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
+	case cronActionMsg:
+		next, cmd := m.cronActionAnswered(msg)
+		return next, cmd, true
 	case cronLoadedMsg:
 		return m.cronLoaded(msg), nil, true
 	case workflowOpenedMsg:
@@ -2896,10 +2899,14 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // project gets a fresh dispatch. This is a SECOND, additional cmd —
 // it doesn't replace or short-circuit the list/detail refetch above.
 func (m Model) handleEventReceived(msg eventReceivedMsg) (tea.Model, tea.Cmd) {
+	m = m.invalidateCronAction(msg)
 	cmds := []tea.Cmd{m.waitForSSE()}
 	if m.eventAffectsView(msg) {
-		if strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored" || m.cronParentEvent(msg) {
+		if m.cron.data != nil {
 			m.cron.events++
+			if strings.HasPrefix(msg.eventType, "cron.") || msg.eventType == "project.merged" || msg.eventType == "project.removed" || msg.eventType == "project.restored" || m.cronParentEvent(msg) {
+				m.cron.parentEvents++
+			}
 		}
 		m.cache.markStale()
 		if !m.pendingRefetch {
@@ -3205,7 +3212,9 @@ func (m Model) handleRefetchTick() (tea.Model, tea.Cmd) {
 // makes the SSE id: line on this frame the authoritative resume
 // cursor, so resetRequiredMsg deliberately carries no payload.
 func (m Model) handleResetRequired(_ resetRequiredMsg) (tea.Model, tea.Cmd) {
+	m = m.invalidateCronAction(eventReceivedMsg{eventType: "sync.reset_required"})
 	m.cron.events++
+	m.invalidateCronParentCache()
 	m.cache.drop()
 	m.pendingRefetch = false
 	m.projectsStale = false
@@ -3356,6 +3365,21 @@ func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, nil
 		case "n", "N", "esc":
 			m.modal = modalNone
+			return m, nil
+		}
+	case modalCronAction:
+		switch msg.String() {
+		case "d", "D":
+			if !m.cron.action.allowDiscard {
+				return m, nil
+			}
+			return m.confirmCronAction(true)
+		case "y", "Y":
+			return m.confirmCronAction(false)
+		case "n", "N", "esc":
+			if !m.cron.action.inflight {
+				m = m.dropCronAction()
+			}
 			return m, nil
 		}
 	case modalMoveIssue:
@@ -3818,6 +3842,15 @@ func (m Model) viewContent() string {
 		default:
 			body = renderTooNarrow(m.width, m.height)
 		}
+		if m.modal == modalCronAction {
+			footer := renderFooterHelpTable(m.activeModalHelpRows(), m.width)
+			bodyHeight := max(0, m.height-lipgloss.Height(footer))
+			body = renderTooNarrow(m.width, bodyHeight)
+			body = m.withActiveConnectionHeader(m.appendNonListDetailExtras(body))
+			body = overlayModal(body, m.renderActiveConfirmModal(), m.width, bodyHeight)
+			lines := strings.Split(body, "\n")
+			return joinNonEmpty([]string{strings.Join(lines[:min(bodyHeight, len(lines))], "\n"), footer})
+		}
 		body = m.withActiveConnectionHeader(m.appendNonListDetailExtras(body))
 		return m.overlayInputAndModal(body)
 	}
@@ -3853,7 +3886,7 @@ func (m Model) overlayInputAndModal(body string) string {
 	if m.modal == modalMoveIssue {
 		body = overlayModal(body, renderMoveModal(m.move, m.width, m.height), m.width, m.height)
 	} else if m.modal != modalNone {
-		body = overlayModal(body, renderConfirmModal(m.modal, m.reopenPrompt), m.width, m.height)
+		body = overlayModal(body, m.renderActiveConfirmModal(), m.width, m.height)
 	}
 	return body
 }

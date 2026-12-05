@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	kataapi "go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
@@ -17,48 +19,45 @@ import (
 )
 
 type cronAPI interface {
-	ListCronJobs(context.Context, int64) ([]generated.CronJob, error)
-	ShowCronJob(ctx context.Context, projectID int64, uid string) (db.CronJob, error)
+	ListCronJobs(context.Context, int64) (CronJobsRead, error)
+	ShowCronJob(ctx context.Context, projectID int64, uid string) (CronJobRead, error)
 	PutCronJob(ctx context.Context, projectID int64, uid string, write kataapi.PutCronJobBody) error
+	CronJobEnabled(ctx context.Context, projectID int64, uid, expected, actor string, enabled, discard bool) (db.CronJob, error)
 	ListCronWorkflows(context.Context, int64) ([]generated.CronWorkflow, error)
 	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
 	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
 	ListCronRuns(context.Context, int64) ([]generated.CronRun, error)
+	ShowCronRun(context.Context, int64, string) (db.CronRunView, error)
+	ListCronRequests(context.Context, int64) ([]db.CronRequest, error)
+	RequestCron(ctx context.Context, projectID int64, uid, kind, target, actor string) error
+	readCronProjectState(context.Context, int64) (cronProjectState, error)
 	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
 }
 
-// cronConflictCurrent returns the server's current record from a refused
-// guarded save (a cron_conflict answer), or false for any other error.
-func cronConflictCurrent(err error) (jsontext.Value, bool) {
-	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr == nil || apiErr.Status != http.StatusConflict || apiErr.Code != "cron_conflict" {
-		return nil, false
-	}
-	var data struct {
-		Current jsontext.Value `json:"current"`
-	}
-	if json.Unmarshal(apiErr.Data, &data) != nil || len(data.Current) == 0 {
-		return nil, false
-	}
-	return data.Current, true
+// CronJobsRead is a project's job list with the missed-run cutoffs that apply.
+type CronJobsRead struct {
+	Jobs      []generated.CronJob              `json:"jobs"`
+	Passovers map[string]*db.CronPassoverState `json:"passovers"`
 }
 
-// ListCronJobs reads the selected project's current job definitions.
-func (c *Client) ListCronJobs(ctx context.Context, projectID int64) ([]generated.CronJob, error) {
+// ListCronJobs reads the selected project's current job definitions and the
+// missed-run cutoffs that apply to them.
+func (c *Client) ListCronJobs(ctx context.Context, projectID int64) (CronJobsRead, error) {
 	client, err := c.generatedClient()
 	if err != nil {
-		return nil, err
+		return CronJobsRead{}, err
 	}
 	wire, callErr := client.ListCronJobsWithResponse(ctx, &generated.ListCronJobsRequestOptions{
 		PathParams: &generated.ListCronJobsPath{ProjectID: projectID},
 	})
 	if wire == nil {
-		return nil, callErr
+		return CronJobsRead{}, callErr
 	}
-	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return nil, err
+	var out CronJobsRead
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &out); err != nil {
+		return CronJobsRead{}, err
 	}
-	return wire.JSON200.Jobs, nil
+	return out, nil
 }
 
 // ListCronWorkflows reads the selected project's current workflow definitions.
@@ -139,15 +138,24 @@ func cronProgressFromMetadata(metadata map[string]jsontext.Value) map[string]cro
 	return out
 }
 
-// decodeCronJobRecord reads the envelope without passing options through a generated map.
-func decodeCronJobRecord(body []byte) (db.CronJob, error) {
+// CronJobRead is one job with the missed-run cutoff that applies to it.
+type CronJobRead struct {
+	Job      db.CronJob
+	Passover *db.CronPassoverState
+}
+
+// decodeCronJobRecord reads the envelope without passing options through a
+// generated map, keeping the passover state beside the strict inner job.
+func decodeCronJobRecord(body []byte) (CronJobRead, error) {
 	var wire struct {
-		Job jsontext.Value `json:"job"`
+		Job      jsontext.Value        `json:"job"`
+		Passover *db.CronPassoverState `json:"passover"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
-		return db.CronJob{}, err
+		return CronJobRead{}, err
 	}
-	return decodeCronJob(wire.Job)
+	job, err := decodeCronJob(wire.Job)
+	return CronJobRead{job, wire.Passover}, err
 }
 
 func decodeCronJob(body []byte) (db.CronJob, error) {
@@ -158,20 +166,20 @@ func decodeCronJob(body []byte) (db.CronJob, error) {
 	return db.CronJob{CronDefinition: job.CronDefinition, Definition: job.Definition.Native()}, nil
 }
 
-// ShowCronJob reads one job, archived or not.
-func (c *Client) ShowCronJob(ctx context.Context, projectID int64, uid string) (db.CronJob, error) {
+// ShowCronJob reads one job, archived or not, with its missed-run cutoff.
+func (c *Client) ShowCronJob(ctx context.Context, projectID int64, uid string) (CronJobRead, error) {
 	client, err := c.generatedClient()
 	if err != nil {
-		return db.CronJob{}, err
+		return CronJobRead{}, err
 	}
 	wire, callErr := client.ShowCronJobWithResponse(ctx, &generated.ShowCronJobRequestOptions{
 		PathParams: &generated.ShowCronJobPath{ProjectID: projectID, CronUID: uid},
 	})
 	if wire == nil {
-		return db.CronJob{}, callErr
+		return CronJobRead{}, callErr
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return db.CronJob{}, err
+		return CronJobRead{}, err
 	}
 	return decodeCronJobRecord(wire.Body)
 }
@@ -202,6 +210,140 @@ func (c *Client) PutCronJob(ctx context.Context, projectID int64, uid string, wr
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
 }
 
+// Allow the daemon's 15-second federation forward plus response overhead.
+const cronEnabledTimeout = 20 * time.Second
+
+// CronJobEnabled pauses or resumes a job under the revision counted or selected
+// by the UI. discard resumes and discards the job's scheduled backlog.
+func (c *Client) CronJobEnabled(ctx context.Context, projectID int64, uid, expected, actor string, enabled, discard bool) (db.CronJob, error) {
+	client, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: cronEnabledTimeout}))
+	if err != nil {
+		return db.CronJob{}, err
+	}
+	var resp *http.Response
+	var body []byte
+	if enabled {
+		resume := generated.CronJobResumeBody{Actor: &actor, ExpectedEventUID: &expected}
+		if discard {
+			resume.DiscardMissed = &discard
+		}
+		wire, callErr := client.ResumeCronJobWithResponse(ctx, &generated.ResumeCronJobRequestOptions{PathParams: &generated.ResumeCronJobPath{ProjectID: projectID, CronUID: uid}, Body: &resume})
+		if wire == nil {
+			return db.CronJob{}, callErr
+		}
+		resp, body, err = wire.HTTPResponse, wire.Body, callErr
+	} else {
+		pause := generated.CronJobEnabledActionBody{Actor: &actor, ExpectedEventUID: &expected}
+		wire, callErr := client.PauseCronJobWithResponse(ctx, &generated.PauseCronJobRequestOptions{PathParams: &generated.PauseCronJobPath{ProjectID: projectID, CronUID: uid}, Body: &pause})
+		if wire == nil {
+			return db.CronJob{}, callErr
+		}
+		resp, body, err = wire.HTTPResponse, wire.Body, callErr
+	}
+	if err := decodeGeneratedResponse(resp, body, err, nil); err != nil {
+		return db.CronJob{}, err
+	}
+	read, err := decodeCronJobRecord(body)
+	return read.Job, err
+}
+
+// cronProjectState is optional on older daemons. Keep it separate from the
+// strictly decoded inner job records.
+type cronProjectState struct {
+	pause    *db.CronProjectPause
+	controls []string
+}
+
+func (c *Client) readCronProjectState(ctx context.Context, projectID int64) (cronProjectState, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return cronProjectState{}, err
+	}
+	wire, callErr := client.GetCronCapabilitiesWithResponse(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: projectID}})
+	if wire == nil {
+		return cronProjectState{}, callErr
+	}
+	var response struct {
+		ProjectPause *db.CronProjectPause `json:"project_pause"`
+		Controls     []string             `json:"controls"`
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &response); err != nil {
+		return cronProjectState{}, err
+	}
+	return cronProjectState{pause: response.ProjectPause, controls: response.Controls}, nil
+}
+
+// ShowCronRun reads the live observation used to confirm cancellation eligibility.
+func (c *Client) ShowCronRun(ctx context.Context, pid int64, id string) (db.CronRunView, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return db.CronRunView{}, err
+	}
+	wire, callErr := client.ShowCronRunWithResponse(ctx, &generated.ShowCronRunRequestOptions{PathParams: &generated.ShowCronRunPath{ProjectID: pid, RunUID: id}})
+	if wire == nil {
+		return db.CronRunView{}, callErr
+	}
+	var response struct {
+		Run db.CronRunView `json:"run"`
+	}
+	err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &response)
+	return response.Run, err
+}
+
+// ListCronRequests reads retained identities and their current derived state.
+func (c *Client) ListCronRequests(ctx context.Context, pid int64) ([]db.CronRequest, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	wire, callErr := client.ListCronRequestsWithResponse(ctx, &generated.ListCronRequestsRequestOptions{PathParams: &generated.ListCronRequestsPath{ProjectID: pid}})
+	if wire == nil {
+		return nil, callErr
+	}
+	var response struct {
+		Requests []db.CronRequest `json:"requests"`
+	}
+	err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &response)
+	return response.Requests, err
+}
+
+// RequestCron submits one caller-retained identity without implicit new retries.
+func (c *Client) RequestCron(ctx context.Context, pid int64, id, kind, target, actor string) error {
+	client, err := c.generatedClient()
+	if err != nil {
+		return err
+	}
+	body := generated.CronRequestBody{UID: id, Actor: &actor}
+	if kind == db.CronRequestKindRun {
+		wire, callErr := client.RequestCronJobRunWithResponse(ctx, &generated.RequestCronJobRunRequestOptions{PathParams: &generated.RequestCronJobRunPath{ProjectID: pid, CronUID: target}, Body: &body})
+		if wire == nil {
+			return callErr
+		}
+		return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
+	}
+	wire, callErr := client.RequestCronRunCancelWithResponse(ctx, &generated.RequestCronRunCancelRequestOptions{PathParams: &generated.RequestCronRunCancelPath{ProjectID: pid, RunUID: target}, Body: &body})
+	if wire == nil {
+		return callErr
+	}
+	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
+}
+
+// cronConflictCurrent returns the server's current record from a refused
+// guarded save (a cron_conflict answer), or false for any other error.
+func cronConflictCurrent(err error) (jsontext.Value, bool) {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr == nil || apiErr.Status != http.StatusConflict || apiErr.Code != "cron_conflict" {
+		return nil, false
+	}
+	var data struct {
+		Current jsontext.Value `json:"current"`
+	}
+	if json.Unmarshal(apiErr.Data, &data) != nil || len(data.Current) == 0 {
+		return nil, false
+	}
+	return data.Current, true
+}
+
 // decodeCronWorkflow reads a workflow without passing options through a generated map.
 func decodeCronWorkflow(body []byte) (db.CronWorkflow, error) {
 	var workflow kataapi.CronWorkflow
@@ -209,30 +351,6 @@ func decodeCronWorkflow(body []byte) (db.CronWorkflow, error) {
 		return db.CronWorkflow{}, fmt.Errorf("use a newer kata to edit this workflow: %w", err)
 	}
 	return db.CronWorkflow{CronDefinition: workflow.CronDefinition, Definition: workflow.Definition.Native()}, nil
-}
-
-// ShowCronWorkflow reads one workflow, archived or not.
-func (c *Client) ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error) {
-	client, err := c.generatedClient()
-	if err != nil {
-		return db.CronWorkflow{}, err
-	}
-	wire, callErr := client.ShowCronWorkflowWithResponse(ctx, &generated.ShowCronWorkflowRequestOptions{
-		PathParams: &generated.ShowCronWorkflowPath{ProjectID: projectID, CronUID: uid},
-	})
-	if wire == nil {
-		return db.CronWorkflow{}, callErr
-	}
-	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return db.CronWorkflow{}, err
-	}
-	var envelope struct {
-		Workflow jsontext.Value `json:"workflow"`
-	}
-	if err := json.Unmarshal(wire.Body, &envelope); err != nil {
-		return db.CronWorkflow{}, err
-	}
-	return decodeCronWorkflow(envelope.Workflow)
 }
 
 // PutCronWorkflow creates or replaces a workflow. The body reaches the
@@ -258,4 +376,28 @@ func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid strin
 		return callErr
 	}
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
+}
+
+// ShowCronWorkflow reads one workflow, archived or not.
+func (c *Client) ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error) {
+	client, err := c.generatedClient()
+	if err != nil {
+		return db.CronWorkflow{}, err
+	}
+	wire, callErr := client.ShowCronWorkflowWithResponse(ctx, &generated.ShowCronWorkflowRequestOptions{
+		PathParams: &generated.ShowCronWorkflowPath{ProjectID: projectID, CronUID: uid},
+	})
+	if wire == nil {
+		return db.CronWorkflow{}, callErr
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
+		return db.CronWorkflow{}, err
+	}
+	var envelope struct {
+		Workflow jsontext.Value `json:"workflow"`
+	}
+	if err := json.Unmarshal(wire.Body, &envelope); err != nil {
+		return db.CronWorkflow{}, err
+	}
+	return decodeCronWorkflow(envelope.Workflow)
 }

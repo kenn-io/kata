@@ -41,12 +41,26 @@ func cronNextRuns(p cronData, j generated.CronJob, now time.Time) (label string,
 	if err != nil || decodeErr != nil {
 		return label, []string{"unavailable"}
 	}
+	passover := p.passovers[j.UID]
+	if def.Enabled && passover != nil && passover.Invalid {
+		return label, []string{"unavailable"}
+	}
 	var parent *cron.PreviewParent
 	if open, known := p.parentOpen[cronNativeParent(j)]; native && known {
 		parent = &cron.PreviewParent{Open: open}
 		if progress, ok := p.progress[j.UID]; ok {
+			if def.Enabled && open && passover != nil {
+				applied, err := cron.ApplyPassover(progress, passover.Through)
+				if err != nil {
+					return label, []string{"unavailable"}
+				}
+				progress = applied
+			}
 			parent.Progress = &progress
 		}
+	}
+	if def.Enabled && !native && passover != nil && passover.Through.After(now) {
+		now = passover.Through
 	}
 	preview, err := cron.PreviewJob(def, parent, now, cronNextCount)
 	if err != nil {

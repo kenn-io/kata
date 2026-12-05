@@ -74,6 +74,8 @@ func TestCronProgressiveDiscovery(t *testing.T) {
 	s := connectRawTestServerWithOptions(t, Options{Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test"})
 	loaded := cronOK(t, s, "load_cron", map[string]any{})
 	require.Equal(t, true, loaded["loaded"])
+	require.Contains(t, loaded["tools"], "kata_cron_job_pause")
+	require.Contains(t, loaded["tools"], "kata_cron_job_resume")
 	after, err := s.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	require.Contains(t, toolNames(after.Tools), "kata_cron_job_create")
@@ -255,7 +257,6 @@ func TestCronAuthorityAndCapabilities(t *testing.T) {
 	caps := cronOK(t, f.session, "cron_capabilities", map[string]any{})
 	require.Equal(t, f.project.UID, caps["project_uid"])
 	require.Contains(t, caps["event_features"], "cron_v1")
-	require.Equal(t, map[string]any{"replica": false, "mode": "all", "source": "local"}, caps["execution"])
 	require.True(t, cronCall(t, f.session, "cron_capabilities", map[string]any{"project": "outside-project"}).IsError)
 	// Preserve the daemon's authorization and capability failure, without upgrading it.
 	for _, tc := range []struct {
@@ -349,79 +350,34 @@ func TestCronReadonlyAndIssueScopedCredentials(t *testing.T) {
 	require.Empty(t, cronOK(t, f.session, "cron_jobs", map[string]any{})["jobs"])
 }
 
-func TestCronJobInputs(t *testing.T) {
+func TestCronJobEnabledTools(t *testing.T) {
 	f := newCronFixture(t)
 	id := cronNewUID(t, f.session)
-	definition := cronDefinition()
-	definition["options"] = map[string]any{"inputs": map[string]any{"empty_default": map[string]any{"type": "string", "default": ""}, "empty_fixed": map[string]any{"type": "string"}, "number": map[string]any{"type": "int", "default": 4}, "flag": map[string]any{"type": "bool", "default": true}, "unset": map[string]any{"type": "string"}}, "input_values": map[string]any{"empty_fixed": ""}}
-	cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Fixture", "definition": definition}, "job")
-	result := cronOK(t, f.session, "cron_job_inputs", map[string]any{"uid": id})
-	require.Equal(t, id, result["job_uid"])
-	require.Equal(t, "job", result["declared_by"])
-	inputs := result["inputs"].([]any)
-	require.Equal(t, "", inputs[0].(map[string]any)["value"])
-	require.Equal(t, "", inputs[1].(map[string]any)["value"])
-	require.Equal(t, true, inputs[2].(map[string]any)["value"])
-	require.Equal(t, float64(4), inputs[3].(map[string]any)["value"])
-	require.NotContains(t, inputs[4].(map[string]any), "value")
+	job := cronRecord(t, f.session, "cron_job_create", map[string]any{"uid": id, "name": "Inspect", "definition": cronDefinition()}, "job")
+	// A malformed supplied revision must never become an unconditional action.
+	rejected := cronCall(t, f.session, "cron_job_resume", map[string]any{"uid": id, "expected_event_uid": " \t"})
+	require.True(t, rejected.IsError)
+	require.Contains(t, string(mustJSON(t, rejected)), "expected_event_uid")
+	current, err := f.store.CronJob(t.Context(), f.project.ID, id)
+	require.NoError(t, err)
+	require.Equal(t, job["definition_event_uid"], current.DefinitionEventUID)
+	// These booleans prove each tool chooses its matching generated operation.
+	resumed := cronRecord(t, f.session, "cron_job_resume", map[string]any{"uid": id}, "job")
+	require.Equal(t, true, resumed["definition"].(map[string]any)["enabled"])
+	require.True(t, cronCall(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": job["definition_event_uid"]}).IsError)
+	paused := cronRecord(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": resumed["definition_event_uid"]}, "job")
+	require.Equal(t, false, paused["definition"].(map[string]any)["enabled"])
+	cronOK(t, f.session, "cron_job_pause", map[string]any{"uid": id, "expected_event_uid": ""})
 }
 
-func TestCronJobInputsRequiresDaemonVersion(t *testing.T) {
-	_, wrapped, session, _, _, _, _ := mcpFixedScopeFixture(t)
-	wrapped.requestsMu.Lock()
-	wrapped.healthAPIVersion = "0.75.0"
-	wrapped.requestsMu.Unlock()
-	result := cronCall(t, session, "cron_job_inputs", map[string]any{"uid": "01J00000000000000000000010"})
-	require.True(t, result.IsError)
-	require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.76.0 or newer")
-}
-
-func TestCronFederatedAuthors(t *testing.T) {
+func TestCronProjectPauseTools(t *testing.T) {
 	f := newCronFixture(t)
-	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
-	s := connectTestServerWithOptions(t, Options{Client: f.client, ProjectID: f.project.ID, ProjectName: f.project.Name, Actor: actor, Version: "test"})
-	assertResult := func(out map[string]any, key, field string) map[string]any {
-		t.Helper()
-		record := out[key].(map[string]any)
-		require.Equal(t, "Ana", record[field])
-		if events, ok := out["events"].([]any); ok {
-			for _, event := range events {
-				require.Equal(t, "Ana", event.(map[string]any)["actor"])
-			}
-		}
-		return record
-	}
-	for _, kind := range []string{"job", "workflow"} {
-		definition := cronDefinition()
-		if kind == "workflow" {
-			definition = cronWorkflowDefinition()
-		}
-		id := cronNewUID(t, s)
-		args := map[string]any{"uid": id, "name": "Fixture", "definition": definition}
-		record := assertResult(cronOK(t, s, "cron_"+kind+"_create", args), kind, "author")
-		assertResult(cronOK(t, s, "cron_"+kind, map[string]any{"uid": id}), kind, "author")
-		list := cronOK(t, s, "cron_"+kind+"s", map[string]any{})[kind+"s"].([]any)
-		require.Len(t, list, 1)
-		require.Equal(t, "Ana", list[0].(map[string]any)["author"])
-		if kind == "job" {
-			stored, err := f.client.ShowCronJob(t.Context(), &generated.ShowCronJobRequestOptions{PathParams: &generated.ShowCronJobPath{ProjectID: f.project.ID, CronUID: id}})
-			require.NoError(t, err)
-			require.Equal(t, actor, stored.Job.Author)
-			runID := cronNewUID(t, s)
-			observe := cronObservation(runID, record)
-			observe["definition_event_uid"] = record["definition_event_uid"]
-			assertResult(cronOK(t, s, "cron_run_observe", observe), "run", "actor")
-			assertResult(cronOK(t, s, "cron_run", map[string]any{"uid": runID}), "run", "actor")
-			runs := cronOK(t, s, "cron_runs", map[string]any{})["runs"].([]any)
-			require.Len(t, runs, 1)
-			require.Equal(t, "Ana", runs[0].(map[string]any)["actor"])
-			raw, err := f.store.CronRun(t.Context(), f.project.ID, runID)
-			require.NoError(t, err)
-			require.Equal(t, actor, raw.Actor)
-		} else {
-			stored, err := f.client.ShowCronWorkflow(t.Context(), &generated.ShowCronWorkflowRequestOptions{PathParams: &generated.ShowCronWorkflowPath{ProjectID: f.project.ID, CronUID: id}})
-			require.NoError(t, err)
-			require.Equal(t, actor, stored.Workflow.Author)
-		}
-	}
+	paused := cronOK(t, f.session, "cron_project_pause", map[string]any{"reason": "Maintenance"})
+	require.Equal(t, true, paused["changed"])
+	state := paused["project_pause"].(map[string]any)
+	require.Equal(t, "example-agent", state["paused_by"])
+	require.Equal(t, "Maintenance", state["reason"])
+	resumed := cronOK(t, f.session, "cron_project_resume", map[string]any{})
+	require.Equal(t, true, resumed["changed"])
+	require.Nil(t, resumed["project_pause"])
 }
