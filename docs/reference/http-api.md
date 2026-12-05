@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.86.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
 | `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
 | `0.84.0` | Close events can include the host principal subject. |
 | `0.83.0` | Federation claim requests accept `queued_age_seconds` to account for time spent waiting to reach the hub. |
@@ -954,7 +955,12 @@ endpoint there:
 
 - `GET /api/v1/ui/snapshot` returns one coherent catalog, collection, optional
   selected detail/history/graph projection, capability envelope, durable event
-  cursor, and strong ETag.
+  cursor, and strong ETag. `closed_limit` (1-1000) keeps every matching open
+  issue but returns only that many of the most recently closed matching issues,
+  newest close first, and adds `closed_total` with the number of matching
+  closed issues. The today, upcoming, deadlines, and delegated views reject
+  `closed_limit` with a `validation` error. Each collection issue carries
+  `comment_count`, omitted when the issue has no comments.
 - `GET /api/v1/ui/references` returns bounded projects, owners, labels, and
   qualified issue references for pickers and typeahead. Passing `q` returns
   only issue references, with empty projects, owners, and labels. Repeating

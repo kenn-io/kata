@@ -174,6 +174,20 @@ func TestUISnapshotCollectionContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotClosedPageContract(t *testing.T) {
+	t.Parallel()
+	dbtest.RunUISnapshotClosedPageContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
+func TestUISnapshotCommentCountContract(t *testing.T) {
+	t.Parallel()
+	dbtest.RunUISnapshotCommentCountContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotChildLinkContract(t *testing.T) {
 	t.Parallel()
 	dbtest.RunUISnapshotChildLinkContract(t, func(t *testing.T) db.Storage {
@@ -550,4 +564,38 @@ func TestReadUISnapshotOrdersLegacyCommentTimestamps(t *testing.T) {
 		bodies = append(bodies, comment.Body)
 	}
 	assert.Equal(t, []string{"canonical", "legacy"}, bodies)
+}
+
+// Imports store closed_at in Go's time text form, so a Done page must order
+// closes by instant, not by text, across formats and fractional precisions.
+func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := openUIStore(t)
+	project := createUIProject(t, store, "example-project")
+	uids := map[string]string{}
+	for _, closed := range []struct{ name, stamp string }{
+		{"ordinary", "2026-10-01T16:00:00.000Z"},
+		{"imported", "2026-10-01 10:00:00.5 -0700 PDT"}, // 17:00:00.5Z
+		{"finer", "2026-10-01T17:00:00.55Z"},
+		{"oldest", "2026-10-01T15:00:00Z"},
+	} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: closed.name, Author: "user-a"})
+		require.NoError(t, err)
+		_, err = store.ExecContext(ctx, `UPDATE issues SET status='closed', closed_reason='done', closed_at=? WHERE id=?`, closed.stamp, issue.ID)
+		require.NoError(t, err)
+		uids[issue.UID] = closed.name
+	}
+
+	data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
+	})
+	require.NoError(t, err)
+	var names []string
+	for _, issue := range data.Issues {
+		names = append(names, uids[issue.UID])
+	}
+	assert.ElementsMatch(t, []string{"finer", "imported"}, names)
+	require.NotNil(t, data.ClosedTotal)
+	assert.Equal(t, 4, *data.ClosedTotal)
 }

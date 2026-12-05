@@ -4,7 +4,9 @@
   import { onMount } from 'svelte'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
-  import type { KataCommentReplyIntent } from './lib/kata/types'
+  import type { KataCommentReplyIntent, KataTaskSummary } from './lib/kata/types'
+  import { webActor } from './lib/kata/attention'
+  import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
@@ -30,6 +32,7 @@
     health,
     listTokens,
     moveIssue as moveIssueRequest,
+    notifyIssue,
     patchIssueMetadata,
     patchProjectMetadata,
     patchRecurrence as patchRecurrenceRequest,
@@ -107,7 +110,7 @@
 
   type ShellMode = 'loading' | 'launch' | 'login' | 'route-error' | 'ready'
   type AppRoute = Exclude<KataRoute, { kind: 'route-error' }>
-  const requestActor = 'kata-web'
+  const requestActor = webActor
   const routePath = applicationRoutePath()
   const mountedApplication = currentApplicationBaseURL().pathname !== '/'
 
@@ -180,6 +183,8 @@
         : 'unavailable',
   )
   let preferences = $state(loadPreferences())
+  // How many closed issues the board's Done column has loaded from the server.
+  let boardClosedLimit = defaultDoneLimit
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
   let daemonInfos = $state<WebDaemonInfo[]>([])
@@ -545,6 +550,14 @@
       fenceCredentialAudit()
     }
     history.pushState(null, '', serializeRoute(next))
+    if (
+      route.kind === 'route-error' ||
+      route.projectUID !== next.projectUID ||
+      route.board !== next.board ||
+      serializeFilters(route) !== serializeFilters(next)
+    ) {
+      boardClosedLimit = defaultDoneLimit
+    }
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
     mode = authority?.snapshot ? 'ready' : 'loading'
@@ -594,7 +607,9 @@
   }
 
   function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
-    const intent = snapshotRequestIntent(snapshotIntentForRoute(next))
+    const intent = snapshotRequestIntent(
+      snapshotIntentForRoute(next, undefined, undefined, { closedLimit: boardClosedLimit }),
+    )
     return activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
   }
 
@@ -1020,6 +1035,168 @@
         context.body({}, requestActor),
       ),
     )
+  }
+
+  // Board cards act on any issue in the collection, not only the selected one.
+  // A move is one mutation: its kata actions run in order and stop at the
+  // first refusal, and the board refreshes once afterwards. Running each
+  // action as its own mutation let the refresh after one action mark the
+  // board unwritable before the next.
+  //
+  // Every guarded step sends If-Match with the revision it expects: the one
+  // the board showed, then the one the step before returned. Label writes move
+  // the revision too, so if anyone changed the issue since the board showed
+  // it, even by removing and re-adding needs-review, the daemon refuses and
+  // the move stops before writing anything else. A step that returns a
+  // revision more than one ahead also stops the move; see the loop below. The
+  // claim route takes no If-Match; it refuses to take another actor's live
+  // claim instead.
+  function moveBoardIssue(issue: KataTaskSummary, plan: BoardMovePlan): Promise<boolean> {
+    const target = { projectId: issue.project_id, ref: issue.uid }
+    const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
+    const metadata = plan.clearAttention?.metadata ?? {}
+    return runMutation({ draft: plan }, async (context) => {
+      let revision = issue.revision
+      const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
+      const steps: (() => Promise<MutationResult>)[] = []
+      if (Object.keys(metadata).length > 0) {
+        steps.push(() =>
+          patchIssueMetadata(target, context.body({ patch: metadata }, requestActor), expected()),
+        )
+      }
+      if (plan.reopen) {
+        steps.push(() => reopenIssueRequest(target, context.body({}, requestActor), expected()))
+      }
+      for (const label of plan.clearAttention?.removeLabels ?? []) {
+        steps.push(() =>
+          removeLabelRequest(
+            { ...target, label },
+            identityPolicy ? undefined : { actor: requestActor },
+            expected(),
+          ),
+        )
+      }
+      if (plan.claim) {
+        steps.push(() => claimIssueRequest(target, context.body({}, requestActor)))
+      }
+      if (plan.release) {
+        steps.push(() => unassignIssue(target, context.body({}, requestActor), expected()))
+      }
+      let result: MutationResult = { status: 204, headers: new Headers(), data: {} }
+      for (const [index, step] of steps.entries()) {
+        result = await step()
+        if (result.status < 200 || result.status >= 300) break
+        if (index === steps.length - 1) break
+        // The check guards the next step, so the last step skips it: a claim
+        // that first clears an expired assignment moves the revision by two.
+        // Otherwise each write moves the revision by exactly one, or not at
+        // all when it changes nothing. Some routes read the issue back after
+        // committing, so a larger jump means someone else wrote in between:
+        // stop as the daemon would on a stale If-Match.
+        const returned = returnedRevision(result.data)
+        if (returned !== undefined && returned !== revision && returned !== revision + 1) {
+          return {
+            status: 412,
+            headers: new Headers(),
+            data: { code: 'revision_conflict', detail: `issue revision is ${returned}` },
+          }
+        }
+        revision = returned ?? revision
+      }
+      return result
+    })
+  }
+
+  // The issue revision a write returned, so the next step can expect it.
+  function returnedRevision(data: unknown): number | undefined {
+    if (typeof data !== 'object' || data === null) return undefined
+    const issue = (data as { issue?: { revision?: unknown } }).issue
+    return typeof issue?.revision === 'number' ? issue.revision : undefined
+  }
+
+  // The board's "Ask…": the same request `kata notify <ref> --to <to>` sends.
+  // replace:false keeps an unread request the recipient already holds (the
+  // daemon answers 409 notification_held), and keeps the browser as the sender
+  // on a push-enabled spoke, so the browser's own request stays out of its
+  // Needs attention. A daemon older than API 0.78.0 rejects the field; sending
+  // without it there would overwrite the unread request, so ask for an upgrade.
+  function askBoardIssue(issue: KataTaskSummary, to: string, message: string): Promise<boolean> {
+    return runMutation({ draft: message }, async (context) => {
+      const result = await notifyIssue(
+        { projectId: String(issue.project_id), ref: issue.uid },
+        context.body({ to, message, replace: false }, requestActor),
+        { headers: context.headers },
+      )
+      if (!rejectsReplaceField(result)) return result
+      return {
+        status: 400,
+        headers: result.headers,
+        data: {
+          error: {
+            code: 'upgrade_required',
+            message: 'Upgrade the selected daemon to send requests from the board.',
+          },
+        },
+      }
+    })
+  }
+
+  // How a daemon older than API 0.78.0 answers a request carrying replace.
+  function rejectsReplaceField(result: MutationResult): boolean {
+    if (result.status !== 400) return false
+    const error = (result.data as { error?: { code?: unknown; message?: unknown } } | undefined)
+      ?.error
+    return (
+      error?.code === 'validation' &&
+      typeof error.message === 'string' &&
+      error.message.includes('replace: unexpected property')
+    )
+  }
+
+  function completeBoardIssue(
+    issue: KataTaskSummary,
+    request: KataTaskCloseRequest,
+  ): Promise<boolean> {
+    // Close only the issue the board showed, like every other board move. The
+    // daemon requires the close retry protocol whenever If-Match is sent.
+    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
+      closeIssueRequest(
+        { projectId: issue.project_id, ref: issue.uid },
+        context.body({ ...request, retry_protocol: 'close-v1' }, requestActor),
+        { headers: { 'X-Kata-Surface': 'web', 'If-Match': `"rev-${issue.revision}"` } },
+      ),
+    )
+  }
+
+  // A card added from the board's Open column, created in that project.
+  let pendingBoardCreate: { identity: string; key: string } | undefined
+  async function createBoardIssue(projectID: number, title: string): Promise<boolean> {
+    const identity = JSON.stringify([projectID, title])
+    const create =
+      pendingBoardCreate?.identity === identity
+        ? pendingBoardCreate
+        : { identity, key: globalThis.crypto.randomUUID() }
+    pendingBoardCreate = create
+    const accepted = await runMutation(
+      { draft: title, createKey: create.key, actionKind: 'issue_created' },
+      (context) =>
+        createIssueRequest(
+          { projectId: String(projectID) },
+          context.body({ title }, requestActor),
+          { headers: { 'Idempotency-Key': create.key, 'X-Kata-Surface': 'web' } },
+        ),
+    )
+    if (accepted) pendingBoardCreate = undefined
+    return accepted
+  }
+
+  function showMoreBoardDone(): void {
+    boardClosedLimit = Math.min(boardClosedLimit + defaultDoneLimit, maxDoneLimit)
+    void refreshSnapshot(false)
+  }
+
+  function serializeFilters(value: AppRoute): string {
+    return JSON.stringify(value.filters)
   }
 
   async function runMutation(
@@ -1611,6 +1788,11 @@
         onCreateRecurrence={createRecurrence}
         onPatchRecurrence={patchRecurrence}
         onDeleteRecurrence={deleteRecurrence}
+        onMoveBoardIssue={moveBoardIssue}
+        onCompleteBoardIssue={completeBoardIssue}
+        onAskBoardIssue={askBoardIssue}
+        onShowMoreBoardDone={showMoreBoardDone}
+        onCreateBoardIssue={createBoardIssue}
       />
     {/if}
   {/if}

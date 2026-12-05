@@ -187,6 +187,18 @@ func TestUISnapshotCollectionContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotClosedPageContract(t *testing.T) {
+	dbtest.RunUISnapshotClosedPageContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
+func TestUISnapshotCommentCountContract(t *testing.T) {
+	dbtest.RunUISnapshotCommentCountContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotChildLinkContract(t *testing.T) {
 	dbtest.RunUISnapshotChildLinkContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
@@ -449,4 +461,39 @@ func createUIProject(t *testing.T, store *Store, name string) db.Project {
 	project, err := store.CreateProject(t.Context(), name)
 	require.NoError(t, err)
 	return project
+}
+
+// Federation sync stores a peer's closed_at text as sent, in any layout
+// parseStoredTime accepts, so a Done page must order closes by instant, not
+// text, across offsets, separators, and fractional lengths.
+func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
+	ctx := t.Context()
+	store := openUIStore(t)
+	project := createUIProject(t, store, "example-project")
+	names := map[string]string{}
+	for _, closed := range []struct{ name, stamp string }{
+		{"native", "2026-10-01T16:00:00.000Z"},
+		{"synced-offset", "2026-10-01 10:00:00.2-07:00"}, // 17:00:00.2Z
+		{"tenth", "2026-10-01T17:00:00.1Z"},
+		{"hundredths", "2026-10-01T17:00:00.11Z"},
+		{"oldest", "2026-10-01T15:00:00Z"},
+	} {
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: closed.name, Author: "user-a"})
+		require.NoError(t, err)
+		_, err = store.ExecContext(ctx, `UPDATE issues SET status='closed', closed_reason='done', closed_at=$1 WHERE id=$2`, closed.stamp, issue.ID)
+		require.NoError(t, err)
+		names[issue.UID] = closed.name
+	}
+
+	data, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", ProjectUID: project.UID, Statuses: []string{"all"}, ClosedLimit: 2,
+	})
+	require.NoError(t, err)
+	var got []string
+	for _, issue := range data.Issues {
+		got = append(got, names[issue.UID])
+	}
+	assert.ElementsMatch(t, []string{"synced-offset", "hundredths"}, got)
+	require.NotNil(t, data.ClosedTotal)
+	assert.Equal(t, 5, *data.ClosedTotal)
 }
