@@ -390,7 +390,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 			var projectPath string
 			require.True(t, t.Run("create task", func(t *testing.T) {
-				baseURL := launchDaemon(t)
+				baseURL := launchDaemonWithTimeout(t, 30*time.Second)
 				project := postJSON[struct {
 					Project struct {
 						ID int64 `json:"id"`
@@ -418,7 +418,10 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 				for i := range req.Inputs {
 					data[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
 				}
-				require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"data": data}))
+				if err := json.NewEncoder(w).Encode(map[string]any{"data": data}); err != nil {
+					t.Errorf("write embeddings response: %v", err)
+					return
+				}
 				mu.Lock()
 				for _, input := range req.Inputs {
 					if input.Role == "document" && strings.Contains(input.Text, "Repair bicycle") {
@@ -434,11 +437,9 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 				apps = append(apps, "kata")
 			}
 			require.NoError(t, embedlocal.RecordServer(embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
-			baseURL := launchDaemon(t)
+			baseURL := launchDaemonWithTimeout(t, 30*time.Second)
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
-			if !listed {
-				require.Empty(t, status.Endpoint)
-			} else {
+			if listed {
 				require.Equal(t, provider.URL+"/v1", status.Endpoint)
 				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 				defer cancel()

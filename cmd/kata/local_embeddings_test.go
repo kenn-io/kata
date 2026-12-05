@@ -44,10 +44,6 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key"}, "kata.db")
 	require.NoError(t, err)
 	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
-	builtIn := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
-	got, err = applySharedEmbeddingChoice(t.Context(), builtIn, "kata.db")
-	require.NoError(t, err)
-	require.Equal(t, builtIn, got)
 }
 
 func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {

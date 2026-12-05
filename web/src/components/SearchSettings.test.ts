@@ -486,15 +486,19 @@ describe('SearchSettings', () => {
     expect(screen.queryByText(/Downloads 290 MB/)).toBeNull()
   })
 
-  test.each([undefined, { done: 1, total: 3, failed: false }])(
-    'shows the server details with indexing=%o',
-    async (indexing) => {
+  test.each([
+    { provider: 'other' as const, indexing: undefined },
+    { provider: 'other' as const, indexing: { done: 1, total: 3, failed: false } },
+    { provider: 'built_in' as const, indexing: undefined },
+  ])(
+    'shows the server details with %o',
+    async ({ provider, indexing }) => {
       vi.useFakeTimers()
       setGeneratedFetch(
         vi.fn(async () =>
           Response.json(
             status({
-              provider: 'other',
+              provider,
               endpoint: 'http://127.0.0.1:4600/v1',
               model: 'shared-model',
               dimensions: 768,

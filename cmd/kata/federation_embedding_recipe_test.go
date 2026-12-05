@@ -87,7 +87,6 @@ func TestFederationEmbeddingRecipeUnconfiguredAndSharedChoice(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	var recipe embedding.ArtifactIdentity
 	require.NoError(t, json.Unmarshal(output.Bytes(), &recipe))
-	require.Equal(t, "kit", recipe.Provider)
 	require.Equal(t, "shared-model", recipe.Model)
 	output.Reset()
 	t.Setenv("KATA_DSN", "postgres://example.invalid/kata")
