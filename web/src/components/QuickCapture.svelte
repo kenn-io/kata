@@ -64,22 +64,26 @@
     lastDraftFenceGeneration = nextGeneration
     title = ''
     pending = false
+    error = null
   })
 
   async function submit(): Promise<void> {
     const value = title.trim()
     if (!value || pending || disabled || !projectReady) return
+    const generation = draftFenceGeneration
     pending = true
     error = null
     try {
       if (projects) await onSubmit(value, effectiveProjectUID)
       else await onSubmit(value)
+      if (generation !== draftFenceGeneration) return
       title = ''
       onClose()
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Could not create task.'
+      if (generation === draftFenceGeneration)
+        error = err instanceof Error ? err.message : 'Could not create task.'
     } finally {
-      pending = false
+      if (generation === draftFenceGeneration) pending = false
     }
   }
 

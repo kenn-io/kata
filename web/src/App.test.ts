@@ -3337,6 +3337,7 @@ describe('App', () => {
     )
     const current = snapshot()
     const project = current.catalog[0]!.project
+    const issue = current.collection[0]!
     current.catalog = []
     current.collection = []
     const writes: { path: string; body: Record<string, string>; key: string | null }[] = []
@@ -3372,7 +3373,11 @@ describe('App', () => {
                 { status: 422 },
               )
             }
-            return Response.json({ issue: { uid: 'example' } }, { status: 201 })
+            if (flow === 'first task') {
+              issue.title = body.title!
+              current.collection = [issue]
+            }
+            return Response.json({ issue }, { status: 201 })
           }
         }
         return Response.json(current, { headers: { ETag: '"snapshot-1"' } })
@@ -3390,6 +3395,7 @@ describe('App', () => {
         '/api/v1/projects/7/issues',
       ])
       expect(writes[2]!.body.title).toBe('Renew passport')
+      expect(await screen.findByText('Renew passport')).toBeTruthy()
     } else {
       await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
       await waitFor(() => expect(secondRefused).toBe(true))
