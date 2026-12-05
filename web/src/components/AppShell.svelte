@@ -883,7 +883,7 @@
       {/if}
       {#if !activeDaemonID || activeConnection?.local === true}
         <div class="github-import">
-          <div>Bring in GitHub issues</div>
+          <div class="github-import-title">Bring in GitHub issues</div>
           <form
             onsubmit={(event) => {
               event.preventDefault()
@@ -1450,6 +1450,12 @@
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     padding: 12px;
+    text-align: left;
+  }
+  .github-import-title {
+    color: var(--text-secondary);
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-semibold, 600);
   }
   .github-import form {
     display: flex;
@@ -1478,6 +1484,11 @@
     margin: 8px 0 0;
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
+  }
+  @media (min-width: 641px) {
+    .github-import code {
+      white-space: nowrap;
+    }
   }
 
   .github-import-error {
