@@ -33,12 +33,17 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		}
 		out := &api.CronCapabilitiesResponse{EventFeatures: db.SupportedEventFeatures}
 		out.Body.ProjectUID = project.UID
+		out.Body.ProjectRevision = project.Revision
 		out.Body.EventFeatures = []string{db.CronEventFeature}
 		execution, err := cronExecutionPolicy(ctx, cfg, project)
 		if err != nil {
 			return nil, err
 		}
 		out.Body.Execution = &execution
+		out.Body.ProjectPause = api.CronProjectPauseFromMetadata(project.Metadata)
+		if out.Body.Controls, err = cronControls(ctx, cfg, in.ProjectID); err != nil {
+			return nil, err
+		}
 		return out, nil
 	})
 	huma.Register(h, huma.Operation{OperationID: "observeCronRun", Method: http.MethodPut, Path: base + "/runs/{run_uid}", MaxBodyBytes: db.CronObservationLimit}, func(ctx context.Context, in *api.ObserveCronRunRequest) (*api.ObserveCronRunResponse, error) {

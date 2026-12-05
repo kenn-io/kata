@@ -598,6 +598,9 @@ type ProjectMergeResult struct {
 	PurgeLogsMoved    int64              `json:"purge_logs_moved"`
 	ShortIDExtensions []ShortIDExtension `json:"short_id_extensions,omitempty"`
 	Event             Event              `json:"-"`
+	// CronEvent records discard cutoffs carried to the target, when any. It
+	// commits before Event, so publish it first.
+	CronEvent *Event `json:"-"`
 }
 
 // MoveIssueProjectIn carries inputs for MoveIssueProject.

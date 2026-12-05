@@ -55,7 +55,7 @@ Issue responsibility uses Kata's existing `claim`, `assign`, `unassign`, and own
 
 ## Preview saved jobs
 
-Run `kata cron job next <job-uid>` to preview the next three times. Use `--count` to choose 1–100 times, `--from` for an RFC3339 lower bound, and `--json` or `--agent` for machine output. A successful result includes the observed definition revision, UTC and local times, and a status. Its `as_of` field is the `--from` lower bound. Native jobs use retained delivery progress, so `--from` cannot rewind it. Paused or deleted jobs and closed or deleted parents have no times. An unreadable parent or progress makes the preview unavailable. Adapter cron and once times describe triggers, not guaranteed execution; other adapter triggers are unavailable. An unavailable preview exits with code 3 and error code `cron_preview_unavailable`. The daemon must advertise `cron_v1`; a capabilities response without it produces `cron_preview_unsupported`. The command reads state without reserving or delivering work.
+Run `kata cron job next <job-uid>` to preview the next three times. Use `--count` to choose 1–100 times, `--from` for an RFC3339 lower bound, and `--json` or `--agent` for machine output. A successful result includes the observed definition revision, UTC and local times, and a status. Its `as_of` field is the `--from` lower bound. Native jobs use retained delivery progress, so `--from` cannot rewind it. Paused or deleted jobs, paused projects, and closed or deleted parents have no times; a paused project reports status `project_paused`. After a discard, times start after the discard cutoff. An unreadable parent or progress makes the preview unavailable. Adapter cron and once times describe triggers, not guaranteed execution; other adapter triggers are unavailable. An unavailable preview exits with code 3 and error code `cron_preview_unavailable`. The daemon must advertise `cron_v1`; a capabilities response without it produces `cron_preview_unsupported`. The command reads state without reserving or delivering work.
 
 Times for triggers whose effective zone is `Local` display in UTC. Native cron jobs use UTC for those schedules. Adapter cron previews with `Local` or no timezone are unavailable because the adapter's execution timezone is unknown. An embedded timezone directive takes precedence.
 
@@ -349,7 +349,7 @@ An old peer that lacks `cron_v1` cannot receive a project containing cron state,
 
 Create, update, delete, and restore retain ordinary authorization and expected revision checks. Once bound, a job's parent cannot change and the job cannot become an adapter job. Edits preserve committed progress and the original interval anchor, while an unfinished latest scan restarts against the new definition.
 
-To pause delivery, disable the job or close its parent. An archived project or a deleted parent also pauses delivery. Re-enabling, reopening, or restoring resumes the configured catch-up policy. A pause does not skip occurrences: with `catchup: "all"`, resuming creates every child missed while paused, including the time since creation for a job created disabled. Use `latest` or `skip` when a pause must not backfill. The TUI's [reopen prompt](cli.md) counts every missed occurrence, not only the 1000 that one sweep delivers. Deleting the job stops delivery until restoration.
+To pause delivery, pause the job (`kata cron job pause`), pause the whole project (`kata cron pause`), or close its parent. An archived project or a deleted parent also pauses delivery. Resuming, reopening, or restoring resumes the configured catch-up policy. A pause alone does not skip occurrences: with `catchup: "all"`, resuming creates every child missed while paused, including the time since creation for a job created disabled. To skip them, resume with `--discard-missed` (see [Pause, discard, and runtime requests](#pause-discard-and-runtime-requests)), or use `latest` or `skip` when a pause must never backfill. The TUI's [reopen prompt](cli.md) counts every missed occurrence, not only the 1000 that one sweep delivers. Deleting the job stops delivery until restoration.
 
 Keep the parent in the job's project. Kata rejects moving the parent alone while its native job exists, including when the job is disabled or deleted. Restoring the job can resume its binding. To move the job and parent together, merge projects.
 
@@ -516,6 +516,38 @@ Run observation does not launch work or change issue ownership or status. Re-rea
 Replace `7` with the revision you read. The `notify.*` key above encodes `example-agent/worker` exactly. A concurrent issue change rejects the conditional write; read the request again before deciding whether it was handled. Read the inbox back after a successful clear. Keep the subscription while consuming future occurrences, or call `events/unsubscribe` with its original name, arguments, and webhook delivery URL when that receiver stops consuming them.
 
 Cron workflows store reusable adapter steps. Execution jobs and workflows need an external adapter, while enabled native notification jobs deliver through the owning daemon. `kata_load_recurrence` is a separate RRULE issue-template interface.
+
+## Pause, discard, and runtime requests
+
+These controls need daemon API 0.91.0 or newer. `GET .../cron/capabilities` and `GET .../cron/jobs` list the controls this daemon can perform for the project in `controls`:
+
+| Control | Meaning |
+| --- | --- |
+| `job_pause` | Pause and resume one job. A spoke forwards the change for a native job to its hub. |
+| `project_pause` | Pause and resume cron delivery for the whole project. |
+| `resume_discard_missed` | Resume with `--discard-missed`. |
+| `run_request` | Ask an optional runtime to run an adapter execute job now. |
+| `cancel_request` | Ask an optional runtime to cancel a running run. |
+
+Only the project's root (a local project or a hub) offers the last four, because they write root-owned policy. A spoke offers only `job_pause`. Run those commands against the owning hub, for example with `--daemon <hub-name>`.
+
+### Pause and resume
+
+`kata cron job pause <job-uid>` and `kata cron job resume <job-uid>` change only the job's `enabled` flag. Without `--expected-event-uid`, the write is guarded by the revision the command reads; with it, a stale revision conflicts. Pausing a job that is already paused, or resuming one already running, changes nothing and returns the job as read.
+
+`kata cron pause [--reason <text>]` stops native delivery for every job in the project and tells adapters to launch no new work; running work may finish. `kata cron resume` clears it. Repeating a pause keeps the first reason and time. The TUI shows a banner while the project is paused.
+
+### Discard missed runs
+
+`--discard-missed` on `kata cron job resume` or `kata cron resume` records a discard cutoff at the time of the write. Delivery then skips every occurrence at or before the cutoff, including older backlog, and keeps the job's schedule anchor. Discard is root-only and requires a retained revision: the job's `definition_event_uid` or the project revision, which the CLI and MCP read for you when you omit it. Cutoffs only move forward, and a malformed cutoff blocks the job until another discard repairs it.
+
+Project merge carries each moved job's cutoff to the target. If a source cutoff is unreadable, the merge fails with `project_merge_cron_passover`; repair it with a discard first. Adopting a project into another hub drops cutoffs that no live job uses. It refuses while a live job still has one; delete that job, or enable federation on this project as the hub instead.
+
+### Runtime requests
+
+`kata cron job request-run <job-uid>` asks an optional runtime to run an enabled adapter execute job now. `kata cron run request-cancel <run-uid>` asks it to cancel a `running` run. A request launches or cancels nothing by itself. Run requests need an unpaused project; cancel requests are allowed while paused.
+
+Each request has a ULID and a TTL of 60 to 86400 seconds (default 600). The CLI and MCP generate the ULID just before sending when you omit `--request-uid` (`request_uid` in MCP). The hub accepts a ULID only within 30 seconds of its timestamp. If the outcome is unknown, such as no response or a server error, the error names the request UID; retry with the same UID and TTL, and the hub returns the original request with `replayed: true`. `kata cron request list [--state pending|answered|expired]` reads retained requests; the hub collects expired ones.
 
 ## Capabilities
 
@@ -715,7 +747,10 @@ its `action.workflow_uid` or by `workflow_uid` in the observation, including
 workflow-only runs. Only a reference to the current version 1 notify definition
 is exempt from the job execution rule; a notify job with a workflow reference
 must still satisfy the workflow rule. A non-current job definition reference
-counts as execution.
+counts as execution. Use `GET .../cron/capabilities`, `GET .../cron/jobs`,
+`GET .../cron/workflows`, and the `job show`, `job inputs`, `workflow show`,
+`run show`, and `run observe` commands/routes as the source of truth before
+launching work.
 
 `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
 Under `none` or `owned`, a fresh observation that references a job or workflow
@@ -733,7 +768,25 @@ update never authorizes another execution. Policy uses the current binding
 and stored creator at check time; federation adoption can change the stored creator between checks.
 This cooperative adapter contract does not control an external process or a
 writer sending observations directly to the owning hub. Older adapters that
-launch before reporting must be updated to honor it.
+launch before reporting must be updated to honor it. Pause is a live admission
+check: after reading a job, re-read it before each scheduled occurrence and
+skip occurrences at or before the effective pause cutoff. Consume project/job
+pause controls and run/cancel requests, retrying with the same request or run
+UID after an uncertain response and matching each answer to the accepted
+request. Retry evidence updates with the same run UID; continue reporting
+successful completion while a job is paused.
+
+Answer a run request by observing a run of the requested job and revision with
+`occurrence_key` set to `request:<request-uid>`; the request then reads as
+`answered`. A cancel request reads as `answered` once its run reports any
+status other than `running`.
+
+Upgrade the daemon and adapter in that order, then verify capabilities before
+enabling jobs. Project merge moves cron definitions and runs to the target
+project and keeps each moved job's discard cutoff. It does not move local
+activation or run ownership; migrate those explicitly. A successful `running`
+observation is the admission record, but it never replaces the adapter's own
+process, scheduler, or completion reporting.
 
 Each adapter owns its local activation, scheduler, overlap and catchup handling, checkout and secret mappings, process lifecycle, and conversation recovery. A second adapter can independently execute the same occurrence. Each execution keeps a separate run UID, and no shared observation reserves the issue or occurrence.
 
@@ -779,8 +832,15 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/stats` | `getCronRunStats` | `run stats` | `cron_run_stats` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
+| `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/pause` | `pauseCronJob` | `job pause` | `cron_job_pause` |
+| `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/resume` | `resumeCronJob` | `job resume` | `cron_job_resume` |
+| `PUT` | `/api/v1/projects/{project_id}/cron/pause` | `pauseCronProject` | `pause` | `cron_project_pause` |
+| `DELETE` | `/api/v1/projects/{project_id}/cron/pause` | `resumeCronProject` | `resume` | `cron_project_resume` |
+| `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/requests` | `requestCronJobRun` | `job request-run` | `cron_job_request_run` |
+| `POST` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/cancel-request` | `requestCronRunCancel` | `run request-cancel` | `cron_run_request_cancel` |
+| `GET` | `/api/v1/projects/{project_id}/cron/requests` | `listCronRequests` | `request list` | `cron_request_list` |
 
-`kata_cron_new_uid` generates a UID locally and has no HTTP route.
+`kata cron new-uid` and `kata_cron_new_uid` generate a UID locally and have no HTTP route.
 
 ### Run list page size
 

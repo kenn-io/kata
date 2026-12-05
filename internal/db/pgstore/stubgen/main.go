@@ -46,6 +46,14 @@ var alreadyImplemented = map[string]bool{
 	"FormerInstanceUIDs":               true,
 	"DispatchRecurringCron":            true, // cron.go
 	"ListRecurringCronJobs":            true, // cron.go
+	"CronJobControlRead":               true, // cron.go
+	"ListCronJobControlReads":          true, // cron.go
+	"ResumeCronJob":                    true, // cron.go
+	"SetCronProjectPause":              true, // cron.go
+	"RequestCron":                      true, // cron.go
+	"ListCronRequests":                 true, // cron.go
+	"ListCronRequestProjects":          true, // cron.go
+	"SweepCronRequests":                true, // cron.go
 	"ActivateMCPEventSubscription":     true, // mcp_event_subscriptions.go
 	"RefreshMCPEventSubscription":      true, // mcp_event_subscriptions.go
 	"GetMCPEventSubscription":          true, // mcp_event_subscriptions.go

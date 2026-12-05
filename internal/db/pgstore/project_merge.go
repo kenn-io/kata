@@ -66,7 +66,8 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, nil)
 			}
 		}
-		if err := db.MergeCronProjects(ctx, tx, source, target); err != nil {
+		cronEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
+		if err != nil {
 			return err
 		}
 		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
@@ -182,7 +183,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 			Source: source, Target: mergedTarget,
 			IssuesMoved: issuesMoved, AliasesMoved: aliasesMoved,
 			EventsMoved: eventsMoved, PurgeLogsMoved: purgeLogsMoved,
-			ShortIDExtensions: extensions, Event: event,
+			ShortIDExtensions: extensions, Event: event, CronEvent: cronEvent,
 		}
 		return nil
 	})

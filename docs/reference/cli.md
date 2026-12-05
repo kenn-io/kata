@@ -2363,6 +2363,11 @@ tab, `n` creates an issue, and **Runs** ignores `n`.
 | --- | --- |
 | `n` | Create a job. |
 | `e` | Edit the selected job. |
+| `p` | Pause or resume the selected job. A resume with a backlog asks first; `d` resumes and discards missed runs when the daemon allows it. |
+| `R` | Request a run of the selected adapter job, when the daemon offers runtime requests. |
+
+On the **Runs** tab, `X` requests cancellation of a running run when the daemon
+offers it. See [Pause, discard, and runtime requests](cron.md#pause-discard-and-runtime-requests).
 
 The job form offers four kinds: a recurring child issue, an agent prompt, a
 workflow run, and a notification. A recurring child issue is a native job with a
@@ -2816,6 +2821,14 @@ kata cron workflow history <workflow-uid> [--diff] [--limit 20] [--before-event-
 kata cron job update <job-uid> --expected-event-uid <event-uid> --file replacement.json --json
 kata cron job delete <job-uid> --expected-event-uid <event-uid> --json
 kata cron job restore <job-uid> --expected-event-uid <event-uid> --json
+kata cron job pause <job-uid> --json
+kata cron job resume <job-uid> [--discard-missed] --json
+kata cron pause [--reason <text>] --json
+kata cron resume [--discard-missed] --json
+kata cron job request-run <job-uid> [--request-uid <uid>] [--ttl 600] --json
+kata cron run request-cancel <run-uid> [--request-uid <uid>] [--ttl 600] --json
+kata cron request list [--state pending|answered|expired] --json
+kata cron new-uid --json
 kata cron capabilities --json
 kata cron run observe <run-uid> --json-input observation.json --json
 kata cron run list [--limit 100] [--before-uid <uid>] [--job-uid <job-uid>] --json

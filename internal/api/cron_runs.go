@@ -27,13 +27,16 @@ type CronExecutionPolicy struct {
 	Source      string `json:"source" enum:"local,replica_default,project"`
 }
 
-// CronCapabilitiesResponse advertises feature support and local execution policy.
+// CronCapabilitiesResponse advertises ordinary read-only feature support.
 type CronCapabilitiesResponse struct {
 	EventFeatures string `header:"X-Kata-Event-Features"`
 	Body          struct {
-		ProjectUID    string               `json:"project_uid"`
-		EventFeatures []string             `json:"event_features"`
-		Execution     *CronExecutionPolicy `json:"execution,omitempty"`
+		ProjectRevision int64                `json:"project_revision"`
+		ProjectUID      string               `json:"project_uid"`
+		EventFeatures   []string             `json:"event_features"`
+		Execution       *CronExecutionPolicy `json:"execution,omitempty"`
+		ProjectPause    *CronProjectPause    `json:"project_pause"`
+		Controls        []string             `json:"controls,omitempty"`
 	}
 }
 
