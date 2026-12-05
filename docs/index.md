@@ -1,5 +1,5 @@
 ---
-title: kata カタ documentation
+title: kata documentation
 description: Documentation for kata, the local-first issue tracker for humans and coding agents.
 ---
 
