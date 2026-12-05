@@ -145,6 +145,8 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				})
 				_, err := execer.ExecContext(ctx, `DELETE FROM events WHERE uid=$1`, proofs[1].EventUID)
 				require.NoError(t, err)
+				_, err = execer.ExecContext(ctx, `DELETE FROM issues WHERE uid=$1`, issues[1].UID)
+				require.NoError(t, err)
 			}
 			index := 0
 			if tc.reopened {
@@ -202,9 +204,10 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 					return
 				}
 				require.NotEmpty(t, witness)
-				var displaced db.AttributionReceipt
+				var displaced db.DisplacedRelayReceipt
 				require.NoError(t, json.Unmarshal([]byte(witness), &displaced))
-				require.Equal(t, proofs[1], displaced)
+				require.Equal(t, proofs[1], displaced.Receipt)
+				require.Equal(t, issues[1].UID, displaced.EntityUID)
 				reissued := proofs[1]
 				reissued.Sequence = 9
 				reissued, err = db.SignRootReceipt(reissued, private)

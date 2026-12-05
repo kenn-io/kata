@@ -288,11 +288,11 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 		return err
 	}
 	for _, raw := range witnesses {
-		var receipt AttributionReceipt
-		if err := json.Unmarshal([]byte(raw), &receipt, json.RejectUnknownMembers(true)); err != nil {
+		var witness DisplacedRelayReceipt
+		if err := json.Unmarshal([]byte(raw), &witness, json.RejectUnknownMembers(true)); err != nil {
 			return err
 		}
-		if err := p.Backend.DeleteMeta(ctx, DisplacedRelayReceiptKey(install.projectUID, receipt.EventUID)); err != nil {
+		if err := p.Backend.DeleteMeta(ctx, DisplacedRelayReceiptKey(install.projectUID, witness.Receipt.EventUID)); err != nil {
 			return err
 		}
 	}

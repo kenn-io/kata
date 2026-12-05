@@ -461,55 +461,11 @@ func scanIssueIDsByUID(rows *sql.Rows) (map[string]int64, error) {
 }
 
 func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.AttributionReceipt) error {
-	rows, err := tx.QueryContext(ctx, `SELECT event_uid, receipt FROM federation_event_provenance WHERE project_uid=? AND (event_uid=? OR (reset_epoch=? AND sequence=?))`, receipt.ProjectUID, receipt.EventUID, receipt.ResetEpoch, receipt.Sequence)
+	removed, err := db.ReplaceRelayReceipts(ctx, tx, receipt)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = rows.Close() }()
-	var remove []string
-	witnesses := map[string]string{}
-	incoming, err := json.Marshal(receipt)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var eventUID, raw string
-		if err := rows.Scan(&eventUID, &raw); err != nil {
-			return err
-		}
-		var old db.AttributionReceipt
-		if err := json.Unmarshal([]byte(raw), &old); err != nil {
-			return err
-		}
-		oldJSON, err := json.Marshal(old)
-		if err != nil {
-			return err
-		}
-		if string(oldJSON) == string(incoming) {
-			continue
-		}
-		if eventUID != receipt.EventUID {
-			witnesses[eventUID] = raw
-		}
-		remove = append(remove, eventUID)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for eventUID, raw := range witnesses {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, eventUID), raw); err != nil {
-			return err
-		}
-	}
-	for _, eventUID := range remove {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=? AND event_uid=?`, receipt.ProjectUID, eventUID); err != nil {
-			return err
-		}
-	}
-	if len(remove) > 0 {
+	if removed {
 		return reserveAttributionUIResetTx(ctx, tx, receipt.ProjectUID)
 	}
 	return nil

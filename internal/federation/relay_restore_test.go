@@ -646,6 +646,13 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 			require.NoError(t, backupStore.ImportReplay(ctx, backup, db.ImportOptions{}))
 			require.NotEmpty(t, relayRestoreMeta(t, backupStore, witnessKey))
 			require.ErrorIs(t, install(backupStore, checkpoint), db.ErrFederationResetBlockedByPendingPush)
+			removed := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, removed.ImportReplay(ctx, backup, db.ImportOptions{}))
+			_, err = removed.(interface {
+				ExecContext(context.Context, string, ...any) (sql.Result, error)
+			}).ExecContext(ctx, `DELETE FROM issues WHERE uid=$1`, first.UID)
+			require.NoError(t, err)
+			require.NoError(t, install(removed, checkpoint))
 			detached := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, detached.ImportReplay(ctx, backup, db.ImportOptions{}))
 			_, err = detached.(db.RelayLocalDetacher).DetachRelayReplicaLocally(ctx, sibling.project.ID)

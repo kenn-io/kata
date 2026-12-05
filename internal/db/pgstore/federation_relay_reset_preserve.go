@@ -32,3 +32,7 @@ ORDER BY p.reset_epoch,p.sequence,e.uid`, projectUID, projectID)
 func (b relayResetBackend) StoredEvent(ctx context.Context, eventID int64) (db.Event, error) {
 	return scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.id=$1`, eventID))
 }
+
+func (b relayResetBackend) DisplacedRelayReceiptAlive(ctx context.Context, witness db.DisplacedRelayReceipt) (bool, error) {
+	return db.DisplacedRelayReceiptAlive(ctx, b.tx, witness)
+}
