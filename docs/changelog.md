@@ -7,6 +7,14 @@ last_edited: 2026-12-04
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
+## Unreleased
+
+- One-shot `kata events` now includes the follow-up `--after <reset_after_id>`
+  command when a cursor predates a purge or scope reset: human output prints the
+  command, `--agent` appends `next="..."`, and `--json` adds a `reset_required`
+  entry to `hints` with `message` and `next`. `kata events --help` and
+  `kata quickstart` now state that `reset_required` returns no events.
+
 ## 0.25.0
 <small>2026-12-04</small>
 
