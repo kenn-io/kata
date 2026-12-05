@@ -227,6 +227,13 @@ kbd {
   text-decoration: none;
 }
 
+.wordmark .mark {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 .wordmark .kana {
   color: var(--dim);
   font-size: 0.85em;
@@ -879,16 +886,15 @@ dialog img {
     width: min(100% - 1.5rem, 76rem);
   }
 
+  /* One row whenever it fits; enlarged text wraps instead of overflowing. */
   .site-header {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 0.7rem;
-    padding: 1rem 0;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    padding: 0.5rem 0;
   }
 
   .site-header nav {
-    width: 100%;
-    justify-content: space-between;
+    gap: 0.5rem 1rem;
   }
 
   .repo-meta {
