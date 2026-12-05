@@ -56,6 +56,20 @@
   max-width: 1320px;
 }
 
+/* Material hides the header logo below 76.25em; keep the kata mark beside
+   the drawer button on narrow screens. */
+@media screen and (max-width: 76.234375em) {
+  .md-header__button.md-logo {
+    display: inline-block;
+    margin-left: 0;
+    padding-left: 0;
+  }
+
+  .md-header__button[for="__drawer"] {
+    order: -1;
+  }
+}
+
 .md-typeset .kata-hero {
   text-align: center;
 }
