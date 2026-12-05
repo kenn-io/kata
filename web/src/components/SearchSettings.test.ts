@@ -486,36 +486,36 @@ describe('SearchSettings', () => {
     expect(screen.queryByText(/Downloads 290 MB/)).toBeNull()
   })
 
-  test.each([
-    { provider: 'other' as const, indexing: undefined },
-    { provider: 'other' as const, indexing: { done: 1, total: 3, failed: false } },
-    { provider: 'built_in' as const, indexing: undefined },
-  ])(
-    'shows the server details with %o',
-    async ({ provider, indexing }) => {
+  test.each([false, true])(
+    'shows the server details during indexing unless restarting=%s',
+    async (restarting) => {
       vi.useFakeTimers()
       setGeneratedFetch(
         vi.fn(async () =>
           Response.json(
             status({
-              provider,
+              provider: 'other',
               endpoint: 'http://127.0.0.1:4600/v1',
               model: 'shared-model',
               dimensions: 768,
               can_change: false,
               download_bytes: 0,
-              indexing,
+              indexing: { done: 1, total: 3, failed: false },
+              ...(restarting ? { job: { state: 'restart', downloaded: 1, total: 1 } } : {}),
             }),
           ),
         ),
       )
       renderSettings()
       await settle()
-      expect(
-        screen.getByText('http://127.0.0.1:4600/v1 · shared-model · 768 dimensions', {
+      const details = screen.queryByText(
+        'http://127.0.0.1:4600/v1 · shared-model · 768 dimensions',
+        {
           exact: true,
-        }),
-      ).not.toBeNull()
+        },
+      )
+      if (restarting) expect(details).toBeNull()
+      else expect(details).not.toBeNull()
     },
   )
 

@@ -156,9 +156,10 @@ func TestEmbeddingReloadUsesSharedChoice(t *testing.T) {
 			require.NoError(t, err)
 			client, _, err := preflightEmbeddingStartup(effective, filepath.Join(home, "kata.db"))
 			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json"), []byte(`{"future_access_rule":true}`), 0600))
 			if saved {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\nlocal=true\n"), 0600))
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning-server.json"), []byte(`{"future_access_rule":true}`), 0600))
 			}
 			woke := false
 			require.NoError(t, reloadEmbeddingCredentials(t.Context(), effective, filepath.Join(home, "kata.db"), client, func() { woke = true }))

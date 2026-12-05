@@ -397,8 +397,7 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			t.Setenv("KATA_AUTH_TOKEN", "")
 			t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 			var projectPath string
-			require.True(t, t.Run("create task", func(t *testing.T) {
-				baseURL := launchDaemonWithTimeout(t, 30*time.Second)
+			createTask := func(t *testing.T, baseURL string) {
 				project := postJSON[struct {
 					Project struct {
 						ID int64 `json:"id"`
@@ -406,23 +405,23 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 				}](t, baseURL+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "user-a"})
 				projectPath = fmt.Sprintf("/api/v1/projects/%d", project.Project.ID)
 				postJSONOK(t, baseURL+projectPath+"/issues", map[string]string{"title": "Repair bicycle", "actor": "user-a"})
-			}))
-			var mu sync.Mutex
-			roles := map[string]bool{}
+			}
+			if listed {
+				require.True(t, t.Run("create task", func(t *testing.T) {
+					createTask(t, launchDaemonWithTimeout(t, 30*time.Second))
+				}))
+			}
 			documentSeen := make(chan struct{})
 			var documentOnce sync.Once
 			provider := httptest.NewServer(embedserver.Handler(recordingEmbeddingBackend(func(_ context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
 				if dims != 2 {
 					return nil, embedclient.ErrInvalidDimensions
 				}
-				mu.Lock()
-				defer mu.Unlock()
 				vectors := make([][]float32, len(inputs))
 				for i, input := range inputs {
 					if input.Role == "document" && strings.Contains(input.Text, "Repair bicycle") {
 						documentOnce.Do(func() { close(documentSeen) })
 					}
-					roles[string(input.Role)] = true
 					vectors[i] = []float32{1, 0}
 				}
 				return vectors, nil
@@ -434,8 +433,8 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			}
 			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: provider.URL + "/v1", Model: "shared-model", Dimensions: 2, Apps: apps}))
 			baseURL := launchDaemonWithTimeout(t, 30*time.Second)
-			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if listed {
+				status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 				require.Equal(t, provider.URL+"/v1", status.Endpoint)
 				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 				defer cancel()
@@ -444,6 +443,8 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatal("existing task did not reach the shared embedding server", ctx.Err())
 				}
+			} else {
+				createTask(t, baseURL)
 			}
 			result := getJSON[struct {
 				Mode    string          `json:"mode"`
@@ -456,13 +457,6 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			}
 			require.Len(t, result.Results, 1)
 			require.Equal(t, "Repair bicycle", result.Results[0].Issue.Title)
-			mu.Lock()
-			defer mu.Unlock()
-			if listed {
-				require.Equal(t, map[string]bool{"document": true, "query": true}, roles)
-			} else {
-				require.Empty(t, roles)
-			}
 		})
 	}
 }

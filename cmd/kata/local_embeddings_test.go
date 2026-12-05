@@ -41,9 +41,9 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	got, err = applySharedEmbeddingChoice(t.Context(), configured, "kata.db")
 	require.NoError(t, err)
 	require.Equal(t, configured, got)
-	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key"}, "kata.db")
+	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key", BatchSize: 8, ModelContextTokens: 512, MaxBatchTokens: 1024, TimeoutSeconds: 30, TrustPrivateNetwork: true}, "kata.db")
 	require.NoError(t, err)
-	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
+	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: 8, ModelContextTokens: 512, MaxBatchTokens: 1024, TimeoutSeconds: 30, TrustPrivateNetwork: true}, got)
 }
 
 func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
