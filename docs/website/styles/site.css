@@ -248,6 +248,18 @@ kbd {
   mask: url("/assets/kana.svg") center / contain no-repeat;
 }
 
+/* Forced colors repaint backgrounds, which would hide the masked outlines. */
+@media (forced-colors: active) {
+  .kana {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+
+  .hero::after {
+    display: none;
+  }
+}
+
 .wordmark .kana {
   color: var(--dim);
   font-size: 0.85em;
