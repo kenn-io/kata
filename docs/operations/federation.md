@@ -763,18 +763,34 @@ for each one on every interval and every local write:
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429` or `503`, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, `502`, `503`, `504`, or no answer, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
 Each per-project wait doubles after a failure of the same kind, and Kata
 subtracts up to a quarter at random so spokes spread out their retries. A
 `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
 capped at one hour. When a turn gets several hints, the longest one counts, even
-when a refusal in the same turn sets the reason. A `429` or `503` ends the turn,
-so queued lease requests and the pull and push wait for the next attempt. A
-success clears the schedule. A wait never shortens the sync interval, and a wake
-from a local write does not bring a waiting project forward. A refused move of
-one pushed issue, `403 federation_project_not_enrolled`, does not count as a
-refused credential.
+when a refusal in the same turn sets the reason. A success clears the
+schedule. A wait never shortens the sync interval, and a wake from a local write
+does not bring a waiting project forward. A refused move of one pushed issue,
+`403 federation_project_not_enrolled`, does not count as a refused credential.
+
+Queued lease requests retry at most once every 15 minutes after a credential
+refusal, a `404`, a pending response, or a hub or connection failure. A
+credential or hub fix normally takes up to 15 minutes to take effect. A failed lease
+request leaves the project's pull running. A hub's `Retry-After` pauses that
+lease request for up to one hour. A fresh `401`,
+`403 auth_invalid`, `404`, or another client error besides `403`, `409`, or
+`429` can appear in sync status. Kata sets aside a queued hard claim after it
+has waited more than 24 hours, and a timed claim once it has waited its requested
+TTL. Retries and relay handoffs retain the wait once the queuing spoke and every
+relay on its path run the new version. Kata measures the wait on each Kata and
+rounds it down to whole seconds. A request sent just before its limit can be
+granted shortly afterward.
+Upgrade relays first, then spokes. Each
+Kata sets aside requests pending when it upgrades to schema 58; an active
+requester can ask again. Setting aside a request is local and does not cancel it: a
+forwarding hub may still hold a request it accepted before a lost response and
+may later grant it.
 
 When a pull or watch receives `429` or `503`, Kata also applies a shared
 pull/watch cooldown for that hub address (starting at the sync interval,
@@ -790,7 +806,8 @@ failure count, and next attempt, for example `sync retry: hub refused the
 credential (403) on 5 attempts; next attempt 2026-01-01T00:15:00Z; to retry
 now, enroll again on the hub and run the join command it prints`. A
 provider-managed spoke gets no join hint; its provider line says what to
-do. The JSON output carries these fields in `sync_retry`. The schedule lives in
+do. When the hub gives no answer, status shows `no answer from hub` without a
+status code. The JSON output carries these fields in `sync_retry`. The schedule lives in
 the daemon running the federation runner, so restarting that daemon makes a
 fresh attempt for every project, and with PostgreSQL only the runner leader
 reports it.

@@ -12,10 +12,47 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/pgstore"
+	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/uid"
 )
+
+func TestRestoreSetsAsidePreUpgradeClaims(t *testing.T) {
+	ctx := t.Context()
+	src := openExportTestDB(t)
+	project, err := src.CreateProject(ctx, "claim-restore")
+	require.NoError(t, err)
+	issue, _, err := src.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "claim", Author: "tester"})
+	require.NoError(t, err)
+	_, err = src.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: issue.UID, Principal: db.ClaimPrincipal{Holder: "tester", HolderInstanceUID: src.InstanceUID(), ClientKind: "cli"}, ClaimKind: "hard"})
+	require.NoError(t, err)
+	var exported bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, src, &exported, jsonl.ExportOptions{IncludeDeleted: true}))
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			var dst db.Storage
+			if backend == "sqlite" {
+				dst = openImportTargetDB(t)
+			} else {
+				dsn, cleanup := pgstoretest.NewDatabase(t, t.Context())
+				t.Cleanup(cleanup)
+				store, err := pgstore.Open(t.Context(), dsn)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, store.Close()) })
+				dst = store
+			}
+			current := fmt.Sprintf(`"key":"export_version","value":"%d"`, db.CurrentSchemaVersion())
+			require.Contains(t, exported.String(), current)
+			data := strings.Replace(exported.String(), current, `"key":"export_version","value":"57"`, 1)
+			require.NoError(t, jsonl.Import(t.Context(), strings.NewReader(data), dst))
+			count, err := dst.CountPendingClaims(t.Context(), project.ID)
+			require.NoError(t, err)
+			require.Zero(t, count)
+		})
+	}
+}
 
 func TestImportRoundTripsExportedRows(t *testing.T) {
 	ctx := t.Context()

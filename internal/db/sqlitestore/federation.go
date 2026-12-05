@@ -2377,18 +2377,19 @@ func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) 
 	// Links are project-independent edges (storage v16), so the project scope
 	// comes from the endpoints: drop every link touching one of this
 	// project's issues before the issues themselves go.
+	// Delete terminal requests first so the remaining rows protect their issues.
 	stmts := []struct {
 		sql  string
 		args []any
 	}{
-		{`DELETE FROM pending_claim_requests WHERE project_id = ?`, []any{projectID}},
+		{`DELETE FROM pending_claim_requests WHERE project_id = ? AND (resolved_at IS NOT NULL OR rejected_at IS NOT NULL)`, []any{projectID}},
 		{`DELETE FROM issue_claims WHERE project_id = ?`, []any{projectID}},
 		{`DELETE FROM issue_labels WHERE issue_id IN (SELECT id FROM issues WHERE project_id = ?)`, []any{projectID}},
 		{`DELETE FROM comments WHERE issue_id IN (SELECT id FROM issues WHERE project_id = ?)`, []any{projectID}},
 		{`DELETE FROM links
 		   WHERE from_issue_id IN (SELECT id FROM issues WHERE project_id = ?)
 		      OR to_issue_id   IN (SELECT id FROM issues WHERE project_id = ?)`, []any{projectID, projectID}},
-		{`DELETE FROM issues WHERE project_id = ?`, []any{projectID}},
+		{`DELETE FROM issues WHERE project_id = ? AND NOT EXISTS (SELECT 1 FROM pending_claim_requests r WHERE r.issue_id = issues.id)`, []any{projectID}},
 	}
 	for _, stmt := range stmts {
 		if _, err := tx.ExecContext(ctx, stmt.sql, stmt.args...); err != nil {
@@ -3459,6 +3460,7 @@ func pruneFederatedIssues(ctx context.Context, tx *sql.Tx, projectID int64, issu
 // deleteUnreferencedFederatedIssues removes stale projection rows, keyed by
 // issue UID, that no stored event still references.
 func deleteUnreferencedFederatedIssues(ctx context.Context, tx *sql.Tx, candidates map[string]int64) error {
+	projects := map[int64]db.Project{}
 	for uid, id := range candidates {
 		var refs int
 		if err := tx.QueryRowContext(ctx, `
@@ -3470,8 +3472,38 @@ func deleteUnreferencedFederatedIssues(ctx context.Context, tx *sql.Tx, candidat
 		if refs > 0 {
 			continue
 		}
+		// A reset can replay the issue in a later batch while a claim still references it.
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pending_claim_requests WHERE issue_id = ? AND rejected_at IS NULL AND resolved_at IS NULL`, id).Scan(&refs); err != nil {
+			return fmt.Errorf("count pending claims for federated issue %s: %w", uid, err)
+		}
+		if refs > 0 {
+			continue
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM issue_claims WHERE issue_id = ?`, id).Scan(&refs); err != nil {
+			return fmt.Errorf("count claims for federated issue %s: %w", uid, err)
+		}
+		if refs > 0 {
+			continue
+		}
+		var project db.Project
+		if err := tx.QueryRowContext(ctx, `SELECT p.id,p.uid,p.name FROM projects p JOIN issues i ON i.project_id=p.id WHERE i.id=?`, id).Scan(&project.ID, &project.UID, &project.Name); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM pending_claim_requests WHERE issue_id = ?`, id); err != nil {
+			return fmt.Errorf("delete terminal claims for federated issue %s: %w", uid, err)
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("delete stale federated issue %s: %w", uid, err)
+		}
+		projects[project.ID] = project
+	}
+	for _, project := range projects {
+		cursor, err := reserveEventSequence(ctx, tx, true)
+		if err != nil {
+			return err
+		}
+		if err := db.RecordFederationProjectUIReset(ctx, tx, project, cursor.Int64); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,11 +17,12 @@ import (
 	"go.kenn.io/kata/internal/testenv"
 )
 
-// dropSchema56IssueMetadataIndex returns a fresh schema's issue indexes to
-// their schema 55 shape.
-func dropSchema56IssueMetadataIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+// rewindSchema55 removes schema objects added after version 55.
+func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
-	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_issues_metadata`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.pending_claim_requests DROP COLUMN IF EXISTS accepted_upstream`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_issues_metadata`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 
@@ -39,8 +41,9 @@ func issueMetadataIndex(ctx context.Context, t *testing.T, admin *sql.DB, schema
 
 // Contract: schema 55 upgrades to 56 by adding the GIN index on issue
 // metadata, matching a fresh install, and a key-only metadata filter across
-// projects still returns the issue that has the key.
-func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
+// projects still returns the issue that has the key. The next migration marks
+// previously attempted claims as accepted upstream.
+func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
@@ -57,13 +60,19 @@ func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
 		Metadata: map[string]jsontext.Value{"work.attention": jsontext.Value(`"stuck"`)},
 	})
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Plain", Author: "worker"})
+	plain, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Plain", Author: "worker"})
 	require.NoError(t, err)
+	principal := db.ClaimPrincipal{HolderInstanceUID: store.InstanceUID(), Holder: "worker", ClientKind: "agent"}
+	accepted, err := store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: flagged.ShortID, Principal: principal, ClaimKind: "hard"})
+	require.NoError(t, err)
+	_, err = store.EnqueuePendingClaim(ctx, db.PendingClaimParams{ProjectID: project.ID, IssueRef: plain.ShortID, Principal: principal, ClaimKind: "hard"})
+	require.NoError(t, err)
+	require.NoError(t, store.MarkPendingClaimAttempt(ctx, accepted.RequestUID, "refresh failed", time.Now()))
 	require.NoError(t, store.Close())
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	dropSchema56IssueMetadataIndex(ctx, t, admin, schema)
+	rewindSchema55(ctx, t, admin, schema)
 	_, err = admin.ExecContext(ctx, `UPDATE issue_metadata_index_upgrade.meta SET value='55' WHERE key='schema_version'`)
 	require.NoError(t, err)
 
@@ -73,6 +82,30 @@ func TestIssueMetadataIndexMigrationUpgradesVersion55(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, db.CurrentSchemaVersion(), version)
+	claims, err := upgraded.ListPendingClaimRequests(ctx, project.ID, 10)
+	require.NoError(t, err)
+	require.Empty(t, claims)
+	var acceptedUpstream bool
+	var rejectedAt string
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT accepted_upstream, rejected_at FROM issue_metadata_index_upgrade.pending_claim_requests WHERE request_uid=$1`, accepted.RequestUID).Scan(&acceptedUpstream, &rejectedAt))
+	assert.True(t, acceptedUpstream)
+	_, err = time.Parse(time.RFC3339Nano, rejectedAt)
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	params := db.PendingClaimParams{ProjectID: project.ID, IssueRef: flagged.ShortID, Principal: principal, ClaimKind: "hard", Now: now}
+	first, err := upgraded.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	params.ClaimKind, params.TTL, params.Now = "timed", 5*time.Minute, now.Add(23*time.Hour)
+	repeat, err := upgraded.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	assert.Equal(t, first.RequestUID, repeat.RequestUID)
+	assert.Equal(t, first.RequestedAt, repeat.RequestedAt)
+	assert.Equal(t, "hard", repeat.ClaimKind)
+	params.Now = now.Add(25 * time.Hour)
+	replacement, err := upgraded.EnqueuePendingClaim(ctx, params)
+	require.NoError(t, err)
+	assert.NotEqual(t, first.RequestUID, replacement.RequestUID)
+	assert.Equal(t, "timed", replacement.ClaimKind)
 	issues, err := upgraded.ListAllIssues(ctx, db.ListAllIssuesParams{
 		CreatedFirst: true,
 		Meta:         []db.MetaFilter{{Key: "work.attention"}},

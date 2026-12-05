@@ -140,6 +140,10 @@ returns `403 auth_invalid` without the hint. `federation/relay:disconnect` is an
 exception: whenever the presented relay token matches, it revokes that token
 even in an archived project, and otherwise it returns `404 not_found`.
 
+When a spoke or relay forwards a lease action and the upstream rejects its
+credential with `401` or `403 auth_invalid`, the client receives
+`502 hub_credential_rejected`.
+
 ## Editing an issue safely
 
 Issue rows track two independent revision counters:
@@ -406,7 +410,9 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.82.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
+| `0.84.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
+| `0.83.0` | Federation claim requests accept `queued_age_seconds` to account for time spent waiting to reach the hub. |
+| `0.82.0` | Federation `sync_retry` reports hub errors 500, 502, and 504, and sets `http_status` to 0 when the hub gives no answer. |
 | `0.81.0` | Federation polls return `409 federation_cursor_ahead` when the spoke's cursor is ahead of the hub's history. |
 | `0.80.0` | Daemon administrators can read and update the default time zone and backup schedule at `/api/v1/daemon/settings`; a save applies without a restart. The health response advertises `default_timezone` for clients creating repeats. |
 | `0.79.0` | Cron capabilities include the daemon-local replica execution policy. New ineligible run observations return `403 cron_execution_not_enabled`; existing-run updates and replicated ingest remain available. |

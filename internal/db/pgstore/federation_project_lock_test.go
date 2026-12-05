@@ -93,11 +93,12 @@ func TestFederationProjectTrySharedLock(t *testing.T) {
 	require.True(t, ok, "interactive transport must support nonblocking backend coordination")
 	release, err := first.AcquireFederationProjectExclusiveLock(ctx, 42)
 	require.NoError(t, err)
-	start := time.Now()
-	_, acquired, err := try.TryAcquireFederationProjectSharedLock(ctx, 42)
+	tryCtx, tryCancel := context.WithTimeout(ctx, time.Second)
+	defer tryCancel()
+	_, acquired, err := try.TryAcquireFederationProjectSharedLock(tryCtx, 42)
 	require.NoError(t, err)
 	require.False(t, acquired)
-	require.Less(t, time.Since(start), time.Second)
+	require.NoError(t, tryCtx.Err(), "try-lock must return false without blocking on an exclusive lock")
 	release()
 	a, acquired, err := try.TryAcquireFederationProjectSharedLock(ctx, 42)
 	require.NoError(t, err)
@@ -134,11 +135,12 @@ func TestFederationProjectTrySharedLockReturnsBusyWhenPoolIsFull(t *testing.T) {
 		releases = append(releases, release)
 	}
 
-	start := time.Now()
-	_, acquired, err := store.TryAcquireFederationProjectSharedLock(ctx, 2_000)
+	tryCtx, tryCancel := context.WithTimeout(ctx, time.Second)
+	defer tryCancel()
+	_, acquired, err := store.TryAcquireFederationProjectSharedLock(tryCtx, 2_000)
 	require.NoError(t, err)
 	require.False(t, acquired)
-	require.Less(t, time.Since(start), time.Second)
+	require.NoError(t, tryCtx.Err(), "try-lock must return false immediately when pool is full")
 
 	releases[0]()
 	releases = releases[1:]

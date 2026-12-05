@@ -74,11 +74,16 @@ func TestFederationStressWaitForPing(t *testing.T) {
 		close(done)
 
 		rec := &stressTBRecorder{federationStressTB: t}
-		started := time.Now()
-		stressWaitForPing(rec, "http://127.0.0.1:"+strconv.Itoa(port), 5*time.Second, proc, stderr)
-		elapsed := time.Since(started)
-
-		assert.Less(t, elapsed, 2*time.Second, "exited daemon should fail without waiting for the startup timeout")
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			stressWaitForPing(rec, "http://127.0.0.1:"+strconv.Itoa(port), 5*time.Second, proc, stderr)
+		}()
+		select {
+		case <-finished:
+		case <-time.After(2 * time.Second):
+			t.Fatal("exited daemon did not fail before the startup timeout")
+		}
 		require.Len(t, rec.failures, 1)
 		assert.Contains(t, rec.failures[0], "exit status 1")
 		assert.Contains(t, rec.failures[0], "address already in use")

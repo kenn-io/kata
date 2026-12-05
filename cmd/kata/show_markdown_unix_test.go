@@ -76,12 +76,15 @@ func TestExternalShowMarkdownRendererBoundsInheritedDescendantStdout(t *testing.
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	})
 
-	started := time.Now()
-	err := <-errCh
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	// The detached descendant holds stdout open forever; the assertion only
+	// The detached descendant holds stdout open forever; the select only
 	// needs to prove the pipe wait is bounded, not tightly timed.
-	require.Less(t, time.Since(started), 10*time.Second)
+	var err error
+	select {
+	case err = <-errCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("renderer did not return within 10s, suggests inherited descendant stdout blocked pipe wait")
+	}
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func waitForHelperPID(t *testing.T, readyPath string) int {

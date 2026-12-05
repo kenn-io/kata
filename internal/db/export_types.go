@@ -409,6 +409,7 @@ type PendingClaimRequestExport struct {
 	LastError         *string `json:"last_error,omitempty"`
 	RejectedAt        *string `json:"rejected_at,omitempty"`
 	ResolvedAt        *string `json:"resolved_at,omitempty"`
+	AcceptedUpstream  bool    `json:"accepted_upstream,omitempty"`
 }
 
 // ImportKind reports the NDJSON kind this payload replays as.

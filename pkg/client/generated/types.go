@@ -363,6 +363,7 @@ type ClaimActionBody struct {
 	ClientKind           *string        `json:"client_kind,omitempty"`
 	Holder               *string        `json:"holder,omitempty"`
 	Purpose              *string        `json:"purpose,omitempty"`
+	QueuedAgeSeconds     *int64         `json:"queued_age_seconds,omitempty"`
 	Reason               *string        `json:"reason,omitempty"`
 	TTLSeconds           *int64         `json:"ttl_seconds,omitempty"`
 	AdditionalProperties map[string]any `json:"-"`
@@ -422,6 +423,12 @@ func (c *ClaimActionBody) UnmarshalJSON(data []byte) error {
 		}
 		delete(object, "purpose")
 	}
+	if raw, found := object["queued_age_seconds"]; found {
+		if err := json.Unmarshal(raw, &c.QueuedAgeSeconds); err != nil {
+			return fmt.Errorf("error reading 'queued_age_seconds': %w", err)
+		}
+		delete(object, "queued_age_seconds")
+	}
 	if raw, found := object["reason"]; found {
 		if err := json.Unmarshal(raw, &c.Reason); err != nil {
 			return fmt.Errorf("error reading 'reason': %w", err)
@@ -480,6 +487,12 @@ func (c ClaimActionBody) MarshalJSON() ([]byte, error) {
 		object["purpose"], err = json.Marshal(c.Purpose)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'purpose': %w", err)
+		}
+	}
+	if c.QueuedAgeSeconds != nil {
+		object["queued_age_seconds"], err = json.Marshal(c.QueuedAgeSeconds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'queued_age_seconds': %w", err)
 		}
 	}
 	if c.Reason != nil {
@@ -3415,13 +3428,13 @@ type FederationSyncRetry struct {
 	// Failures Consecutive attempts that ended for this reason.
 	Failures int64 `json:"failures"`
 
-	// HTTPStatus Hub response status of the last attempt.
+	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived.
 	HTTPStatus int64 `json:"http_status"`
 
 	// NextAttemptAt Earliest time the runner contacts the hub again. The attempt happens on the runner's first pass at or after this time.
 	NextAttemptAt time.Time `json:"next_attempt_at" validate:"required"`
 
-	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request or was unavailable (429 or 503); it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
 	Reason FederationSyncRetryReason `json:"reason" validate:"required"`
 }
 

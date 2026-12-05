@@ -1037,10 +1037,15 @@ var storageScenarios = []scenario{
 			"ClearClaimStatusRefreshError", "CountPendingClaims", "CreateIssue", "CreateProject",
 			"EnqueuePendingClaim", "ExportIssueClaims", "ExportPendingClaimRequests",
 			"ListPendingClaimRequests", "ListPendingClaimRequestsForIssue",
-			"MarkClaimStatusRefreshError", "MarkPendingClaimAttempt", "RejectPendingClaim",
+			"MarkClaimStatusRefreshError", "MarkPendingClaimAccepted", "MarkPendingClaimAttempt", "RejectPendingClaim",
 			"ResolvePendingClaim", "SoftDeleteIssue", "UpsertClaimCache",
 		},
 		runWithBackend: checkPendingClaimAndCacheLifecycle,
+	},
+	{
+		name:    "claim cleanup",
+		methods: []string{"ClaimCleanupRequests", "FinishClaimCleanup"},
+		run:     checkClaimCleanup,
 	},
 	{
 		name: "claim violation queries",

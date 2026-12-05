@@ -238,6 +238,9 @@ type IssueClaim struct {
 	UpdatedAt         time.Time
 }
 
+// PendingClaimAcceptedPrefix marks a claim accepted by the hub.
+const PendingClaimAcceptedPrefix = "claim request remains pending upstream"
+
 // PendingClaimRequest mirrors pending_claim_requests for offline claim
 // requests awaiting hub resolution.
 type PendingClaimRequest struct {
@@ -255,6 +258,7 @@ type PendingClaimRequest struct {
 	RequestedAt       time.Time
 	LastAttemptAt     *time.Time
 	LastError         *string
+	AcceptedUpstream  bool
 	RejectedAt        *time.Time
 	ResolvedAt        *time.Time
 }
@@ -279,6 +283,7 @@ type PendingClaimParams struct {
 	TTL       time.Duration
 	Purpose   string
 	Now       time.Time
+	QueuedAge time.Duration
 }
 
 // ClaimPrincipal identifies the federation client tuple that owns a live

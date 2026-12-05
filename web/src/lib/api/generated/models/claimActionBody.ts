@@ -8,6 +8,7 @@ export interface ClaimActionBody {
   client_kind?: string
   holder?: string
   purpose?: string
+  queued_age_seconds?: number
   reason?: string
   ttl_seconds?: number
   [key: string]: unknown

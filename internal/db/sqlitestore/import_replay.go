@@ -1277,18 +1277,18 @@ func importPendingClaimRequest(ctx context.Context, tx *sql.Tx, r *db.PendingCla
 		`INSERT INTO pending_claim_requests(
 		   id, request_uid, project_id, issue_id, issue_uid, holder,
 		   holder_instance_uid, client_kind, claim_kind, ttl_seconds, purpose, requested_at, last_attempt_at,
-		   last_error, rejected_at, resolved_at
+		   last_error, rejected_at, resolved_at, accepted_upstream
 		 )
 		 VALUES(
 		   ?, ?, ?, ?,
 		   COALESCE(NULLIF(?, ''), (SELECT uid FROM issues WHERE id = ?)),
-		   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+		   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		 )`,
 		r.ID, r.RequestUID, r.ProjectID, r.IssueID,
 		r.IssueUID, r.IssueID,
 		r.Holder, r.HolderInstanceUID, r.ClientKind, r.ClaimKind, r.TTLSeconds,
 		r.Purpose, r.RequestedAt, r.LastAttemptAt, r.LastError, r.RejectedAt,
-		r.ResolvedAt)
+		r.ResolvedAt, r.AcceptedUpstream)
 	return wrapImportErr(db.ImportKindPendingClaimRequest, err)
 }
 

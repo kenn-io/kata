@@ -410,7 +410,8 @@ func TestScopedPollBoundsHiddenEventScanAndResumesCursor(t *testing.T) {
 	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
 	afterID, err := store.MaxEventID(t.Context())
 	require.NoError(t, err)
-	for range 1001 {
+	const scanLimit = 5
+	for range scanLimit + 1 {
 		_, _, err := store.CreateComment(t.Context(), db.CreateCommentParams{
 			IssueID: hidden.ID, Author: "coordinator", Body: "Hidden progress",
 		})
@@ -420,13 +421,14 @@ func TestScopedPollBoundsHiddenEventScanAndResumesCursor(t *testing.T) {
 		IssueID: root.ID, Author: "coordinator", Body: "Visible progress",
 	})
 	require.NoError(t, err)
-	first, err := doPollEvents(ctx, ServerConfig{DB: store}, afterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID)
+	cfg := ServerConfig{DB: store, scopedPollScanLimit: scanLimit}
+	first, err := doPollEvents(ctx, cfg, afterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID)
 	require.NoError(t, err)
 	require.False(t, first.Body.ResetRequired)
 	require.Empty(t, first.Body.Events, "a page must stop scanning hidden rows within its work budget")
 	require.Greater(t, first.Body.NextAfterID, afterID)
 	require.Less(t, first.Body.NextAfterID, visible.ID)
-	second, err := doPollEvents(ctx, ServerConfig{DB: store}, first.Body.NextAfterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID)
+	second, err := doPollEvents(ctx, cfg, first.Body.NextAfterID, api.OptionalInt{IsSet: true, Value: 1}, project.ID)
 	require.NoError(t, err)
 	require.Len(t, second.Body.Events, 1)
 	require.Equal(t, visible.ID, second.Body.Events[0].EventID)

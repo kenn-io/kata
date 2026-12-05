@@ -63,6 +63,20 @@ and cannot migrate. Preserve those properties in every future migration.
 See [PostgreSQL operations](../operations/postgres.md) for the production
 upgrade ceremony and role grants.
 
+## Schema 58: set aside queued claims
+
+Schema 58 sets aside requests pending at upgrade so a request whose earlier
+relay wait was unrecorded cannot create a late grant. Active requesters can ask
+again. Run `kata storage postgres migrate` with schema-owner credentials.
+
+## Schema 57: accepted federation claims
+
+Schema 57 records accepted claims separately and prevents older binaries from
+overwriting their acceptance. Stop daemons and imports, back up the database,
+and run `kata storage postgres migrate` with schema-owner credentials. Adding
+the column takes a brief table lock. SQLite upgrades in place. Rollback requires
+a pre-upgrade backup and its matching binary.
+
 ## Schema 30: issue status fields
 
 The 29→30 migration adds four nullable TEXT columns to `import_mappings`:

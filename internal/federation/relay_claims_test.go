@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -91,6 +92,126 @@ func TestRelayClaimHolderMappingSupportsLeafMutationAndPendingRetry(t *testing.T
 		require.NoError(t, err)
 		require.Equal(t, leafBinding.Actor, claimStatus.Holder.Holder)
 	})
+}
+
+func TestRelayPendingClaimRetriesDuringBacklog(t *testing.T) {
+	ctx := t.Context()
+	root, relay, leaf, issue := newRelayClaimChain(t)
+	binding, err := leaf.store.FederationBindingByProject(ctx, leaf.project.ID)
+	require.NoError(t, err)
+	const offlineURL = "http://127.0.0.1:1"
+	binding, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: leaf.project.ID, ExpectedHubURL: binding.HubURL, HubProjectID: binding.HubProjectID, HubProjectUID: binding.HubProjectUID, TargetHubURL: offlineURL})
+	require.NoError(t, err)
+	credential := leaf.credential
+	credential.HubURL = offlineURL
+	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, credential))
+	statusCode, pending := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
+	require.Equal(t, http.StatusOK, statusCode)
+	require.True(t, pending.Pending)
+	_, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: leaf.project.ID, ExpectedHubURL: offlineURL, HubProjectID: binding.HubProjectID, HubProjectUID: binding.HubProjectUID, TargetHubURL: relay.http.URL})
+	require.NoError(t, err)
+	credential.HubURL = relay.http.URL
+	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, credential))
+	for i := range 6 {
+		_, _, err := root.store.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Author: root.account, Title: fmt.Sprintf("backlog %d", i)})
+		require.NoError(t, err)
+	}
+	syncRelayMatrixNode(t, relay)
+	t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
+	runner := &federation.Runner{DB: leaf.store, Credentials: leaf.credentials}
+	require.NoError(t, leaf.store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "waiting for hub: unavailable", time.Now().Add(-16*time.Minute)))
+	require.NoError(t, runner.RunOnce(ctx))
+	issues, err := leaf.store.ListIssues(ctx, db.ListIssuesParams{ProjectID: leaf.project.ID})
+	require.NoError(t, err)
+	require.Less(t, len(issues), 7, "deliveries remain after the retry turn")
+	requests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
+	require.NoError(t, err)
+	require.Empty(t, requests, "a due claim resolves while deliveries remain")
+	status, err := root.store.ClaimStatusReadOnly(ctx, root.project.ID, issue.UID, time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, status.Held)
+}
+
+func TestRelayPendingClaimPreservesQueuedAge(t *testing.T) {
+	ctx := t.Context()
+	root, relay, leaf, issue := newRelayClaimChain(t)
+	leafBinding, err := leaf.store.FederationBindingByProject(ctx, leaf.project.ID)
+	require.NoError(t, err)
+	relayBinding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+	require.NoError(t, err)
+	const offlineURL = "http://127.0.0.1:1"
+	_, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: leaf.project.ID, ExpectedHubURL: leafBinding.HubURL, HubProjectID: leafBinding.HubProjectID, HubProjectUID: leafBinding.HubProjectUID, TargetHubURL: offlineURL})
+	require.NoError(t, err)
+	leafCred := leaf.credential
+	leafCred.HubURL = offlineURL
+	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, leafCred))
+	_, pending := relayClaimAction(t, leaf, issue.UID, "acquire", "cli")
+	require.True(t, pending.Pending)
+	queued := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Millisecond)
+	_, err = leaf.store.(*sqlitestore.Store).ExecContext(ctx, `UPDATE pending_claim_requests SET requested_at = ? WHERE request_uid = ?`, queued.Format("2006-01-02T15:04:05.000Z"), pending.RequestUID)
+	require.NoError(t, err)
+	leafBinding, err = leaf.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: leaf.project.ID, ExpectedHubURL: offlineURL, HubProjectID: leafBinding.HubProjectID, HubProjectUID: leafBinding.HubProjectUID, TargetHubURL: relay.http.URL})
+	require.NoError(t, err)
+	leafCred.HubURL = relay.http.URL
+	require.NoError(t, leaf.credentials.StoreFederationCredential(ctx, leaf.project.UID, leafCred))
+	relayBinding, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: relay.project.ID, ExpectedHubURL: relayBinding.HubURL, HubProjectID: relayBinding.HubProjectID, HubProjectUID: relayBinding.HubProjectUID, TargetHubURL: offlineURL})
+	require.NoError(t, err)
+	relayCred := relay.credential
+	relayCred.HubURL = offlineURL
+	require.NoError(t, relay.credentials.StoreFederationCredential(ctx, relay.project.UID, relayCred))
+	require.NoError(t, federation.RetryPendingClaimsOnce(ctx, leaf.store, leafBinding, leafCred, clientpkg.Opts{}))
+	requests, err := relay.store.ListPendingClaimRequests(ctx, relay.project.ID, 0)
+	require.NoError(t, err)
+	leafRequests, err := leaf.store.ListPendingClaimRequests(ctx, leaf.project.ID, 0)
+	require.NoError(t, err)
+	require.Len(t, requests, 1, "leaf requests: %+v", leafRequests)
+	require.WithinDuration(t, queued, requests[0].RequestedAt, 5*time.Second)
+	_, err = relay.store.(*sqlitestore.Store).ExecContext(ctx, `UPDATE pending_claim_requests SET requested_at = ? WHERE request_uid = ?`, time.Now().UTC().Add(-6*time.Minute).Format("2006-01-02T15:04:05.000Z"), requests[0].RequestUID)
+	require.NoError(t, err)
+	relayBinding, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: relay.project.ID, ExpectedHubURL: offlineURL, HubProjectID: relayBinding.HubProjectID, HubProjectUID: relayBinding.HubProjectUID, TargetHubURL: root.http.URL})
+	require.NoError(t, err)
+	relayCred.HubURL = root.http.URL
+	require.NoError(t, federation.RetryPendingClaimsOnce(ctx, relay.store, relayBinding, relayCred, clientpkg.Opts{}))
+	status, err := root.store.ClaimStatusReadOnly(ctx, root.project.ID, issue.UID, time.Now().UTC())
+	require.NoError(t, err)
+	require.False(t, status.Held)
+}
+
+func TestQueuedAgeAccumulatesAcrossRelayForwards(t *testing.T) {
+	ctx := t.Context()
+	_, relay, leaf, issue := newRelayClaimChain(t)
+	age := make(chan int64, 1)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body api.ClaimActionBody
+		require.NoError(t, json.UnmarshalRead(r.Body, &body))
+		age <- body.QueuedAgeSeconds
+		w.WriteHeader(http.StatusConflict)
+	}))
+	t.Cleanup(hub.Close)
+	binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+	require.NoError(t, err)
+	_, err = relay.store.RebindFederationBinding(ctx, db.RebindFederationBindingParams{ProjectID: relay.project.ID, ExpectedHubURL: binding.HubURL, HubProjectID: binding.HubProjectID, HubProjectUID: binding.HubProjectUID, TargetHubURL: hub.URL})
+	require.NoError(t, err)
+	credential := relay.credential
+	credential.HubURL = hub.URL
+	require.NoError(t, relay.credentials.StoreFederationCredential(ctx, relay.project.UID, credential))
+	raw, err := json.Marshal(api.ClaimActionBody{ClientKind: "cli", ClaimKind: "timed", TTLSeconds: 300, QueuedAgeSeconds: 100})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/lease/actions/acquire", leaf.http.URL, leaf.project.ID, issue.UID), bytes.NewReader(raw))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+leaf.userToken)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	var received int64
+	select {
+	case received = <-age:
+	default:
+		t.Fatal("hub did not receive the request")
+	}
+	require.GreaterOrEqual(t, received, int64(100))
 }
 
 func TestRelayPendingClaimRetainsIncomingLeafHolder(t *testing.T) {

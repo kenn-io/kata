@@ -2061,9 +2061,26 @@ func (r *Runner) runOnce(
 	// creation, so the refused turn runs again after the others.
 	var awaiting []*awaitingMoveSource
 	for _, spoke := range spokes {
+		if len(only) > 0 && !only[spoke.binding.ProjectID] {
+			continue
+		}
+		var drain *activity.Lease
+		if r.DrainAdmission != nil {
+			var admitted bool
+			drain, admitted, retry = r.DrainAdmission()
+			if !admitted {
+				return retry, true, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+			}
+		}
+		sweepErr := r.sweepStalePendingClaims(ctx, spoke.binding.ProjectID, validateLease, drain)
+		if drain != nil {
+			drain.Release()
+		}
+		if err := sweepErr; err != nil {
+			errs = append(errs, err)
+		}
 		started := retries.version(spoke.binding.ProjectID)
-		if (len(only) > 0 && !only[spoke.binding.ProjectID]) ||
-			r.retryBlocked(ctx, retries, spoke, credentialStore) {
+		if r.retryBlocked(ctx, retries, spoke, credentialStore) {
 			continue
 		}
 		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started)
@@ -2133,6 +2150,60 @@ func (r *Runner) runOnce(
 		}
 	}
 	return nil, false, remaining, errors.Join(append(errs, unresolvedMoveErrors(awaiting)...)...)
+}
+
+func (r *Runner) pulledEventsCallback(drain *activity.Lease) func(int64, []db.Event) {
+	if r.OnPulledEventsFrom == nil {
+		return r.OnPulledEvents
+	}
+	return func(projectID int64, events []db.Event) {
+		var fork activity.Admission
+		if drain != nil {
+			fork = drain.Fork
+		}
+		r.OnPulledEventsFrom(projectID, events, fork)
+	}
+}
+
+func setAsideStalePendingClaims(ctx context.Context, store db.Storage, projectID int64, validateLease func(context.Context) error) (err error) {
+	pending, err := store.ListPendingClaimRequests(ctx, projectID, 0)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, request := range pending {
+		if !db.PendingClaimExpired(request, now) {
+			continue
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if err := store.RejectPendingClaim(ctx, request.RequestUID, "set aside: waited past limit", now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Runner) sweepStalePendingClaims(ctx context.Context, projectID int64, validateLease func(context.Context) error, drain *activity.Lease) error {
+	err := setAsideStalePendingClaims(ctx, r.DB, projectID, validateLease)
+	requests, listErr := r.DB.ClaimCleanupRequests(ctx, projectID)
+	if listErr != nil || len(requests) == 0 {
+		return errors.Join(err, listErr)
+	}
+	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+		return errors.Join(err, leaseErr)
+	}
+	sweepCtx, resets := db.WithFederationMoveResetCapture(ctx)
+	if rebuildErr := r.DB.MaterializeFederatedProject(sweepCtx, projectID); rebuildErr != nil {
+		return errors.Join(err, rebuildErr)
+	}
+	if publish := r.pulledEventsCallback(drain); publish != nil {
+		for _, reset := range resets.Resets {
+			publish(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
+		}
+	}
+	return errors.Join(err, r.DB.FinishClaimCleanup(ctx, requests))
 }
 
 // retryBlocked reports whether a retry schedule holds the spoke back from this
@@ -2464,29 +2535,26 @@ func (r *Runner) runSpoke(
 	)
 	opts := r.clientOpts()
 	var errs []error
-	if err := retryPendingClaimsOnceWithFence(ctx, r.DB, binding, cred, opts, validateLease); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
-			return false, false, identity, err
-		}
-		if hubAskedToWait(err) {
-			// The hub asked this binding to wait; replication waits too.
-			return false, false, identity, err
-		}
-		errs = append(errs, err)
-	}
-	onPulledEvents := r.OnPulledEvents
-	if r.OnPulledEventsFrom != nil {
-		onPulledEvents = func(projectID int64, events []db.Event) {
-			var fork activity.Admission
-			if drain != nil {
-				fork = drain.Fork
-			}
-			r.OnPulledEventsFrom(projectID, events, fork)
-		}
-	}
+	onPulledEvents := r.pulledEventsCallback(drain)
 	remaining, pushed, syncErr := syncFederationOnceWithFence(ctx, r.DB, binding, cred, binding.PushEnabled, opts, onPulledEvents, validateLease, credentialStore)
 	if r.OnSyncComplete != nil {
 		r.OnSyncComplete()
+	}
+	retryReason, _, _ := classifySyncRetry(syncErr)
+	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
+		claimCtx, resets := db.WithFederationMoveResetCapture(ctx)
+		err := retryPendingClaimsOnceWithFence(claimCtx, r.DB, binding, cred, opts, validateLease)
+		if onPulledEvents != nil {
+			for _, reset := range resets.Resets {
+				onPulledEvents(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
+			}
+		}
+		if err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
+				return false, false, identity, err
+			}
+			errs = append(errs, err)
+		}
 	}
 	if err := syncErr; err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
@@ -2545,7 +2613,7 @@ func retryPendingClaimsOnceWithFence(
 	if !binding.Enabled || binding.Role != db.FederationRoleSpoke || strings.TrimSpace(creds.Token) == "" {
 		return nil
 	}
-	pending, err := store.ListPendingClaimRequests(ctx, binding.ProjectID, federationPollLimit)
+	pending, err := store.ListPendingClaimRequests(ctx, binding.ProjectID, 0)
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return leaseErr
 	}
@@ -2555,27 +2623,46 @@ func retryPendingClaimsOnceWithFence(
 	if len(pending) == 0 {
 		return nil
 	}
-	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return err
-	}
-	if err := store.RecordFederationSyncPushStarted(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
-		return err
-	}
-	hasKnownCapabilities := strings.TrimSpace(creds.Capabilities) != ""
-	if hasKnownCapabilities && !federationCredentialHasCapability(creds.Capabilities, "claim") {
-		now := time.Now().UTC()
+	if strings.TrimSpace(creds.Capabilities) != "" && !federationCredentialHasCapability(creds.Capabilities, "claim") {
+		rejected := false
 		for _, req := range pending {
 			if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 				return err
 			}
-			if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", now); err != nil {
+			if !req.AcceptedUpstream {
+				if err := store.RejectPendingClaim(ctx, req.RequestUID, "lease capability unavailable", time.Now().UTC()); err != nil {
+					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
+				}
+				rejected = true
+			}
+		}
+		if rejected {
+			if err := store.MaterializeFederatedProject(ctx, binding.ProjectID); err != nil {
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
 		}
-		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-			return err
+		pending = slices.DeleteFunc(pending, func(req db.PendingClaimRequest) bool {
+			return !req.AcceptedUpstream
+		})
+	}
+	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
+	for _, req := range pending {
+		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
+			continue
 		}
-		return store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC())
+		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
+			continue
+		}
+		if len(due) < federationPollLimit {
+			due = append(due, req)
+		}
+	}
+	pending = due
+	if len(pending) == 0 {
+		return nil
+	}
+	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+		return err
 	}
 	hubURL := creds.HubURL
 	if hubURL == "" {
@@ -2593,16 +2680,33 @@ func retryPendingClaimsOnceWithFence(
 		return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 	}
 	var errs []error
+	rejected := false
 	for _, req := range pending {
-		if err := retryPendingClaim(ctx, store, client, hubProjectID, binding, req, validateLease); err != nil {
+		terminal, err := retryPendingClaim(ctx, store, client, hubProjectID, binding, req, validateLease)
+		rejected = rejected || terminal
+		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {
-				return err
-			}
-			errs = append(errs, err)
-			if hubAskedToWait(err) {
-				// Leave the remaining claims queued for the next turn.
+				errs = append(errs, err)
 				break
 			}
+			if statusErr, ok := errors.AsType[*HubStatusError](err); ok && hubUnavailable(statusErr.StatusCode) {
+				if err != statusErr {
+					errs = append(errs, err)
+				}
+				break
+			}
+			if noAnswer(err) {
+				break
+			}
+			errs = append(errs, err)
+		}
+	}
+	if rejected {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
+		if err := store.MaterializeFederatedProject(ctx, binding.ProjectID); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -2614,7 +2718,19 @@ func retryPendingClaimsOnceWithFence(
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
 	}
-	return store.RecordFederationSyncPushSuccess(ctx, binding.ProjectID, time.Now().UTC())
+	return nil
+}
+
+const pendingClaimRetryPrefix = "claim retry after "
+
+func pendingClaimRetryDelay(message string) time.Duration {
+	if value, ok := strings.CutPrefix(message, pendingClaimRetryPrefix); ok {
+		if delay, _, found := strings.Cut(value, ": "); found {
+			parsed, _ := time.ParseDuration(delay)
+			return parsed
+		}
+	}
+	return 0
 }
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
@@ -2651,7 +2767,14 @@ func retryPendingClaim(
 	binding db.FederationBinding,
 	pending db.PendingClaimRequest,
 	validateLease func(context.Context) error,
-) error {
+) (bool, error) {
+	now := time.Now().UTC()
+	if db.PendingClaimExpired(pending, now) {
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return false, err
+		}
+		return rejectPendingClaim(ctx, store, pending.RequestUID, "set aside: waited past limit", now)
+	}
 	incoming := db.ClaimPrincipal{
 		HolderInstanceUID: pending.HolderInstanceUID,
 		Holder:            pending.Holder,
@@ -2676,29 +2799,47 @@ func retryPendingClaim(
 		req.TTLSeconds = *pending.TTLSeconds
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-		return err
+		return false, err
 	}
+	req.QueuedAgeSeconds = max(1, db.ClaimAgeSeconds(time.Since(pending.RequestedAt)))
 	resp, err := client.AcquireClaim(ctx, hubProjectID, pending.IssueUID, req)
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
-		return leaseErr
+		return false, leaseErr
 	}
-	now := time.Now().UTC()
+	now = time.Now().UTC()
 	if err != nil {
+		message := err.Error()
 		if statusErr, ok := errors.AsType[*HubStatusError](err); ok {
-			if statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict {
-				return store.RejectPendingClaim(ctx, pending.RequestUID, statusErr.Error(), now)
+			waiting := statusErr.StatusCode == http.StatusUnauthorized || statusErr.StatusCode == http.StatusNotFound || (statusErr.StatusCode == http.StatusForbidden && federationHubErrorCode(statusErr.Body) == "auth_invalid") || (statusErr.StatusCode == http.StatusBadGateway && federationHubErrorCode(statusErr.Body) == "hub_credential_rejected")
+			otherRefusal := statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 && statusErr.StatusCode != http.StatusForbidden && statusErr.StatusCode != http.StatusConflict && statusErr.StatusCode != http.StatusTooManyRequests && !waiting
+			waiting = waiting || otherRefusal
+			if !waiting && (statusErr.StatusCode == http.StatusForbidden || statusErr.StatusCode == http.StatusConflict) {
+				return rejectPendingClaim(ctx, store, pending.RequestUID, statusErr.Error(), now)
+			}
+			if hubUnavailable(statusErr.StatusCode) {
+				if statusErr.RetryAfter > 0 {
+					message = pendingClaimRetryPrefix + min(statusErr.RetryAfter, maxHonoredRetryAfter).String() + ": " + message
+				}
+				if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {
+					return false, errors.Join(statusErr, markErr)
+				}
+				return false, statusErr
+			}
+			if otherRefusal {
+				return false, errors.Join(statusErr, store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now))
 			}
 		}
-		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, err.Error(), now); markErr != nil {
-			// Keep the hub's answer so a throttled claim still ends the
-			// turn and its Retry-After still counts.
-			return errors.Join(err, markErr)
+		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {
+			return false, markErr
 		}
-		return err
+		if noAnswer(err) {
+			return false, err
+		}
+		return false, nil
 	}
 	lease := resp.canonicalLease()
 	if resp.Pending && !resp.Granted && lease == nil {
-		return store.MarkPendingClaimAttempt(ctx, pending.RequestUID, "claim request remains pending upstream", now)
+		return false, store.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now)
 	}
 	if resp.Granted && lease != nil {
 		resolved := issueClaimFromAPI(lease)
@@ -2708,9 +2849,16 @@ func retryPendingClaim(
 			resolved.Holder = incoming.Holder
 			resolved.ClientKind = incoming.ClientKind
 		}
-		return store.ResolvePendingClaim(ctx, pending.RequestUID, resolved)
+		return false, store.ResolvePendingClaim(ctx, pending.RequestUID, resolved)
 	}
-	return store.RejectPendingClaim(ctx, pending.RequestUID, "lease denied by hub", now)
+	return rejectPendingClaim(ctx, store, pending.RequestUID, "lease denied by hub", now)
+}
+
+func rejectPendingClaim(ctx context.Context, store db.Storage, requestUID, reason string, now time.Time) (bool, error) {
+	if err := store.RejectPendingClaim(ctx, requestUID, reason, now); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func federationCredentialHasCapability(capabilities, capability string) bool {
