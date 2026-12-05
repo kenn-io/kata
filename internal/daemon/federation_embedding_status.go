@@ -130,6 +130,9 @@ func federationEmbeddingStatus(ctx context.Context, cfg ServerConfig, project db
 	}
 	if firstHealthy != "" {
 		status.State = firstHealthy
+		if status.Limited {
+			status.State = "limited"
+		}
 	}
 	return status, nil
 }
