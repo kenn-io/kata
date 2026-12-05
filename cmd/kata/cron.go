@@ -285,6 +285,11 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 				return cronCLIValidation("--" + filter.name + " must not be empty")
 			}
 		}
+		var err error
+		o.since, o.until, err = timeparse.Window(o.since, o.until, time.Now())
+		if err != nil {
+			return cronCLIValidation(err.Error())
+		}
 	}
 	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID, &o.beforeEventUID, &o.workflowUID} {
 		if *value != "" {
@@ -741,11 +746,7 @@ func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID in
 		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunStatsAPIVersion, "cron run stats"); err != nil {
 			return nil, err
 		}
-		since, until, err := timeparse.Window(o.since, o.until, time.Now())
-		if err != nil {
-			return nil, cronCLIValidation(err.Error())
-		}
-		response, err := c.GetCronRunStatsWithResponse(a.ctx, &generated.GetCronRunStatsRequestOptions{PathParams: &generated.GetCronRunStatsPath{ProjectID: projectID}, Query: &generated.GetCronRunStatsQuery{JobUID: &o.jobUID, WorkflowUID: &o.workflowUID, Since: &since, Until: &until, Bucket: &o.bucket, Timezone: &o.timezone}})
+		response, err := c.GetCronRunStatsWithResponse(a.ctx, &generated.GetCronRunStatsRequestOptions{PathParams: &generated.GetCronRunStatsPath{ProjectID: projectID}, Query: &generated.GetCronRunStatsQuery{JobUID: &o.jobUID, WorkflowUID: &o.workflowUID, Since: &o.since, Until: &o.until, Bucket: &o.bucket, Timezone: &o.timezone}})
 		if response == nil {
 			return nil, externalCLITransportError(response, err)
 		}

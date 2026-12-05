@@ -62,7 +62,7 @@ func validateCronRun(value CronRun) error {
 		return err
 	}
 	for _, at := range []*time.Time{value.StartedAt, value.EndedAt} {
-		if at != nil && (at.IsZero() || at.Year() < 0 || at.Year() > 9999) {
+		if at != nil && (at.IsZero() || at.UTC().Year() < 0 || at.UTC().Year() > 9999) {
 			return fmt.Errorf("%w: invalid evidence timestamp", cron.ErrInvalid)
 		}
 	}
@@ -365,6 +365,8 @@ func (a CronSQL) RunStats(ctx context.Context, in CronRunStatsQuery) ([]cron.Run
 	if !in.Since.Before(in.Until) {
 		return nil, false, fmt.Errorf("%w: invalid window", cron.ErrInvalid)
 	}
+	// Normalizes UTC time.RFC3339Nano values written by cronTimeValue (with a
+	// 4-digit UTC year enforced by validateCronRun) to CronRunCreatedAtFormat width.
 	const instant = "CASE WHEN started_at IS NULL THEN created_at ELSE substr(started_at,1,19)||'.'||substr(rtrim(substr(started_at,21),'Z')||'000000000',1,9)||'Z' END"
 	var query strings.Builder
 	fmt.Fprintf(&query, "SELECT status,created_at,started_at,ended_at FROM cron_runs WHERE project_id=$1 AND %s >= $2 AND %s < $3", instant, instant)

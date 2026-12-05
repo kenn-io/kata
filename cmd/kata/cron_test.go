@@ -904,4 +904,18 @@ func TestCronRunStatsRejectsEmptyFilters(t *testing.T) {
 			require.Zero(t, calls.Load())
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "bad since", args: []string{"run", "stats", "--since", "garbage"}, want: "invalid time spec"},
+		{name: "bad until", args: []string{"run", "stats", "--since", "2d", "--until", "bad"}, want: "invalid until"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := executeCronCLI(t, server.URL, nil, tc.args...)
+			require.ErrorContains(t, err, tc.want)
+			require.Zero(t, calls.Load())
+		})
+	}
 }

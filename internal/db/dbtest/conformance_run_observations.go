@@ -164,6 +164,33 @@ func checkCronRunStats(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Empty(t, otherRows)
 
+	// Exercise real ObserveCronRun persistence (non-UTC offset + sub-microsecond fraction)
+	// against the SQL window filter and normalization.
+	observedStart, err := time.Parse(time.RFC3339Nano, "2026-10-06T14:30:00.000000001+05:30")
+	require.NoError(t, err)
+	observedEnd := observedStart.Add(5 * time.Second)
+	observedUID, err := uid.New()
+	require.NoError(t, err)
+	_, err = store.ObserveCronRun(t.Context(), db.ObserveCronRun{
+		ProjectID:                  project.ID,
+		UID:                        observedUID,
+		WorkflowUID:                &workflow.UID,
+		WorkflowDefinitionEventUID: &workflow.DefinitionEventUID,
+		Actor:                      "worker",
+		Status:                     "succeeded",
+		Summary:                    cron.Summary{Version: 1},
+		StartedAt:                  &observedStart,
+		EndedAt:                    &observedEnd,
+	})
+	require.NoError(t, err)
+	included, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, WorkflowUID: workflow.UID, Since: observedStart, Until: observedStart.Add(time.Second)})
+	require.NoError(t, err)
+	require.Len(t, included, 1)
+	require.Equal(t, observedStart.UTC(), included[0].Executed())
+	excluded, _, err := store.CronRunStats(t.Context(), db.CronRunStatsQuery{ProjectID: project.ID, WorkflowUID: workflow.UID, Since: observedStart.Add(time.Nanosecond), Until: observedStart.Add(time.Second)})
+	require.NoError(t, err)
+	require.Empty(t, excluded)
+
 	return nil
 }
 
