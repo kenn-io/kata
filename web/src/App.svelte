@@ -1115,13 +1115,33 @@
   }
 
   // The board's "Ask…": the same request `kata notify <ref> --to <to>` sends.
+  // replace:false keeps an unread request the recipient already holds (the
+  // daemon answers 409 notification_held), and keeps the browser as the sender
+  // on a push-enabled spoke, so the browser's own request stays out of its
+  // Needs attention. A daemon older than API 0.78.0 rejects the field, so the
+  // request is sent once more the way that daemon understands.
   function askBoardIssue(issue: KataTaskSummary, to: string, message: string): Promise<boolean> {
-    return runMutation({ draft: message }, (context) =>
-      notifyIssue(
-        { projectId: String(issue.project_id), ref: issue.uid },
-        context.body({ to, message }, requestActor),
-        { headers: context.headers },
-      ),
+    return runMutation({ draft: message }, async (context) => {
+      const send = (replace?: false) =>
+        notifyIssue(
+          { projectId: String(issue.project_id), ref: issue.uid },
+          context.body({ to, message, ...(replace === false ? { replace } : {}) }, requestActor),
+          { headers: context.headers },
+        )
+      const result = await send(false)
+      return rejectsReplaceField(result) ? send() : result
+    })
+  }
+
+  // How a daemon older than API 0.78.0 answers a request carrying replace.
+  function rejectsReplaceField(result: MutationResult): boolean {
+    if (result.status !== 400) return false
+    const error = (result.data as { error?: { code?: unknown; message?: unknown } } | undefined)
+      ?.error
+    return (
+      error?.code === 'validation' &&
+      typeof error.message === 'string' &&
+      error.message.includes('replace: unexpected property')
     )
   }
 

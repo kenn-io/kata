@@ -3379,6 +3379,93 @@ describe('App', () => {
     expect(writes[0]!.headers.get('If-Match')).toBe('"rev-1"')
   })
 
+  // A board with one owned card, whose Ask… requests go to the given handler.
+  async function askFromBoard(
+    respond: (body: Record<string, unknown>) => Response,
+  ): Promise<{ bodies: Record<string, unknown>[] }> {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const accepted = snapshot()
+    Object.assign(accepted.collection[0]!, { owner: 'agent-a' })
+    const bodies: Record<string, unknown>[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        if (request.method === 'POST' && request.url.endsWith('/notifications')) {
+          const body = (await request.json()) as Record<string, unknown>
+          bodies.push(body)
+          return respond(body)
+        }
+        return Response.json(accepted, { headers: { ETag: '"snapshot-1"' } })
+      }),
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Actions for Example issue' }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask agent-a…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'What do you need?' }), {
+      target: { value: 'Is this ready?' },
+    })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Send request' }))
+    return { bodies }
+  }
+
+  const notified = () =>
+    Response.json({ issue: snapshot().collection[0], changed: true }, { status: 200 })
+
+  it('asks without replacing an unread request the recipient already holds', async () => {
+    const { bodies } = await askFromBoard(notified)
+
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    await screen.findByText('Asked agent-a about Example issue.')
+    // replace:false also keeps the browser as the sender on a push-enabled spoke.
+    expect(bodies[0]).toMatchObject({ to: 'agent-a', message: 'Is this ready?', replace: false })
+  })
+
+  it('asks a daemon too old for replace:false the way it understands', async () => {
+    const { bodies } = await askFromBoard((body) =>
+      'replace' in body
+        ? Response.json(
+            {
+              status: 400,
+              error: {
+                code: 'validation',
+                message: 'validation failed: replace: unexpected property',
+              },
+            },
+            { status: 400 },
+          )
+        : notified(),
+    )
+
+    await waitFor(() => expect(bodies).toHaveLength(2))
+    expect(bodies[1]).not.toHaveProperty('replace')
+    await screen.findByText('Asked agent-a about Example issue.')
+  })
+
+  it('says when the recipient already holds an unread request', async () => {
+    await askFromBoard(() =>
+      Response.json(
+        {
+          status: 409,
+          error: {
+            code: 'notification_held',
+            message: 'agent-a already holds a request from user-b',
+          },
+        },
+        { status: 409 },
+      ),
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Ask agent-a' })
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('agent-a already holds a request from user-b')
+  })
+
   it('shows why the daemon refused a board Ask inside the dialog', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
@@ -3753,6 +3840,7 @@ describe('App', () => {
     // Identity-mode authority attributes the request itself, so no actor is sent.
     expect(await notify.json()).toEqual({
       to: 'agent-a',
+      replace: false,
       message: 'Is the parser change ready for review?',
     })
   })

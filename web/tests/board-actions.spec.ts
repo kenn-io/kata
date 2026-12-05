@@ -307,3 +307,35 @@ test('opening a compact card shows everything it needs attention for', async ({ 
   await expect(note).toBeVisible()
   await expect(note.getByText('Needs a human: 256 MB or 1 GB?')).toBeVisible()
 })
+
+test('Ask… leaves a request the recipient has not cleared, and says why', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Ship the importer',
+    owner: 'agent-b',
+  })
+  const first = await kata.request(
+    page,
+    credentials,
+    'POST',
+    `/api/v1/projects/${issue.project_id}/issues/${issue.uid}/notifications`,
+    { actor: 'user-c', to: 'agent-b', message: 'Please review the schema first.' },
+  )
+  expect(first.ok()).toBe(true)
+  await openBoard(page, kata)
+
+  await page.getByRole('button', { name: `Actions for ${issue.title}` }).click()
+  await page.getByRole('menuitem', { name: 'Ask agent-b…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Ask agent-b' })
+  await dialog.getByRole('textbox', { name: 'What do you need?' }).fill('Is this ready?')
+  await dialog.getByRole('button', { name: 'Send request' }).click()
+
+  await expect(dialog.getByRole('alert')).toContainText('notification_held')
+  const key = `notify.${Buffer.from('agent-b').toString('base64url')}`
+  expect((await issueState(page, kata, credentials, issue.uid)).metadata[key]).toMatchObject({
+    message: 'Please review the schema first.',
+  })
+})

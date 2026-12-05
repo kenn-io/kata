@@ -173,9 +173,10 @@ signal, and the [orchestration convention](../operations/agent-orchestration.md)
 has one writer for it. To ask for something instead, choose **Ask…** from the
 card's actions menu. It sends a `kata notify` request to the owner, or to the
 author when nobody owns the card, the same recipient Kata uses for date
-reminders. The card stays where it is. As with `kata notify`, a task holds
-one request per recipient, so asking the same person again replaces the
-earlier request. A request holds at most 1,024 bytes; the dialog says when a
+reminders. The card stays where it is. A task holds one request per
+recipient, and **Ask…** never replaces one the recipient has not cleared yet:
+like `kata notify --no-replace`, it leaves that request in place and the dialog
+says so. A request holds at most 1,024 bytes; the dialog says when a
 message is longer, and shows the daemon's reason if it refuses one.
 
 Blocked and parked work keeps its column, because `kata ready` only filters it

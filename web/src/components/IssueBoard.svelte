@@ -1041,9 +1041,9 @@
       </p>
     {/if}
     <p class="ask-hint">
-      Sent as a <code>kata notify</code> request; it shows in their inbox until they clear it. A
-      task holds one request per person, so this replaces any earlier request to {asking?.to} on this
-      task.
+      Sent as a <code>kata notify</code> request; it shows in their inbox until they clear it. If
+      {asking?.to} already has an unread request on this task, Kata keeps it and tells you, rather than
+      replacing it.
     </p>
   </div>
   {#snippet footer()}
