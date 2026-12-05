@@ -2316,6 +2316,33 @@ describe('AppShell', () => {
     ).toHaveLength(0)
   })
 
+  test('restores a draft written after automatic session renewal', async () => {
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'old', csrf: 'csrf' }))
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props })
+    clearSessionCredentials()
+    await view.rerender({ draftFenceGeneration: 1 })
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'new', csrf: 'csrf' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft after renewal' },
+    })
+    view.unmount()
+    render(AppShell, { props })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'Draft after renewal',
+    )
+  })
+
   test.each(['readOnly', 'writable', 'scoped'])(
     'keeps the project prompt when %s blocks first-run capture',
     (gate) => {

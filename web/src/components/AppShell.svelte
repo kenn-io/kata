@@ -598,8 +598,10 @@
   })
 
   let firstDraft = $state('')
-  const firstDraftSession = loadSessionCredentials()?.session ?? ''
   let firstDraftKey: string | undefined
+  function firstTaskDraftKey(): string {
+    return `kata.web.first-task.${JSON.stringify([loadSessionCredentials()?.session ?? '', activeDaemonID ?? 'direct'])}`
+  }
   let workspaceEmpty = $derived(
     snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
   )
@@ -622,7 +624,7 @@
   let lastFirstDraftFence: number | undefined
   $effect(() => {
     const generation = draftFenceGeneration
-    const key = `kata.web.first-task.${JSON.stringify([firstDraftSession, activeDaemonID ?? 'direct'])}`
+    const key = firstTaskDraftKey()
     if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) {
       if (firstDraftKey) sessionStorage.removeItem(firstDraftKey)
       firstDraft = ''
@@ -634,8 +636,9 @@
   })
   $effect(() => {
     const draft = firstDraft
-    const key = untrack(() => firstDraftKey)
+    const key = untrack(() => firstDraftKey && firstTaskDraftKey())
     if (!key) return
+    firstDraftKey = key
     if (draft) sessionStorage.setItem(key, draft)
     else sessionStorage.removeItem(key)
   })
