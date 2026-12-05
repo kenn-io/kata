@@ -188,7 +188,7 @@ func TestCronCLIHistoryDaemonCompatibility(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	_, _, err := executeCronCLI(t, server.URL, nil, "job", "history", cronCLIUID(t))
-	require.ErrorContains(t, err, "0.82.0")
+	require.ErrorContains(t, err, "0.87.0")
 	require.Zero(t, historyCalls.Load())
 }
 
