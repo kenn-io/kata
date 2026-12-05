@@ -320,6 +320,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_cron_workflow_delete",
 		"kata_cron_workflow_restore",
 		"kata_cron_runs",
+		"kata_cron_run_stats",
 		"kata_cron_run",
 		"kata_cron_run_observe",
 		"kata_delete",
@@ -394,7 +395,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 	sort.Strings(wantNames)
 	gotNames := make([]string, 0, len(result.Tools))
 	projectSelectors := map[string]bool{
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_runs": true, "kata_cron_run": true, "kata_cron_run_observe": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true,
 		"kata_cron_new_uid": true, "kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_job_create": true, "kata_cron_job_update": true, "kata_cron_job_delete": true, "kata_cron_job_restore": true,
 		"kata_federation_bridge_connect": true, "kata_federation_bridge_disconnect": true, "kata_federation_bridge_status": true,
 		"kata_project_access_set": true, "kata_project_access_show": true,
@@ -464,7 +465,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 	require.NoError(t, err)
 
 	readOnly := map[string]bool{
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_runs": true, "kata_cron_run": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true,
 		"kata_cron_capabilities": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_inputs": true, "kata_cron_new_uid": true,
 		"kata_skills":                   true,
 		"kata_search_tools":             true,

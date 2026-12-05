@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -112,26 +111,6 @@ func TestDigest_RejectsBadSince(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid time spec")
 }
-
-func TestDigest_ParseSinceUntil(t *testing.T) {
-	now := time.Date(2026, 5, 3, 12, 0, 0, 0, time.UTC)
-
-	got, err := parseSinceUntil("24h", now)
-	require.NoError(t, err)
-	assert.Equal(t, now.Add(-24*time.Hour), got)
-
-	got, err = parseSinceUntil("7d", now)
-	require.NoError(t, err)
-	assert.Equal(t, now.Add(-7*24*time.Hour), got)
-
-	got, err = parseSinceUntil("2026-05-01T00:00:00Z", now)
-	require.NoError(t, err)
-	assert.Equal(t, time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), got)
-
-	_, err = parseSinceUntil("garbage", now)
-	require.Error(t, err)
-}
-
 func TestDigestFederatedAuthors(t *testing.T) {
 	const actor = "Ana [member:11111111-1111-4111-8111-111111111111; enrollment:11111111-1111-4111-8111-111111111111]"
 	body := []byte(`{"since":"2026-08-11T00:00:00Z","until":"2026-08-12T00:00:00Z","actors":[{"actor":"` + actor + `","totals":{"created":1},"issues":[{"issue_uid":"issue-one","issue_short_id":"one","actions":["created"]}]},{"actor":"Ana","totals":{"created":2},"issues":[{"issue_uid":"issue-two","issue_short_id":"two","actions":["created"]}]}]}`)

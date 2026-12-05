@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Summarize retained cron runs by status, duration, and day with CLI, HTTP, and MCP statistics (daemon API 0.89.0). See [cron statistics](reference/cron.md#run-statistics).
+- `kata digest` now rejects mixed day durations such as `1h1d`. Use `48h` or `2d` for the former `1h1d` result. It also rejects day durations that overflow.
 - Inspect locally retained cron job and workflow versions with the CLI or HTTP API, and compare adjacent versions with the CLI.
 - Polling with `kata events --after` and the events endpoints now returns `reset_required` with the daemon's current head when given a cursor past the head, so pollers recover after a daemon reset or restore.
 - One-shot `kata events` now includes the follow-up `--after <reset_after_id>`
