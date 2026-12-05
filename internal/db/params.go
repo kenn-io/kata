@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"strings"
 	"time"
@@ -1050,10 +1049,10 @@ type ClaimViolationSummary struct {
 	At                         time.Time `json:"at"`
 }
 
-// CloseActorSubjectFields preserves the subject bytes in a JSON-safe field.
-func CloseActorSubjectFields(subject string) (string, string) {
-	if utf8.ValidString(subject) && !strings.ContainsRune(subject, 0) {
-		return subject, ""
+// CloseActorSubject omits subjects that cannot be stored as JSON text.
+func CloseActorSubject(subject string) string {
+	if !utf8.ValidString(subject) || strings.ContainsRune(subject, 0) {
+		return ""
 	}
-	return "", base64.StdEncoding.EncodeToString([]byte(subject))
+	return subject
 }

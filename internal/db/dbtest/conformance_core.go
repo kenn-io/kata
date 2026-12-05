@@ -3,7 +3,6 @@ package dbtest
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -480,13 +479,12 @@ func checkIdempotency(t *testing.T, store db.Storage) error {
 	var closePayload map[string]any
 	require.NoError(t, json.Unmarshal([]byte(closeEvents[0].Payload), &closePayload))
 	assert.NotContains(t, closePayload, "actor_subject")
-	assert.NotContains(t, closePayload, "actor_subject_b64")
 	for _, tc := range []struct {
-		name, subject, field string
+		name, subject, want string
 	}{
-		{"valid", " subject / exact ", "actor_subject"},
-		{"invalid UTF-8", "bad\xff", "actor_subject_b64"},
-		{"NUL", "nul\x00x", "actor_subject_b64"},
+		{"valid", " subject / exact ", " subject / exact "},
+		{"invalid UTF-8", "bad\xff", ""},
+		{"NUL", "nul\x00x", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
@@ -501,17 +499,12 @@ func checkIdempotency(t *testing.T, store db.Storage) error {
 			require.NotEmpty(t, events)
 			var payload map[string]any
 			require.NoError(t, json.Unmarshal([]byte(events[0].Payload), &payload))
-			value, ok := payload[tc.field].(string)
-			require.True(t, ok)
-			if tc.field == "actor_subject_b64" {
+			if tc.want == "" {
 				assert.NotContains(t, payload, "actor_subject")
-				decoded, err := base64.StdEncoding.DecodeString(value)
-				require.NoError(t, err)
-				value = string(decoded)
 			} else {
-				assert.NotContains(t, payload, "actor_subject_b64")
+				assert.Equal(t, tc.want, payload["actor_subject"])
 			}
-			assert.Equal(t, tc.subject, value)
+			assert.NotContains(t, payload, "actor_subject_b64")
 		})
 	}
 	closeMatch, err := store.LookupIssueMutationIdempotency(

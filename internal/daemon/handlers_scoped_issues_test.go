@@ -767,7 +767,6 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 			payload, ok := event["payload"].(map[string]any)
 			require.True(t, ok)
 			require.NotContains(t, payload, "actor_subject")
-			require.NotContains(t, payload, "actor_subject_b64")
 			closed++
 		}
 	}
@@ -792,7 +791,8 @@ func TestIssueScopedTokenProjectsEventsWithoutOutsideIdentities(t *testing.T) {
 		}
 	}
 	require.Len(t, payloads, 2)
-	require.Equal(t, "bnVsAHg=", payloads[0]["actor_subject_b64"])
+	require.NotContains(t, payloads[0], "actor_subject")
+	require.NotContains(t, payloads[0], "actor_subject_b64")
 	require.Equal(t, "host-user", payloads[1]["actor_subject"])
 
 	resp, body = envDoRaw(t, env, http.MethodGet,

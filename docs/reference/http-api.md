@@ -1002,12 +1002,11 @@ daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
 
-An `issue.closed` event includes exactly one of `actor_subject` or
-`actor_subject_b64` when an embedding host supplied a nonempty closing principal
-subject. The latter is standard padded base64 of the exact subject bytes, used
-when the subject is invalid UTF-8 or contains a NUL byte. Both fields are absent
-for other principals, empty subjects, and older events. Issue-scoped readers get
-neither field; project-scoped readers can read them in project history.
+An `issue.closed` event includes `actor_subject` when an embedding host supplies
+a nonempty closing principal subject that is valid UTF-8 without NUL bytes.
+The field is absent for other principals, empty or invalid subjects, and older
+events. Issue-scoped readers do not receive it; project-scoped readers can read
+it in project history.
 Federation carries the payload to peers, so consumers must check
 the event's origin before treating the subject as an identity from their own
 host.
