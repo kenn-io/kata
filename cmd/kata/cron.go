@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/timeparse"
 	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -60,7 +61,7 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 		command.AddCommand(group)
 	}
 	runs := &cobra.Command{Use: "run", Short: "list, show and record independent run observations"}
-	for _, action := range []string{"list", "show", "observe"} {
+	for _, action := range []string{"list", "show", "observe", "stats"} {
 		runs.AddCommand(newCronOperationCmd("run", action))
 	}
 	capabilities := newCronOperationCmd("capabilities", "show")
@@ -71,25 +72,26 @@ The full contract is in the Cron reference (docs/reference/cron.md).`,
 }
 
 type cronCLIOptions struct {
-	resource, action                 string
-	file, identity, expectedEventUID string
-	parent                           string
-	includeDeleted                   bool
-	limit                            int64
-	beforeUID, jobUID                string
-	beforeEventUID                   string
-	diff                             bool
-	author                           *cronAuthorOptions
-	from                             string
+	resource, action                            string
+	file, identity, expectedEventUID            string
+	parent                                      string
+	includeDeleted                              bool
+	limit                                       int64
+	beforeUID, jobUID                           string
+	beforeEventUID                              string
+	diff                                        bool
+	author                                      *cronAuthorOptions
+	from                                        string
+	workflowUID, since, until, bucket, timezone string
 }
 
 func (o cronCLIOptions) mutation() bool {
-	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "history" && o.action != "edit" && o.action != "next"
+	return o.action != "list" && o.action != "show" && o.action != "inputs" && o.action != "history" && o.action != "edit" && o.action != "next" && o.action != "stats"
 }
 func (o cronCLIOptions) definition() bool { return o.resource == "job" || o.resource == "workflow" }
 func newCronOperationCmd(resource, action string) *cobra.Command {
 	options := cronCLIOptions{resource: resource, action: action, limit: 100}
-	takesUID := (resource == "job" || resource == "workflow" || resource == "run") && action != "list" && action != "create"
+	takesUID := (resource == "job" || resource == "workflow" || resource == "run") && action != "list" && action != "create" && action != "stats"
 	command := &cobra.Command{Use: action, Short: action + " " + resource, Args: cobra.NoArgs}
 	command.Long, command.Example = cronOperationHelp(resource, action)
 	if resource == "job" {
@@ -147,6 +149,14 @@ func newCronOperationCmd(resource, action string) *cobra.Command {
 		command.Flags().Int64Var(&options.limit, "count", 3, "number of future occurrences (1–100)")
 		command.Flags().StringVar(&options.from, "from", "", "RFC3339 lower bound (defaults to now)")
 	}
+	if resource == "run" && action == "stats" {
+		command.Flags().StringVar(&options.jobUID, "job-uid", "", "filter by job UID")
+		command.Flags().StringVar(&options.workflowUID, "workflow-uid", "", "filter by workflow UID")
+		command.Flags().StringVar(&options.since, "since", "", "RFC3339 instant or duration such as 30d or 24h")
+		command.Flags().StringVar(&options.until, "until", "", "RFC3339 exclusive end instant")
+		command.Flags().StringVar(&options.bucket, "bucket", "", "none or day")
+		command.Flags().StringVar(&options.timezone, "timezone", "", "IANA time zone for day buckets")
+	}
 	return command
 }
 
@@ -162,6 +172,8 @@ func cronOperationHelp(resource, action string) (string, string) {
 this project (cron_v1 covers all cron features), plus its local execution policy.
 Read before each execution, then record a fresh running observation and wait for
 admission before launching. Reads only; creates no cron state.`, "  kata cron capabilities --json"
+	case "run stats":
+		return "Summarize retained runs over a bounded time window.", "  " + cmd + " --since 30d --bucket day --json"
 	case "run list":
 		return `List the project's recorded runs, newest first. --job-uid lists one job's runs.
 For the next page, pass the response's next_before_uid as --before-uid.`,
@@ -267,7 +279,14 @@ func (o *cronCLIOptions) execute(cmd *cobra.Command) error {
 	if o.action == "next" && o.identity == "" {
 		return cronCLIValidation("cron identity must be a 26-character ULID")
 	}
-	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID, &o.beforeEventUID} {
+	if o.resource == "run" && o.action == "stats" {
+		for _, filter := range []struct{ name, value string }{{"job-uid", o.jobUID}, {"workflow-uid", o.workflowUID}} {
+			if cmd.Flags().Changed(filter.name) && strings.TrimSpace(filter.value) == "" {
+				return cronCLIValidation("--" + filter.name + " must not be empty")
+			}
+		}
+	}
+	for _, value := range []*string{&o.identity, &o.beforeUID, &o.jobUID, &o.beforeEventUID, &o.workflowUID} {
 		if *value != "" {
 			normalized, err := normalizedCronCLIUID(*value)
 			if err != nil {
@@ -707,7 +726,7 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 			return nil, err
 		}
 		return o.callHistory(a.ctx, c, projectID)
-	case o.action == "list" || o.action == "show" || o.action == "inputs":
+	case o.action == "list" || o.action == "show" || o.action == "inputs" || o.action == "stats":
 		return o.callRead(a, c, projectID)
 	case o.action == "delete" || o.action == "restore":
 		return o.callLifecycle(a, c, projectID, raw)
@@ -718,6 +737,19 @@ func (o cronCLIOptions) call(a daemonAPI, c *kataclient.Client, projectID int64,
 
 func (o cronCLIOptions) callRead(a daemonAPI, c *kataclient.Client, projectID int64) ([]byte, error) {
 	switch {
+	case o.resource == "run" && o.action == "stats":
+		if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, api.CronRunStatsAPIVersion, "cron run stats"); err != nil {
+			return nil, err
+		}
+		since, until, err := timeparse.Window(o.since, o.until, time.Now())
+		if err != nil {
+			return nil, cronCLIValidation(err.Error())
+		}
+		response, err := c.GetCronRunStatsWithResponse(a.ctx, &generated.GetCronRunStatsRequestOptions{PathParams: &generated.GetCronRunStatsPath{ProjectID: projectID}, Query: &generated.GetCronRunStatsQuery{JobUID: &o.jobUID, WorkflowUID: &o.workflowUID, Since: &since, Until: &until, Bucket: &o.bucket, Timezone: &o.timezone}})
+		if response == nil {
+			return nil, externalCLITransportError(response, err)
+		}
+		return cronCLIResponse(response.StatusCode, response.Body, err)
 	case o.resource == "job" && o.action == "list":
 		response, err := c.ListCronJobsWithResponse(a.ctx, &generated.ListCronJobsRequestOptions{PathParams: &generated.ListCronJobsPath{ProjectID: projectID}, Query: &generated.ListCronJobsQuery{IncludeDeleted: &o.includeDeleted}})
 		if response == nil {
