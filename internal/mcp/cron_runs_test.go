@@ -177,7 +177,7 @@ func TestCronRunStats(t *testing.T) {
 	require.Equal(t, float64(1), result["success_rate"])
 	require.Len(t, result["buckets"], 1)
 	require.Equal(t, float64(60), result["duration_seconds"].(map[string]any)["median"])
-	result = cronOK(t, f.session, "cron_run_stats", map[string]any{"job_uid": "01J00000000000000000000010"})
+	result = cronOK(t, f.session, "cron_run_stats", map[string]any{"job_uid": "01J00000000000000000000010", "until": "2026-11-01T00:00:00Z"})
 	require.Equal(t, float64(0), result["scanned"])
 	require.NotContains(t, result, "buckets")
 }
