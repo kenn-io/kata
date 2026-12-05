@@ -2169,6 +2169,35 @@ describe('AppShell', () => {
     expect(onShowAround).toHaveBeenCalledOnce()
   })
 
+  test('captures an Inbox task when its project already exists', async () => {
+    const empty = snapshot()
+    empty.collection = []
+    empty.catalog[0]!.project.metadata.role = 'inbox'
+    const onCreateProject = vi.fn(async () => ({ changed: true }))
+    const onCreateIssue = vi.fn(async () => {})
+    render(AppShell, {
+      props: {
+        route: {
+          kind: 'kata',
+          view: 'inbox',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: empty,
+        loading: false,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject,
+        onCreateIssue,
+      },
+    })
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Renew passport' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
+    expect(onCreateProject).not.toHaveBeenCalled()
+  })
+
   test('stops first task capture when authority changes during project creation', async () => {
     const empty = snapshot()
     empty.catalog = []

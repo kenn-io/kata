@@ -50,6 +50,26 @@ describe('QuickCapture', () => {
     },
   )
 
+  it('keeps modal submission behavior when authority changes', async () => {
+    let finish!: () => void
+    const onClose = vi.fn()
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const view = render(QuickCapture, {
+      props: { open: true, draftFenceGeneration: 0, onClose, onSubmit },
+    })
+    const input = screen.getByRole('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Old draft' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await view.rerender({ draftFenceGeneration: 1 })
+    finish()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  })
+
   it('selects a project and falls back to the Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const view = render(QuickCapture, {

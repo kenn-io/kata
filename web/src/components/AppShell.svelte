@@ -595,6 +595,18 @@
     graphSize = null
   })
 
+  let tourPending = $state(false)
+  let tourStorageKey = $derived(
+    `kata.getting-started.v1:${JSON.stringify([activeDaemonID ?? 'direct', snapshot.origin])}`,
+  )
+  $effect(() => {
+    try {
+      tourPending = localStorage.getItem(tourStorageKey) === 'pending'
+    } catch {
+      tourPending = false
+    }
+  })
+
   let firstRunOpen = $state(false)
   let firstRunCaptureError = $state(false)
   $effect(() => {
@@ -620,8 +632,23 @@
   async function showAround(): Promise<void> {
     firstRunCaptureError = false
     firstRunOpen = true
+    const key = tourStorageKey
+    const generation = draftFenceGeneration
+    tourPending = true
+    try {
+      localStorage.setItem(key, 'pending')
+    } catch {
+      // The tour remains retryable while this page is open.
+    }
     try {
       await onShowAround()
+      if (generation !== draftFenceGeneration || key !== tourStorageKey) return
+      try {
+        localStorage.removeItem(key)
+      } catch {
+        // Stable request keys keep a later retry safe.
+      }
+      tourPending = false
       firstRunOpen = false
     } catch {
       // The mutation message reports the failure and the panel stays available for retry.
@@ -1108,6 +1135,14 @@
         />
       {/snippet}
       {#snippet projectRecurrences()}
+        {#if viewName === 'inbox' && tourPending && !writeBlockedReason && !scopedAuthority}
+          <Button
+            size="sm"
+            label="Show me around"
+            disabled={mutationPending}
+            onclick={() => void showAround()}
+          />
+        {/if}
         {@render projectSync()}
         {#if selectedProject && !scopedAuthority}
           {#key selectedProject.uid}
@@ -1157,7 +1192,8 @@
         empty={viewName === 'inbox' &&
         !writeBlockedReason &&
         !scopedAuthority &&
-        ((!loading && projection.projects.length === 0) || firstRunOpen)
+        (!loading || firstRunOpen) &&
+        currentView.groups.every((group) => group.issues.length === 0)
           ? emptyInbox
           : !loading && projection.projects.length === 0
             ? noProjects

@@ -3344,6 +3344,7 @@ describe('App', () => {
     current.collection = []
     const writes: { path: string; body: Record<string, unknown>; key: string | null }[] = []
     let secondRefused = false
+    const savedKeys = new Set<string>()
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3375,6 +3376,18 @@ describe('App', () => {
                 { error: { code: 'validation', message: 'Try again' } },
                 { status: 422 },
               )
+            }
+            if (flow === 'getting started') {
+              const key = request.headers.get('Idempotency-Key')!
+              if (!savedKeys.has(key)) {
+                savedKeys.add(key)
+                if (typeof body.title !== 'string') throw new Error('Expected a task title')
+                current.collection.push({
+                  ...issue,
+                  uid: `lesson-${savedKeys.size}`,
+                  title: body.title,
+                })
+              }
             }
             if (flow === 'first task') {
               if (typeof body.title !== 'string') throw new Error('Expected a task title')
@@ -3408,6 +3421,9 @@ describe('App', () => {
           screen.getByRole<HTMLButtonElement>('button', { name: 'Show me around' }).disabled,
         ).toBe(false),
       )
+      cleanup()
+      render(App)
+      expect(await screen.findByText('Move a task to Today')).toBeTruthy()
       await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
       await waitFor(() =>
         expect(writes.filter(({ path }) => path.endsWith('/issues')).length).toBe(4),
@@ -3421,6 +3437,11 @@ describe('App', () => {
       ])
       expect(lessons[0]!.body.body).toContain('Scheduled')
       expect(lessons[1]!.body.body).toContain('Owner')
+      expect(savedKeys.size).toBe(2)
+      expect(current.collection).toHaveLength(2)
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Show me around' })).toBeNull(),
+      )
     }
   })
 
