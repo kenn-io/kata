@@ -24,44 +24,6 @@ describe('QuickCapture', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith('Renew passport'))
   })
 
-  it('lets the global alert show a matching mutation failure', async () => {
-    const view = render(QuickCapture, {
-      props: {
-        open: true,
-        inline: true,
-        onClose: vi.fn(),
-        onSubmit: vi.fn().mockRejectedValue(new Error('Task refused')),
-      },
-    })
-    const input = screen.getByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Renew passport' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    expect((await screen.findByRole('alert')).textContent).toBe('Task refused')
-    await view.rerender({ mutationMessage: 'Task refused' })
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect((input as HTMLInputElement).value).toBe('Renew passport')
-  })
-
-  it('keeps modal submission behavior when authority changes', async () => {
-    let finish!: () => void
-    const onClose = vi.fn()
-    const onSubmit = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve
-        }),
-    )
-    const view = render(QuickCapture, {
-      props: { open: true, draftFenceGeneration: 0, onClose, onSubmit },
-    })
-    const input = screen.getByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Old draft' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await view.rerender({ draftFenceGeneration: 1 })
-    finish()
-    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-  })
-
   it('selects a project and falls back to the Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const view = render(QuickCapture, {

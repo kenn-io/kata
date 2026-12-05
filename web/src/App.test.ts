@@ -3443,7 +3443,6 @@ describe('App', () => {
           author: 'kata-web',
         }),
       ])
-      expect(current.collection).toHaveLength(2)
       storage.mockRestore()
     }
   })

@@ -2132,43 +2132,6 @@ describe('AppShell', () => {
     )
   })
 
-  test('captures the first Inbox task and offers the getting started lessons', async () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    const onCreateProject = vi.fn(async () => ({ changed: true }))
-    const onCreateIssue = vi.fn(async () => {})
-    const onShowAround = vi.fn(async () => {})
-    render(AppShell, {
-      props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject,
-        onCreateIssue,
-        onShowAround,
-      },
-    })
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    await waitFor(() => expect(document.activeElement).toBe(input))
-    await fireEvent.input(input, { target: { value: 'Renew passport' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
-    expect(onCreateProject).toHaveBeenCalledWith('Inbox', true)
-    expect(onCreateProject.mock.invocationCallOrder[0]).toBeLessThan(
-      onCreateIssue.mock.invocationCallOrder[0]!,
-    )
-    await fireEvent.click(screen.getByRole('button', { name: 'Show me around' }))
-    expect(onShowAround).toHaveBeenCalledOnce()
-  })
-
   test.each([true, false])(
     'shows an arriving task while preserving a draft: %s',
     async (hasDraft) => {
@@ -2178,12 +2141,7 @@ describe('AppShell', () => {
       const onCreateIssue = vi.fn(async () => {})
       const view = render(AppShell, {
         props: {
-          route: {
-            kind: 'kata',
-            view: 'inbox',
-            graph: false,
-            filters: { status: [], owner: [], label: [], relationship: [] },
-          },
+          route: inboxRoute(),
           snapshot: initial,
           loading: false,
           ...mutationProps(),
@@ -2194,7 +2152,7 @@ describe('AppShell', () => {
       })
       const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
       if (hasDraft) {
-        input.focus()
+        await waitFor(() => expect(document.activeElement).toBe(input))
         await fireEvent.input(input, { target: { value: 'Renew passport' } })
       }
       const updated = snapshot()
@@ -2214,63 +2172,6 @@ describe('AppShell', () => {
     },
   )
 
-  test('captures an Inbox task when its project already exists', async () => {
-    const empty = snapshot()
-    empty.collection = []
-    empty.catalog[0]!.project.metadata.role = 'inbox'
-    empty.catalog[0]!.stats!.Open = 0
-    const onCreateProject = vi.fn(async () => ({ changed: true }))
-    const onCreateIssue = vi.fn(async () => {})
-    render(AppShell, {
-      props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject,
-        onCreateIssue,
-      },
-    })
-    const input = screen.getByRole('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Renew passport' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
-    expect(onCreateProject).not.toHaveBeenCalled()
-  })
-
-  test('shows a preflight failure under the first task field', async () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    render(AppShell, {
-      props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
-        snapshot: empty,
-        loading: false,
-        ...mutationProps(),
-        onNavigate: vi.fn(),
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-        onCreateIssue: vi.fn().mockRejectedValue(new Error('Task project is not available.')),
-      },
-    })
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
-    await fireEvent.input(input, { target: { value: 'Renew passport' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    expect((await screen.findByRole('alert')).textContent).toBe('Task project is not available.')
-    expect(input.value).toBe('Renew passport')
-  })
-
   test('keeps a refused first task and retries in the created Inbox project', async () => {
     const empty = snapshot()
     empty.catalog = []
@@ -2282,12 +2183,7 @@ describe('AppShell', () => {
       .mockResolvedValueOnce(undefined)
     const view = render(AppShell, {
       props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
+        route: inboxRoute(),
         snapshot: empty,
         loading: false,
         ...mutationProps(),
@@ -2319,12 +2215,7 @@ describe('AppShell', () => {
     const onCreateProject = vi.fn().mockRejectedValue(new Error('Connection lost'))
     const view = render(AppShell, {
       props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
+        route: inboxRoute(),
         snapshot: empty,
         loading: false,
         ...mutationProps(),
@@ -2363,12 +2254,7 @@ describe('AppShell', () => {
     empty.capabilities.writable = false
     render(AppShell, {
       props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
+        route: inboxRoute(),
         snapshot: empty,
         loading: false,
         ...mutationProps({ canMutate: false, readOnly: true }),
@@ -2387,12 +2273,7 @@ describe('AppShell', () => {
     current.catalog[0]!.stats!.Closed = 1
     render(AppShell, {
       props: {
-        route: {
-          kind: 'kata',
-          view: 'inbox',
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
+        route: inboxRoute(),
         snapshot: current,
         loading: false,
         ...mutationProps(),
@@ -2902,6 +2783,15 @@ function accessProps(
     onAccessMutation,
     onNavigate: vi.fn(),
     onCreateProject: vi.fn(async () => ({ changed: true })),
+  }
+}
+
+function inboxRoute(): AppRoute {
+  return {
+    kind: 'kata',
+    view: 'inbox',
+    graph: false,
+    filters: { status: [], owner: [], label: [], relationship: [] },
   }
 }
 

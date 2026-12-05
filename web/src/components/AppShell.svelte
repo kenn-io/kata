@@ -618,10 +618,6 @@
     await onCreateIssue(title)
   }
 
-  function showAround(): void {
-    void onShowAround().catch(() => {})
-  }
-
   function beginNewTask(): void {
     if (newTaskBlockedReason) return
     closeNavigation()
@@ -820,7 +816,7 @@
           size="sm"
           label="Show me around"
           disabled={mutationPending || loading || writeBlockedReason !== undefined}
-          onclick={showAround}
+          onclick={() => void onShowAround()}
         />
         <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
       {/if}

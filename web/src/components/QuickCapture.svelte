@@ -181,11 +181,6 @@
     font-size: var(--font-size-md);
   }
 
-  .capture.inline .capture-input::placeholder {
-    color: var(--text-muted);
-    opacity: 1;
-  }
-
   .capture-error {
     margin: 0;
     padding: 8px 10px;

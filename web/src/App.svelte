@@ -615,7 +615,7 @@
   }
 
   async function createGettingStarted(): Promise<void> {
-    const accepted = await runMutation({}, async (context) => {
+    await runMutation({}, async (context) => {
       const project = await initProject(context.body({ name: 'Getting started' }, requestActor))
       if (project.status !== 200) return project
       const timestamp = new Date().toISOString()
@@ -650,8 +650,6 @@
         ),
       )
     })
-    if (!accepted)
-      throw new Error(mutationMessage(mutationState) ?? 'Could not create getting started tasks.')
   }
 
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
