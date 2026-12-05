@@ -24,8 +24,16 @@ import (
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedserver"
 )
+
+type recordingEmbeddingBackend func(context.Context, int, []embedclient.Input) ([][]float32, error)
+
+func (f recordingEmbeddingBackend) Encode(ctx context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
+	return f(ctx, dims, inputs)
+}
 
 func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	home := clearLocalEmbeddingsEnv(t)
@@ -403,34 +411,22 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 			roles := map[string]bool{}
 			documentSeen := make(chan struct{})
 			var documentOnce sync.Once
-			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var req struct {
-					Inputs []struct {
-						Role string `json:"role"`
-						Text string `json:"text"`
-					} `json:"inputs"`
-				}
-				if r.URL.Path != "/v1/embed" || json.NewDecoder(r.Body).Decode(&req) != nil {
-					http.Error(w, `{"error":{"code":"invalid_request","message":"invalid request"}}`, http.StatusBadRequest)
-					return
-				}
-				data := make([]map[string]any, len(req.Inputs))
-				for i := range req.Inputs {
-					data[i] = map[string]any{"index": i, "embedding": []float32{1, 0}}
-				}
-				if err := json.NewEncoder(w).Encode(map[string]any{"data": data}); err != nil {
-					t.Errorf("write embeddings response: %v", err)
-					return
+			provider := httptest.NewServer(embedserver.Handler(recordingEmbeddingBackend(func(_ context.Context, dims int, inputs []embedclient.Input) ([][]float32, error) {
+				if dims != 2 {
+					return nil, embedclient.ErrInvalidDimensions
 				}
 				mu.Lock()
-				for _, input := range req.Inputs {
+				defer mu.Unlock()
+				vectors := make([][]float32, len(inputs))
+				for i, input := range inputs {
 					if input.Role == "document" && strings.Contains(input.Text, "Repair bicycle") {
 						documentOnce.Do(func() { close(documentSeen) })
 					}
-					roles[input.Role] = true
+					roles[string(input.Role)] = true
+					vectors[i] = []float32{1, 0}
 				}
-				mu.Unlock()
-			}))
+				return vectors, nil
+			}), []string{"shared-model"}))
 			t.Cleanup(provider.Close)
 			apps := []string{"other"}
 			if listed {

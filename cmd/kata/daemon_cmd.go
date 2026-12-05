@@ -1183,12 +1183,10 @@ func preflightDaemonStartup(ctx context.Context, listen string, insecureReadonly
 	}
 	savedEmbeddings := dcfg.Search.Embeddings
 	chosen, choiceErr := applySharedEmbeddingChoice(ctx, savedEmbeddings, dbPath)
-	if choiceErr == nil {
-		dcfg.Search.Embeddings = chosen
-	}
+	dcfg.Search.Embeddings = chosen
 	embedder, vectorsPath, err := preflightEmbeddingStartup(dcfg.Search.Embeddings, dbPath)
 	if err != nil && chosen != savedEmbeddings {
-		choiceErr = fmt.Errorf("preflight: %w", err)
+		choiceErr = errors.Join(choiceErr, fmt.Errorf("preflight: %w", err))
 		dcfg.Search.Embeddings = savedEmbeddings
 		embedder, vectorsPath, err = preflightEmbeddingStartup(savedEmbeddings, dbPath)
 	}

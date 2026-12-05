@@ -216,21 +216,14 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	if err := ctx.Err(); err != nil {
 		return current, err
 	}
-	server, listed, err := embedlocal.ServerFor(sharedServerApp)
-	if err != nil {
-		return current, err
-	}
+	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	if listed {
-		next := current
-		next.API, next.Local, next.BaseURL, next.Model, next.Dims = embedconfig.APIKit, false, server.URL, server.Model, server.Dimensions
-		next.APIKey, next.APIKeyFile, next.APIKeyEnv = "", "", ""
-		next.DocumentPrefix, next.DocumentSuffix, next.QueryPrefix, next.QuerySuffix = "", "", "", ""
-		next.FingerprintSalt, next.RequestDimensions = "", false
+		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
 		return next, nil
 	}
 	chosen, err := embedlocal.ChoiceRecorded()
 	if err != nil || !chosen {
-		return current, err
+		return current, errors.Join(serverErr, err)
 	}
 	next := current
 	next.Local = true
@@ -242,7 +235,7 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 		next.FingerprintSalt = ""
 		next.RequestDimensions = false
 	}
-	return next, nil
+	return next, serverErr
 }
 
 func localEmbeddingRecipeNeedsReset(written, current config.EmbeddingsConfig) bool {

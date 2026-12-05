@@ -56,7 +56,16 @@ func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
 	current := config.EmbeddingsConfig{}
 	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
 	require.ErrorContains(t, err, "decode embedding server")
-	require.Equal(t, current, got)
+	require.True(t, got.UsesLocal())
+	require.Equal(t, "nomic-embed-text", got.Model)
+	startup, err := preflightDaemonStartup(t.Context(), "", false, false)
+	require.NoError(t, err)
+	require.ErrorContains(t, startup.ChoiceErr, "decode embedding server")
+	require.True(t, startup.Config.Search.Embeddings.UsesLocal())
+	require.NoError(t, os.Remove(filepath.Join(home, ".kenn", "embeddings", "search-by-meaning")))
+	got, err = applySharedEmbeddingChoice(t.Context(), current, "kata.db")
+	require.ErrorContains(t, err, "decode embedding server")
+	require.False(t, got.Enabled())
 }
 
 func TestLocalEmbeddingsSetup(t *testing.T) {
