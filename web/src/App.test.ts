@@ -3127,7 +3127,10 @@ describe('App', () => {
         release!()
         await waitFor(() =>
           expect(
-            screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).disabled,
+            within(screen.getByRole('dialog', { name: 'New task' })).getByRole<HTMLInputElement>(
+              'textbox',
+              { name: 'Quick capture' },
+            ).disabled,
           ).toBe(false),
         )
       }
