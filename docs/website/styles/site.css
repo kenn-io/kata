@@ -886,13 +886,15 @@ dialog img {
     width: min(100% - 1.5rem, 76rem);
   }
 
+  /* One row whenever it fits; enlarged text wraps instead of overflowing. */
   .site-header {
-    gap: 1rem;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    padding: 0.5rem 0;
   }
 
   .site-header nav {
-    flex-wrap: nowrap;
-    gap: 1rem;
+    gap: 0.5rem 1rem;
   }
 
   .repo-meta {
