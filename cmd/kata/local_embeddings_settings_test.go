@@ -39,16 +39,13 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 			client, err := embedding.New(embedding.ClientConfig(cfg.Embeddings))
 			require.NoError(t, err)
 			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, embedder: client}
-			status, err := setup.Status(t.Context(), true)
+			status, err := setup.Status(t.Context())
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
 			require.Equal(t, tc.url, status.Endpoint)
 			require.Equal(t, "nomic-embed-text", status.Model)
 			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
-			status, err = setup.Status(t.Context(), false)
-			require.NoError(t, err)
-			require.Empty(t, status.Endpoint)
 		})
 	}
 }
@@ -62,14 +59,12 @@ func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
 	client, err := embedding.New(clientConfig)
 	require.NoError(t, err)
 	for _, tc := range []struct {
-		name           string
-		includeDetails bool
-		endpoint       string
-		err            error
+		name     string
+		endpoint string
+		err      error
 	}{
-		{"details omitted", false, "", nil},
-		{"discovered", true, "https://embeddings.example/v1", nil},
-		{"server not running", true, "", embedlocal.ErrNotFound},
+		{"discovered", "https://embeddings.example/v1", nil},
+		{"server not running", "", embedlocal.ErrNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -79,18 +74,13 @@ func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
 				return tc.endpoint, tc.err
 			}
 			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
-			status, err := setup.Status(t.Context(), tc.includeDetails)
+			status, err := setup.Status(t.Context())
 			require.NoError(t, err)
-			require.Equal(t, tc.includeDetails, called)
+			require.True(t, called)
 			require.Equal(t, "built_in", status.Provider)
 			require.Equal(t, tc.endpoint, status.Endpoint)
-			if tc.includeDetails {
-				require.Equal(t, "nomic-embed-text", status.Model)
-				require.Equal(t, 768, status.Dimensions)
-			} else {
-				require.Empty(t, status.Model)
-				require.Zero(t, status.Dimensions)
-			}
+			require.Equal(t, "nomic-embed-text", status.Model)
+			require.Equal(t, 768, status.Dimensions)
 		})
 	}
 }
@@ -120,7 +110,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			if tc.callback {
 				setup.restart = func() error { calls++; return tc.startErr }
 			}
-			status, err := setup.Status(t.Context(), true)
+			status, err := setup.Status(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, tc.callback, status.CanRestart)
 			for range tc.attempts {
@@ -129,7 +119,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			if tc.exitErr != nil {
 				setup.restartExited(tc.exitErr)
 			}
-			status, err = setup.Status(t.Context(), true)
+			status, err = setup.Status(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, "restart", status.Job.State)
 			require.Equal(t, tc.canRestart, status.CanRestart)
@@ -153,7 +143,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		defer func() { close(release); <-finished }()
 		<-started
 		statusDone := make(chan api.LocalEmbeddingsStatus, 1)
-		go func() { status, _ := setup.Status(t.Context(), true); statusDone <- status }()
+		go func() { status, _ := setup.Status(t.Context()); statusDone <- status }()
 		select {
 		case status := <-statusDone:
 			require.Equal(t, "restart", status.Job.State)

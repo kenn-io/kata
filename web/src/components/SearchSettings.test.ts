@@ -557,8 +557,6 @@ describe('SearchSettings', () => {
     const request = turnOn.mock.calls[0]!
     expect(new URL(requestURL(request[0])).pathname).toBe('/api/v1/embeddings/local')
     expect(request[1]?.method).toBe('POST')
-    const readURL = new URL(requestURL(read.mock.calls[0]![0]))
-    expect(readURL.searchParams.get('include_provider_details')).toBe('false')
     expect(read.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
     expect(
       screen.getByText('Downloading 0 MB of 290 MB · Keyword search works meanwhile'),

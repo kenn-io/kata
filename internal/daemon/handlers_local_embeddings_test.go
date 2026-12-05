@@ -17,17 +17,15 @@ import (
 )
 
 type localEmbeddingsFixture struct {
-	calls            int
-	restarts         int
-	busy             bool
-	provider         string
-	detailsRequested atomic.Bool
-	restartable      atomic.Bool
-	restartErr       error
+	calls       int
+	restarts    int
+	busy        bool
+	provider    string
+	restartable atomic.Bool
+	restartErr  error
 }
 
-func (f *localEmbeddingsFixture) Status(_ context.Context, includeDetails bool) (api.LocalEmbeddingsStatus, error) {
-	f.detailsRequested.Store(includeDetails)
+func (f *localEmbeddingsFixture) Status(_ context.Context) (api.LocalEmbeddingsStatus, error) {
 	state := "failed"
 	if f.restartable.Load() {
 		state = "restart"
@@ -37,7 +35,7 @@ func (f *localEmbeddingsFixture) Status(_ context.Context, includeDetails bool) 
 		provider = "none"
 	}
 	status := api.LocalEmbeddingsStatus{Provider: provider, CanChange: provider == "none" && !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}
-	if includeDetails && provider != "none" {
+	if provider != "none" {
 		status.Endpoint, status.Model, status.Dimensions = "https://embeddings.example/v1", "example-model", 768
 	}
 	return status, nil
@@ -119,7 +117,6 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 					want = 202
 				}
 				require.Equal(t, want, response.Code, response.Body.String())
-				require.Equal(t, tc.allowed, fixture.detailsRequested.Load())
 				var got api.LocalEmbeddingsStatus
 				require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 				require.Equal(t, tc.allowed, got.CanChange)
