@@ -83,6 +83,7 @@ func TestFederationEmbeddingRecipeSharedServer(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 	var recipe embedding.ArtifactIdentity
 	require.NoError(t, json.Unmarshal(output.Bytes(), &recipe))
+	require.Equal(t, "kit", recipe.Provider)
 	require.Equal(t, "shared-model", recipe.Model)
 	require.Equal(t, 4, recipe.Dimensions)
 }
