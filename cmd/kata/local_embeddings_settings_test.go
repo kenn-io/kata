@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
 	kitdaemon "go.kenn.io/kit/daemon"
@@ -35,11 +36,46 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 		t.Run(tc.provider, func(t *testing.T) {
 			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
 			require.NoError(t, err)
-			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings}
+			client, err := embedding.New(embedding.ClientConfig(cfg.Embeddings))
+			require.NoError(t, err)
+			setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, embedder: client}
 			status, err := setup.Status(t.Context())
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
+			require.Equal(t, tc.url, status.Endpoint)
+			require.Equal(t, "nomic-embed-text", status.Model)
+			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
+		})
+	}
+}
+
+func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
+	previous := localEmbeddingsEndpoint
+	t.Cleanup(func() { localEmbeddingsEndpoint = previous })
+	ec := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
+	clientConfig := embedding.ClientConfig(ec)
+	clientConfig.Endpoint = func(context.Context) (string, error) { return "", nil }
+	client, err := embedding.New(clientConfig)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		err      error
+	}{
+		{"discovered", "http://127.0.0.1:4600", nil},
+		{"server not running", "", embedlocal.ErrNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				require.True(t, opts.SkipOllama)
+				return tc.endpoint, tc.err
+			}
+			setup := &localEmbeddingsSetup{embeddings: ec, embedder: client}
+			status, err := setup.Status(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, "built_in", status.Provider)
+			require.Equal(t, tc.endpoint, status.Endpoint)
 		})
 	}
 }
@@ -315,6 +351,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 			status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 			if scenario == "enabled" {
 				require.Equal(t, "built_in", status.Provider)
+				require.Equal(t, "nomic-embed-text", status.Model)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}

@@ -1807,7 +1807,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		embeddings: dcfg.Search.Embeddings, idle: idleAdmission,
+		embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {

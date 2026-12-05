@@ -417,6 +417,7 @@ func localTOMLComments(node *unstable.Node, out *bytes.Buffer) {
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
 	embeddings  config.EmbeddingsConfig
+	embedder    *embedding.Client
 	idle        daemon.IdleForegroundAdmission
 	start       func(func(context.Context)) bool
 	vectorReady func(context.Context) error
@@ -430,6 +431,9 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	status := api.LocalEmbeddingsStatus{Provider: "none"}
 	if s.embeddings.UsesLocal() {
 		status.Provider = "built_in"
+		if endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true}); err == nil {
+			status.Endpoint = endpoint
+		}
 	} else if s.embeddings.Enabled() {
 		status.Provider = "other"
 		// Kit probes local availability; it doesn't classify configured endpoints.
@@ -437,6 +441,12 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
 			status.Provider = "ollama"
 		}
+		if s.embedder != nil {
+			status.Endpoint = s.embedder.Space().Deployment.BaseURL
+		}
+	}
+	if s.embedder != nil {
+		status.Model, status.Dimensions = s.embedder.Space().Model.Name, s.embedder.Dims()
 	}
 	// Only an unconfigured daemon depends on the shared installation files.
 	if status.Provider == "none" {
