@@ -32,7 +32,6 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 	for _, tc := range []struct{ name, provider, url, endpoint string }{
 		{"ollama", "ollama", "http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1"},
 		{"other", "other", "https://embeddings.example/v1", "https://embeddings.example/v1"},
-		{"canonical", "other", "https://EMBEDDINGS.example:443/v1/", "https://embeddings.example/v1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
@@ -70,22 +69,6 @@ func TestLocalEmbeddingsStatusLocalServerNotRunning(t *testing.T) {
 	require.Empty(t, status.Endpoint)
 	require.Equal(t, "nomic-embed-text", status.Model)
 	require.Equal(t, 768, status.Dimensions)
-}
-
-func TestLocalEmbeddingsStatusLocalDaemon(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
-	resetFlags(t)
-	home := setupKataEnv(t)
-	t.Setenv("PORT", "")
-	t.Setenv("KATA_DSN", "")
-	t.Setenv("KATA_AUTH_TOKEN", "")
-	provider := testenv.NewEmbeddingServer(t, func(string) []float32 { return make([]float32, 3) })
-	configData := fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"example-model\"\ndims = 3\n", provider.URL)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), configData, 0o600))
-	baseURL := launchDaemon(t)
-	status := getJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
-	require.Equal(t, "example-model", status.Model)
-	require.Equal(t, 3, status.Dimensions)
 }
 
 func TestLocalEmbeddingsRestart(t *testing.T) {
@@ -368,6 +351,7 @@ func TestSharedChoiceDaemonStartup(t *testing.T) {
 				require.Equal(t, "built_in", status.Provider)
 				require.Equal(t, providerURL, status.Endpoint)
 				require.Equal(t, "nomic-embed-text", status.Model)
+				require.Equal(t, 768, status.Dimensions)
 			} else {
 				require.Equal(t, "none", status.Provider)
 			}

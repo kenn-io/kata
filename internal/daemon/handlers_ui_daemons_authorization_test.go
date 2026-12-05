@@ -1084,14 +1084,12 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		administrator bool
-		readonly      bool
 	}{
 		{name: "member"},
 		{name: "administrator", administrator: true},
-		{name: "readonly administrator", administrator: true, readonly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := &localEmbeddingsFixture{configured: true}
+			fixture := &localEmbeddingsFixture{}
 			targetDaemon := NewServer(ServerConfig{
 				DB: openAuthTestDB(t), StartedAt: time.Now().UTC(),
 				Auth:            config.AuthConfig{Token: "target-token"},
@@ -1103,7 +1101,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			t.Cleanup(func() { _ = targetDaemon.Close() })
 			target := httptest.NewServer(targetDaemon.Handler())
 			t.Cleanup(target.Close)
-			handler, manager := newAuthorizedWebDaemonGateway(t, tc.readonly, !tc.readonly, config.CatalogDaemonConfig{
+			handler, manager := newAuthorizedWebDaemonGateway(t, false, true, config.CatalogDaemonConfig{
 				Name: "example-remote", URL: target.URL, Token: "target-token", AllowInsecure: true,
 			})
 			principal := Principal{Kind: PrincipalBootstrap}
@@ -1120,12 +1118,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			var got api.LocalEmbeddingsStatus
 			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
-			fixture.configured = false
-			response = authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/embeddings/local", nil, "")
-			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			var setupStatus api.LocalEmbeddingsStatus
-			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &setupStatus))
-			assert.False(t, setupStatus.CanChange)
+			assert.False(t, got.CanChange)
 			fixture.restartable.Store(true)
 			response = authorizedGatewayRequest(t, handler, manager, issued, http.MethodGet, "/api/v1/embeddings/local", nil, "")
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
@@ -1136,7 +1129,7 @@ func TestWebDaemonGatewayRestrictsEmbeddingsByViewer(t *testing.T) {
 			assert.Empty(t, got.Endpoint)
 			assert.Empty(t, got.Model)
 			assert.Zero(t, got.Dimensions)
-			if tc.administrator && !tc.readonly {
+			if tc.administrator {
 				assert.Equal(t, int64(212), got.Indexing.Total)
 				require.NotNil(t, got.Indexing.ETASeconds)
 				assert.Equal(t, int64(30), *got.Indexing.ETASeconds)

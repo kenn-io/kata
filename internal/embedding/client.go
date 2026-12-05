@@ -49,10 +49,8 @@ type Client struct {
 	batchLimit         int
 }
 
-// DefaultDims is the vector width used when no dimensions are configured.
-const DefaultDims = 768
-
 const (
+	defaultDims      = 768
 	defaultBatchSize = 64
 	defaultTimeout   = 30 * time.Second
 )
@@ -60,7 +58,7 @@ const (
 func New(cfg Config) (*Client, error) {
 	dims := cfg.Dims
 	if dims <= 0 {
-		dims = DefaultDims
+		dims = defaultDims
 	}
 	batch := cfg.BatchSize
 	if batch <= 0 {
@@ -77,10 +75,6 @@ func New(cfg Config) (*Client, error) {
 	parts, err := (embedconfig.Embedder{
 		API: cfg.API, BaseURL: baseURL, Model: cfg.Model, Dims: dims, FingerprintSalt: cfg.Salt, BatchSize: batch, TrustPrivateNetwork: cfg.TrustPrivateNetwork,
 	}).Parts()
-	if err != nil {
-		return nil, fmt.Errorf("embedding: configure client: %w", err)
-	}
-	parts.Deployment.BaseURL, err = parts.Deployment.Canonical()
 	if err != nil {
 		return nil, fmt.Errorf("embedding: configure client: %w", err)
 	}

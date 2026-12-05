@@ -20,20 +20,16 @@ type localEmbeddingsFixture struct {
 	calls       int
 	restarts    int
 	busy        bool
-	configured  bool
 	restartable atomic.Bool
 	restartErr  error
 }
 
 func (f *localEmbeddingsFixture) Status(context.Context) (api.LocalEmbeddingsStatus, error) {
-	if f.configured && !f.restartable.Load() {
-		return api.LocalEmbeddingsStatus{Provider: "other", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768}, nil
-	}
 	state := "failed"
 	if f.restartable.Load() {
 		state = "restart"
 	}
-	return api.LocalEmbeddingsStatus{Provider: "none", CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}, nil
+	return api.LocalEmbeddingsStatus{Provider: "none", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768, CanChange: !f.busy && !f.restartable.Load(), CanRestart: f.restartable.Load(), DownloadBytes: 290_000_000, Job: &api.LocalEmbeddingsJob{State: state, Error: "setup provider detail"}}, nil
 }
 func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 	if f.busy {
@@ -46,7 +42,7 @@ func (f *localEmbeddingsFixture) TurnOn(context.Context) error {
 func (f *localEmbeddingsFixture) Restart(context.Context) error { f.restarts++; return f.restartErr }
 
 func TestLocalEmbeddingsReadonlyProviderDetails(t *testing.T) {
-	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{configured: true}})
+	server := NewServer(ServerConfig{DB: openAuthTestDB(t), InsecureReadonly: true, LocalEmbeddings: &localEmbeddingsFixture{}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	for _, tc := range []struct {
 		name, remote string
@@ -118,9 +114,11 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 				require.Equal(t, tc.allowed, got.CanChange)
 				require.NotNil(t, got.Indexing)
 				if tc.allowed {
+					require.Equal(t, "https://embeddings.example/v1", got.Endpoint)
 					require.Equal(t, int64(2), got.Indexing.Total)
 					require.Equal(t, "setup provider detail", got.Job.Error)
 				} else {
+					require.Empty(t, got.Endpoint)
 					require.Zero(t, got.Indexing.Total)
 					require.NotContains(t, got.Job.Error, "setup provider detail")
 				}

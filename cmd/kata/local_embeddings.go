@@ -220,7 +220,7 @@ func applySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	next.Local = true
 	next.Model = "nomic-embed-text"
 	if localEmbeddingRecipeNeedsReset(current, current) {
-		next.Dims = embedding.DefaultDims
+		next.Dims = 768
 		next.DocumentPrefix, next.DocumentSuffix = "", ""
 		next.QueryPrefix, next.QuerySuffix = "", ""
 		next.FingerprintSalt = ""
@@ -317,7 +317,7 @@ func localEmbeddingsConfig(data []byte, current config.EmbeddingsConfig, baseURL
 			delete(fields, key)
 		}
 		fields["model"] = "nomic-embed-text"
-		fields["dims"] = embedding.DefaultDims
+		fields["dims"] = 768
 	}
 	fields["local"] = true
 	if baseURL != "" {

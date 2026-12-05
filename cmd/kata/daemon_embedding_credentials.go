@@ -40,7 +40,7 @@ func embeddingProviderIdentity(ec config.EmbeddingsConfig) config.EmbeddingsConf
 	ec.APIKeyEnv = ""
 	if ec.UsesLocal() {
 		if ec.Dims == 0 {
-			ec.Dims = embedding.DefaultDims
+			ec.Dims = 768
 		}
 	}
 	return ec
