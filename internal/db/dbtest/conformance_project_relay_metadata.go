@@ -86,6 +86,7 @@ func RunProjectPurgeRemovesRelayMetadata(t *testing.T, store db.Storage, backend
 	ctx := t.Context()
 	project := detachedResetProject(t, store)
 	seedDisplacedReceiptMetadata(t, store, project.UID)
+	requireDisplacedReceiptMetadata(t, store, project.UID, true)
 	_, _, err := store.RemoveProject(ctx, db.RemoveProjectParams{
 		ProjectID: project.ID, Actor: "example-actor", Force: true,
 	})
@@ -94,6 +95,7 @@ func RunProjectPurgeRemovesRelayMetadata(t *testing.T, store db.Storage, backend
 		ProjectID: project.ID, Actor: "example-actor",
 	})
 	require.NoError(t, err)
+	requireDisplacedReceiptMetadata(t, store, project.UID, false)
 	requirePortableBackupReplay(t, store, backend)
 }
 
@@ -103,12 +105,14 @@ func RunProjectMergeRemovesRelayMetadata(t *testing.T, store db.Storage, backend
 	ctx := t.Context()
 	source := detachedResetProject(t, store)
 	seedDisplacedReceiptMetadata(t, store, source.UID)
+	requireDisplacedReceiptMetadata(t, store, source.UID, true)
 	target, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
 	_, err = store.MergeProjects(ctx, db.MergeProjectsParams{
 		SourceProjectID: source.ID, TargetProjectID: target.ID, Actor: "example-actor",
 	})
 	require.NoError(t, err)
+	requireDisplacedReceiptMetadata(t, store, source.UID, false)
 	requirePortableBackupReplay(t, store, backend)
 }
 
@@ -233,4 +237,15 @@ func seedDisplacedReceiptMetadata(t *testing.T, store db.Storage, projectUID str
 	})
 	_, err := execer.ExecContext(t.Context(), `INSERT INTO meta(key,value) VALUES($1,$2)`, db.DisplacedRelayReceiptKey(projectUID, "00000000000000000000000006"), "retired proof")
 	require.NoError(t, err)
+}
+
+func requireDisplacedReceiptMetadata(t *testing.T, store db.Storage, projectUID string, want bool) {
+	t.Helper()
+	key := db.DisplacedRelayReceiptKey(projectUID, "00000000000000000000000006")
+	found := false
+	for record, err := range store.ExportMeta(t.Context()) {
+		require.NoError(t, err)
+		found = found || record.Key == key
+	}
+	require.Equal(t, want, found, "displaced receipt metadata")
 }
