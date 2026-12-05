@@ -41,7 +41,7 @@ type cronData struct {
 	jobsErr             error
 	workflowsErr        error
 	runsErr             error
-	skippedRunsCommand  string
+	skippedLeftOut      bool
 }
 type cronLoadedMsg cronData
 
@@ -89,16 +89,12 @@ func (m Model) cronSync() (Model, tea.Cmd) {
 }
 func (m Model) fetchCron() tea.Cmd {
 	reader, id := m.api, m.scope.projectID
-	command := skippedRunsCommand(m.scope.projectName, m.activeDaemon)
 	data := cronData{conn: m.connGen, scope: m.scopeGen, events: m.cron.events}
 	return func() tea.Msg {
 		data.jobs, data.jobsErr = cronRead(reader.ListCronJobs, id)
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
 		list, err := cronRead(reader.ListCronRuns, id)
-		data.runs, data.runsErr = list.runs, err
-		if list.filtered {
-			data.skippedRunsCommand = command
-		}
+		data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
 		data.progress, data.parentOpen = cronReadParents(reader, id, data.jobs)
 		return cronLoadedMsg(data)
 	}

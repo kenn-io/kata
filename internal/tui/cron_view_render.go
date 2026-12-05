@@ -216,7 +216,7 @@ func cronScreen(m Model) (string, string, []cronLine) {
 	title := cronCount(len(lines), noun)
 	if m.cron.tab == cronRuns {
 		title = cronCount(len(lines), "loaded run") + " · newest 100"
-		if m.cron.data != nil && m.cron.data.skippedRunsCommand != "" {
+		if m.cron.data != nil && m.cron.data.skippedLeftOut {
 			title += " · skipped not loaded"
 		}
 	}
@@ -397,7 +397,7 @@ func cronHistory(d *cronDoc, p cronData, ref cronRef) {
 		return
 	}
 	runs := cronProjectObservations(p.runs, ref)
-	d.text(cronObservationSummary(runs, p.skippedRunsCommand), cronRef{})
+	d.text(cronObservationSummary(runs, p.skippedLeftOut), cronRef{})
 	d.section("Loaded run links · newest 100")
 	for _, r := range runs {
 		d.text(r.Status+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+deref(r.Summary.Message), cronRef{cronRuns, r.UID})
@@ -506,8 +506,8 @@ func renderCron(m Model) string {
 			empty = cronTabNames[m.cron.tab] + " unavailable: see error below"
 		case query != "":
 			empty += " match " + fmt.Sprintf("%q", query)
-		case m.cron.tab == cronRuns && m.cron.data.skippedRunsCommand != "":
-			empty = "no runs loaded; for skipped runs: " + m.cron.data.skippedRunsCommand
+		case m.cron.tab == cronRuns && m.cron.data.skippedLeftOut:
+			empty = "no runs loaded. " + cronSkippedHint
 		}
 		for _, line := range termtext.Wrap(sanitizeForDisplay(empty), max(m.width, 1)) {
 			body = append(body, line)

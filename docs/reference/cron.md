@@ -791,7 +791,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | TUI Runs tab | Newest 100 (fixed): runs other than `skipped` on 0.90.0+ daemons, runs of any status on older ones | 100 |
 | MCP `kata_cron_runs` | 20 | 100 |
 
-The TUI Runs tab does not show skipped runs on 0.90.0+ daemons; list them with `kata cron run list --status skipped`.
+The TUI Runs tab does not show skipped runs on 0.90.0+ daemons; list them with `kata cron run list --status skipped` for the same project and daemon.
 
 CLI `--limit` and MCP `limit` accept values from 1 to 100, and MCP uses the shared default for paginated results. HTTP, CLI, and MCP return `next_before_uid`; pass it as `before_uid`, or `--before-uid` in the CLI, for the next page. The TUI loads only the newest page.
 

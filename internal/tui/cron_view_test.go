@@ -381,7 +381,7 @@ func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) (CronRunPage
 	if id != 7 {
 		return CronRunPage{}, fmt.Errorf("unexpected project %d", id)
 	}
-	return CronRunPage{runs: slices.Clone(a.data.runs), filtered: a.data.skippedRunsCommand != ""}, a.data.runsErr
+	return CronRunPage{runs: slices.Clone(a.data.runs), filtered: a.data.skippedLeftOut}, a.data.runsErr
 }
 
 func TestCronReturnToKata(t *testing.T) {
