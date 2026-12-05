@@ -305,6 +305,7 @@ type RelayResetRequest struct {
 	EventFeatures string `header:"X-Kata-Event-Features"`
 	ProjectID     int64  `path:"project_id"`
 	Authorization string `header:"Authorization"`
+	Epoch         int64  `query:"epoch" minimum:"0"`
 }
 
 // RelayResetResponse returns the retained signed checkpoint and its hop translation.

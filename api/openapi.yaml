@@ -6586,6 +6586,7 @@ components:
         source_hash:
           type: string
         source_uid:
+          description: A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
           type: string
         stream:
           type: string
@@ -6639,6 +6640,7 @@ components:
         source_hash:
           type: string
         source_uid:
+          description: A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
           type: string
         stream:
           type: string
@@ -8078,7 +8080,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.86.0
+  version: 0.87.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -10993,6 +10995,13 @@ paths:
           name: Authorization
           schema:
             type: string
+        - explode: false
+          in: query
+          name: epoch
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
       responses:
         "200":
           content:

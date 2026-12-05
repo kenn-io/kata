@@ -62,7 +62,7 @@ type RelayEnvelope struct {
 	Sequence            int64    `json:"sequence"`
 	Stream              string   `json:"stream"`
 	Path                []string `json:"path"`
-	SourceUID           string   `json:"source_uid"`
+	SourceUID           string   `json:"source_uid" doc:"A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1."`
 	SourceHash          string   `json:"source_hash"`
 	Body                []byte   `json:"body"`
 	Digest              string   `json:"digest"`
@@ -113,6 +113,11 @@ func relayEnvelopeDigest(envelope RelayEnvelope) (string, error) {
 		if !ValidRelayArtifactSourceUID(envelope.SourceUID, envelope.SourceHash) {
 			return "", errors.New("artifact offer identity must bind its exact digest")
 		}
+	} else if envelope.Stream == RelayStreamReceipt {
+		base, revision, hasRevision := strings.Cut(envelope.SourceUID, ":")
+		if !uid.Valid(base) || (hasRevision && !validRelayDigest(revision)) {
+			return "", errors.New("invalid relay receipt source UID")
+		}
 	} else if !uid.Valid(envelope.SourceUID) {
 		return "", errors.New("invalid relay source UID")
 	}
@@ -142,6 +147,25 @@ func relayEnvelopeDigest(envelope RelayEnvelope) (string, error) {
 	}
 	digest := sha256.Sum256(canonical)
 	return hex.EncodeToString(digest[:]), nil
+}
+
+// RelayReceiptRevisionUID identifies a distinct signed receipt for an event.
+func RelayReceiptRevisionUID(receipt AttributionReceipt) (string, error) {
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(raw)
+	return receipt.EventUID + ":" + hex.EncodeToString(digest[:]), nil
+}
+
+// ValidRelayReceiptSourceUID binds a receipt delivery to its signed proof.
+func ValidRelayReceiptSourceUID(sourceUID string, receipt AttributionReceipt) bool {
+	if sourceUID == receipt.EventUID {
+		return true
+	}
+	revisionUID, err := RelayReceiptRevisionUID(receipt)
+	return err == nil && sourceUID == revisionUID
 }
 
 // SealRelayEnvelope computes the immutable hop commitment.

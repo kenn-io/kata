@@ -91,9 +91,16 @@ func docbankOriginReference(raw jsontext.Value) bool {
 	return json.Unmarshal(raw, &ref) == nil && ref.Origin != ""
 }
 
-// RelayBatchRequiredFeatures inspects exact event source bytes without
-// rewriting envelopes; receipts and embedding artifacts contain no issue data.
+// RelayBatchRequiredFeatures identifies formats used by a relay batch.
 func RelayBatchRequiredFeatures(batch RelayBatch) (string, error) {
+	if batch.Stream == RelayStreamReceipt {
+		for _, envelope := range batch.Envelopes {
+			if strings.Contains(envelope.SourceUID, ":") {
+				return RelayReceiptRevisionFeature, nil
+			}
+		}
+		return "", nil
+	}
 	if batch.Stream != RelayStreamEvent {
 		return "", nil
 	}

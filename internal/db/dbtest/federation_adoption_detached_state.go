@@ -109,11 +109,13 @@ func checkFederationAdoptionAfterDisconnect(t *testing.T, store db.Storage) erro
 	uidMetadataKeys := []string{
 		db.AttributionUIResetMetadataPrefix + project.UID,
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
+		db.DisplacedRelayReceiptKey(project.UID, proof.EventUID),
 		db.RelayResetMetadataPrefix + project.UID,
 		db.RootKeyTransitionMetadataKey(transition),
 	}
 	for _, key := range []string{
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
+		db.DisplacedRelayReceiptKey(project.UID, proof.EventUID),
 		db.RelayResetMetadataPrefix + project.UID,
 	} {
 		quotedKey := "'" + strings.ReplaceAll(key, "'", "''") + "'"

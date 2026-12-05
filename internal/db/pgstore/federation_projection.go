@@ -177,6 +177,9 @@ func (s *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 		if err != nil {
 			return err
 		}
+		if err := db.ClearDisplacedRelayReceipts(ctx, tx, project.UID); err != nil {
+			return err
+		}
 		if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, project.UID); err != nil {
 			return mapSQLError(err, nil)
 		}
@@ -239,6 +242,12 @@ func (s *Store) insertFederationBaselineEventsTx(
 		return db.Event{}, err
 	}
 	for _, issue := range issues {
+		issueClock := boundary
+		if db.RelayStateCapture(ctx) {
+			if err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events WHERE project_id=$1 AND issue_uid=$2 ORDER BY hlc_physical_ms DESC, hlc_counter DESC LIMIT 1`, project.ID, issue.UID).Scan(&issueClock.PhysicalMS, &issueClock.Counter); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return db.Event{}, err
+			}
+		}
 		snapshot, err := federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.Event{}, err
@@ -247,7 +256,7 @@ func (s *Store) insertFederationBaselineEventsTx(
 		if _, err := s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			IssueID: &issue.ID, IssueUID: &issueUID, Type: "issue.snapshot",
-			Actor: actor, Payload: snapshot, HLC: &boundary, CreatedAt: createdAt,
+			Actor: actor, Payload: snapshot, HLC: &issueClock, CreatedAt: createdAt,
 		}); err != nil {
 			return db.Event{}, err
 		}

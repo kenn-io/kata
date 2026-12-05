@@ -2,10 +2,177 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 )
+
+// DisplacedRelayReceiptPrefix retains signed proof displaced by a reused root position.
+const DisplacedRelayReceiptPrefix = "federation.displaced_receipt."
+
+// DisplacedRelayReceiptKey identifies one retained proof on this replica.
+func DisplacedRelayReceiptKey(projectUID, eventUID string) string {
+	return DisplacedRelayReceiptPrefix + projectUID + "." + eventUID
+}
+
+// ClearDisplacedRelayReceipts removes witnesses when a replica leaves or a project retires.
+func ClearDisplacedRelayReceipts(ctx context.Context, tx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, projectUID string) error {
+	prefix := DisplacedRelayReceiptPrefix + projectUID + "."
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, prefix)
+	return err
+}
+
+// DisplacedRelayReceipt keeps creation identity after its receipt is replaced.
+type DisplacedRelayReceipt struct {
+	Receipt   AttributionReceipt `json:"receipt"`
+	Kind      string             `json:"kind"`
+	EntityUID string             `json:"entity_uid"`
+}
+
+// RelayIncomingConflict finds the first changed position in an accepted prefix.
+func RelayIncomingConflict(ctx context.Context, tx *sql.Tx, bindingUID string, batch RelayBatch, epoch, through int64) (int64, error) {
+	var first int64
+	for _, envelope := range batch.Envelopes {
+		var digest string
+		err := tx.QueryRowContext(ctx, `SELECT envelope_digest FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence=$4`, bindingUID, batch.Stream, epoch, envelope.Sequence).Scan(&digest)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if ((err == nil && digest != envelope.Digest) || (errors.Is(err, sql.ErrNoRows) && envelope.Sequence <= through)) && (first == 0 || envelope.Sequence < first) {
+			first = envelope.Sequence
+		}
+		var sequence int64
+		err = tx.QueryRowContext(ctx, `SELECT sequence FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND source_uid=$4 AND sequence<>$5`, bindingUID, batch.Stream, epoch, envelope.SourceUID, envelope.Sequence).Scan(&sequence)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if err == nil && (first == 0 || min(sequence, envelope.Sequence) < first) {
+			first = min(sequence, envelope.Sequence)
+		}
+	}
+	return first, nil
+}
+
+// RewindRelayIncoming clears the changed suffix and rewinds its cursor.
+func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream string, epoch, from int64) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM federation_relay_inbox WHERE binding_uid=$1 AND stream=$2 AND reset_epoch=$3 AND sequence>=$4`, bindingUID, stream, epoch, from); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE federation_relay_cursors SET offered_through=$1,accepted_through=$2 WHERE binding_uid=$3 AND stream=$4 AND reset_epoch=$5`, from-1, from-1, bindingUID, stream, epoch)
+	return err
+}
+
+// DisplacedRelayReceiptAlive checks the event and the entity it created.
+func DisplacedRelayReceiptAlive(ctx context.Context, tx Transaction, witness DisplacedRelayReceipt) (bool, error) {
+	var exists bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e JOIN projects p ON p.id=e.project_id WHERE p.uid=$1 AND e.uid=$2) OR EXISTS(SELECT 1 FROM issues i JOIN projects p ON p.id=i.project_id WHERE p.uid=$1 AND $3='issue' AND i.uid=$4) OR EXISTS(SELECT 1 FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id WHERE p.uid=$1 AND $3='comment' AND c.uid=$4)`, witness.Receipt.ProjectUID, witness.Receipt.EventUID, witness.Kind, witness.EntityUID).Scan(&exists)
+	return exists, err
+}
+
+// RelayReceiptCreationRefs recovers existing creation links for the same signed event.
+func RelayReceiptCreationRefs(ctx context.Context, tx *sql.Tx, receipt AttributionReceipt) ([]EntityProvenance, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT e.kind,e.entity_uid FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE p.project_uid=$1 AND p.event_uid=$2 AND p.content_hash=$3`, receipt.ProjectUID, receipt.EventUID, receipt.ContentHash)
+	if err != nil {
+		return nil, err
+	}
+	var refs []EntityProvenance
+	for rows.Next() {
+		ref := EntityProvenance{ProjectUID: receipt.ProjectUID, EventUID: receipt.EventUID}
+		if err := rows.Scan(&ref.Kind, &ref.EntityUID); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var raw string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return refs, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var witness DisplacedRelayReceipt
+	if err := json.Unmarshal([]byte(raw), &witness); err != nil {
+		return nil, err
+	}
+	if witness.Receipt.ProjectUID == receipt.ProjectUID && witness.Receipt.EventUID == receipt.EventUID && witness.Receipt.ContentHash == receipt.ContentHash && witness.Kind != "" && witness.EntityUID != "" {
+		refs = append(refs, EntityProvenance{ProjectUID: receipt.ProjectUID, EventUID: receipt.EventUID, Kind: witness.Kind, EntityUID: witness.EntityUID})
+	}
+	return refs, nil
+}
+
+// ReplaceRelayReceipts records displaced evidence before removing conflicting receipts.
+func ReplaceRelayReceipts(ctx context.Context, tx *sql.Tx, receipt AttributionReceipt) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT event_uid,receipt FROM federation_event_provenance WHERE project_uid=$1 AND (event_uid=$2 OR (reset_epoch=$3 AND sequence=$4))`, receipt.ProjectUID, receipt.EventUID, receipt.ResetEpoch, receipt.Sequence)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	var removed []DisplacedRelayReceipt
+	for rows.Next() {
+		var eventUID, raw string
+		if err := rows.Scan(&eventUID, &raw); err != nil {
+			return false, err
+		}
+		var old AttributionReceipt
+		if err := json.Unmarshal([]byte(raw), &old); err != nil {
+			return false, err
+		}
+		oldJSON, err := json.Marshal(old)
+		if err != nil {
+			return false, err
+		}
+		incoming, err := json.Marshal(receipt)
+		if err != nil {
+			return false, err
+		}
+		if string(oldJSON) != string(incoming) {
+			removed = append(removed, DisplacedRelayReceipt{Receipt: old})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	for _, witness := range removed {
+		if witness.Receipt.EventUID != receipt.EventUID {
+			err := tx.QueryRowContext(ctx, `SELECT kind,entity_uid FROM federation_entity_provenance WHERE project_uid=$1 AND event_uid=$2`, receipt.ProjectUID, witness.Receipt.EventUID).Scan(&witness.Kind, &witness.EntityUID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return false, err
+			}
+			alive, err := DisplacedRelayReceiptAlive(ctx, tx, witness)
+			if err != nil {
+				return false, err
+			}
+			if alive {
+				raw, err := json.Marshal(witness)
+				if err != nil {
+					return false, err
+				}
+				if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, DisplacedRelayReceiptKey(receipt.ProjectUID, witness.Receipt.EventUID), string(raw)); err != nil {
+					return false, err
+				}
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_event_provenance WHERE project_uid=$1 AND event_uid=$2`, receipt.ProjectUID, witness.Receipt.EventUID); err != nil {
+			return false, err
+		}
+	}
+	return len(removed) > 0, nil
+}
 
 // RelayRetainedReceiptRow is one stored root receipt joined to the event row
 // it attests, as the backend loads it: the raw receipt plus the columns the
@@ -47,6 +214,7 @@ func RelayPostCheckpointHighWater(receipts []AttributionReceipt) (int64, int64) 
 // stored receipt is corrupt and fails with ErrFederationIngestValidation.
 func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID string, known map[string]struct{}, epoch, sequence int64) ([]RelayPostCheckpointCandidate, error) {
 	var candidates []RelayPostCheckpointCandidate
+	omitted := 0
 	for _, row := range rows {
 		var receipt AttributionReceipt
 		if err := json.Unmarshal([]byte(row.Receipt), &receipt, json.RejectUnknownMembers(true)); err != nil {
@@ -58,10 +226,14 @@ func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID st
 		if _, exists := known[receipt.EventUID]; exists {
 			continue
 		}
-		if receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
+		if row.EventID == 0 || receipt.ResetEpoch < epoch || (receipt.ResetEpoch == epoch && receipt.Sequence <= sequence) {
+			omitted++
 			continue
 		}
 		candidates = append(candidates, RelayPostCheckpointCandidate{EventID: row.EventID, Receipt: receipt})
+	}
+	if omitted > 0 {
+		return nil, fmt.Errorf("%w: checkpoint omitted retained receipt history for %d events; sync the original source to restore missing history, then retry with a fresh root checkpoint", ErrFederationResetBlockedByPendingPush, omitted)
 	}
 	return candidates, nil
 }
@@ -96,6 +268,43 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 	candidates, err := RelayPostCheckpointCandidates(rows, projectUID, knownReceipts, checkpointEpoch, checkpointSequence)
 	if err != nil {
 		return nil, err
+	}
+	for _, candidate := range candidates {
+		knownReceipts[candidate.Receipt.EventUID] = struct{}{}
+	}
+	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, DisplacedRelayReceiptPrefix+projectUID+".")
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range witnesses {
+		var witness DisplacedRelayReceipt
+		if err := json.Unmarshal([]byte(raw), &witness, json.RejectUnknownMembers(true)); err != nil {
+			return nil, fmt.Errorf("invalid displaced receipt: %w", err)
+		}
+		receipt := witness.Receipt
+		if receipt.ProjectUID != projectUID {
+			return nil, fmt.Errorf("%w: displaced receipt changes project", ErrFederationIngestValidation)
+		}
+		key, err := p.Backend.RootPin(ctx, projectUID, receipt.KeyID)
+		if err != nil {
+			return nil, err
+		}
+		if key.AuthorityUID != checkpointPin.AuthorityUID {
+			return nil, errors.New("displaced receipt changes checkpoint authority")
+		}
+		if err := VerifyRootReceipt(key, receipt); err != nil {
+			return nil, err
+		}
+		if _, covered := knownReceipts[receipt.EventUID]; covered {
+			continue
+		}
+		alive, err := p.Backend.DisplacedRelayReceiptAlive(ctx, witness)
+		if err != nil {
+			return nil, err
+		}
+		if alive {
+			return nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history; sync the original source to restore missing history, then retry with a fresh root checkpoint", ErrFederationResetBlockedByPendingPush)
+		}
 	}
 	for _, candidate := range candidates {
 		receipt := candidate.Receipt

@@ -48,6 +48,8 @@ func TestRelayResetMetadataScope(t *testing.T) {
 			if backend == "postgres" {
 				query = `INSERT INTO meta(key,value) VALUES($1,$2)`
 			}
+			_, err = store.ExecContext(t.Context(), query, db.DisplacedRelayReceiptKey(selected.UID, "00000000000000000000000006"), "displaced-receipt-canary")
+			require.NoError(t, err)
 			_, err = store.ExecContext(t.Context(), query, "relay_reset."+selected.UID, "selected-local-hop-canary")
 			require.NoError(t, err)
 			_, err = store.ExecContext(t.Context(), query, key, "private-reset-canary")
@@ -80,6 +82,7 @@ func TestRelayResetMetadataScope(t *testing.T) {
 					require.NotContains(t, output.String(), "private-reset-canary")
 					require.NotContains(t, output.String(), key)
 					require.NotContains(t, output.String(), "selected-local-hop-canary")
+					require.NotContains(t, output.String(), "displaced-receipt-canary")
 					require.NotContains(t, output.String(), "selected-pending-intent-canary")
 					require.NotContains(t, output.String(), "private-pending-intent-canary")
 					require.NotContains(t, output.String(), "selected-superseded-canary")
@@ -89,6 +92,7 @@ func TestRelayResetMetadataScope(t *testing.T) {
 			var owner bytes.Buffer
 			require.NoError(t, Export(t.Context(), store, &owner, ExportOptions{}))
 			require.Contains(t, owner.String(), "private-reset-canary")
+			require.Contains(t, owner.String(), "displaced-receipt-canary")
 			require.Contains(t, owner.String(), "selected-pending-intent-canary")
 			require.Contains(t, owner.String(), "private-pending-intent-canary")
 			require.Contains(t, owner.String(), "selected-superseded-canary")

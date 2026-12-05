@@ -102,6 +102,8 @@ type Storage interface {
 	CreateRelayEnrollment(ctx context.Context, p CreateRelayEnrollmentParams) (CreatedFederationEnrollment, error)
 	PendingRelayDeliveries(ctx context.Context, bindingUID, stream string, limit int) ([]RelayEnvelope, error)
 	AckRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, stream string, through int64, digest string) error
+	RelayAcknowledgedThrough(ctx context.Context, bindingUID string, epoch int64, stream string) (int64, error)
+	RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error)
 	// root acceptance proofs, independent of compactable event history
 	RotateRootAuthority(ctx context.Context, transition RootKeyTransition) error
 	RootKeyTransitions(ctx context.Context, projectUID string) ([]RootKeyTransition, error)

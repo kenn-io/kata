@@ -80,6 +80,19 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		if batch.After > result.Through {
 			return fmt.Errorf("%w: relay offer skips the accepted prefix", db.ErrFederationIngestValidation)
 		}
+		if grant.ID == 0 {
+			divergence, err := db.RelayIncomingConflict(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
+			if err != nil {
+				return err
+			}
+			if divergence > 0 {
+				if err := db.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
+					return err
+				}
+				result.Through = divergence - 1
+				result.Digest = ""
+			}
+		}
 		// Folding new ingress must not prune current rows whose replay source
 		// was compacted. Capture the root's existing native baseline first.
 		if batch.Stream == db.RelayStreamEvent && pin.AuthorityUID == d.instanceUID && len(batch.Envelopes) > 0 {
@@ -176,6 +189,11 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err != nil && !errors.Is(err, db.ErrNotFound) {
 					return err
 				}
+				if err == nil && grant.ID == 0 {
+					if err := queueRelayBodyTx(ingressCtx, tx, projectID, projectUID, db.RelayStreamEvent, source.EventUID, source.ContentHash, envelope.Body, d.instanceUID); err != nil {
+						return err
+					}
+				}
 				sourceInserted := false
 				if errors.Is(err, db.ErrNotFound) {
 					if err := cronValidator.Validate(ctx, projectID, source); err != nil {
@@ -221,7 +239,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err := json.Unmarshal(envelope.Body, &receipt, json.RejectUnknownMembers(true)); err != nil {
 					return fmt.Errorf("%w: invalid relay receipt", db.ErrFederationIngestValidation)
 				}
-				if receipt.ProjectUID != projectUID || receipt.EventUID != envelope.SourceUID || receipt.ContentHash != envelope.SourceHash {
+				if receipt.ProjectUID != projectUID || !db.ValidRelayReceiptSourceUID(envelope.SourceUID, receipt) || receipt.ContentHash != envelope.SourceHash {
 					return fmt.Errorf("%w: relay receipt differs from hop commitment", db.ErrFederationIngestValidation)
 				}
 				historical, err := rootPinTx(ctx, tx, projectUID, receipt.KeyID)
@@ -242,8 +260,18 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 						return db.ErrRemoteEventHashMismatch
 					}
 					refs = creation
-				} else if !errors.Is(err, sql.ErrNoRows) {
+				} else if errors.Is(err, sql.ErrNoRows) {
+					refs, err = db.RelayReceiptCreationRefs(ctx, tx, receipt)
+					if err != nil {
+						return err
+					}
+				} else {
 					return err
+				}
+				if grant.ID == 0 {
+					if err := replaceRelayReceiptsTx(ctx, tx, receipt); err != nil {
+						return err
+					}
 				}
 				if err := persistReceiptTx(ingressCtx, tx, receipt, refs, true); err != nil {
 					return err
@@ -444,4 +472,15 @@ func scanIssueIDsByUID(rows *sql.Rows) (map[string]int64, error) {
 		return nil, err
 	}
 	return local, rows.Close()
+}
+
+func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.AttributionReceipt) error {
+	removed, err := db.ReplaceRelayReceipts(ctx, tx, receipt)
+	if err != nil {
+		return err
+	}
+	if removed {
+		return reserveAttributionUIResetTx(ctx, tx, receipt.ProjectUID)
+	}
+	return nil
 }

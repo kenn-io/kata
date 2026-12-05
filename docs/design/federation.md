@@ -423,6 +423,13 @@ projects through the same hub to project the edge locally. Different DNS names
 and IP aliases are deliberately different spoke groups even if they route to
 the same daemon.
 
+### Relay receipt recovery
+
+Relay peers advertise `relay_receipt_revision_v1` when they can receive a
+reissued signed receipt. A peer without it receives `409 unsupported_event_features`
+before an offer containing a revised receipt, and a sender checks the receiver's
+features before pushing one. The receipt stream waits until the peer upgrades.
+
 ## Leases And Write Gates
 
 The root arbitrates leases, while replicas accept ordinary edits locally.

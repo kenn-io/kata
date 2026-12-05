@@ -142,6 +142,7 @@ import type {
   GetProjectFederationPathParameters,
   GetProjectFederationStatusParams,
   GetProjectFederationStatusPathParameters,
+  GetRelayResetParams,
   GetRelayResetPathParameters,
   HealthResponseBody,
   ImportBatchResult,
@@ -4437,15 +4438,31 @@ export type getRelayResetResponseError = getRelayResetResponseDefault & {
 
 export type getRelayResetResponse = getRelayResetResponseSuccess | getRelayResetResponseError
 
-export const getGetRelayResetUrl = ({ projectId }: GetRelayResetPathParameters) => {
-  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/reset`
+export const getGetRelayResetUrl = (
+  { projectId }: GetRelayResetPathParameters,
+  params?: GetRelayResetParams,
+) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0
+    ? `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/reset?${stringifiedParams}`
+    : `/api/v1/projects/${encodeURIComponent(String(projectId))}/federation/relay/reset`
 }
 
 export const getRelayReset = async (
   { projectId }: GetRelayResetPathParameters,
+  params?: GetRelayResetParams,
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<getRelayResetResponse> => {
-  return orvalFetch<getRelayResetResponse>(getGetRelayResetUrl({ projectId }), {
+  return orvalFetch<getRelayResetResponse>(getGetRelayResetUrl({ projectId }, params), {
     ...options,
     method: 'GET',
   })
