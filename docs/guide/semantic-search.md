@@ -68,7 +68,8 @@ The built-in server choice is shared with supported apps on the same computer.
 When another supported app enables it, a SQLite daemon starts indexing on its
 next start unless Kata already has a configured provider. Another app can also
 name an embedding server for Kata to use; a SQLite daemon uses it on its next
-start when the server's app list includes Kata, ahead of the built-in choice.
+start when the server's app list includes Kata and Kata has no provider of its
+own.
 Kata sends it Kit embedding requests at `/embed`, marking tasks as documents
 and searches as queries.
 A provider configured in Kata takes precedence over both. PostgreSQL requires
