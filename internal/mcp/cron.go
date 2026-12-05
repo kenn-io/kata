@@ -53,6 +53,20 @@ func registerCronTools(server *sdkmcp.Server, h toolHandlers) {
 	addCronTool(server, "kata.cron_new_uid", "Generate cron UID", "Generate and retain a UID before the first create or observe call. Creates and reserves nothing; the UID is unbound until creation. Reuse it after a lost response.", nonIdempotent(toolHints(true, false, false)), h.cronNewUID)
 	addCronTool(server, "kata.cron_capabilities", "Read cron capabilities", "Read the selected project's live cron capabilities under the configured daemon authority.", read, h.cronCapabilities)
 	addCronTool(server, "kata.cron_jobs", "List cron jobs", "List native notification and adapter execution definitions. Execution jobs need an external adapter; listing launches no work.", read, h.cronJobs)
+	addCronTool(server, "kata.cron_job_history", "Read cron job history", "Read locally retained job versions and optional exact field diffs.", read, h.cronJobHistory, func(input, output *jsonschema.Schema) {
+		minimum, maximum := float64(1), float64(maximumResultLimit)
+		input.Properties["limit"].Minimum = &minimum
+		input.Properties["limit"].Maximum = &maximum
+		output.Properties["versions"].Items.Properties["definition"] = &jsonschema.Schema{
+			Types: []string{"object", "null"}, AdditionalProperties: &jsonschema.Schema{},
+		}
+		output.Properties["versions"].Items.Properties["changes"] = &jsonschema.Schema{
+			Types: []string{"array", "null"},
+			Items: &jsonschema.Schema{Type: "object", Properties: map[string]*jsonschema.Schema{
+				"op": {Type: "string"}, "path": {Type: "string"}, "before": {}, "after": {},
+			}, Required: []string{"op", "path"}},
+		}
+	})
 	addCronTool(server, "kata.cron_job", "Read cron job", "Read one retained job UID, including its current definition_event_uid and reversible tombstone.", read, h.cronJob)
 	addCronTool(server, "kata.cron_job_inputs", "Resolve cron job inputs", "Read resolved declarations, fixed values, and launch errors for one job.", read, h.cronJobInputs)
 	addCronTool(server, "kata.cron_job_create", "Create cron job", "Create a typed job with a caller-retained UID from kata_cron_new_uid. Native notification jobs use daemon delivery; execution jobs require an external adapter. Retry retains UID and daemon conflicts.", toolHints(false, false, false), h.cronJobCreate)
@@ -149,8 +163,11 @@ var cronInputMarshalers = json.WithMarshalers(json.MarshalFunc(func(input genera
 // addCronTool retains original JSON bytes across validation. The SDK's generic
 // typed adapter re-marshals a float64 validation copy and rounds opaque options
 // and exact int64 evidence. Validate separately, then decode the original.
-func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out]) {
+func addCronTool[In, Out any](server *sdkmcp.Server, name, title, description string, hints *sdkmcp.ToolAnnotations, handler sdkmcp.ToolHandlerFor[In, Out], customize ...func(*jsonschema.Schema, *jsonschema.Schema)) {
 	inputSchema, outputSchema := inputSchemaFor[In](name), cronOutputSchema[Out](name)
+	for _, apply := range customize {
+		apply(inputSchema, outputSchema)
+	}
 	// Generated response pointers infer a nullable root. MCP requires an
 	// object outputSchema; handler failures return IsError instead.
 	if len(outputSchema.Types) == 2 && slices.Contains(outputSchema.Types, "object") && slices.Contains(outputSchema.Types, "null") {

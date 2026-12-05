@@ -67,7 +67,7 @@ func portableKey(value string) bool {
 
 // Validate checks the portable job contract without granting execution.
 func (j JobDefinition) Validate() error {
-	if j.Version != 1 {
+	if !j.SupportedVersion() {
 		return invalid("unsupported job version")
 	}
 	if j.Kind != "job" {
@@ -195,7 +195,7 @@ func validRecipient(value string) bool {
 
 // Validate checks step identities, ordering and bounded retry settings.
 func (f WorkflowDefinition) Validate() error {
-	if f.Version != 1 {
+	if !f.SupportedVersion() {
 		return invalid("unsupported workflow version")
 	}
 	if len(f.Steps) == 0 {

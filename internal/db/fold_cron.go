@@ -79,6 +79,16 @@ func (p *FoldProjection) cronDefinitionAuthor(key string, event FoldEvent, defin
 }
 
 func parseCronDefinitionEvent(e FoldEvent) (CronDefinitionEvent, CronDefinition, error) {
+	return parseCronDefinitionEnvelope(e, true)
+}
+
+// History preserves retained envelope fields without reapplying current
+// authoring rules; identity and clock checks still place it in fold order.
+func parseCronDefinitionEventForHistory(e FoldEvent) (CronDefinitionEvent, CronDefinition, error) {
+	return parseCronDefinitionEnvelope(e, false)
+}
+
+func parseCronDefinitionEnvelope(e FoldEvent, applyRules bool) (CronDefinitionEvent, CronDefinition, error) {
 	var in CronDefinitionEvent
 	if err := json.Unmarshal(e.Payload, &in, json.RejectUnknownMembers(true)); err != nil {
 		return in, CronDefinition{}, err
@@ -95,8 +105,17 @@ func parseCronDefinitionEvent(e FoldEvent) (CronDefinitionEvent, CronDefinition,
 		return in, CronDefinition{}, fmt.Errorf("definition edit cannot override envelope clock")
 	}
 	value := CronDefinition{ID: 1, ProjectID: 1, UID: in.UID, Name: in.Name, Author: in.Author, DefinitionEventUID: winner, DefinitionHLC: clock, Revision: 1, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt, DeletedAt: in.DeletedAt}
-	if err := validateCronDefinition(value); err != nil {
-		return in, value, err
+	if applyRules {
+		if err := validateCronDefinition(value); err != nil {
+			return in, value, err
+		}
+	} else {
+		if !cronUID(in.UID) || !cronUID(winner) {
+			return in, value, fmt.Errorf("invalid cron history identity")
+		}
+		if err := clock.Validate(); err != nil {
+			return in, value, err
+		}
 	}
 	if !cronUID(in.ProjectUID) || (e.ProjectUID != "" && in.ProjectUID != e.ProjectUID) {
 		return in, value, fmt.Errorf("cron project identity mismatch")
