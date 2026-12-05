@@ -991,7 +991,10 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 				return store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, cp.Manifest, cp.Snapshot, cp.Translation)
 			}
 			require.ErrorIs(t, install(sibling.store, older), db.ErrFederationResetBlockedByPendingPush)
-			require.ErrorIs(t, install(sibling.store, checkpoint), db.ErrFederationResetBlockedByPendingPush)
+			err = install(sibling.store, checkpoint)
+			require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
+			require.ErrorContains(t, err, "sync the original source")
+			require.ErrorContains(t, err, "retry with a fresh root checkpoint")
 			for _, issue := range []db.Issue{first, second} {
 				_, err := sibling.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)

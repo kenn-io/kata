@@ -61,6 +61,8 @@ func TestRelayPostCheckpointCandidates(t *testing.T) {
 	_, err := db.RelayPostCheckpointCandidates(rows, projectUID, known, 2, 1)
 	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
 	require.ErrorContains(t, err, "checkpoint omitted retained receipt history")
+	require.ErrorContains(t, err, "sync the original source")
+	require.ErrorContains(t, err, "retry with a fresh root checkpoint")
 	candidates, err := db.RelayPostCheckpointCandidates(append(rows[:1], rows[2:]...), projectUID, known, 2, 1)
 	require.NoError(t, err)
 	require.Len(t, candidates, 2)

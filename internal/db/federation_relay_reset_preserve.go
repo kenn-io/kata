@@ -233,7 +233,7 @@ func RelayPostCheckpointCandidates(rows []RelayRetainedReceiptRow, projectUID st
 		candidates = append(candidates, RelayPostCheckpointCandidate{EventID: row.EventID, Receipt: receipt})
 	}
 	if omitted > 0 {
-		return nil, fmt.Errorf("%w: checkpoint omitted retained receipt history for %d events", ErrFederationResetBlockedByPendingPush, omitted)
+		return nil, fmt.Errorf("%w: checkpoint omitted retained receipt history for %d events; sync the original source to restore missing history, then retry with a fresh root checkpoint", ErrFederationResetBlockedByPendingPush, omitted)
 	}
 	return candidates, nil
 }
@@ -303,7 +303,7 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 			return nil, err
 		}
 		if alive {
-			return nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history", ErrFederationResetBlockedByPendingPush)
+			return nil, fmt.Errorf("%w: checkpoint omitted displaced receipt history; sync the original source to restore missing history, then retry with a fresh root checkpoint", ErrFederationResetBlockedByPendingPush)
 		}
 	}
 	for _, candidate := range candidates {
