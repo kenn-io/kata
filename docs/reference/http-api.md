@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-01
+last_edited: 2026-12-05
 ---
 
 # HTTP API schema
@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.90.0` | Adds `GET /api/v1/projects/{project_id}/notifications/actor` so project readers can resolve the effective notification actor for a project. |
 | `0.89.0` | Adds `GET /projects/{project_id}/cron/runs/stats` for bounded retained-run statistics. |
 | `0.88.0` | Import GitHub issues from the browser. |
 | `0.86.0` | Read locally retained cron job and workflow definition history. |
