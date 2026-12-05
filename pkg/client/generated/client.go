@@ -6250,10 +6250,15 @@ func (c *Client) OfferRelayDeliveries(ctx context.Context, options *OfferRelayDe
 
 func (c *Client) GetRelayReset(ctx context.Context, options *GetRelayResetRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetRelayResetResponse, error) {
 	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"epoch": {Style: "form", Explode: &[]bool{false}[0]},
+	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/federation/relay/reset",
-		Method:     "GET",
-		Options:    options,
+		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/federation/relay/reset",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)

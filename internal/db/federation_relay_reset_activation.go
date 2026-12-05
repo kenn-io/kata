@@ -58,6 +58,9 @@ func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant Federa
 	if err := json.Unmarshal([]byte(raw), &checkpoint, json.RejectUnknownMembers(true)); err != nil {
 		return grant, err
 	}
+	if checkpoint.Translation.Authority.Epoch != requested {
+		return grant, ErrFederationIngestValidation
+	}
 	pin, err := p.Backend.RootPin(ctx, projectUID, checkpoint.Manifest.KeyID)
 	if err != nil {
 		return grant, err

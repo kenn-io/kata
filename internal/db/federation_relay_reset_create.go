@@ -63,6 +63,9 @@ type relayResetCreate struct {
 // remains live. A relay that is not the root forwards its installed
 // checkpoint instead.
 func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, signer RootAttributionSigner) (RelayResetCheckpoint, error) {
+	requestedEpoch := RelayRequestedEpoch(ctx)
+	// A reset prepares the requested epoch; grant lookup must not activate it.
+	ctx = WithRelayRequestedEpoch(ctx, 0)
 	grant, err := p.Backend.RelayGrant(ctx, bindingUID, "pull")
 	if err != nil {
 		return RelayResetCheckpoint{}, err
@@ -94,14 +97,14 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		if err != nil {
 			return RelayResetCheckpoint{}, err
 		}
-		if !refresh {
+		if !refresh && !(requestedEpoch == grant.RelayResetEpoch+1 && result.Translation.Authority.Epoch == grant.RelayResetEpoch && pin.AuthorityUID == p.InstanceUID) {
 			return p.AuthorizeCheckpointDownload(ctx, bindingUID, result)
 		}
 	}
 	if pin.AuthorityUID == p.InstanceUID {
 		// An authoritative root can snapshot its current state and carry
 		// every retained delivery into the activated checkpoint epoch.
-		return p.captureRootCheckpoint(ctx, create, signer)
+		return p.captureRootCheckpoint(ctx, create, signer, requestedEpoch)
 	}
 	// A relay hop forwards only what the root already owns. The same per-row
 	// rule as installation applies, whether this is the first forward or a
@@ -164,7 +167,7 @@ func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relay
 
 // captureRootCheckpoint writes the current-state records, serializes the
 // project's portable history and signs the checkpoint for the enrollment.
-func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create relayResetCreate, signer RootAttributionSigner) (RelayResetCheckpoint, error) {
+func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create relayResetCreate, signer RootAttributionSigner, requestedEpoch int64) (RelayResetCheckpoint, error) {
 	grant, project, pin := create.grant, create.project, create.pin
 	// Existing baseline events advance the same durable HLC as later root writes.
 	// Snapshot labels remain state; only the original signed creation references
@@ -252,8 +255,12 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	if err != nil {
 		return RelayResetCheckpoint{}, err
 	}
-	if err := p.Backend.PutMeta(ctx, RelayResetSupersededMetadataKey(project.UID, create.bindingUID), string(raw)); err != nil {
-		return RelayResetCheckpoint{}, err
+	// A peer already in this epoch will not install this checkpoint, so its
+	// outstanding deliveries must follow activation instead of being hidden.
+	if requestedEpoch != newEpoch {
+		if err := p.Backend.PutMeta(ctx, RelayResetSupersededMetadataKey(project.UID, create.bindingUID), string(raw)); err != nil {
+			return RelayResetCheckpoint{}, err
+		}
 	}
 	grant.RelayResetEpoch = newEpoch
 	if err := p.Backend.SeedRelayArtifactManifests(ctx, grant, project.UID); err != nil {

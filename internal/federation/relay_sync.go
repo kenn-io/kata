@@ -113,7 +113,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := syncRelayPreviousEpoch(ctx, store, binding, remoteProjectID, client, handshake.ResetEpoch, validateLease, turn); err != nil || turn.remaining {
 			return err
 		}
-		if err := recoverRelayRootEpoch(ctx, store, c, remoteProjectID, client, validateLease); err != nil {
+		if err := recoverRelayRootEpoch(ctx, store, binding, remoteProjectID, client, validateLease); err != nil {
 			return err
 		}
 		return syncRelayStreams(ctx, store, binding, remoteProjectID, client, onPulledEvents, validateLease, turn)
@@ -139,7 +139,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
 		}
-		checkpoint, err := client.RelayReset(ctx, remoteProjectID)
+		checkpoint, err := client.RelayReset(ctx, remoteProjectID, 0)
 		if err != nil {
 			return err
 		}
@@ -167,7 +167,8 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 // Activate the retained checkpoint before asking for a replacement. A reset
 // request can refresh a checkpoint after new root writes, which would discard
 // deliveries owed to the already-installed snapshot.
-func recoverRelayRootEpoch(ctx context.Context, store db.Storage, c *db.RelayBindingConfig, remoteProjectID int64, client *Client, validateLease func(context.Context) error) error {
+func recoverRelayRootEpoch(ctx context.Context, store db.Storage, binding db.FederationBinding, remoteProjectID int64, client *Client, validateLease func(context.Context) error) error {
+	c := binding.RelayConfig
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 		return err
 	}
@@ -177,12 +178,20 @@ func recoverRelayRootEpoch(ctx context.Context, store db.Storage, c *db.RelayBin
 		if !ok || status.StatusCode != http.StatusBadRequest {
 			return err
 		}
-		checkpoint, resetErr := client.RelayReset(ctx, remoteProjectID)
+		checkpoint, resetErr := client.RelayReset(ctx, remoteProjectID, c.ResetEpoch)
 		if resetErr != nil {
 			return resetErr
 		}
-		if checkpoint.Translation.Authority.Epoch != c.ResetEpoch {
-			return errors.New("relay reset differs from installed epoch")
+		pin, err := store.RootAuthority(ctx, binding.HubProjectUID)
+		if err != nil {
+			return err
+		}
+		if err := db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot); err != nil {
+			return err
+		}
+		authority := db.RelayHopAuthority{BindingUID: c.BindingUID, ProjectUID: binding.HubProjectUID, AuthorityUID: c.AuthorityUID, SenderInstanceUID: c.UpstreamInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: c.ResetEpoch}
+		if err := db.ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
+			return err
 		}
 	}
 	if err := validateFederationRunnerLease(ctx, validateLease); err != nil {

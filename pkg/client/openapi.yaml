@@ -10756,6 +10756,13 @@ paths:
           name: Authorization
           schema:
             type: string
+        - explode: false
+          in: query
+          name: epoch
+          schema:
+            format: int64
+            minimum: 0
+            type: integer
       responses:
         "200":
           content:

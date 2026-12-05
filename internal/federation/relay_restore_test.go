@@ -315,6 +315,7 @@ func TestRelayRootRestoreBeforePurgeCheckpoint(t *testing.T) {
 			require.NoError(t, err)
 			records := collectPreparedRelayBackupRecords(t, root.store)
 			syncRelayMatrixNode(t, relay)
+			installedCheckpoint := relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID)
 			first, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
 			require.NoError(t, err)
 			syncRelayMatrixNode(t, relay)
@@ -322,6 +323,8 @@ func TestRelayRootRestoreBeforePurgeCheckpoint(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.store = restored
 			root.serve(t)
+			rootOnly, _, err := restored.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Root edit after restore", Author: root.account})
+			require.NoError(t, err)
 			later, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Queued edit", Author: relay.account})
 			require.NoError(t, err)
 			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
@@ -334,8 +337,70 @@ func TestRelayRootRestoreBeforePurgeCheckpoint(t *testing.T) {
 				_, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 				require.NoError(t, err)
 			}
+			_, err = relay.store.IssueByUID(ctx, rootOnly.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, installedCheckpoint, relayRestoreMeta(t, relay.store, db.RelayResetMetadataPrefix+root.project.UID))
+			_, err = relay.store.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
+			require.ErrorIs(t, err, db.ErrNotFound)
+			quarantines, err := relay.store.ActiveFederationQuarantinesByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.Empty(t, quarantines)
+			for _, issue := range []db.Issue{first, later, rootOnly} {
+				count := 0
+				for event, err := range relay.store.ExportEvents(ctx, db.ExportFilter{ProjectID: &relay.project.ID}) {
+					require.NoError(t, err)
+					if event.Type == "issue.created" && event.IssueUID != nil && *event.IssueUID == issue.UID {
+						count++
+					}
+				}
+				require.Equal(t, 1, count)
+			}
 			_, err = restored.IssueByUID(ctx, purged.UID, db.IncludeDeletedYes)
 			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
+}
+
+func TestRelayRootRestoreActivatedPriorCheckpoint(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := newRecoveryRoot(t, backend)
+			relay := newRelayMatrixNode(t, backend, "relay-member")
+			enrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			syncRelayMatrixNode(t, relay)
+			purge := func(title string) {
+				issue, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: title, Author: relay.account})
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+				current, err := root.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
+				require.NoError(t, err)
+				_, err = root.store.PurgeIssue(ctx, current.ID, "admin", nil)
+				require.NoError(t, err)
+				syncRelayMatrixNode(t, relay)
+			}
+			purge("First purge")
+			records := collectPreparedRelayBackupRecords(t, root.store)
+			purge("Second purge")
+			first, _, err := relay.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.project.ID, Title: "Acknowledged edit", Author: relay.account})
+			require.NoError(t, err)
+			syncRelayMatrixNode(t, relay)
+			restored := newRelayBackupRestoreStore(t, backend)
+			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
+			root.store = restored
+			root.serve(t)
+			rootEdit, _, err := restored.CreateIssue(db.WithRootAttribution(ctx, root.signer, root.account), db.CreateIssueParams{ProjectID: root.project.ID, Title: "Root edit", Author: root.account})
+			require.NoError(t, err)
+			binding, err := relay.store.FederationBindingByProject(ctx, relay.project.ID)
+			require.NoError(t, err)
+			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.store, binding, relay.credential), "root hub lost")
+			for range 3 {
+				syncRelayMatrixNode(t, relay)
+			}
+			_, err = restored.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = relay.store.IssueByUID(ctx, rootEdit.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
 		})
 	}
 }
