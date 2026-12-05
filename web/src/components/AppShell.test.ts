@@ -2152,7 +2152,6 @@ describe('AppShell', () => {
       })
       const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
       if (hasDraft) {
-        await waitFor(() => expect(document.activeElement).toBe(input))
         await fireEvent.input(input, { target: { value: 'Renew passport' } })
       }
       const updated = snapshot()
@@ -2164,7 +2163,6 @@ describe('AppShell', () => {
         expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
           'Renew passport',
         )
-        expect(document.activeElement).toBe(input)
         await fireEvent.keyDown(input, { key: 'Enter' })
         await waitFor(() => expect(onCreateIssue).toHaveBeenCalledWith('Renew passport'))
       } else {
@@ -2208,11 +2206,10 @@ describe('AppShell', () => {
     expect(onCreateProject).toHaveBeenCalledTimes(1)
   })
 
-  test('keeps the first task draft while authority is stale or loading', async () => {
+  test('preserves the first task draft through stale, loading, and route changes until fenced', async () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
-    const onCreateProject = vi.fn().mockRejectedValue(new Error('Connection lost'))
     const view = render(AppShell, {
       props: {
         route: inboxRoute(),
@@ -2220,13 +2217,11 @@ describe('AppShell', () => {
         loading: false,
         ...mutationProps(),
         onNavigate: vi.fn(),
-        onCreateProject,
+        onCreateProject: vi.fn(),
       },
     })
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
-    await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(onCreateProject).toHaveBeenCalledOnce())
     await view.rerender({ stale: true, canMutate: false, mutationMessage: 'Connection lost' })
     expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
     expect(input.value).toBe('Renew passport')

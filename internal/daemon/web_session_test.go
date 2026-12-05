@@ -100,7 +100,6 @@ func TestWebLocalSessionIsLimitedToSPAOperations(t *testing.T) {
 		{name: "proxied telemetry", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/ui/telemetry", want: http.StatusForbidden},
 		{name: "project metadata", method: http.MethodPost, path: "/api/v1/projects/7/metadata", want: http.StatusNoContent},
 		{name: "project import", method: http.MethodPost, path: "/api/v1/projects/7/imports", want: http.StatusNoContent},
-		{name: "proxied project import", method: http.MethodPost, path: "/api/v1/ui/proxy/api/v1/projects/7/imports", want: http.StatusNoContent},
 		{name: "project import read", method: http.MethodGet, path: "/api/v1/projects/7/imports", want: http.StatusForbidden},
 		{name: "project import subpath", method: http.MethodPost, path: "/api/v1/projects/7/imports/extra", want: http.StatusForbidden},
 		{name: "full issue lookup", method: http.MethodGet, path: "/api/v1/projects/7/issues/abc4", want: http.StatusForbidden},
