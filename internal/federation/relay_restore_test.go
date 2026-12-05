@@ -408,11 +408,10 @@ func TestRelayRewindKeepsUnlinkWithMissingForeignTarget(t *testing.T) {
 			require.NoError(t, err)
 			_, err = root.store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: otherProject.ID, Role: db.FederationRoleHub, HubProjectID: otherProject.ID, HubProjectUID: otherProject.UID, Enabled: true})
 			require.NoError(t, err)
-			otherRoot := *root
-			otherRoot.project = otherProject
-			otherRelay := *relay
-			enrollRelayMatrixReplica(t, &otherRoot, &otherRelay, "other-replica", true)
-			syncRelayMatrixNode(t, &otherRelay)
+			otherRoot := &relayMatrixNode{http: root.http, userToken: root.userToken, project: otherProject}
+			otherRelay := &relayMatrixNode{store: relay.store, account: relay.account, credentials: relay.credentials}
+			enrollRelayMatrixReplica(t, otherRoot, otherRelay, "other-replica", true)
+			syncRelayMatrixNode(t, otherRelay)
 			rootCtx := db.WithRootAttribution(ctx, root.signer, root.account)
 			first, _, err := root.store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.project.ID, Title: "First issue", Author: root.account})
 			require.NoError(t, err)
@@ -420,7 +419,7 @@ func TestRelayRewindKeepsUnlinkWithMissingForeignTarget(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = root.store.CreateLinkAndEvent(rootCtx, db.CreateLinkParams{FromIssueID: first.ID, ToIssueID: other.ID, Type: "blocks", Author: root.account}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: first.ID, Actor: root.account, FromUID: first.UID, ToUID: other.UID, FromShortID: first.ShortID, ToShortID: other.ShortID})
 			require.NoError(t, err)
-			syncRelayMatrixNode(t, &otherRelay)
+			syncRelayMatrixNode(t, otherRelay)
 			syncRelayMatrixNode(t, relay)
 			localFirst, err := relay.store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
