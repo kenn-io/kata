@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import {
     Button,
@@ -18,8 +18,10 @@
   import LayoutPanelTopIcon from '@lucide/svelte/icons/layout-panel-top'
   import MenuIcon from '@lucide/svelte/icons/menu'
   import PlusIcon from '@lucide/svelte/icons/plus'
+  import ListIcon from '@lucide/svelte/icons/list'
 
   import type { TokenOut, UIIssueReference } from '../lib/api/generated'
+  import { loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
   import {
@@ -596,6 +598,8 @@
   })
 
   let firstDraft = $state('')
+  const firstDraftSession = loadSessionCredentials()?.session ?? ''
+  let firstDraftKey: string | undefined
   let workspaceEmpty = $derived(
     snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
   )
@@ -618,8 +622,22 @@
   let lastFirstDraftFence: number | undefined
   $effect(() => {
     const generation = draftFenceGeneration
-    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) firstDraft = ''
+    const key = `kata.web.first-task.${JSON.stringify([firstDraftSession, activeDaemonID ?? 'direct'])}`
+    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) {
+      if (firstDraftKey) sessionStorage.removeItem(firstDraftKey)
+      firstDraft = ''
+    } else if (firstDraftKey !== key) {
+      firstDraft = sessionStorage.getItem(key) ?? ''
+    }
+    firstDraftKey = key
     lastFirstDraftFence = generation
+  })
+  $effect(() => {
+    const draft = firstDraft
+    const key = untrack(() => firstDraftKey)
+    if (!key) return
+    if (draft) sessionStorage.setItem(key, draft)
+    else sessionStorage.removeItem(key)
   })
 
   async function writeFirstTask(title: string): Promise<void> {
@@ -805,11 +823,14 @@
 
 {#snippet firstTask()}
   <EmptyState
-    title={workspaceEmpty ? 'Write your first task' : ''}
+    title={workspaceEmpty ? 'Your Inbox is empty' : ''}
     align="top"
     class={workspaceEmpty ? 'no-projects first-run workspace-empty' : 'no-projects first-run'}
   >
     <div class="first-run-actions">
+      {#if workspaceEmpty}<p class="first-run-description">
+          Write a task and press Enter. You can sort it into a project later.
+        </p>{/if}
       <QuickCapture
         open
         inline
@@ -821,13 +842,21 @@
         onSubmit={writeFirstTask}
       />
       {#if workspaceEmpty}
-        <Button
-          size="sm"
-          label="Show me around"
-          disabled={mutationPending || loading || writeBlockedReason !== undefined}
-          onclick={() => void onShowAround()}
-        />
-        <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
+        <div class="first-run-options">
+          <div class="first-run-option">
+            <ListIcon size={16} />
+            <div class="first-run-option-copy">
+              <div>Show me around</div>
+              <span>Adds a short Getting started project you can work through</span>
+            </div>
+            <Button
+              size="sm"
+              label="Add"
+              disabled={mutationPending || loading || writeBlockedReason !== undefined}
+              onclick={() => void onShowAround()}
+            />
+          </div>
+        </div>
       {/if}
     </div>
   </EmptyState>
@@ -1291,11 +1320,18 @@
   }
   :global(.first-run .kit-empty-state__actions) {
     width: 100%;
+    margin-top: 0;
+  }
+  :global(.first-run.workspace-empty) {
+    padding-top: 32px;
   }
   :global(.first-run.workspace-empty .kit-empty-state__title) {
-    width: min(480px, 100%);
+    width: min(620px, 100%);
     max-width: none;
     text-align: left;
+    color: var(--text-primary);
+    font-size: 18px;
+    line-height: 1.3;
   }
   :global(.first-run:not(.workspace-empty)) {
     padding: 8px 12px;
@@ -1309,7 +1345,34 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-    width: min(480px, 100%);
+    width: min(620px, 100%);
+  }
+  .first-run-description {
+    margin: 0 0 8px;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
+  }
+  .first-run-options {
+    width: 100%;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    margin-top: 6px;
+  }
+  .first-run-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    color: var(--text-secondary);
+  }
+  .first-run-option-copy {
+    flex: 1;
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    text-align: left;
+  }
+  .first-run-option-copy span {
+    color: var(--text-secondary);
   }
   .first-run-actions :global(.capture) {
     width: 100%;

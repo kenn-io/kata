@@ -105,12 +105,13 @@
   >
     <label
       >{#if !inline}Title{/if}
+      {#if inline}<PlusIcon size={16} class="capture-plus" />{/if}
       <input
         bind:this={input}
         class="capture-input"
         type="text"
         aria-label="Quick capture"
-        placeholder={inline ? 'Renew passport' : 'Task title'}
+        placeholder={inline ? 'Add a task…' : 'Task title'}
         bind:value={title}
         onkeydown={handleKeydown}
         disabled={pending || disabled}
@@ -167,6 +168,20 @@
 
   .capture.inline label {
     display: block;
+    position: relative;
+  }
+
+  .capture.inline :global(.capture-plus) {
+    position: absolute;
+    left: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-secondary);
+    pointer-events: none;
+  }
+  .capture.inline .capture-input {
+    height: 44px;
+    padding-left: 40px;
   }
 
   .capture-input {

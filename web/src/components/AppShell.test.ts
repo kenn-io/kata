@@ -7,6 +7,7 @@ vi.mock('../lib/kata/projection', async (importOriginal) => {
 })
 
 import { setGeneratedFetch } from '../lib/api/client'
+import { clearSessionCredentials, sessionStorageKey } from '../lib/auth/session'
 import { normalizeKataUISnapshot } from '../lib/kata/projection'
 import type { MutationContext, MutationResult } from '../lib/mutations/controller'
 import type { KataRoute, SettingsSection, ShareableFilters } from '../lib/router'
@@ -49,6 +50,7 @@ function syncedProjectFetch(
 describe('AppShell', () => {
   afterEach(() => {
     cleanup()
+    sessionStorage.clear()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     vi.useRealTimers()
@@ -2226,9 +2228,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
     expect(input.value).toBe('Renew passport')
     expect(input.disabled).toBe(true)
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Show me around' }).disabled).toBe(
-      true,
-    )
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
     await view.rerender({ stale: false, loading: true })
     expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBe(input)
     expect(input.value).toBe('Renew passport')
@@ -2250,6 +2250,70 @@ describe('AppShell', () => {
     await view.rerender({ draftFenceGeneration: 1 })
     await view.rerender({ route: inboxRoute() })
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+  })
+
+  test('restores a first task after remount and clears it after submission', async () => {
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+      onCreateIssue: vi.fn(async () => {}),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+    const second = render(AppShell, { props })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    expect(input.value).toBe('Renew passport')
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(input.value).toBe(''))
+    second.unmount()
+    render(AppShell, { props })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+  })
+
+  test('separates first task drafts by server and clears them on credential invalidation', async () => {
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'one', csrf: 'csrf' }))
+    const empty = snapshot()
+    empty.catalog = []
+    empty.collection = []
+    const props = {
+      route: inboxRoute(),
+      snapshot: empty,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const view = render(AppShell, { props: { ...props, activeDaemonID: 'one' } })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'First server' },
+    })
+    await view.rerender({ activeDaemonID: 'two' })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Second server' },
+    })
+    await view.rerender({ activeDaemonID: 'one' })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'First server',
+    )
+    view.unmount()
+    clearSessionCredentials()
+    sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'two', csrf: 'csrf' }))
+    render(AppShell, { props: { ...props, activeDaemonID: 'one' } })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+    expect(
+      Object.keys(sessionStorage).filter((key) => key.startsWith('kata.web.first-task.')),
+    ).toHaveLength(0)
   })
 
   test.each(['readOnly', 'writable', 'scoped'])(
@@ -2300,8 +2364,8 @@ describe('AppShell', () => {
       },
     })
     expect(screen.getByRole('textbox', { name: 'Quick capture' })).toBeTruthy()
-    expect(screen.queryByText('Write your first task')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Show me around' })).toBeNull()
+    expect(screen.queryByText('Your Inbox is empty')).toBeNull()
+    expect(screen.queryByText('Show me around')).toBeNull()
     expect(screen.getByText('No tasks')).toBeTruthy()
   })
 
