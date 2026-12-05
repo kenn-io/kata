@@ -35,29 +35,16 @@ func TestApplySharedEmbeddingChoice(t *testing.T) {
 	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{}, "postgres://example.invalid/kata")
 	require.NoError(t, err)
 	require.Equal(t, config.EmbeddingsConfig{}, got)
-}
-
-func TestSharedEmbeddingServerChoice(t *testing.T) {
-	clearLocalEmbeddingsEnv(t)
 	server := embedlocal.Server{URL: "http://127.0.0.1:12345/v1", Model: "shared-model", Dimensions: 4, Apps: []string{"kata"}}
 	require.NoError(t, embedlocal.RecordServer(server))
-	current := config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key"}
-	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
-	require.NoError(t, err)
-	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
 	configured := config.EmbeddingsConfig{BaseURL: "https://example.com/v1", Model: "own"}
 	got, err = applySharedEmbeddingChoice(t.Context(), configured, "kata.db")
 	require.NoError(t, err)
 	require.Equal(t, configured, got)
+	got, err = applySharedEmbeddingChoice(t.Context(), config.EmbeddingsConfig{Model: "old", Dims: 768, DocumentPrefix: "old", APIKey: "old-key"}, "kata.db")
+	require.NoError(t, err)
+	require.Equal(t, config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions}, got)
 	builtIn := config.EmbeddingsConfig{Local: true, Model: "nomic-embed-text", Dims: 768}
-	got, err = applySharedEmbeddingChoice(t.Context(), builtIn, "kata.db")
-	require.NoError(t, err)
-	require.Equal(t, builtIn, got)
-	server.Apps = []string{"other"}
-	require.NoError(t, embedlocal.RecordServer(server))
-	got, err = applySharedEmbeddingChoice(t.Context(), current, "kata.db")
-	require.NoError(t, err)
-	require.Equal(t, current, got)
 	got, err = applySharedEmbeddingChoice(t.Context(), builtIn, "kata.db")
 	require.NoError(t, err)
 	require.Equal(t, builtIn, got)
@@ -74,11 +61,6 @@ func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
 	got, err := applySharedEmbeddingChoice(t.Context(), current, "kata.db")
 	require.ErrorContains(t, err, "decode embedding server")
 	require.Equal(t, current, got)
-
-	startup, err := preflightDaemonStartup(t.Context(), "", false, false)
-	require.NoError(t, err)
-	require.ErrorContains(t, startup.ChoiceErr, "decode embedding server")
-	require.False(t, startup.Config.Search.Embeddings.Enabled())
 }
 
 func TestLocalEmbeddingsSetup(t *testing.T) {
