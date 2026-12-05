@@ -161,7 +161,10 @@
     const post = posts
     let next: LocalEmbeddingsStatus | undefined
     try {
-      const response = await getLocalEmbeddings({ include_provider_details: false }, { signal: readSignal })
+      const response = await getLocalEmbeddings(
+        { include_provider_details: false },
+        { signal: readSignal },
+      )
       if (!readSignal.aborted && response.status === 200) next = response.data
     } catch {
       // Keep polling while setup is under way.
