@@ -14,7 +14,10 @@ test('Settings keeps status colors, spacing, and title alignment consistent', as
   kata,
 }) => {
   let current = off as Record<string, unknown>
-  await page.route('**/api/v1/embeddings/local', (route) => route.fulfill({ json: current }))
+  await page.route(
+    (url) => url.pathname.endsWith('/api/v1/embeddings/local'),
+    (route) => route.fulfill({ json: current }),
+  )
   await kata.launch(page)
   const colors: Array<{ color: string; background: string }> = []
   const positions: number[] = []
