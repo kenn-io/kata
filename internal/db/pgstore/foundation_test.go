@@ -565,9 +565,6 @@ func TestOpenWithConfigIsolatesAndValidatesSchema(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, stale.Close())
-	_, err = admin.ExecContext(ctx,
-		``)
-	require.NoError(t, err)
 	stampSchemaVersion(ctx, t, admin, "stale_store", "999")
 	_, err = pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
 		Schema:      "stale_store",

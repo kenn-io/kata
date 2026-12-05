@@ -28,20 +28,20 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 }
 
 // stampSchemaVersion marks schema as at version. Below 59 it first returns
-// cron_runs to its schema 56 shape (the status constraint a fresh schema no
+// cron_runs to its shape before schema 59 (the status constraint a fresh schema no
 // longer has, and no skipped-run index), so a fixture cannot leave a newer
 // shape behind an older stamp. Every fixture that downgrades a schema stamps
 // through here. The cron_runs step is skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
 	if n, err := strconv.Atoi(version); err != nil || n < 59 {
-		restoreCronRunsSchema56(ctx, t, admin, schema)
+		restoreCronRunsBefore59(ctx, t, admin, schema)
 	}
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`UPDATE %s.meta SET value=$1 WHERE key='schema_version'`, schema), version) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 
-func restoreCronRunsSchema56(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+func restoreCronRunsBefore59(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
 	t.Helper()
 	var present bool
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT to_regclass(quote_ident($1)||'.cron_runs') IS NOT NULL`, schema).Scan(&present))
