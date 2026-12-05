@@ -1,4 +1,17 @@
+import type { Page } from '@playwright/test'
+
 import { expect, test } from './fixtures'
+
+async function resolvedColor(page: Page, value: string): Promise<string> {
+  return page.locator('body').evaluate((body, value) => {
+    const probe = document.createElement('span')
+    probe.style.backgroundColor = value
+    body.appendChild(probe)
+    const color = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    return color
+  }, value)
+}
 
 test('standalone and quiet dark modes use shared colors', async ({ page, kata }) => {
   for (const theme of ['standalone', 'quiet'] as const) {
@@ -17,7 +30,10 @@ test('standalone and quiet dark modes use shared colors', async ({ page, kata })
     await expect(page.locator('.kata-sidebar')).toHaveCSS('background-color', 'rgb(12, 13, 16)')
     await expect(page.locator('.list-column')).toHaveCSS('background-color', 'rgb(20, 21, 26)')
     const selected = page.locator('.kata-nav button.active')
-    await expect(selected).toHaveCSS('background-color', 'rgb(29, 31, 40)')
+    await expect(selected).toHaveCSS(
+      'background-color',
+      await resolvedColor(page, 'var(--selected-list-bg)'),
+    )
   }
 })
 
@@ -25,14 +41,7 @@ test('light mode keeps the selected row filled', async ({ page, kata }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await kata.launch(page)
 
-  const inset = await page.locator('body').evaluate((body) => {
-    const probe = document.createElement('span')
-    probe.style.backgroundColor = 'var(--bg-inset)'
-    body.appendChild(probe)
-    const color = getComputedStyle(probe).backgroundColor
-    probe.remove()
-    return color
-  })
+  const inset = await resolvedColor(page, 'var(--bg-inset)')
   await expect(page.locator('.kata-nav button.active')).toHaveCSS('background-color', inset)
 })
 
@@ -55,13 +64,9 @@ test('selected and focused task IDs match the row fill', async ({ page, kata }) 
   await row.focus()
   await expect(row).toBeFocused()
   expect(await row.evaluate((element) => element.matches(':focus-visible'))).toBe(true)
-  const focusFill = await row.evaluate((element) => {
-    const probe = document.createElement('span')
-    probe.style.background = 'color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface))'
-    element.appendChild(probe)
-    const color = getComputedStyle(probe).backgroundColor
-    probe.remove()
-    return color
-  })
+  const focusFill = await resolvedColor(
+    page,
+    'color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface))',
+  )
   await expect(id).toHaveCSS('background-color', focusFill)
 })
