@@ -141,4 +141,11 @@ func TestProjectNotificationActorHidesProjectsOutsideTokenScope(t *testing.T) {
 		projectPath(hidden.ID)+"/notifications/actor?requested_actor=worker", nil,
 		map[string]string{"Authorization": "Bearer scoped-token"})
 	require.Equalf(t, http.StatusNotFound, resp.StatusCode, "response: %s", raw)
+
+	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), root.ID, "worker", "")
+	require.NoError(t, err)
+	resp, raw = envDoRaw(t, env, http.MethodGet,
+		projectPath(visible.ID)+"/notifications/actor?requested_actor=worker", nil,
+		map[string]string{"Authorization": "Bearer scoped-token"})
+	require.Equalf(t, http.StatusUnauthorized, resp.StatusCode, "response: %s", raw)
 }

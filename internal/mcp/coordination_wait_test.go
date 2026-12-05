@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -387,6 +388,64 @@ func TestMCPCoordinationWaitActorLookupNotFound(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name, apiVersion string
+		wantHint         bool
+	}{
+		{"old daemon scoped forbidden", "0.89.0", true},
+		{"current daemon scoped forbidden", "0.90.0", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/health":
+					writeJSON(w, map[string]any{"status": "ok", "api_schema_version": tc.apiVersion})
+				case "/api/v1/projects":
+					writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+				case "/api/v1/projects/1/issues/abc1":
+					writeJSON(w, map[string]any{"issue": issueJSON(1, "spoke-project", "abc1")})
+				case "/api/v1/projects/1/notifications/actor":
+					w.WriteHeader(http.StatusForbidden)
+					writeJSON(w, map[string]any{"status": http.StatusForbidden, "error": map[string]any{"code": "scoped_operation_forbidden", "message": "operation is outside token scope"}})
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "startup-actor", Version: "test"})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_wait", Arguments: map[string]any{"refs": []string{"abc1"}, "until": "reply", "timeout_seconds": 2}})
+			require.NoError(t, err)
+			require.True(t, result.IsError)
+			text := string(mustJSON(t, result))
+			if tc.wantHint {
+				require.Contains(t, text, "explicit for")
+			} else {
+				require.Contains(t, text, "operation is outside token scope")
+				require.NotContains(t, text, "explicit for")
+			}
+		})
+	}
+	t.Run("overlong effective recipient reports length error", func(t *testing.T) {
+		longActor := strings.Repeat("a", notification.RecipientMaxBytes)
+		client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/projects":
+				writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+			case "/api/v1/projects/1/issues/abc1":
+				writeJSON(w, map[string]any{"issue": issueJSON(1, "spoke-project", "abc1")})
+			case "/api/v1/projects/1/notifications/actor":
+				writeJSON(w, map[string]any{"effective_actor": longActor})
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "startup-actor", Teammate: "worker", Version: "test"})
+		result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_wait", Arguments: map[string]any{"refs": []string{"abc1"}, "until": "reply", "timeout_seconds": 2}})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		text := string(mustJSON(t, result))
+		require.Contains(t, text, fmt.Sprintf("%d", notification.RecipientMaxBytes))
+		require.NotContains(t, text, "blank")
+	})
 }
 
 func TestMCPCoordinationWaitStatusAnySnapshot(t *testing.T) {
@@ -663,38 +722,42 @@ func TestMCPCoordinationWaitUntilRetriesTransientFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var reads atomic.Int64
-			client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/v1/projects" {
-					writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
-					return
-				}
-				i := min(int(reads.Add(1))-1, len(tc.statuses)-1)
-				if tc.statuses[i] != http.StatusOK {
-					http.Error(w, "unavailable", http.StatusServiceUnavailable)
-					return
-				}
-				issue := issueJSON(1, "spoke-project", "abc1")
-				if tc.until == "reply" {
-					message := "before"
-					if i == len(tc.statuses)-1 {
-						message = "after"
+			synctest.Test(t, func(t *testing.T) {
+				var reads atomic.Int64
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/projects" {
+						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+						return
 					}
-					issue["metadata"] = map[string]any{notification.MetadataKey("worker"): map[string]any{"message": message}}
-				} else if i == len(tc.statuses)-1 {
-					issue["metadata"] = map[string]any{"work.attention": "stuck"}
+					i := min(int(reads.Add(1))-1, len(tc.statuses)-1)
+					if tc.statuses[i] != http.StatusOK {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					issue := issueJSON(1, "spoke-project", "abc1")
+					if tc.until == "reply" {
+						message := "before"
+						if i == len(tc.statuses)-1 {
+							message = "after"
+						}
+						issue["metadata"] = map[string]any{notification.MetadataKey("worker"): map[string]any{"message": message}}
+					} else if i == len(tc.statuses)-1 {
+						issue["metadata"] = map[string]any{"work.attention": "stuck"}
+					}
+					writeJSON(w, map[string]any{"issue": issue})
+				}))
+				client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+				require.NoError(t, err)
+				session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
+				args := map[string]any{"refs": []string{"abc1"}, "until": tc.until, "timeout_seconds": 12}
+				if tc.until == "reply" {
+					args["for"] = "worker"
 				}
-				writeJSON(w, map[string]any{"issue": issue})
+				out := callAdministrationTool(t, session, "kata_wait", args)
+				require.Equal(t, "matched", out["reason"])
+				require.Equal(t, tc.until, out["states"].([]any)[0].(map[string]any)["reason"])
+				require.Equal(t, int64(len(tc.statuses)), reads.Load())
 			})
-			session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
-			args := map[string]any{"refs": []string{"abc1"}, "until": tc.until, "timeout_seconds": 12}
-			if tc.until == "reply" {
-				args["for"] = "worker"
-			}
-			out := callAdministrationTool(t, session, "kata_wait", args)
-			require.Equal(t, "matched", out["reason"])
-			require.Equal(t, tc.until, out["states"].([]any)[0].(map[string]any)["reason"])
-			require.Equal(t, int64(len(tc.statuses)), reads.Load())
 		})
 	}
 }
@@ -713,21 +776,131 @@ func TestMCPCoordinationWaitUntilPersistentFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var reads atomic.Int64
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/projects" {
+						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+						return
+					}
+					reads.Add(1)
+					http.Error(w, "unavailable", tc.status)
+				}))
+				client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+				require.NoError(t, err)
+				session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
+				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_wait", Arguments: map[string]any{"refs": tc.refs, "until": "attention", "any": tc.any, "timeout_seconds": 6}})
+				require.NoError(t, err)
+				require.True(t, result.IsError)
+				require.Contains(t, string(mustJSON(t, result.Content)), fmt.Sprint(tc.status))
+				require.Equal(t, tc.reads, reads.Load())
+			})
+		})
+	}
+}
+
+func TestMCPCoordinationWaitStatusRetriesTransientFailures(t *testing.T) {
+	t.Run("recovers after transient errors", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
 			var reads atomic.Int64
-			client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+			server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/projects" {
+					writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+					return
+				}
+				if reads.Add(1) <= 2 {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				issue := issueJSON(1, "spoke-project", "abc1")
+				issue["status"] = "closed"
+				writeJSON(w, map[string]any{"issue": issue})
+			}))
+			client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+			require.NoError(t, err)
+			session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
+			out := callAdministrationTool(t, session, "kata_wait", map[string]any{"refs": []string{"abc1"}, "status": "closed", "timeout_seconds": 10})
+			require.Equal(t, "matched", out["reason"])
+			require.Equal(t, int64(3), reads.Load())
+		})
+	})
+	t.Run("fails after retry limit", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			var reads atomic.Int64
+			server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/projects" {
 					writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
 					return
 				}
 				reads.Add(1)
-				http.Error(w, "unavailable", tc.status)
-			})
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			}))
+			client, err := kataclient.NewWithHTTPClient(server.URL, server.Client())
+			require.NoError(t, err)
 			session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
-			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_wait", Arguments: map[string]any{"refs": tc.refs, "until": "attention", "any": tc.any, "timeout_seconds": 6}})
+			result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_wait", Arguments: map[string]any{"refs": []string{"abc1"}, "status": "closed", "timeout_seconds": 10}})
 			require.NoError(t, err)
 			require.True(t, result.IsError)
-			require.Contains(t, string(mustJSON(t, result.Content)), fmt.Sprint(tc.status))
-			require.Equal(t, tc.reads, reads.Load())
+			require.Contains(t, string(mustJSON(t, result.Content)), "503")
+			require.Equal(t, int64(3), reads.Load())
+		})
+	})
+}
+
+func TestMCPCoordinationWaitCapsConcurrentPolls(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"status", map[string]any{"status": "closed", "timeout_seconds": 5}},
+		{"until", map[string]any{"until": "closed", "timeout_seconds": 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			refs := make([]string, 10)
+			for i := range refs {
+				refs[i] = fmt.Sprintf("ref%d", i)
+			}
+			var inFlight atomic.Int64
+			var peak atomic.Int64
+			firstWave := make(chan struct{})
+			var reached atomic.Int64
+			client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/projects" {
+					writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
+					return
+				}
+				cur := inFlight.Add(1)
+				for {
+					prev := peak.Load()
+					if cur <= prev || peak.CompareAndSwap(prev, cur) {
+						break
+					}
+				}
+				defer inFlight.Add(-1)
+				if n := reached.Add(1); n <= maxWaitConcurrentPolls {
+					if n == maxWaitConcurrentPolls {
+						close(firstWave)
+					}
+					select {
+					case <-firstWave:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				ref := strings.TrimPrefix(r.URL.Path, "/api/v1/projects/1/issues/")
+				issue := issueJSON(1, "spoke-project", ref)
+				issue["status"] = "closed"
+				writeJSON(w, map[string]any{"issue": issue})
+			})
+			session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
+			args := map[string]any{"refs": refs}
+			maps.Copy(args, tc.args)
+			out := callAdministrationTool(t, session, "kata_wait", args)
+			require.Equal(t, "matched", out["reason"])
+			require.Equal(t, int64(maxWaitConcurrentPolls), peak.Load())
 		})
 	}
 }

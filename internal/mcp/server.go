@@ -385,7 +385,7 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 	case "kata.wait":
 		setEnum("status", "open", "closed", "deleted")
 		setEnum("until", "closed", "attention", "needs-human", "stuck", "reply")
-		setStringBounds("for", 1, 128)
+		setStringBounds("for", 1, notification.RecipientMaxBytes)
 		forbidTogether("status", "until")
 		setNumberBounds("timeout_seconds", 1, 300)
 	case "kata.search":

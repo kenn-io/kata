@@ -20,6 +20,10 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
+// maxWaitConcurrentPolls caps simultaneous daemon reads per wait call so
+// multi-ref waits cannot fan out into a request storm.
+const maxWaitConcurrentPolls = 4
+
 type waitTarget struct {
 	uid       string
 	recipient string
@@ -75,30 +79,37 @@ func (h toolHandlers) waitStatus(parent, ctx context.Context, input WaitInput, s
 	var epoch atomic.Uint64
 	defer func() { cancel(); workers.Wait() }()
 	results := make(chan result, len(input.Refs))
+	sem := make(chan struct{}, min(len(input.Refs), maxWaitConcurrentPolls))
 	for i, ref := range input.Refs {
-		workers.Add(1)
-		go func(i int, ref string) {
-			defer workers.Done()
+		workers.Go(func() {
 			var target waitTarget
+			var failures int
 			for {
 				generation := epoch.Load()
 				var err error
-				target, err = h.pollWaitTarget(pollCtx, ref, target, "", status, "")
+				target, err = h.pollWaitTargetBounded(pollCtx, sem, ref, target, "", status, "")
+				if err == nil {
+					failures = 0
+				} else if !permanentWaitError(err) {
+					failures++
+				}
+				if err == nil || permanentWaitError(err) || failures >= wait.MaxConsecutiveFailures {
+					select {
+					case results <- result{i, target, err, generation}:
+					case <-pollCtx.Done():
+						return
+					}
+					if err != nil {
+						return
+					}
+				}
 				select {
-				case results <- result{i, target, err, generation}:
 				case <-pollCtx.Done():
 					return
-				}
-				if err != nil {
-					return
-				}
-				select {
-				case <-pollCtx.Done():
-					return
-				case <-time.After(250 * time.Millisecond):
+				case <-time.After(waitPollDelay(err)):
 				}
 			}
-		}(i, ref)
+		})
 	}
 	targets := make([]waitTarget, len(input.Refs))
 	seen := make([]bool, len(input.Refs))
@@ -164,15 +175,14 @@ func (h toolHandlers) waitUntil(parent, ctx context.Context, input WaitInput, un
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait() }()
 	results := make(chan result, len(input.Refs))
+	sem := make(chan struct{}, min(len(input.Refs), maxWaitConcurrentPolls))
 	for i, ref := range input.Refs {
-		workers.Add(1)
-		go func(i int, ref string) {
-			defer workers.Done()
+		workers.Go(func() {
 			var target waitTarget
 			var failures int
 			for {
 				var err error
-				target, err = h.pollWaitTarget(pollCtx, ref, target, until, "", recipient)
+				target, err = h.pollWaitTargetBounded(pollCtx, sem, ref, target, until, "", recipient)
 				if err == nil {
 					failures = 0
 				} else if !permanentWaitError(err) {
@@ -194,7 +204,7 @@ func (h toolHandlers) waitUntil(parent, ctx context.Context, input WaitInput, un
 				case <-time.After(waitPollDelay(err)):
 				}
 			}
-		}(i, ref)
+		})
 	}
 	targets := make([]waitTarget, len(input.Refs))
 	remaining := len(targets)
@@ -277,6 +287,16 @@ func permanentWaitError(err error) bool {
 	return !network
 }
 
+func (h toolHandlers) pollWaitTargetBounded(ctx context.Context, sem chan struct{}, raw string, target waitTarget, until, status, explicitRecipient string) (waitTarget, error) {
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return target, ctx.Err()
+	}
+	defer func() { <-sem }()
+	return h.pollWaitTarget(ctx, raw, target, until, status, explicitRecipient)
+}
+
 func (h toolHandlers) pollWaitTarget(ctx context.Context, raw string, target waitTarget, until, status, explicitRecipient string) (waitTarget, error) {
 	project, ref, err := h.options.Scope.IssueTarget(ctx, h.options.Client, raw, false)
 	if err != nil {
@@ -319,14 +339,14 @@ func (h toolHandlers) pollWaitTarget(ctx context.Context, raw string, target wai
 					Query:      &generated.GetProjectNotificationActorQuery{RequestedActor: &requestedActor},
 				})
 				if err != nil {
-					if notificationRouteUnsupported(err) {
+					if h.notificationRouteUnsupported(ctx, err) {
 						return target, errors.New("daemon does not support project notification actor lookup; use an explicit for recipient with until=reply")
 					}
 					return target, err
 				}
-				recipient = notification.RecipientOf(notification.Identity{Actor: resolved.EffectiveActor, Teammate: h.options.Teammate})
-				if recipient == "" {
-					return target, errors.New("recipient must not be blank")
+				recipient, err = notification.NormalizeRecipient(notification.Address(strings.TrimSpace(resolved.EffectiveActor), strings.TrimSpace(h.options.Teammate)))
+				if err != nil {
+					return target, err
 				}
 			}
 			target.recipient = recipient
@@ -345,10 +365,17 @@ func (h toolHandlers) pollWaitTarget(ctx context.Context, raw string, target wai
 	return target, nil
 }
 
-func notificationRouteUnsupported(err error) bool {
-	if kataclient.StatusCode(err) != http.StatusNotFound {
-		return false
+func (h toolHandlers) notificationRouteUnsupported(ctx context.Context, err error) bool {
+	status := kataclient.StatusCode(err)
+	if status == http.StatusNotFound {
+		_, structured := errors.AsType[generated.ErrorEnvelope](err)
+		return !structured
 	}
-	_, structured := errors.AsType[generated.ErrorEnvelope](err)
-	return !structured
+	if status == http.StatusForbidden {
+		if envelope, ok := errors.AsType[generated.ErrorEnvelope](err); ok && envelope.ErrorData.Code == "scoped_operation_forbidden" {
+			supported, verErr := h.daemonSupportsAPIVersion(ctx, "0.90.0")
+			return verErr == nil && !supported
+		}
+	}
+	return false
 }

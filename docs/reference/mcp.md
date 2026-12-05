@@ -655,7 +655,8 @@ Attention completions include `reason: "attention"`, `attention`, and the
 available `attention_msg`.
 
 `until: "reply"` watches the exact notification slot named by optional `for`.
-It defaults to the daemon's effective actor plus the startup teammate and
+It defaults to the daemon's effective actor plus the startup teammate (requiring
+daemon API `0.90.0` or newer; pass `for` explicitly against older daemons) and
 keeps that recipient if the issue moves. The first successful poll establishes
 the baseline; a later change or clear returns
 `reason: "reply"`. Existing requests, JSON property order changes, and absent
