@@ -632,3 +632,27 @@ func TestLocalProfileEnvironmentIncludesTodoistTokenEnv(t *testing.T) {
 		assert.Contains(t, env, cfg.TodoistSync.TokenEnv+"=example-todoist-token")
 	}
 }
+
+// Contract: selected profiles forward their configured AgentsView token reference
+// and still reject reserved environment keys.
+func TestLocalProfileEnvironmentIncludesAgentsViewTokenEnv(t *testing.T) {
+	t.Setenv("EXAMPLE_AGENTSVIEW_TOKEN", "example-agentsview-token")
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[agentsview]\nurl = \"https://agentsview.example\"\ntoken_env = \"EXAMPLE_AGENTSVIEW_TOKEN\"\n"), 0o600))
+	profile, err := config.ResolveLocalProfile(config.CatalogDaemonConfig{
+		Name: "example-profile", Local: true, Home: home, InstanceUID: "01HZZZZZZZZZZZZZZZZZZZZZ01",
+	})
+	require.NoError(t, err)
+
+	env, err := config.LocalProfileEnvironment(profile, true)
+	require.NoError(t, err)
+	assert.Contains(t, env, "EXAMPLE_AGENTSVIEW_TOKEN=example-agentsview-token")
+
+	for _, key := range []string{"KATA_AUTH_TOKEN", "PATH"} {
+		reserved := config.LocalProfileConfig{Home: t.TempDir(), Config: &config.DaemonConfig{
+			AgentsView: config.AgentsViewConfig{URL: "https://agentsview.example", TokenEnv: key},
+		}}
+		_, err = config.LocalProfileEnvironment(reserved, true)
+		require.ErrorContains(t, err, "names a reserved environment key")
+	}
+}

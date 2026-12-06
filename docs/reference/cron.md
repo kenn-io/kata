@@ -861,6 +861,30 @@ starting processes or enforcing this protocol.
 | `unknown` | `succeeded`, `failed`, or `cancelled` | Adapter with late evidence and the current revision |
 | Other terminal outcome | Any non-`skipped` status | Store permits it; adapters should preserve a known outcome |
 
+### Live run cost
+
+Configure [AgentsView usage](configuration.md#agentsview-usage) on the serving
+daemon (API `0.100.0` or later), then run `kata cron run usage <run-uid>`. Add `--json` for the full
+response or `--agent` for agent output. Cost is read on demand and is not
+stored, federated, included in snapshots, or written to run evidence.
+
+A complete total prices every recorded session. A partial total ends in `+`
+and is a floor; the output names unpriced sessions and explains an incomplete
+session list. Unknown means no recorded session could be priced or the recorded
+list is incomplete and empty. Unsupported source versions, upstream failures,
+and an exhausted lookup budget are reported per session. A run with no sessions
+causes no AgentsView request. Zero cost is distinct from missing
+cost. Computed and mixed prices carry `~`.
+
+Each total prices exactly the recorded sessions, each by its own usage. AgentsView
+stores a subagent's transcript as a separate session. Record a child's session ID
+to include its cost, and set `sessions_incomplete` when the list may omit sessions.
+Kata never infers or counts an unrecorded session. Matching canonical session IDs
+are counted once.
+
+Every open fetches current usage from AgentsView. If a session has not been
+indexed yet, it reads “not in AgentsView yet”; run the command again.
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.
@@ -1003,6 +1027,7 @@ All paths below are project-scoped. Prefix CLI entries with `kata cron` and MCP 
 | `GET` | `/api/v1/projects/{project_id}/cron/runs` | `listCronRuns` | `run list` | `cron_runs` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/stats` | `getCronRunStats` | `run stats` | `cron_run_stats` |
 | `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `showCronRun` | `run show` | `cron_run` |
+| `GET` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}/usage` | `getCronRunUsage` | `run usage` | — |
 | `PUT` | `/api/v1/projects/{project_id}/cron/runs/{run_uid}` | `observeCronRun` | `run observe` | `cron_run_observe` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/pause` | `pauseCronJob` | `job pause` | `cron_job_pause` |
 | `POST` | `/api/v1/projects/{project_id}/cron/jobs/{cron_uid}/resume` | `resumeCronJob` | `job resume` | `cron_job_resume` |

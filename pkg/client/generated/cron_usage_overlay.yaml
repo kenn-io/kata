@@ -1,0 +1,38 @@
+overlay: 1.0.0
+info:
+  title: Scope cron run usage and AgentsView doctor enum symbols
+  version: 1.0.0
+actions:
+  - target: '$.components.schemas.CronUsageSource.properties.source'
+    update:
+      x-enum-names:
+        - CronUsageSourceNone
+        - CronUsageSourceAgentsView
+  - target: '$.components.schemas.DoctorAgentsView.properties.state'
+    update:
+      x-enum-names:
+        - DoctorAgentsViewStateOff
+        - DoctorAgentsViewStateOK
+        - DoctorAgentsViewStateUnreachable
+        - DoctorAgentsViewStateUnauthorized
+        - DoctorAgentsViewStateNotAgentsView
+  - target: '$.components.schemas.RunUsage.properties.state'
+    update:
+      x-enum-names:
+        - RunUsageStateComplete
+        - RunUsageStatePartial
+        - RunUsageStateUnknown
+        - RunUsageStateNoSessions
+  - target: '$.components.schemas.RunSession.properties.state'
+    update:
+      x-enum-names:
+        - RunSessionStatePriced
+        - RunSessionStateUnpriced
+        - RunSessionStateNoUsage
+        - RunSessionStateNotFound
+        - RunSessionStateAmbiguous
+        - RunSessionStateUnauthorized
+        - RunSessionStateUnavailable
+        - RunSessionStateAgentMismatch
+        - RunSessionStateUnsupportedVersion
+        - RunSessionStateBudgetExhausted
