@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -104,18 +105,30 @@ func readLinuxBootTimeSec(statPath string) (uint64, error) {
 	}
 	defer func() { _ = f.Close() }()
 
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		if after, ok := strings.CutPrefix(scanner.Text(), "btime "); ok {
-			btime, err := strconv.ParseUint(strings.TrimSpace(after), 10, 64)
-			if err != nil {
-				return 0, fmt.Errorf("parse btime: %w", err)
+	reader := bufio.NewReader(f)
+	inContinuation := false
+	for {
+		line, err := reader.ReadSlice('\n')
+		if !inContinuation && len(line) > 0 {
+			if after, ok := bytes.CutPrefix(line, []byte("btime ")); ok {
+				btime, parseErr := strconv.ParseUint(strings.TrimSpace(string(after)), 10, 64)
+				if parseErr != nil {
+					return 0, fmt.Errorf("parse btime: %w", parseErr)
+				}
+				return btime, nil
 			}
-			return btime, nil
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return 0, err
+		if errors.Is(err, bufio.ErrBufferFull) {
+			inContinuation = true
+			continue
+		}
+		inContinuation = false
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
 	}
 	return 0, errors.New("btime missing from /proc/stat")
 }

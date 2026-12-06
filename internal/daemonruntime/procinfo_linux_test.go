@@ -4,6 +4,9 @@ package daemonruntime
 
 import (
 	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -43,4 +46,16 @@ func TestParseLinuxAuxvClkTck(t *testing.T) {
 
 	_, ok = parseLinuxAuxvClkTck(buf64[32:], 8)
 	assert.False(t, ok)
+}
+
+func TestReadLinuxBootTimeSec_HandlesLongPrecedingLines(t *testing.T) {
+	statPath := filepath.Join(t.TempDir(), "stat")
+	longIntr := "intr " + strings.Repeat("0 ", 40000) + "0\n"
+	require.Greater(t, len(longIntr), 64*1024)
+	content := "cpu  1 2 3 4 5 6 7 8 9 10\n" + longIntr + "ctxt 12345\nbtime 1700000123\nprocesses 42\n"
+	require.NoError(t, os.WriteFile(statPath, []byte(content), 0o600))
+
+	btime, err := readLinuxBootTimeSec(statPath)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1700000123), btime)
 }
