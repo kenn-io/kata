@@ -923,6 +923,59 @@ func (rt peakRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	return rt.base.RoundTrip(req)
 }
 
+// CloseIdleConnections forwards idle-connection cleanup so httptest.Server.Close
+// and http.Client.CloseIdleConnections shut down keep-alive goroutines inside
+// synctest bubbles.
+func (rt peakRoundTripper) CloseIdleConnections() {
+	if closer, ok := rt.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+type recordingCloseIdleTransport struct {
+	base   http.RoundTripper
+	closed atomic.Int64
+}
+
+func (r *recordingCloseIdleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return r.base.RoundTrip(req)
+}
+
+func (r *recordingCloseIdleTransport) CloseIdleConnections() {
+	r.closed.Add(1)
+	if closer, ok := r.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func TestPeakRoundTripperForwardsCloseIdleConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var inFlight atomic.Int64
+		var peak atomic.Int64
+		server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]any{"ok": true})
+		}))
+		hc := server.Client()
+		recorder := &recordingCloseIdleTransport{base: hc.Transport}
+		hc.Transport = peakRoundTripper{base: recorder, inFlight: &inFlight, peak: &peak}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+		require.NoError(t, err)
+		resp, err := hc.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+
+		// CloseIdleConnections must forward through peakRoundTripper so both
+		// http.Client.CloseIdleConnections and httptest.Server.Close tear down
+		// idle persistConn goroutines inside synctest bubbles.
+		hc.CloseIdleConnections()
+		require.Equal(t, int64(1), recorder.closed.Load())
+		server.Close()
+		require.Equal(t, int64(2), recorder.closed.Load())
+		require.Equal(t, int64(1), peak.Load())
+	})
+}
+
 func TestMCPCoordinationWaitAnyMatchesPastStalledSlots(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -946,6 +999,14 @@ func TestMCPCoordinationWaitAnyMatchesPastStalledSlots(t *testing.T) {
 				var inFlight atomic.Int64
 				var peak atomic.Int64
 				var stalledTimeouts atomic.Int64
+				// Registered before httptest.NewTestServer so LIFO cleanup sweeps
+				// any keep-alive connection that turns idle during server.Close.
+				var closeIdle func()
+				t.Cleanup(func() {
+					if closeIdle != nil {
+						closeIdle()
+					}
+				})
 				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.URL.Path == "/api/v1/projects" {
 						writeJSON(w, map[string]any{"projects": []any{projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project")}})
@@ -963,6 +1024,7 @@ func TestMCPCoordinationWaitAnyMatchesPastStalledSlots(t *testing.T) {
 				}))
 				hc := server.Client()
 				hc.Transport = peakRoundTripper{base: hc.Transport, inFlight: &inFlight, peak: &peak}
+				closeIdle = hc.CloseIdleConnections
 				client, err := kataclient.NewWithHTTPClient(server.URL, hc)
 				require.NoError(t, err)
 				session := connectTestServerWithOptions(t, Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker", Version: "test"})
