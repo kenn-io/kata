@@ -35,6 +35,8 @@ type cronPending struct {
 	count                               int    // resume: missed children at lookup
 	allowDiscard, discard, invalidated  bool
 	workflow                            bool  // archive, restore: the target is a workflow
+	listed                              bool  // archive: archived rows are shown, so the row stays listed
+	paused                              bool  // restore: the stored job is paused
 	revision                            int64 // cancel: the running observation admitted
 	requestUID                          string
 	inflight                            bool
@@ -152,7 +154,7 @@ func (m Model) selectedCronArchive() (cronPending, bool) {
 		if j == nil {
 			return a, false
 		}
-		a.expected, a.name = j.DefinitionEventUID, j.Name
+		a.expected, a.name, a.paused = j.DefinitionEventUID, j.Name, !j.Definition.Enabled
 		if j.DeletedAt != nil {
 			a.kind = cronRestore
 		}
@@ -168,7 +170,48 @@ func (m Model) selectedCronArchive() (cronPending, bool) {
 	default:
 		return a, false
 	}
+	a.listed = m.cron.showArchived
 	return a, m.cronActionCurrent(a)
+}
+
+// cronArchiveAvailable is whether x acts now; the hint and dispatch share it.
+func (m Model) cronArchiveAvailable() (cronPending, bool) {
+	if m.cron.action != nil || m.cron.data == nil || !m.mutationAllowed(false) {
+		return cronPending{}, false
+	}
+	return m.selectedCronArchive()
+}
+
+// cronEnabledAvailable is whether p acts now; the hint and dispatch share it.
+func (m Model) cronEnabledAvailable() bool {
+	if m.cron.action != nil || m.cron.data == nil || m.cron.data.jobsErr != nil || !slices.Contains(m.cron.data.project.controls, "job_pause") || !m.mutationAllowed(false) {
+		return false
+	}
+	_, ok := m.selectedCronAction(cronPause)
+	return ok
+}
+
+// cronRunRequestAvailable is whether R acts now; the hint and dispatch share it.
+func (m Model) cronRunRequestAvailable() bool {
+	if m.cron.action != nil || m.cron.data == nil || !m.mutationAllowed(false) {
+		return false
+	}
+	_, ok := m.selectedCronAction(db.CronRequestKindRun)
+	return ok
+}
+
+// cronRestoreHint names the keys that restore an archived row: x when archived
+// rows are listed, a then x when the row has left the list.
+func (m Model) cronRestoreHint() string {
+	if m.cron.showArchived {
+		return "press x"
+	}
+	return "press a, then x"
+}
+
+// cronArchivedToggleAvailable is whether a acts now: the Jobs or Workflows list.
+func (m Model) cronArchivedToggleAvailable() bool {
+	return len(m.cron.stack) == 0 && (m.cronScope(cronJobs) || m.cronScope(cronWorkflows))
 }
 
 // routeCronArchiveKey opens the x confirmation for an eligible job or workflow.
@@ -484,8 +527,13 @@ func renderCronActionModal(a *cronPending) string {
 		}
 	case a.archiving():
 		explanation := "It leaves the lists until you press a to show archived ones."
-		if a.kind == cronRestore {
-			explanation = "It becomes active again."
+		switch {
+		case a.kind == cronRestore && a.paused:
+			explanation = "It comes back paused, as it was saved."
+		case a.kind == cronRestore:
+			explanation = "It comes back as it was saved."
+		case a.listed:
+			explanation = "It stays listed, marked archived."
 		}
 		lines = []string{a.dialogVerb() + " " + truncate(sanitizeForLine(a.name), 36) + "?", "", explanation}
 	default:
@@ -534,6 +582,16 @@ func (m Model) overlayCronAction(body string) string {
 	if rows < 1 {
 		return footer
 	}
+	// The screen already draws the dialog's choices as its own footer, above
+	// the status and toast rows. Keep those rows below this footer and drop the
+	// screen's copy; on a terminal too short for both, the dialog keeps the rows.
+	var notices []string
+	if n := cronNoticeRows(m); n > 0 && n < rows {
+		all := strings.Split(body, "\n")
+		notices = all[max(len(all)-n, 0):]
+		body = strings.Join(all[:max(len(all)-n, 0)], "\n")
+		rows -= len(notices)
+	}
 	full := renderCronActionModal(m.cron.action)
 	var top string
 	if lipgloss.Width(full) <= width && lipgloss.Height(full) <= rows {
@@ -542,7 +600,7 @@ func (m Model) overlayCronAction(body string) string {
 		top = lipgloss.Place(width, rows, lipgloss.Center, lipgloss.Center, compactCronAction(m.cron.action, width, rows))
 	}
 	lines := strings.Split(top, "\n")
-	return strings.Join(lines[:min(rows, len(lines))], "\n") + "\n" + footer
+	return strings.Join(append(lines[:min(rows, len(lines))], append([]string{footer}, notices...)...), "\n")
 }
 
 // compactCronAction keeps the target, the backlog count, and what discard

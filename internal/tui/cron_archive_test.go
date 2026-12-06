@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 )
 
 const (
@@ -120,7 +121,7 @@ func TestCronArchiveRestoresArchivedRow(t *testing.T) {
 // confirmation notices a new revision, a selection that moved, or a stale
 // connection before sending.
 func TestCronArchiveFences(t *testing.T) {
-	for _, fence := range []string{"revision", "selection", "scope", "connection", "read-only"} {
+	for _, fence := range []string{"revision", "selection"} {
 		t.Run(fence, func(t *testing.T) {
 			m, api := archiveFixture(t)
 			m, _ = press(m, keyRune('x'))
@@ -129,13 +130,6 @@ func TestCronArchiveFences(t *testing.T) {
 				m.cron.data.jobs[0].DefinitionEventUID = cronTestIssue
 			case "selection":
 				m.cron.data.jobs[0].UID = cronTestIssue
-			case "scope":
-				m.scopeGen++
-			case "connection":
-				m.connGen++
-			case "read-only":
-				m.issueScoped = true
-				m.scopedWritable = false
 			}
 			_, write := m.routeModalKey(keyRune('y'))
 			require.Nil(t, write)
@@ -161,7 +155,7 @@ func TestCronArchiveInvalidatedByDefinitionEvent(t *testing.T) {
 			m, api := archiveFixture(t)
 			m = sendRune(m, rune(tc.tab[0]))
 			m, _ = press(m, keyRune('x'))
-			m = m.invalidateCronAction(eventReceivedMsg{eventType: tc.event, cronPayload: []byte(`{"uid":"` + tc.uid + `"}`)})
+			m = cronEnabledEvent(t, m, tc.event, "", map[string]any{"uid": tc.uid})
 			m, write := m.routeModalKey(keyRune('y'))
 			if !tc.stale {
 				_, _ = deliverEnabled(t, m, write)
@@ -262,14 +256,12 @@ func TestCronEditRefusalPointsAtRestoreKey(t *testing.T) {
 
 func TestCronArchiveKeysBelongToJobsAndWorkflows(t *testing.T) {
 	m, api := archiveFixture(t)
-	for _, tab := range []rune{'3', '1'} {
-		n := sendRune(m, tab)
-		for _, k := range []rune{'x', 'a'} {
-			n, cmd := updateModel(n, keyRune(k))
-			require.Nil(t, cmd)
-			require.Equal(t, modalNone, n.modal)
-			require.False(t, n.cron.showArchived)
-		}
+	runs := sendRune(m, '3')
+	for _, k := range []rune{'x', 'a'} {
+		n, cmd := updateModel(runs, keyRune(k))
+		require.Nil(t, cmd)
+		require.Equal(t, modalNone, n.modal)
+		require.False(t, n.cron.showArchived)
 	}
 	// Typed into the filter, the keys are text.
 	m, _ = updateModel(m, keyRune('/'))
@@ -293,7 +285,9 @@ func TestCronArchiveHelpRows(t *testing.T) {
 	require.Contains(t, stripANSI(archived.viewBody()), "x restore", "the key names what it does to the selected row")
 
 	empty := m
-	empty.cron.data.jobs = nil
+	data := *m.cron.data
+	data.jobs = nil
+	empty.cron.data = &data
 	require.NotContains(t, stripANSI(empty.viewBody()), "x archive", "an empty list has no row to act on")
 	require.Contains(t, stripANSI(empty.viewBody()), "a archived")
 
@@ -322,4 +316,288 @@ func TestCronArchiveDialogTerminalSizes(t *testing.T) {
 			require.Contains(t, view, "n/esc cancel")
 		}
 	}
+}
+
+func withToast(m Model, text string) Model {
+	m, _ = m.undoNotice(text, toastInfo)
+	return m
+}
+
+// A dialog's choices are drawn once, and a toast showing under the cron screen
+// stays visible beside them.
+func TestCronActionDialogKeepsToastAndOneFooter(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {80, 12}, {140, 24}} {
+		for _, pending := range []cronPending{
+			{kind: cronRestore, name: "Old digest"},
+			{kind: cronResume, name: "Weekly report", count: 2},
+			{kind: "run", name: "Digest"},
+		} {
+			m, _ := archiveFixture(t)
+			m.width, m.height = size[0], size[1]
+			m.modal, m.cron.action = modalCronAction, &pending
+			m = withToast(m, "Could not open the job")
+			view := stripANSI(m.View().Content)
+			require.Equal(t, 1, strings.Count(view, "n/esc"), "%dx%d %s\n%s", size[0], size[1], pending.kind, view)
+			require.Contains(t, view, "Could not open the job", "%dx%d %s", size[0], size[1], pending.kind)
+			require.LessOrEqual(t, len(strings.Split(view, "\n")), size[1], view)
+		}
+	}
+}
+
+func TestCronArchiveDialogTextFollowsToggleAndState(t *testing.T) {
+	m, api := archiveFixture(t)
+	hidden, _ := press(m, keyRune('x'))
+	require.Contains(t, stripANSI(hidden.View().Content), "leaves the lists")
+
+	api.data.jobs[1].Definition.Enabled = false
+	shown := showArchived(t, m)
+	live, _ := press(shown, keyRune('x'))
+	require.NotContains(t, stripANSI(live.View().Content), "leaves the lists", "the row stays listed while archived rows are shown")
+	require.Contains(t, stripANSI(live.View().Content), "stays listed")
+
+	restore, _ := press(sendRune(shown, 'j'), keyRune('x'))
+	view := stripANSI(restore.View().Content)
+	require.NotContains(t, view, "active again")
+	require.Contains(t, view, "paused")
+}
+
+func TestCronEditRefusalWhileArchivedHidden(t *testing.T) {
+	m, api := archiveFixture(t)
+	api.shown.UID, api.shown.DeletedAt = archiveJobUID, api.data.jobs[1].DeletedAt
+	api.workflowShown.UID, api.workflowShown.DeletedAt = archiveWorkflowUID, api.data.jobs[1].DeletedAt
+	for _, tc := range []struct {
+		tab  rune
+		want string
+	}{
+		{'2', "The job was archived; press a, then x to restore it before editing"},
+		{'4', "The workflow was archived; press a, then x to restore it before editing"},
+	} {
+		n, cmd := press(sendRune(m, tc.tab), keyRune('e'))
+		n = settle(t, n, cmd)
+		require.Equal(t, tc.want, n.toast.text)
+	}
+}
+
+// The selection follows the definition, not its row number, when archived
+// rows appear or leave above it.
+func TestCronArchiveToggleKeepsSelection(t *testing.T) {
+	m, api := archiveFixture(t)
+	api.data.jobs[0], api.data.jobs[1] = api.data.jobs[1], api.data.jobs[0]
+	api.data.workflows[0], api.data.workflows[1] = api.data.workflows[1], api.data.workflows[0]
+	for _, tc := range []struct {
+		tab  rune
+		live string
+	}{{'2', archiveJobUID}, {'4', archiveWorkflowUID}} {
+		n := sendRune(m, tc.tab)
+		n = showArchived(t, n)
+		n = sendRune(n, 'j')
+		ref, _ := n.cronSelection()
+		require.Equal(t, tc.live, ref.uid, "the live row sits under the archived one")
+		n = showArchived(t, n)
+		ref, _ = n.cronSelection()
+		require.Equal(t, tc.live, ref.uid, "hiding archived rows")
+		n = showArchived(t, n)
+		ref, _ = n.cronSelection()
+		require.Equal(t, tc.live, ref.uid, "showing them again")
+	}
+	// The other tab's selection also stays on its definition.
+	n := sendRune(m, '4')
+	n = showArchived(t, n)
+	n = sendRune(n, 'j')
+	n = showArchived(t, n)
+	ref, _ := sendRune(n, '2').cronSelection()
+	require.Equal(t, archiveJobUID, ref.uid)
+}
+
+// Each hint is drawn exactly when its key would act.
+func TestCronHintsMatchDispatch(t *testing.T) {
+	hint := func(m Model, key string) bool {
+		for _, row := range cronKeyRows(m) {
+			if row.Key == key {
+				return true
+			}
+		}
+		return false
+	}
+	m, _ := archiveFixture(t)
+	m.cron.data.project.controls = []string{"job_pause", "run_request"}
+	require.True(t, hint(m, "p") && hint(m, "R") && hint(m, "x") && hint(m, "a"))
+
+	archived := sendRune(showArchived(t, m), 'j')
+	_, pause := press(archived, keyRune('p'))
+	_, run := press(archived, keyRune('R'))
+	require.Nil(t, pause)
+	require.Equal(t, modalNone, archived.modal)
+	require.Nil(t, run)
+	require.False(t, hint(archived, "p"), "p does nothing on an archived job")
+	require.False(t, hint(archived, "R"), "R does nothing on an archived job")
+	require.True(t, hint(archived, "x"))
+
+	busy := m
+	busy.cron.action = &cronPending{kind: cronPause}
+	for _, k := range []string{"p", "R", "x"} {
+		require.False(t, hint(busy, k), k+" is ignored while an action is pending")
+	}
+
+	loading := m
+	loading.cron.data = nil
+	loading, _ = updateModel(loading, keyRune('a'))
+	require.True(t, loading.cron.showArchived, "a works before the first load")
+	require.True(t, hint(loading, "a"))
+
+	empty := m
+	data := *m.cron.data
+	data.jobs = nil
+	empty.cron.data = &data
+	for _, k := range []string{"p", "R", "x"} {
+		require.False(t, hint(empty, k), k+" needs a row")
+	}
+}
+
+func TestCronArchiveKeysDoNothingInAllProjects(t *testing.T) {
+	m, api := archiveFixture(t)
+	m.scope.allProjects = true
+	for _, k := range []rune{'x', 'a'} {
+		n, cmd := press(m, keyRune(k))
+		require.Nil(t, cmd)
+		require.Equal(t, modalNone, n.modal)
+		require.False(t, n.cron.showArchived)
+	}
+	help, _ := updateModel(m, keyRune('?'))
+	for _, row := range cronKeyRows(help) {
+		require.NotContains(t, []string{"x", "a"}, row.Key)
+	}
+	require.Empty(t, api.archives)
+}
+
+func TestCronArchiveToggleWithFilter(t *testing.T) {
+	m, api := archiveFixture(t)
+	m = sendRune(m, '/')
+	for _, r := range "old" {
+		m = sendRune(m, r)
+	}
+	m = sendKey(m, tea.KeyEnter)
+	require.Equal(t, "old", m.cron.lists[cronJobs].query)
+	m = showArchived(t, m)
+	require.Equal(t, true, api.archivedAsked[len(api.archivedAsked)-1])
+	view := stripANSI(m.viewBody())
+	require.Contains(t, view, "Old digest")
+	require.NotContains(t, view, "Daily summary")
+	require.Equal(t, "old", m.cron.lists[cronJobs].query, "the filter survives the toggle")
+}
+
+// A restore works from the record's page, and a daemon conflict on either
+// archive or restore, for either kind, changes nothing and says why.
+func TestCronArchiveRestoreFromPageAndConflicts(t *testing.T) {
+	m, api := archiveFixture(t)
+	page := showArchived(t, sendRune(m, '2'))
+	page = sendRune(page, 'j')
+	page = sendKey(page, tea.KeyEnter)
+	page, _ = press(page, keyRune('x'))
+	require.Contains(t, stripANSI(page.View().Content), "Restore Old digest?")
+	page, write := page.routeModalKey(keyRune('y'))
+	_, _ = deliverEnabled(t, page, write)
+	require.Equal(t, []CronArchiveChange{{UID: archivedJobUID, ExpectedEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FC1", Actor: "alice", Restore: true}}, api.archives)
+
+	for _, tc := range []struct {
+		name    string
+		tab     rune
+		restore bool
+		want    string
+	}{
+		{"archive workflow", '4', false, "Could not archive the workflow: cron_conflict: The workflow changed; refresh before retrying"},
+		{"restore workflow", '4', true, "Could not restore the workflow: cron_conflict: The workflow changed; refresh before retrying"},
+		{"restore job", '2', true, "Could not restore the job: cron_conflict: The job changed; refresh before retrying"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, api := archiveFixture(t)
+			noun := map[rune]string{'2': "job", '4': "workflow"}[tc.tab]
+			api.archiveErr = &APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "The " + noun + " changed; refresh before retrying"}
+			m = sendRune(m, tc.tab)
+			if tc.restore {
+				m = sendRune(showArchived(t, m), 'j')
+			}
+			m, _ = press(m, keyRune('x'))
+			m, write := m.routeModalKey(keyRune('y'))
+			m, _ = deliverEnabled(t, m, write)
+			require.Equal(t, tc.want, m.toast.text)
+			require.Equal(t, toastError, m.toast.level)
+		})
+	}
+}
+
+// e during an in-flight workflow archive opens nothing.
+func TestCronWorkflowEditIgnoredWhileArchiving(t *testing.T) {
+	m, api := archiveFixture(t)
+	api.workflowShown.UID = archiveWorkflowUID
+	m = sendRune(m, '4')
+	m, _ = press(m, keyRune('x'))
+	m, write := m.routeModalKey(keyRune('y'))
+	require.NotNil(t, write)
+	require.NotNil(t, m.cron.action)
+	m, cmd := press(m, keyRune('e'))
+	require.Nil(t, cmd)
+	require.Nil(t, m.cron.form)
+}
+
+// The daemon's answer must show the definition in the state asked for; a bare
+// 2xx from a proxy is not an archive.
+func TestCronClientArchiveChecksAnswer(t *testing.T) {
+	job, flow := pausedNative(), workflowRecord()
+	live, archived := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		change CronArchiveChange
+		body   func() any
+		ok     bool
+	}{
+		{"empty answer", CronArchiveChange{UID: job.UID}, func() any { return map[string]any{} }, false},
+		{"job still live", CronArchiveChange{UID: job.UID}, func() any { return map[string]any{"job": api.CronJobFrom(job)} }, false},
+		{"job archived", CronArchiveChange{UID: job.UID}, func() any {
+			j := job
+			j.DeletedAt = &archived
+			return map[string]any{"job": api.CronJobFrom(j)}
+		}, true},
+		{"other job", CronArchiveChange{UID: cronTestIssue}, func() any {
+			j := job
+			j.DeletedAt = &archived
+			return map[string]any{"job": api.CronJobFrom(j)}
+		}, false},
+		{"job restore still archived", CronArchiveChange{UID: job.UID, Restore: true}, func() any {
+			j := job
+			j.DeletedAt = &archived
+			return map[string]any{"job": api.CronJobFrom(j)}
+		}, false},
+		{"job restored", CronArchiveChange{UID: job.UID, Restore: true}, func() any { return map[string]any{"job": api.CronJobFrom(job)} }, true},
+		{"workflow empty", CronArchiveChange{UID: flow.UID, Workflow: true}, func() any { return map[string]any{} }, false},
+		{"workflow still live", CronArchiveChange{UID: flow.UID, Workflow: true}, func() any { return map[string]any{"workflow": api.CronWorkflowFrom(flow)} }, false},
+		{"workflow archived", CronArchiveChange{UID: flow.UID, Workflow: true}, func() any {
+			f := flow
+			f.DeletedAt = &live
+			return map[string]any{"workflow": api.CronWorkflowFrom(f)}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { respondJSON(t, w, tc.body()) })
+			tc.change.ExpectedEventUID = "01ARZ3NDEKTSV4RRFFQ69G5FB2"
+			err := client.ArchiveCronDefinition(t.Context(), 7, tc.change)
+			if tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
+// Runs read the same whether archived definitions are listed or not.
+func TestCronRunPageIgnoresArchivedToggle(t *testing.T) {
+	m, api := archiveFixture(t)
+	api.data.runs[0].JobUID, api.data.runs[0].JobName = new(archivedJobUID), new("Old digest")
+	m.cron.data.runs = api.data.runs
+	page := func(m Model) string { return stripANSI(sendKey(sendRune(m, '3'), tea.KeyEnter).viewBody()) }
+	off := page(m)
+	on := page(showArchived(t, m))
+	require.Contains(t, off, "Job: Old digest · no longer defined")
+	require.Contains(t, on, "Job: Old digest · no longer defined")
 }

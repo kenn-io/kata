@@ -131,7 +131,7 @@ func (m Model) cronEditOpened(msg cronEditOpenedMsg) (Model, tea.Cmd) {
 		return m.undoNotice("Could not open the job: "+msg.err.Error(), toastError)
 	}
 	if msg.record.DeletedAt != nil {
-		return m.undoNotice("The job was archived; press x to restore it before editing", toastInfo)
+		return m.undoNotice("The job was archived; "+m.cronRestoreHint()+" to restore it before editing", toastInfo)
 	}
 	f, err := cronFormFor(msg.record, m.cronWorkflowChoices())
 	if err != nil {

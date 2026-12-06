@@ -347,7 +347,40 @@ func (c *Client) ArchiveCronDefinition(ctx context.Context, projectID int64, cha
 		}
 		resp, raw, err = wire.HTTPResponse, wire.Body, callErr
 	}
-	return decodeGeneratedResponse(resp, raw, err, nil)
+	if err := decodeGeneratedResponse(resp, raw, err, nil); err != nil {
+		return err
+	}
+	return checkCronArchiveAnswer(raw, change)
+}
+
+// checkCronArchiveAnswer accepts the daemon's answer only when it shows the
+// asked definition in the state asked for; a bare 2xx proves nothing.
+func checkCronArchiveAnswer(raw []byte, change CronArchiveChange) error {
+	var uid string
+	var archived bool
+	if change.Workflow {
+		var envelope struct {
+			Workflow jsontext.Value `json:"workflow"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil || len(envelope.Workflow) == 0 {
+			return errors.New("the daemon's answer did not include the workflow; refresh and check it")
+		}
+		workflow, err := decodeCronWorkflow(envelope.Workflow)
+		if err != nil {
+			return err
+		}
+		uid, archived = workflow.UID, workflow.DeletedAt != nil
+	} else {
+		read, err := decodeCronJobRecord(raw)
+		if err != nil || read.Job.UID == "" {
+			return errors.New("the daemon's answer did not include the job; refresh and check it")
+		}
+		uid, archived = read.Job.UID, read.Job.DeletedAt != nil
+	}
+	if uid != change.UID || archived == change.Restore {
+		return errors.New("the daemon's answer does not show the change; refresh and check it")
+	}
+	return nil
 }
 
 // cronProjectState is optional on older daemons. Keep it separate from the

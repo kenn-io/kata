@@ -2415,8 +2415,10 @@ tab, `n` creates an issue, and **Runs** ignores `n`.
 | `e` | Edit the selected job. |
 | `p` | Pause or resume the selected job. A resume with a backlog asks first; `d` resumes and discards missed runs when the daemon allows it. |
 | `x` | Archive the selected job, or restore it when it is archived, after a `y`/`n` confirmation. |
-| `a` | Show or hide archived jobs and workflows. |
 | `R` | Request a run of the selected adapter job, when the daemon offers runtime requests. |
+
+On the **Jobs** and **Workflows** lists, `a` shows or hides archived definitions;
+it does nothing on a record's page.
 
 On the **Runs** tab, `X` requests cancellation of a running run when the daemon
 offers it. See [Pause, discard, and runtime requests](cron.md#pause-discard-and-runtime-requests).
@@ -2460,9 +2462,9 @@ path, and invalid steps show their number and key. The form keeps drafts,
 confirms before discarding changes, and handles concurrent changes like the job
 form above. Unknown option keys and exact numbers in `options` survive edits.
 
-On the **Jobs** and **Workflows** tabs, press `a` to list archived definitions
+On the **Jobs** and **Workflows** lists, press `a` to list archived definitions
 beside the current ones; archived rows are marked, and `a` again hides them.
-Press `x` on a job or workflow to archive it, or on an archived one to restore
+Run pages read the same either way. Press `x` on a job or workflow to archive it, or on an archived one to restore
 it, and answer `y` to confirm or `n` or Esc to cancel. The change applies to the
 revision you selected: if another writer changed the definition first, kata
 shows the daemon's conflict and changes nothing. Archiving and restoring are not

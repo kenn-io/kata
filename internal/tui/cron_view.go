@@ -207,6 +207,11 @@ func (m Model) cronLoaded(msg cronLoadedMsg) Model {
 func (m Model) cronReplaceData(data *cronData) Model {
 	old := m
 	m.cron.out, m.cron.data = false, data
+	return m.cronKeepSelections(old)
+}
+
+// cronKeepSelections moves each list's cursor to the row it selected in old.
+func (m Model) cronKeepSelections(old Model) Model {
 	for tab := cronJobs; tab <= cronWorkflows; tab++ {
 		before, after := cronListLines(old, tab), cronListLines(m, tab)
 		cursor := &m.cron.lists[tab].cursor
@@ -317,10 +322,12 @@ func (m Model) routeCronKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.routeCronEnabledKey()
 	case key == "x":
 		return m.routeCronArchiveKey()
-	case key == "a" && len(m.cron.stack) == 0 && (m.cron.tab == cronJobs || m.cron.tab == cronWorkflows):
+	case key == "a" && m.cronArchivedToggleAvailable():
 		// The next sync reloads both lists with or without archived definitions.
+		old := m
 		m.cron.showArchived = !m.cron.showArchived
 		m.cron.events++
+		m = m.cronKeepSelections(old)
 		_, _, lines = cronScreen(m)
 	case key == "n", key == "e":
 		next, cmd, handled := m.routeCronJobKey(key, lines, *cursor)

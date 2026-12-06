@@ -422,10 +422,11 @@ func cronDefinitionLink(d *cronDoc, p cronData, uid, recordedName, revision stri
 	name, event, kind := cmp.Or(recordedName, uid), "", cronJobs
 	if workflow {
 		kind = cronWorkflows
-		if w := p.workflow(uid); w != nil {
+		// Archived definitions read the same whether or not a lists them.
+		if w := p.workflow(uid); w != nil && w.DeletedAt == nil {
 			name, event = w.Name, w.DefinitionEventUID
 		}
-	} else if j := p.job(uid); j != nil {
+	} else if j := p.job(uid); j != nil && j.DeletedAt == nil {
 		name, event = j.Name, j.DefinitionEventUID
 	}
 	label := []string{"", "Job", "", "Workflow"}[kind] + ": " + name
@@ -490,25 +491,23 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 	if jobScope || workflowScope {
 		rows = slices.Insert(rows, 3, helplayout.HelpItem{Key: "n/e", Description: "new/edit"})
 		at := 4
-		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.controls, "job_pause") {
+		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.controls, "job_pause") && (m.cron.help || m.cronEnabledAvailable()) {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "p", Description: "pause/resume"})
 			at++
 		}
-		if m.cron.data != nil {
-			if archive, ok := m.selectedCronArchive(); ok {
-				rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: archive.dialogVerbLower()})
-				at++
-			} else if m.cron.help {
-				rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: "archive/restore"})
-				at++
-			}
-			if m.cron.help || len(m.cron.stack) == 0 {
-				rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "a", Description: "archived"})
-			}
+		if archive, ok := m.cronArchiveAvailable(); ok {
+			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: archive.dialogVerbLower()})
+			at++
+		} else if m.cron.help {
+			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "x", Description: "archive/restore"})
+			at++
+		}
+		if m.cron.help || m.cronArchivedToggleAvailable() {
+			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "a", Description: "archived"})
 		}
 	}
 	if m.cron.data != nil {
-		if jobScope && slices.Contains(m.cron.data.project.controls, "run_request") {
+		if jobScope && slices.Contains(m.cron.data.project.controls, "run_request") && (m.cron.help || m.cronRunRequestAvailable()) {
 			rows = append(rows, helplayout.HelpItem{Key: "R", Description: "request run"})
 		}
 		if slices.Contains(m.cron.data.project.controls, "cancel_request") && (m.cron.help || m.cron.tab == cronRuns || len(m.cron.stack) > 0 && m.cron.stack[len(m.cron.stack)-1].ref.kind == cronRuns) {
