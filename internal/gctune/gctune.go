@@ -23,6 +23,9 @@ const startupGCPercent = 400
 
 var prev = debug.SetGCPercent(-1)
 
+// sentinel carries the cleanup that reinstates the percent. It must stay at
+// least 16 bytes: smaller pointer-free objects share tiny-allocator blocks,
+// which can stay reachable, so their cleanups may never run.
 type sentinel struct{ _ [16]byte }
 
 // Restore re-enables the collector. The goal stays loose until the first
