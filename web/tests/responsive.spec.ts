@@ -461,3 +461,23 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
   await expect(page.getByRole('button', { name: 'Today' })).toBeVisible()
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(startWidth + 120)
 })
+
+test('a new Inbox scrolls its setup panel to the docs links', async ({ page, kata }) => {
+  await page.setViewportSize({ width: 1440, height: 520 })
+  await kata.launch(page, '/kata?view=inbox')
+  const docs = page.getByRole('navigation', { name: 'Kata documentation' })
+  await expect(docs).toBeAttached()
+
+  for (const size of [
+    { width: 1440, height: 520 },
+    { width: 400, height: 800 },
+  ]) {
+    await page.setViewportSize(size)
+    const heading = page.getByText('Your Inbox is empty')
+    await heading.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+    await expect(docs).not.toBeInViewport()
+    await heading.hover()
+    await page.mouse.wheel(0, 2000)
+    await expect(docs.getByRole('link', { name: 'Quickstart' })).toBeInViewport({ ratio: 1 })
+  }
+})
