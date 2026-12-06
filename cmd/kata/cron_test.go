@@ -964,7 +964,7 @@ func TestCronRunStatsRequiresAPIVersion(t *testing.T) {
 	require.Zero(t, statsCalls.Load())
 }
 
-func TestCronCLIRunObserveSessionsRequiresAPI096(t *testing.T) {
+func TestCronCLIRunObserveSessionsRequiresAPI097(t *testing.T) {
 	var observeCalls atomic.Int32
 	var healthCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -972,7 +972,7 @@ func TestCronCLIRunObserveSessionsRequiresAPI096(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/health":
 			healthCalls.Add(1)
-			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.95.0"}`))
+			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.96.0"}`))
 		case "/api/v1/projects":
 			_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"spoke-project","uid":"01HAAAAAAAAAAAAAAAAAAAAAAA"}]}`))
 		case "/api/v1/projects/1":

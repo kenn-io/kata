@@ -9,7 +9,7 @@ import (
 
 // APIVersionRunSessions is the first daemon API whose cron run summaries
 // accept bounded agent session evidence and the incomplete marker.
-const APIVersionRunSessions = "0.96.0"
+const APIVersionRunSessions = "0.97.0"
 
 // Session identifies one agent session used by a run.
 type Session struct {

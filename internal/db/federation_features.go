@@ -753,10 +753,13 @@ func RefusedCurrentRunSessionEvents(
 			refused = make(map[string]FederationIngestRefusedEvent)
 		}
 		// Older spokes sending partial_not_enrolled=true only accept
-		// FederationProjectNotEnrolledCode in refused_events; using it here
-		// lets them acknowledge accepted events in the same batch, keep
-		// unrelated uploads and downloads moving, and leave this observation
-		// pending with upgrade guidance in Message instead of stalling.
+		// FederationProjectNotEnrolledCode in refused_events. During the
+		// metadata-vs-ingest race (after metadata negotiation succeeded and
+		// before the spoke sees the hub's session history), refusing only this
+		// winning run observation with that code lets the spoke acknowledge
+		// unrelated events in the same batch without quarantining them. Later
+		// cron syncs still gate at metadata negotiation until the spoke
+		// upgrades, matching issue_date_zone_v1.
 		refused[c.event.EventUID] = FederationIngestRefusedEvent{
 			Code:    FederationProjectNotEnrolledCode,
 			Message: missingErr.Error(),

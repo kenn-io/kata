@@ -276,7 +276,7 @@ func TestCronRunObserveSessionsRequiresAPIVersion(t *testing.T) {
 	var observeCalls atomic.Int32
 	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
-			writeJSON(w, map[string]any{"api_schema_version": "0.95.0"})
+			writeJSON(w, map[string]any{"api_schema_version": "0.96.0"})
 			return
 		}
 		observeCalls.Add(1)

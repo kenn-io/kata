@@ -75,12 +75,13 @@ func TestRunSessionClientPreflight(t *testing.T) {
 	}
 }
 
-// When an older direct spoke pushes a later session-free run update over a run
-// that now holds recorded sessions on the hub, the hub refuses only that run
-// update in a backward-compatible way: unrelated uploads in the same and later
-// batches are acknowledged, hub downloads continue, recorded sessions stay
-// intact, nothing is quarantined, and upgrading the spoke completes sync.
-func TestSyncFederationOldSpokeSessionRaceContinuesUnrelatedSync(t *testing.T) {
+// During the metadata-vs-ingest race (metadata negotiation succeeded before the
+// hub recorded sessions on a run), refusing only the winning session-free run
+// update via partial refusal lets the spoke accept and acknowledge unrelated
+// issues in the same batch without quarantining them while preserving the hub's
+// sessions. Subsequent cron syncs stay held on unsupported_event_features until
+// the spoke upgrades, and upgrading completes sync cleanly.
+func TestSyncFederationOldSpokeSessionRaceRefusesWinningRunOnly(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			ctx := t.Context()
