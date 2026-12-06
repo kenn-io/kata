@@ -185,6 +185,9 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 	result := CronRunObservationResult{Events: []Event{}}
 	project, err := a.openCronProject(ctx, tx, in.ProjectID)
 	if err != nil {
+		if in.ReplayOnly && errors.Is(err, ErrFederatedReadOnly) {
+			return result, nil
+		}
 		return result, err
 	}
 	effectiveActor, err := a.effectiveMutationActor(ctx, tx, in.ProjectID, value.Actor)
@@ -197,6 +200,21 @@ func (a CronSQL) observeRunTx(ctx context.Context, tx *sql.Tx, in ObserveCronRun
 	fresh := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !fresh {
 		return result, err
+	}
+	if in.ReplayOnly {
+		if fresh {
+			return result, nil
+		}
+		current := CronRun(prior)
+		replayed, err := continueCronRun(&value, current, in, requestedActor, effectiveActor)
+		if err != nil || !replayed {
+			return result, nil
+		}
+		if result.Run, err = a.runView(ctx, tx, current.UID); err != nil {
+			return result, err
+		}
+		result.Replayed = true
+		return result, nil
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	value.CreatedAt, value.UpdatedAt, value.Revision = now, now, 1

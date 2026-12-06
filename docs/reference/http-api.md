@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.97.0` | Cron run summaries accept bounded agent session evidence (`sessions`) and an incomplete marker (`sessions_incomplete`). |
 | `0.96.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
 | `0.95.0` | Adds advisory `staleness` to running cron runs returned by list and show reads. |
 | `0.94.0` | Adds read-only `POST /projects/{project_id}/cron/jobs/validate` and `/projects/{project_id}/cron/workflows/validate` for unsaved definitions and hypothetical next fires. CLI and MCP job/workflow validation require this version; older daemons produce an upgrade message. See [Validate before saving](cron.md#validate-before-saving) for stages and write-authority limits. |

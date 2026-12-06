@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -106,6 +107,9 @@ type EnsureFederationReplicaParams struct {
 	ManagedReservation         *FederationReplicaManagedReservation
 	ProjectEventSink           func(db.Event)
 	ProjectResetSink           func(projectID, cursor int64)
+	HubClientFactory           FederationHubClientFactory
+	hubEventFeatures           string
+	preflightCredential        *config.FederationCredential
 	PushEnabled, AdoptExisting bool
 	AttachEmpty                bool
 	// ReplacesBoundActor names the bound actor an approval for a changed
@@ -1149,20 +1153,238 @@ func prevalidateFederationReplicaReservation(
 	return validateExistingReplicaCredentialCapabilities(binding, expected)
 }
 
+// preflightFederationAdoption runs under the project rebind gate, but never
+// holds the process-wide replica mutex across the hub request.
+func preflightFederationAdoption(ctx context.Context, store db.Storage, credentials config.FederationCredentialStore, p EnsureFederationReplicaParams, projectID int64) (string, *config.FederationCredential, error) {
+	project, err := store.ProjectByID(ctx, projectID)
+	if err != nil {
+		return "", nil, err
+	}
+	// A bound rejoin, archived project, or UID collision follows its existing path.
+	if project.DeletedAt != nil || project.Name != p.ProjectName {
+		return "", nil, nil
+	}
+	_, err = store.FederationBindingByProject(ctx, projectID)
+	if err == nil {
+		return "", nil, nil
+	}
+	if !errors.Is(err, db.ErrNotFound) {
+		return "", nil, err
+	}
+	var required string
+	var baseline []db.CronEvent
+	if !p.AdoptExisting && (!p.AttachEmpty || project.UID == p.HubProjectUID) {
+		if !p.PushEnabled || p.Relay != nil || project.UID != p.HubProjectUID {
+			return "", nil, nil
+		}
+		// A direct rejoin re-offers local-origin history from cursor zero.
+		// Query only cron.run.* events in SQL instead of paging unrelated history.
+		beginner, ok := store.(interface {
+			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+		})
+		if !ok {
+			return "", nil, credentialIOError("read rejoin session history")
+		}
+		tx, err := beginner.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return "", nil, err
+		}
+		hasSessions, err := db.ProjectHasPendingCronRunSessions(ctx, tx, project.ID, store.InstanceUID())
+		if err != nil {
+			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		if err = tx.Commit(); err != nil {
+			return "", nil, err
+		}
+		if !hasSessions {
+			return "", nil, nil
+		}
+		required = db.CronRunSessionsEventFeature
+	} else {
+		beginner, ok := store.(interface {
+			BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
+		})
+		if !ok {
+			return "", nil, credentialIOError("read adoption baseline")
+		}
+		tx, err := beginner.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return "", nil, err
+		}
+		baseline, err = db.PrepareCronAdoption(ctx, tx, project, p.HubProjectUID, p.AttachEmpty)
+		if err != nil {
+			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		if err = tx.Commit(); err != nil {
+			return "", nil, err
+		}
+		if db.RequireAdoptionEventFeatures("", baseline) == nil {
+			return "", nil, nil
+		}
+		if p.Relay != nil {
+			return "", nil, federationReplicaError(ErrFederationReplicaBindingConflict,
+				"adoption baseline contains session evidence and cannot be adopted through a relay",
+				"adopt the project through a compatible direct hub")
+		}
+	}
+	credential, err := adoptionEffectiveCredential(ctx, credentials, p, projectID, store)
+	if err != nil {
+		return "", nil, err
+	}
+	features, err := fetchFederationAdoptionMetadata(ctx, p.HubURL, p.HubProjectID, p.HubProjectUID, credential, p.HubClientFactory)
+	if err != nil {
+		return "", nil, err
+	}
+	if err = db.RequireAdoptionEventFeatures(features, baseline); err != nil {
+		return "", nil, err
+	}
+	if err = db.RequireEventFeatures(features, required); err != nil {
+		return "", nil, err
+	}
+	return features, &credential, nil
+}
+
+// Mirror the signing selection after rekey without changing either credential.
+func adoptionEffectiveCredential(ctx context.Context, credentials config.FederationCredentialStore, p EnsureFederationReplicaParams, projectID int64, store db.Storage) (config.FederationCredential, error) {
+	credential := p.Credential
+	if credentials != nil && credential.Token == "" {
+		saved, found, err := credentials.FederationCredential(ctx, p.HubProjectUID)
+		if err != nil {
+			return credential, credentialIOError("read federation credential for adoption preflight")
+		}
+		if found {
+			return saved, nil
+		}
+	}
+	if credentials == nil || credential.Token == "" || credential.Signing != nil {
+		return credential, nil
+	}
+	project, err := store.ProjectByID(ctx, projectID)
+	if err != nil {
+		return credential, err
+	}
+	sourceUID := project.UID
+	if p.CredentialRekey != nil {
+		sourceUID = p.CredentialRekey.ProjectUID
+	}
+	if sourceUID != p.HubProjectUID {
+		_, found, err := credentials.FederationCredential(ctx, sourceUID)
+		if err != nil {
+			return credential, credentialIOError("read federation credential adoption source")
+		}
+		if found {
+			return credential, nil
+		}
+	}
+	existing, found, err := credentials.FederationCredential(ctx, p.HubProjectUID)
+	if err != nil {
+		return credential, credentialIOError("read federation signing selection")
+	}
+	if found {
+		credential.Signing = existing.Signing
+	}
+	return credential, nil
+}
+
 func ensureFederationReplicaState(
 	ctx context.Context,
 	store db.Storage,
 	credentials config.FederationCredentialStore,
 	p EnsureFederationReplicaParams,
 ) (EnsureFederationReplicaResult, error) {
+	// Adoption or rejoin can turn a standalone project into a spoke. Drain observations
+	// before taking the replica mutex, matching the rebind lock order.
+	var adoptionProjectID int64
+	var selectedProject db.Project
+	var releaseAdoption func()
+	lookupProject := func() (db.Project, error) {
+		project, err := store.ProjectByUID(ctx, p.HubProjectUID)
+		if errors.Is(err, db.ErrNotFound) {
+			return store.ProjectByNameIncludingArchived(ctx, p.ProjectName)
+		}
+		return project, err
+	}
+	revalidateProject := p.AdoptExisting || p.AttachEmpty
+	if revalidateProject || (p.PushEnabled && p.Relay == nil) {
+		project, err := lookupProject()
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return EnsureFederationReplicaResult{}, err
+		}
+		guard := false
+		if err == nil {
+			_, bindErr := store.FederationBindingByProject(ctx, project.ID)
+			if bindErr != nil && !errors.Is(bindErr, db.ErrNotFound) {
+				return EnsureFederationReplicaResult{}, bindErr
+			}
+			guard = errors.Is(bindErr, db.ErrNotFound)
+			if !guard {
+				revalidateProject = false
+			}
+		}
+		if err == nil && guard {
+			revalidateProject = true
+			adoptionProjectID = project.ID
+			selectedProject = project
+			releaseAdoption, err = federationcoord.BeginRebind(ctx, federationcoord.Key(store.InstanceUID(), project.ID), store, project.ID)
+			if err != nil {
+				return EnsureFederationReplicaResult{}, err
+			}
+			defer func() {
+				if releaseAdoption != nil {
+					releaseAdoption()
+				}
+			}()
+		}
+	}
+	if adoptionProjectID != 0 {
+		features, credential, err := preflightFederationAdoption(ctx, store, credentials, p, adoptionProjectID)
+		if err != nil {
+			return EnsureFederationReplicaResult{}, err
+		}
+		p.hubEventFeatures = features
+		p.preflightCredential = credential
+	}
+
 	// Taken before the replica mutex, the same order as rebind.
-	finishDrain, err := drainSyncForAccessChange(ctx, store, p)
-	if err != nil {
-		return EnsureFederationReplicaResult{}, err
+	finishDrain := func() {}
+	if releaseAdoption == nil {
+		var err error
+		finishDrain, err = drainSyncForAccessChange(ctx, store, p)
+		if err != nil {
+			return EnsureFederationReplicaResult{}, err
+		}
 	}
 	defer finishDrain()
 	ensureFederationReplicaMu.Lock()
 	defer ensureFederationReplicaMu.Unlock()
+	if revalidateProject {
+		project, err := lookupProject()
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return EnsureFederationReplicaResult{}, err
+		}
+		if (err == nil && (project.ID != adoptionProjectID || (adoptionProjectID != 0 && (project.UID != selectedProject.UID || project.Name != selectedProject.Name || (project.DeletedAt == nil) != (selectedProject.DeletedAt == nil))))) || (errors.Is(err, db.ErrNotFound) && adoptionProjectID != 0) {
+			return EnsureFederationReplicaResult{}, ErrFederationReplicaBindingConflict
+		}
+	}
+
+	if adoptionProjectID != 0 {
+		_, err := store.FederationBindingByProject(ctx, adoptionProjectID)
+		if err == nil {
+			return EnsureFederationReplicaResult{}, ErrFederationReplicaBindingConflict
+		}
+		if !errors.Is(err, db.ErrNotFound) {
+			return EnsureFederationReplicaResult{}, err
+		}
+	}
+	if p.preflightCredential != nil {
+		credential, err := adoptionEffectiveCredential(ctx, credentials, p, adoptionProjectID, store)
+		if err != nil {
+			return EnsureFederationReplicaResult{}, err
+		}
+		if !credential.Equal(*p.preflightCredential) {
+			return EnsureFederationReplicaResult{}, federationReplicaError(ErrFederationReplicaCredentialConflict, "federation credential changed while contacting the hub", "retry adoption")
+		}
+	}
 
 	if p.ExpectedCredential != nil {
 		if _, ok := credentials.(config.FederationCredentialReplacer); !ok {
@@ -1207,6 +1429,10 @@ func ensureFederationReplicaState(
 		return EnsureFederationReplicaResult{}, err
 	}
 	result, err := ensureReplicaBindingOrAdopt(ctx, store, p)
+	if releaseAdoption != nil {
+		releaseAdoption()
+		releaseAdoption = nil
+	}
 	if p.ProjectResetSink != nil {
 		for _, projectID := range result.ResetProjectIDs {
 			p.ProjectResetSink(projectID, result.ResetAfterEventID)
@@ -1960,6 +2186,7 @@ func adoptExistingReplica(
 					Actor:                p.Credential.Actor,
 					AllowInsecure:        p.Credential.AllowInsecure,
 					EmptyOnly:            p.AttachEmpty,
+					HubEventFeatures:     p.hubEventFeatures,
 				})
 				if err != nil {
 					if p.AttachEmpty && errors.Is(err, db.ErrFederationProjectNotEmpty) {
@@ -2051,6 +2278,7 @@ func adoptExistingReplica(
 		Actor:                p.Credential.Actor,
 		AllowInsecure:        p.Credential.AllowInsecure,
 		EmptyOnly:            p.AttachEmpty,
+		HubEventFeatures:     p.hubEventFeatures,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrIssueSyncFederationBinding) {

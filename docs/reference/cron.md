@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-05
+last_edited: 2026-12-06
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -639,7 +639,7 @@ Each request has a ULID and a TTL of 60 to 86400 seconds (default 600). The CLI 
 
 ## Capabilities
 
-Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, and `cron_run_skipped_v1`, covering runs recorded with status `skipped`. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run; a daemon without it, such as one older than API 0.92.0, refuses skipped runs. On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
+Run `kata cron capabilities --json` to read the project's UID and advertised `event_features` without changing state. The corresponding GET endpoint is `/api/v1/projects/{project_id}/cron/capabilities`. The `event_features` list advertises `cron_v1`, covering portable definitions, run observations, and native recurring child delivery, `cron_run_skipped_v1`, covering runs recorded with status `skipped`, and `cron_run_sessions_v1`, covering session-bearing run summaries. The CLI command also adds `cli_features` (currently `["cron_run_sessions_v1"]`) so an adapter can check both its local CLI and its daemon before sending sessions. This route reports what the local daemon supports, not its hub. Adapters check for `cron_run_skipped_v1` in it before sending a `skipped` run (API 0.92.0 and later) and for `cron_run_sessions_v1` before sending session evidence (API 0.97.0 and later). On a federated spoke, upgrade the hub first: a skipped run recorded on a spoke whose hub lacks `cron_run_skipped_v1` holds that project's pushes until the hub upgrades, and a spoke refuses fresh session-bearing writes when its hub lacks `cron_run_sessions_v1`. Missing, unknown, or failed advertisements remain distinct outcomes. This is an ordinary project read that creates no permissions, and ordinary authentication, project isolation, and issue-scoped route restrictions apply.
 
 The response also includes daemon-local `execution` policy:
 
@@ -778,6 +778,34 @@ A new observation uses expected revision 0, while a changed observation requires
 Responses contain `run`, the exact committed `events`, and `replayed`. Run listing is project-scoped, accepts `--job-uid` to list one job's runs, and orders results by creation time and UID descending. Each run row also carries `job_name`, `workflow_name`, and `issue_short_id`, resolved when the row is read from the current job, workflow, and issue rows. A deleted job, workflow, or issue still names its runs, and a name is omitted when the run has no such reference. Kata does not store, export, or federate these names. Pass `next_before_uid` with `--before-uid` for another page. Ordinary federation publishes observations from spokes, folds evidence by original event provenance per run UID, and preserves independent runs in baselines and backup. Run identity conflicts fail rather than replacing a run.
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
+
+### Agent session evidence
+
+A version 1 run summary can record which agent sessions a run used:
+
+```json
+{
+  "version": 1,
+  "sessions": [
+    {"agent": "claude", "session_id": "00000000-0000-4000-8000-000000000001", "step": "main"}
+  ],
+  "sessions_incomplete": true
+}
+```
+
+- `sessions` is an optional array of 1 to 64 unique `(agent, session_id)` entries. `agent` and `session_id` follow Kata's transcript identity rules. `step` is an optional portable key (1 to 256 letters, digits, `-`, `_`, or `.`, excluding `.` and `..`; `null` and empty strings are rejected).
+- `sessions_incomplete` is an optional marker that accepts only `true`. Both `false` and `null` are rejected.
+- Each observation replaces the whole summary, so omitting `sessions` or `sessions_incomplete` clears them. A writer that wants to preserve recorded session evidence must resend both fields on every subsequent observation for that run.
+- Recording session evidence requires daemon API `0.97.0` or newer and event feature `cron_run_sessions_v1`. `kata cron capabilities --json` reports local daemon support in `event_features` and local CLI support in `cli_features`. CLI and MCP fail closed with an upgrade message when sending sessions to an older daemon.
+- `kata cron run show <run-uid> --json` returns full session IDs. The TUI run detail view displays the agent, the first eight characters of the session ID, and the step. Runs without sessions serialize unchanged.
+
+Upgrade order and federation limits for `cron_run_sessions_v1`:
+
+- Upgrade the hub before its spokes and relays.
+- A direct push-enabled spoke probes its hub for `cron_run_sessions_v1` before admitting a fresh or changed session-bearing write; disabled, push-disabled, and relayed spokes refuse session-bearing writes. Exact retries of an already-committed observation replay locally even when the hub is offline.
+- Older direct readers receive compatible pages of history and fail on the page that holds the first session-bearing event. Once the hub retains session history, older spokes with pending cron events fail metadata negotiation with `unsupported_event_features` until they upgrade (matching `issue_date_zone_v1` and `cron_run_skipped_v1`), while issue-only pushes skip cron metadata checks. Relays deliver the compatible prefix within a page and hold session-bearing events and resets until the receiving peer advertises `cron_run_sessions_v1`.
+- Adoption and direct push-enabled rejoin check hub support for `cron_run_sessions_v1` before changing project state when the adoption baseline or retained local-origin history contains session-bearing events (including events from before a later clear).
+- Run evidence follows last-writer-wins by observation clock. Record all updates for a given run through one daemon so a later session-free observation from an un-updated peer does not replace recorded sessions.
 
 ### Stale running runs
 

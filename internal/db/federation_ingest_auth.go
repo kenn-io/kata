@@ -498,13 +498,38 @@ func federationSnapshotCommentRefs(event RemoteEvent) []string {
 	return out
 }
 
+// MergeFederationIngestRefusals combines project-enrollment refusals and
+// additional per-event refusals into one map keyed by event UID.
+func MergeFederationIngestRefusals(
+	notEnrolled map[string]*FederationProjectNotEnrolledError,
+	extra map[string]FederationIngestRefusedEvent,
+) map[string]FederationIngestRefusedEvent {
+	if len(notEnrolled) == 0 && len(extra) == 0 {
+		return nil
+	}
+	merged := make(map[string]FederationIngestRefusedEvent, len(notEnrolled)+len(extra))
+	for eventUID, refusal := range notEnrolled {
+		merged[eventUID] = FederationIngestRefusedEvent{
+			Code:     FederationProjectNotEnrolledCode,
+			IssueUID: refusal.IssueUID,
+			Message:  refusal.Error(),
+		}
+	}
+	for eventUID, refusal := range extra {
+		if _, exists := merged[eventUID]; !exists {
+			merged[eventUID] = refusal
+		}
+	}
+	return merged
+}
+
 // SummarizeRefusedFederationIngestEvents maps refused fresh event UIDs back to
 // input batch order, computes the highest contiguous non-refused prefix
 // PushCursorEventID (0 if the first input event was refused), and returns the
 // refused event summaries.
 func SummarizeRefusedFederationIngestEvents(
 	inputs []FederationIngestEvent,
-	refused map[string]*FederationProjectNotEnrolledError,
+	refused map[string]FederationIngestRefusedEvent,
 ) ([]FederationIngestRefusedEvent, int64) {
 	out := make([]FederationIngestRefusedEvent, 0, len(refused))
 	var cursor int64
@@ -512,12 +537,16 @@ func SummarizeRefusedFederationIngestEvents(
 	for _, in := range inputs {
 		if refusal, ok := refused[in.Event.EventUID]; ok {
 			prefixOpen = false
+			code := refusal.Code
+			if code == "" {
+				code = FederationProjectNotEnrolledCode
+			}
 			out = append(out, FederationIngestRefusedEvent{
 				SourceEventID: in.SourceEventID,
 				EventUID:      in.Event.EventUID,
-				Code:          FederationProjectNotEnrolledCode,
+				Code:          code,
 				IssueUID:      refusal.IssueUID,
-				Message:       refusal.Error(),
+				Message:       refusal.Message,
 			})
 			continue
 		}

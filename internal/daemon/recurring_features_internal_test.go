@@ -46,3 +46,23 @@ func TestRecurringFederationFeatureRecoveryHint(t *testing.T) {
 	require.Contains(t, response.Message, "cron_v1")
 	require.Contains(t, response.Hint, "required event features")
 }
+
+func TestReplicaUnsupportedEventFeaturesMapping(t *testing.T) {
+	original := fmt.Errorf("preflight: %w", db.RequireEventFeatures("", db.CronRunSessionsEventFeature))
+	var response *api.APIError
+	require.ErrorAs(t, federationReplicaAPIError(original), &response)
+	require.Equal(t, http.StatusConflict, response.Status)
+	require.Equal(t, "unsupported_event_features", response.Code)
+	require.Contains(t, response.Message, db.CronRunSessionsEventFeature)
+	require.Contains(t, response.Hint, "required event features")
+}
+
+func TestReplicaBindingConflictMapping(t *testing.T) {
+	original := federationReplicaError(ErrFederationReplicaBindingConflict, "adoption baseline contains session evidence and cannot be adopted through a relay", "adopt the project through a compatible direct hub")
+	var response *api.APIError
+	require.ErrorAs(t, federationReplicaAPIError(original), &response)
+	require.Equal(t, http.StatusConflict, response.Status)
+	require.Equal(t, "federation_binding_conflict", response.Code)
+	require.Equal(t, original.Error(), response.Message)
+	require.Contains(t, response.Hint, "compatible direct hub")
+}

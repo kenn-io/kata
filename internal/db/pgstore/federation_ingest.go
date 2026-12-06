@@ -315,10 +315,15 @@ func (s *Store) IngestFederationEvents(
 			!adoptionState.allowAuthorPreservation &&
 			!adoptionState.overrideSnapshotAuthors &&
 			!adoptionState.duplicateOnly
-		refused, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
+		notEnrolled, err := s.authorizeFederationCurrentIssuesTx(ctx, tx, params, freshEvents, moveSnapshots, allowPartial)
 		if err != nil {
 			return db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
+		sessionRefused, err := db.RefusedCurrentRunSessionEvents(ctx, tx, params.ProjectID, params.EventFeatures, freshEvents, allowPartial, true)
+		if err != nil {
+			return err
+		}
+		refused := db.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
 		if len(refused) > 0 {
 			for _, input := range prepared {
 				if input.duplicate {
