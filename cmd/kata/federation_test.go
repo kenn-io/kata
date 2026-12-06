@@ -3617,3 +3617,78 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	assert.Equal(t, hubProject.ID, binding.HubProjectID)
 	assert.Equal(t, hubProject.UID, binding.HubProjectUID)
 }
+
+func TestFederationJoinCLIWaitsPastDefaultHTTPTimeout(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	const hubUID = "01J00000000000000000000001"
+	var joined atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/federation/replicas" {
+			http.NotFound(w, r)
+			return
+		}
+		joined.Store(true)
+		timer := time.NewTimer(300 * time.Millisecond) //nolint:kennlint // deadlinetest: absence window; the fake holds the response past the 100ms KATA_HTTP_TIMEOUT so only the long-running client waits for it
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"project":{"id":7,"uid":"`+hubUID+`","name":"spoke-project"},"binding":{"project_id":7,"role":"spoke","hub_url":"http://hub.example:7373","hub_project_id":42,"hub_project_uid":"`+hubUID+`","replay_horizon_event_id":1,"push_enabled":true,"enabled":true},"adopted":true,"adoption_snapshot_count":12}`)
+	}))
+	t.Cleanup(server.Close)
+
+	env := &testenv.Env{URL: server.URL}
+	out, _, err := runCmdCapture(t, env,
+		"federation", "join",
+		"--project", "spoke-project",
+		"--hub-url", "http://hub.example:7373",
+		"--hub-project-id", "42",
+		"--hub-project-uid", hubUID,
+		"--replay-horizon", "1",
+		"--token", "enroll-token",
+		"--actor", "worker",
+		"--allow-insecure",
+		"--push",
+		"--adopt-existing",
+	)
+	require.NoError(t, err)
+	assert.True(t, joined.Load(), "join mutation must reach the daemon")
+	assert.Contains(t, out, "spoke-project")
+}
+
+func TestFederationEnableCLIWaitsPastDefaultHTTPTimeout(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	const projectUID = "01J00000000000000000000002"
+	var enabled atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/resolve":
+			_, _ = io.WriteString(w, `{"project":{"id":7,"uid":"`+projectUID+`","name":"hub-project"}}`)
+			return
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/projects/7/federation/enable":
+			enabled.Store(true)
+			timer := time.NewTimer(300 * time.Millisecond) //nolint:kennlint // deadlinetest: absence window; the fake holds the response past the 100ms KATA_HTTP_TIMEOUT so only the long-running client waits for it
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, `{"project_id":7,"project_uid":"`+projectUID+`","project_name":"hub-project","enabled":true,"replay_horizon_event_id":1,"baseline_through_event_id":1}`)
+			return
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	env := &testenv.Env{URL: server.URL}
+	out, _, err := runCmdCapture(t, env, "federation", "enable", "--project", "hub-project")
+	require.NoError(t, err)
+	assert.True(t, enabled.Load(), "enable mutation must reach the daemon")
+	assert.Contains(t, out, "hub-project")
+}

@@ -245,12 +245,34 @@ func federationGroupFoldProjection(
 	m *federatedMaterialization,
 ) (db.FoldProjection, error) {
 	var events []db.FoldEvent
+	var uncached []int64
 	for _, projectID := range m.groupProjectIDs {
-		projectEvents, err := m.foldLinkEvents(ctx, tx, projectID)
+		if cached, ok := m.events[projectID]; ok {
+			for _, event := range cached {
+				if db.FederationEventAffectsLinks(event.Type) {
+					events = append(events, event)
+				}
+			}
+			continue
+		}
+		uncached = append(uncached, projectID)
+	}
+	if len(uncached) > 0 {
+		if m.observeFold != nil {
+			for _, projectID := range uncached {
+				m.observeFold(projectID)
+			}
+		}
+		fetched, err := federationFoldEventsForProjects(
+			ctx, tx, uncached, db.FederationLinkAffectingEventTypes(),
+		)
 		if err != nil {
 			return db.FoldProjection{}, err
 		}
-		events = append(events, projectEvents...)
+		if len(uncached) == 1 {
+			m.events[uncached[0]] = fetched
+		}
+		events = append(events, fetched...)
 	}
 	events, err := filterRelayCrossProjectLinkEvents(ctx, tx, m.groupProjectIDs, events)
 	if err != nil {
@@ -270,34 +292,21 @@ func newFederatedLinkGroupMaterialization(
 	}
 }
 
-func (m *federatedMaterialization) foldLinkEvents(
+func federationFoldEventsForProjects(
 	ctx context.Context,
 	tx *sql.Tx,
-	projectID int64,
+	projectIDs []int64,
+	eventTypes []string,
 ) ([]db.FoldEvent, error) {
-	if cached, ok := m.events[projectID]; ok {
-		linkEvents := make([]db.FoldEvent, 0, len(cached))
-		for _, event := range cached {
-			if db.FederationEventAffectsLinks(event.Type) {
-				linkEvents = append(linkEvents, event)
-			}
-		}
-		return linkEvents, nil
+	if len(projectIDs) == 0 {
+		return nil, nil
 	}
-	if m.observeFold != nil {
-		m.observeFold(projectID)
-	}
-	// Only Links is read from the group projection. Preserve the existing
-	// link-affecting event filter for sibling projects instead of expanding a
-	// materialization to every event payload in every linked project.
-	events, err := federationFoldEventsOfTypes(
-		ctx, tx, projectID, db.FederationLinkAffectingEventTypes(),
-	)
+	query, args := federationFoldEventsForProjectsQuery(projectIDs, eventTypes)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, mapSQLError(err, nil)
 	}
-	m.events[projectID] = events
-	return events, nil
+	return scanFederationFoldEvents(rows)
 }
 
 func federationFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {
@@ -311,19 +320,6 @@ func federationFoldEventsForIssues(
 	issueScope []string,
 ) ([]db.FoldEvent, error) {
 	return federationFoldEventsScoped(ctx, tx, projectID, nil, issueScope)
-}
-
-// federationFoldEventsOfTypes lists a project's fold events in event order,
-// limited to eventTypes when it is non-empty. Restricting the types keeps the
-// payload of every irrelevant event out of the query and out of the fold, which
-// matters because the caller may run this across a whole binding group.
-func federationFoldEventsOfTypes(
-	ctx context.Context,
-	tx *sql.Tx,
-	projectID int64,
-	eventTypes []string,
-) ([]db.FoldEvent, error) {
-	return federationFoldEventsScoped(ctx, tx, projectID, eventTypes, nil)
 }
 
 func federationFoldEventsScoped(
@@ -482,41 +478,78 @@ FROM (
 ORDER BY id ASC`
 		return query, args
 	}
-	query := `SELECT e.uid,e.origin_instance_uid,p.uid,e.issue_uid,
-e.related_issue_uid,e.type,e.actor,e.payload,e.hlc_physical_ms,e.hlc_counter,e.created_at
-FROM events e JOIN projects p ON p.id=e.project_id WHERE (e.project_id=$1 OR (e.issue_uid IN (
-   SELECT h.issue_uid FROM events h WHERE h.project_id=$1
-   UNION SELECT uid FROM issues WHERE project_id=$1)
- AND (EXISTS(SELECT 1 FROM events m WHERE m.type='issue.moved' AND m.issue_uid = e.issue_uid)
- OR ((e.issue_uid, e.project_id) IN (SELECT reset.issue_uid, m.project_id FROM events reset
- JOIN events m ON m.uid = reset.payload::jsonb->>'move_event_uid' AND m.type='issue.snapshot'
- WHERE reset.type='sync.reset_required' AND reset.issue_uid IS NOT NULL
- UNION ALL SELECT reset.issue_uid, reset.project_id FROM events reset
- JOIN events m ON m.uid = reset.payload::jsonb->>'move_event_uid' AND m.type='issue.snapshot'
- WHERE reset.type='sync.reset_required' AND reset.issue_uid IS NOT NULL)
- AND NOT (e.type='issue.snapshot' AND EXISTS(SELECT 1 FROM events reset
- JOIN events m ON m.uid = reset.payload::jsonb->>'move_event_uid' AND m.type='issue.snapshot'
- WHERE reset.type='sync.reset_required' AND reset.issue_uid=e.issue_uid AND reset.project_id=e.project_id
- AND (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid COLLATE "C", e.uid COLLATE "C")
-   > (m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid COLLATE "C", m.uid COLLATE "C")
- AND NOT EXISTS(SELECT 1 FROM events back
- JOIN events bm ON bm.uid = back.payload::jsonb->>'move_event_uid' AND bm.type='issue.snapshot'
- WHERE back.type='sync.reset_required' AND back.issue_uid=e.issue_uid AND bm.project_id=e.project_id
- AND (bm.hlc_physical_ms, bm.hlc_counter, bm.origin_instance_uid COLLATE "C", bm.uid COLLATE "C")
-   > (m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid COLLATE "C", m.uid COLLATE "C")
- AND (bm.hlc_physical_ms, bm.hlc_counter, bm.origin_instance_uid COLLATE "C", bm.uid COLLATE "C")
-   <= (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid COLLATE "C", e.uid COLLATE "C"))))))))`
-	args := []any{projectID}
+	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes)
+}
+
+func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string) (string, []any) {
+	args := []any{projectIDs}
+	typeClause := ""
 	if len(eventTypes) > 0 {
-		placeholders := make([]string, 0, len(eventTypes))
-		for i, eventType := range eventTypes {
-			placeholders = append(placeholders, fmt.Sprintf("$%d", i+2))
-			args = append(args, eventType)
-		}
-		//nolint:gosec // G202: generated $N placeholders only; values are bound separately.
-		query += " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
+		args = append(args, eventTypes)
+		typeClause = fmt.Sprintf(` AND e.type = ANY($%d::text[])`, len(args))
 	}
-	return query + " ORDER BY e.id ASC", args
+	//nolint:gosec // Only fixed SQL and a positional parameter index enter the query; values stay bound.
+	query := `WITH target_projects AS MATERIALIZED (
+  SELECT DISTINCT id FROM unnest($1::bigint[]) AS t(id)
+),
+moved_candidates AS MATERIALIZED (
+  SELECT DISTINCT m.issue_uid AS uid
+  FROM events m
+  WHERE m.type = 'issue.moved' AND m.issue_uid IS NOT NULL
+),
+moved_uids AS MATERIALIZED (
+  SELECT c.uid
+  FROM moved_candidates c
+  WHERE EXISTS(SELECT 1 FROM issues i WHERE i.uid = c.uid AND i.project_id IN (SELECT id FROM target_projects))
+     OR EXISTS(SELECT 1 FROM events h WHERE h.issue_uid = c.uid AND h.project_id IN (SELECT id FROM target_projects))
+),
+reloc_resets AS MATERIALIZED (
+  SELECT reset.issue_uid, reset.project_id AS reset_project_id, m.project_id AS snap_project_id,
+         m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid, m.uid AS move_uid
+  FROM events reset
+  JOIN events m ON m.uid = reset.payload::jsonb->>'move_event_uid' AND m.type = 'issue.snapshot'
+  WHERE reset.type = 'sync.reset_required'
+    AND reset.issue_uid IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM moved_uids mu WHERE mu.uid = reset.issue_uid)
+    AND (EXISTS(SELECT 1 FROM issues i WHERE i.uid = reset.issue_uid AND i.project_id IN (SELECT id FROM target_projects))
+      OR EXISTS(SELECT 1 FROM events h WHERE h.issue_uid = reset.issue_uid AND h.project_id IN (SELECT id FROM target_projects)))
+),
+ext_uids AS MATERIALIZED (
+  SELECT uid FROM moved_uids
+  UNION
+  SELECT issue_uid FROM reloc_resets
+)
+SELECT uid, origin_instance_uid, project_uid, issue_uid, related_issue_uid,
+       type, actor, payload, hlc_physical_ms, hlc_counter, created_at
+FROM (
+  SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid,
+         e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+  FROM target_projects tp
+  JOIN events e ON e.project_id = tp.id
+  JOIN projects p ON p.id = e.project_id
+  WHERE 1=1` + typeClause + `
+  UNION ALL
+  SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid,
+         e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+  FROM ext_uids u
+  JOIN events e ON e.issue_uid = u.uid
+  JOIN projects p ON p.id = e.project_id
+  WHERE e.project_id NOT IN (SELECT id FROM target_projects)` + typeClause + `
+    AND (EXISTS(SELECT 1 FROM moved_uids mu WHERE mu.uid = e.issue_uid)
+      OR (EXISTS(SELECT 1 FROM reloc_resets rr WHERE rr.issue_uid = e.issue_uid AND (rr.snap_project_id = e.project_id OR rr.reset_project_id = e.project_id))
+        AND NOT (e.type = 'issue.snapshot' AND EXISTS(SELECT 1 FROM reloc_resets rr
+          WHERE rr.issue_uid = e.issue_uid AND rr.reset_project_id = e.project_id
+            AND (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid COLLATE "C", e.uid COLLATE "C")
+              > (rr.hlc_physical_ms, rr.hlc_counter, rr.origin_instance_uid COLLATE "C", rr.move_uid COLLATE "C")
+            AND NOT EXISTS(SELECT 1 FROM reloc_resets back
+              WHERE back.issue_uid = e.issue_uid AND back.snap_project_id = e.project_id
+                AND (back.hlc_physical_ms, back.hlc_counter, back.origin_instance_uid COLLATE "C", back.move_uid COLLATE "C")
+                  > (rr.hlc_physical_ms, rr.hlc_counter, rr.origin_instance_uid COLLATE "C", rr.move_uid COLLATE "C")
+                AND (back.hlc_physical_ms, back.hlc_counter, back.origin_instance_uid COLLATE "C", back.move_uid COLLATE "C")
+                  <= (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid COLLATE "C", e.uid COLLATE "C"))))))
+) combined
+ORDER BY id ASC`
+	return query, args
 }
 
 func federationGroupIssueIDs(
