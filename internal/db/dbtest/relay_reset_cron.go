@@ -245,17 +245,25 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 	}
 
 	for _, section := range []string{"source", "entity"} {
-		for _, definition := range []string{
-			`{"version":2,"steps":[{"key":"literal","kind":"command","command":"true"}]}`,
-			`{"version":1,"steps":[{"key":"literal","kind":"future-step"}]}`,
-			`{"version":1,"steps":null}`,
+		for _, tc := range []struct {
+			definition string
+			held       bool
+		}{
+			{`{"version":2,"steps":[{"key":"literal","kind":"command","command":"true"}]}`, false},
+			{`{"version":1,"steps":[{"key":"literal","kind":"future-step"}]}`, false},
+			{`{"version":1,"steps":null}`, true},
 		} {
+			definition := tc.definition
 			bad := checkpointWithWorkflowDefinition(t, checkpoint, project, pin, private, section, definition)
 			_, _, err := db.DecodeRootResetPayload(pin, bad.Snapshot)
 			require.NoError(t, err, "owner backup integrity decoding preserves held content")
 			err = installer.InstallRelayReset(ctx, bindingUID, bad.Manifest, bad.Snapshot, bad.Translation)
 			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures, "unsupported signed workflow must not be installed")
-			assert.ErrorIs(t, err, db.ErrHeldWorkflowEvidence, "held signed workflow must retain its recovery classification")
+			if tc.held {
+				assert.ErrorIs(t, err, db.ErrHeldWorkflowEvidence, "held signed workflow must retain its recovery classification")
+			} else {
+				assert.NotErrorIs(t, err, db.ErrHeldWorkflowEvidence, "unsupported signed workflow must retain generic classification")
+			}
 			binding, err := downstream.FederationBindingByProject(ctx, replica.ID)
 			require.NoError(t, err)
 			require.Equal(t, int64(1), binding.RelayConfig.ResetEpoch)
