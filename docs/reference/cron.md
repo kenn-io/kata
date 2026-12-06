@@ -132,12 +132,12 @@ saves a definition, initializes progress, advances a clock, or emits an event.
 
 The result always prints as JSON, including under `--quiet`. Exit status is
 0 for `valid:true` and 3 for `valid:false`, including revision conflicts.
-The daemon must support API 0.76.0 or later; older daemons produce an upgrade
+The daemon must support API 0.91.0 or later; older daemons produce an upgrade
 message. Validation checks definitions and referenced state, not permission to
-save. A project that is a pull-only spoke returns `valid:true` with a
-`read_only` warning, because a save there is refused. Other authority
-restrictions can also refuse a save after `valid:true`, and later state or
-authorization changes can invalidate one.
+save. A project that is a pull-only spoke or has a disabled federation binding
+returns `valid:true` with a `read_only` warning, because a save there is
+refused. Other authority restrictions can also refuse a save after `valid:true`,
+and later state or authorization changes can invalidate one.
 
 The result includes the trimmed `name`, normalized `definition`, `errors`,
 and `warnings`. The definition is null when decoding fails. A job
@@ -145,7 +145,8 @@ document must include `enabled`, as the create route and the MCP create tool req
 supplies `false` when a file omits it, as `kata cron job create --file` does. Errors stop at
 the first failing stage: `request` (name or CLI parent option), `document` (portable rules),
 `revision` (UID and expected event), `ownership` (native parent and progress),
-or `dependencies` (referenced workflow or issue). A revision error includes
+`dependencies` (referenced workflow or issue), or `inputs` (declared or fixed
+job and workflow inputs; a disable-only job update stays exempt). A revision error includes
 `definition_event_uid` only for a definition in the authorized project.
 
 Jobs also return `schedule`, with `delivery` (`daemon` or `adapter`), `zone`,
@@ -156,18 +157,14 @@ has UTC `at` and trigger-zone `local` representations. Only instants that
 fit RFC3339 in both zones appear. Use `at` for exact instants; `local` uses
 RFC3339's minute precision for UTC offsets, including historical zones.
 
-The HTTP workflow validation route also accepts and validates `from`,
-although workflows return no schedule. Its `count` query is ignored; `count`
-applies only to jobs. CLI workflows accept neither flag.
-
 The `basis` explains how those instants were calculated:
 
 | Basis | Meaning |
 | --- | --- |
 | `stored_progress` | Existing native job, including a tombstone; uses retained anchor and through time. |
 | `fresh_anchor` | New native job or adapter conversion; models creation at `from`. |
-| `adapter_trigger` | Adapter cron or once trigger's own future instants. |
-| `adapter_defined` | Adapter interval or `@every`; Kata defines no instant, so `next` is empty. |
+| `adapter_trigger` | Adapter cron with an explicit non-`Local` timezone, or once trigger's own future instants. |
+| `adapter_defined` | Adapter interval, `@every`, or adapter cron with `Local` or no timezone; Kata defines no instant, so `next` is empty. |
 | `none` | Manual or issue-date trigger; `next` is empty. |
 
 For `stored_progress`, `fresh_anchor`, and `adapter_trigger`,
@@ -192,9 +189,10 @@ definition/name/UID and parent-metadata bytes. Peers are inspected in binary
 name/UID order. `truncated` marks omitted work or displayed peer names;
 reported sets and counts are only the known coincidences in that case.
 An overflowing horizon clips to RFC3339's final instant; unrepresentable
-UTC/local instants are omitted, also marking truncation. Collisions change no
-validity, warnings, or exit status. An empty result cannot guarantee runner
-separation when adapters ignore pins. Older daemons omit the report.
+UTC/local instants are omitted, also marking truncation. Collisions change no validity, warnings, or exit status, and are informational
+on replicas regardless of local `replica_execute` policy. An empty result cannot
+guarantee runner separation when adapters ignore pins. Older daemons omit the
+report.
 
 These are hypothetical trigger instants. A paused job shows what enabling it
 would produce (`paused` warning). A closed native parent shows what reopening

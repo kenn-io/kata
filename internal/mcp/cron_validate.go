@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -94,7 +95,21 @@ func mcpCronValidation(value *generated.CronValidationResult) error {
 	return nil
 }
 
+func (h toolHandlers) requireCronValidateAPI(ctx context.Context) error {
+	supported, err := h.daemonSupportsAPIVersion(ctx, api.CronValidateAPIVersion)
+	if err != nil {
+		return err
+	}
+	if !supported {
+		return errors.New("cron validation requires daemon API " + api.CronValidateAPIVersion + " or newer; upgrade the daemon")
+	}
+	return nil
+}
+
 func (h toolHandlers) cronJobValidate(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronJobValidationInput) (*sdkmcp.CallToolResult, *generated.CronValidationResult, error) {
+	if err := h.requireCronValidateAPI(ctx); err != nil {
+		return nil, nil, err
+	}
 	project, err := h.createTarget(ctx, in.Project)
 	if err != nil {
 		return nil, nil, err
@@ -132,6 +147,9 @@ func (h toolHandlers) cronJobValidate(ctx context.Context, _ *sdkmcp.CallToolReq
 }
 
 func (h toolHandlers) cronWorkflowValidate(ctx context.Context, _ *sdkmcp.CallToolRequest, in CronValidationInput) (*sdkmcp.CallToolResult, *generated.CronValidationResult, error) {
+	if err := h.requireCronValidateAPI(ctx); err != nil {
+		return nil, nil, err
+	}
 	project, err := h.createTarget(ctx, in.Project)
 	if err != nil {
 		return nil, nil, err

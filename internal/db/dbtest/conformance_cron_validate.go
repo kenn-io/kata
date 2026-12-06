@@ -273,6 +273,18 @@ func checkCronValidateNative(t *testing.T, s db.Storage) error {
 	require.NoError(t, err)
 	require.True(t, out.Valid)
 	require.Contains(t, out.Warnings, db.CronValidationWarning{Code: "hub_owned", Message: "native recurring writes are committed by the owning hub"})
+	// A disabled hub binding refuses native writes locally rather than deferring to a hub.
+	_, err = s.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: p.ID, Role: db.FederationRoleHub, HubProjectUID: p.UID, Enabled: false, Actor: "operator"})
+	require.NoError(t, err)
+	out, err = s.ValidateCronJob(ctx, in)
+	require.NoError(t, err)
+	require.True(t, out.Valid)
+	require.NotContains(t, out.Warnings, db.CronValidationWarning{Code: "hub_owned", Message: "native recurring writes are committed by the owning hub"})
+	var warningCodes []string
+	for _, warning := range out.Warnings {
+		warningCodes = append(warningCodes, warning.Code)
+	}
+	require.Contains(t, warningCodes, "read_only")
 	return nil
 }
 
@@ -389,6 +401,6 @@ func checkCronValidateDependencies(t *testing.T, s db.Storage) error {
 }
 
 func cronValidationJob() cron.JobDefinition {
-	return cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "cron", Cron: "0 9 * * *"},
+	return cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "cron", Cron: "0 9 * * *", Timezone: "UTC"},
 		Action: cron.Action{Kind: "execute", Prompt: "Review"}, Issue: &cron.IssuePolicy{Kind: "per-run", Title: "Review"}, Overlap: "forbid", Catchup: "latest"}
 }

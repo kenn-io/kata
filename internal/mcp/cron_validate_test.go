@@ -16,14 +16,14 @@ func TestCronValidateDiscovery(t *testing.T) {
 	tools, err := session.ListTools(t.Context(), nil)
 	require.NoError(t, err)
 	for _, tool := range tools.Tools {
-		if tool.Name != "kata.cron_job_validate" && tool.Name != "kata.cron_workflow_validate" {
+		if tool.Name != "kata_cron_job_validate" && tool.Name != "kata_cron_workflow_validate" {
 			continue
 		}
 		raw := mustJSON(t, tool.OutputSchema)
 		var schema struct{ Properties map[string]json.RawMessage }
 		require.NoError(t, json.Unmarshal(raw, &schema))
 		require.JSONEq(t, `true`, string(schema.Properties["definition"]), "the definition schema permits raw JSON")
-		if tool.Name != "kata.cron_job_validate" {
+		if tool.Name != "kata_cron_job_validate" {
 			continue
 		}
 		var value any
@@ -195,5 +195,23 @@ func TestCronValidateRevisionConflictIsResult(t *testing.T) {
 		require.Equal(t, false, out["valid"])
 		args["expected_event_uid"] = "  " + strings.ToLower(stored["definition_event_uid"].(string)) + "  "
 		require.Equal(t, true, cronOK(t, f.session, "cron_"+resource+"_validate", args)["valid"])
+	}
+}
+
+func TestCronValidateRequiresDaemonVersion(t *testing.T) {
+	_, wrapped, session, _, _, _, _ := mcpFixedScopeFixture(t)
+	wrapped.requestsMu.Lock()
+	wrapped.healthAPIVersion = "0.90.0"
+	wrapped.requestsMu.Unlock()
+	for _, tc := range []struct {
+		tool string
+		def  map[string]any
+	}{
+		{"cron_job_validate", cronDefinition()},
+		{"cron_workflow_validate", cronWorkflowDefinition()},
+	} {
+		result := cronCall(t, session, tc.tool, map[string]any{"name": "Review", "definition": tc.def})
+		require.True(t, result.IsError)
+		require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.91.0 or newer")
 	}
 }

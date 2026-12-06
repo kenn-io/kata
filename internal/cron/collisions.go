@@ -169,12 +169,22 @@ func pinsDisjoint(a, b jsontext.Value) bool {
 }
 
 func collisionInstants(job JobDefinition) bool {
-	if (IsRecurringIssueJob(job) && job.Trigger.Kind == "interval") || job.Trigger.Kind == "once" {
+	if IsRecurringIssueJob(job) {
+		if job.Trigger.Kind == "interval" {
+			return true
+		}
+		if job.Trigger.Kind != "cron" {
+			return false
+		}
+		schedule, err := adapterCronSchedule(job.Trigger)
+		return err == nil && schedule != nil && !cronparser.IsTriggered(schedule)
+	}
+	if job.Trigger.Kind == "once" {
 		return true
 	}
 	if job.Trigger.Kind != "cron" {
 		return false
 	}
-	schedule, err := adapterCronSchedule(job.Trigger)
-	return err == nil && schedule != nil && !cronparser.IsTriggered(schedule)
+	schedule, knownZone, err := adapterCronKnownSchedule(job.Trigger)
+	return err == nil && schedule != nil && knownZone && !cronparser.IsTriggered(schedule)
 }

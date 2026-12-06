@@ -94,12 +94,34 @@ func CheckWorkflowSupported(workflow WorkflowDefinition) error {
 	return nil
 }
 
+// Normalize returns the document a typed write persists, retaining decoded
+// values on validation failure and returning no document on decode failure.
+func Normalize[T interface{ Validate() error }](raw []byte, decode func([]byte) (T, error)) (T, jsontext.Value, error) {
+	var zero T
+	if jsontext.Value(raw).Kind() != '{' {
+		return zero, nil, invalid("definition must be a JSON object")
+	}
+	value, err := decode(raw)
+	if err != nil {
+		return zero, nil, err
+	}
+	normalized, err := json.Marshal(value)
+	if err != nil {
+		return value, nil, err
+	}
+	return value, normalized, value.Validate()
+}
+
 // DecodeJobRequest decodes a submitted job document whose raw size is bounded
 // by the request body limit. Validate then bounds the re-encoded document, as a
 // typed save does, so padding or escapes that shrink on re-encoding agree.
+// Optional null options normalize as absent to match typed client writes.
 func DecodeJobRequest(input []byte) (JobDefinition, error) {
 	var job JobDefinition
 	err := decode(input, &job, RequestLimit)
+	if err == nil && job.Options.Kind() == 'n' {
+		job.Options = nil
+	}
 	return job, err
 }
 
@@ -111,6 +133,14 @@ func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
 	}
 	if err := checkWorkflowNullShapes(input); err != nil {
 		return WorkflowDefinition{}, err
+	}
+	if workflow.Options.Kind() == 'n' {
+		workflow.Options = nil
+	}
+	for i := range workflow.Steps {
+		if workflow.Steps[i].Options.Kind() == 'n' {
+			workflow.Steps[i].Options = nil
+		}
 	}
 	return workflow, nil
 }

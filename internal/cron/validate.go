@@ -266,7 +266,7 @@ func validateOptions(input []byte) error {
 		return nil
 	}
 	var object map[string]any
-	if err := json.Unmarshal(input, &object); err != nil {
+	if err := json.Unmarshal(input, &object); err != nil || object == nil {
 		return invalid("options must be an object")
 	}
 	var walk func(any) error

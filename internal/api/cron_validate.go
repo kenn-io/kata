@@ -9,6 +9,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// CronValidateAPIVersion is the first daemon API supporting unsaved cron validation.
+const CronValidateAPIVersion = "0.91.0"
+
 // CronValidationBody documents the raw preflight envelope. Definition remains
 // unrestricted so malformed documents can be reported as validation results.
 type CronValidationBody struct {
@@ -58,14 +61,14 @@ func DecodeCronValidationEnvelope(raw []byte) (CronValidationEnvelope, error) {
 // ValidateCronWorkflowRequest keeps envelope and document decoding in the handler.
 type ValidateCronWorkflowRequest struct {
 	ProjectID int64  `path:"project_id"`
-	From      string `query:"from" doc:"RFC3339 preview start; defaults to daemon now."`
 	RawBody   []byte `contentType:"application/json"`
 }
 
-// ValidateCronJobRequest also selects the bounded number of future instants.
+// ValidateCronJobRequest also selects the preview window and bounded future instants.
 type ValidateCronJobRequest struct {
 	ValidateCronWorkflowRequest
-	Count int `query:"count" default:"5" minimum:"1" maximum:"100" doc:"Number of next fires, from 1 through 100; defaults to 5."`
+	From  string `query:"from" doc:"RFC3339 preview start; defaults to daemon now."`
+	Count int    `query:"count" default:"5" minimum:"1" maximum:"100" doc:"Number of next fires, from 1 through 100; defaults to 5."`
 }
 
 // CronValidationResult describes a hypothetical write and trigger preview.

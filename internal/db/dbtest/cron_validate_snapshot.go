@@ -51,7 +51,7 @@ func CheckCronValidateSnapshot(t *testing.T, reader db.CronSQL, writer db.Storag
 	require.Equal(t, "dependencies", out.Errors[0].Stage)
 	// Peer definitions belong to the same established snapshot as admission.
 	job.Enabled = true
-	job.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *"}
+	job.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *", Timezone: "UTC"}
 	job.Action = cron.Action{Kind: "execute", Prompt: "Review"}
 	peer, _, err := writer.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "Daily peer", Definition: job, Actor: "operator"})
 	require.NoError(t, err)

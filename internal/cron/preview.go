@@ -1,8 +1,6 @@
 package cron
 
 import (
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"time"
 
 	cronparser "github.com/netresearch/go-cron"
@@ -111,24 +109,6 @@ func PreviewControlledJob(def JobDefinition, parent *PreviewParent, controls Pre
 		}
 	}
 	return PreviewJob(def, parent, after, count)
-}
-
-// Normalize returns the document a typed write persists, retaining decoded
-// values on validation failure and returning no document on decode failure.
-func Normalize[T interface{ Validate() error }](raw []byte, decode func([]byte) (T, error)) (T, jsontext.Value, error) {
-	var zero T
-	if jsontext.Value(raw).Kind() != '{' {
-		return zero, nil, invalid("definition must be a JSON object")
-	}
-	value, err := decode(raw)
-	if err != nil {
-		return zero, nil, err
-	}
-	normalized, err := json.Marshal(value)
-	if err != nil {
-		return value, nil, err
-	}
-	return value, normalized, value.Validate()
 }
 
 // ScheduleFire gives one instant and its representation in the trigger zone.

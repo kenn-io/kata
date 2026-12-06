@@ -18,7 +18,7 @@ import (
 
 func collisionJob(t testing.TB, id, expression string) CollisionJob {
 	t.Helper()
-	job := adapterJob(t, Trigger{Kind: "cron", Cron: expression})
+	job := adapterJob(t, Trigger{Kind: "cron", Cron: expression, Timezone: "UTC"})
 	job.Catchup = "latest"
 	return CollisionJob{UID: id, Name: id, Def: job}
 }
@@ -325,7 +325,7 @@ func TestCronCollisionsReferenceProperty(t *testing.T) {
 
 func TestCronCollisionsZeroInstant(t *testing.T) {
 	from := time.Time{}
-	for _, trigger := range []Trigger{{Kind: "cron", Cron: "0 * * * *"}, {Kind: "once", At: "0001-01-01T00:00:00Z"}} {
+	for _, trigger := range []Trigger{{Kind: "cron", Cron: "0 * * * *", Timezone: "UTC"}, {Kind: "once", At: "0001-01-01T00:00:00Z"}} {
 		candidate := collisionJob(t, "candidate", "0 * * * *")
 		candidate.Def.Trigger = trigger
 		peer := candidate
@@ -436,6 +436,17 @@ func TestCronCollisionsDormantDescriptors(t *testing.T) {
 				require.Equal(t, 1, got.Skipped)
 				require.Empty(t, got.Items)
 			})
+		}
+		for _, trigger := range []Trigger{
+			{Kind: "cron", Cron: "0 9 * * *"},
+			{Kind: "cron", Cron: "0 9 * * *", Timezone: "Local"},
+			{Kind: "cron", Cron: "TZ=Local 0 9 * * *"},
+		} {
+			peer := collisionJob(t, "local-zone", "0 9 * * *")
+			peer.Def.Trigger = trigger
+			got := collisionReport(t, candidate, []CollisionJob{peer}, from, CollisionStepBudget)
+			require.Equal(t, 1, got.Skipped, "unknown adapter timezone must be skipped: %+v", trigger)
+			require.Empty(t, got.Items)
 		}
 		require.Zero(t, collisionReport(t, candidate, []CollisionJob{peer}, from, CollisionStepBudget).Skipped,
 			"a calendar schedule outside the window is still previewable")

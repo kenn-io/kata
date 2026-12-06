@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
@@ -11,7 +12,23 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/metadata"
 )
+
+// IsDisableOnlyCronJobUpdate reports whether a replacement only disables a
+// live job without changing its name or any other definition field. Both the
+// save handler and preflight validation share this exemption so operators can
+// pause a job whose pinned inputs a workflow edit has since invalidated.
+func IsDisableOnlyCronJobUpdate(currentName, nextName string, currentDef, nextDef cron.JobDefinition) bool {
+	if nextDef.Enabled || currentName != strings.TrimSpace(nextName) {
+		return false
+	}
+	previous := currentDef
+	previous.Enabled = false
+	before, beforeErr := json.Marshal(previous)
+	after, afterErr := json.Marshal(nextDef)
+	return beforeErr == nil && afterErr == nil && bytes.Equal(metadata.NormalizeJSON(before), metadata.NormalizeJSON(after))
+}
 
 // CronValidationInput describes an unsaved create or replacement candidate.
 type CronValidationInput struct {
@@ -71,9 +88,11 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 		if _, err := readCronProject(ctx, tx, in.ProjectID); err != nil {
 			return err
 		}
+		readOnlyWarned := false
 		// A read-only spoke answers from its replica, so the write gate warns
 		// instead of refusing; the verdict stays about the definition.
 		if err := a.WriteGate(ctx, tx, in.ProjectID); errors.Is(err, ErrFederatedReadOnly) {
+			readOnlyWarned = true
 			out.Warnings = append(out.Warnings, CronValidationWarning{Code: "read_only", Message: "project is a read-only spoke replica; saving is refused until push is enabled"})
 		} else if err != nil {
 			return err
@@ -84,11 +103,11 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 		req := cronPutRequest{job: job, id: in.UID, projectID: in.ProjectID, expected: in.ExpectedEventUID}
 		var err error
 		var definition cron.JobDefinition
+		var workflow cron.WorkflowDefinition
 		if job {
 			definition, out.Definition, err = cron.Normalize(in.Raw, cron.DecodeJobRequest)
 			req.definition = definition
 		} else {
-			var workflow cron.WorkflowDefinition
 			workflow, out.Definition, err = cron.Normalize(in.Raw, cron.DecodeWorkflowRequest)
 			req.definition = workflow
 		}
@@ -120,6 +139,9 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 			return nil
 		}
 		if !job {
+			if err := cron.ValidateWorkflowInputs(workflow.Options); err != nil {
+				return fail("inputs", err)
+			}
 			out.Valid = true
 			return nil
 		}
@@ -152,13 +174,20 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 		if err := CheckCronDependencies(ctx, tx, a.Postgres, in.ProjectID, definition); err != nil {
 			return fail("dependencies", err)
 		}
+		if err := a.checkCronJobInputsTx(ctx, tx, in.ProjectID, out.Name, current, fresh, old, definition); err != nil {
+			return fail("inputs", err)
+		}
 		if native {
-			authority, _, err := recurringAuthority(ctx, tx, in.ProjectID)
+			authority, role, err := recurringAuthority(ctx, tx, in.ProjectID)
 			if err != nil {
 				return err
 			}
 			if !authority {
-				out.Warnings = append(out.Warnings, CronValidationWarning{Code: "hub_owned", Message: "native recurring writes are committed by the owning hub"})
+				if role == FederationRoleSpoke {
+					out.Warnings = append(out.Warnings, CronValidationWarning{Code: "hub_owned", Message: "native recurring writes are committed by the owning hub"})
+				} else if !readOnlyWarned {
+					out.Warnings = append(out.Warnings, CronValidationWarning{Code: "read_only", Message: "federation binding is disabled; saving native recurring jobs is refused"})
+				}
 			}
 			if parent.Status == "closed" {
 				out.Warnings = append(out.Warnings, CronValidationWarning{Code: "parent_closed", Message: "parent is closed; preview assumes it is open"})
@@ -182,4 +211,31 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 		return nil
 	})
 	return out, err
+}
+
+func (a CronSQL) checkCronJobInputsTx(ctx context.Context, tx *sql.Tx, projectID int64, name string, current cronRow, fresh bool, old, definition cron.JobDefinition) error {
+	if !fresh && current.DeletedAt == nil && IsDisableOnlyCronJobUpdate(current.Name, name, old, definition) {
+		return nil
+	}
+	if err := cron.ValidateJobInputEligibility(definition); err != nil {
+		return err
+	}
+	var options []byte
+	if definition.Action.WorkflowUID != "" && cron.HasFixedInputs(definition.Options) {
+		row, err := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM cron_workflows WHERE project_id=$1 AND uid=$2", projectID, strings.ToUpper(definition.Action.WorkflowUID)))
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if err == nil && row.DeletedAt == nil {
+			workflow, err := workflowFromRow(row)
+			if err != nil {
+				return err
+			}
+			options = workflow.Definition.Options
+			if options == nil {
+				options = []byte(`{}`)
+			}
+		}
+	}
+	return cron.ValidateInputs(definition.Options, definition.Action.WorkflowUID, options)
 }

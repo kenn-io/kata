@@ -12,7 +12,7 @@ import (
 func TestCronValidateCollisionOutput(t *testing.T) {
 	f := newCronFixture(t)
 	definition := cronDefinition()
-	definition["trigger"] = map[string]any{"kind": "cron", "cron": "0 9 * * *"}
+	definition["trigger"] = map[string]any{"kind": "cron", "cron": "0 9 * * *", "timezone": "UTC"}
 	var peerDefinition cron.JobDefinition
 	require.NoError(t, json.Unmarshal(mustJSON(t, definition), &peerDefinition))
 	peerDefinition.Enabled = true

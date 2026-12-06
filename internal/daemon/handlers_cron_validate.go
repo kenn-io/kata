@@ -19,14 +19,18 @@ func registerCronValidationHandlers(h huma.API, cfg ServerConfig) {
 			resource, operation = "jobs", "validateCronJob"
 		}
 		body := &huma.RequestBody{Required: true, Content: map[string]*huma.MediaType{}}
-		op := huma.Operation{OperationID: operation, Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/cron/" + resource + "/validate", RequestBody: body, MaxBodyBytes: 1 << 20, SkipValidateBody: true, Errors: []int{400, 404, 413}}
+		statusErrors := []int{400, 404, 413}
+		if job {
+			statusErrors = []int{400, 404, 413, 422}
+		}
+		op := huma.Operation{OperationID: operation, Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/cron/" + resource + "/validate", RequestBody: body, MaxBodyBytes: 1 << 20, SkipValidateBody: true, Errors: statusErrors}
 		if job {
 			huma.Register(h, op, func(ctx context.Context, in *api.ValidateCronJobRequest) (*api.CronValidationResponse, error) {
 				return validateCronDefinition(ctx, cfg, in.ProjectID, in.RawBody, in.From, in.Count, true)
 			})
 		} else {
 			huma.Register(h, op, func(ctx context.Context, in *api.ValidateCronWorkflowRequest) (*api.CronValidationResponse, error) {
-				return validateCronDefinition(ctx, cfg, in.ProjectID, in.RawBody, in.From, 5, false)
+				return validateCronDefinition(ctx, cfg, in.ProjectID, in.RawBody, "", 5, false)
 			})
 		}
 		// RawBody avoids framework coercion/422s. Publish the envelope schema while
@@ -36,6 +40,9 @@ func registerCronValidationHandlers(h huma.API, cfg ServerConfig) {
 }
 
 func validateCronDefinition(ctx context.Context, cfg ServerConfig, projectID int64, raw []byte, fromText string, count int, job bool) (*api.CronValidationResponse, error) {
+	if _, err := activeProjectByID(ctx, cfg.DB, projectID); err != nil {
+		return nil, err
+	}
 	invalid := func(message string) error { return api.NewError(400, "validation", message, "", nil) }
 	fields, err := api.DecodeCronValidationEnvelope(raw)
 	if err != nil {

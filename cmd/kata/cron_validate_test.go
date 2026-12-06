@@ -31,14 +31,14 @@ func TestCronCLIValidate(t *testing.T) {
 	require.NoError(t, err)
 	peerDefinition := cronCLIJob(t).Definition.Native()
 	peerDefinition.Enabled = true
-	peerDefinition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *"}
+	peerDefinition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *", Timezone: "UTC"}
 	peer, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Daily peer", Definition: peerDefinition, Actor: "operator"})
 	require.NoError(t, err)
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	for _, resource := range []string{"job", "workflow"} {
 		jobBody := cronCLIJob(t)
-		jobBody.Definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *"}
+		jobBody.Definition.Trigger = cron.Trigger{Kind: "cron", Cron: "0 9 * * *", Timezone: "UTC"}
 		var body any = jobBody
 		if resource == "workflow" {
 			body = api.PutCronWorkflowBody{Name: "Review", Definition: api.CronWorkflowDefinition{Version: 1, Steps: []api.CronWorkflowStep{{Key: "inspect", Kind: "prompt", Prompt: "Inspect"}}}}
@@ -151,14 +151,14 @@ func TestCronCLIValidate(t *testing.T) {
 
 func TestCronCLIValidateOldDaemonAndMalformedResponse(t *testing.T) {
 	for _, tc := range []struct{ name, version, response, want string }{
-		{"old", "0.42.0", `{}`, "upgrade the daemon"},
-		{"missing-valid", "0.76.0", `{"name":"Inspect","definition":{},"errors":[],"warnings":[]}`, "validation response"},
-		{"wrong-valid", "0.76.0", `{"valid":"true"}`, "CronValidationResult.valid"},
-		{"invalid-json", "0.76.0", `{`, "unexpected end of JSON input"},
-		{"null-definition", "0.76.0", `{"valid":true,"name":"Inspect","definition":null,"errors":[],"warnings":[],"schedule":{"delivery":"adapter","basis":"none","zone":"UTC","from":"2026-11-03T00:00:00Z","next":[]}}`, "validation response"},
-		{"scalar-definition", "0.76.0", `{"valid":true,"name":"Inspect","definition":42,"errors":[],"warnings":[],"schedule":{"delivery":"adapter","basis":"none","zone":"UTC","from":"2026-11-03T00:00:00Z","next":[]}}`, "validation response"},
-		{"missing-name", "0.76.0", `{"valid":true,"definition":{},"errors":[],"warnings":[],"schedule":{"delivery":"adapter","basis":"none","zone":"UTC","from":"2026-11-03T00:00:00Z","next":[]}}`, "validation response"},
-		{"missing-schedule", "0.76.0", `{"valid":true,"name":"Inspect","definition":{},"errors":[],"warnings":[]}`, "validation response"},
+		{"old", "0.90.0", `{}`, "upgrade the daemon"},
+		{"missing-valid", "0.91.0", `{"name":"Inspect","definition":{},"errors":[],"warnings":[]}`, "validation response"},
+		{"wrong-valid", "0.91.0", `{"valid":"true"}`, "CronValidationResult.valid"},
+		{"invalid-json", "0.91.0", `{`, "unexpected end of JSON input"},
+		{"null-definition", "0.91.0", `{"valid":true,"name":"Inspect","definition":null,"errors":[],"warnings":[],"schedule":{"delivery":"adapter","basis":"none","zone":"UTC","from":"2026-11-03T00:00:00Z","next":[]}}`, "validation response"},
+		{"scalar-definition", "0.91.0", `{"valid":true,"name":"Inspect","definition":42,"errors":[],"warnings":[],"schedule":{"delivery":"adapter","basis":"none","zone":"UTC","from":"2026-11-03T00:00:00Z","next":[]}}`, "validation response"},
+		{"missing-name", "0.91.0", `{"valid":true,"definition":{},"errors":[],"warnings":[],"schedule":{"delivery":"adapter","basis":"none","zone":"UTC","from":"2026-11-03T00:00:00Z","next":[]}}`, "validation response"},
+		{"missing-schedule", "0.91.0", `{"valid":true,"name":"Inspect","definition":{},"errors":[],"warnings":[]}`, "validation response"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -221,7 +221,7 @@ func TestCronCLIValidateConflictAndIdentity(t *testing.T) {
 			}
 			assert.NoError(t, conn.Close())
 		case r.URL.Path == "/api/v1/health":
-			_, _ = fmt.Fprint(w, `{"api_schema_version":"0.76.0"}`)
+			_, _ = fmt.Fprint(w, `{"api_schema_version":"0.91.0"}`)
 		default:
 			_, _ = fmt.Fprint(w, `{"project":{"id":1,"name":"spoke-project"},"projects":[{"id":1,"name":"spoke-project"}]}`)
 		}
