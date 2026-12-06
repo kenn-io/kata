@@ -209,7 +209,7 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	require.Len(t, partial.RefusedEvents, 1)
 	require.Equal(t, int64(3), partial.RefusedEvents[0].SourceEventID)
 	require.Equal(t, event.EventUID, partial.RefusedEvents[0].EventUID)
-	require.Equal(t, db.UnsupportedEventFeaturesCode, partial.RefusedEvents[0].Code)
+	require.Equal(t, db.FederationProjectNotEnrolledCode, partial.RefusedEvents[0].Code)
 	require.Contains(t, partial.RefusedEvents[0].Message, db.CronRunSessionsEventFeature)
 	_, err = hub.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
 	require.NoError(t, err, "unrelated issue must be materialized on the hub")

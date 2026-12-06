@@ -64,6 +64,8 @@ var ErrFederationPushQuarantined = db.ErrFederationPushQuarantined
 
 var errFederationPushAwaitsHubUpgrade = errors.New("pending edits wait for the hub to upgrade")
 
+var errFederationPushUnsupportedEventFeatures = errors.New("pending edits require unsupported event features; upgrade the federation peer")
+
 // ErrFederationResetBlockedByQuarantine reports that reset is blocked by an
 // unresolved poisoned federation batch.
 var ErrFederationResetBlockedByQuarantine = db.ErrFederationResetBlockedByQuarantine
@@ -412,6 +414,8 @@ func pushDirectSpoke(
 					}
 					if statusErr != nil && isFederationSchemaRefusal(statusErr) {
 						err = fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
+					} else if statusErr != nil && isFederationEventFeatureRefusal(statusErr) {
+						err = fmt.Errorf("%w: %w", errFederationPushUnsupportedEventFeatures, err)
 					}
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
@@ -526,7 +530,7 @@ func pushDirectSpoke(
 		}
 		if len(refusedEvents) > 0 {
 			return recordFederationSyncError(ctx, store, binding.ProjectID,
-				federationPartialNotEnrolledError(hubProjectID, refusedEvents))
+				federationPartialRefusalError(hubProjectID, refusedEvents))
 		}
 		if stoppedEarly {
 			return nil
@@ -604,7 +608,10 @@ func syncDirectSpoke(
 }
 
 func isFederationHeldPush(err error) bool {
-	return isFederationProjectNotEnrolledError(err) || errors.Is(err, ErrFederationPushQuarantined) || errors.Is(err, errFederationPushAwaitsHubUpgrade)
+	return isFederationProjectNotEnrolledError(err) ||
+		errors.Is(err, ErrFederationPushQuarantined) ||
+		errors.Is(err, errFederationPushAwaitsHubUpgrade) ||
+		errors.Is(err, errFederationPushUnsupportedEventFeatures)
 }
 
 // pullDirectSpoke pulls one ordinary spoke binding after its push. pushErr is
@@ -1306,7 +1313,7 @@ func isPoisonedFederationPushError(err error) bool {
 	if !errors.As(err, &statusErr) {
 		return false
 	}
-	if isFederationSchemaRefusal(statusErr) {
+	if isFederationSchemaRefusal(statusErr) || isFederationEventFeatureRefusal(statusErr) {
 		return false
 	}
 	return statusErr.StatusCode == http.StatusBadRequest || statusErr.StatusCode == http.StatusConflict
@@ -1314,6 +1321,10 @@ func isPoisonedFederationPushError(err error) bool {
 
 func isFederationSchemaRefusal(err *HubStatusError) bool {
 	return federationHubErrorCode(err.Body) == "unsupported_federation_schema"
+}
+
+func isFederationEventFeatureRefusal(err *HubStatusError) bool {
+	return federationHubErrorCode(err.Body) == db.UnsupportedEventFeaturesCode
 }
 
 func isFederationProjectNotEnrolledError(err error) bool {
@@ -1588,7 +1599,7 @@ func validateFederationIngestRefusedEvents(batch []db.Event, refused []api.Feder
 		if !ok || id != item.EventID {
 			return nil, fmt.Errorf("federation push refused unknown event %s (%d)", item.EventUID, item.EventID)
 		}
-		if item.Code != db.FederationProjectNotEnrolledCode {
+		if item.Code != db.FederationProjectNotEnrolledCode && item.Code != db.UnsupportedEventFeaturesCode {
 			return nil, fmt.Errorf("federation push refused event %s with unsupported code %q", item.EventUID, item.Code)
 		}
 		if refusedSet[item.EventUID] {
@@ -1613,6 +1624,64 @@ func validateFederationIngestRefusedEvents(batch []db.Event, refused []api.Feder
 		return nil, fmt.Errorf("federation push cursor %d advanced past refused event (max prefix %d)", pushCursor, expectedPrefixCursor)
 	}
 	return acceptedUIDs, nil
+}
+
+func isUnsupportedEventFeaturesRefusal(item api.FederationIngestRefusedEvent) bool {
+	if item.Code == db.UnsupportedEventFeaturesCode {
+		return true
+	}
+	return item.Code == db.FederationProjectNotEnrolledCode &&
+		item.IssueUID == "" &&
+		strings.Contains(item.Message, db.ErrUnsupportedEventFeatures.Error())
+}
+
+func federationPartialRefusalError(hubProjectID int64, refused []api.FederationIngestRefusedEvent) error {
+	var unsupported, notEnrolled []api.FederationIngestRefusedEvent
+	for _, item := range refused {
+		if isUnsupportedEventFeaturesRefusal(item) {
+			unsupported = append(unsupported, item)
+		} else {
+			notEnrolled = append(notEnrolled, item)
+		}
+	}
+	switch {
+	case len(unsupported) == 0:
+		return federationPartialNotEnrolledError(hubProjectID, notEnrolled)
+	case len(notEnrolled) == 0:
+		return federationPartialUnsupportedFeaturesError(hubProjectID, unsupported)
+	default:
+		return errors.Join(
+			federationPartialUnsupportedFeaturesError(hubProjectID, unsupported),
+			federationPartialNotEnrolledError(hubProjectID, notEnrolled),
+		)
+	}
+}
+
+func federationPartialUnsupportedFeaturesError(hubProjectID int64, refused []api.FederationIngestRefusedEvent) error {
+	message := db.ErrUnsupportedEventFeatures.Error()
+	for _, item := range refused {
+		if strings.TrimSpace(item.Message) != "" {
+			message = item.Message
+			break
+		}
+	}
+	envelope := api.ErrorEnvelope{
+		Status: http.StatusConflict,
+		Error: api.ErrorBody{
+			Code:    db.UnsupportedEventFeaturesCode,
+			Message: message,
+			Hint:    "Upgrade the peer to support the required event features listed in this error",
+		},
+	}
+	body, err := json.Marshal(envelope)
+	if err != nil {
+		body = []byte(`{"status":409,"error":{"code":"` + db.UnsupportedEventFeaturesCode + `","message":` + strconv.Quote(message) + `}}`)
+	}
+	return fmt.Errorf("%w: %w", errFederationPushUnsupportedEventFeatures, &HubStatusError{
+		Path:       fmt.Sprintf("/api/v1/projects/%d/federation/events:ingest", hubProjectID),
+		StatusCode: http.StatusConflict,
+		Body:       string(body),
+	})
 }
 
 func federationPartialNotEnrolledError(hubProjectID int64, refused []api.FederationIngestRefusedEvent) error {
