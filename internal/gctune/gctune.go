@@ -15,9 +15,10 @@ import (
 	"runtime/debug"
 )
 
-// startupGCPercent loosens the GC goal until the first collection, so a
-// typical short CLI call that stays under about four times the init-time heap
-// never scans that heap. It changes no behaviour, only when collections run.
+// startupGCPercent loosens the GC goal until the first collection to at least
+// 16 MB (four times the runtime's 4 MB minimum), so a typical short CLI call
+// never scans its init-time heap. It changes no behaviour, only when
+// collections run.
 const startupGCPercent = 400
 
 var prev = debug.SetGCPercent(-1)
