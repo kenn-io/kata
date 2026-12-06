@@ -253,8 +253,13 @@ func (f *hubFront) notify() {
 	}
 }
 
-func (f *hubFront) waitFor(tb testing.TB, timeout time.Duration, desc string, cond func() bool) {
+func (f *hubFront) waitFor(tb testing.TB, timeout time.Duration, errCh <-chan error, desc string, cond func() bool) {
 	tb.Helper()
+	select {
+	case err := <-errCh:
+		tb.Fatalf("runner reported error while waiting for %s: %v", desc, err)
+	default:
+	}
 	if cond() {
 		return
 	}
@@ -262,6 +267,8 @@ func (f *hubFront) waitFor(tb testing.TB, timeout time.Duration, desc string, co
 	defer timer.Stop()
 	for {
 		select {
+		case err := <-errCh:
+			tb.Fatalf("runner reported error while waiting for %s: %v", desc, err)
 		case <-f.changed:
 			if cond() {
 				return
