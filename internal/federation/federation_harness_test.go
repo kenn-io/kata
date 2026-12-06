@@ -59,10 +59,13 @@ type hubFront struct {
 	watchRequestsWithWait    atomic.Int64
 	watchRequestsWithoutWait atomic.Int64
 	// held counts the polls with a wait and the watches open at the hub now;
-	// peakHeld is the most that were open at once.
-	heldMu   sync.Mutex
-	held     int
-	peakHeld int
+	// peakHeld is the most that were open at once. heldWatchProjects records
+	// the total project count carried by each held watch request.
+	heldMu            sync.Mutex
+	held              int
+	peakHeld          int
+	heldWatchProjects []int
+	changed           chan struct{}
 	// holdForever keeps a poll with a wait open until its client goes away, as
 	// a network interruption would.
 	holdForever atomic.Bool
@@ -131,7 +134,7 @@ func (h *hubSpokeHarness) newFront(tb testing.TB) *hubFront {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	// Stopping the runner cancels its held poll; that is not worth a log line.
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
-	f := &hubFront{}
+	f := &hubFront{changed: make(chan struct{}, 1)}
 	proxy.ModifyResponse = func(response *http.Response) error {
 		h.hideWatch(response)
 		if h.oldHub {
@@ -143,16 +146,26 @@ func (h *hubSpokeHarness) newFront(tb testing.TB) *hubFront {
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.requests.Add(1)
-		isHeldRequest := !h.oldHub && !f.refuseHolds.Load() && (isHeldPoll(r) || (isWatch(r) && watchHasPositiveWait(r)))
+		isHeldWatch := !h.oldHub && !f.refuseHolds.Load() && isWatch(r) && watchHasPositiveWait(r)
+		isHeldRequest := isHeldWatch || (!h.oldHub && !f.refuseHolds.Load() && isHeldPoll(r))
 		if isHeldRequest {
+			watchProjects := 0
+			if isHeldWatch {
+				watchProjects = watchProjectCount(r)
+			}
 			f.heldMu.Lock()
 			f.held++
 			f.peakHeld = max(f.peakHeld, f.held)
+			if watchProjects > 0 {
+				f.heldWatchProjects = append(f.heldWatchProjects, watchProjects)
+			}
 			f.heldMu.Unlock()
+			f.notify()
 			defer func() {
 				f.heldMu.Lock()
 				f.held--
 				f.heldMu.Unlock()
+				f.notify()
 			}()
 		}
 		if isWatch(r) {
@@ -213,6 +226,57 @@ func isWatch(r *http.Request) bool {
 func watchHasPositiveWait(r *http.Request) bool {
 	wait, err := strconv.Atoi(r.URL.Query().Get("wait"))
 	return err == nil && wait > 0
+}
+
+func watchProjectCount(r *http.Request) int {
+	if r.Body == nil {
+		return 0
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return 0
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var body struct {
+		Projects []json.RawMessage `json:"projects"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return 0
+	}
+	return 1 + len(body.Projects)
+}
+
+func (f *hubFront) notify() {
+	select {
+	case f.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (f *hubFront) waitFor(tb testing.TB, timeout time.Duration, errCh <-chan error, desc string, cond func() bool) {
+	tb.Helper()
+	select {
+	case err := <-errCh:
+		tb.Fatalf("runner reported error while waiting for %s: %v", desc, err)
+	default:
+	}
+	if cond() {
+		return
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case err := <-errCh:
+			tb.Fatalf("runner reported error while waiting for %s: %v", desc, err)
+		case <-f.changed:
+			if cond() {
+				return
+			}
+		case <-timer.C:
+			tb.Fatalf("timed out waiting for %s", desc)
+		}
+	}
 }
 
 // addBinding binds another spoke project, with its own pull enrollment, to a

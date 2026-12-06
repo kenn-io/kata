@@ -2624,6 +2624,59 @@ describe('IssueCollection', () => {
     expect(await screen.findByRole('button', { name: /Fresh child/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Stale child/ })).toBeNull()
   })
+
+  it('keeps table-body direct children constant so overlayScrollbars does not observe every row', () => {
+    const issues = Array.from({ length: 20 }, (_, index) =>
+      task({
+        id: 200 + index,
+        uid: `issue-scroll-${index}`,
+        short_id: `s${index}`,
+        qualified_id: `example-project#s${index}`,
+        title: `Scroll row ${index}`,
+      }),
+    )
+    const { container } = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues(issues),
+        issueCatalog: issues,
+        scopedProjectName: 'example-project',
+        onSelect: vi.fn(),
+      },
+    })
+    const tableBody = container.querySelector('.table-body')!
+    expect(tableBody.querySelectorAll('.row-frame')).toHaveLength(20)
+    expect(tableBody.children).toHaveLength(2)
+    expect(tableBody.children[0]?.classList.contains('table-header')).toBe(true)
+    expect(tableBody.children[1]?.querySelectorAll('.row-frame')).toHaveLength(20)
+  })
+
+  it('mounts the hover copy control only for the hovered or focused row', async () => {
+    const { container } = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues(baseIssues),
+        issueCatalog: baseIssues,
+        onSelect: vi.fn(),
+      },
+    })
+    expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
+
+    const firstRow = screen.getByRole('button', { name: /Review example project/ })
+    await fireEvent.pointerOver(firstRow)
+    expect(screen.getByRole('button', { name: 'Copy task ID pay-rent' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy task ID review-example' })).toBeNull()
+
+    const rowsContainer = container.querySelector('.table-rows')!
+    await fireEvent.pointerLeave(rowsContainer)
+    expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
+
+    const secondRow = screen.getByRole('button', { name: /Prepare summary/ })
+    await fireEvent.focusIn(secondRow)
+    expect(screen.getByRole('button', { name: 'Copy task ID review-example' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy task ID pay-rent' })).toBeNull()
+
+    await fireEvent.focusOut(secondRow, { relatedTarget: null })
+    expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
+  })
 })
 
 // Shared setup for the fake-timer keyboard tests: renders the list,

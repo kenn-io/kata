@@ -192,7 +192,8 @@
 
   const dateView = $derived(currentView.name === 'today' || currentView.name === 'scheduled')
   const logbookView = $derived(currentView.name === 'logbook')
-  const todayDate = $derived(localDateString(new Date(now)))
+  const nowDate = $derived(new Date(now))
+  const todayDate = $derived(localDateString(nowDate))
   const displayColumns = $derived(
     KATA_OPTIONAL_TASK_COLUMNS.filter((column) => {
       if (column.id === 'project' && projectView) return false
@@ -204,6 +205,20 @@
   const visibleOptionalColumns = $derived(
     displayColumns.filter((column) => columnVisibility[column.id]),
   )
+  const visibleColumn = $derived.by(() => {
+    const visible: Record<KataOptionalTaskColumn, boolean> = {
+      id: false,
+      project: false,
+      due: false,
+      updated: false,
+      priority: false,
+      owner: false,
+      blockedBy: false,
+      tags: false,
+    }
+    for (const column of visibleOptionalColumns) visible[column.id] = true
+    return visible
+  })
   type RenderedColumn =
     | { kind: 'task'; id: KataOptionalTaskColumn }
     | { kind: 'date' }
@@ -267,6 +282,8 @@
   let narrowGridColumns = $derived(taskGridColumns('narrow'))
 
   let expanded: Record<string, boolean> = $state({})
+  let hoveredRowUID = $state<string | null>(null)
+  let focusedRowUID = $state<string | null>(null)
   let tableFrame: HTMLDivElement | null = $state(null)
   let tableHeader: HTMLDivElement | null = $state(null)
   let tableBody = $state<HTMLDivElement | null>(null)
@@ -593,14 +610,44 @@
     const deadline = deadlineDate(issue)
     if (deadline) {
       return {
-        label: `Due ${shortDate(deadline, new Date(now))}`,
+        label: `Due ${shortDate(deadline, nowDate)}`,
         overdue: deadline < todayDate,
       }
     }
     const scheduled = scheduledDate(issue)
     if (!scheduled) return { label: '', overdue: false }
-    const date = scheduled === todayDate ? 'today' : shortDate(scheduled, new Date(now))
+    const date = scheduled === todayDate ? 'today' : shortDate(scheduled, nowDate)
     return { label: `Scheduled ${date}`, overdue: false }
+  }
+
+  function rowUIDFromTarget(target: EventTarget | null): string | null {
+    return target instanceof Element
+      ? (target.closest<HTMLElement>('.row-frame')?.dataset.rowUid ?? null)
+      : null
+  }
+
+  function handleRowsPointerOver(event: PointerEvent): void {
+    const uid = rowUIDFromTarget(event.target)
+    if (uid !== hoveredRowUID) hoveredRowUID = uid
+  }
+
+  function handleRowsPointerLeave(): void {
+    hoveredRowUID = null
+  }
+
+  function handleRowsFocusIn(event: FocusEvent): void {
+    const uid = rowUIDFromTarget(event.target)
+    if (uid !== focusedRowUID) focusedRowUID = uid
+  }
+
+  function handleRowsFocusOut(event: FocusEvent): void {
+    const next = event.relatedTarget
+    if (next instanceof Node && (event.currentTarget as HTMLElement).contains(next)) {
+      const uid = rowUIDFromTarget(next)
+      if (uid !== focusedRowUID) focusedRowUID = uid
+      return
+    }
+    focusedRowUID = null
   }
 
   function sortIssues(issues: readonly KataTaskSummary[]): KataTaskSummary[] {
@@ -639,7 +686,7 @@
   }
 
   function hasChildren(issue: KataTaskSummary): boolean {
-    return revealSuccessor(issue) !== undefined || visibleChildren(issue).length > 0
+    return revealSuccessor(issue) !== undefined || unsortedVisibleChildren(issue).length > 0
   }
 
   function priorityLabel(priority: number | undefined): string | null {
@@ -706,7 +753,7 @@
       seen.add(issue.uid)
       if (hasChildren(issue)) expandable.push(issue)
       if (expanded[issue.uid] !== true) return
-      for (const child of visibleChildren(issue)) visit(child)
+      for (const child of unsortedVisibleChildren(issue)) visit(child)
     }
 
     for (const issue of issues) visit(issue)
@@ -726,7 +773,7 @@
     nextExpanded[issue.uid] = true
     expanded = { ...expanded, ...nextExpanded }
 
-    for (const child of visibleChildren(issue)) expandIssueTree(child, nextExpanded, seen)
+    for (const child of unsortedVisibleChildren(issue)) expandIssueTree(child, nextExpanded, seen)
   }
 
   function expandAllVisible(): void {
@@ -1106,6 +1153,15 @@
     }
     lastNavigationGeneration = navigationGeneration
   })
+
+  let lastListKey: string | null = null
+  $effect(() => {
+    if (lastListKey !== null && listKey !== lastListKey) {
+      hoveredRowUID = null
+      focusedRowUID = null
+    }
+    lastListKey = listKey
+  })
 </script>
 
 <svelte:window onkeyup={handleWindowKeyup} onblur={handleWindowBlur} />
@@ -1290,36 +1346,44 @@
           {/each}
         </div>
 
-        {#if visibleRootIssues.length === 0}
-          <div class="empty">No tasks</div>
-        {/if}
+        <div
+          class="table-rows"
+          onpointerover={handleRowsPointerOver}
+          onpointerleave={handleRowsPointerLeave}
+          onfocusin={handleRowsFocusIn}
+          onfocusout={handleRowsFocusOut}
+        >
+          {#if visibleRootIssues.length === 0}
+            <div class="empty">No tasks</div>
+          {/if}
 
-        {#if hasTemporaryReveal || isProjectScoped || shouldFlatten || currentView.name === 'inbox'}
-          {#each renderedRoots as issue (issue.uid)}
-            {@render row(issue)}
-          {/each}
-        {:else}
-          {#each renderedGroups as group (group.id)}
-            <section class="group" aria-labelledby={`group-${group.id}`}>
-              <h3 class="group-title" id={`group-${group.id}`}>
-                {#if group.handoff}
-                  <span class="handoff-avatars" aria-hidden="true">
-                    <Avatar name={group.handoff.teammate} size={16} decorative />
-                    <Avatar name={group.handoff.author} size={16} decorative />
-                  </span>
-                {/if}
-                <span>{group.title}</span>
-                <span class="group-count">{group.total}</span>
-              </h3>
-              {#each group.issues as issue (issue.uid)}
-                {@render row(issue)}
-              {/each}
-            </section>
-          {/each}
-        {/if}
-        {#if hasHiddenRows}
-          <div class="row-sentinel" bind:this={rowSentinel} aria-hidden="true"></div>
-        {/if}
+          {#if hasTemporaryReveal || isProjectScoped || shouldFlatten || currentView.name === 'inbox'}
+            {#each renderedRoots as issue (issue.uid)}
+              {@render row(issue)}
+            {/each}
+          {:else}
+            {#each renderedGroups as group (group.id)}
+              <section class="group" aria-labelledby={`group-${group.id}`}>
+                <h3 class="group-title" id={`group-${group.id}`}>
+                  {#if group.handoff}
+                    <span class="handoff-avatars" aria-hidden="true">
+                      <Avatar name={group.handoff.teammate} size={16} decorative />
+                      <Avatar name={group.handoff.author} size={16} decorative />
+                    </span>
+                  {/if}
+                  <span>{group.title}</span>
+                  <span class="group-count">{group.total}</span>
+                </h3>
+                {#each group.issues as issue (issue.uid)}
+                  {@render row(issue)}
+                {/each}
+              </section>
+            {/each}
+          {/if}
+          {#if hasHiddenRows}
+            <div class="row-sentinel" bind:this={rowSentinel} aria-hidden="true"></div>
+          {/if}
+        </div>
       </div>
     </div>
   {/if}
@@ -1328,11 +1392,13 @@
 {#snippet row(issue: KataTaskSummary, depth = 0)}
   {@const priority = priorityLabel(issue.priority)}
   {@const deadline = deadlineDate(issue)}
-  {@const date = dateCell(issue)}
+  {@const date = dateView ? dateCell(issue) : null}
   {@const expandable = hasChildren(issue)}
   {@const isExpanded = expanded[issue.uid] === true}
   {@const titleId = `kata-issue-title-${issue.uid}`}
-  <div class="row-frame" style:--task-depth={String(depth)}>
+  {@const showIDHover =
+    !columnVisibility.id && (hoveredRowUID === issue.uid || focusedRowUID === issue.uid)}
+  <div class="row-frame" data-row-uid={issue.uid} style:--task-depth={String(depth)}>
     <button
       class="row issue-row"
       class:row--child={depth > 0}
@@ -1383,71 +1449,78 @@
         ></span>
         <span class="title-text" id={titleId}>{issue.title}</span>
       </span>
-      {#each renderedColumns as column (column.kind === 'task' ? column.id : column.kind)}
-        {#if column.kind === 'date'}
-          <span class="cell cell-date" class:cell-date--overdue={date.overdue} title={date.label}>
-            {date.label}
-          </span>
-        {:else if column.kind === 'closed'}
-          <span class="cell cell-closed" title={issue.closed_at ?? ''}>
-            {#if issue.status === 'closed'}{closedReasonLabel(issue.closed_reason)}{/if}
-            {#if issue.closed_at}
-              {shortDate(localDateString(new Date(issue.closed_at)), new Date(now))}{/if}
-          </span>
-        {:else if column.id === 'id'}
-          <span class="cell cell-id" title={issue.qualified_id}>{issue.short_id}</span>
-        {:else if column.id === 'project'}
-          <span class="cell cell-project" title={issue.project_name}>
-            <span class="project-mark" style:background={markColor(issue.project_name)}></span>
-            {#if detailBeside}
-              <span class="kit-sr-only">{issue.project_name}</span>
-            {:else}
-              <span class="project-name">{issue.project_name}</span>
-            {/if}
-          </span>
-        {:else if column.id === 'due'}
-          <span
-            class="cell cell-due"
-            class:cell-date--overdue={Boolean(deadline && deadline < todayDate)}
-            title={deadline ?? ''}
-          >
-            {#if deadline}{shortDate(deadline, new Date(now))}{/if}
-          </span>
-        {:else if column.id === 'updated'}
-          <span class="cell cell-updated" title={issue.updated_at}>
-            {relativeTime(issue.updated_at, new Date(now))}
-          </span>
-        {:else if column.id === 'priority'}
-          <span class="cell cell-priority">
-            {#if priority}
-              <span class={`pri-pill priority-${issue.priority}`}>{priority}</span>
-            {/if}
-          </span>
-        {:else if column.id === 'owner'}
-          <span class="cell cell-owner">
-            {#if issue.owner}
-              <Avatar name={issue.owner} size={18} decorative />
-              <span>{issue.owner}</span>
-            {/if}
-          </span>
-        {:else if column.id === 'blockedBy'}
-          {@const blockers = summarizeBlockedBy(issue.open_blocked_by, issue.qualified_id)}
-          <span class="cell cell-blocked-by" title={blockers.title}>
-            <span class="blocked-ids">{blockers.ids}</span>
-            {#if blockers.more}<span class="blocked-more">{blockers.more}</span>{/if}
-          </span>
-        {:else if column.id === 'tags'}
-          <span class="cell cell-tags" title={issue.labels?.join(', ') ?? ''}>
-            {#each issue.labels ?? [] as label (label)}
-              <Chip size="xs" tone="muted">{label}</Chip>
-            {/each}
-          </span>
-        {/if}
-      {/each}
+      {#if visibleColumn.id}
+        <span class="cell cell-id" title={issue.qualified_id}>{issue.short_id}</span>
+      {/if}
+      {#if visibleColumn.project}
+        <span class="cell cell-project" title={issue.project_name}>
+          <span class="project-mark" style:background={markColor(issue.project_name)}></span>
+          {#if detailBeside}
+            <span class="kit-sr-only">{issue.project_name}</span>
+          {:else}
+            <span class="project-name">{issue.project_name}</span>
+          {/if}
+        </span>
+      {/if}
+      {#if date}
+        <span class="cell cell-date" class:cell-date--overdue={date.overdue} title={date.label}>
+          {date.label}
+        </span>
+      {/if}
+      {#if logbookView}
+        <span class="cell cell-closed" title={issue.closed_at ?? ''}>
+          {#if issue.status === 'closed'}{closedReasonLabel(issue.closed_reason)}{/if}
+          {#if issue.closed_at}
+            {shortDate(localDateString(new Date(issue.closed_at)), nowDate)}{/if}
+        </span>
+      {/if}
+      {#if visibleColumn.due}
+        <span
+          class="cell cell-due"
+          class:cell-date--overdue={Boolean(deadline && deadline < todayDate)}
+          title={deadline ?? ''}
+        >
+          {#if deadline}{shortDate(deadline, nowDate)}{/if}
+        </span>
+      {/if}
+      {#if visibleColumn.updated}
+        <span class="cell cell-updated" title={issue.updated_at}>
+          {relativeTime(issue.updated_at, nowDate)}
+        </span>
+      {/if}
+      {#if visibleColumn.priority}
+        <span class="cell cell-priority">
+          {#if priority}
+            <span class={`pri-pill priority-${issue.priority}`}>{priority}</span>
+          {/if}
+        </span>
+      {/if}
+      {#if visibleColumn.owner}
+        <span class="cell cell-owner">
+          {#if issue.owner}
+            <Avatar name={issue.owner} size={18} decorative />
+            <span>{issue.owner}</span>
+          {/if}
+        </span>
+      {/if}
+      {#if visibleColumn.blockedBy}
+        {@const blockers = summarizeBlockedBy(issue.open_blocked_by, issue.qualified_id)}
+        <span class="cell cell-blocked-by" title={blockers.title}>
+          <span class="blocked-ids">{blockers.ids}</span>
+          {#if blockers.more}<span class="blocked-more">{blockers.more}</span>{/if}
+        </span>
+      {/if}
+      {#if visibleColumn.tags}
+        <span class="cell cell-tags" title={issue.labels?.join(', ') ?? ''}>
+          {#each issue.labels ?? [] as label (label)}
+            <Chip size="xs" tone="muted">{label}</Chip>
+          {/each}
+        </span>
+      {/if}
       <span class="kit-sr-only">
         <span>ID {issue.qualified_id}</span>
         <span>project: {issue.project_name}</span>
-        {#if deadline}<span> · Due {shortDate(deadline, new Date(now))}</span>{/if}
+        {#if deadline}<span> · Due {shortDate(deadline, nowDate)}</span>{/if}
         {#if issue.owner}<span> · owner: {issue.owner}</span>{/if}
         {#if issue.priority !== undefined}<span> · priority: {issue.priority}</span>{/if}
       </span>
@@ -1461,7 +1534,7 @@
         onclick={() => onStatusAction?.(issue)}
       ></button>
     {/if}
-    {#if !columnVisibility.id}
+    {#if showIDHover}
       <div class="id-hover">
         <span>{issue.short_id}</span>
         <CopyButton

@@ -21,3 +21,4 @@ overlay:
     - cron_execution_overlay.yaml
     - cron_stats_overlay.yaml
     - cron_validate_overlay.yaml
+    - cron_staleness_overlay.yaml

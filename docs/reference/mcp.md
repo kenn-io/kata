@@ -569,7 +569,9 @@ collisions do not change validity or tool success.
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
 Use `job_uid` to filter history and `status` (an array of statuses; a run matches any of them) to keep only runs with those statuses, such as `["succeeded", "failed"]` to leave out `skipped`, and see
 [Run list page size](cron.md#run-list-page-size) for the HTTP, CLI, and TUI
-defaults. `kata_cron_run_observe` requires a caller-retained run UID,
+defaults. On daemon API `0.95.0` or newer, running runs returned by
+`kata_cron_runs` and `kata_cron_run` include advisory `staleness` (see
+[Stale running runs](cron.md#stale-running-runs)). `kata_cron_run_observe` requires a caller-retained run UID,
 `expected_revision` (`0` for new evidence), a job or workflow reference with
 its definition event UID, status, and a versioned summary. Identical retries
 return `replayed: true`, while distinct run UIDs for one scheduled occurrence

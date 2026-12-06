@@ -174,13 +174,19 @@ func (m Model) installDaemonConnection(conn daemonConnection) (Model, tea.Cmd) {
 	m.pendingRefetch = false
 	m.projectsStale = false
 	m.projectsRefetchPending = false
+	if m.transfer != nil {
+		m.transfer.cancel()
+		m.transfer = nil
+	}
 	m.input = inputState{}
 	m.modal = modalNone
+	m.unlinkPrompt = nil
 	m.move = moveState{}
 	m.closeRequiresEvidence = false
 	m.issueScoped = false
 	m.scopedWritable = false
 	m.authCapabilitiesReady = false
+	m.attachmentsEnabled = false
 	m.activeAuth = AuthInfo{}
 	m.activeAuthError = ""
 	m.activeAuthRejected = false

@@ -123,6 +123,12 @@ func federationEnableCmd() *cobra.Command {
 				return err
 			}
 			actor, _ := resolveActor(ctx, flags.As, nil)
+			// Enabling federation snapshots the project baseline and reconciles
+			// group links, which can outlast the default CLI request budget.
+			a.client, err = longRunningClientForResolved(ctx, a.resolved)
+			if err != nil {
+				return err
+			}
 			metadata, err := enableAndReadFederationMetadata(a, project.ID, actor)
 			if err != nil {
 				return err
@@ -820,7 +826,10 @@ func federationJoinCmd() *cobra.Command {
 					ExitCode: ExitValidation,
 				}
 			}
-			a, err := dialDaemon(ctx)
+			// Joining (especially with --adopt-existing) can snapshot an entire
+			// project and reconcile group links; use the long-running client so
+			// the default CLI timeout does not cancel an in-flight adoption.
+			a, err := dialResolved(ctx, longRunningClientForResolved)
 			if err != nil {
 				return err
 			}

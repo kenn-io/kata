@@ -447,6 +447,12 @@ func documentScrollIndicator(total, scroll, visible int) string {
 // with ansi.Truncate so escape sequences survive.
 func renderInfoPrompt(s inputState, innerWidth int) string {
 	if s.saving {
+		switch {
+		case s.err != "":
+			return ansi.Truncate(s.title+": "+s.err, innerWidth, "…")
+		case isAttachmentPrompt(s.kind):
+			return ansi.Truncate(s.title+": saving… (esc cancels)", innerWidth, "…")
+		}
 		return ansi.Truncate(s.title+": saving…", innerWidth, "…")
 	}
 	if s.err != "" {
@@ -456,9 +462,19 @@ func renderInfoPrompt(s inputState, innerWidth int) string {
 	if field == nil {
 		return ansi.Truncate(s.title+": ", innerWidth, "…")
 	}
-	body := s.title + ": " + field.input.View()
-	return ansi.Truncate(body, innerWidth, "…")
+	// The title shrinks before the typed text: a long title must not push the
+	// buffer and its cursor off the row.
+	rest := ": " + field.input.View()
+	title := s.title
+	if budget := max(innerWidth-ansi.StringWidth(rest), promptTitleFloor); ansi.StringWidth(title) > budget {
+		title = ansi.Truncate(title, budget, "…")
+	}
+	return ansi.Truncate(title+rest, innerWidth, "…")
 }
+
+// promptTitleFloor is the least width a prompt title keeps when the typed text
+// is itself wider than the row.
+const promptTitleFloor = 8
 
 // detailMinBodyRows / detailMinTabRows are the floors so neither
 // pane collapses to zero on small terminals.
@@ -478,6 +494,10 @@ type detailAnchors struct {
 	childCursor int
 	tabCursor   int
 	total       int
+	// attachments and attachmentCursor are the Attachments section's first
+	// row and its selected row.
+	attachments      int
+	attachmentCursor int
 }
 
 // emptyAnchors returns a detailAnchors with all section / cursor rows
@@ -490,6 +510,9 @@ func emptyAnchors() detailAnchors {
 		activity:    -1,
 		childCursor: -1,
 		tabCursor:   -1,
+
+		attachments:      -1,
+		attachmentCursor: -1,
 	}
 }
 
@@ -516,6 +539,13 @@ func (dm detailModel) detailDocumentLines(width int, chrome viewChrome) ([]strin
 	lines = append(lines, "", renderDocumentSectionHeader("Body"))
 	anchors.body = len(lines)
 	addBlock(withGutter(dm.renderBodyFull(sheetWidth)))
+
+	if rows := dm.attachmentRows(); len(rows) > 0 {
+		lines = append(lines, "", renderDocumentSectionHeader("Attachments"))
+		anchors.attachments = len(lines)
+		anchors.attachmentCursor = anchors.attachments + clampInt(dm.attachmentCursor, 0, len(rows)-1)
+		addBlock(withGutter(dm.renderAttachmentsFull(rows, sheetWidth)))
+	}
 
 	if len(dm.children) > 0 {
 		lines = append(lines, "", renderDocumentSectionHeader("Children"))

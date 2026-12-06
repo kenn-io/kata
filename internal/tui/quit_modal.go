@@ -23,6 +23,7 @@ const (
 	modalReopenBacklog
 	modalMoveIssue
 	modalCronAction
+	modalUnlinkAttachment
 )
 
 // renderQuitConfirmModal returns the centered "Are you sure?" panel.

@@ -18,6 +18,7 @@ func TestQuietFederationPollGrowth(t *testing.T) {
 
 func TestResumedFederationPollGrowth(t *testing.T) {
 	open, measure := postgresQuietPollGrowth(t)
+	open, measure = vacuumFirst(t, open, measure)
 	dbtest.RunResumedFederationPollGrowth(t, open, measure, 1)
 }
 
@@ -35,16 +36,21 @@ func postgresQuietPollGrowth(t *testing.T) (func(*testing.T) db.Storage, growtht
 	}, postgresBlockFetches(t, func() []*pgstore.Store { return []*pgstore.Store{current} })
 }
 
-// vacuumFirst vacuums the store open last returned before each measurement.
-// The block counts cover the whole database, so autovacuum reading freshly
-// seeded tables during a sample would otherwise count as the poll's work.
+// vacuumFirst vacuums the store open last returned before each measurement and
+// pauses autovacuum on events while samples run. The block counts cover the
+// whole database, so autovacuum reading freshly seeded or reset-inserted rows
+// during a sample would otherwise count as the poll's work or shift planner
+// statistics mid-measurement.
 func vacuumFirst(t *testing.T, open func(*testing.T) db.Storage, measure growthtest.Measure) (func(*testing.T) db.Storage, growthtest.Measure) {
 	var current db.Storage
 	return func(t *testing.T) db.Storage {
 			current = open(t)
 			return current
 		}, func(run, reset func()) float64 {
-			_, err := current.(*pgstore.Store).ExecContext(t.Context(), `VACUUM (ANALYZE)`)
+			store := current.(*pgstore.Store)
+			_, err := store.ExecContext(t.Context(), `VACUUM (ANALYZE)`)
+			require.NoError(t, err)
+			_, err = store.ExecContext(t.Context(), `ALTER TABLE events SET (autovacuum_enabled=false)`)
 			require.NoError(t, err)
 			return measure(run, reset)
 		}

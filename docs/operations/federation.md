@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-01
+last_edited: 2026-12-05
 ---
 
 # Federation
@@ -29,6 +29,7 @@ Use this page for operator details:
 | Reuse vectors across replicas | [Sharing embedding vectors](#sharing-embedding-vectors) |
 | Recover, disconnect, or rotate keys | [Reset recovery](#reset-recovery), [disconnect](#detach-a-bridge-whose-hub-is-gone), and [root signing key](#root-signing-key) |
 | Require signed HTTP requests | [Federation request signing](federation-signing.md) |
+| Spot abandoned running cron evidence | [Stale running runs](../reference/cron.md#stale-running-runs) |
 
 When clients need one central copy and fresh online reads, use a
 [shared daemon](remote-daemon.md) instead. Federation favors local availability
