@@ -206,7 +206,7 @@ func initBoundWorkspace(t *testing.T, baseURL, origin string) string {
 // initLocalBoundWorkspace creates a workspace binding without shelling out to
 // git or exercising the daemon init endpoint. Most CLI tests only need a
 // resolved project; init/git-specific tests should keep using initBoundWorkspace.
-func initLocalBoundWorkspace(t *testing.T, env *testenv.Env, projectName string) (string, int64) {
+func initLocalBoundWorkspace(t testing.TB, env *testenv.Env, projectName string) (string, int64) {
 	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -272,7 +272,7 @@ func createIssueViaHTTPFull(t *testing.T, env *testenv.Env, dir, title string) c
 
 // resetFlags restores global flag state for cobra tests. Use t.Cleanup so
 // LIFO ordering plays nicely with other cleanups.
-func resetFlags(t *testing.T) {
+func resetFlags(t testing.TB) {
 	t.Helper()
 	saved := flags
 	flags = globalFlags{}
@@ -294,7 +294,7 @@ func stubIsTTY(t *testing.T, want bool) {
 // stdout plus any Execute error. resetFlags is applied. If env is non-nil the
 // daemon base URL is injected into the context. Use for non-workspace tests
 // that need the daemon URL but not the --workspace flag.
-func runCmdOutput(t *testing.T, env *testenv.Env, args ...string) (string, error) {
+func runCmdOutput(t testing.TB, env *testenv.Env, args ...string) (string, error) {
 	t.Helper()
 	resetFlags(t)
 	cmd := newRootCmd()
@@ -329,7 +329,7 @@ func runCmdCapture(t *testing.T, env *testenv.Env, args ...string) (stdout, stde
 }
 
 // requireCmdOutput is runCmdOutput with require.NoError on the result.
-func requireCmdOutput(t *testing.T, env *testenv.Env, args ...string) string {
+func requireCmdOutput(t testing.TB, env *testenv.Env, args ...string) string {
 	t.Helper()
 	out, err := runCmdOutput(t, env, args...)
 	require.NoError(t, err)
@@ -354,7 +354,7 @@ func setupMergeProjects(t *testing.T, env *testenv.Env) (alpha, beta db.Project)
 }
 
 // runCLI executes a root command and returns the output.
-func runCLI(t *testing.T, env *testenv.Env, dir string, args ...string) string {
+func runCLI(t testing.TB, env *testenv.Env, dir string, args ...string) string {
 	t.Helper()
 	resetFlags(t)
 	cmd := newRootCmd()
@@ -434,11 +434,11 @@ func setupWorkspaceWithIssueOptions(
 // setupCLIWorkspace bundles resetFlags, testenv.New, initBoundWorkspace, and
 // project ID resolution into one call. Use for CLI tests that seed their own
 // issues; setupWorkspaceWithIssue is the one-issue convenience wrapper.
-func setupCLIWorkspace(t *testing.T) (*testenv.Env, string, int64) {
+func setupCLIWorkspace(t testing.TB) (*testenv.Env, string, int64) {
 	return setupCLIWorkspaceOptions(t)
 }
 
-func setupCLIWorkspaceOptions(t *testing.T, opts ...testenv.Option) (*testenv.Env, string, int64) {
+func setupCLIWorkspaceOptions(t testing.TB, opts ...testenv.Option) (*testenv.Env, string, int64) {
 	t.Helper()
 	resetFlags(t)
 	env := testenv.New(t, opts...)

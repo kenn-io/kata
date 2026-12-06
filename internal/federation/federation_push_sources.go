@@ -89,7 +89,7 @@ func (p *directPush) commitMovePrefix(
 	pushThrough func(through int64) error,
 ) (bool, error) {
 	through := db.FederationPushThrough(ctx)
-	pending, err := p.store.PendingFederationPushEvents(ctx, binding.ProjectID, p.store.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+	pending, err := p.store.PendingFederationPushEvents(ctx, binding.ProjectID, p.store.InstanceUID(), binding.PushCursorEventID, federationPushPageLimit)
 	if err != nil {
 		return false, err
 	}
@@ -162,7 +162,7 @@ func isOnlyMovePushRefusal(err error) bool {
 // through the latest pending event any of them needs.
 func (p *directPush) deliverMoveSources(ctx context.Context, destination db.FederationBinding) error {
 	through := db.FederationPushThrough(ctx)
-	pending, err := p.store.PendingFederationPushEvents(ctx, destination.ProjectID, p.store.InstanceUID(), destination.PushCursorEventID, federationPollLimit)
+	pending, err := p.store.PendingFederationPushEvents(ctx, destination.ProjectID, p.store.InstanceUID(), destination.PushCursorEventID, federationPushPageLimit)
 	if err != nil {
 		return err
 	}

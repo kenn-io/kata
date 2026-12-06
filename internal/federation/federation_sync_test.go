@@ -4373,16 +4373,19 @@ func TestPendingClaimRetryPacing(t *testing.T) {
 		}
 	})
 	t.Run("due request beyond first page", func(t *testing.T) {
+		prev := pendingClaimRetryPageLimit
+		pendingClaimRetryPageLimit = 3
+		t.Cleanup(func() { pendingClaimRetryPageLimit = prev })
 		ctx := t.Context()
 		spoke := testenv.New(t)
 		project, issue, binding := createPendingClaimRetrySpoke(t, spoke.DB, "claim-page")
 		now := time.Now().UTC()
-		for i := range federationPollLimit + 1 {
+		for i := range pendingClaimRetryPageLimit + 1 {
 			params := pendingClaimParams(spoke.DB, project.ID, issue.ShortID, fmt.Sprintf("client-%d", i))
 			params.Now = now.Add(time.Duration(i) * time.Millisecond)
 			pending, err := spoke.DB.EnqueuePendingClaim(ctx, params)
 			require.NoError(t, err)
-			if i < federationPollLimit {
+			if i < pendingClaimRetryPageLimit {
 				require.NoError(t, spoke.DB.MarkPendingClaimAccepted(ctx, pending.RequestUID, db.PendingClaimAcceptedPrefix, now))
 			}
 		}

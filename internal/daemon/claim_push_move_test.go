@@ -131,8 +131,10 @@ func TestClaimTwoMovedIssuesFromOneSource(t *testing.T) {
 
 func (f *moveClaimFixture) fillPushPage(t *testing.T, project int) {
 	t.Helper()
+	const pageLimit = 4
+	federation.SetPushPageLimitForTest(t, pageLimit)
 	filler := f.issue(t, project, "between pages")
-	for i := range 1000 {
+	for i := range pageLimit {
 		priority := int64(i%2 + 1)
 		_, _, changed, err := f.spoke.DB.UpdatePriority(t.Context(), filler.ID, &priority, "tester")
 		require.NoError(t, err)

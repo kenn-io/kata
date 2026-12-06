@@ -62,6 +62,27 @@ export default tseslint.config(
     },
   },
   {
+    // Ban wall-clock duration assertions and performance.now() timing loops in unit/browser tests.
+    files: ['**/*.{test,spec}.{ts,tsx,js,mjs}'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.type='MemberExpression'][callee.property.name=/^toBe(Less|Greater)Than(OrEqual)?$/][callee.object.type='CallExpression'][callee.object.callee.name='expect'] BinaryExpression[operator='-'][left.type='CallExpression'][left.callee.type='MemberExpression'][left.callee.property.name='now'][left.callee.object.name=/^(Date|performance)$/]",
+          message:
+            'Do not assert wall-clock durations in unit or browser tests; assert deterministic state, markers, or cancellation instead.',
+        },
+        {
+          selector:
+            "BinaryExpression[operator='-'][left.type='CallExpression'][left.callee.type='MemberExpression'][left.callee.object.name='performance'][left.callee.property.name='now']",
+          message:
+            'Do not measure wall-clock elapsed time with performance.now() in unit or browser tests; move benchmarks out of default CI suites.',
+        },
+      ],
+    },
+  },
+  {
     ignores: ['dist/', 'node_modules/', 'playwright-report/', 'test-results/'],
   },
 )
