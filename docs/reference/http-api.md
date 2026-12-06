@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.96.0` | Federation peers advertise `relay_receipt_revision_v1` before sending revised signed receipts. Older peers pause at a revised receipt until they upgrade. |
 | `0.95.0` | Adds advisory `staleness` to running cron runs returned by list and show reads. |
 | `0.94.0` | Adds read-only `POST /projects/{project_id}/cron/jobs/validate` and `/projects/{project_id}/cron/workflows/validate` for unsaved definitions and hypothetical next fires. CLI and MCP job/workflow validation require this version; older daemons produce an upgrade message. See [Validate before saving](cron.md#validate-before-saving) for stages and write-authority limits. |
 | `0.93.0` | Federation status carries `reconciliation` for a configured mapping that is pending or conflicted. The reconciliation error categories add `provider_failed`. |

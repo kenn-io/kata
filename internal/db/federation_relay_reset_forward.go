@@ -130,7 +130,8 @@ func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, gran
 	if err := ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
 		return RelayResetCheckpoint{}, err
 	}
-	if _, _, err := DecodeRootResetPayload(historical, checkpoint.Snapshot); err != nil {
+	events, provenance, err := DecodeRootResetPayload(historical, checkpoint.Snapshot)
+	if err != nil {
 		return RelayResetCheckpoint{}, err
 	}
 	source := relayForwardSource{BindingUID: binding.RelayConfig.BindingUID, Grant: upstream, Baselines: checkpoint.Translation.HopBaselines}
@@ -146,7 +147,22 @@ func (p RelayResetProtocol) PrepareForwardedCheckpoint(ctx context.Context, gran
 	if err := p.Backend.SeedRelayArtifactManifests(ctx, grant, pin.ProjectUID); err != nil {
 		return RelayResetCheckpoint{}, err
 	}
+	// A receipt without its event records a deliberate purge in the checkpoint.
+	covered := make(map[string]struct{}, len(events)+len(provenance.Receipts))
+	for _, event := range events {
+		covered[event.EventUID] = struct{}{}
+	}
+	for _, receipt := range provenance.Receipts {
+		covered[receipt.EventUID] = struct{}{}
+	}
+	if err := p.Backend.SeedRetainedRelayEvents(ctx, grant, pin.ProjectUID, covered, RelayStreamEvent); err != nil {
+		return RelayResetCheckpoint{}, err
+	}
 	if err := p.seedPostCheckpointDeliveries(ctx, grant, source, pin); err != nil {
+		return RelayResetCheckpoint{}, err
+	}
+	// Current receipts follow replayed history so a stale revision never lands last.
+	if err := p.Backend.SeedRetainedRelayEvents(ctx, grant, pin.ProjectUID, covered, RelayStreamReceipt); err != nil {
 		return RelayResetCheckpoint{}, err
 	}
 	return checkpoint, nil

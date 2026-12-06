@@ -7265,9 +7265,11 @@ type RelayEnvelope struct {
 	SenderInstanceUID   string   `json:"sender_instance_uid" validate:"required"`
 	Sequence            int64    `json:"sequence"`
 	SourceHash          string   `json:"source_hash" validate:"required"`
-	SourceUID           string   `json:"source_uid" validate:"required"`
-	Stream              string   `json:"stream" validate:"required"`
-	Version             int64    `json:"version"`
+
+	// SourceUID A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
+	SourceUID string `json:"source_uid" validate:"required"`
+	Stream    string `json:"stream" validate:"required"`
+	Version   int64  `json:"version"`
 }
 
 func (r RelayEnvelope) Validate() error {
@@ -7286,9 +7288,11 @@ type RelayEnvelopeResponse struct {
 	SenderInstanceUID   string   `json:"sender_instance_uid" validate:"required"`
 	Sequence            int64    `json:"sequence"`
 	SourceHash          string   `json:"source_hash" validate:"required"`
-	SourceUID           string   `json:"source_uid" validate:"required"`
-	Stream              string   `json:"stream" validate:"required"`
-	Version             int64    `json:"version"`
+
+	// SourceUID A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1.
+	SourceUID string `json:"source_uid" validate:"required"`
+	Stream    string `json:"stream" validate:"required"`
+	Version   int64  `json:"version"`
 }
 
 func (r RelayEnvelopeResponse) Validate() error {
