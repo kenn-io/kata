@@ -34,7 +34,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		out := &api.CronCapabilitiesResponse{EventFeatures: db.SupportedEventFeatures}
 		out.Body.ProjectUID = project.UID
 		out.Body.ProjectRevision = project.Revision
-		out.Body.EventFeatures = []string{db.CronEventFeature, db.CronRunSkippedEventFeature}
+		out.Body.EventFeatures = []string{db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}
 		execution, err := cronExecutionPolicy(ctx, cfg, project)
 		if err != nil {
 			return nil, err
@@ -58,7 +58,28 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		if err := checkCronExecution(ctx, cfg, project, in); err != nil {
 			return nil, err
 		}
-		result, err := cfg.DB.ObserveCronRun(ctx, in.Body.Native(in.ProjectID, in.RunUID, actor))
+		observation := in.Body.Native(in.ProjectID, in.RunUID, actor)
+		if in.Body.Summary.HasSessions() {
+			replayCheck := observation
+			replayCheck.ReplayOnly = true
+			replayed, err := cfg.DB.ObserveCronRun(ctx, replayCheck)
+			if err != nil {
+				return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, in.RunUID)
+			}
+			if replayed.Replayed {
+				out := &api.ObserveCronRunResponse{}
+				out.Body.Run = api.CronRunFrom(replayed.Run)
+				out.Body.Events = replayed.Events
+				out.Body.Replayed = true
+				return out, nil
+			}
+			release, err := admitCronSessions(ctx, cfg, in.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		}
+		result, err := cfg.DB.ObserveCronRun(ctx, observation)
 		if err != nil {
 			return nil, cronRunAPIError(ctx, cfg, err, in.ProjectID, in.RunUID)
 		}

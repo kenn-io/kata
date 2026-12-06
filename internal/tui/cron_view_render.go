@@ -254,6 +254,17 @@ func (d *cronDoc) field(label, value string) {
 		d.text(fmt.Sprintf("%-*s %s", d.labelWidth, label+":", value), cronRef{})
 	}
 }
+
+// fields labels the first value once and aligns the rest beneath it.
+func (d *cronDoc) fields(label string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	d.field(label, values[0])
+	for _, v := range values[1:] {
+		d.text(strings.Repeat(" ", d.labelWidth+1)+v, cronRef{})
+	}
+}
 func (d *cronDoc) section(label string) {
 	d.text("\n"+label, cronRef{})
 }
@@ -280,10 +291,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			d.field("State", cronJobState(*j))
 			d.field("Schedule", cronScheduleDetail(j.Definition.Trigger))
 			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 {
-				d.field(label, times[0])
-				for _, t := range times[1:] {
-					d.text(strings.Repeat(" ", d.labelWidth+1)+t, cronRef{})
-				}
+				d.fields(label, times)
 			}
 			d.field("Action", cronAction(p, *j))
 			if uid := deref(j.Definition.Action.WorkflowUID); uid != "" {
@@ -325,6 +333,18 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			if r.Summary.InputTokens != nil || r.Summary.OutputTokens != nil {
 				d.field("Tokens", fmt.Sprintf("%d input, %d output", deref(r.Summary.InputTokens), deref(r.Summary.OutputTokens)))
 			}
+			var sessions []string
+			for _, session := range r.Summary.Sessions {
+				label := session.Agent + " " + session.SessionID[:min(8, len(session.SessionID))]
+				if session.Step != nil && *session.Step != "" {
+					label += " · " + *session.Step
+				}
+				sessions = append(sessions, label)
+			}
+			if r.Summary.SessionsIncomplete != nil && *r.Summary.SessionsIncomplete {
+				sessions = append(sessions, "incomplete")
+			}
+			d.fields("Sessions", sessions)
 			d.section("Message")
 			d.text(deref(r.Summary.Message), cronRef{})
 			d.section("Recorded with")

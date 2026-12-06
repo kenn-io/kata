@@ -2,15 +2,19 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 func cronObservation(id string, job map[string]any) map[string]any {
@@ -239,4 +243,116 @@ func TestCronRunStatsRequiresAPIVersion(t *testing.T) {
 	_, _, err := h.cronRunStats(t.Context(), nil, CronRunStatsInput{})
 	require.ErrorContains(t, err, "upgrade the daemon")
 	require.Zero(t, calls.Load())
+}
+
+func TestCronRunSessionsPassThrough(t *testing.T) {
+	f := newCronFixture(t)
+	job := cronTestJob(t, f)
+	id := cronNewUID(t, f.session)
+	args := cronObservation(id, job)
+	args["summary"] = map[string]any{"version": 1, "sessions": []map[string]string{{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001", "step": "main"}}, "sessions_incomplete": true}
+	recorded := cronRecord(t, f.session, "cron_run_observe", args, "run")
+	shown := cronRecord(t, f.session, "cron_run", map[string]any{"uid": id}, "run")
+	require.Equal(t, recorded["summary"], shown["summary"])
+	wantSummary := map[string]any{
+		"version": float64(1),
+		"sessions": []any{
+			map[string]any{
+				"agent":      "codex",
+				"session_id": "00000000-0000-4000-8000-000000000001",
+				"step":       "main",
+			},
+		},
+		"sessions_incomplete": true,
+	}
+	require.Equal(t, wantSummary, shown["summary"])
+	listed := cronOK(t, f.session, "cron_runs", map[string]any{"limit": 10})
+	runs := listed["runs"].([]any)
+	require.Len(t, runs, 1)
+	require.Equal(t, wantSummary, runs[0].(map[string]any)["summary"])
+}
+
+func TestCronRunObserveSessionsRequiresAPIVersion(t *testing.T) {
+	var observeCalls atomic.Int32
+	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/health" {
+			writeJSON(w, map[string]any{"api_schema_version": "0.96.0"})
+			return
+		}
+		observeCalls.Add(1)
+		http.NotFound(w, r)
+	})
+	h := toolHandlers{options: Options{Client: client, ProjectID: 1, ProjectName: "spoke-project", Actor: "worker"}}
+	incomplete := true
+	_, _, err := h.cronRunObserve(t.Context(), nil, CronRunObserveInput{
+		UID:     "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		Status:  generated.ObserveCronRunBodyStatus("running"),
+		Summary: cron.Summary{Version: 1, SessionsIncomplete: &incomplete},
+	})
+	require.ErrorContains(t, err, "upgrade the daemon")
+	require.Zero(t, observeCalls.Load())
+}
+
+// The advertised tool carries the input schema and must explain both the
+// skipped-run contract and that a later summary replaces all evidence.
+func TestCronRunObserveSessionInputSchema(t *testing.T) {
+	listed, err := connectRawTestServerWithOptions(t, Options{Client: inertTestClient(t), ProjectID: 42, ProjectName: "spoke-project", Actor: "example-agent", Version: "test", StartupSections: []string{"cron"}}).ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	advertised := false
+	for _, tool := range listed.Tools {
+		if tool.Name == "kata_cron_run_observe" {
+			advertised = true
+			help := strings.ToLower(tool.Description)
+			require.Contains(t, help, "needs no issue_uid or started_at")
+			require.Contains(t, help, "reason: <code>")
+			require.Contains(t, help, "replac")
+			require.Contains(t, help, "omit")
+			require.Contains(t, help, "clear")
+		}
+	}
+	require.True(t, advertised, "cron run observation tool was not advertised")
+
+	schema, err := inputSchemaFor[CronRunObserveInput]("kata.cron_run_observe").Resolve(nil)
+	require.NoError(t, err)
+
+	session := map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000001"}
+	nullStep := maps.Clone(session)
+	nullStep["step"] = nil
+	emptyStep := maps.Clone(session)
+	emptyStep["step"] = ""
+	tooLongStep := maps.Clone(session)
+	tooLongStep["step"] = strings.Repeat("a", 257)
+	sixtyFour := make([]any, 64)
+	for i := range sixtyFour {
+		sixtyFour[i] = map[string]any{"agent": "codex", "session_id": fmt.Sprintf("00000000-0000-4000-8000-%012d", i)}
+	}
+	// One accepted control: the maximum count, a step and the incomplete marker together.
+	sixtyFour[0].(map[string]any)["step"] = "main"
+	tooMany := append(append([]any{}, sixtyFour...), map[string]any{"agent": "codex", "session_id": "00000000-0000-4000-8000-000000000064"})
+	for _, tc := range []struct {
+		name    string
+		summary map[string]any
+		valid   bool
+	}{
+		{"omitted", map[string]any{"version": 1}, true},
+		{"bounded sessions, step and marker", map[string]any{"version": 1, "sessions": sixtyFour, "sessions_incomplete": true}, true},
+		{"null sessions", map[string]any{"version": 1, "sessions": nil}, false},
+		{"empty sessions", map[string]any{"version": 1, "sessions": []any{}}, false},
+		{"too many sessions", map[string]any{"version": 1, "sessions": tooMany}, false},
+		{"null step", map[string]any{"version": 1, "sessions": []any{nullStep}}, false},
+		{"empty step", map[string]any{"version": 1, "sessions": []any{emptyStep}}, false},
+		{"too long step", map[string]any{"version": 1, "sessions": []any{tooLongStep}}, false},
+		{"false incomplete", map[string]any{"version": 1, "sessions_incomplete": false}, false},
+		{"null incomplete", map[string]any{"version": 1, "sessions_incomplete": nil}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := map[string]any{"uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "expected_revision": 0, "status": "running", "summary": tc.summary}
+			err := schema.Validate(input)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+		})
+	}
 }

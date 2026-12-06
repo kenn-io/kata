@@ -153,4 +153,67 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	_, err = store.EventsByUIDs(ctx, legacy.ID, []string{changed.EventUID})
 	require.ErrorIs(t, err, db.ErrNotFound)
+	// Ordinary relay observations use the original observation clock, without
+	// a relay-specific marker or evidence guard. Both peers can write revision 2.
+	runUID, err = uid.New()
+	require.NoError(t, err)
+	sessions := []cron.Session{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001"}}
+	run = db.CronRun{UID: runUID, JobUID: &job.UID, DefinitionEventUID: &created.EventUID, Actor: "source-assistant", Status: "running", Summary: cron.Summary{Version: 1}, Revision: 1, CreatedAt: now, UpdatedAt: now}
+	sequence := int64(4)
+	deliver := func(event db.RemoteEvent) db.RelayEnvelope {
+		envelope := seal(event, sequence)
+		result, err := store.AcceptRelayDeliveries(ctx, binding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
+		require.NoError(t, err)
+		require.Equal(t, sequence, result.Through)
+		sequence++
+		return envelope
+	}
+	observe := func(clock int64) db.RemoteEvent {
+		payload, err := json.Marshal(db.NewCronRunObservation(run, project.UID))
+		require.NoError(t, err)
+		return newRemoteEvent(t, project, nil, "cron.run.observed", "source-assistant", downstream, clock, payload)
+	}
+	assertSummary := func(want cron.Summary) {
+		got, err := store.CronRun(ctx, project.ID, runUID)
+		require.NoError(t, err)
+		require.Equal(t, want, got.Summary)
+	}
+	base := observe(400)
+	deliver(base)
+	run.Revision = 2
+	run.Summary = cron.Summary{Version: 1, Sessions: &sessions}
+	deliver(observe(500))
+	sessionSummary := run.Summary
+	run.Summary = cron.Summary{Version: 1, Message: "older update"}
+	older := observe(450)
+	oldEnvelope := deliver(older)
+	assertSummary(sessionSummary)
+	_, err = store.AcceptRelayDeliveries(ctx, binding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{oldEnvelope}})
+	require.NoError(t, err, "retry of an accepted older observation is idempotent")
+	assertSummary(sessionSummary)
+
+	// A snapshot's envelope clock must not replace its original older clock.
+	snapshot := db.NewCronRunObservation(run, project.UID)
+	snapshot.ObservationEventUID = older.EventUID
+	snapshot.ObservationHLC = &db.CronDefinitionHLC{Version: 1, PhysicalMS: 450, OriginInstanceUID: downstream}
+	payload, err := json.Marshal(snapshot)
+	require.NoError(t, err)
+	deliver(newRemoteEvent(t, project, nil, "cron.run.snapshot", "source-assistant", downstream, 700, payload))
+	assertSummary(sessionSummary)
+
+	run.Summary = cron.Summary{Version: 1, Message: "later update"}
+	deliver(observe(550))
+	assertSummary(run.Summary)
+
+	// A capable peer that observed the session-bearing revision can clear it
+	// with an ordinary session-free observation from that base.
+	run.Revision = 3
+	run.Summary = sessionSummary
+	deliver(observe(600))
+	assertSummary(sessionSummary)
+	run.Revision = 4
+	run.Summary = cron.Summary{Version: 1, Message: "deliberate clear"}
+	deliver(observe(650))
+	assertSummary(run.Summary)
+
 }
