@@ -1731,7 +1731,7 @@ describe('AppShell', () => {
     expect(screen.queryByRole('heading', { name: 'Teams' })).toBeNull()
   })
 
-  test.each(['nonadmin', 'readonly', 'stale', 'expired', 'switching', 'remote', 'reconnecting'])(
+  test.each(['admin', 'nonadmin', 'readonly', 'stale', 'expired', 'switching', 'remote', 'reconnecting'])(
     'withholds access management from %s authority',
     (kind) => {
       const current = snapshot()
@@ -1749,12 +1749,16 @@ describe('AppShell', () => {
           daemonSwitching: kind === 'switching',
           reconnecting: kind === 'reconnecting',
           activeDaemonID: kind === 'remote' ? 'remote-hub' : undefined,
+          onAccessMutation: executeAccessMutation,
           onNavigate: vi.fn(),
           onCreateProject: vi.fn(async () => ({ changed: true })),
         },
       })
-      expect(screen.queryByRole('heading', { name: 'Teams' })).toBeNull()
+      const allowed = kind === 'admin'
+      expect(screen.queryByRole('heading', { name: 'Teams' }) !== null).toBe(allowed)
+      expect(screen.queryByRole('button', { name: 'New token' }) !== null).toBe(allowed)
       if (kind === 'nonadmin') expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+      else expect(screen.getByRole('group', { name: 'Credential filters' })).toBeTruthy()
     },
   )
 
