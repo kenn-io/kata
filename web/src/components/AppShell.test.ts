@@ -1731,36 +1731,42 @@ describe('AppShell', () => {
     expect(screen.queryByRole('heading', { name: 'Teams' })).toBeNull()
   })
 
-  test.each(['admin', 'nonadmin', 'readonly', 'stale', 'expired', 'switching', 'remote', 'reconnecting'])(
-    'withholds access management from %s authority',
-    (kind) => {
-      const current = snapshot()
-      current.capabilities.token_audit_read = kind !== 'nonadmin'
-      current.capabilities.access_admin = kind !== 'nonadmin' && kind !== 'readonly'
-      if (kind === 'readonly') current.capabilities.writable = false
-      if (kind === 'expired') current.capabilities.expires_at = '2000-01-01T00:00:00Z'
-      render(AppShell, {
-        props: {
-          route: settingsRoute('access'),
-          snapshot: current,
-          loading: false,
-          ...mutationProps(),
-          stale: kind === 'stale',
-          daemonSwitching: kind === 'switching',
-          reconnecting: kind === 'reconnecting',
-          activeDaemonID: kind === 'remote' ? 'remote-hub' : undefined,
-          onAccessMutation: executeAccessMutation,
-          onNavigate: vi.fn(),
-          onCreateProject: vi.fn(async () => ({ changed: true })),
-        },
-      })
-      const allowed = kind === 'admin'
-      expect(screen.queryByRole('heading', { name: 'Teams' }) !== null).toBe(allowed)
-      expect(screen.queryByRole('button', { name: 'New token' }) !== null).toBe(allowed)
-      if (kind === 'nonadmin') expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
-      else expect(screen.getByRole('group', { name: 'Credential filters' })).toBeTruthy()
-    },
-  )
+  test.each([
+    'admin',
+    'nonadmin',
+    'readonly',
+    'stale',
+    'expired',
+    'switching',
+    'remote',
+    'reconnecting',
+  ])('withholds access management from %s authority', (kind) => {
+    const current = snapshot()
+    current.capabilities.token_audit_read = kind !== 'nonadmin'
+    current.capabilities.access_admin = kind !== 'nonadmin' && kind !== 'readonly'
+    if (kind === 'readonly') current.capabilities.writable = false
+    if (kind === 'expired') current.capabilities.expires_at = '2000-01-01T00:00:00Z'
+    render(AppShell, {
+      props: {
+        route: settingsRoute('access'),
+        snapshot: current,
+        loading: false,
+        ...mutationProps(),
+        stale: kind === 'stale',
+        daemonSwitching: kind === 'switching',
+        reconnecting: kind === 'reconnecting',
+        activeDaemonID: kind === 'remote' ? 'remote-hub' : undefined,
+        onAccessMutation: executeAccessMutation,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const allowed = kind === 'admin'
+    expect(screen.queryByRole('heading', { name: 'Teams' }) !== null).toBe(allowed)
+    expect(screen.queryByRole('button', { name: 'New token' }) !== null).toBe(allowed)
+    if (kind === 'nonadmin') expect(screen.queryByRole('tab', { name: 'Access' })).toBeNull()
+    else expect(screen.getByRole('group', { name: 'Credential filters' })).toBeTruthy()
+  })
 
   test('lists Credentials in Settings only with the advertised capability', async () => {
     const onNavigate = vi.fn<(route: AppRoute) => void>()
