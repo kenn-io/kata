@@ -29,10 +29,6 @@ var cliUseReportTimeout = time.Second
 // report to be written.
 var agentUseReportTimeout = 100 * time.Millisecond
 
-// cliUseExitWait caps how long a command waits for telemetry before exiting;
-// var so subprocess tests can wait for main's report before os.Exit.
-var cliUseExitWait = telemetry.ExitWait
-
 // cliUseNow picks the UTC day a report counts for; var so tests can move it.
 var cliUseNow = time.Now
 
@@ -196,7 +192,7 @@ func sendCLIEvent(cmd *cobra.Command, body *generated.CaptureTelemetryEventBody,
 			return apiClient.CaptureTelemetryEvent(httptrace.WithClientTrace(ctx, trace), &generated.CaptureTelemetryEventRequestOptions{Body: body})
 		})
 	})
-	sends.Wait(cliUseExitWait)
+	sends.Wait(telemetry.ExitWait)
 	if agent {
 		awaitAgentUseWrite(start, finished, written)
 	}

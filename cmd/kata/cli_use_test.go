@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -837,38 +836,6 @@ func TestOutcomesEmptySearchCLI(t *testing.T) {
 }
 
 func TestOutcomesCLIShownErrors(t *testing.T) {
-	if encoded := os.Getenv("KATA_OUTCOME_ERROR_ARGS"); encoded != "" {
-		var args []string
-		require.NoError(t, json.Unmarshal([]byte(encoded), &args))
-		// main calls os.Exit right after emitRootError; keep the subprocess alive
-		// until its background telemetry worker finishes writing transport.jsonl.
-		cliUseReportTimeout = 5 * time.Second
-		cliUseExitWait = 5 * time.Second
-		stubIsTTY(t, true)
-		transport := http.DefaultTransport
-		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if r.URL.Path != "/api/v1/ui/telemetry" {
-				return transport.RoundTrip(r)
-			}
-			body, err := io.ReadAll(r.Body)
-			require.NoError(t, err)
-			log, err := os.OpenFile(os.Getenv("KATA_OUTCOME_ERROR_LOG"), os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // Parent supplies its own TempDir log to this child.
-			require.NoError(t, err)
-			_, err = log.Write(append(body, '\n'))
-			require.NoError(t, err)
-			require.NoError(t, log.Close())
-			return &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
-		})
-		cmd := findCommand(t, "create")
-		recordCLIUseTarget(client.ResolvedDaemon{BaseURL: os.Getenv("KATA_SERVER")})
-		sendCLIEvent(cmd, cliOutcomeBody("app_opened", ""), false, "")
-		waitCLIUseMarker(t, "cli-opened-")
-		// main exits the child before TestMain can remove its empty fixture home.
-		require.NoError(t, os.Remove(os.Getenv("CODEX_HOME"))) //nolint:gosec // TestMain created this empty child fixture directory.
-		os.Args = append([]string{os.Args[0]}, args...)
-		main()
-		t.Fatal("main must exit after reporting the error")
-	}
 	for _, tc := range []struct {
 		args []string
 		want int
@@ -882,27 +849,40 @@ func TestOutcomesCLIShownErrors(t *testing.T) {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			env := newCLIUseEnv(t, nil)
 			t.Setenv("KATA_SERVER", env.URL)
-			logPath := filepath.Join(t.TempDir(), "transport.jsonl")
-			require.NoError(t, os.WriteFile(logPath, nil, 0o600))
-			args, err := json.Marshal(tc.args)
-			require.NoError(t, err)
-			process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOutcomesCLIShownErrors$") //nolint:gosec // Current test executable runs the real main with fixture arguments.
-			process.Env = append(os.Environ(), "KATA_OUTCOME_ERROR_ARGS="+string(args), "KATA_OUTCOME_ERROR_LOG="+logPath, "GORACE=atexit_sleep_ms=0")
-			output, err := process.CombinedOutput()
-			require.Error(t, err)
-			require.NotEmpty(t, output)
-			data, err := os.ReadFile(logPath) //nolint:gosec // This test created the log under its TempDir.
-			require.NoError(t, err)
 			type report struct {
 				Event      string         `json:"event"`
 				Properties map[string]any `json:"properties"`
 			}
-			var events []report
-			for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
-				var event report
-				require.NoError(t, json.Unmarshal([]byte(line), &event))
-				events = append(events, event)
-			}
+			var (
+				mu     sync.Mutex
+				events []report
+				stderr bytes.Buffer
+				code   int
+			)
+			settledCLIUse(t, func(t *testing.T) {
+				transport := http.DefaultTransport
+				http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path != "/api/v1/ui/telemetry" {
+						return transport.RoundTrip(r)
+					}
+					var event report
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&event))
+					mu.Lock()
+					events = append(events, event)
+					mu.Unlock()
+					return &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
+				})
+				defer func() { http.DefaultTransport = transport }()
+				// A control report proves the transport is observable before the command runs.
+				cmd := findCommand(t, "create")
+				recordCLIUseTarget(client.ResolvedDaemon{BaseURL: env.URL})
+				sendCLIEvent(cmd, cliOutcomeBody("app_opened", ""), false, "")
+				synctest.Wait()
+				code = executeRootCmd(t.Context(), newRootCmd(), tc.args, &stderr)
+			})
+			require.NotZero(t, code)
+			require.NotEmpty(t, stderr.String())
+			require.NotEmpty(t, events)
 			require.Equal(t, "app_opened", events[0].Event, "the control request reached the transport before main")
 			require.Len(t, events, 1+tc.want)
 			if tc.want > 0 {
