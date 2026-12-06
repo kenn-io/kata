@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -596,6 +597,36 @@ func TestSnapshot_Cron(t *testing.T) {
 			assertGolden(t, "cron-"+name, m.viewBody())
 		})
 	}
+}
+
+// The TUI displays the daemon's reported staleness verdict and deadline;
+// older daemons omit staleness and leave running runs unmarked.
+func TestCronStaleRunRendering(t *testing.T) {
+	defer snapshotInit(t)()
+	m := cronFixture(t)
+	r := &m.cron.data.runs[0]
+	r.Status, r.EndedAt = "running", nil
+	m = sendRune(m, '3')
+	require.NotContains(t, m.viewBody(), "· stale", "unevaluated runs stay unmarked")
+	deadline := snapshotFixedNow.Add(time.Minute)
+	raw := fmt.Sprintf(`{"staleness":{"stale":false,"stale_at":%q,"basis":"default"}}`, deadline.Format(time.RFC3339))
+	require.NoError(t, json.Unmarshal([]byte(raw), r))
+	require.NotContains(t, m.viewBody(), "· stale", "non-stale server verdict stays unmarked")
+	r.Staleness.Stale = true
+	for _, tab := range []rune{'2', '4'} {
+		view := sendRune(m, tab)
+		require.Contains(t, view.viewBody(), "running · stale", "last loaded run uses the same verdict")
+		view = sendKey(view, tea.KeyEnter)
+		_, _, lines := cronScreen(view)
+		var history strings.Builder
+		for _, line := range lines {
+			history.WriteString(line.text)
+		}
+		require.Contains(t, history.String(), "running · stale", "definition history uses the same verdict below the fold")
+	}
+	assertGolden(t, "cron-stale-runs", m.viewBody())
+	m = sendKey(m, tea.KeyEnter)
+	assertGolden(t, "cron-stale-run-detail", m.viewBody())
 }
 
 func TestCronRefreshKeepsSelectedRecord(t *testing.T) {

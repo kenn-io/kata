@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Flag stale running cron runs with advisory `staleness` on list and show reads
+  in the CLI, HTTP API, MCP, and TUI (daemon API 0.95.0). See
+  [stale running runs](reference/cron.md#stale-running-runs).
 - Validate unsaved cron jobs and workflows through the CLI, HTTP API, or MCP
   before saving. See normalized definitions, staged errors, hypothetical next
   fires, and bounded job collision previews. Requires daemon API 0.94.0 or later.
