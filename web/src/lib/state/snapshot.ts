@@ -251,7 +251,7 @@ export function snapshotIntentForRoute(
   timeZone: string = Intl.DateTimeFormat().resolvedOptions().timeZone,
   options: { closedLimit?: number } = {},
 ): UISnapshotIntent {
-  if (route.view === 'credentials' || route.view === 'settings') {
+  if (route.view === 'settings') {
     return {
       view: 'all-open',
       statuses: [],
