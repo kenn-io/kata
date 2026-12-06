@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -87,17 +88,128 @@ func legacyCheckpointWithEvent(t *testing.T, checkpoint db.RelayResetCheckpoint,
 
 func requireResetOmitsIssue(t *testing.T, checkpoint db.RelayResetCheckpoint, issue db.Issue) {
 	t.Helper()
+	require.NotEmpty(t, issue.ShortID)
 	for _, section := range [][]byte{checkpoint.Snapshot.Events, checkpoint.Snapshot.Entities} {
 		var bodies [][]byte
 		require.NoError(t, json.Unmarshal(section, &bodies))
 		for _, body := range bodies {
 			source, err := db.DecodeRelaySourceEvent(body)
 			require.NoError(t, err)
-			require.NotContains(t, string(source.Payload), issue.UID, "signed reset cannot disclose an excluded historical endpoint")
-			require.NotContains(t, string(source.Payload), issue.ShortID, "signed reset cannot disclose an excluded historical short ID")
+			if source.IssueUID != nil {
+				require.NotEqual(t, issue.UID, *source.IssueUID, "signed reset cannot disclose an excluded historical issue")
+			}
 			if source.RelatedIssueUID != nil {
-				require.NotEqual(t, issue.UID, *source.RelatedIssueUID)
+				require.NotEqual(t, issue.UID, *source.RelatedIssueUID, "signed reset cannot disclose an excluded historical endpoint")
+			}
+			require.NotContains(t, string(source.Payload), issue.UID, "signed reset cannot disclose an excluded historical endpoint")
+			field, disclosed, err := payloadDisclosesIssueShortID(source.Type, source.Payload, issue)
+			require.NoError(t, err)
+			require.Falsef(t, disclosed, "signed reset cannot disclose an excluded historical short ID in %s", field)
+		}
+	}
+}
+
+func payloadDisclosesIssueShortID(eventType string, raw []byte, issue db.Issue) (string, bool, error) {
+	if issue.ShortID == "" {
+		return "", false, nil
+	}
+	if eventType == "close.throttled" {
+		var payload db.CloseThrottledPayload
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return "", false, err
+		}
+		if matchesIssueShortIDRef(payload.Parent, issue.ShortID) {
+			return "parent", true, nil
+		}
+		if payload.Prior != nil && matchesIssueShortIDRef(*payload.Prior, issue.ShortID) {
+			return "prior", true, nil
+		}
+		for _, ref := range payload.Cohort {
+			if matchesIssueShortIDRef(ref, issue.ShortID) {
+				return "cohort", true, nil
 			}
 		}
 	}
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return "", false, err
+	}
+	field, disclosed := walkPayloadForShortID(eventType, doc, issue, true)
+	return field, disclosed, nil
+}
+
+func walkPayloadForShortID(eventType string, value any, issue db.Issue, topLevel bool) (string, bool) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, item := range typed {
+			if str, ok := item.(string); ok {
+				switch {
+				case key == "short_id" || strings.HasSuffix(key, "_short_id"):
+					if !shortIDBelongsToOtherIssue(eventType, typed, key, issue.UID, topLevel) && matchesIssueShortIDRef(str, issue.ShortID) {
+						return key, true
+					}
+				case key == "issue_ref":
+					if matchesIssueShortIDRef(str, issue.ShortID) {
+						return key, true
+					}
+				}
+				continue
+			}
+			if field, disclosed := walkPayloadForShortID(eventType, item, issue, false); disclosed {
+				return field, true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if field, disclosed := walkPayloadForShortID(eventType, item, issue, false); disclosed {
+				return field, true
+			}
+		}
+	}
+	return "", false
+}
+
+func shortIDBelongsToOtherIssue(eventType string, obj map[string]any, key, excludedUID string, topLevel bool) bool {
+	var uidKeys []string
+	switch key {
+	case "short_id":
+		uidKeys = []string{"uid"}
+	case "from_short_id":
+		uidKeys = []string{"from_uid", "from_issue_uid", "link_from_uid"}
+		if topLevel && eventType == "issue.moved" {
+			uidKeys = append(uidKeys, "issue_uid")
+		}
+	case "to_short_id":
+		uidKeys = []string{"to_uid", "to_issue_uid", "link_to_uid"}
+		if topLevel && eventType == "issue.moved" {
+			uidKeys = append(uidKeys, "issue_uid")
+		}
+	case "parent_short_id":
+		uidKeys = []string{"parent_uid"}
+	case "issue_short_id":
+		uidKeys = []string{"issue_uid"}
+	case "related_issue_short_id":
+		uidKeys = []string{"related_issue_uid"}
+	default:
+		return false
+	}
+	other := false
+	for _, uidKey := range uidKeys {
+		uid, ok := obj[uidKey].(string)
+		if !ok || uid == "" {
+			continue
+		}
+		if strings.EqualFold(uid, excludedUID) {
+			return false
+		}
+		other = true
+	}
+	return other
+}
+
+func matchesIssueShortIDRef(ref, shortID string) bool {
+	if _, after, ok := strings.Cut(ref, "#"); ok {
+		ref = after
+	}
+	return strings.EqualFold(ref, shortID)
 }
