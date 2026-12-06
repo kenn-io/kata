@@ -36,6 +36,7 @@ func helpSections(km keymap) []helpSection {
 			r(km.AddBlocker), r(km.AddLink), r(km.AddLabel),
 			r(km.RemoveLabel), r(km.AssignOwner), r(km.ClearOwner), r(km.TimedAssignment),
 			r(km.SetPriority), r(km.SetRecurrence),
+			r(km.UploadAttachment), r(km.SaveAttachment), r(km.UnlinkAttachment),
 		}},
 		{"Children", []helplayout.HelpItem{
 			r(km.NewChild),
