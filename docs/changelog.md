@@ -14,7 +14,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   in the CLI, HTTP API, MCP, and TUI (daemon API 0.95.0). See
   [stale running runs](reference/cron.md#stale-running-runs).
 - Each `kata` CLI call now uses about half the CPU before it does any work
-  (for example `kata show --json` drops from ~20 ms to ~9 ms on Linux), because
+  (for example `kata show --json` drops from ~20 ms to ~10 ms on Linux), because
   package initialisation no longer triggers garbage collection or compiles
   regular expressions the command never uses. Output and behaviour are unchanged.
 - Validate unsaved cron jobs and workflows through the CLI, HTTP API, or MCP
