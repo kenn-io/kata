@@ -10,6 +10,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/fslink"
+	"go.kenn.io/kit/pathresolve"
 )
 
 // ErrProjectConfigMissing is returned by ReadProjectConfig when the workspace
@@ -113,11 +115,40 @@ func FindProjectConfig(startPath string) (*ProjectConfig, string, error) {
 
 // WriteProjectConfig writes a v1 .kata.toml at <workspaceRoot>/.kata.toml.
 func WriteProjectConfig(workspaceRoot, name string) error {
+	return writeProjectConfig(filepath.Join(workspaceRoot, ProjectConfigFilename), name)
+}
+
+// RepairProjectConfig updates an existing binding, including one linked within the workspace.
+func RepairProjectConfig(workspaceRoot, name string) error {
+	root, err := pathresolve.EvalSymlinks(workspaceRoot)
+	if err != nil {
+		return err
+	}
+	target, err := pathresolve.EvalSymlinks(filepath.Join(root, ProjectConfigFilename))
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(root, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("project binding links outside the workspace")
+	}
+	return writeProjectConfig(target, name)
+}
+
+func writeProjectConfig(path, name string) error {
 	name = strings.TrimSpace(name)
 	if err := ValidateProjectName(name); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(workspaceRoot, ProjectConfigFilename), projectConfigBytes(name), 0o644) //nolint:gosec // committed project file, world-readable by design
+	file, err := fslink.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(projectConfigBytes(name))
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 // ReplaceProjectConfig replaces the file at path without following a final link.

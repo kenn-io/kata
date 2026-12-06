@@ -709,23 +709,34 @@ func TestCreate_CrossProjectLinkViaQualifiedRef(t *testing.T) {
 // In remote-client mode the daemon cannot reach the client's
 // filesystem, so this repair must happen on the client.
 func TestResolveProjectID_RewritesStaleKataToml(t *testing.T) {
-	resetFlags(t)
-	dir := testfix.InitGitRepo(t)
-	require.NoError(t, config.WriteProjectConfig(dir, "stale-name"))
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"project":{"id":42,"name":"canonical-name"}}`))
-	}))
-	t.Cleanup(srv.Close)
-
-	_, err := resolveProjectID(t.Context(), srv.URL, dir)
-	require.NoError(t, err)
-
-	cfg, _, err := config.FindProjectConfig(dir)
-	require.NoError(t, err)
-	assert.Equal(t, "canonical-name", cfg.Project.Name,
-		"stale .kata.toml must be rewritten to the daemon's canonical project name")
+	for _, symlink := range []bool{false, true} {
+		name := "regular"
+		if symlink {
+			name = "symlink"
+		}
+		t.Run(name, func(t *testing.T) {
+			resetFlags(t)
+			dir := testfix.InitGitRepo(t)
+			require.NoError(t, config.WriteProjectConfig(dir, "stale-name"))
+			if symlink {
+				path := filepath.Join(dir, config.ProjectConfigFilename)
+				require.NoError(t, os.Rename(path, filepath.Join(dir, "binding.toml")))
+				if err := os.Symlink("binding.toml", path); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"project":{"id":42,"name":"canonical-name"}}`))
+			}))
+			t.Cleanup(srv.Close)
+			_, err := resolveProjectID(t.Context(), srv.URL, dir)
+			require.NoError(t, err)
+			cfg, _, err := config.FindProjectConfig(dir)
+			require.NoError(t, err)
+			assert.Equal(t, "canonical-name", cfg.Project.Name)
+		})
+	}
 }
 
 // GH #640: capture the wire body so absent priority is distinct from zero.

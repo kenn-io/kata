@@ -14,7 +14,7 @@
   import RouteError from './components/RouteError.svelte'
   import StatusPage from './components/shared/StatusPage.svelte'
   import VersionMismatch from './components/VersionMismatch.svelte'
-  import { createCredentialedFetch, setGeneratedFetch } from './lib/api/client'
+  import { createCredentialedFetch, orvalFetch, setGeneratedFetch } from './lib/api/client'
   import {
     addAttachment,
     addLabel as addLabelRequest,
@@ -28,6 +28,8 @@
     createRecurrence as createRecurrenceRequest,
     deleteRecurrence as deleteRecurrenceRequest,
     editIssue as editIssueRequest,
+    getInitProjectUrl,
+    getListUIFoldersUrl,
     initProject,
     importIssues,
     importGitHubProject,
@@ -45,10 +47,13 @@
     setIssuePriority,
     unassignIssue,
     type CreateRecurrenceRequestBody,
+    type initProjectResponse,
+    type listUIFoldersResponse,
     type PatchRecurrenceRequestBody,
     type ProjectOut,
     type RecurrenceTemplateInput,
     type RecurrenceTemplateUpdateInput,
+    type UIFoldersResponseBody,
     type UIIssueReference,
     type UIReferencesResponseBody,
     type TokenOut,
@@ -58,6 +63,7 @@
     fetchWebDaemons,
     rosterUnavailable,
     type WebDaemonInfo,
+    type WebDaemonRoster,
   } from './lib/daemons/client'
   import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
   import {
@@ -193,11 +199,13 @@
   let versionMismatch = $state(false)
   let liveUpdatesReconnecting = $state(false)
   let daemonInfos = $state<WebDaemonInfo[]>([])
+  let repositoryLinkingAllowed = $state(false)
   let activeDaemonID = $state<string | undefined>()
   let explicitDaemonID = launchDaemonID
   let daemonRosterLoaded = false
   let daemonRosterAbort: AbortController | undefined
   let daemonRefreshAbort: AbortController | undefined
+  let directLinkingAbort: AbortController | undefined
   let authenticationRecoveryPending = false
   let authenticationRecoveryCompletion: Promise<boolean> | undefined
   let daemonSwitching = $state(false)
@@ -230,6 +238,9 @@
     daemonFetch,
     rejectCredentialsAndRequireAuthentication,
   )
+  // Reads the direct target's own roster permission. A 401 here leaves linking
+  // unavailable instead of starting an authentication transition.
+  const directPermissionFetch = createCredentialedFetch(undefined, fetch)
   const searchSettingsPostFetch = createCredentialedFetch(
     undefined,
     fetch,
@@ -489,6 +500,7 @@
       snapshots.abort()
       daemonRosterAbort?.abort()
       daemonRefreshAbort?.abort()
+      directLinkingAbort?.abort()
       referenceGeneration += 1
       referenceAbort?.abort()
       fenceCredentialAudit()
@@ -511,6 +523,7 @@
   function invalidateDaemonRoster(): void {
     daemonRosterAbort?.abort()
     daemonRefreshAbort?.abort()
+    directLinkingAbort?.abort()
     if (!directDaemonTarget) daemonRosterLoaded = false
   }
 
@@ -679,6 +692,47 @@
       throw new Error(mutationMessage(mutationState) ?? 'Could not import GitHub issues.')
   }
 
+  async function listFolders(path?: string): Promise<UIFoldersResponseBody> {
+    const result = await orvalFetch<listUIFoldersResponse>(
+      getListUIFoldersUrl(path === undefined ? undefined : { path }),
+      { method: 'GET' },
+      searchSettingsPostFetch,
+    )
+    if (result.status !== 200)
+      throw new Error(result.data?.error?.message || "Can't open this folder.")
+    return result.data
+  }
+
+  // The daemon switcher refuses folder paths, so linking goes to the page's
+  // own daemon; the button is offered only when that daemon is the active one.
+  async function linkRepository(
+    path: string,
+    name?: string,
+  ): Promise<{ projectUID: string; warning?: string }> {
+    let linked: ProjectOut | undefined
+    let warning: string | undefined
+    const accepted = await runMutation({}, async (context) => {
+      const body = context.body({ start_path: path, ...(name ? { name } : {}) }, requestActor)
+      const result = await orvalFetch<initProjectResponse>(
+        getInitProjectUrl(),
+        {
+          method: 'POST',
+          headers: { ...Object.fromEntries(context.headers), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        searchSettingsPostFetch,
+      )
+      if (result.status === 200) {
+        linked = result.data.project
+        warning = result.data.warning || undefined
+      }
+      return result
+    })
+    if (!accepted || !linked) {
+      throw new Error(mutationMessage(mutationState) ?? 'Could not link this repository.')
+    }
+    return { projectUID: linked.uid, ...(warning ? { warning } : {}) }
+  }
   function patchInboxProject(project: ProjectOut, context: MutationContext) {
     context.headers.set('If-Match', `"rev-${project.revision}"`)
     return patchProjectMetadata(
@@ -1410,24 +1464,47 @@
     return accepted
   }
 
-  function readDaemonRoster(signal: AbortSignal): Promise<WebDaemonInfo[]> {
+  function readDaemonRoster(signal: AbortSignal): Promise<WebDaemonRoster> {
     return fetchWebDaemons(browserFetch, signal, explicitDaemonID)
   }
 
+  // A direct target has no daemon switcher, but its link endpoint still applies
+  // the active-profile check, so read only the roster's linking permission.
+  // Linking stays unavailable until that permission is read.
+  async function loadDirectLinkingPermission(): Promise<void> {
+    directLinkingAbort?.abort()
+    const abort = (directLinkingAbort = new AbortController())
+    try {
+      const roster = await fetchWebDaemons(directPermissionFetch, abort.signal)
+      if (abort.signal.aborted || destroyed) return
+      repositoryLinkingAllowed = roster.repositoryLinkingAllowed
+    } catch {
+      if (abort.signal.aborted || destroyed) return
+      repositoryLinkingAllowed = false
+    } finally {
+      if (directLinkingAbort === abort) directLinkingAbort = undefined
+    }
+  }
+
   async function loadDaemonRoster(): Promise<boolean> {
-    if (daemonRosterLoaded) return directDaemonTarget || activeDaemonID !== undefined
     if (directDaemonTarget) {
-      daemonRosterLoaded = true
-      daemonInfos = []
-      activeDaemonID = undefined
+      if (!daemonRosterLoaded) {
+        daemonRosterLoaded = true
+        daemonInfos = []
+        repositoryLinkingAllowed = false
+        activeDaemonID = undefined
+      }
+      void loadDirectLinkingPermission()
       return true
     }
+    if (daemonRosterLoaded) return activeDaemonID !== undefined
     const retainedDaemonID = activeDaemonID
     daemonRosterAbort?.abort()
     const abort = (daemonRosterAbort = new AbortController())
     try {
-      const loadedDaemons = await readDaemonRoster(abort.signal)
+      const roster = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return false
+      const loadedDaemons = roster.daemons
       const nextDaemonID =
         loadedDaemons.find(
           (daemon) => daemon.id === retainedDaemonID && daemon.health !== 'upgrade_required',
@@ -1447,6 +1524,7 @@
         mode = 'loading'
       }
       daemonInfos = loadedDaemons
+      repositoryLinkingAllowed = roster.repositoryLinkingAllowed
       daemonRosterLoaded = true
       activeDaemonID = nextDaemonID
       if (!activeDaemonID) {
@@ -1488,13 +1566,14 @@
   }
 
   async function refreshDaemonRoster(): Promise<void> {
-    if (directDaemonTarget) return
+    if (directDaemonTarget) return loadDirectLinkingPermission()
     daemonRefreshAbort?.abort()
     const abort = (daemonRefreshAbort = new AbortController())
     try {
       const loaded = await readDaemonRoster(abort.signal)
       if (abort.signal.aborted || destroyed) return
-      daemonInfos = loaded
+      daemonInfos = loaded.daemons
+      repositoryLinkingAllowed = loaded.repositoryLinkingAllowed
     } catch {
       // Keep the current roster when refresh fails.
     } finally {
@@ -1805,6 +1884,7 @@
         {draftFenceGeneration}
         {preferences}
         daemons={daemonInfos}
+        {repositoryLinkingAllowed}
         {activeDaemonID}
         {daemonSwitching}
         reconnecting={liveUpdatesReconnecting}
@@ -1830,6 +1910,8 @@
         onShowAround={createGettingStarted}
         onImportGitHub={importGitHubIssues}
         onCreateProject={createProject}
+        onListFolders={listFolders}
+        onLinkRepository={linkRepository}
         onCreateIssue={createIssue}
         {searchReferences}
         onMoveIssue={moveIssue}

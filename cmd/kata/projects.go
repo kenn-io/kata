@@ -447,7 +447,7 @@ func repairMergedWorkspaceBinding(source, target projectRef) error {
 	if !projectConfigReferencesSource(cfg.Project.Name, source) {
 		return nil
 	}
-	if err := config.WriteProjectConfig(disc.WorkspaceRoot, target.Name); err != nil {
+	if err := config.RepairProjectConfig(disc.WorkspaceRoot, target.Name); err != nil {
 		return fmt.Errorf("repair .kata.toml after project merge: %w", err)
 	}
 	return nil

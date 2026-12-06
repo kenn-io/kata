@@ -680,6 +680,10 @@ type ClientInterface interface {
 	RevokeToken(ctx context.Context, options *RevokeTokenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RevokeTokenResponse, error)
 	RevokeTokenWithResponse(ctx context.Context, options *RevokeTokenRequestOptions, reqEditors ...runtime.RequestEditorFn) (*RevokeTokenResp, error)
 
+	// ListUIFolders List local folders for the browser
+	ListUIFolders(ctx context.Context, options *ListUIFoldersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListUIFoldersResponse, error)
+	ListUIFoldersWithResponse(ctx context.Context, options *ListUIFoldersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListUIFoldersResp, error)
+
 	ImportGitHubProject(ctx context.Context, options *ImportGitHubProjectRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ImportGitHubProjectResponse, error)
 	ImportGitHubProjectWithResponse(ctx context.Context, options *ImportGitHubProjectRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ImportGitHubProjectResp, error)
 
@@ -11745,6 +11749,74 @@ func (c *Client) RevokeToken(ctx context.Context, options *RevokeTokenRequestOpt
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/tokens/{id}/actions/revoke")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+// ListUIFolders List local folders for the browser
+func (c *Client) ListUIFolders(ctx context.Context, options *ListUIFoldersRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListUIFoldersResponse, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"path": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/ui/folders",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*ListUIFoldersResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 200 {
+			target := new(ListUIFoldersErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "ListUIFoldersErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(ListUIFoldersResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "ListUIFoldersResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/ui/folders")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

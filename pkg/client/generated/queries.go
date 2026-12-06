@@ -680,6 +680,10 @@ func (r ReadyIssuesGlobalQuery) Validate() error {
 	return errors
 }
 
+type ListUIFoldersQuery struct {
+	Path *string `json:"path,omitempty"`
+}
+
 type ResolveUIIssueReferenceQuery struct {
 	ProjectID *int64  `json:"project_id,omitempty"`
 	Project   *string `json:"project,omitempty"`

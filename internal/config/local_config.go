@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"go.kenn.io/kit/fslink"
 )
 
 // LocalConfigFilename is the per-developer override file. Gitignored.
@@ -23,8 +24,17 @@ var ErrLocalConfigMissing = errors.New(".kata.local.toml not found")
 // developer may set only [server]. Empty [server].url is treated as
 // the zero value.
 func ReadLocalConfig(workspaceRoot string) (*ProjectConfig, error) {
+	return readLocalConfig(workspaceRoot, os.ReadFile)
+}
+
+// ReadLocalConfigNoFollow refuses links at the local config path.
+func ReadLocalConfigNoFollow(workspaceRoot string) (*ProjectConfig, error) {
+	return readLocalConfig(workspaceRoot, fslink.ReadFile)
+}
+
+func readLocalConfig(workspaceRoot string, readFile func(string) ([]byte, error)) (*ProjectConfig, error) {
 	path := filepath.Join(workspaceRoot, LocalConfigFilename)
-	data, err := os.ReadFile(path) //nolint:gosec
+	data, err := readFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrLocalConfigMissing

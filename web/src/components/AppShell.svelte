@@ -24,7 +24,7 @@
   import MenuIcon from '@lucide/svelte/icons/menu'
   import PlusIcon from '@lucide/svelte/icons/plus'
 
-  import type { TokenOut, UIIssueReference } from '../lib/api/generated'
+  import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
   import { loadSessionCredentials } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import type { KataRoute, SettingsSectionID, ShareableFilters, SystemView } from '../lib/router'
@@ -62,6 +62,7 @@
     type Preferences,
   } from '../lib/state/preferences'
   import AccessManagement from './AccessManagement.svelte'
+  import AddRepositoryDialog from './AddRepositoryDialog.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
   import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
@@ -99,6 +100,7 @@
     ownerOptions: TypeaheadOption[]
     preferences?: Preferences | undefined
     daemons?: WebDaemonInfo[] | undefined
+    repositoryLinkingAllowed?: boolean | undefined
     activeDaemonID?: string | undefined
     daemonSwitching?: boolean | undefined
     reconnecting?: boolean | undefined
@@ -128,6 +130,11 @@
     onShowAround: () => Promise<void>
     onImportGitHub: (repository: string) => Promise<void>
     onCreateProject: (name: string, designateInbox?: boolean) => Promise<KataTaskMutationResponse>
+    onListFolders?: ((path?: string) => Promise<UIFoldersResponseBody>) | undefined
+    /** Links a checkout and resolves to its project's UID. */
+    onLinkRepository?:
+      | ((path: string, name?: string) => Promise<{ projectUID: string; warning?: string }>)
+      | undefined
     onCreateIssue: (
       title: string,
       parent?: ChildParent,
@@ -195,6 +202,7 @@
     ownerOptions,
     preferences = defaultPreferences,
     daemons = [],
+    repositoryLinkingAllowed = false,
     activeDaemonID = undefined,
     daemonSwitching = false,
     reconnecting = false,
@@ -218,6 +226,8 @@
     onShowAround,
     onImportGitHub,
     onCreateProject,
+    onListFolders = undefined,
+    onLinkRepository = undefined,
     onCreateIssue,
     searchReferences,
     onMoveIssue,
@@ -457,6 +467,18 @@
     writeBlockedReason ??
       (scopedAuthority ? 'This credential cannot create projects.' : pendingReason),
   )
+  // Folders belong to the machine serving this page, so only its owner-local
+  // session browses them; remote daemons and token sessions never do.
+  let repositoryLinkAvailable = $derived(
+    repositoryLinkingAllowed &&
+      snapshot.capabilities.auth_kind === 'web_local' &&
+      (!activeDaemonID || activeConnection?.local === true) &&
+      !daemons.some((daemon) => daemon.default && daemon.local !== true) &&
+      onListFolders !== undefined &&
+      onLinkRepository !== undefined,
+  )
+  let addRepositoryOpen = $state(false)
+  let linkWarning = $state<{ projectUID: string; message: string }>()
 
   function toggleBoardColumn(columnID: BoardColumnID): void {
     const collapsed = preferences.collapsedBoardColumns.includes(columnID)
@@ -796,6 +818,21 @@
     creationIntent = intent
   }
 
+  function openAddRepository(): void {
+    if (projectCreationBlockedReason || !repositoryLinkAvailable) return
+    closeNavigation()
+    linkWarning = undefined
+    addRepositoryOpen = true
+  }
+
+  async function linkRepository(path: string, name: string | undefined): Promise<void> {
+    if (!onLinkRepository) return
+    const { projectUID, warning } = await onLinkRepository(path, name)
+    linkWarning = warning ? { projectUID, message: warning } : undefined
+    addRepositoryOpen = false
+    openProject(projectUID)
+  }
+
   async function createProject(name: string): Promise<KataTaskMutationResponse> {
     const task = creationIntent === 'task'
     const result = await onCreateProject(name, task)
@@ -947,7 +984,7 @@
   <!-- aria-disabled keeps the blocked button focusable so keyboard users reach its reason. -->
   <button
     type="button"
-    class="accent-button"
+    class="accent-button outline-button"
     aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
     aria-describedby={projectCreationBlockedReason ? createProjectReasonID : undefined}
     onclick={() => beginProjectCreation()}
@@ -1034,6 +1071,17 @@
 
 {#snippet blankEmpty()}{/snippet}
 
+{#snippet addRepositoryButton()}
+  <button
+    type="button"
+    class="accent-button"
+    aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
+    aria-describedby={projectCreationBlockedReason ? createProjectReasonID : undefined}
+    onclick={openAddRepository}
+  >
+    Add repository
+  </button>
+{/snippet}
 {#snippet noProjects()}
   <EmptyState title="No projects yet" class="no-projects">
     {#if projectCreationBlockedReason}
@@ -1044,7 +1092,13 @@
     {:else}
       {@render createProjectButton()}
     {/if}
-    <p class="no-projects-hint">Or run <code>kata init</code> in a repository.</p>
+    {#if repositoryLinkAvailable && projectCreationBlockedReason}
+      <Tooltip text={projectCreationBlockedReason}>
+        {@render addRepositoryButton()}
+      </Tooltip>
+    {:else if repositoryLinkAvailable}
+      {@render addRepositoryButton()}
+    {/if}
   </EmptyState>
 {/snippet}
 
@@ -1065,6 +1119,7 @@
     onOpenView={openView}
     onOpenProject={openProject}
     onCreateProject={createProject}
+    onAddRepository={repositoryLinkAvailable ? openAddRepository : undefined}
   >
     {#snippet header()}
       <div class="header-server">
@@ -1250,6 +1305,17 @@
       {/if}
     </div>
   </div>
+  {#if repositoryLinkAvailable && onListFolders}
+    {#key draftFenceGeneration}
+      <AddRepositoryDialog
+        open={addRepositoryOpen}
+        projects={projection.projects}
+        {onListFolders}
+        onLink={linkRepository}
+        onClose={() => (addRepositoryOpen = false)}
+      />
+    {/key}
+  {/if}
 </section>
 
 {#if boardRoute && route.issueUID}
@@ -1296,8 +1362,15 @@
   {/if}
 {/snippet}
 
+{#snippet linkWarningBanner()}
+  {#if linkWarning && linkWarning.projectUID === route.projectUID}
+    <p class="link-warning" role="status">{linkWarning.message}</p>
+  {/if}
+{/snippet}
+
 {#snippet listPane()}
   <div class="list-column kata-list">
+    {@render linkWarningBanner()}
     {#if route.issueUID && route.graph}
       {#if projection.selected_graph && projection.selected_detail}
         {#snippet graphActions()}
@@ -1423,6 +1496,7 @@
 
 {#snippet boardPane()}
   <div class="list-column board-pane">
+    {@render linkWarningBanner()}
     <!-- The same header as the list, so switching layouts keeps every control in place. -->
     <div class="board-header">
       <PageHeader level={2} title={scopeLabel()}>
@@ -1614,7 +1688,6 @@
     line-height: 1.5;
   }
 
-  /* The kata init line sits under New project, not beside it. */
   :global(.no-projects .kit-empty-state__actions) {
     flex-direction: column;
     align-items: center;
@@ -1732,12 +1805,6 @@
     padding: 12px;
   }
 
-  .no-projects-hint {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-  }
-
   .daemon-fallback-status {
     color: var(--text-muted);
     font-size: var(--font-size-xs);
@@ -1784,6 +1851,11 @@
 
   .accent-button:hover:not([aria-disabled='true']) {
     filter: brightness(1.08);
+  }
+
+  .outline-button {
+    background: transparent;
+    color: var(--accent-blue);
   }
 
   .accent-button[aria-disabled='true'] {
@@ -1887,6 +1959,15 @@
     gap: var(--space-2);
   }
 
+  .link-warning {
+    flex: none;
+    margin: 0;
+    border-bottom: 1px solid var(--border-default);
+    background: var(--bg-inset);
+    color: var(--text-primary);
+    padding: var(--space-4) var(--space-5);
+    font-size: var(--font-size-sm);
+  }
   .detail-column {
     min-width: 0;
     width: 100%;
