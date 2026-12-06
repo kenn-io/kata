@@ -29,6 +29,7 @@
   let listFrame: HTMLDivElement | undefined = $state()
   let loadGeneration = 0
   let linkGeneration = 0
+  let pathEditGeneration = 0
   const projectName = $derived(name.trim())
 
   $effect(() => {
@@ -55,6 +56,7 @@
       chosen = true
     }
     const requestedPath = path
+    const editGeneration = pathEditGeneration
     const generation = ++loadGeneration
     loading = true
     readError = undefined
@@ -63,7 +65,7 @@
       const next = await onListFolders(nextPath)
       if (generation === loadGeneration) {
         listing = next
-        if (path === requestedPath) path = next.path
+        if (editGeneration === pathEditGeneration && path === requestedPath) path = next.path
       }
     } catch (err) {
       if (generation === loadGeneration)
@@ -112,7 +114,10 @@
         block
         ariaLabel="Folder path"
         disabled={linking}
-        oninput={() => (chosen = true)}
+        oninput={() => {
+          pathEditGeneration++
+          chosen = path.trim() !== ''
+        }}
         onkeydown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault()

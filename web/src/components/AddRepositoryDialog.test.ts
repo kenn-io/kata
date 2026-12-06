@@ -96,4 +96,19 @@ describe('AddRepositoryDialog', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
     expect((await screen.findByRole('alert')).textContent).toBe('Could not link this repository.')
   })
+  it('does not fill the home folder or enable Link after clearing the path during initial load', async () => {
+    let resolveInitial!: (value: UIFoldersResponseBody) => void
+    const initial = new Promise<UIFoldersResponseBody>((resolve) => (resolveInitial = resolve))
+    setup(
+      undefined,
+      vi.fn(() => initial),
+    )
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
+    await fireEvent.input(input, { target: { value: '/example/workspace/example-repo' } })
+    await fireEvent.input(input, { target: { value: '' } })
+    resolveInitial(folders['/example/workspace']!)
+    await screen.findByRole('button', { name: 'example-repo' })
+    expect(input.value).toBe('')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Link' }).disabled).toBe(true)
+  })
 })
