@@ -589,9 +589,17 @@ function immutableCopy<T>(value: T): Immutable<T> {
   if (typeof value === 'object' && value !== null) {
     const record = value as Record<string, unknown>
     const copy: Record<string, unknown> = {}
-    for (const key in record) {
-      if (Object.prototype.hasOwnProperty.call(record, key)) {
-        copy[key] = immutableCopy(record[key])
+    for (const key of Object.keys(record)) {
+      const copied = immutableCopy(record[key])
+      if (key === '__proto__') {
+        Object.defineProperty(copy, key, {
+          value: copied,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        })
+      } else {
+        copy[key] = copied
       }
     }
     return Object.freeze(copy) as Immutable<T>
@@ -613,10 +621,8 @@ function freezeInPlace<T>(value: T): Immutable<T> {
     return Object.freeze(value) as Immutable<T>
   }
   const record = value as Record<string, unknown>
-  for (const key in record) {
-    if (Object.prototype.hasOwnProperty.call(record, key)) {
-      freezeInPlace(record[key])
-    }
+  for (const key of Object.keys(record)) {
+    freezeInPlace(record[key])
   }
   return Object.freeze(value) as Immutable<T>
 }
