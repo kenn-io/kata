@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.98.0` | Federation peers advertise `relay_receipt_revision_v1` before sending revised signed receipts. Older peers pause at a revised receipt until they upgrade. |
 | `0.97.0` | Cron run summaries accept bounded agent session evidence (`sessions`) and an incomplete marker (`sessions_incomplete`). |
 | `0.96.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
 | `0.95.0` | Adds advisory `staleness` to running cron runs returned by list and show reads. |
