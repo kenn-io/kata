@@ -161,6 +161,9 @@
     return value
   })
   let references = $state<UIReferencesResponseBody | undefined>()
+  const ownerOptions = $derived(
+    (references?.owners ?? []).map((owner) => ({ name: owner, label: owner })),
+  )
   let mutationPending = $state(false)
   let mutationState = $state<MutationState>({ kind: 'idle' })
   let draftFenceGeneration = $state(0)
@@ -1637,7 +1640,7 @@
         onSelectDaemon={(id: string) => void switchDaemon(id)}
         onOpenDaemon={() => void refreshDaemonRoster()}
         onPreferencesChange={updatePreferences}
-        ownerOptions={(references?.owners ?? []).map((owner) => ({ name: owner, label: owner }))}
+        {ownerOptions}
         onNavigate={navigate}
         onShowAround={createGettingStarted}
         onImportGitHub={importGitHubIssues}
