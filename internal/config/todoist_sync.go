@@ -4,10 +4,10 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // TodoistSyncConfig selects daemon-owned credentials. Bindings contain no secrets.
@@ -16,7 +16,7 @@ type TodoistSyncConfig struct {
 	TokenEnv  string `toml:"token_env"`
 }
 
-var todoistTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var todoistTokenEnvPattern = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // NormalizeTodoistSyncConfig pins the token to Todoist's public API. Literal
 // HTTP loopback origins support isolated local API fixtures.

@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 const federationPollLimit = 1000
@@ -1662,15 +1662,15 @@ func federationHubErrorCode(body string) string {
 	return hubError.Code
 }
 
-var formerPeerReferenceQuarantine = regexp.MustCompile(
+var formerPeerReferenceQuarantine = lazyre.New(
 	`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`,
 )
 
-var formerActorQuarantine = regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) actor (".*") does not match bound actor$`)
+var formerActorQuarantine = lazyre.New(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) actor (".*") does not match bound actor$`)
 
-var missingPrimaryQuarantine = regexp.MustCompile(`^federation ingest validation: (issue\.[a-z_]+) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`)
+var missingPrimaryQuarantine = lazyre.New(`^federation ingest validation: (issue\.[a-z_]+) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`)
 
-var missingDefinitionQuarantine = regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) (cron\.(?:workflow|job)\.(?:updated|deleted|restored)) payload author (".*") does not match bound actor$`)
+var missingDefinitionQuarantine = lazyre.New(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) (cron\.(?:workflow|job)\.(?:updated|deleted|restored)) payload author (".*") does not match bound actor$`)
 
 func missingDefinitionRefusedEvent(raw string, events []db.Event, actor string) *db.Event {
 	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)

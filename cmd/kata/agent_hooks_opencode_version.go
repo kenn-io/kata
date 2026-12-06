@@ -6,16 +6,17 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // These are the existing adapter floors, exercised by the published SDK tests:
 // @opencode-ai/plugin 1.0.154 (v1), and @opencode/plugin 2.0.0 (v2).
 // Future majors are unsupported; prereleases are not stable runtime evidence.
-var openCodeStableVersion = regexp.MustCompile(`^(?:opencode )?v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+var openCodeStableVersion = lazyre.New(`^(?:opencode )?v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 
 func parseOpenCodeRuntimeAPI(output string) (api string, known bool, err error) {
 	match := openCodeStableVersion.FindStringSubmatch(strings.TrimSpace(output))

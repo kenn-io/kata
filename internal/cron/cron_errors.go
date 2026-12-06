@@ -1,15 +1,15 @@
 package cron
 
 import (
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
-var hashExtension = regexp.MustCompile(`(?i)(^|,)H($|[(/,])`)
+var hashExtension = lazyre.New(`(?i)(^|,)H($|[(/,])`)
 
 // explainCron adds hints to parser errors without interpreting its error text.
 // For L, W, #, and H the parser says which option would enable the syntax;

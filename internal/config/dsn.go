@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // CanonicalDSNIdentity returns a stable, credential-free identity for a database
@@ -325,9 +326,9 @@ var libpqKeywordParams = map[string]struct{}{
 	"user":                 {},
 }
 
-var libpqKeywordPattern = regexp.MustCompile(`(?i)(?:^|[[:space:]])(application_name|connect_timeout|dbname|host|hostaddr|keepalives|keepalives_count|keepalives_idle|keepalives_interval|passfile|password|port|sslcert|sslkey|sslmode|sslpassword|sslrootcert|target_session_attrs|user)[[:space:]]*=`)
+var libpqKeywordPattern = lazyre.New(`(?i)(?:^|[[:space:]])(application_name|connect_timeout|dbname|host|hostaddr|keepalives|keepalives_count|keepalives_idle|keepalives_interval|passfile|password|port|sslcert|sslkey|sslmode|sslpassword|sslrootcert|target_session_attrs|user)[[:space:]]*=`)
 
-var libpqCredentialPattern = regexp.MustCompile(`(?i)(?:^|[[:space:]])(password|sslpassword)[[:space:]]*=`)
+var libpqCredentialPattern = lazyre.New(`(?i)(?:^|[[:space:]])(password|sslpassword)[[:space:]]*=`)
 
 func firstLibpqKeywordParam(dsn string) (string, bool) {
 	match := libpqKeywordPattern.FindStringSubmatch(dsn)

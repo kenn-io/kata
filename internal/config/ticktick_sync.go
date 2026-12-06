@@ -2,11 +2,12 @@ package config
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
-var tickTickTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var tickTickTokenEnvPattern = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // TickTickSyncConfig selects a daemon-owned credential; bindings never carry it.
 type TickTickSyncConfig struct {
