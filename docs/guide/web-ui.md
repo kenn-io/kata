@@ -200,15 +200,13 @@ the new issue. A minimap appears only when the graph is larger than the view.
 
 Running `kata ui` without `--daemon` opens the local browser gateway. When
 `<KATA_HOME>/config.toml` contains `[[daemon]]` entries, you can use the daemon
-switcher at the top of the sidebar to move among them without leaving that
-browser origin. The switcher appears only when there is more than one daemon to
-choose from. Configured
+switcher to move among them without leaving that browser origin. Configured
 bearer tokens stay server-side, and the application remembers the active route
 separately for each daemon.
 
 Project visibility can limit the switcher. If team visibility hides at least
 one project from your account, or if your token is limited to an issue subtree,
-the switcher lists only the local daemon and stays hidden. Configured target tokens do not carry
+the switcher lists only the local daemon. Configured target tokens do not carry
 your project limits, so the gateway refuses to use them for you. If you can see
 every project, or if you are signed in as the daemon owner, the switcher lists
 configured daemons. A server used only for project sync, with no token saved

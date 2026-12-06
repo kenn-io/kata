@@ -997,7 +997,7 @@
   >
     {#snippet header()}
       <div class="header-server">
-        {#if daemons.length > 1}
+        {#if daemons.length > 0}
           <KataDaemonSwitcher
             {daemons}
             account={connectionAccount}
@@ -1011,10 +1011,8 @@
           />
         {:else}
           <strong>Kata</strong>
-          {#if daemonError || reconnecting}<span
-              class="daemon-fallback-status"
-              role="status"
-              aria-label="Kata daemon status">{daemonError ?? 'Reconnecting…'}</span
+          {#if daemonError || reconnecting}<span class="daemon-fallback-status" role="status"
+              >{daemonError ?? 'Reconnecting…'}</span
             >{/if}
         {/if}
       </div>

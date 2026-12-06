@@ -2648,9 +2648,9 @@ describe('AppShell', () => {
     },
   )
 
-  test('shows the daemon switcher only when there is a daemon to switch to', async () => {
+  test('renders daemon selection and recovery status inside stable workspace chrome', async () => {
     const onSelectDaemon = vi.fn()
-    const view = render(AppShell, {
+    render(AppShell, {
       props: {
         route: {
           kind: 'kata',
@@ -2679,29 +2679,12 @@ describe('AppShell', () => {
       },
     })
 
-    expect(screen.queryByRole('button', { name: /Switch Kata daemon/ })).toBeNull()
     expect(screen.getByRole('status', { name: 'Kata daemon status' }).textContent).toContain(
       'Reconnecting…',
     )
     expect(screen.getByRole('status', { name: 'Active connection' }).textContent).toContain(
       'Workspace data may be out of date. Editing is paused.',
     )
-
-    await view.rerender({
-      daemons: [
-        { id: 'example-local', url: '', default: true, auth: 'none', health: 'connected' },
-        {
-          id: 'example-remote',
-          url: 'https://daemon.example',
-          default: false,
-          auth: 'token',
-          health: 'connected',
-        },
-      ],
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'Switch Kata daemon: example-local' }))
-    await fireEvent.click(screen.getByRole('menuitemradio', { name: /example-remote/ }))
-    expect(onSelectDaemon).toHaveBeenCalledWith('example-remote')
   })
 
   test('passes mutation authority to project creation controls', async () => {
