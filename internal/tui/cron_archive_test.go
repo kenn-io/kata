@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"context"
+	"encoding/json/v2"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 const (
@@ -221,14 +224,18 @@ func TestCronArchivedDefinitionsAreNotLive(t *testing.T) {
 
 func TestCronArchivedJobIsNotPausedOrRun(t *testing.T) {
 	m, api := archiveFixture(t)
-	m.cron.data.project.controls = []string{"job_pause", "run_request"}
+	api.data.project.controls = []string{"job_pause", "run_request"}
+	m.cron.data.project.controls = api.data.project.controls
 	m = showArchived(t, m)
+	require.Contains(t, m.cron.data.project.controls, "run_request", "the reload keeps the control, so R is refused for the row")
 	m = sendRune(m, 'j')
 	m, cmd := press(m, keyRune('p'))
 	require.Nil(t, cmd)
+	require.Equal(t, modalNone, m.modal)
 	m, cmd = press(m, keyRune('R'))
 	require.Nil(t, cmd)
 	require.Equal(t, modalNone, m.modal)
+	require.Nil(t, m.cron.action)
 	require.Empty(t, api.archives)
 }
 
@@ -326,7 +333,7 @@ func withToast(m Model, text string) Model {
 // A dialog's choices are drawn once, and a toast showing under the cron screen
 // stays visible beside them.
 func TestCronActionDialogKeepsToastAndOneFooter(t *testing.T) {
-	for _, size := range [][2]int{{80, 24}, {80, 12}, {140, 24}} {
+	for _, size := range [][2]int{{80, 24}, {80, 12}, {100, 8}, {140, 24}} {
 		for _, pending := range []cronPending{
 			{kind: cronRestore, name: "Old digest"},
 			{kind: cronResume, name: "Weekly report", count: 2},
@@ -336,9 +343,13 @@ func TestCronActionDialogKeepsToastAndOneFooter(t *testing.T) {
 			m.width, m.height = size[0], size[1]
 			m.modal, m.cron.action = modalCronAction, &pending
 			m = withToast(m, "Could not open the job")
+			m.sseStatus = sseReconnecting
 			view := stripANSI(m.View().Content)
 			require.Equal(t, 1, strings.Count(view, "n/esc"), "%dx%d %s\n%s", size[0], size[1], pending.kind, view)
-			require.Contains(t, view, "Could not open the job", "%dx%d %s", size[0], size[1], pending.kind)
+			if size[1] >= 12 {
+				require.Contains(t, view, "Could not open the job", "%dx%d %s", size[0], size[1], pending.kind)
+				require.Contains(t, view, "kata: reconnecting", "%dx%d %s", size[0], size[1], pending.kind)
+			}
 			require.LessOrEqual(t, len(strings.Split(view, "\n")), size[1], view)
 		}
 	}
@@ -358,7 +369,38 @@ func TestCronArchiveDialogTextFollowsToggleAndState(t *testing.T) {
 	restore, _ := press(sendRune(shown, 'j'), keyRune('x'))
 	view := stripANSI(restore.View().Content)
 	require.NotContains(t, view, "active again")
-	require.Contains(t, view, "paused")
+	require.Contains(t, view, "It comes back paused, as it was saved.")
+	require.NotContains(t, view, "catch-up")
+}
+
+// Restoring an enabled recurring job delivers what its catch-up policy allows
+// for the time it was archived; other restores say nothing of missed runs.
+func TestCronRestoreDialogNamesCatchUp(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		recur   bool
+		enabled bool
+		want    string
+	}{
+		{"recurring enabled", true, true, "It comes back as it was saved. Missed runs follow its catch-up policy."},
+		{"recurring paused", true, false, "It comes back paused, as it was saved."},
+		{"other enabled", false, true, "It comes back as it was saved."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, api := archiveFixture(t)
+			job := &api.data.jobs[1]
+			job.Definition.Enabled = tc.enabled
+			if tc.recur {
+				job.Definition.Action = generated.ActionResponse{Kind: "notify"}
+				job.Definition.Issue = &generated.IssuePolicyResponse{Kind: "per-run", ParentUID: new(cronTestParent)}
+			}
+			m = sendRune(showArchived(t, m), 'j')
+			m, _ = press(m, keyRune('x'))
+			view := strings.Join(strings.Fields(stripANSI(m.View().Content)), " ")
+			require.Contains(t, view, tc.want)
+			require.Equal(t, strings.Contains(tc.want, "catch-up"), strings.Contains(view, "catch-up"))
+		})
+	}
 }
 
 func TestCronEditRefusalWhileArchivedHidden(t *testing.T) {
@@ -419,16 +461,21 @@ func TestCronHintsMatchDispatch(t *testing.T) {
 		}
 		return false
 	}
-	m, _ := archiveFixture(t)
-	m.cron.data.project.controls = []string{"job_pause", "run_request"}
+	m, api := archiveFixture(t)
+	api.data.project.controls = []string{"job_pause", "run_request"}
+	m.cron.data.project.controls = api.data.project.controls
 	require.True(t, hint(m, "p") && hint(m, "R") && hint(m, "x") && hint(m, "a"))
 
 	archived := sendRune(showArchived(t, m), 'j')
-	_, pause := press(archived, keyRune('p'))
-	_, run := press(archived, keyRune('R'))
+	require.Contains(t, archived.cron.data.project.controls, "run_request")
+	pausedTo, pause := press(archived, keyRune('p'))
+	runTo, run := press(archived, keyRune('R'))
 	require.Nil(t, pause)
-	require.Equal(t, modalNone, archived.modal)
+	require.Equal(t, modalNone, pausedTo.modal)
+	require.Nil(t, pausedTo.cron.action)
 	require.Nil(t, run)
+	require.Equal(t, modalNone, runTo.modal)
+	require.Nil(t, runTo.cron.action)
 	require.False(t, hint(archived, "p"), "p does nothing on an archived job")
 	require.False(t, hint(archived, "R"), "R does nothing on an archived job")
 	require.True(t, hint(archived, "x"))
@@ -484,6 +531,18 @@ func TestCronArchiveToggleWithFilter(t *testing.T) {
 	require.Contains(t, view, "Old digest")
 	require.NotContains(t, view, "Daily summary")
 	require.Equal(t, "old", m.cron.lists[cronJobs].query, "the filter survives the toggle")
+}
+
+// While the filter takes input, a is text: no hint offers it and it reaches the query.
+func TestCronArchiveToggleIsTextWhileFiltering(t *testing.T) {
+	m, _ := archiveFixture(t)
+	m = sendRune(m, '/')
+	for _, row := range cronKeyRows(m) {
+		require.NotEqual(t, "a", row.Key)
+	}
+	m = sendRune(m, 'a')
+	require.Equal(t, "a", m.cron.lists[cronJobs].query)
+	require.False(t, m.cron.showArchived)
 }
 
 // A restore works from the record's page, and a daemon conflict on either
@@ -600,4 +659,73 @@ func TestCronRunPageIgnoresArchivedToggle(t *testing.T) {
 	on := page(showArchived(t, m))
 	require.Contains(t, off, "Job: Old digest · no longer defined")
 	require.Contains(t, on, "Job: Old digest · no longer defined")
+}
+
+// withExtraMember adds a member a newer daemon might send to the answer's
+// job or workflow.
+func withExtraMember(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	for _, key := range []string{"job", "workflow"} {
+		if record, ok := body[key]; ok {
+			raw, err := json.Marshal(record)
+			require.NoError(t, err)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(raw, &fields))
+			fields["next_gen_field"] = map[string]any{"v": 2}
+			body[key] = fields
+		}
+	}
+	return body
+}
+
+// A daemon that adds members to its answer still committed the change.
+func TestCronClientArchiveToleratesNewerAnswer(t *testing.T) {
+	archived := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+	job, flow := pausedNative(), workflowRecord()
+	job.DeletedAt, flow.DeletedAt = &archived, &archived
+	for _, tc := range []struct {
+		name   string
+		change CronArchiveChange
+		body   map[string]any
+	}{
+		{"job", CronArchiveChange{UID: job.UID}, map[string]any{"job": api.CronJobFrom(job)}},
+		{"workflow", CronArchiveChange{UID: flow.UID, Workflow: true}, map[string]any{"workflow": api.CronWorkflowFrom(flow)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := withExtraMember(t, tc.body)
+			client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { respondJSON(t, w, body) })
+			tc.change.ExpectedEventUID = "01ARZ3NDEKTSV4RRFFQ69G5FB2"
+			require.NoError(t, client.ArchiveCronDefinition(t.Context(), 7, tc.change))
+		})
+	}
+}
+
+type archiveThroughClient struct {
+	*cronWriteTestAPI
+	client *Client
+}
+
+func (a archiveThroughClient) ArchiveCronDefinition(ctx context.Context, id int64, change CronArchiveChange) error {
+	return a.client.ArchiveCronDefinition(ctx, id, change)
+}
+
+// An answer that does not show the change is reported once, with one next step.
+func TestCronArchiveAnswerFailureToast(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"missing", map[string]any{}, "The job may have changed. Refresh and check it before retrying: the daemon's answer did not include the job"},
+		{"still live", map[string]any{"job": api.CronJobFrom(executeRecord(`{}`))}, "The job may have changed. Refresh and check it before retrying: the daemon's answer does not show the change"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, base := archiveFixture(t)
+			m.api = archiveThroughClient{base, newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { respondJSON(t, w, tc.body) })}
+			m, _ = press(m, keyRune('x'))
+			m, write := m.routeModalKey(keyRune('y'))
+			m, _ = deliverEnabled(t, m, write)
+			require.Equal(t, tc.want, m.toast.text)
+		})
+	}
 }

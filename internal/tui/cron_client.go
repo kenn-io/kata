@@ -354,31 +354,32 @@ func (c *Client) ArchiveCronDefinition(ctx context.Context, projectID int64, cha
 }
 
 // checkCronArchiveAnswer accepts the daemon's answer only when it shows the
-// asked definition in the state asked for; a bare 2xx proves nothing.
+// asked definition in the state asked for; a bare 2xx proves nothing. It reads
+// just the uid and deleted_at, so members a newer daemon adds do not matter.
 func checkCronArchiveAnswer(raw []byte, change CronArchiveChange) error {
-	var uid string
-	var archived bool
+	kind := "job"
 	if change.Workflow {
-		var envelope struct {
-			Workflow jsontext.Value `json:"workflow"`
-		}
-		if err := json.Unmarshal(raw, &envelope); err != nil || len(envelope.Workflow) == 0 {
-			return errors.New("the daemon's answer did not include the workflow; refresh and check it")
-		}
-		workflow, err := decodeCronWorkflow(envelope.Workflow)
-		if err != nil {
-			return err
-		}
-		uid, archived = workflow.UID, workflow.DeletedAt != nil
-	} else {
-		read, err := decodeCronJobRecord(raw)
-		if err != nil || read.Job.UID == "" {
-			return errors.New("the daemon's answer did not include the job; refresh and check it")
-		}
-		uid, archived = read.Job.UID, read.Job.DeletedAt != nil
+		kind = "workflow"
 	}
-	if uid != change.UID || archived == change.Restore {
-		return errors.New("the daemon's answer does not show the change; refresh and check it")
+	var envelope map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return fmt.Errorf("the daemon's answer was not readable: %w", err)
+	}
+	var record struct {
+		UID       string     `json:"uid"`
+		DeletedAt *time.Time `json:"deleted_at"`
+	}
+	field, ok := envelope[kind]
+	if ok {
+		if err := json.Unmarshal(field, &record); err != nil {
+			return fmt.Errorf("the daemon's answer was not readable: %w", err)
+		}
+	}
+	if !ok || record.UID == "" {
+		return fmt.Errorf("the daemon's answer did not include the %s", kind)
+	}
+	if record.UID != change.UID || (record.DeletedAt != nil) == change.Restore {
+		return errors.New("the daemon's answer does not show the change")
 	}
 	return nil
 }

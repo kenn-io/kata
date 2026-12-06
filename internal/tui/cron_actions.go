@@ -37,6 +37,7 @@ type cronPending struct {
 	workflow                            bool  // archive, restore: the target is a workflow
 	listed                              bool  // archive: archived rows are shown, so the row stays listed
 	paused                              bool  // restore: the stored job is paused
+	catchUp                             bool  // restore: an enabled recurring job whose catch-up policy applies
 	revision                            int64 // cancel: the running observation admitted
 	requestUID                          string
 	inflight                            bool
@@ -155,6 +156,7 @@ func (m Model) selectedCronArchive() (cronPending, bool) {
 			return a, false
 		}
 		a.expected, a.name, a.paused = j.DefinitionEventUID, j.Name, !j.Definition.Enabled
+		a.catchUp = j.Definition.Enabled && cronNativeParent(*j) != ""
 		if j.DeletedAt != nil {
 			a.kind = cronRestore
 		}
@@ -211,7 +213,7 @@ func (m Model) cronRestoreHint() string {
 
 // cronArchivedToggleAvailable is whether a acts now: the Jobs or Workflows list.
 func (m Model) cronArchivedToggleAvailable() bool {
-	return len(m.cron.stack) == 0 && (m.cronScope(cronJobs) || m.cronScope(cronWorkflows))
+	return len(m.cron.stack) == 0 && !m.cron.filtering && (m.cronScope(cronJobs) || m.cronScope(cronWorkflows))
 }
 
 // routeCronArchiveKey opens the x confirmation for an eligible job or workflow.
@@ -530,6 +532,8 @@ func renderCronActionModal(a *cronPending) string {
 		switch {
 		case a.kind == cronRestore && a.paused:
 			explanation = "It comes back paused, as it was saved."
+		case a.kind == cronRestore && a.catchUp:
+			explanation = "It comes back as it was saved. Missed runs follow its catch-up policy."
 		case a.kind == cronRestore:
 			explanation = "It comes back as it was saved."
 		case a.listed:
