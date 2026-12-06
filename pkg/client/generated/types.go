@@ -757,8 +757,8 @@ func (c CollisionItem) Validate() error {
 		return runtime.NewValidationErrorsFromString("At", "is required")
 	}
 	var errors runtime.ValidationErrors
-	if c.At != nil {
-		if err := typesValidator.Var(c.At, "required"); err != nil {
+	if v, ok := any(c.At).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
 			errors = errors.Append("At", err)
 		}
 	}
@@ -2190,8 +2190,8 @@ func (c CronValidationResult) Validate() error {
 			}
 		}
 	}
-	if c.Name != nil {
-		if err := typesValidator.Var(c.Name, "required"); err != nil {
+	if v, ok := any(c.Name).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
 			errors = errors.Append("Name", err)
 		}
 	}
@@ -7783,7 +7783,22 @@ type ScheduleFire struct {
 }
 
 func (s ScheduleFire) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+	if s.At == nil {
+		return runtime.NewValidationErrorsFromString("At", "is required")
+	}
+	var errors runtime.ValidationErrors
+	if v, ok := any(s.At).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("At", err)
+		}
+	}
+	if err := typesValidator.Var(s.Local, "required"); err != nil {
+		errors = errors.Append("Local", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type SchedulePreview struct {
@@ -7813,8 +7828,8 @@ func (s SchedulePreview) Validate() error {
 	if err := typesValidator.Var(s.Delivery, "required"); err != nil {
 		errors = errors.Append("Delivery", err)
 	}
-	if s.From != nil {
-		if err := typesValidator.Var(s.From, "required"); err != nil {
+	if v, ok := any(s.From).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
 			errors = errors.Append("From", err)
 		}
 	}
@@ -9024,8 +9039,8 @@ func (v ValidationCollisions) Validate() error {
 			}
 		}
 	}
-	if v.Until != nil {
-		if err := typesValidator.Var(v.Until, "required"); err != nil {
+	if v, ok := any(v.Until).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
 			errors = errors.Append("Until", err)
 		}
 	}

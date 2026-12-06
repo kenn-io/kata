@@ -10713,13 +10713,6 @@ paths:
           schema:
             format: int64
             type: integer
-        - description: RFC3339 preview start; defaults to daemon now.
-          explode: false
-          in: query
-          name: from
-          schema:
-            description: RFC3339 preview start; defaults to daemon now.
-            type: string
       requestBody:
         content:
           application/json:

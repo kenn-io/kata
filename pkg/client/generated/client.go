@@ -5552,16 +5552,11 @@ func (c *Client) CreateCronWorkflow(ctx context.Context, options *CreateCronWork
 
 func (c *Client) ValidateCronWorkflow(ctx context.Context, options *ValidateCronWorkflowRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ValidateCronWorkflowResponse, error) {
 	var err error
-
-	queryEncoding := map[string]runtime.QueryEncoding{
-		"from": {Style: "form", Explode: &[]bool{false}[0]},
-	}
 	reqParams := runtime.RequestOptionsParameters{
-		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/cron/workflows/validate",
-		Method:        "POST",
-		Options:       options,
-		ContentType:   "application/json",
-		QueryEncoding: queryEncoding,
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/projects/{project_id}/cron/workflows/validate",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
 	}
 
 	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)

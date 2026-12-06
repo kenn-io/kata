@@ -255,11 +255,6 @@ type ListCronWorkflowsQuery struct {
 	IncludeDeleted *bool `json:"include_deleted,omitempty"`
 }
 
-type ValidateCronWorkflowQuery struct {
-	// From RFC3339 preview start; defaults to daemon now.
-	From *string `json:"from,omitempty"`
-}
-
 type ListCronWorkflowVersionsQuery struct {
 	Limit          *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
 	BeforeEventUID *string `json:"before_event_uid,omitempty"`

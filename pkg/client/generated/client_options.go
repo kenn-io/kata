@@ -3213,7 +3213,6 @@ func (o *CreateCronWorkflowRequestOptions) GetHeader() (map[string]string, error
 // ValidateCronWorkflowRequestOptions is the options needed to make a request to ValidateCronWorkflow.
 type ValidateCronWorkflowRequestOptions struct {
 	PathParams *ValidateCronWorkflowPath
-	Query      *ValidateCronWorkflowQuery
 	Body       *ValidateCronWorkflowBody
 }
 
@@ -3226,14 +3225,6 @@ func (o *ValidateCronWorkflowRequestOptions) Validate() error {
 		if v, ok := any(o.PathParams).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("PathParams", err)
-			}
-		}
-	}
-
-	if o.Query != nil {
-		if v, ok := any(o.Query).(runtime.Validator); ok {
-			if err := v.Validate(); err != nil {
-				errors = errors.Append("Query", err)
 			}
 		}
 	}
@@ -3259,7 +3250,7 @@ func (o *ValidateCronWorkflowRequestOptions) GetPathParams() (map[string]any, er
 
 // GetQuery returns the query params as a map.
 func (o *ValidateCronWorkflowRequestOptions) GetQuery() (map[string]any, error) {
-	return runtime.AsMap[any](o.Query)
+	return nil, nil
 }
 
 // GetBody returns the payload in any type that can be marshalled to JSON by the client.
