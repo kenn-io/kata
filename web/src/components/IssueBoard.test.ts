@@ -550,6 +550,57 @@ describe('IssueBoard moves', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull())
   })
 
+  // Completing from the keyboard or the card menu removes the card that
+  // opened the form, so focus must follow it to Done.
+  function renderCompleting(overrides: Partial<Props> = {}) {
+    const view = render(IssueBoard, { props: baseProps(overrides) })
+    const closed = { ...doing, status: 'closed' as const, closed_at: '2026-05-04T00:00:00Z' }
+    const onCompleteIssue = vi.fn(async (): Promise<boolean> => {
+      await view.rerender({
+        issues: fixtureIssues.map((issue) => (issue.uid === doing.uid ? closed : issue)),
+      })
+      return true
+    })
+    void view.rerender({ onCompleteIssue })
+    return { onCompleteIssue }
+  }
+
+  async function completeWontDo(): Promise<void> {
+    const dialog = await screen.findByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Won't do/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+  }
+
+  it('puts focus on a card completed with Alt+ArrowRight in Done', async () => {
+    const { onCompleteIssue } = renderCompleting()
+
+    cardButton('Write the parser').focus()
+    await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
+    await completeWontDo()
+
+    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledOnce())
+    await waitFor(() => expect(document.activeElement).toBe(cardButton('Write the parser')))
+    expect(column('Done').contains(document.activeElement)).toBe(true)
+  })
+
+  it('puts focus on a collapsed Done column after a menu completion', async () => {
+    const { onCompleteIssue } = renderCompleting({
+      collapsedColumns: ['done'],
+      onToggleColumn: vi.fn(),
+    })
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Actions for Write the parser' }))
+    await fireEvent.click(
+      within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Move to Done' }),
+    )
+    await completeWontDo()
+
+    await waitFor(() => expect(onCompleteIssue).toHaveBeenCalledOnce())
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Done' })),
+    )
+  })
+
   it('reopens and claims a Done card dragged into In progress', async () => {
     const props = renderBoard()
 

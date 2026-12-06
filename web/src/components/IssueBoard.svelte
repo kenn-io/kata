@@ -337,6 +337,7 @@
     if (!plan) return
     if (plan.close) {
       completing = issue
+      completeFollows = keepFocus
       completeError = null
       completeUnavailable = false
       return
@@ -350,8 +351,11 @@
   // again when the refreshed snapshot lands, and each rebuild drops focus.
   // For a short while after a keyboard or menu move, put focus back on the
   // card whenever it has fallen to the page, never when it went elsewhere.
+  // After a completion, the form hands focus to a neighbour (displaced),
+  // which also counts as fallen until focus first reaches the card.
   const followFocusMs = 4000
-  let followFocus: { uid: string; until: number } | null = null
+  type FocusFollow = { uid: string; until: number; displaced?: Element | null }
+  let followFocus: FocusFollow | null = null
   $effect(() => {
     void board
     const follow = followFocus
@@ -361,9 +365,31 @@
       return
     }
     const active = document.activeElement
-    if (active && active !== document.body) return
-    focusCardNow(follow.uid)
+    if (active && active !== document.body && active !== follow.displaced) return
+    followCard(follow)
   })
+
+  function followCard(follow: FocusFollow): void {
+    focusCardNow(follow.uid)
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.dataset.cardUid === follow.uid) {
+      follow.displaced = null
+    }
+  }
+
+  // completeFollows: the form was opened from the keyboard or the card menu.
+  // Closing the form returns focus to the card that opened it, which is gone
+  // from its column, so the form's focus trap picks a neighbour instead.
+  let completeFollows = false
+  async function followCompleted(uid: string): Promise<void> {
+    await tick()
+    if (collapsedSet.has('done')) {
+      boardElement?.querySelector<HTMLElement>('[data-column="done"] .column-toggle')?.focus()
+      return
+    }
+    followFocus = { uid, until: Date.now() + followFocusMs, displaced: document.activeElement }
+    followCard(followFocus)
+  }
 
   async function performMove(
     issue: KataTaskSummary,
@@ -516,6 +542,7 @@
       completeUnavailable = false
       announcement = ''
       showFlash(`${issue.title} is closed.`)
+      if (completeFollows) void followCompleted(issue.uid)
       return true
     }
     completeUnavailable = !closed && !latest
@@ -523,6 +550,7 @@
     else if (latest) completing = latest
     completeError = closed ? null : refusedCompletionMessage()
     announcement = closed ? `Completed ${issue.title}.` : `Could not complete ${issue.title}.`
+    if (closed && completeFollows) void followCompleted(issue.uid)
     return closed
   }
 
