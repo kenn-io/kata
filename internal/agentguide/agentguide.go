@@ -1,7 +1,10 @@
 // Package agentguide holds canonical agent guidance shared by the CLI and MCP server.
 package agentguide
 
-import "strings"
+import (
+	"strings"
+	"sync"
+)
 
 // Contract is the marker-free agent workflow contract: the short core every
 // coding agent sees. Coordination detail lives in the quickstart fragments.
@@ -69,8 +72,12 @@ Close a done issue that has a PR with --pr <url>; otherwise --commit <sha> or
 --test "<command>" is valid evidence.
 `
 
-// Quickstart is the full CLI agent briefing: every fragment, in order.
-var Quickstart = joinFragments()
+var quickstartOnce = sync.OnceValue(joinFragments)
+
+// Quickstart returns the full CLI agent briefing: every fragment, in order.
+func Quickstart() string {
+	return quickstartOnce()
+}
 
 func joinFragments() string {
 	var b strings.Builder

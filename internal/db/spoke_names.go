@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -21,14 +22,16 @@ var ErrFederationSpokeNameValidation = errors.New("invalid federation spoke name
 // ErrFederationSpokeNameConflict identifies a live write of a well-formed
 // label that another instance already holds.
 var ErrFederationSpokeNameConflict = errors.New("federation spoke name already held")
-var spokeNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+var spokeNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+})
 
 // ValidateFederationSpokeName is shared by live writes and backup replay.
 func ValidateFederationSpokeName(uid, name string) error {
 	if !katauid.Valid(uid) {
 		return fmt.Errorf("%w: invalid instance UID %q", ErrFederationSpokeNameValidation, uid)
 	}
-	if !spokeNamePattern.MatchString(name) {
+	if !spokeNamePattern().MatchString(name) {
 		return fmt.Errorf("%w: %q must match [a-z][a-z0-9-]{0,31}", ErrFederationSpokeNameValidation, name)
 	}
 	return nil

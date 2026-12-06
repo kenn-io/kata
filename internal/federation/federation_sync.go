@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1662,22 +1663,30 @@ func federationHubErrorCode(body string) string {
 	return hubError.Code
 }
 
-var formerPeerReferenceQuarantine = regexp.MustCompile(
-	`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`,
-)
+var formerPeerReferenceQuarantine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(
+		`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`,
+	)
+})
 
-var formerActorQuarantine = regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) actor (".*") does not match bound actor$`)
+var formerActorQuarantine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) actor (".*") does not match bound actor$`)
+})
 
-var missingPrimaryQuarantine = regexp.MustCompile(`^federation ingest validation: (issue\.[a-z_]+) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`)
+var missingPrimaryQuarantine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^federation ingest validation: (issue\.[a-z_]+) references unknown issue ([0-9A-HJKMNP-TV-Z]{26})$`)
+})
 
-var missingDefinitionQuarantine = regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) (cron\.(?:workflow|job)\.(?:updated|deleted|restored)) payload author (".*") does not match bound actor$`)
+var missingDefinitionQuarantine = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^federation ingest validation: event ([0-9A-HJKMNP-TV-Z]{26}) (cron\.(?:workflow|job)\.(?:updated|deleted|restored)) payload author (".*") does not match bound actor$`)
+})
 
 func missingDefinitionRefusedEvent(raw string, events []db.Event, actor string) *db.Event {
 	_, hubError, ok := api.ParsePrefixedErrorEnvelope(raw)
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
-	match := missingDefinitionQuarantine.FindStringSubmatch(hubError.Message)
+	match := missingDefinitionQuarantine().FindStringSubmatch(hubError.Message)
 	if len(match) != 4 {
 		return nil
 	}
@@ -1700,7 +1709,7 @@ func missingPrimaryRefusedEvent(raw string, events []db.Event) *db.Event {
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
-	match := missingPrimaryQuarantine.FindStringSubmatch(hubError.Message)
+	match := missingPrimaryQuarantine().FindStringSubmatch(hubError.Message)
 	if len(match) == 3 {
 		for i := range events {
 			if events[i].Type == match[1] && events[i].IssueUID != nil && *events[i].IssueUID == match[2] {
@@ -1716,7 +1725,7 @@ func formerActorRefusedEvent(raw string, events []db.Event, actor string) *db.Ev
 	if !ok || hubError.Code != "validation" {
 		return nil
 	}
-	match := formerActorQuarantine.FindStringSubmatch(hubError.Message)
+	match := formerActorQuarantine().FindStringSubmatch(hubError.Message)
 	if len(match) != 3 {
 		return nil
 	}
@@ -1745,7 +1754,7 @@ func autoRetryFederationQuarantine(q db.FederationQuarantine, events []db.Event,
 	if formerActorRefusedEvent(q.Error, events, actor) != nil {
 		return true, "auto-retry after rejoin actor change"
 	}
-	match := formerPeerReferenceQuarantine.FindStringSubmatch(hubError.Message)
+	match := formerPeerReferenceQuarantine().FindStringSubmatch(hubError.Message)
 	if len(match) != 3 {
 		return false, ""
 	}

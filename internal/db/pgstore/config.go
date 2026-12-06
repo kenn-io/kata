@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // DefaultSchema is the isolated schema used by standalone Postgres opens.
 const DefaultSchema = "kata"
 
-var schemaNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+var schemaNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+})
 
 // SchemaMode controls whether OpenWithConfig may install missing migration
 // assets or must only validate an installation prepared by another role.
@@ -97,7 +100,7 @@ func ConfigFromValues(schema, mode, schemaOwner string, allowInsecure bool) Conf
 // Validate rejects ambiguous, ambient, and system schema names as well as
 // invalid pool caps before a DSN is parsed or a network connection is attempted.
 func (c Config) Validate() error {
-	if !schemaNamePattern.MatchString(c.Schema) {
+	if !schemaNamePattern().MatchString(c.Schema) {
 		return fmt.Errorf("invalid postgres schema %q: require a lowercase identifier of at most 63 bytes", c.Schema)
 	}
 	if c.Schema == "public" || c.Schema == "information_schema" || strings.HasPrefix(c.Schema, "pg_") {

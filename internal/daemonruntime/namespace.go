@@ -11,9 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 
 	"go.kenn.io/kata/internal/config"
 )
+
+var storageIDPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{12}$`)
+})
 
 // Namespace bundles per-dbhash directories used by daemon runtime files and
 // (on Unix) the listening socket.
@@ -82,7 +87,7 @@ func (n *Namespace) EnsureDirs() error {
 // NewNamespaceForHome derives a selected profile namespace without consulting
 // the current home's storage configuration or creating directories.
 func NewNamespaceForHome(home, storageID string) (*Namespace, error) {
-	if !filepath.IsAbs(home) || !regexp.MustCompile(`^[0-9a-f]{12}$`).MatchString(storageID) {
+	if !filepath.IsAbs(home) || !storageIDPattern().MatchString(storageID) {
 		return nil, fmt.Errorf("local profile namespace requires an absolute home and a valid storage identity")
 	}
 	return &Namespace{DBHash: storageID, DataDir: filepath.Join(home, "runtime", storageID), SocketDir: socketParent(storageID)}, nil

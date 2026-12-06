@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -825,25 +826,28 @@ func validateOptionalJSON(name string, raw jsontext.Value) error {
 	return nil
 }
 
-var externalRootCredentialPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(authorization\s*[:=]\s*)[^,;\r\n]+`),
-	regexp.MustCompile(`(?i)\b(password|passwd|token|secret|api[_-]?key|credential)\s*[:=]\s*[^\s,;]+`),
-	regexp.MustCompile(`://[^/@\s]+@`),
-}
+var externalRootCredentialPatterns = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`(?i)(authorization\s*[:=]\s*)[^,;\r\n]+`),
+		regexp.MustCompile(`(?i)\b(password|passwd|token|secret|api[_-]?key|credential)\s*[:=]\s*[^\s,;]+`),
+		regexp.MustCompile(`://[^/@\s]+@`),
+	}
+})
 
 // SafeExternalRootError applies a defense-in-depth credential scrub and caps
 // persisted diagnostics at 2 KiB. Connector clients remain responsible for
 // redacting configured secret values before returning errors to storage.
 func SafeExternalRootError(message string) string {
-	message = externalRootCredentialPatterns[0].ReplaceAllString(message, `${1}[redacted]`)
-	message = externalRootCredentialPatterns[1].ReplaceAllStringFunc(message, func(match string) string {
+	patterns := externalRootCredentialPatterns()
+	message = patterns[0].ReplaceAllString(message, `${1}[redacted]`)
+	message = patterns[1].ReplaceAllStringFunc(message, func(match string) string {
 		separator := strings.IndexAny(match, ":=")
 		if separator < 0 {
 			return "[redacted]"
 		}
 		return strings.TrimSpace(match[:separator]) + string(match[separator]) + "[redacted]"
 	})
-	message = externalRootCredentialPatterns[2].ReplaceAllString(message, `://[redacted]@`)
+	message = patterns[2].ReplaceAllString(message, `://[redacted]@`)
 	const limit = 2048
 	if len(message) <= limit {
 		return message

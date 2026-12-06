@@ -43,14 +43,21 @@ var BuildDate = unknown
 var Distribution string
 
 func init() {
+	if Version != defaultVersion && Commit != unknown && BuildDate != unknown {
+		return
+	}
+	info, ok := readBuildInfo()
+	if !ok {
+		return
+	}
 	if Version == defaultVersion {
-		Version = versionFromVCS()
+		Version = versionFromBuildInfo(info)
 	}
 	if Commit == unknown {
-		Commit = commitFromVCS()
+		Commit = commitFromBuildInfo(info)
 	}
 	if BuildDate == unknown {
-		BuildDate = buildDateFromVCS()
+		BuildDate = buildDateFromBuildInfo(info)
 	}
 }
 
@@ -59,6 +66,10 @@ func versionFromVCS() string {
 	if !ok {
 		return defaultVersion
 	}
+	return versionFromBuildInfo(info)
+}
+
+func versionFromBuildInfo(info *debug.BuildInfo) string {
 	var rev string
 	var dirty bool
 	for _, s := range info.Settings {
@@ -90,6 +101,10 @@ func commitFromVCS() string {
 	if !ok {
 		return unknown
 	}
+	return commitFromBuildInfo(info)
+}
+
+func commitFromBuildInfo(info *debug.BuildInfo) string {
 	for _, s := range info.Settings {
 		if s.Key == settingRevision && s.Value != "" {
 			if len(s.Value) > shortHashLen {
@@ -106,6 +121,10 @@ func buildDateFromVCS() string {
 	if !ok {
 		return unknown
 	}
+	return buildDateFromBuildInfo(info)
+}
+
+func buildDateFromBuildInfo(info *debug.BuildInfo) string {
 	for _, s := range info.Settings {
 		if s.Key == settingBuildTime && s.Value != "" {
 			return s.Value

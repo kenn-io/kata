@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	gitcmd "go.kenn.io/kit/git/cmd"
@@ -300,7 +301,9 @@ func NormalizeRemoteURL(raw string) (string, error) {
 	return result, nil
 }
 
-var identityCharsetRE = regexp.MustCompile(`^[A-Za-z0-9._:/\-]+$`)
+var identityCharsetRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9._:/\-]+$`)
+})
 
 // ValidateIdentity enforces the spec §2.4 charset and forbids whitespace and
 // embedded URL credentials.
@@ -319,7 +322,7 @@ func ValidateIdentity(id string) error {
 			return fmt.Errorf("identity must not embed credentials: %q", id)
 		}
 	}
-	if !identityCharsetRE.MatchString(stripLocalScheme(id)) {
+	if !identityCharsetRE().MatchString(stripLocalScheme(id)) {
 		return fmt.Errorf("identity contains disallowed characters: %q", id)
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -16,8 +17,12 @@ const (
 )
 
 var (
-	connectorIDPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	environmentNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	connectorIDPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	})
+	environmentNamePattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	})
 )
 
 // ConnectorConfig is one operator-configured connector process.
@@ -49,7 +54,7 @@ func NormalizeConnectorConfigs(configs []ConnectorConfig) ([]ConnectorConfig, er
 		if cfg.ID == "" {
 			return nil, fmt.Errorf("connector: id is required")
 		}
-		if !connectorIDPattern.MatchString(cfg.ID) {
+		if !connectorIDPattern().MatchString(cfg.ID) {
 			return nil, fmt.Errorf("connector %q: invalid id", cfg.ID)
 		}
 		if !filepath.IsAbs(cfg.Command) {
@@ -62,7 +67,7 @@ func NormalizeConnectorConfigs(configs []ConnectorConfig) ([]ConnectorConfig, er
 			return nil, fmt.Errorf("connector %q: timeout_seconds must be between 0 and %d", cfg.ID, maxConnectorTimeout)
 		}
 		for target, source := range cfg.Env {
-			if !environmentNamePattern.MatchString(target) || !environmentNamePattern.MatchString(source) {
+			if !environmentNamePattern().MatchString(target) || !environmentNamePattern().MatchString(source) {
 				return nil, fmt.Errorf("connector %q: invalid environment name", cfg.ID)
 			}
 		}

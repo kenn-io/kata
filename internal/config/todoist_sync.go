@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net"
 	"net/url"
-	"regexp"
 	"strings"
 
 	"go.kenn.io/kata/internal/httpurl"
@@ -16,8 +15,6 @@ type TodoistSyncConfig struct {
 	TokenEnv  string `toml:"token_env"`
 }
 
-var todoistTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
 // NormalizeTodoistSyncConfig pins the token to Todoist's public API. Literal
 // HTTP loopback origins support isolated local API fixtures.
 func NormalizeTodoistSyncConfig(c TodoistSyncConfig) (TodoistSyncConfig, error) {
@@ -25,7 +22,7 @@ func NormalizeTodoistSyncConfig(c TodoistSyncConfig) (TodoistSyncConfig, error) 
 	if c.TokenEnv == "" {
 		c.TokenEnv = "KATA_TODOIST_TOKEN"
 	}
-	if !todoistTokenEnvPattern.MatchString(c.TokenEnv) {
+	if !environmentNamePattern().MatchString(c.TokenEnv) {
 		return TodoistSyncConfig{}, errors.New("todoist_sync.token_env must be a valid environment variable name")
 	}
 	if strings.TrimSpace(c.APIOrigin) == "" {

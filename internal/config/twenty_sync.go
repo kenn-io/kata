@@ -19,7 +19,7 @@ func NormalizeTwentySyncConfig(c TwentySyncConfig) (TwentySyncConfig, error) {
 	if c.TokenEnv == "" {
 		c.TokenEnv = "KATA_TWENTY_TOKEN"
 	}
-	if !planeTokenEnvPattern.MatchString(c.TokenEnv) {
+	if !environmentNamePattern().MatchString(c.TokenEnv) {
 		return TwentySyncConfig{}, errors.New("twenty_sync.token_env must be a valid environment variable name")
 	}
 	if strings.TrimSpace(c.APIOrigin) == "" {

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // CanonicalDSNIdentity returns a stable, credential-free identity for a database
@@ -325,12 +326,16 @@ var libpqKeywordParams = map[string]struct{}{
 	"user":                 {},
 }
 
-var libpqKeywordPattern = regexp.MustCompile(`(?i)(?:^|[[:space:]])(application_name|connect_timeout|dbname|host|hostaddr|keepalives|keepalives_count|keepalives_idle|keepalives_interval|passfile|password|port|sslcert|sslkey|sslmode|sslpassword|sslrootcert|target_session_attrs|user)[[:space:]]*=`)
+var libpqKeywordPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[[:space:]])(application_name|connect_timeout|dbname|host|hostaddr|keepalives|keepalives_count|keepalives_idle|keepalives_interval|passfile|password|port|sslcert|sslkey|sslmode|sslpassword|sslrootcert|target_session_attrs|user)[[:space:]]*=`)
+})
 
-var libpqCredentialPattern = regexp.MustCompile(`(?i)(?:^|[[:space:]])(password|sslpassword)[[:space:]]*=`)
+var libpqCredentialPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[[:space:]])(password|sslpassword)[[:space:]]*=`)
+})
 
 func firstLibpqKeywordParam(dsn string) (string, bool) {
-	match := libpqKeywordPattern.FindStringSubmatch(dsn)
+	match := libpqKeywordPattern().FindStringSubmatch(dsn)
 	if len(match) < 2 {
 		return "", false
 	}
@@ -340,5 +345,5 @@ func firstLibpqKeywordParam(dsn string) (string, bool) {
 }
 
 func hasLibpqKeywordCredential(dsn string) bool {
-	return libpqCredentialPattern.MatchString(dsn)
+	return libpqCredentialPattern().MatchString(dsn)
 }

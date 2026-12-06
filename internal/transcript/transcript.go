@@ -7,21 +7,28 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 )
 
-var agentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var agentPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+})
 
-var sessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+var sessionIDPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+})
 
-var nativeSessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var nativeSessionIDPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+})
 
 // sessionIDRule keeps Claude Code and Codex on their native session UUIDs;
 // other agents' IDs are a bounded URL-safe token.
 func sessionIDRule(agent string) *regexp.Regexp {
 	if agent == "claude" || agent == "codex" {
-		return nativeSessionIDPattern
+		return nativeSessionIDPattern()
 	}
-	return sessionIDPattern
+	return sessionIDPattern()
 }
 
 // Transcript identifies an agent and session ID. The optional URL is a
@@ -51,7 +58,7 @@ func (t Transcript) Validate() error {
 // ValidAgent reports whether agent is a lowercase alphanumeric or hyphen
 // token starting with a letter or digit, at most 32 characters.
 func ValidAgent(agent string) bool {
-	return len(agent) <= 32 && agentPattern.MatchString(agent)
+	return len(agent) <= 32 && agentPattern().MatchString(agent)
 }
 
 // Link follows AgentsView's native-session router (including pg serve).

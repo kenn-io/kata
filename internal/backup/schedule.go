@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kit/safefileio"
@@ -17,8 +18,13 @@ import (
 
 const timestampLayout = "20060102T150405.000000000Z"
 
-var storageIDPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
-var ownedFilename = regexp.MustCompile(`^kata-backup-([0-9]{8}T[0-9]{6}\.[0-9]{9}Z)-[0-9a-f]{6}\.jsonl$`)
+var storageIDPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{12}$`)
+})
+
+var ownedFilename = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^kata-backup-([0-9]{8}T[0-9]{6}\.[0-9]{9}Z)-[0-9a-f]{6}\.jsonl$`)
+})
 
 // Settings owns one database's destination. Export must atomically publish a
 // complete snapshot at the supplied filename and return only after it commits.
@@ -53,7 +59,7 @@ type Schedule struct {
 
 // New prepares an owner-only subdirectory keyed by the selected storage.
 func New(settings Settings) (*Schedule, error) {
-	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern.MatchString(settings.StorageID) || settings.Interval <= 0 || settings.InitialDelay < 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
+	if strings.TrimSpace(settings.Dir) == "" || !storageIDPattern().MatchString(settings.StorageID) || settings.Interval <= 0 || settings.InitialDelay < 0 || (settings.Retain <= 0 && settings.Keep <= 0) || settings.Export == nil {
 		return nil, fmt.Errorf("backup requires a directory, valid storage identity, positive interval and retention, non-negative initial delay, and an exporter")
 	}
 	dir := filepath.Join(settings.Dir, settings.StorageID)
@@ -118,7 +124,7 @@ func (s *Schedule) snapshot(ctx context.Context, now time.Time) error {
 		if entry.Name() == name || !entry.Type().IsRegular() {
 			continue
 		}
-		match := ownedFilename.FindStringSubmatch(entry.Name())
+		match := ownedFilename().FindStringSubmatch(entry.Name())
 		if match == nil {
 			continue
 		}

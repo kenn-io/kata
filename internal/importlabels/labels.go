@@ -5,11 +5,16 @@ import (
 	"encoding/hex"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 var (
-	invalidChar  = regexp.MustCompile(`[^a-z0-9._:-]+`)
-	repeatedDash = regexp.MustCompile(`-+`)
+	invalidChar = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`[^a-z0-9._:-]+`)
+	})
+	repeatedDash = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`-+`)
+	})
 )
 
 // Normalize converts an external label into kata's import label alphabet.
@@ -22,8 +27,8 @@ func Normalize(s string) string {
 func NormalizeMax(s string, maxLen int) string {
 	normalized := strings.ToLower(strings.TrimSpace(s))
 	normalized = strings.Join(strings.Fields(normalized), "-")
-	normalized = invalidChar.ReplaceAllString(normalized, "-")
-	normalized = repeatedDash.ReplaceAllString(normalized, "-")
+	normalized = invalidChar().ReplaceAllString(normalized, "-")
+	normalized = repeatedDash().ReplaceAllString(normalized, "-")
 	normalized = strings.Trim(normalized, "-._:")
 	if normalized == "" {
 		normalized = "imported"

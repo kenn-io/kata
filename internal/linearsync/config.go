@@ -6,16 +6,19 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
 )
 
-var uuidPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+var uuidPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+})
 
 // CanonicalID normalizes compact or hyphenated UUIDs to lowercase with hyphens.
 func CanonicalID(value string) (string, error) {
-	if !uuidPattern.MatchString(value) {
+	if !uuidPattern().MatchString(value) {
 		return "", fmt.Errorf("linear identity must be a UUID")
 	}
 	s := strings.ToLower(strings.ReplaceAll(value, "-", ""))

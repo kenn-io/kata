@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"sync"
 )
 
 // fkColumnQuerier abstracts what FKColumnResolver needs from either
@@ -34,7 +35,9 @@ func NewFKColumnResolver(q fkColumnQuerier) *FKColumnResolver {
 // SQLite identifier names from foreign_key_check are sourced from
 // schema metadata, but we still validate before interpolating into
 // the PRAGMA call to avoid relying on caller hygiene.
-var safeIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var safeIdent = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+})
 
 // Resolve returns the FK column name in `table` for the constraint
 // at index `fkid` (the value foreign_key_check returns in its 4th
@@ -48,7 +51,7 @@ func (r *FKColumnResolver) Resolve(ctx context.Context, table string, fkid int) 
 		}
 		return col, nil
 	}
-	if !safeIdent.MatchString(table) {
+	if !safeIdent().MatchString(table) {
 		return "", fmt.Errorf("FKColumnResolver: unsafe table name %q", table)
 	}
 	rows, err := r.q.QueryContext(ctx, fmt.Sprintf(`PRAGMA foreign_key_list(%q)`, table))

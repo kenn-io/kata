@@ -6,6 +6,7 @@ package generated
 import (
 	"fmt"
 	"regexp"
+	"sync"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 )
@@ -29,11 +30,13 @@ const (
 	Codex  TranscriptAgent = "codex"
 )
 
-var transcriptAgentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var transcriptAgentPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+})
 
 // Validate checks the API's agent token rule.
 func (t TranscriptAgent) Validate() error {
-	if len(t) > 32 || !transcriptAgentPattern.MatchString(string(t)) {
+	if len(t) > 32 || !transcriptAgentPattern().MatchString(string(t)) {
 		return runtime.NewValidationErrorsFromString("Pattern", fmt.Sprintf("must be a lowercase alphanumeric or hyphen token of at most 32 characters, got: %v", t))
 	}
 	return nil

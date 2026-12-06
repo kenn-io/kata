@@ -242,7 +242,7 @@ func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]stri
 		copied[key] = true
 		upper := strings.ToUpper(key)
 		_, osKey := values[key]
-		if !environmentNamePattern.MatchString(key) || osKey || strings.HasPrefix(upper, "PG") || slices.Contains(reserved, upper) || upper == "PORT" || strings.HasSuffix(upper, "_PROXY") || upper == "ALL_PROXY" || upper == "NO_PROXY" {
+		if !environmentNamePattern().MatchString(key) || osKey || strings.HasPrefix(upper, "PG") || slices.Contains(reserved, upper) || upper == "PORT" || strings.HasSuffix(upper, "_PROXY") || upper == "ALL_PROXY" || upper == "NO_PROXY" {
 			return nil, fmt.Errorf("local profile credential reference %q names a reserved environment key", key)
 		}
 		if value, ok := os.LookupEnv(key); ok {

@@ -7,10 +7,13 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
-var dayQuantity = regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$`)
+var dayQuantity = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$`)
+})
 
 // Since resolves a duration relative to anchor, or parses an RFC3339 instant.
 func Since(s string, anchor time.Time) (time.Time, error) {
@@ -27,7 +30,7 @@ func parseSince(s string, anchor time.Time) (time.Time, bool, error) {
 	}
 	var d time.Duration
 	if before, ok := strings.CutSuffix(s, "d"); ok {
-		if !dayQuantity.MatchString(before) {
+		if !dayQuantity().MatchString(before) {
 			return invalid()
 		}
 		quantity, ok := new(big.Rat).SetString(before)

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"go.kenn.io/kata/internal/jsonutil"
@@ -21,7 +22,9 @@ const APIVersionJobInputs = "0.76.0"
 // status filter and whose runs may be skipped.
 const APIVersionRunStatusFilter = "0.92.0"
 
-var inputName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+var inputName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+})
 
 type inputDeclaration struct {
 	Type        string   `json:"type"`
@@ -103,7 +106,7 @@ func declarations(raw jsontext.Value) (map[string]inputDeclaration, error) {
 	return out, nil
 }
 func parseInputDeclaration(name string, raw jsontext.Value) (inputDeclaration, error) {
-	if !inputName.MatchString(name) {
+	if !inputName().MatchString(name) {
 		return inputDeclaration{}, fmt.Errorf("%s: invalid input name", name)
 	}
 	if err := validateOptions([]byte(`{"` + name + `":null}`)); err != nil {
