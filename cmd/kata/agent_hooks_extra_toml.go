@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 )
@@ -16,7 +17,9 @@ type extraTOMLBlock struct {
 	fields     map[string]any
 }
 
-var extraTOMLHookHeader = regexp.MustCompile(`^\s*\[\[hooks\]\]\s*(?:#.*)?$`)
+var extraTOMLHookHeader = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\s*\[\[hooks\]\]\s*(?:#.*)?$`)
+})
 
 func planExtraTOMLHooks(opts nativeAgentHookOptions, remove bool, path string) (nativeAgentHookPlan, error) {
 	data, exists, err := readNativeAgentHookFile(path)
@@ -134,7 +137,7 @@ func parseExtraTOMLHooks(data []byte) ([]extraTOMLBlock, error) {
 	headers := extraTOMLHeaders(data)
 	var blocks []extraTOMLBlock
 	for i, header := range headers {
-		if !extraTOMLHookHeader.MatchString(header.text) {
+		if !extraTOMLHookHeader().MatchString(header.text) {
 			continue
 		}
 		end := len(data)

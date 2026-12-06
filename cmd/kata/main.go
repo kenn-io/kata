@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/cmd/kata/internal/initgc"
 )
 
 // globalFlags carries the universal flags applied on every command. Sel is the
@@ -74,6 +75,9 @@ func newRootCmd() *cobra.Command {
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			runEEntered = true
 			errorCommandName = commandLeaf(cmd)
+			if isLongRunningCommand(cmd) {
+				initgc.Restore()
+			}
 			mode, err := resolveOutputModeForCommand(cmd)
 			if err != nil {
 				return err
@@ -283,6 +287,18 @@ func childCommandByName(cmd *cobra.Command, name string) *cobra.Command {
 		}
 	}
 	return nil
+}
+
+func isLongRunningCommand(cmd *cobra.Command) bool {
+	if cmd == nil {
+		return false
+	}
+	switch cmd.CommandPath() {
+	case "kata daemon start", "kata mcp serve", "kata tui", "kata connector serve", "kata wait":
+		return true
+	default:
+		return false
+	}
 }
 
 func commandLeaf(cmd *cobra.Command) string {

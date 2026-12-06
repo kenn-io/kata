@@ -7,13 +7,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"encoding/json/v2"
 )
 
 var errMuseAttentionPermission = errors.New("Muse attention needs permission to forward Kata variables; run kata agent-hook install muse --managed-attention in user scope, or use launcher attention") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing permission error.
 
-var extraMuseEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var extraMuseEnvName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+})
 
 // Muse rejects the whole source for malformed documented field types, unlike
 // unknown fields or missing commands, which only skip their own handler.
@@ -277,7 +280,7 @@ func validateExtraMuseAllowlist(settings map[string]any, rejectProviderCredentia
 	seen := map[string]bool{}
 	for _, raw := range values {
 		name, ok := raw.(string)
-		if !ok || !extraMuseEnvName.MatchString(name) {
+		if !ok || !extraMuseEnvName().MatchString(name) {
 			return nil, errors.New("invalid Muse managed_hooks_env_vars name")
 		}
 		folded := strings.ToLower(name)

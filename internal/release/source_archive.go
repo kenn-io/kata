@@ -20,13 +20,16 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
 	"go.kenn.io/kit/atomicfile"
 )
 
-var releaseVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$`)
+var releaseVersionPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$`)
+})
 
 // SourceArchiveOptions describes a deterministic release source archive build.
 type SourceArchiveOptions struct {
@@ -59,7 +62,7 @@ func BuildSourceArchive(ctx context.Context, opts SourceArchiveOptions) (SourceA
 	}
 	ref := "HEAD"
 	if !opts.Snapshot {
-		if !releaseVersionPattern.MatchString(opts.Version) {
+		if !releaseVersionPattern().MatchString(opts.Version) {
 			return SourceArchiveMetadata{}, fmt.Errorf("invalid release version %q", opts.Version)
 		}
 		wantTag := "v" + opts.Version

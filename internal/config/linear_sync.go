@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
 
@@ -18,7 +17,7 @@ func NormalizeLinearSyncConfig(c LinearSyncConfig) (LinearSyncConfig, error) {
 	if c.TokenEnv == "" {
 		c.TokenEnv = "KATA_LINEAR_TOKEN"
 	}
-	if !regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`).MatchString(c.TokenEnv) {
+	if !environmentNamePattern().MatchString(c.TokenEnv) {
 		return LinearSyncConfig{}, fmt.Errorf("linear_sync.token_env must be a valid environment variable name")
 	}
 	if c.AuthType == "" {

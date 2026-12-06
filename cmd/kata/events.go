@@ -18,6 +18,7 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/cmd/kata/internal/initgc"
 	"go.kenn.io/kata/internal/authorname"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -70,6 +71,7 @@ runs until SIGINT/SIGTERM.`,
 				if lastEventID < 0 {
 					return &cliError{Message: "--last-event-id must be a non-negative integer", Kind: kindUsage, ExitCode: ExitUsage}
 				}
+				initgc.Restore()
 				return runEventsTail(cmd, eventsTailOptions{
 					ProjectIDArg: projectIDArg,
 					AllProjects:  allProjects,

@@ -19,6 +19,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -40,7 +41,9 @@ var (
 	errConnectorChildTimeout = errors.New("connector child timeout")
 	errConnectorCleanupWait  = errors.New("connector process cleanup timed out")
 	errConnectorOutputHeld   = errors.New("connector descendant kept stdout open after exit")
-	protocolErrorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	protocolErrorCodePattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	})
 
 	// ErrProcessFailure marks connector executable startup, transport, or exit
 	// failure without rendering child paths, stderr, or configuration.
@@ -1041,7 +1044,7 @@ func stringValues(raw jsontext.Value) []string {
 }
 
 func validProtocolError(response *protocol.Error) bool {
-	if response == nil || !protocolErrorCodePattern.MatchString(response.Code) {
+	if response == nil || !protocolErrorCodePattern().MatchString(response.Code) {
 		return false
 	}
 	if response.Message == "" || strings.TrimSpace(response.Message) != response.Message ||

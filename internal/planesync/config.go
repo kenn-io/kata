@@ -6,18 +6,24 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 )
 
-var uuidPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
-var workspacePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var uuidPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+})
+
+var workspacePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+})
 
 // CanonicalID accepts only plain UUIDs, keeping path segments unambiguous.
 func CanonicalID(value string) (string, error) {
-	if !uuidPattern.MatchString(value) {
+	if !uuidPattern().MatchString(value) {
 		return "", fmt.Errorf("plane identity must be a UUID")
 	}
 	s := strings.ToLower(strings.ReplaceAll(value, "-", ""))
@@ -131,7 +137,7 @@ func DecodeConfig(raw jsontext.Value) (Config, error) {
 
 // ValidateWorkspace accepts an unambiguous Plane workspace path segment.
 func ValidateWorkspace(value string) error {
-	if !workspacePattern.MatchString(value) || len(value) > 255 {
+	if !workspacePattern().MatchString(value) || len(value) > 255 {
 		return fmt.Errorf("plane workspace must be a nonempty URL-safe slug")
 	}
 	return nil

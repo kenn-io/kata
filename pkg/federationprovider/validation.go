@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"regexp"
 	"strings"
+	"sync"
 	"uuid"
 
 	"go.kenn.io/kata/internal/httpurl"
@@ -14,7 +15,9 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var canonicalUUID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+})
 
 var authorizationFields = []string{"hub_url", "project", "spoke_instance_uid", "local_project_uid", "intent", "candidate_token"}
 var readyFields = []string{"hub_url", "project_id", "project_uid", "enrollment_id", "actor", "capabilities"}
@@ -35,7 +38,7 @@ func decodeDocument(data []byte, destination any) (map[string]jsontext.Value, bo
 		}
 	}
 	var requestID string
-	if json.Unmarshal(fields["request_id"], &requestID) != nil || !canonicalUUID.MatchString(requestID) {
+	if json.Unmarshal(fields["request_id"], &requestID) != nil || !canonicalUUID().MatchString(requestID) {
 		return nil, false
 	}
 	return fields, true

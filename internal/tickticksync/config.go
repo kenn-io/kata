@@ -6,17 +6,20 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 )
 
-var identityPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var identityPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+})
 
 // ValidateID restricts TickTick identities to one plain URL path segment.
 func ValidateID(id string) error {
-	if !identityPattern.MatchString(id) {
+	if !identityPattern().MatchString(id) {
 		return fmt.Errorf("TickTick identity must be a plain project or task ID")
 	}
 	return nil

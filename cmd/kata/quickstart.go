@@ -18,8 +18,6 @@ instruction-following, not enforcement, and provides no native attention support
 Choose authentication explicitly; create the scheduled task through Muse itself.
 `
 
-var agentQuickstartText = agentguide.Quickstart
-
 const agentQuickstartCompactText = `Use kata as the shared issue ledger for this workspace.
 Find commands with kata cli search "<task>" --agent; kata search finds issues.
 Do not create practice, tutorial, example, or scratchpad issues.
@@ -91,7 +89,7 @@ The managed contract format stays static.
 				_, err := fmt.Fprint(cmd.OutOrStdout(), agentContractText)
 				return err
 			}
-			full := agentQuickstartText + optionalSetupText
+			full := agentguide.Quickstart() + optionalSetupText
 			switch currentOutputMode() {
 			case outputJSON:
 				var buf bytes.Buffer

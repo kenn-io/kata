@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -14,11 +15,13 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-var uuidPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+var uuidPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+})
 
 // CanonicalID accepts only UUIDs that are safe as fixed API path segments.
 func CanonicalID(value string) (string, error) {
-	if !uuidPattern.MatchString(value) {
+	if !uuidPattern().MatchString(value) {
 		return "", fmt.Errorf("twenty identity must be a UUID")
 	}
 	s := strings.ToLower(strings.ReplaceAll(value, "-", ""))

@@ -5,11 +5,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go.kenn.io/kata/internal/textsafe"
 )
 
-var hashExtension = regexp.MustCompile(`(?i)(^|,)H($|[(/,])`)
+var hashExtension = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(^|,)H($|[(/,])`)
+})
 
 // explainCron adds hints to parser errors without interpreting its error text.
 // For L, W, #, and H the parser says which option would enable the syntax;
@@ -30,7 +33,7 @@ func explainCron(expression string, err error) error {
 	// L or #; day names (SUN through SAT) have neither.
 	case fiveFields && (strings.ContainsAny(strings.ToUpper(fields[2]), "LW") || strings.ContainsAny(strings.ToUpper(fields[4]), "L#")):
 		detail = "L, W, and # syntax is not supported"
-	case fiveFields && slices.ContainsFunc(fields, hashExtension.MatchString):
+	case fiveFields && slices.ContainsFunc(fields, func(field string) bool { return hashExtension().MatchString(field) }):
 		detail = "hashed schedules (H) are not supported; choose a fixed value"
 	}
 	return invalid("invalid cron expression: " + detail)

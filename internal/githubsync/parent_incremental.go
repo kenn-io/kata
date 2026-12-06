@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -20,7 +21,9 @@ const (
 
 // Integer literals are generated internally; matching the complete reconstructed
 // query keeps the credential guard restricted to this read-only operation.
-var parentIssueAlias = regexp.MustCompile(`i[0-9]+:issue\(number:([0-9]+)\)`)
+var parentIssueAlias = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`i[0-9]+:issue\(number:([0-9]+)\)`)
+})
 
 func targetedParentGraphQLQuery(numbers []int) string {
 	return targetedIssueGraphQLQuery(numbers, "number fullDatabaseId parent { number fullDatabaseId }")
@@ -42,7 +45,7 @@ func targetedIssueGraphQLQuery(numbers []int, fields string) string {
 
 func matchesTargetedQuery(query string, build func([]int) string) bool {
 	compact := compactGraphQLQuery(query)
-	matches := parentIssueAlias.FindAllStringSubmatch(compact, -1)
+	matches := parentIssueAlias().FindAllStringSubmatch(compact, -1)
 	if len(matches) == 0 || len(matches) > parentQueryBatchSize {
 		return false
 	}

@@ -47,7 +47,7 @@ func (s *Store) reserveIdentityValue(
 	table string,
 	column string,
 ) (int64, error) {
-	if !schemaNamePattern.MatchString(table) || !schemaNamePattern.MatchString(column) {
+	if !schemaNamePattern().MatchString(table) || !schemaNamePattern().MatchString(column) {
 		return 0, errors.New("invalid postgres identity table or column")
 	}
 	if tx == nil {

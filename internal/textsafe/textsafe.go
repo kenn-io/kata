@@ -16,6 +16,7 @@ package textsafe
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -30,9 +31,11 @@ import (
 // strip below removes their introducer (ESC) so they cannot
 // initiate. Stripping the introducer alone leaves the payload as
 // plain text in the buffer, which is the conservative outcome.
-var ansiEscapePattern = regexp.MustCompile(
-	`\x1b\[[0-9;?]*[a-zA-Z]|\x1b\]([^\x07\x1b]|\x1b[^\\])*(\x07|\x1b\\)`,
-)
+var ansiEscapePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(
+		`\x1b\[[0-9;?]*[a-zA-Z]|\x1b\]([^\x07\x1b]|\x1b[^\\])*(\x07|\x1b\\)`,
+	)
+})
 
 // StripANSI removes only the ANSI escape sequences from s, leaving
 // every other rune (including newlines, tabs, and Unicode control
@@ -40,7 +43,10 @@ var ansiEscapePattern = regexp.MustCompile(
 // to count visible cells in already-styled output — sanitization
 // (Block / Line) would mangle the content. Not for input rendering.
 func StripANSI(s string) string {
-	return ansiEscapePattern.ReplaceAllString(s, "")
+	if strings.IndexByte(s, '\x1b') < 0 {
+		return s
+	}
+	return ansiEscapePattern().ReplaceAllString(s, "")
 }
 
 // Block sanitizes s for multi-line terminal output. Strips ANSI
@@ -64,7 +70,9 @@ func Block(s string) string {
 	if s == "" {
 		return s
 	}
-	s = ansiEscapePattern.ReplaceAllString(s, "")
+	if strings.IndexByte(s, '\x1b') >= 0 {
+		s = ansiEscapePattern().ReplaceAllString(s, "")
+	}
 	if !strings.ContainsFunc(s, IsUnsafeTerminalRune) {
 		return s
 	}

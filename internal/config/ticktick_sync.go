@@ -2,11 +2,8 @@ package config
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
-
-var tickTickTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // TickTickSyncConfig selects a daemon-owned credential; bindings never carry it.
 type TickTickSyncConfig struct {
@@ -19,7 +16,7 @@ func NormalizeTickTickSyncConfig(c TickTickSyncConfig) (TickTickSyncConfig, erro
 	if c.TokenEnv == "" {
 		c.TokenEnv = "KATA_TICKTICK_TOKEN"
 	}
-	if !tickTickTokenEnvPattern.MatchString(c.TokenEnv) {
+	if !environmentNamePattern().MatchString(c.TokenEnv) {
 		return TickTickSyncConfig{}, fmt.Errorf("ticktick_sync.token_env must name an environment variable")
 	}
 	return c, nil

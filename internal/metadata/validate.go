@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 	"time"
 	_ "time/tzdata" // embed IANA tz database so LoadLocation works without system tzdata
 )
@@ -15,7 +16,9 @@ import (
 var ErrInvalidValue = errors.New("invalid value")
 
 // reULID matches a 26-character Crockford base32 ULID.
-var reULID = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
+var reULID = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
+})
 
 // ValidateCreateValue validates raw as a metadata value supplied at creation
 // time. Unlike Validate — which accepts a JSON null as "clear this key" — an
@@ -132,7 +135,7 @@ func validateChecklist(raw jsontext.Value) error {
 		return fmt.Errorf("%w: checklist must be an array of items: %v", ErrInvalidValue, err)
 	}
 	for i, it := range items {
-		if !reULID.MatchString(it.ID) {
+		if !reULID().MatchString(it.ID) {
 			return fmt.Errorf("%w: item[%d].id must be a 26-char ULID, got %q",
 				ErrInvalidValue, i, it.ID)
 		}

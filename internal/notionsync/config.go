@@ -8,17 +8,23 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
 	"go.kenn.io/kata/internal/db"
 )
 
-var uuidPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
-var locatorSuffixPattern = regexp.MustCompile(`(?:^|-)([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+var uuidPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+})
+
+var locatorSuffixPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|-)([0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+})
 
 func canonicalID(value string) (string, error) {
-	if !uuidPattern.MatchString(value) {
+	if !uuidPattern().MatchString(value) {
 		return "", fmt.Errorf("notion identity must be a UUID")
 	}
 	compact := strings.ToLower(strings.ReplaceAll(value, "-", ""))
@@ -53,11 +59,11 @@ func ParseDatabaseLocator(value string) (string, error) {
 	}
 	segments := strings.Split(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), "/"), "/")
 	for _, segment := range segments[:len(segments)-1] {
-		if segment == "" || segment == "." || segment == ".." || locatorSuffixPattern.MatchString(segment) {
+		if segment == "" || segment == "." || segment == ".." || locatorSuffixPattern().MatchString(segment) {
 			return "", fmt.Errorf("ambiguous Notion database URL path")
 		}
 	}
-	match := locatorSuffixPattern.FindStringSubmatch(segments[len(segments)-1])
+	match := locatorSuffixPattern().FindStringSubmatch(segments[len(segments)-1])
 	if match == nil {
 		return "", fmt.Errorf("notion database URL requires a final UUID")
 	}
