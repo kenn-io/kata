@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Follow exact-recipient attention requests with `kata inbox --watch` (polling every 5s by default, configurable down to 1s with `--interval`). Watch emits the initial backlog and changed requests as NDJSON with `--json` (including stable `issue_uid` and `project_uid`), coalesces unchanged requests and repeated warnings, surfaces oversized rows with `oversized: true` / `oversized=true`, and requires daemon API 0.43.0 or newer. See [watch an exact inbox](reference/cli.md#watch-an-exact-inbox).
 - Flag stale running cron runs with advisory `staleness` on list and show reads
   in the CLI, HTTP API, MCP, and TUI (daemon API 0.95.0). See
   [stale running runs](reference/cron.md#stale-running-runs).
