@@ -5,6 +5,10 @@
 export interface SessionResponse {
   agent: string
   session_id: string
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
   step?: string
   [key: string]: unknown
 }
