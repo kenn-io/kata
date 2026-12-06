@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -79,6 +80,12 @@ func quietHubCall(tb testing.TB, method, url, token string, body, out any) int {
 	return response.StatusCode
 }
 
+func (f *hubFront) heldRequests() int {
+	f.heldMu.Lock()
+	defer f.heldMu.Unlock()
+	return f.held
+}
+
 func (f *hubFront) peakHeldRequests() int {
 	f.heldMu.Lock()
 	defer f.heldMu.Unlock()
@@ -92,35 +99,103 @@ func (f *hubFront) resetPeakHeld() {
 }
 
 // An idle spoke bound to many projects at one hub keeps one request open
-// there when the hub takes watches, instead of one per project. The hub holds
-// each request for one second, so the request count over the window is the
-// count per hold.
+// there when the hub takes watches, instead of one per project. Peak
+// concurrency for per-project polls is measured under the hub's full hold so
+// 1-second renewal gaps between staggered watchers cannot keep one project
+// between polls for the whole window; request volume is then compared over a
+// fixed window with a 1-second hold.
 func TestQuietSpokeHoldsOneRequestAtAHubThatTakesWatches(t *testing.T) {
 	const window = 3 * time.Second
-	measure := func(t *testing.T, watches bool) (peak int, requests, watchRequests int64) {
-		h, _ := newQuietSpoke(t, watches, quietTestProjects)
-		h.holdSeconds.Store(1)
-		turns := make(chan int64, 2*quietTestProjects)
-		h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: time.Hour, OnSpokeResult: func(id int64, _ error) { turns <- id }})
+	runFirstPass := func(t *testing.T, h *hubSpokeHarness) func() {
+		t.Helper()
+		type spokeTurnResult struct {
+			id  int64
+			err error
+		}
+		turns := make(chan spokeTurnResult, 2*quietTestProjects)
+		var errMu sync.Mutex
+		var runnerErrs []error
+		stopRunner := h.startConfiguredRunner(t, &Runner{
+			DB:       h.spokeDB,
+			Interval: time.Hour,
+			OnError: func(err error) {
+				errMu.Lock()
+				runnerErrs = append(runnerErrs, err)
+				errMu.Unlock()
+			},
+			OnSpokeResult: func(id int64, err error) { turns <- spokeTurnResult{id: id, err: err} },
+		})
 		for range quietTestProjects {
 			select {
-			case <-turns:
+			case turn := <-turns:
+				require.NoErrorf(t, turn.err, "first runner pass failed for project %d", turn.id)
 			case <-time.After(30 * time.Second):
 				t.Fatal("the first runner pass did not finish")
 			}
 		}
+		var checked sync.Once
+		stop := func() {
+			stopRunner()
+			checked.Do(func() {
+				errMu.Lock()
+				defer errMu.Unlock()
+				require.Empty(t, runnerErrs, "runner reported errors while idle")
+			})
+		}
+		t.Cleanup(stop)
+		return stop
+	}
+	var pollPeak, watchPeak int
+	var pollRequests, watchRequests, watchesSent int64
+	t.Run("held poll per project", func(t *testing.T) {
+		h, _ := newQuietSpoke(t, false, quietTestProjects)
+		// Measure peak concurrency under the hub's default hold so staggered
+		// 1-second renewals cannot leave one watcher outside the proxy for the
+		// entire sample window.
+		stop := runFirstPass(t, h)
+		//nolint:kennlint // sleeptest: the 32 watchers reach the hub over real HTTP.
+		require.Eventually(t, func() bool {
+			return h.heldRequests() == quietTestProjects
+		}, 30*time.Second, 10*time.Millisecond, "without watches the spoke holds a poll per project")
+		pollPeak = h.peakHeldRequests()
+		stop()
+		//nolint:kennlint // sleeptest: wait for canceled held polls to unwind before measuring 1s holds.
+		require.Eventually(t, func() bool {
+			return h.heldRequests() == 0
+		}, 10*time.Second, 10*time.Millisecond)
+
+		h.holdSeconds.Store(1)
+		pollsBefore := h.pollsWithWait.Load()
+		stop = runFirstPass(t, h)
+		//nolint:kennlint // sleeptest: wait for every watcher to enter its 1s hold loop before sampling.
+		require.Eventually(t, func() bool {
+			return h.pollsWithWait.Load()-pollsBefore >= quietTestProjects
+		}, 30*time.Second, 10*time.Millisecond)
+		before := h.requests.Load()
+		//nolint:kennlint // sleeptest: measures the requests a quiet spoke sends over real HTTP in a fixed window.
+		time.Sleep(window)
+		pollRequests = h.requests.Load() - before
+		stop()
+	})
+	t.Run("one watch", func(t *testing.T) {
+		h, _ := newQuietSpoke(t, true, quietTestProjects)
+		h.holdSeconds.Store(1)
+		stop := runFirstPass(t, h)
+		//nolint:kennlint // sleeptest: wait for the spoke to send a held watch over real HTTP.
+		require.Eventually(t, func() bool {
+			return h.watchRequestsWithWait.Load() > 0
+		}, 30*time.Second, 10*time.Millisecond, "the spoke never asked the hub to hold a watch")
 		//nolint:kennlint // sleeptest: the watchers reach the hub over real HTTP and settle into their steady hold.
 		time.Sleep(2 * time.Second)
 		h.resetPeakHeld()
 		before, watchesBefore := h.requests.Load(), h.watchRequests.Load()
 		//nolint:kennlint // sleeptest: measures the requests a quiet spoke sends over real HTTP in a fixed window.
 		time.Sleep(window)
-		return h.peakHeldRequests(), h.requests.Load() - before, h.watchRequests.Load() - watchesBefore
-	}
-	var pollPeak, watchPeak int
-	var pollRequests, watchRequests, watchesSent int64
-	t.Run("held poll per project", func(t *testing.T) { pollPeak, pollRequests, _ = measure(t, false) })
-	t.Run("one watch", func(t *testing.T) { watchPeak, watchRequests, watchesSent = measure(t, true) })
+		watchPeak = h.peakHeldRequests()
+		watchRequests = h.requests.Load() - before
+		watchesSent = h.watchRequests.Load() - watchesBefore
+		stop()
+	})
 	t.Logf("%d projects over %s with a 1s hold: held poll per project: %d open at once, %d requests; one watch: %d open at once, %d requests",
 		quietTestProjects, window, pollPeak, pollRequests, watchPeak, watchRequests)
 	require.Equal(t, quietTestProjects, pollPeak, "without watches the spoke holds a poll per project")

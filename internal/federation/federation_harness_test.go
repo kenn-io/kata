@@ -129,6 +129,12 @@ func (h *hubSpokeHarness) newFront(tb testing.TB) *hubFront {
 	target, err := url.Parse(h.hubURL)
 	require.NoError(tb, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport := base.Clone()
+		transport.MaxIdleConnsPerHost = 64
+		proxy.Transport = transport
+		tb.Cleanup(transport.CloseIdleConnections)
+	}
 	// Stopping the runner cancels its held poll; that is not worth a log line.
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
 	f := &hubFront{}
