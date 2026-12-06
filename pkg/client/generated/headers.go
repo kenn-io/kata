@@ -71,6 +71,14 @@ type ShowCronWorkflowHeaders struct {
 	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
 }
 
+type ReplaceCronWorkflowHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+}
+
+type RestoreCronWorkflowHeaders struct {
+	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
+}
+
 type FederatedDocbankCapabilitiesHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
 }
@@ -85,14 +93,6 @@ type UploadFederatedDocbankHeaders struct {
 
 type FederatedDocbankContentHeaders struct {
 	Authorization *string `json:"Authorization,omitempty"`
-}
-
-type ReplaceCronWorkflowHeaders struct {
-	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
-}
-
-type RestoreCronWorkflowHeaders struct {
-	XKataEventFeatures *string `json:"X-Kata-Event-Features,omitempty"`
 }
 
 type PollFederationProjectEventsHeaders struct {

@@ -20,7 +20,7 @@ func CheckCronDependencies(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, postgres bool, projectID int64, definition cron.JobDefinition) error {
-	return checkCronDependencyTargets(ctx, q, projectID, definition, func(table, kind, id string) error {
+	return checkCronDependencyTargets(definition, func(table, kind, id string) error {
 		deleted, err := cronDependency(ctx, q, postgres, projectID, table, kind, id)
 		if err == nil && deleted {
 			err = fmt.Errorf("%w: tombstoned %s dependency %s", cron.ErrInvalid, kind, id)
@@ -35,7 +35,7 @@ func CheckCronDependencies(ctx context.Context, q interface {
 func checkPausedCronDependencies(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, projectID int64, definition cron.JobDefinition) error {
-	return checkCronDependencyTargets(ctx, q, projectID, definition, func(table, kind, id string) error {
+	return checkCronDependencyTargets(definition, func(table, kind, id string) error {
 		var owner int64
 		err := q.QueryRowContext(ctx, "SELECT project_id FROM "+table+" WHERE uid=$1", id).Scan(&owner)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -53,9 +53,7 @@ func checkPausedCronDependencies(ctx context.Context, q interface {
 
 // checkCronDependencyTargets selects the workflow and issues a definition
 // depends on and checks each one that is set.
-func checkCronDependencyTargets(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, projectID int64, definition cron.JobDefinition, check func(table, kind, id string) error) error {
+func checkCronDependencyTargets(definition cron.JobDefinition, check func(table, kind, id string) error) error {
 	checkSet := func(table, kind, id string) error {
 		if id == "" {
 			return nil
