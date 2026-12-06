@@ -840,6 +840,10 @@ func TestOutcomesCLIShownErrors(t *testing.T) {
 	if encoded := os.Getenv("KATA_OUTCOME_ERROR_ARGS"); encoded != "" {
 		var args []string
 		require.NoError(t, json.Unmarshal([]byte(encoded), &args))
+		// main calls os.Exit right after emitRootError; keep the subprocess alive
+		// until its background telemetry worker finishes writing transport.jsonl.
+		cliUseReportTimeout = 5 * time.Second
+		cliUseExitWait = 5 * time.Second
 		stubIsTTY(t, true)
 		transport := http.DefaultTransport
 		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
