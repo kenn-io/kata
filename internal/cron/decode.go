@@ -207,6 +207,9 @@ func CheckWorkflowSupported(workflow WorkflowDefinition) error {
 			if step.Argv != nil {
 				return invalid("argv member requires argv kind")
 			}
+			if step.Kind != "command" && step.Kind != "prompt" {
+				return invalid(fmt.Sprintf("step %d %q: unknown step kind", i+1, step.Key))
+			}
 			continue
 		}
 		if step.Command != "" || step.Prompt != "" || len(step.Argv) == 0 || step.Argv[0] == "" {

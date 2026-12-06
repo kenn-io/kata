@@ -170,7 +170,7 @@ func retainedWorkflowEvidence(kind, payload string) (bool, bool) {
 		}
 	}
 	if argv {
-		if _, err := cron.DecodeWorkflow(envelope.Definition); err != nil {
+		if err := cron.CheckWorkflowRawSteps(envelope.Definition); err != nil {
 			return false, true
 		}
 	}
