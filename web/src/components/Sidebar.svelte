@@ -319,7 +319,7 @@
 
   .kata-nav button.active,
   .project-select-button.active {
-    background: var(--selected-list-bg);
+    background: var(--selected-list-bg, var(--bg-inset));
     color: var(--text-primary);
   }
 
