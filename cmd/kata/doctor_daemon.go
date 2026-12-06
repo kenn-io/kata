@@ -300,7 +300,15 @@ func doctorFederation(h *generated.FederationConfigHealth) diagnostics.Check {
 		status = *h.LastErrorStatus
 	}
 	if h.Reconciled != h.Configured || h.Conflicted > 0 || h.Pending > 0 || strings.TrimSpace(category) != "" || status != 0 {
-		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: []string{fmt.Sprintf("configured: %d; reconciled: %d; pending: %d; conflicted: %d", h.Configured, h.Reconciled, h.Pending, h.Conflicted)}, Fix: "Inspect federation configuration and kata daemon logs on the daemon host; verify mapping and credential origins."}
+		details := []string{fmt.Sprintf("configured: %d; reconciled: %d; pending: %d; conflicted: %d", h.Configured, h.Reconciled, h.Pending, h.Conflicted)}
+		if trimmed := strings.TrimSpace(category); trimmed != "" {
+			if status != 0 {
+				details = append(details, fmt.Sprintf("last error: %s (HTTP %d)", trimmed, status))
+			} else {
+				details = append(details, "last error: "+trimmed)
+			}
+		}
+		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: details, Fix: "Inspect federation configuration and kata daemon logs on the daemon host; verify mapping and credential origins."}
 	}
 	return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Declarative federation mappings report convergence; replication and hub connectivity are not probed"}
 }

@@ -1571,6 +1571,18 @@ run the helper for every task. The provider controls approval and whether
 credentials expire. `kata federation status` shows the approval status and any
 supplied expiry without displaying credentials or helper arguments.
 
+At startup, Kata does not contact the hub for a mapping whose binding already
+matches its approved credential, so new and changed mappings are not queued
+behind connected ones. The federation runner reports a hub that later refuses
+such a project in `sync_retry`.
+
+If the helper cannot run, exits with an error, or answers with something Kata
+cannot read, the mapping stays pending with the category `provider_failed` and
+retries. While a mapping is pending or conflicted, `kata federation status`
+adds a line such as `reconciliation: pending; provider_failed; next attempt
+2026-01-01T00:15:00Z`, and the JSON output carries the same fields in
+`reconciliation`. Kata never shows the helper's output.
+
 To disconnect, run `kata federation leave spoke-project`. Kata stops local sync
 before asking the provider to release that exact connection. If the provider is
 unavailable, cleanup stays pending until you retry the command when it is

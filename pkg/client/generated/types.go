@@ -3249,6 +3249,29 @@ type FederationConfigHealth struct {
 	Reconciled        int64      `json:"reconciled"`
 }
 
+type FederationConfigReconciliationStatus struct {
+	LastAttemptAt     *time.Time `json:"last_attempt_at,omitempty"`
+	LastErrorCategory *string    `json:"last_error_category,omitempty"`
+	LastErrorStatus   *int64     `json:"last_error_status,omitempty"`
+	NextAttemptAt     *time.Time `json:"next_attempt_at,omitempty"`
+
+	// State pending: awaiting an attempt or retrying a runtime failure. conflict: incompatible configuration, credentials, local binding, or terminal provider decision.
+	State FederationConfigReconciliationStatusState `json:"state" validate:"required"`
+}
+
+func (f FederationConfigReconciliationStatus) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(f.State).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("State", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type FederationEmbeddingArtifactStatus struct {
 	Digest   string  `json:"digest" validate:"required"`
 	IssueUID string  `json:"issue_uid" validate:"required"`
@@ -3476,27 +3499,28 @@ type FederationProjectStatus struct {
 	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
 
 	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
-	LastHubErrors               []ErrorBody                  `json:"last_hub_errors,omitempty"`
-	LastPullStartedAt           *time.Time                   `json:"last_pull_started_at,omitempty"`
-	LastPullSuccessAt           *time.Time                   `json:"last_pull_success_at,omitempty"`
-	LastPushStartedAt           *time.Time                   `json:"last_push_started_at,omitempty"`
-	LastPushSuccessAt           *time.Time                   `json:"last_push_success_at,omitempty"`
-	LastResetAt                 *time.Time                   `json:"last_reset_at,omitempty"`
-	LastSuccessfulSyncAt        *time.Time                   `json:"last_successful_sync_at,omitempty"`
-	LastSyncAt                  *time.Time                   `json:"last_sync_at,omitempty"`
-	LiveClaimCount              int64                        `json:"live_claim_count"`
-	PendingClaimCount           int64                        `json:"pending_claim_count"`
-	PendingPushCount            int64                        `json:"pending_push_count"`
-	PendingPushHighWaterEventID int64                        `json:"pending_push_high_water_event_id"`
-	ProjectID                   int64                        `json:"project_id"`
-	ProjectName                 string                       `json:"project_name" validate:"required"`
-	ProjectUID                  string                       `json:"project_uid" validate:"required"`
-	ProviderStatus              *string                      `json:"provider_status,omitempty"`
-	PullCursorEventID           int64                        `json:"pull_cursor_event_id"`
-	PushCursorEventID           int64                        `json:"push_cursor_event_id"`
-	PushEnabled                 bool                         `json:"push_enabled"`
-	RecentViolationCount        int64                        `json:"recent_violation_count"`
-	RecentViolations            []FederationViolationSummary `json:"recent_violations" validate:"required"`
+	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty"`
+	LastPullStartedAt           *time.Time                            `json:"last_pull_started_at,omitempty"`
+	LastPullSuccessAt           *time.Time                            `json:"last_pull_success_at,omitempty"`
+	LastPushStartedAt           *time.Time                            `json:"last_push_started_at,omitempty"`
+	LastPushSuccessAt           *time.Time                            `json:"last_push_success_at,omitempty"`
+	LastResetAt                 *time.Time                            `json:"last_reset_at,omitempty"`
+	LastSuccessfulSyncAt        *time.Time                            `json:"last_successful_sync_at,omitempty"`
+	LastSyncAt                  *time.Time                            `json:"last_sync_at,omitempty"`
+	LiveClaimCount              int64                                 `json:"live_claim_count"`
+	PendingClaimCount           int64                                 `json:"pending_claim_count"`
+	PendingPushCount            int64                                 `json:"pending_push_count"`
+	PendingPushHighWaterEventID int64                                 `json:"pending_push_high_water_event_id"`
+	ProjectID                   int64                                 `json:"project_id"`
+	ProjectName                 string                                `json:"project_name" validate:"required"`
+	ProjectUID                  string                                `json:"project_uid" validate:"required"`
+	ProviderStatus              *string                               `json:"provider_status,omitempty"`
+	PullCursorEventID           int64                                 `json:"pull_cursor_event_id"`
+	PushCursorEventID           int64                                 `json:"push_cursor_event_id"`
+	PushEnabled                 bool                                  `json:"push_enabled"`
+	RecentViolationCount        int64                                 `json:"recent_violation_count"`
+	RecentViolations            []FederationViolationSummary          `json:"recent_violations" validate:"required"`
+	Reconciliation              *FederationConfigReconciliationStatus `json:"reconciliation,omitempty"`
 
 	// RelayCheckpointBytes Measured size in bytes of the signed relay reset checkpoint this root would build for the project now. Present only for hub projects rooted on this daemon.
 	RelayCheckpointBytes *int64 `json:"relay_checkpoint_bytes,omitempty"`
@@ -3552,6 +3576,13 @@ func (f FederationProjectStatus) Validate() error {
 		if v, ok := any(item).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append(fmt.Sprintf("RecentViolations[%d]", i), err)
+			}
+		}
+	}
+	if f.Reconciliation != nil {
+		if v, ok := any(f.Reconciliation).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Reconciliation", err)
 			}
 		}
 	}

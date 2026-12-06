@@ -64,3 +64,81 @@ func TestFederationStatusWithoutSyncRetry(t *testing.T) {
 	require.NoError(t, printFederationStatusAgent(cmd, body))
 	require.NotContains(t, agent.String(), "sync_retry")
 }
+
+func TestFederationStatusReconciliationPresentation(t *testing.T) {
+	next := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		rec      api.FederationConfigReconciliationStatus
+		human    string
+		want     []string
+		notShown []string
+	}{
+		{
+			name:  "provider failed with retry",
+			rec:   api.FederationConfigReconciliationStatus{State: "pending", LastErrorCategory: "provider_failed", NextAttemptAt: &next},
+			human: "reconciliation: pending; provider_failed; next attempt 2026-01-01T00:15:00Z",
+			want: []string{
+				"reconciliation=pending",
+				"reconciliation_error=provider_failed",
+				"reconciliation_next_attempt=2026-01-01T00:15:00Z",
+			},
+			notShown: []string{"reconciliation_status="},
+		},
+		{
+			name:  "hub unavailable with http status",
+			rec:   api.FederationConfigReconciliationStatus{State: "pending", LastErrorCategory: "hub_unavailable", LastErrorStatus: 503, NextAttemptAt: &next},
+			human: "reconciliation: pending; hub_unavailable (503); next attempt 2026-01-01T00:15:00Z",
+			want: []string{
+				"reconciliation=pending",
+				"reconciliation_error=hub_unavailable",
+				"reconciliation_status=503",
+				"reconciliation_next_attempt=2026-01-01T00:15:00Z",
+			},
+		},
+		{
+			name:  "conflict without retry",
+			rec:   api.FederationConfigReconciliationStatus{State: "conflict", LastErrorCategory: "binding_conflict"},
+			human: "reconciliation: conflict; binding_conflict",
+			want: []string{
+				"reconciliation=conflict",
+				"reconciliation_error=binding_conflict",
+			},
+			notShown: []string{"reconciliation_status=", "reconciliation_next_attempt="},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{
+				ProjectName:    "spoke-project",
+				Role:           "spoke",
+				ProviderStatus: "pending",
+				Reconciliation: &tc.rec,
+			}}}
+			var human, agent bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&human)
+			require.NoError(t, printFederationStatus(cmd, body))
+			require.Contains(t, human.String(), tc.human)
+			cmd.SetOut(&agent)
+			require.NoError(t, printFederationStatusAgent(cmd, body))
+			for _, field := range tc.want {
+				require.Contains(t, agent.String(), field)
+			}
+			for _, field := range tc.notShown {
+				require.NotContains(t, agent.String(), field)
+			}
+		})
+	}
+}
+
+func TestFederationStatusWithoutReconciliation(t *testing.T) {
+	body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke"}}}
+	var human, agent bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&human)
+	require.NoError(t, printFederationStatus(cmd, body))
+	require.NotContains(t, human.String(), "reconciliation:")
+	cmd.SetOut(&agent)
+	require.NoError(t, printFederationStatusAgent(cmd, body))
+	require.NotContains(t, agent.String(), "reconciliation")
+}
