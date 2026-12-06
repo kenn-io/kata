@@ -194,6 +194,78 @@ func checkCronRunStats(t *testing.T, store db.Storage) error {
 	return nil
 }
 
+// A skipped run has no start: it is windowed and bucketed by creation, counts
+// in by_status, and neither enters the success rate or durations nor breaks
+// the failure streak.
+func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	job, _ := nativeFederationDefinitions(t, store, project)
+	observe := func(status string, started, ended *time.Time) db.CronRunView {
+		t.Helper()
+		id, err := uid.New()
+		require.NoError(t, err)
+		result, err := store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: id, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: status, Summary: cron.Summary{Version: 1, Message: "reason: overlap"}, StartedAt: started, EndedAt: ended})
+		require.NoError(t, err)
+		return result.Run
+	}
+	// Recorded now for a decision 25 hours ago, so the decision is on another
+	// UTC date than the record: its end falls between the two failures below,
+	// while windows and buckets follow its creation.
+	decided := time.Now().UTC().Truncate(time.Second).Add(-25 * time.Hour)
+	skipped := observe("skipped", nil, &decided)
+	created := skipped.CreatedAt.UTC()
+	span := func(before time.Duration, length time.Duration) (*time.Time, *time.Time) {
+		start := created.Add(-before)
+		end := start.Add(length)
+		return &start, &end
+	}
+	start, end := span(28*time.Hour, time.Minute)
+	observe("succeeded", start, end)
+	start, end = span(26*time.Hour, 30*time.Second)
+	observe("failed", start, end)
+	start, end = span(24*time.Hour, 10*time.Second)
+	observe("failed", start, end)
+
+	rows, truncated, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-48 * time.Hour), Until: created.Add(24 * time.Hour)})
+	require.NoError(t, err)
+	require.False(t, truncated)
+	require.Len(t, rows, 4)
+	stats := cron.SummarizeRuns(rows, true, time.UTC)
+	require.Equal(t, map[string]int{"running": 0, "succeeded": 1, "failed": 2, "cancelled": 0, "unknown": 0, "skipped": 1}, stats.ByStatus)
+	require.Equal(t, 2, stats.ConsecutiveFailures, "the skipped run between the failures does not break the streak")
+	require.NotNil(t, stats.SuccessRate)
+	require.InDelta(t, 0.3333, *stats.SuccessRate, 0.00001)
+	require.NotNil(t, stats.DurationSeconds)
+	require.Equal(t, 3, stats.DurationSeconds.Count)
+	require.Equal(t, 30.0, stats.DurationSeconds.Median)
+	var bucketed, createdDay int
+	for _, bucket := range stats.Buckets {
+		bucketed += bucket.ByStatus["skipped"]
+		if bucket.Date == created.Format("2006-01-02") {
+			createdDay = bucket.ByStatus["skipped"]
+		}
+	}
+	require.Equal(t, 1, bucketed)
+	require.Equal(t, 1, createdDay, "bucketed by creation")
+
+	without, _, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-30 * time.Hour), Until: created.Add(-30 * time.Minute)})
+	require.NoError(t, err)
+	require.Len(t, without, 3)
+	require.Equal(t, map[string]int{"running": 0, "succeeded": 1, "failed": 2, "cancelled": 0, "unknown": 0, "skipped": 0}, cron.SummarizeRuns(without, false, time.UTC).ByStatus)
+
+	onlySkipped, _, err := store.CronRunStats(ctx, db.CronRunStatsQuery{ProjectID: project.ID, Since: created.Add(-time.Second), Until: created.Add(time.Second)})
+	require.NoError(t, err)
+	alone := cron.SummarizeRuns(onlySkipped, false, time.UTC)
+	require.Equal(t, 1, alone.ByStatus["skipped"])
+	require.Nil(t, alone.SuccessRate)
+	require.Nil(t, alone.DurationSeconds)
+	require.Zero(t, alone.ConsecutiveFailures)
+	require.Nil(t, alone.LastSucceededAt)
+	return nil
+}
+
 func checkIndependentRunObservations(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")

@@ -122,13 +122,16 @@ func cronTime(t *time.Time) string {
 	}
 	return t.Format("01-02 15:04")
 }
+
+// cronLast shows the newest loaded run that was not skipped: a skipped run is
+// a decision not to run, so it never stands for the last real outcome.
 func cronLast(runs []generated.CronRun, uid string, workflow bool) string {
 	for _, r := range runs {
 		ref := r.JobUID
 		if workflow {
 			ref = r.WorkflowUID
 		}
-		if deref(ref) == uid {
+		if deref(ref) == uid && r.Status != "skipped" {
 			return r.Status + " " + humanizeRelative(r.CreatedAt)
 		}
 	}
@@ -213,6 +216,9 @@ func cronScreen(m Model) (string, string, []cronLine) {
 	title := cronCount(len(lines), noun)
 	if m.cron.tab == cronRuns {
 		title = cronCount(len(lines), "loaded run") + " · newest 100"
+		if m.cron.data != nil && m.cron.data.skippedLeftOut {
+			title += " · skipped not loaded"
+		}
 	}
 	return title, format(headers), lines
 }
@@ -394,7 +400,7 @@ func cronHistory(d *cronDoc, p cronData, ref cronRef) {
 		return
 	}
 	runs := cronProjectObservations(p.runs, ref)
-	d.text(cronObservationSummary(runs), cronRef{})
+	d.text(cronObservationSummary(runs, p.skippedLeftOut), cronRef{})
 	d.section("Loaded run links · newest 100")
 	for _, r := range runs {
 		d.text(r.Status+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+deref(r.Summary.Message), cronRef{cronRuns, r.UID})
@@ -525,9 +531,13 @@ func renderCron(m Model) string {
 			empty = cronTabNames[m.cron.tab] + " unavailable: see error below"
 		case query != "":
 			empty += " match " + fmt.Sprintf("%q", query)
+		case m.cron.tab == cronRuns && m.cron.data.skippedLeftOut:
+			empty = "no runs loaded. " + cronSkippedHint
 		}
-		body = append(body, empty)
-		budget--
+		for _, line := range termtext.Wrap(sanitizeForDisplay(empty), max(m.width, 1)) {
+			body = append(body, line)
+			budget--
+		}
 	}
 	for i := start; i < end; i++ {
 		line := lines[i]

@@ -240,9 +240,9 @@ ALTER TABLE issue_token_upgrade.api_tokens DROP CONSTRAINT api_tokens_scope_shap
 ALTER TABLE issue_token_upgrade.api_tokens DROP COLUMN expires_at;
 ALTER TABLE issue_token_upgrade.api_tokens DROP COLUMN scope_root_issue_uid;
 ALTER TABLE issue_token_upgrade.api_tokens DROP COLUMN scope_project_uid;
-ALTER TABLE issue_token_upgrade.api_tokens DROP COLUMN scope_kind;
-UPDATE issue_token_upgrade.meta SET value='27' WHERE key='schema_version'`)
+ALTER TABLE issue_token_upgrade.api_tokens DROP COLUMN scope_kind`)
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "issue_token_upgrade", "27")
 
 	migrated, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
 		Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap,
@@ -291,9 +291,9 @@ func TestExpiringAssignmentsMigrationUpgradesVersion28(t *testing.T) {
 DROP INDEX assignment_expiry_upgrade.idx_issues_assignment_expires_on;
 ALTER TABLE assignment_expiry_upgrade.issues
   DROP CONSTRAINT issues_assignment_expiry_requires_owner,
-  DROP COLUMN assignment_expires_on;
-UPDATE assignment_expiry_upgrade.meta SET value='28' WHERE key='schema_version'`)
+  DROP COLUMN assignment_expires_on`)
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "assignment_expiry_upgrade", "28")
 
 	migrated, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
 		Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap,
@@ -391,9 +391,9 @@ ALTER TABLE %s.api_tokens DROP COLUMN scope_kind;
 DROP TABLE %s.external_field_states;
 DROP TABLE %s.external_field_mappings;
 DROP TABLE %s.external_root_bindings;
-ALTER TABLE %s.comments DROP COLUMN teammate;
-UPDATE %s.meta SET value='25' WHERE key='schema_version'`, schema, schema, schema, schema, schema, schema, schema, schema, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
+ALTER TABLE %s.comments DROP COLUMN teammate`, schema, schema, schema, schema, schema, schema, schema, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, schema, "25")
 }
 
 func setCommentTeammateMigrationSource(
@@ -408,9 +408,9 @@ func setCommentTeammateMigrationSource(
 ALTER TABLE %s.api_tokens DROP CONSTRAINT api_tokens_scope_shape,
   DROP COLUMN expires_at, DROP COLUMN scope_root_issue_uid,
   DROP COLUMN scope_project_uid, DROP COLUMN scope_kind;
-ALTER TABLE %s.comments DROP COLUMN teammate;
-UPDATE %s.meta SET value='26' WHERE key='schema_version'`, schema, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
+ALTER TABLE %s.comments DROP COLUMN teammate`, schema, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, schema, "26")
 }
 
 func dropExpiringAssignmentsSchema(
@@ -565,9 +565,7 @@ func TestOpenWithConfigIsolatesAndValidatesSchema(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, stale.Close())
-	_, err = admin.ExecContext(ctx,
-		`UPDATE stale_store.meta SET value='999' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "stale_store", "999")
 	_, err = pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
 		Schema:      "stale_store",
 		SchemaMode:  pgstore.SchemaModeValidate,

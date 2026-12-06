@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Record cron runs that were due but deliberately not run with the new `skipped` status, and list them with `kata cron run list --status skipped`; `--status` can be repeated to list several statuses. A skipped run is final. `kata tui` leaves skipped runs out of a job's last run (it shows — when the job has none) and keeps them from crowding out real runs on 0.92.0+ daemons. Adapters check for `cron_run_skipped_v1` in `kata cron capabilities` first; old peers refuse a project once it holds a skipped run, not only the run, so upgrade the hub first. This is schema 59: SQLite upgrades in place, and PostgreSQL needs `kata storage postgres migrate`; see the [schema 59 notes](development/postgres-migrations.md#schema-59-unchecked-cron-run-status).
 - Request and clear attention through `kata_notify`, and wait for attention or
   replies with `kata_wait` in MCP. See [attention requests and waits](reference/mcp.md#attention-requests-and-waits).
 - Summarize retained cron runs by status, duration, and day with CLI, HTTP, and MCP statistics (daemon API 0.89.0). See [cron statistics](reference/cron.md#run-statistics).

@@ -38,6 +38,7 @@ type Client struct {
 	mu                     sync.RWMutex
 	telemetry              *telemetryGate
 	telemetryTarget        string
+	apiVersion             string // daemon API version, learned once per connection
 }
 
 type suppressIssueActionTelemetryKey struct{}
@@ -1302,6 +1303,7 @@ func (c *Client) setHTTPClient(hc *http.Client) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.hc = hc
+	c.apiVersion = ""
 }
 
 func (c *Client) setLocalHTTPClientRefresh(fn func(context.Context) (*http.Client, error)) {

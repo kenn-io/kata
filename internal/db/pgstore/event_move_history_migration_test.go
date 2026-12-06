@@ -47,8 +47,7 @@ func TestEventMoveHistoryIndexMigrationUpgradesVersion34(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	dropEventMoveHistoryIndex(ctx, t, admin, schema)
 	dropLaterMigrationIndexes(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE move_history_upgrade.meta SET value='34' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "move_history_upgrade", "34")
 	var owner string
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT current_user`).Scan(&owner))
 	_, err = pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaOwner: owner, SchemaMode: pgstore.SchemaModeValidate})

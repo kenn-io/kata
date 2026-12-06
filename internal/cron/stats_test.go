@@ -31,13 +31,14 @@ func TestSummarizeRuns(t *testing.T) {
 	require.Nil(t, got.Buckets[1].MedianDurationSeconds)
 	require.Equal(t, map[string]int{"running": 1, "failed": 2}, got.Buckets[0].ByStatus)
 	empty := SummarizeRuns(nil, false, loc)
+	require.Equal(t, map[string]int{"running": 0, "succeeded": 0, "failed": 0, "cancelled": 0, "unknown": 0, "skipped": 0}, empty.ByStatus)
 	require.Nil(t, empty.DurationSeconds)
 	require.Nil(t, empty.Buckets)
 }
 
 // Every status contributes to counts; only success and failure enter the rate.
 func TestSummarizeRunsStatusMixes(t *testing.T) {
-	statuses := []string{"running", "succeeded", "failed", "cancelled", "unknown"}
+	statuses := []string{"running", "succeeded", "failed", "cancelled", "unknown", "skipped"}
 	instant := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for mask := 0; mask < 1<<len(statuses); mask++ {
 		var rows []RunStatRow
@@ -65,6 +66,32 @@ func TestSummarizeRunsStatusMixes(t *testing.T) {
 			require.Equal(t, 0.5, *got.SuccessRate)
 		}
 	}
+}
+
+// A skipped run has no start: it counts by creation but is not a finished run.
+func TestSummarizeRunsSkippedIsNotFinished(t *testing.T) {
+	day := func(d, h int) time.Time { return time.Date(2026, 1, d, h, 0, 0, 0, time.UTC) }
+	earlyStart, earlyEnd := day(1, 22), day(1, 22).Add(10*time.Second)
+	lateStart, lateEnd := day(2, 2), day(2, 2).Add(10*time.Second)
+	decided := day(1, 23)
+	rows := []RunStatRow{
+		{Status: "failed", CreatedAt: day(2, 5), StartedAt: &lateStart, EndedAt: &lateEnd},
+		{Status: "skipped", CreatedAt: day(2, 4), EndedAt: &decided},
+		{Status: "failed", CreatedAt: day(1, 22), StartedAt: &earlyStart, EndedAt: &earlyEnd},
+	}
+	got := SummarizeRuns(rows, true, time.UTC)
+	require.Equal(t, 1, got.ByStatus["skipped"])
+	require.Equal(t, 2, got.ConsecutiveFailures, "the skipped decision between the failures does not break the streak")
+	require.Equal(t, 0.0, *got.SuccessRate)
+	require.Equal(t, 2, got.DurationSeconds.Count)
+	byDate := map[string]map[string]int{}
+	for _, b := range got.Buckets {
+		byDate[b.Date] = b.ByStatus
+	}
+	require.Equal(t, map[string]map[string]int{
+		"2026-01-01": {"failed": 1},
+		"2026-01-02": {"failed": 1, "skipped": 1},
+	}, byDate, "a skipped run counts on its creation date, not its decision date")
 }
 
 func TestSummarizeRunsNearestRank(t *testing.T) {

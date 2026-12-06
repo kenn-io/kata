@@ -853,7 +853,7 @@ CREATE TABLE cron_runs (
   actor TEXT NOT NULL CHECK (length(trim(actor)) > 0 AND octet_length(actor) <= 256),
   teammate TEXT CHECK (teammate IS NULL OR (length(trim(teammate)) > 0 AND octet_length(teammate) <= 256)),
   executor_label TEXT CHECK (executor_label IS NULL OR (length(trim(executor_label)) > 0 AND octet_length(executor_label) <= 256)),
-  status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','cancelled','unknown')),
+  status TEXT NOT NULL,
   summary_json TEXT NOT NULL DEFAULT '{"version":1}' CHECK (COALESCE((octet_length(summary_json) <= 65536 AND jsonb_typeof(summary_json::jsonb) = 'object' AND (summary_json::jsonb -> 'version')::text = '1' AND (summary_json::jsonb->'input_tokens' IS NULL OR ((summary_json::jsonb->'input_tokens')::text ~ '^[0-9]+$')) AND (summary_json::jsonb->'output_tokens' IS NULL OR ((summary_json::jsonb->'output_tokens')::text ~ '^[0-9]+$'))), FALSE)),
   revision BIGINT NOT NULL DEFAULT 1 CHECK (revision >= 1),
   created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"000Z"') CHECK (created_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9}Z$'),
@@ -866,6 +866,7 @@ CREATE TABLE cron_runs (
 );
 CREATE INDEX idx_cron_runs_project_time ON cron_runs(project_id,created_at,uid);
 CREATE INDEX idx_cron_runs_job_time ON cron_runs(project_id,job_uid,created_at,uid);
+CREATE INDEX idx_cron_runs_project_skipped ON cron_runs(project_id) WHERE status='skipped';
 CREATE INDEX idx_events_project_cron ON events(project_id) WHERE type LIKE 'cron.%';
 CREATE INDEX idx_events_cron_run_uid ON events(project_id, type, (payload::jsonb->>'uid')) WHERE type LIKE 'cron.%';
 

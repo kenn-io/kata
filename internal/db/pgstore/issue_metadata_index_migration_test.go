@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -23,6 +24,38 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.pending_claim_requests DROP COLUMN IF EXISTS accepted_upstream`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 	_, err = admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_issues_metadata`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+}
+
+// stampSchemaVersion marks schema as at version. Below 59 it first returns
+// cron_runs to its shape before schema 59 (the status constraint a fresh schema no
+// longer has, and no skipped-run index), so a fixture cannot leave a newer
+// shape behind an older stamp. Every fixture that downgrades a schema stamps
+// through here. The cron_runs step is skipped when the table is gone.
+func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
+	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 59 {
+		restoreCronRunsBefore59(ctx, t, admin, schema)
+	}
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`UPDATE %s.meta SET value=$1 WHERE key='schema_version'`, schema), version) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+}
+
+func restoreCronRunsBefore59(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+	t.Helper()
+	var present bool
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT to_regclass(quote_ident($1)||'.cron_runs') IS NOT NULL`, schema).Scan(&present))
+	if !present {
+		return
+	}
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %s.idx_cron_runs_project_skipped`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+	var checked bool
+	require.NoError(t, admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid=(quote_ident($1)||'.cron_runs')::regclass AND conname='cron_runs_status_check')`, schema).Scan(&checked))
+	if checked {
+		return
+	}
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s.cron_runs ADD CONSTRAINT cron_runs_status_check CHECK (status IN ('running','succeeded','failed','cancelled','unknown'))`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 
@@ -73,8 +106,7 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	rewindSchema55(ctx, t, admin, schema)
-	_, err = admin.ExecContext(ctx, `UPDATE issue_metadata_index_upgrade.meta SET value='55' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "issue_metadata_index_upgrade", "55")
 
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)

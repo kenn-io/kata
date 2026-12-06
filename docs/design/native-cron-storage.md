@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-08
+last_edited: 2026-12-04
 ---
 
 # Dormant native cron storage
@@ -23,7 +23,9 @@ includes the attributed actor, optional teammate and executor label, and
 server-created time. These fields remain immutable.
 
 Reported status, bounded summary and start/end timestamps are mutable evidence.
-Supported statuses are running, succeeded, failed, cancelled and unknown.
+Supported statuses are running, succeeded, failed, cancelled, skipped and unknown.
+A skipped run is final: it is created fresh with revision 0, an existing run never
+becomes skipped, and a skipped run never changes status.
 An exact canonical same-UID retry returns the current row without another
 revision or event, including with a stale expected revision. Changed evidence
 uses ordinary revision CAS; changed identity conflicts. Summary version 1 allows

@@ -5464,6 +5464,7 @@ components:
             - failed
             - cancelled
             - unknown
+            - skipped
           type: string
         summary:
           $ref: "#/components/schemas/Summary"
@@ -8155,7 +8156,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.91.0
+  version: 0.92.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -10202,6 +10203,23 @@ paths:
           name: job_uid
           schema:
             type: string
+        - description: List only runs with any of these statuses; repeat the parameter for several
+          explode: true
+          in: query
+          name: status
+          schema:
+            description: List only runs with any of these statuses; repeat the parameter for several
+            items:
+              enum:
+                - running
+                - succeeded
+                - failed
+                - cancelled
+                - unknown
+                - skipped
+              type: string
+            maxItems: 6
+            type: array
         - explode: false
           in: query
           name: limit

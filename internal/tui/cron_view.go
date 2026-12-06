@@ -48,6 +48,7 @@ type cronData struct {
 	jobsErr                           error
 	workflowsErr                      error
 	runsErr                           error
+	skippedLeftOut                    bool
 }
 type cronLoadedMsg cronData
 
@@ -115,7 +116,8 @@ func (m Model) fetchCron() tea.Cmd {
 		jobs, err := cronRead(reader.ListCronJobs, id)
 		data.jobs, data.passovers, data.jobsErr = jobs.Jobs, jobs.Passovers, err
 		data.workflows, data.workflowsErr = cronRead(reader.ListCronWorkflows, id)
-		data.runs, data.runsErr = cronRead(reader.ListCronRuns, id)
+		list, err := cronRead(reader.ListCronRuns, id)
+		data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
 		switch {
 		case data.jobsErr != nil:
 			// Without jobs no parent is known; show previews as unavailable and

@@ -78,7 +78,7 @@ func durationStats(values []float64) *DurationStats {
 
 // SummarizeRuns computes statistics from rows ordered newest first without reading a clock.
 func SummarizeRuns(rows []RunStatRow, day bool, loc *time.Location) RunStatistics {
-	out := RunStatistics{Scanned: len(rows), ByStatus: map[string]int{"running": 0, "succeeded": 0, "failed": 0, "cancelled": 0, "unknown": 0}}
+	out := RunStatistics{Scanned: len(rows), ByStatus: map[string]int{"running": 0, "succeeded": 0, "failed": 0, "cancelled": 0, "unknown": 0, "skipped": 0}}
 	var durations []float64
 	byDay := map[string]int{}
 	daily := make([][]float64, 0)
