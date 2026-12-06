@@ -152,6 +152,10 @@ func rejectWorkflowArgvMember(input []byte) error {
 			if _, exists := step["argv"]; exists {
 				return invalid("argv member requires argv kind")
 			}
+		} else if _, exists := step["argv"]; exists {
+			if err := CheckWorkflowStepJSON(raw); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

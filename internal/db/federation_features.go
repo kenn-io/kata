@@ -457,6 +457,9 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 	var err error
 	out.RequiredFeatures, err = ProjectRequiredEventFeatures(ctx, tx, project.UID)
 	if err != nil {
+		if errors.Is(err, ErrHeldWorkflowEvidence) {
+			return out, fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+		}
 		return out, err
 	}
 	if err = RequireEventFeatures(in.Features, out.RequiredFeatures); err != nil {
