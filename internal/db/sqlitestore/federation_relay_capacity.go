@@ -209,6 +209,32 @@ func (d *Store) relayCheckpointRecordsTx(ctx context.Context, tx *sql.Tx, projec
 	return records, err
 }
 
+// relayOmittedIssueClocksTx finds the issue events a checkpoint of this
+// project leaves out because they point into another project.
+func relayOmittedIssueClocksTx(ctx context.Context, tx *sql.Tx, projectID int64) (db.RelayOmittedIssueClocks, error) {
+	omitted := db.RelayOmittedIssueClocks{}
+	ownIssues := make(map[string]bool)
+	for after := int64(0); ; {
+		events, err := relayCheckpointEventPageTx(ctx, tx, projectID, after)
+		if err != nil {
+			return nil, err
+		}
+		if len(events) == 0 {
+			return omitted, nil
+		}
+		for _, event := range events {
+			crossing, err := relayEventCrossesProjectCachedTx(ctx, tx, projectID, db.RemoteEventFromStored(event), ownIssues)
+			if err != nil {
+				return nil, err
+			}
+			if crossing {
+				omitted.Add(event)
+			}
+		}
+		after = events[len(events)-1].ID
+	}
+}
+
 // relayCheckpointEventPageTx reads one page of portable events after an id.
 // Pages are closed before the records are encoded, so the per-event boundary
 // checks never run against an open cursor.

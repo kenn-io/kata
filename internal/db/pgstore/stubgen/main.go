@@ -113,6 +113,8 @@ var alreadyImplemented = map[string]bool{
 	"CreateRelayEnrollment":    true, // native relay storage
 	"ExportRelayState":         true, // native relay storage
 	"PendingRelayDeliveries":   true, // native relay storage
+	"RelayAcknowledgedThrough": true, // native relay storage
+	"RewindRelayDeliveries":    true, // native relay storage
 	"SetRelayBindingConfig":    true, // native relay storage
 	"RotateRootAuthority":      true, // federation_root_rotation.go
 	"RootKeyTransitions":       true, // federation_root_rotation.go

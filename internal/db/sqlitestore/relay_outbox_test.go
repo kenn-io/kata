@@ -40,6 +40,13 @@ func TestSignedRelayResetCommitments(t *testing.T) {
 	dbtest.RunSignedRelayResetCommitments(t, store)
 }
 
+func TestRelayResetRecoveryDelivery(t *testing.T) {
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	dbtest.RunRelayResetRecoveryDelivery(t, store)
+}
+
 func TestCreateRelayResetAfterCompaction(t *testing.T) {
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 	require.NoError(t, err)

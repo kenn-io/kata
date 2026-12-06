@@ -681,6 +681,9 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	if err != nil {
 		return db.LeaveFederationResult{}, err
 	}
+	if err := db.ClearDisplacedRelayReceipts(ctx, tx, uid); err != nil {
+		return db.LeaveFederationResult{}, err
+	}
 	if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, uid); err != nil {
 		return db.LeaveFederationResult{}, fmt.Errorf("clear former project identity dependencies: %w", err)
 	}
@@ -1160,14 +1163,24 @@ func (d *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, fmt.Errorf("marshal federation enable payload: %w", err)
 	}
-	enableEvent, err := d.insertEventTx(ctx, tx, eventInsert{
+	enable := eventInsert{
 		ProjectID:   project.ID,
 		ProjectUID:  project.UID,
 		ProjectName: project.Name,
 		Type:        "project.federation_enabled",
 		Actor:       actor,
 		Payload:     string(enablePayload),
-	})
+	}
+	if db.RelayStateCapture(ctx) {
+		clock, ok, err := db.RelayCaptureProjectClock(ctx, tx, project.ID)
+		if err != nil {
+			return db.Event{}, err
+		}
+		if ok {
+			enable.HLC = &clock
+		}
+	}
+	enableEvent, err := d.insertEventTx(ctx, tx, enable)
 	if err != nil {
 		return db.Event{}, err
 	}
@@ -1181,7 +1194,19 @@ func (d *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, err
 	}
+	var omitted db.RelayOmittedIssueClocks
+	if db.RelayStateCapture(ctx) {
+		if omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID); err != nil {
+			return db.Event{}, err
+		}
+	}
 	for _, issue := range issues {
+		issueClock := boundary
+		if db.RelayStateCapture(ctx) {
+			if issueClock, err = db.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
+				return db.Event{}, err
+			}
+		}
 		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.Event{}, err
@@ -1196,7 +1221,7 @@ func (d *Store) insertFederationBaselineEventsTx(
 			Type:        "issue.snapshot",
 			Actor:       actor,
 			Payload:     payload,
-			HLC:         &boundary,
+			HLC:         &issueClock,
 			CreatedAt:   baselineCreatedAt,
 		}); err != nil {
 			return db.Event{}, err

@@ -3,12 +3,67 @@ package db
 import (
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"time"
 
 	"go.kenn.io/kata/internal/uid"
 )
+
+// A root checkpoint's current-state records summarize history the root still
+// holds. A root only loses history from the front: adopting a hub identity
+// replaces earlier events with a baseline, and purges remove whole issues. So
+// a record is dated at the start of the history it summarizes, not after its
+// latest event. Retained events then replay over it, and an edit a relay
+// resends after a root restore keeps its own place in clock order. A checkpoint
+// also leaves out events that point into another project; a record is never
+// dated before those, because nothing would replay them over it.
+
+// RelayCaptureProjectClock dates checkpoint project records at the project's
+// earliest retained project-level event. It reports false when there is none.
+func RelayCaptureProjectClock(ctx context.Context, tx Transaction, projectID int64) (EventHLCTimestamp, bool, error) {
+	var clock EventHLCTimestamp
+	err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events WHERE project_id=$1 AND issue_uid IS NULL ORDER BY hlc_physical_ms, hlc_counter LIMIT 1`, projectID).Scan(&clock.PhysicalMS, &clock.Counter)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EventHLCTimestamp{}, false, nil
+	}
+	return clock, err == nil, err
+}
+
+// RelayOmittedIssueClocks records, per issue, the clock of the latest event a
+// checkpoint leaves out of its history.
+type RelayOmittedIssueClocks map[string]EventHLCTimestamp
+
+// Add records an omitted event.
+func (o RelayOmittedIssueClocks) Add(event Event) {
+	if event.IssueUID == nil {
+		return
+	}
+	clock := EventHLCTimestamp{PhysicalMS: event.HLCPhysicalMS, Counter: event.HLCCounter}
+	if latest, ok := o[*event.IssueUID]; !ok || CompareEventHLC(clock, latest) > 0 {
+		o[*event.IssueUID] = clock
+	}
+}
+
+// RelayCaptureIssueClock dates a checkpoint issue snapshot at the issue's
+// earliest retained event, or at its latest omitted event when that is later.
+// An issue without retained events falls back to its last update, the time of
+// its newest saved value.
+func RelayCaptureIssueClock(ctx context.Context, tx Transaction, projectID int64, issue Issue, omitted RelayOmittedIssueClocks) (EventHLCTimestamp, error) {
+	var clock EventHLCTimestamp
+	err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events WHERE project_id=$1 AND issue_uid=$2 ORDER BY hlc_physical_ms, hlc_counter LIMIT 1`, projectID, issue.UID).Scan(&clock.PhysicalMS, &clock.Counter)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EventHLCTimestamp{PhysicalMS: issue.UpdatedAt.UnixMilli()}, nil
+	}
+	if err != nil {
+		return EventHLCTimestamp{}, err
+	}
+	if latest, ok := omitted[issue.UID]; ok && CompareEventHLC(latest, clock) > 0 {
+		return latest, nil
+	}
+	return clock, nil
+}
 
 // RelayCheckpointStateEvent is one current-state record checkpoint creation
 // writes into the project's history at the capture boundary's clock.
@@ -63,6 +118,9 @@ type relayResetCreate struct {
 // remains live. A relay that is not the root forwards its installed
 // checkpoint instead.
 func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, signer RootAttributionSigner) (RelayResetCheckpoint, error) {
+	requestedEpoch := RelayRequestedEpoch(ctx)
+	// A reset prepares the requested epoch; grant lookup must not activate it.
+	ctx = WithRelayRequestedEpoch(ctx, 0)
 	grant, err := p.Backend.RelayGrant(ctx, bindingUID, "pull")
 	if err != nil {
 		return RelayResetCheckpoint{}, err
@@ -94,14 +152,14 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		if err != nil {
 			return RelayResetCheckpoint{}, err
 		}
-		if !refresh {
+		if !refresh && (requestedEpoch != grant.RelayResetEpoch+1 || result.Translation.Authority.Epoch != grant.RelayResetEpoch || pin.AuthorityUID != p.InstanceUID) {
 			return p.AuthorizeCheckpointDownload(ctx, bindingUID, result)
 		}
 	}
 	if pin.AuthorityUID == p.InstanceUID {
 		// An authoritative root can snapshot its current state and carry
 		// every retained delivery into the activated checkpoint epoch.
-		return p.captureRootCheckpoint(ctx, create, signer)
+		return p.captureRootCheckpoint(ctx, create, signer, requestedEpoch)
 	}
 	// A relay hop forwards only what the root already owns. The same per-row
 	// rule as installation applies, whether this is the first forward or a
@@ -164,9 +222,10 @@ func (p RelayResetProtocol) retainedCheckpoint(ctx context.Context, create relay
 
 // captureRootCheckpoint writes the current-state records, serializes the
 // project's portable history and signs the checkpoint for the enrollment.
-func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create relayResetCreate, signer RootAttributionSigner) (RelayResetCheckpoint, error) {
+func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create relayResetCreate, signer RootAttributionSigner, requestedEpoch int64) (RelayResetCheckpoint, error) {
 	grant, project, pin := create.grant, create.project, create.pin
-	// Existing baseline events advance the same durable HLC as later root writes.
+	// Captured records take the clock where their retained history starts
+	// (see RelayCaptureIssueClock), so resent relay edits still order by clock.
 	// Snapshot labels remain state; only the original signed creation references
 	// below confer creator verification. Captured records do not create echo work.
 	capture := WithRelayStateCapture(ctx)
@@ -252,8 +311,12 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	if err != nil {
 		return RelayResetCheckpoint{}, err
 	}
-	if err := p.Backend.PutMeta(ctx, RelayResetSupersededMetadataKey(project.UID, create.bindingUID), string(raw)); err != nil {
-		return RelayResetCheckpoint{}, err
+	// A peer already in this epoch will not install this checkpoint, so its
+	// outstanding deliveries must follow activation instead of being hidden.
+	if requestedEpoch != newEpoch {
+		if err := p.Backend.PutMeta(ctx, RelayResetSupersededMetadataKey(project.UID, create.bindingUID), string(raw)); err != nil {
+			return RelayResetCheckpoint{}, err
+		}
 	}
 	grant.RelayResetEpoch = newEpoch
 	if err := p.Backend.SeedRelayArtifactManifests(ctx, grant, project.UID); err != nil {
