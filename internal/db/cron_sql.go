@@ -440,28 +440,34 @@ func (a CronSQL) checkCronPutDependencies(ctx context.Context, tx *sql.Tx, req c
 		}
 	}
 	if req.job && !req.deleted {
-		// Existing native progress and ownership were checked above. Pausing
-		// retains same-project tombstones; native resume retains its gated
-		// parent, while adapter resume requires live dependencies.
-		if current.DeletedAt == nil && len(current.document) > 0 {
-			definition := req.definition.(cron.JobDefinition)
-			enabledChanged := old.Enabled != definition.Enabled
-			old.Enabled = definition.Enabled
-			if enabledChanged && reflect.DeepEqual(old, definition) {
-				if cron.IsRecurringIssueJob(definition) {
-					return nil
-				}
-				if !definition.Enabled {
-					return checkPausedCronDependencies(ctx, tx, req.projectID, definition)
-				}
-			}
-		}
-		return CheckCronDependencies(ctx, tx, a.Postgres, req.projectID, req.definition.(cron.JobDefinition))
+		return a.checkCronJobDependenciesTx(ctx, tx, req.projectID, current, old, req.definition.(cron.JobDefinition))
 	}
 	if !req.job && req.deleted && current.DeletedAt == nil {
 		return checkWorkflowUnused(ctx, tx, a.Postgres, req.projectID, req.id)
 	}
 	return nil
+}
+
+// checkCronJobDependenciesTx applies the same dependency rules for writes and
+// preflight validation using non-locking reads: existing native progress and
+// ownership are checked before this call, pausing retains same-project
+// tombstones, native enable/disable-only changes retain their gated parent,
+// and all other writes require live supported dependencies.
+func (a CronSQL) checkCronJobDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64, current cronRow, old, definition cron.JobDefinition) error {
+	if current.DeletedAt == nil && len(current.document) > 0 {
+		enabledChanged := old.Enabled != definition.Enabled
+		previous := old
+		previous.Enabled = definition.Enabled
+		if enabledChanged && reflect.DeepEqual(previous, definition) {
+			if cron.IsRecurringIssueJob(definition) {
+				return nil
+			}
+			if !definition.Enabled {
+				return checkPausedCronDependencies(ctx, tx, projectID, definition)
+			}
+		}
+	}
+	return CheckCronDependencies(ctx, tx, a.Postgres, projectID, definition)
 }
 
 func cronPutOperation(req cronPutRequest, current cronRow, fresh bool) string {

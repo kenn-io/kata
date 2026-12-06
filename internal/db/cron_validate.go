@@ -171,7 +171,7 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 				}
 			}
 		}
-		if err := CheckCronDependencies(ctx, tx, a.Postgres, in.ProjectID, definition); err != nil {
+		if err := a.checkCronJobDependenciesTx(ctx, tx, in.ProjectID, current, old, definition); err != nil {
 			return fail("dependencies", err)
 		}
 		if err := a.checkCronJobInputsTx(ctx, tx, in.ProjectID, out.Name, current, fresh, old, definition); err != nil {

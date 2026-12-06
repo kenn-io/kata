@@ -397,6 +397,104 @@ func checkCronValidateDependencies(t *testing.T, s db.Storage) error {
 			}
 		}
 	}
+
+	// Soft-deleted dependencies match save semantics: native jobs permit
+	// enable/disable-only changes, adapter jobs permit pause-only changes,
+	// and ordinary edits (or adapter resume) still require live dependencies.
+	nativeParent, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Recurring parent", Author: "operator"})
+	require.NoError(t, err)
+	nativeDef := cron.JobDefinition{
+		Version: 1, Kind: "job", Enabled: true,
+		Trigger: cron.Trigger{Kind: "interval", IntervalSeconds: 60},
+		Action:  cron.Action{Kind: "notify", Recipient: "current-owner-or-author"},
+		Issue:   &cron.IssuePolicy{Kind: "per-run", ParentUID: nativeParent.UID, Title: "Review"},
+		Overlap: "allow", Catchup: "latest",
+	}
+	nativeJob, _, err := s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "Native", Actor: "operator", Definition: nativeDef})
+	require.NoError(t, err)
+	_, _, _, err = s.SoftDeleteIssue(ctx, nativeParent.ID, "operator", "")
+	require.NoError(t, err)
+
+	// Native ordinary edit fails both validate and save.
+	nativeEdited := nativeDef
+	nativeEdited.Issue = &cron.IssuePolicy{Kind: "per-run", ParentUID: nativeParent.UID, Title: "Edited"}
+	rawEdited, err := json.Marshal(nativeEdited)
+	require.NoError(t, err)
+	out, err := s.ValidateCronJob(ctx, db.CronValidationInput{ProjectID: project.ID, UID: nativeJob.UID, ExpectedEventUID: nativeJob.DefinitionEventUID, Name: nativeJob.Name, Raw: rawEdited, From: time.Now().UTC(), Count: 1})
+	require.NoError(t, err)
+	require.False(t, out.Valid)
+	require.Equal(t, "dependencies", out.Errors[0].Stage)
+	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, UID: nativeJob.UID, ExpectedEventUID: nativeJob.DefinitionEventUID, Name: nativeJob.Name, Actor: "operator", Definition: nativeEdited})
+	require.EqualError(t, err, out.Errors[0].Message)
+
+	// Native disable-only succeeds on both validate and save.
+	nativePaused := nativeDef
+	nativePaused.Enabled = false
+	rawPaused, err := json.Marshal(nativePaused)
+	require.NoError(t, err)
+	out, err = s.ValidateCronJob(ctx, db.CronValidationInput{ProjectID: project.ID, UID: nativeJob.UID, ExpectedEventUID: nativeJob.DefinitionEventUID, Name: nativeJob.Name, Raw: rawPaused, From: time.Now().UTC(), Count: 1})
+	require.NoError(t, err)
+	require.True(t, out.Valid, "%+v", out.Errors)
+	nativeJob, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, UID: nativeJob.UID, ExpectedEventUID: nativeJob.DefinitionEventUID, Name: nativeJob.Name, Actor: "operator", Definition: nativePaused})
+	require.NoError(t, err)
+
+	// Native enable-only succeeds on both validate and save.
+	rawResumed, err := json.Marshal(nativeDef)
+	require.NoError(t, err)
+	out, err = s.ValidateCronJob(ctx, db.CronValidationInput{ProjectID: project.ID, UID: nativeJob.UID, ExpectedEventUID: nativeJob.DefinitionEventUID, Name: nativeJob.Name, Raw: rawResumed, From: time.Now().UTC(), Count: 1})
+	require.NoError(t, err)
+	require.True(t, out.Valid, "%+v", out.Errors)
+	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, UID: nativeJob.UID, ExpectedEventUID: nativeJob.DefinitionEventUID, Name: nativeJob.Name, Actor: "operator", Definition: nativeDef})
+	require.NoError(t, err)
+
+	// Adapter job targeting an existing issue that is later soft-deleted.
+	adapterTarget, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Adapter target", Author: "operator"})
+	require.NoError(t, err)
+	adapterDef := cron.JobDefinition{
+		Version: 1, Kind: "job", Enabled: true,
+		Trigger: cron.Trigger{Kind: "manual"},
+		Action:  cron.Action{Kind: "execute", Prompt: "Review"},
+		Issue:   &cron.IssuePolicy{Kind: "existing", UID: adapterTarget.UID},
+		Overlap: "forbid", Catchup: "latest",
+	}
+	adapterJob, _, err := s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "AdapterExisting", Actor: "operator", Definition: adapterDef})
+	require.NoError(t, err)
+	_, _, _, err = s.SoftDeleteIssue(ctx, adapterTarget.ID, "operator", "")
+	require.NoError(t, err)
+
+	// Adapter edit while disabling fails both validate and save.
+	adapterEdited := adapterDef
+	adapterEdited.Enabled = false
+	adapterEdited.Action.Prompt = "Changed"
+	rawAdapterEdited, err := json.Marshal(adapterEdited)
+	require.NoError(t, err)
+	out, err = s.ValidateCronJob(ctx, db.CronValidationInput{ProjectID: project.ID, UID: adapterJob.UID, ExpectedEventUID: adapterJob.DefinitionEventUID, Name: adapterJob.Name, Raw: rawAdapterEdited, From: time.Now().UTC(), Count: 1})
+	require.NoError(t, err)
+	require.False(t, out.Valid)
+	require.Equal(t, "dependencies", out.Errors[0].Stage)
+	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, UID: adapterJob.UID, ExpectedEventUID: adapterJob.DefinitionEventUID, Name: adapterJob.Name, Actor: "operator", Definition: adapterEdited})
+	require.EqualError(t, err, out.Errors[0].Message)
+
+	// Adapter pause-only succeeds on both validate and save.
+	adapterPaused := adapterDef
+	adapterPaused.Enabled = false
+	rawAdapterPaused, err := json.Marshal(adapterPaused)
+	require.NoError(t, err)
+	out, err = s.ValidateCronJob(ctx, db.CronValidationInput{ProjectID: project.ID, UID: adapterJob.UID, ExpectedEventUID: adapterJob.DefinitionEventUID, Name: adapterJob.Name, Raw: rawAdapterPaused, From: time.Now().UTC(), Count: 1})
+	require.NoError(t, err)
+	require.True(t, out.Valid, "%+v", out.Errors)
+	adapterJob, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, UID: adapterJob.UID, ExpectedEventUID: adapterJob.DefinitionEventUID, Name: adapterJob.Name, Actor: "operator", Definition: adapterPaused})
+	require.NoError(t, err)
+
+	// Adapter resume fails both validate and save while target is soft-deleted.
+	rawAdapterResumed, err := json.Marshal(adapterDef)
+	require.NoError(t, err)
+	out, err = s.ValidateCronJob(ctx, db.CronValidationInput{ProjectID: project.ID, UID: adapterJob.UID, ExpectedEventUID: adapterJob.DefinitionEventUID, Name: adapterJob.Name, Raw: rawAdapterResumed, From: time.Now().UTC(), Count: 1})
+	require.NoError(t, err)
+	require.False(t, out.Valid)
+	require.Equal(t, "dependencies", out.Errors[0].Stage)
+	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, UID: adapterJob.UID, ExpectedEventUID: adapterJob.DefinitionEventUID, Name: adapterJob.Name, Actor: "operator", Definition: adapterDef})
+	require.EqualError(t, err, out.Errors[0].Message)
 	return nil
 }
 
