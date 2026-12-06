@@ -28,6 +28,7 @@
     deriveKataAreas,
     defaultKataTaskSearchFilters,
     projectKataWorkspaceView,
+    type KataCurrentView,
   } from '../lib/kata/authority'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
@@ -351,6 +352,11 @@
       today,
     }),
   )
+  let collectionView = $derived<KataCurrentView>({
+    name: currentView.view,
+    groups: currentView.groups,
+    fetched_at: currentView.fetched_at,
+  })
   let pendingQuery = $state('')
   let countedQuery = $state('')
   function submitSearch(query: string): void {
@@ -1238,11 +1244,7 @@
         now={connectionNow}
         resultsKey={JSON.stringify([route.projectUID ?? null, route.filters])}
         {navigationGeneration}
-        currentView={{
-          name: currentView.view,
-          groups: currentView.groups,
-          fetched_at: currentView.fetched_at,
-        }}
+        currentView={collectionView}
         issueCatalog={projection.issues}
         scopeLabel={scopeLabel()}
         scopedProjectName={selectedProject?.name ?? null}

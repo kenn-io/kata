@@ -30,6 +30,10 @@ export function toggleKataTaskSort(current: KataTaskSort, key: KataTaskSortKey):
   return { key, direction: KATA_TASK_NATURAL_DIRECTION[key] }
 }
 
+const defaultCollator = new Intl.Collator()
+const baseCollator = new Intl.Collator(undefined, { sensitivity: 'base' })
+const numericCollator = new Intl.Collator(undefined, { numeric: true })
+
 export function sortKataTasks(
   issues: readonly KataTaskSummary[],
   sort: KataTaskSort,
@@ -37,7 +41,20 @@ export function sortKataTasks(
   dateOf: (issue: KataTaskSummary) => string | undefined = deadlineDate,
 ): KataTaskSummary[] {
   const dueDate = dueDateLookup(childrenOf, dateOf)
-  return [...issues].sort((a, b) => compareWithDueDate(a, b, sort, dueDate))
+  const updatedAt = updatedTimestampLookup()
+  return [...issues].sort((a, b) => compareWithDueDate(a, b, sort, dueDate, updatedAt))
+}
+
+function updatedTimestampLookup() {
+  const timestamps = new Map<KataTaskSummary, number>()
+  return (issue: KataTaskSummary): number => {
+    const cached = timestamps.get(issue)
+    if (cached !== undefined) return cached
+    const parsed = Date.parse(issue.updated_at)
+    const value = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
+    timestamps.set(issue, value)
+    return value
+  }
 }
 
 function dueDateLookup(
@@ -70,7 +87,7 @@ export function compareKataTasks(
   sort: KataTaskSort,
   childrenOf?: (issue: KataTaskSummary) => readonly KataTaskSummary[],
 ): number {
-  return compareWithDueDate(a, b, sort, dueDateLookup(childrenOf))
+  return compareWithDueDate(a, b, sort, dueDateLookup(childrenOf), updatedTimestampLookup())
 }
 
 function compareWithDueDate(
@@ -78,20 +95,21 @@ function compareWithDueDate(
   b: KataTaskSummary,
   sort: KataTaskSort,
   dueDate: (issue: KataTaskSummary) => string | undefined,
+  updatedAt: (issue: KataTaskSummary) => number,
 ): number {
   const missing = compareMissing(a, b, sort.key, dueDate)
   if (missing !== 0) return missing
   const primary =
     sort.key === 'due'
-      ? (dueDate(a) ?? '').localeCompare(dueDate(b) ?? '')
-      : compareKey(a, b, sort.key)
+      ? defaultCollator.compare(dueDate(a) ?? '', dueDate(b) ?? '')
+      : compareKey(a, b, sort.key, updatedAt)
   const ordered = sort.direction === 'asc' ? primary : -primary
   if (ordered !== 0) return ordered
   if (sort.key !== 'updated') {
-    const updated = compareKey(a, b, 'updated')
+    const updated = compareKey(a, b, 'updated', updatedAt)
     if (updated !== 0) return -updated
   }
-  return a.uid.localeCompare(b.uid)
+  return defaultCollator.compare(a.uid, b.uid)
 }
 
 function compareMissing(
@@ -116,25 +134,28 @@ function compareMissing(
   return 0
 }
 
-function compareKey(a: KataTaskSummary, b: KataTaskSummary, key: KataTaskSortKey): number {
+function compareKey(
+  a: KataTaskSummary,
+  b: KataTaskSummary,
+  key: KataTaskSortKey,
+  updatedAt: (issue: KataTaskSummary) => number,
+): number {
   switch (key) {
     case 'priority':
       return (a.priority ?? 0) - (b.priority ?? 0)
     case 'title':
-      return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
+      return baseCollator.compare(a.title, b.title)
     case 'updated': {
-      const at = Date.parse(a.updated_at)
-      const bt = Date.parse(b.updated_at)
-      const av = Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY
-      const bv = Number.isFinite(bt) ? bt : Number.NEGATIVE_INFINITY
+      const av = updatedAt(a)
+      const bv = updatedAt(b)
       if (av === bv) return 0
       return av < bv ? -1 : 1
     }
     case 'owner':
-      return (a.owner ?? '').localeCompare(b.owner ?? '', undefined, { sensitivity: 'base' })
+      return baseCollator.compare(a.owner ?? '', b.owner ?? '')
     case 'id':
-      return a.qualified_id.localeCompare(b.qualified_id, undefined, { numeric: true })
+      return numericCollator.compare(a.qualified_id, b.qualified_id)
     case 'due':
-      return (deadlineDate(a) ?? '').localeCompare(deadlineDate(b) ?? '')
+      return defaultCollator.compare(deadlineDate(a) ?? '', deadlineDate(b) ?? '')
   }
 }
