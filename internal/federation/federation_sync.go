@@ -29,6 +29,19 @@ import (
 
 const federationPollLimit = 1000
 
+var (
+	pendingClaimRetryPageLimit = federationPollLimit
+	federationPushPageLimit    = federationPollLimit
+)
+
+// SetPushPageLimitForTest overrides the federation push page size for the
+// duration of t and restores the previous value on cleanup.
+func SetPushPageLimitForTest(t interface{ Cleanup(func()) }, limit int) {
+	prev := federationPushPageLimit
+	federationPushPageLimit = limit
+	t.Cleanup(func() { federationPushPageLimit = prev })
+}
+
 // Keep spoke push requests below Huma's default 1 MiB mutation body cap so
 // large baseline snapshots are split before the hub rejects them at transport.
 const maxFederationPushIngestBodyBytes = 768 << 10
@@ -313,7 +326,7 @@ func pushDirectSpoke(
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
 			pending, err := store.PendingFederationPushEvents(
-				ctx, binding.ProjectID, store.InstanceUID(), scanCursor, federationPollLimit)
+				ctx, binding.ProjectID, store.InstanceUID(), scanCursor, federationPushPageLimit)
 			if err != nil {
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
@@ -2442,7 +2455,7 @@ func pendingMoveSources(ctx context.Context, store db.Storage, projectID int64, 
 	if err != nil {
 		return nil, err
 	}
-	pending, err := store.PendingFederationPushEvents(ctx, projectID, store.InstanceUID(), binding.PushCursorEventID, federationPollLimit)
+	pending, err := store.PendingFederationPushEvents(ctx, projectID, store.InstanceUID(), binding.PushCursorEventID, federationPushPageLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -2630,7 +2643,7 @@ func retryPendingClaimsOnceWithFence(
 			return !req.AcceptedUpstream
 		})
 	}
-	due := make([]db.PendingClaimRequest, 0, min(len(pending), federationPollLimit))
+	due := make([]db.PendingClaimRequest, 0, min(len(pending), pendingClaimRetryPageLimit))
 	for _, req := range pending {
 		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
 			continue
@@ -2638,7 +2651,7 @@ func retryPendingClaimsOnceWithFence(
 		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 			continue
 		}
-		if len(due) < federationPollLimit {
+		if len(due) < pendingClaimRetryPageLimit {
 			due = append(due, req)
 		}
 	}
