@@ -1398,6 +1398,14 @@ describe('AppShell', () => {
       expected: 'Restart the server to finish.',
     },
     {
+      name: 'Kenn Desktop local host',
+      location: 'https://kata.kenn.invalid/settings',
+      origin: 'https://kata.kenn.invalid',
+      daemons: [],
+      activeDaemonID: undefined,
+      expected: 'Restart the server to finish.',
+    },
+    {
       name: 'no selected daemon',
       location: 'https://desktop-proxy.example/settings',
       origin: 'http://127.0.0.1:7777',

@@ -304,8 +304,8 @@
     const stableLocalOrigin =
       (!activeConnection || activeConnection.local) &&
       snapshot.origin_stable &&
-      loopbackHost(new URL(snapshot.origin).hostname)
-    return host && !loopbackHost(host) && !stableLocalOrigin ? host : undefined
+      localDaemonHost(new URL(snapshot.origin).hostname)
+    return host && !localDaemonHost(host) && !stableLocalOrigin ? host : undefined
   })
   let accessAdministrationAvailable = $derived(
     snapshot.capabilities.access_admin === true &&
@@ -489,8 +489,14 @@
     })
   }
 
-  function loopbackHost(host: string): boolean {
-    return host === 'localhost' || host === '[::1]' || /^127\./.test(host)
+  function localDaemonHost(host: string): boolean {
+    // Kenn Desktop routes local apps through this reserved hostname.
+    return (
+      host === 'localhost' ||
+      host === '[::1]' ||
+      /^127\./.test(host) ||
+      host.endsWith('.kenn.invalid')
+    )
   }
 
   // The landing route has no view and means Inbox, but adding a scope or issue
