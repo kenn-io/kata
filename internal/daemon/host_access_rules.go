@@ -1,6 +1,10 @@
 package daemon
 
-import "github.com/danielgtaylor/huma/v2"
+import (
+	"sync"
+
+	"github.com/danielgtaylor/huma/v2"
+)
 
 // hostAccessRule is the single source of truth for one route's access facts:
 // who is allowed to authenticate it, and how much project authority a decision
@@ -46,7 +50,7 @@ type hostAccessRule struct {
 	NoProjectData bool
 }
 
-var hostAccessRules = buildHostAccessRules()
+var hostAccessRules = sync.OnceValue(buildHostAccessRules)
 
 func buildHostAccessRules() map[string]hostAccessRule {
 	rules := make(map[string]hostAccessRule)
@@ -118,7 +122,7 @@ func hostAccessRuleConflict(rule hostAccessRule) string {
 }
 
 func hostAccessRuleFor(operationID string) hostAccessRule {
-	return hostAccessRules[operationID]
+	return hostAccessRules()[operationID]
 }
 
 // routeTemplate is one registered route in http.ServeMux pattern form.
