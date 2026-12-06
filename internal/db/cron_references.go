@@ -123,8 +123,16 @@ func (idx *cronReferenceIndex) event(projectID int64, e FoldEvent) ([]cronDefini
 
 // Preserve unsupported evidence regardless of event and projection read order.
 func workflowDocumentHeld(document string) bool {
-	_, err := cron.DecodeWorkflow([]byte(document))
-	return err != nil
+	workflow, err := cron.DecodeWorkflow([]byte(document))
+	if err != nil {
+		return true
+	}
+	for _, step := range workflow.Steps {
+		if step.Kind == "argv" {
+			return true
+		}
+	}
+	return false
 }
 
 func validateCronImportReferences(records []ImportRecord) error {
