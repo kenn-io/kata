@@ -150,8 +150,14 @@ func relayTransportFeatures(event RemoteEvent) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if origin {
-		return MergeEventFeatures(DocbankOriginEventFeature, sessions), nil
+	skipped, err := payloadCronRunSkippedFeature(event.Type, string(event.Payload))
+	if err != nil {
+		return "", err
 	}
-	return sessions, nil
+	return MergeEventFeatures(func() string {
+		if origin {
+			return DocbankOriginEventFeature
+		}
+		return ""
+	}(), sessions, skipped), nil
 }

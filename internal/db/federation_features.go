@@ -97,7 +97,9 @@ func runSessionFeature(kind, payload string) (string, error) {
 		Summary map[string]jsontext.Value `json:"summary"`
 	}
 	if err := json.Unmarshal([]byte(payload), &body); err != nil {
-		return "", err
+		// Shape validation reports malformed observations. Feature classification
+		// must remain compatible with legacy callers that only need cron_v1.
+		return "", nil
 	}
 	_, sessions := body.Summary["sessions"]
 	_, incomplete := body.Summary["sessions_incomplete"]
