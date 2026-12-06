@@ -193,7 +193,6 @@ func CheckWorkflowSupported(workflow WorkflowDefinition) error {
 	return nil
 }
 
-<<<<<<< HEAD
 // Normalize returns the document a typed write persists, retaining decoded
 // values on validation failure and returning no document on decode failure.
 func Normalize[T interface{ Validate() error }](raw []byte, decode func([]byte) (T, error)) (T, jsontext.Value, error) {
@@ -267,7 +266,3 @@ func checkWorkflowRequestNulls(input []byte) error {
 	}
 	return nil
 }
-=======
-// Nulls decode to zero values, but cannot pass federation feature
-// classification. Reject them before admitting historical event documents.
->>>>>>> 4a5b3d9 (fix(cron): rebase argv activation onto current main)
