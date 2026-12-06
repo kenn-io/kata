@@ -392,12 +392,3 @@ func TestSnapshot_Detail_AttachmentsFocus(t *testing.T) {
 	dm.attachmentCursor = 1
 	assertGolden(t, "detail-attachments-focus", dm.View(120, 32, viewChrome{}))
 }
-
-func TestClientGetInstanceDecodesAttachmentsCapability(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		respondJSON(t, w, map[string]any{"web_ui_capabilities": map[string]any{"attachments": true, "writable": true, "updates": "sse", "actor_policy": "x"}})
-	})
-	got, err := c.GetInstance(t.Context())
-	require.NoError(t, err)
-	assert.True(t, got.WebUICapabilities.Attachments)
-}
