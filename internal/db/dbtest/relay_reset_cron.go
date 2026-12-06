@@ -381,7 +381,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 	live, err := downstream.CronWorkflow(ctx, replica.ID, workflow.UID)
 	require.NoError(t, err)
 	require.Equal(t, workflowDefinition, live.Definition)
-	before := relayOwnerRecords(t, downstream, filter)
+	beforeOwner := relayOwnerRecords(t, downstream, filter)
 	maximum, err := downstream.MaxEventID(ctx)
 	require.NoError(t, err)
 	require.NoError(t, reader.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, installedKey).Scan(&retained))
@@ -392,7 +392,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 	afterMaximum, err := downstream.MaxEventID(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, maximum, afterMaximum)
-	assert.Equal(t, before, relayOwnerRecords(t, downstream, filter), "forward refusal preserves the installed checkpoint and child state")
+	assert.Equal(t, beforeOwner, relayOwnerRecords(t, downstream, filter), "forward refusal preserves the installed checkpoint and child state")
 	require.NoError(t, reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM meta WHERE key=$1`, installedKey+"."+child.Enrollment.RelayBindingUID).Scan(&childCaches))
 	assert.Zero(t, childCaches, "refusal must not prepare a downstream checkpoint")
 }

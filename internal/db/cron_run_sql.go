@@ -334,6 +334,9 @@ func (a CronSQL) checkFreshRunReferences(ctx context.Context, tx *sql.Tx, projec
 			if job.Action.WorkflowUID != "" {
 				var workflowDocument string
 				if err := tx.QueryRowContext(ctx, `SELECT definition_json FROM cron_workflows WHERE project_id=$1 AND uid=$2`, project.ID, job.Action.WorkflowUID).Scan(&workflowDocument); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						return fmt.Errorf("%w: missing workflow dependency %s", cron.ErrInvalid, job.Action.WorkflowUID)
+					}
 					return err
 				}
 				if err := checkRunWorkflowDocument(workflowDocument, features); err != nil {

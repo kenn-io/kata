@@ -1335,7 +1335,15 @@ func federationReplicaAPIError(err error) error {
 			"federation binding is not a spoke", "", nil,
 		)
 	}
+	if errors.Is(err, db.ErrHeldWorkflowEvidence) {
+		return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(),
+			"Take an owner backup and consult the held legacy workflows recovery procedure; retained history may continue to block relay.", nil)
+	}
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {
+		if strings.HasSuffix(err.Error(), db.ErrUnsupportedEventFeatures.Error()) {
+			return api.NewError(http.StatusConflict, "unsupported_event_features", err.Error(),
+				"Projects with argv workflow history cannot be adopted yet; join an empty project and recreate the workflows.", nil)
+		}
 		return federationFeatureError(err)
 	}
 	var serviceErr *FederationReplicaError
