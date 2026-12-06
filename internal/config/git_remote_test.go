@@ -80,6 +80,21 @@ func TestReadGitRemoteFromConfig_FastPaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, AliasInfo{Identity: "example.org/org/worktree-repo", Kind: "git"}, alias)
 	})
+
+	t.Run("preserves origin when config starts with UTF-8 BOM", func(t *testing.T) {
+		dir := initTestGitRepo(t)
+		cfgPath := filepath.Join(dir, ".git", "config")
+		bomConfig := append([]byte{0xef, 0xbb, 0xbf}, []byte("[remote \"origin\"]\n\turl = https://example.org/org/bom-repo.git\n")...)
+		require.NoError(t, os.WriteFile(cfgPath, bomConfig, 0o600))
+
+		viaGit, err := readGitRemoteViaGit(t.Context(), dir)
+		require.NoError(t, err)
+		assert.Equal(t, "https://example.org/org/bom-repo.git", viaGit)
+
+		got, ok := readGitRemoteFromConfig(dir)
+		require.True(t, ok)
+		assert.Equal(t, viaGit, got)
+	})
 }
 
 func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {

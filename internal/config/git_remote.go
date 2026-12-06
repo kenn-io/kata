@@ -146,6 +146,8 @@ func resolveGitConfigDirs(gitRoot string) (gitDir, commonDir string, ok bool) {
 }
 
 func parseGitConfigRemote(data []byte) (string, bool) {
+	// Git strips a leading UTF-8 BOM from config files before parsing.
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 0, 16*1024), maxGitConfigFileBytes)
 

@@ -76,7 +76,14 @@ url = "https://first.example"
 	require.NoError(t, err)
 	assert.Equal(t, "first-token", auth1.Token)
 
-	// Immediately overwrite file content and change env var.
+	// Change env var without modifying file bytes so the cached TOML decode is
+	// reused while environment credentials are still re-read.
+	t.Setenv("KATA_AUTH_TOKEN", "env-updated-token")
+	authEnv, err := ReadAuthConfig()
+	require.NoError(t, err)
+	assert.Equal(t, "env-updated-token", authEnv.Token)
+
+	// Immediately overwrite file content and change env var again.
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`
 active_daemon = "second"
 
@@ -103,9 +110,11 @@ func TestDaemonConfigCache_PreservesNarrowFallbackOnUnrelatedTypeError(t *testin
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	cfgPath := filepath.Join(home, "config.toml")
 
-	// [cron].default_timezone expects a string, not an integer, so full
-	// DaemonConfig decoding fails while narrow readers must still succeed.
+	// timezone is an existing top-level string field on DaemonConfig, so a
+	// numeric value forces full DaemonConfig decoding to fail while narrow
+	// section-only readers must still succeed.
 	content := `
+timezone = 12345
 active_daemon = "remote-a"
 socket_activation = "systemd"
 autostart = false
@@ -116,11 +125,10 @@ dsn = "sqlite:///tmp/example-narrow.db"
 [[daemon]]
 name = "remote-a"
 url = "https://daemon.example"
-
-[cron]
-default_timezone = 12345
 `
 	require.NoError(t, os.WriteFile(cfgPath, []byte(content), 0o600))
+
+	require.Error(t, parseDaemonConfigCached([]byte(content)).err, "full DaemonConfig decode must fail so narrow fallbacks are exercised")
 
 	cat, err := ReadDaemonCatalogAndAuthPolicy()
 	require.NoError(t, err)
