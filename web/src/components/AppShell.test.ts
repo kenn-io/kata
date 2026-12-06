@@ -1382,6 +1382,7 @@ describe('AppShell', () => {
   test('keeps a stable local origin out of restart guidance with or without an active daemon', async () => {
     vi.stubGlobal('location', new URL('https://desktop-proxy.example/settings'))
     const local = snapshot()
+    local.origin = 'http://127.0.0.1:7777'
     local.origin_stable = true
     const generatedFetch = vi.fn(async () =>
       Response.json({
@@ -1425,6 +1426,41 @@ describe('AppShell', () => {
       expect(screen.queryByText(/desktop-proxy\.example/)).toBeNull()
       unmount()
     }
+  })
+
+  test('keeps a stable remote server hostname in restart guidance', async () => {
+    vi.stubGlobal('location', new URL('https://daemon.example/settings'))
+    const remote = snapshot()
+    remote.origin = 'https://daemon.example'
+    remote.origin_stable = true
+    setGeneratedFetch(async () =>
+      Response.json({
+        provider: 'none',
+        download_bytes: 290_000_000,
+        ollama_available: false,
+        rebuild: false,
+        can_change: false,
+        can_restart: false,
+        job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+      }),
+    )
+    render(AppShell, {
+      props: {
+        route: settingsRoute(),
+        snapshot: remote,
+        loading: false,
+        daemons: [],
+        activeDaemonID: undefined,
+        canAdministerDaemon: true,
+        ...mutationProps(),
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+
+    expect(
+      await screen.findByText('Restart the server on daemon.example to finish.'),
+    ).not.toBeNull()
   })
 
   describe('Settings', () => {

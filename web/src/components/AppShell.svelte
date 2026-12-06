@@ -302,7 +302,9 @@
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
     const stableLocalOrigin =
-      (!activeConnection || activeConnection.local) && snapshot.origin_stable
+      (!activeConnection || activeConnection.local) &&
+      snapshot.origin_stable &&
+      loopbackHost(new URL(snapshot.origin).hostname)
     return host && !loopbackHost(host) && !stableLocalOrigin ? host : undefined
   })
   let accessAdministrationAvailable = $derived(
