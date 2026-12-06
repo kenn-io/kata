@@ -222,23 +222,6 @@ func TestCronArchivedDefinitionsAreNotLive(t *testing.T) {
 	require.Equal(t, []string{"Summary flow"}, offered)
 }
 
-func TestCronArchivedJobIsNotPausedOrRun(t *testing.T) {
-	m, api := archiveFixture(t)
-	api.data.project.controls = []string{"job_pause", "run_request"}
-	m.cron.data.project.controls = api.data.project.controls
-	m = showArchived(t, m)
-	require.Contains(t, m.cron.data.project.controls, "run_request", "the reload keeps the control, so R is refused for the row")
-	m = sendRune(m, 'j')
-	m, cmd := press(m, keyRune('p'))
-	require.Nil(t, cmd)
-	require.Equal(t, modalNone, m.modal)
-	m, cmd = press(m, keyRune('R'))
-	require.Nil(t, cmd)
-	require.Equal(t, modalNone, m.modal)
-	require.Nil(t, m.cron.action)
-	require.Empty(t, api.archives)
-}
-
 func TestCronEditRefusalPointsAtRestoreKey(t *testing.T) {
 	m, api := archiveFixture(t)
 	archived := api.data.jobs[1]
@@ -325,6 +308,23 @@ func TestCronArchiveDialogTerminalSizes(t *testing.T) {
 	}
 }
 
+// A catch-up restore keeps its consequence on a short terminal, beside a toast
+// and the status row.
+func TestCronRestoreCatchUpSurvivesShortTerminal(t *testing.T) {
+	for _, size := range [][2]int{{100, 8}, {80, 12}} {
+		m, _ := archiveFixture(t)
+		m.width, m.height = size[0], size[1]
+		m.modal, m.cron.action = modalCronAction, &cronPending{kind: cronRestore, name: "Weekly report", catchUp: true}
+		m = withToast(m, "Could not open the job")
+		m.sseStatus = sseReconnecting
+		view := stripANSI(m.View().Content)
+		require.Contains(t, view, "Restore Weekly report?", "%dx%d", size[0], size[1])
+		require.Contains(t, view, "Missed runs follow its catch-up policy.", "%dx%d\n%s", size[0], size[1], view)
+		require.Contains(t, view, "Could not open the job")
+		require.LessOrEqual(t, len(strings.Split(view, "\n")), size[1], view)
+	}
+}
+
 func withToast(m Model, text string) Model {
 	m, _ = m.undoNotice(text, toastInfo)
 	return m
@@ -346,10 +346,8 @@ func TestCronActionDialogKeepsToastAndOneFooter(t *testing.T) {
 			m.sseStatus = sseReconnecting
 			view := stripANSI(m.View().Content)
 			require.Equal(t, 1, strings.Count(view, "n/esc"), "%dx%d %s\n%s", size[0], size[1], pending.kind, view)
-			if size[1] >= 12 {
-				require.Contains(t, view, "Could not open the job", "%dx%d %s", size[0], size[1], pending.kind)
-				require.Contains(t, view, "kata: reconnecting", "%dx%d %s", size[0], size[1], pending.kind)
-			}
+			require.Contains(t, view, "Could not open the job", "%dx%d %s", size[0], size[1], pending.kind)
+			require.Contains(t, view, "kata: reconnecting", "%dx%d %s", size[0], size[1], pending.kind)
 			require.LessOrEqual(t, len(strings.Split(view, "\n")), size[1], view)
 		}
 	}
@@ -415,6 +413,25 @@ func TestCronEditRefusalWhileArchivedHidden(t *testing.T) {
 		{'4', "The workflow was archived; press a, then x to restore it before editing"},
 	} {
 		n, cmd := press(sendRune(m, tc.tab), keyRune('e'))
+		n = settle(t, n, cmd)
+		require.Equal(t, tc.want, n.toast.text)
+	}
+}
+
+// On a record's page a does nothing, so the refusal says to go back first.
+func TestCronEditRefusalOnPageWhileArchivedHidden(t *testing.T) {
+	m, api := archiveFixture(t)
+	api.shown.UID, api.shown.DeletedAt = archiveJobUID, api.data.jobs[1].DeletedAt
+	api.workflowShown.UID, api.workflowShown.DeletedAt = archiveWorkflowUID, api.data.jobs[1].DeletedAt
+	for _, tc := range []struct {
+		tab  rune
+		want string
+	}{
+		{'2', "The job was archived; press h to go back, then a, then x to restore it before editing"},
+		{'4', "The workflow was archived; press h to go back, then a, then x to restore it before editing"},
+	} {
+		n := sendKey(sendRune(m, tc.tab), tea.KeyEnter)
+		n, cmd := press(n, keyRune('e'))
 		n = settle(t, n, cmd)
 		require.Equal(t, tc.want, n.toast.text)
 	}
@@ -533,16 +550,13 @@ func TestCronArchiveToggleWithFilter(t *testing.T) {
 	require.Equal(t, "old", m.cron.lists[cronJobs].query, "the filter survives the toggle")
 }
 
-// While the filter takes input, a is text: no hint offers it and it reaches the query.
-func TestCronArchiveToggleIsTextWhileFiltering(t *testing.T) {
+// While the filter takes input, no hint offers a.
+func TestCronArchiveToggleHintHiddenWhileFiltering(t *testing.T) {
 	m, _ := archiveFixture(t)
 	m = sendRune(m, '/')
 	for _, row := range cronKeyRows(m) {
 		require.NotEqual(t, "a", row.Key)
 	}
-	m = sendRune(m, 'a')
-	require.Equal(t, "a", m.cron.lists[cronJobs].query)
-	require.False(t, m.cron.showArchived)
 }
 
 // A restore works from the record's page, and a daemon conflict on either

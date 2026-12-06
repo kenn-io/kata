@@ -205,8 +205,11 @@ func (m Model) cronRunRequestAvailable() bool {
 // cronRestoreHint names the keys that restore an archived row: x when archived
 // rows are listed, a then x when the row has left the list.
 func (m Model) cronRestoreHint() string {
-	if m.cron.showArchived {
+	switch {
+	case m.cron.showArchived:
 		return "press x"
+	case len(m.cron.stack) > 0:
+		return "press h to go back, then a, then x"
 	}
 	return "press a, then x"
 }
@@ -621,6 +624,9 @@ func compactCronAction(a *cronPending, width, rows int) string {
 		lines = []string{"Request run for " + name + "?"}
 	case a.archiving():
 		lines = []string{a.dialogVerb() + " " + name + "?"}
+		if a.kind == cronRestore && a.catchUp {
+			lines = append(lines, "Missed runs follow its catch-up policy.")
+		}
 	default:
 		lines = []string{"Resume " + name + "?", fmt.Sprintf("%d missed recurring runs", a.count)}
 		if a.allowDiscard {
