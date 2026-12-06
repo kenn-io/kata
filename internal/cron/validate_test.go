@@ -18,15 +18,12 @@ const executeJSON = `{"version":1,"kind":"job","trigger":{"kind":"manual"},"acti
 // Native definitions are versioned portable documents. Invalid envelopes cannot
 // become saved jobs, including notify actions accidentally carrying execution.
 func TestParseJob(t *testing.T) {
-	t.Run("null options normalize as absent on request decode only", func(t *testing.T) {
+	t.Run("null options rejected on parse and raw request decode", func(t *testing.T) {
 		raw := []byte(strings.Replace(executeJSON, `"version":1`, `"version":1,"options":null`, 1))
 		_, err := ParseJob(raw)
 		require.ErrorContains(t, err, "options must be an object")
-		_, normalizedRaw, err := Normalize(raw, DecodeJobRequest)
-		require.NoError(t, err)
-		var normalized map[string]any
-		require.NoError(t, json.Unmarshal(normalizedRaw, &normalized))
-		require.NotContains(t, normalized, "options")
+		_, _, err = Normalize(raw, DecodeJobRequest)
+		require.ErrorContains(t, err, "options must be an object")
 	})
 	t.Run("non-object options", func(t *testing.T) {
 		for _, value := range []string{`[]`, `"text"`, `1`, `true`, `false`} {

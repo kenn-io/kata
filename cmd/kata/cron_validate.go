@@ -26,18 +26,76 @@ func (o *cronCLIOptions) validationRequestBody(cmd *cobra.Command) ([]byte, erro
 	if err := mergeCronUID(fields, "expected_event_uid", &o.expectedEventUID); err != nil {
 		return nil, err
 	}
-	if o.resource == "job" {
-		// `cron job create --file` reads a missing or null `enabled` as false,
-		// while the daemon requires the member; send what create would save.
-		var members map[string]jsontext.Value
-		if err := json.Unmarshal(fields["definition"], &members); err == nil && members != nil && (members["enabled"] == nil || members["enabled"].Kind() == 'n') {
-			members["enabled"] = jsontext.Value(`false`)
-			if fields["definition"], err = json.Marshal(members); err != nil {
-				return nil, err
+	if def, ok := fields["definition"]; ok {
+		normalized, err := normalizeCLICronDefinition(def, o.resource == "job")
+		if err != nil {
+			return nil, err
+		}
+		fields["definition"] = normalized
+	}
+	return json.Marshal(fields)
+}
+
+// normalizeCLICronDefinition mirrors the typed Go decoding used by
+// `kata cron job|workflow create --file`: missing or null `enabled` defaults
+// to false, and optional null `options` or step `after` members are omitted,
+// while malformed documents pass through untouched for daemon-staged errors.
+func normalizeCLICronDefinition(raw jsontext.Value, job bool) (jsontext.Value, error) {
+	var members map[string]jsontext.Value
+	if err := json.Unmarshal(raw, &members); err != nil || members == nil {
+		return raw, nil
+	}
+	changed := false
+	if job && (members["enabled"] == nil || members["enabled"].Kind() == 'n') {
+		members["enabled"] = jsontext.Value(`false`)
+		changed = true
+	}
+	if opt, ok := members["options"]; ok && opt.Kind() == 'n' {
+		delete(members, "options")
+		changed = true
+	}
+	if !job && members["steps"].Kind() == '[' {
+		var steps []jsontext.Value
+		if err := json.Unmarshal(members["steps"], &steps); err == nil {
+			stepsChanged := false
+			for i, stepRaw := range steps {
+				if stepRaw.Kind() != '{' {
+					continue
+				}
+				var step map[string]jsontext.Value
+				if err := json.Unmarshal(stepRaw, &step); err != nil || step == nil {
+					continue
+				}
+				stepChanged := false
+				for _, key := range []string{"options", "after"} {
+					if v, ok := step[key]; ok && v.Kind() == 'n' {
+						delete(step, key)
+						stepChanged = true
+					}
+				}
+				if stepChanged {
+					encoded, err := json.Marshal(step)
+					if err != nil {
+						return nil, err
+					}
+					steps[i] = encoded
+					stepsChanged = true
+				}
+			}
+			if stepsChanged {
+				encoded, err := json.Marshal(steps)
+				if err != nil {
+					return nil, err
+				}
+				members["steps"] = encoded
+				changed = true
 			}
 		}
 	}
-	return json.Marshal(fields)
+	if !changed {
+		return raw, nil
+	}
+	return json.Marshal(members)
 }
 
 func (o cronCLIOptions) callValidate(a daemonAPI, c *kataclient.Client, projectID int64, raw []byte) ([]byte, error) {

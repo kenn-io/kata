@@ -154,6 +154,20 @@ func (h toolHandlers) cronWorkflowValidate(ctx context.Context, _ *sdkmcp.CallTo
 	if err != nil {
 		return nil, nil, err
 	}
+	// The MCP workflow create schema accepts null `steps[].after` (Go []string)
+	// and omits it before calling the daemon; mirror that here while keeping
+	// null `options` rejected to match create.
+	if definition, ok := in.Definition.(map[string]any); ok {
+		if steps, ok := definition["steps"].([]any); ok {
+			for _, rawStep := range steps {
+				if step, ok := rawStep.(map[string]any); ok {
+					if v, exists := step["after"]; exists && v == nil {
+						delete(step, "after")
+					}
+				}
+			}
+		}
+	}
 	body, err := cronValidationBody(in)
 	if err != nil {
 		return nil, nil, err

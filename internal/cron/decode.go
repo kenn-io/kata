@@ -115,17 +115,15 @@ func Normalize[T interface{ Validate() error }](raw []byte, decode func([]byte) 
 // DecodeJobRequest decodes a submitted job document whose raw size is bounded
 // by the request body limit. Validate then bounds the re-encoded document, as a
 // typed save does, so padding or escapes that shrink on re-encoding agree.
-// Optional null options normalize as absent to match typed client writes.
 func DecodeJobRequest(input []byte) (JobDefinition, error) {
 	var job JobDefinition
 	err := decode(input, &job, RequestLimit)
-	if err == nil && job.Options.Kind() == 'n' {
-		job.Options = nil
-	}
 	return job, err
 }
 
-// DecodeWorkflowRequest is DecodeJobRequest for workflow documents.
+// DecodeWorkflowRequest is DecodeJobRequest for workflow documents. It enforces
+// the raw HTTP admission rules for null arrays and step shapes without relaxing
+// strict document validation.
 func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
 	var workflow WorkflowDefinition
 	if err := decode(input, &workflow, RequestLimit); err != nil {
@@ -134,13 +132,35 @@ func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
 	if err := checkWorkflowNullShapes(input); err != nil {
 		return WorkflowDefinition{}, err
 	}
-	if workflow.Options.Kind() == 'n' {
-		workflow.Options = nil
-	}
-	for i := range workflow.Steps {
-		if workflow.Steps[i].Options.Kind() == 'n' {
-			workflow.Steps[i].Options = nil
-		}
+	if err := checkWorkflowRequestNulls(input); err != nil {
+		return WorkflowDefinition{}, err
 	}
 	return workflow, nil
+}
+
+// checkWorkflowRequestNulls rejects explicit null optional arrays that typed
+// HTTP save schemas refuse before unmarshaling. Stored-row readers keep using
+// DecodeWorkflow without this gate.
+func checkWorkflowRequestNulls(input []byte) error {
+	var document struct {
+		Steps []jsontext.Value `json:"steps"`
+	}
+	if err := json.Unmarshal(input, &document); err != nil {
+		return err
+	}
+	for _, raw := range document.Steps {
+		if raw.Kind() != '{' {
+			continue
+		}
+		var step struct {
+			After jsontext.Value `json:"after"`
+		}
+		if err := json.Unmarshal(raw, &step); err != nil {
+			return err
+		}
+		if step.After.Kind() == 'n' {
+			return invalid("workflow step after must be an array")
+		}
+	}
+	return nil
 }

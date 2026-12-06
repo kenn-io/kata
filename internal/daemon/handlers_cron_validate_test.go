@@ -87,6 +87,32 @@ func TestCronValidateHTTP(t *testing.T) {
 		status, _ = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
 		require.Equal(t, http.StatusBadRequest, status, "create refuses the same document")
 	})
+	t.Run("raw HTTP null arrays and options fail both validate and create", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			resource string
+			raw      string
+		}{
+			{"workflow after null", "workflows", `{"name":"NullAfter","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","after":null}]}}`},
+			{"workflow options null", "workflows", `{"name":"NullWFOptions","definition":{"version":1,"options":null,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect"}]}}`},
+			{"workflow step options null", "workflows", `{"name":"NullStepOptions","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","options":null}]}}`},
+			{"job options null", "jobs", `{"name":"NullJobOptions","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","options":null}}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				resp := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s/validate", project.ID, tc.resource), tc.raw, "")
+				raw := readClose(t, resp)
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+				var out db.CronValidation
+				require.NoError(t, json.Unmarshal(raw, &out))
+				require.False(t, out.Valid, "raw HTTP validate must reject %s", tc.name)
+				require.Equal(t, "document", out.Errors[0].Stage)
+				createBody := strings.Replace(tc.raw, `{"name":`, `{"actor":"operator","name":`, 1)
+				createResp := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s", project.ID, tc.resource), createBody, "")
+				createRaw := readClose(t, createResp)
+				require.Equal(t, http.StatusBadRequest, createResp.StatusCode, "raw HTTP create must reject %s: %s", tc.name, string(createRaw))
+			})
+		}
+	})
 	before, err := env.DB.MaxEventID(t.Context())
 	require.NoError(t, err)
 	for _, resource := range []string{"jobs", "workflows"} {
