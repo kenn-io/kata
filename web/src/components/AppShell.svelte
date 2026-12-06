@@ -253,11 +253,11 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
-  // `kata init` and agent setup reach only a daemon on this machine.
+  // `kata init` and agent setup reach only a daemon on this machine. A server
+  // opened directly also reports itself as its own local daemon.
   let localDaemon = $derived(
-    activeConnection
-      ? activeConnection.local === true
-      : !activeDaemonID && loopbackHost(globalThis.location?.hostname ?? ''),
+    (activeConnection ? activeConnection.local === true : !activeDaemonID) &&
+      loopbackHost(globalThis.location?.hostname ?? ''),
   )
   let credentialExpired = $derived(
     snapshot.capabilities.expires_at !== undefined &&
@@ -1455,7 +1455,7 @@
   }
   .first-run-paths {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
     gap: 12px;
     width: 100%;
   }

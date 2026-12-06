@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import { Button, copyToClipboard } from '@kenn-io/kit-ui'
   import CheckIcon from '@lucide/svelte/icons/check'
   import CopyIcon from '@lucide/svelte/icons/copy'
@@ -15,29 +16,37 @@
     { label: 'MCP reference', href: 'https://katatracker.com/docs/reference/mcp/' },
   ]
 
-  let copied = $state(false)
+  let copied = $state<boolean | undefined>(undefined)
   let resetTimer: ReturnType<typeof setTimeout> | undefined
 
   async function copyPrompt(): Promise<void> {
-    if (!(await copyToClipboard(prompt))) return
-    copied = true
+    copied = await copyToClipboard(prompt)
     clearTimeout(resetTimer)
     resetTimer = setTimeout(() => {
-      copied = false
+      copied = undefined
     }, 1500)
   }
+
+  onDestroy(() => clearTimeout(resetTimer))
 </script>
 
 <section class="agent-setup" aria-labelledby="agent-setup-title">
   <div class="agent-setup-head">
     <h3 id="agent-setup-title">Set up with your coding agent</h3>
-    <Button size="sm" label={copied ? 'Copied' : 'Copy prompt'} onclick={() => void copyPrompt()}>
+    <Button
+      size="sm"
+      label={copied === undefined ? 'Copy prompt' : copied ? 'Copied' : 'Copy failed'}
+      onclick={() => void copyPrompt()}
+    >
       {#if copied}
         <CheckIcon size={14} aria-hidden="true" />
       {:else}
         <CopyIcon size={14} aria-hidden="true" />
       {/if}
     </Button>
+    <span class="kit-sr-only" role="status"
+      >{copied === undefined ? '' : copied ? 'Prompt copied' : 'Could not copy the prompt'}</span
+    >
   </div>
   <p class="agent-setup-prompt">
     {#each segments as segment, index (index)}{#if index % 2 === 1}<code>{segment}</code
