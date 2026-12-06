@@ -138,9 +138,12 @@ func DecodeWorkflowRequest(input []byte) (WorkflowDefinition, error) {
 	return workflow, nil
 }
 
-// checkWorkflowRequestNulls rejects explicit null optional arrays that typed
-// HTTP save schemas refuse before unmarshaling. Stored-row readers keep using
-// DecodeWorkflow without this gate.
+// checkWorkflowRequestNulls rejects explicit null optional arrays that raw HTTP
+// saves reject via internal/daemon/json.go (`rejectNullArrays`). Non-required
+// scalar/map nulls (such as `retries: null` or `timeout_seconds: null`) are
+// accepted and zeroed by Huma's validator on raw HTTP saves, while `options: null`
+// is rejected by `validateOptions`. Stored-row readers keep using DecodeWorkflow
+// without this gate.
 func checkWorkflowRequestNulls(input []byte) error {
 	var document struct {
 		Steps []jsontext.Value `json:"steps"`

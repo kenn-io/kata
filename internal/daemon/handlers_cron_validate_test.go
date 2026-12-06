@@ -87,16 +87,27 @@ func TestCronValidateHTTP(t *testing.T) {
 		status, _ = cronHTTP(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/cron/jobs", project.ID), body)
 		require.Equal(t, http.StatusBadRequest, status, "create refuses the same document")
 	})
-	t.Run("raw HTTP null arrays and options fail both validate and create", func(t *testing.T) {
+	t.Run("raw HTTP null members match create admission", func(t *testing.T) {
 		for _, tc := range []struct {
 			name     string
 			resource string
 			raw      string
+			valid    bool
 		}{
-			{"workflow after null", "workflows", `{"name":"NullAfter","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","after":null}]}}`},
-			{"workflow options null", "workflows", `{"name":"NullWFOptions","definition":{"version":1,"options":null,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect"}]}}`},
-			{"workflow step options null", "workflows", `{"name":"NullStepOptions","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","options":null}]}}`},
-			{"job options null", "jobs", `{"name":"NullJobOptions","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","options":null}}`},
+			{"workflow after null", "workflows", `{"name":"NullAfter","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","after":null}]}}`, false},
+			{"workflow after element null", "workflows", `{"name":"NullAfterItem","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","after":[null]}]}}`, false},
+			{"workflow options null", "workflows", `{"name":"NullWFOptions","definition":{"version":1,"options":null,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect"}]}}`, false},
+			{"workflow step options null", "workflows", `{"name":"NullStepOptions","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","options":null}]}}`, false},
+			{"workflow step retries null", "workflows", `{"name":"NullRetries","definition":{"version":1,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","retries":null}]}}`, true},
+			{"workflow about null", "workflows", `{"name":"NullAbout","definition":{"version":1,"about":null,"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect"}]}}`, true},
+			{"workflow opaque option value null", "workflows", `{"name":"OpaqueWFOptions","definition":{"version":1,"options":{"executor":null},"steps":[{"key":"inspect","kind":"prompt","prompt":"Inspect","options":{"flag":null}}]}}`, true},
+			{"job options null", "jobs", `{"name":"NullJobOptions","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","options":null}}`, false},
+			{"job secret_refs value null", "jobs", `{"name":"NullSecretVal","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","secret_refs":{"options":null}}}`, false},
+			{"job timeout null", "jobs", `{"name":"NullTimeout","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","timeout_seconds":null}}`, true},
+			{"job grace null", "jobs", `{"name":"NullGrace","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","grace_seconds":null}}`, true},
+			{"job trigger timezone null", "jobs", `{"name":"NullTZ","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual","timezone":null},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all"}}`, true},
+			{"job secret_refs null", "jobs", `{"name":"NullSecrets","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","secret_refs":null}}`, true},
+			{"job opaque option value null", "jobs", `{"name":"OpaqueJobOptions","definition":{"version":1,"kind":"job","enabled":true,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all","options":{"executor":null}}}`, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				resp := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s/validate", project.ID, tc.resource), tc.raw, "")
@@ -104,12 +115,18 @@ func TestCronValidateHTTP(t *testing.T) {
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 				var out db.CronValidation
 				require.NoError(t, json.Unmarshal(raw, &out))
-				require.False(t, out.Valid, "raw HTTP validate must reject %s", tc.name)
-				require.Equal(t, "document", out.Errors[0].Stage)
+				require.Equal(t, tc.valid, out.Valid, "raw HTTP validate mismatch for %s: %+v", tc.name, out.Errors)
+				if !tc.valid {
+					require.Equal(t, "document", out.Errors[0].Stage)
+				}
 				createBody := strings.Replace(tc.raw, `{"name":`, `{"actor":"operator","name":`, 1)
 				createResp := doReqEnv(t, env, http.MethodPost, env.URL+fmt.Sprintf("/api/v1/projects/%d/cron/%s", project.ID, tc.resource), createBody, "")
 				createRaw := readClose(t, createResp)
-				require.Equal(t, http.StatusBadRequest, createResp.StatusCode, "raw HTTP create must reject %s: %s", tc.name, string(createRaw))
+				if tc.valid {
+					require.Equal(t, http.StatusCreated, createResp.StatusCode, "raw HTTP create must accept %s: %s", tc.name, string(createRaw))
+				} else {
+					require.Equal(t, http.StatusBadRequest, createResp.StatusCode, "raw HTTP create must reject %s: %s", tc.name, string(createRaw))
+				}
 			})
 		}
 	})

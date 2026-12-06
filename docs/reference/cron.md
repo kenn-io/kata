@@ -132,7 +132,7 @@ saves a definition, initializes progress, advances a clock, or emits an event.
 
 The result always prints as JSON, including under `--quiet`. Exit status is
 0 for `valid:true` and 3 for `valid:false`, including revision conflicts.
-The daemon must support API 0.93.0 or later; older daemons produce an upgrade
+The daemon must support API 0.94.0 or later; older daemons produce an upgrade
 message. Validation checks definitions and referenced state, not permission to
 save. A project that is a pull-only spoke or has a disabled federation binding
 returns `valid:true` with a `read_only` warning, because a save there is
