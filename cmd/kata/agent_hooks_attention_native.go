@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shirou/gopsutil/v4/process"
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 const attentionSessionKey = "work.attention_session"
@@ -303,11 +303,7 @@ func nativeAttentionLaunchGeneration(pid int) (string, error) {
 	if pid <= 0 || pid > math.MaxInt32 {
 		return "", errors.New("invalid native host PID")
 	}
-	proc, err := process.NewProcess(int32(pid))
-	if err != nil {
-		return "", err
-	}
-	created, err := proc.CreateTime()
+	created, err := daemonruntime.ProcessCreateTimeMillis(pid)
 	if err != nil {
 		return "", err
 	}
@@ -321,28 +317,21 @@ func nativeAttentionAncestorGeneration() (string, error) {
 	if override := os.Getenv("KATA_SESSION_ID"); override != "" {
 		return "launcher:" + override, nil
 	}
-	pid := int32(os.Getppid()) //nolint:gosec // G115: gopsutil uses int32 PIDs; nonpositive ancestors are rejected before lookup.
+	pid := os.Getppid()
 	for range 12 {
 		if pid <= 1 {
 			return "", errors.New("native host ancestor unavailable")
 		}
-		proc, err := process.NewProcess(pid)
-		if err != nil {
-			return "", err
-		}
-		name, err := proc.Name()
+		name, ppid, err := daemonruntime.ProcessNameAndPPID(pid)
 		if err != nil {
 			return "", err
 		}
 		name = strings.ToLower(strings.TrimSuffix(filepath.Base(name), ".exe"))
 		switch name {
 		case "sh", "bash", "zsh", "dash", "fish", "cmd", "powershell", "pwsh", "env", "kata":
-			pid, err = proc.Ppid()
-			if err != nil {
-				return "", err
-			}
+			pid = ppid
 		default:
-			return nativeAttentionLaunchGeneration(int(pid))
+			return nativeAttentionLaunchGeneration(pid)
 		}
 	}
 	return "", errors.New("native host ancestor depth exceeded")
