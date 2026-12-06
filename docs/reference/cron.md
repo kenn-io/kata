@@ -779,6 +779,60 @@ Responses contain `run`, the exact committed `events`, and `replayed`. Run listi
 
 An adapter with a machine-readable cause for a run's outcome starts `summary.message` with the line `reason: <code>`, then puts any detail on the next line. The `<code>` matches `[a-z0-9_.-]{1,64}`, and any status can carry one. Kata does not parse or validate the reason line; it treats it as ordinary message text under the summary rules above. Clients that know the convention can show the code and filter on it client-side. Each adapter defines and documents its own codes, and where two adapters mean the same thing they share the name, as `agent_quota`, `agent_login`, and `launch_unproven` do. The `reason: ` marker keeps short messages such as `admitted` from reading as codes.
 
+### Stale running runs
+
+`kata cron run list --json` and `kata cron run show <run-uid> --json` include
+`staleness` on running runs:
+
+```json
+{
+  "staleness": {
+    "stale": true,
+    "stale_at": "2026-11-03T14:15:00Z",
+    "basis": "timeout_seconds"
+  }
+}
+```
+
+List and show reads evaluate staleness. Write responses and conflict results
+contain ordinary run evidence; read the run again for a current verdict.
+
+A run becomes stale at `updated_at` plus the current job's positive
+`timeout_seconds` and a 15-minute reporting margin. Without a timeout, including
+workflow-only runs and missing jobs, the deadline is `updated_at` plus 24 hours
+and `basis` is `default`. Retained job tombstones still supply their timeout.
+Changing a job's timeout changes the warning for existing runs. Deadlines beyond
+`9999-12-31T23:59:59.999999999Z` stop there.
+
+Staleness is an advisory age warning, never a run status or proof a process
+stopped. Reading it changes no evidence, revision, or events. Kata does not stop
+processes or enforce an execution timeout. The margin allows for reporting
+latency and modest clock skew. Replicas evaluate their local clock and current
+job definition against replicated `updated_at`; verdicts can differ while
+replication catches up or clocks disagree.
+
+An identical observation retry does not refresh `updated_at`. An adapter that
+reports progress must send changed evidence, such as a new summary message.
+The TUI uses the server verdict. It marks these runs `running · stale` and shows
+the deadline in run detail. CLI and MCP reads return the server verdict at
+request time. Staleness evaluation requires daemon API `0.95.0` or newer; older
+daemons omit `staleness`, as do runs referencing a stored job definition this
+daemon cannot decode. Completed runs omit the field too.
+
+### Advisory run state machine
+
+Adapters should follow these transitions. Kata stores evidence without
+starting processes or enforcing this protocol.
+
+| From | To | Reported by |
+| --- | --- | --- |
+| New run | `running` | Adapter at launch |
+| New run | `skipped` | Adapter that decides not to run; final status, never changes status |
+| `running` | `running` with changed evidence | Adapter progress; advances `updated_at` |
+| `running` | `succeeded`, `failed`, `cancelled`, or `unknown` | Adapter after execution |
+| `unknown` | `succeeded`, `failed`, or `cancelled` | Adapter with late evidence and the current revision |
+| Other terminal outcome | Any non-`skipped` status | Store permits it; adapters should preserve a known outcome |
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.

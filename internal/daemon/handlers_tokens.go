@@ -66,7 +66,7 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 		}
 		cfg.Publish().Event(event.ProjectID, event)
 		out := &api.CreateTokenResponse{}
-		out.Body.Token = tokenOut(tok, tokenObservationTime(cfg))
+		out.Body.Token = tokenOut(tok, daemonObservationTime(cfg))
 		out.Body.Plaintext = plaintext
 		return out, nil
 	})
@@ -84,7 +84,7 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, internalAPIError(err)
 		}
 		out := &api.ListTokensResponse{}
-		observedAt := tokenObservationTime(cfg)
+		observedAt := daemonObservationTime(cfg)
 		out.Body.ObservedAt = observedAt
 		out.Body.Tokens = make([]api.TokenOut, 0, len(toks))
 		for _, tok := range toks {
@@ -109,7 +109,7 @@ func registerTokenHandlers(humaAPI huma.API, cfg ServerConfig) {
 			return nil, internalAPIError(err)
 		}
 		out := &api.RevokeTokenResponse{}
-		out.Body.Token = tokenOut(tok, tokenObservationTime(cfg))
+		out.Body.Token = tokenOut(tok, daemonObservationTime(cfg))
 		out.Body.Event = &evt
 		return out, nil
 	})
@@ -150,7 +150,7 @@ func tokenLifecycleState(tok db.APIToken, observedAt time.Time) string {
 	return "live"
 }
 
-func tokenObservationTime(cfg ServerConfig) time.Time {
+func daemonObservationTime(cfg ServerConfig) time.Time {
 	if cfg.UIClock != nil {
 		return cfg.UIClock().UTC()
 	}

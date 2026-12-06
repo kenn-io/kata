@@ -756,6 +756,23 @@ func (r RelayAckRequestBodyStream) Validate() error {
 	}
 }
 
+type RunStalenessBasis string
+
+const (
+	RunStalenessBasisDefault        RunStalenessBasis = "default"
+	RunStalenessBasisTimeoutSeconds RunStalenessBasis = "timeout_seconds"
+)
+
+// Validate checks if the RunStalenessBasis value is valid
+func (r RunStalenessBasis) Validate() error {
+	switch r {
+	case RunStalenessBasisDefault, RunStalenessBasisTimeoutSeconds:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid RunStalenessBasis value, got: %v", r))
+	}
+}
+
 type SetProjectAccessRequestBodyVisibility string
 
 const (
