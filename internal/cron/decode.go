@@ -120,13 +120,41 @@ func DecodeHistoricalWorkflow(input []byte) (WorkflowDefinition, error) {
 		return workflow, nil
 	}
 	var workflow WorkflowDefinition
-	if err := decode(input, &workflow, DefinitionLimit); err != nil {
+	if len(input) > DefinitionLimit {
+		return workflow, invalid("document exceeds size limit")
+	}
+	if err := rejectWorkflowArgvMember(input); err != nil {
 		return workflow, err
 	}
-	if err := checkWorkflowNullShapes(input); err != nil {
-		return workflow, err
+	err := decode(input, &workflow, DefinitionLimit)
+	return workflow, err
+}
+
+// The historical decoder accepted kind-only argv, but never the argv member
+// on a non-argv step. Check raw presence because typed JSON can discard nulls.
+func rejectWorkflowArgvMember(input []byte) error {
+	var document struct {
+		Steps []jsontext.Value `json:"steps"`
 	}
-	return workflow, CheckWorkflowSupported(workflow)
+	if err := json.Unmarshal(input, &document); err != nil {
+		return err
+	}
+	for _, raw := range document.Steps {
+		var step map[string]jsontext.Value
+		if err := json.Unmarshal(raw, &step); err != nil {
+			return err
+		}
+		kind := ""
+		if rawKind, ok := step["kind"]; ok {
+			_ = json.Unmarshal(rawKind, &kind)
+		}
+		if kind != "argv" {
+			if _, exists := step["argv"]; exists {
+				return invalid("argv member requires argv kind")
+			}
+		}
+	}
+	return nil
 }
 
 // Nulls decode to zero values, but cannot pass federation feature
