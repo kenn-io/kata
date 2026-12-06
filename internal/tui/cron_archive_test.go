@@ -410,13 +410,24 @@ func TestCronArchiveToggleKeepsSelection(t *testing.T) {
 		ref, _ = n.cronSelection()
 		require.Equal(t, tc.live, ref.uid, "showing them again")
 	}
-	// The other tab's selection also stays on its definition.
-	n := sendRune(m, '4')
+	// The other tab's selection also stays on its definition when the toggle
+	// flips while Workflows is active. Jobs shown are [archived, live, extra];
+	// with the live job selected (row 1), hiding archived rows leaves
+	// [live, extra], where a cursor kept by position would land on extra.
+	extra := api.data.jobs[1]
+	extra.UID, extra.Name = "01ARZ3NDEKTSV4RRFFQ69G5FA9", "Zeta extra"
+	api.data.jobs = append(api.data.jobs, extra)
+	n := sendRune(m, '2')
 	n = showArchived(t, n)
-	n = sendRune(n, 'j')
-	n = showArchived(t, n)
-	ref, _ := sendRune(n, '2').cronSelection()
-	require.Equal(t, archiveJobUID, ref.uid)
+	ref, _ := n.cronSelection()
+	require.Equal(t, archiveJobUID, ref.uid, "the live job, now under the archived one, stays selected")
+	n = sendRune(n, '4')
+	n = showArchived(t, n) // hide while Workflows is active
+	ref, _ = sendRune(n, '2').cronSelection()
+	require.Equal(t, archiveJobUID, ref.uid, "Jobs selection after hiding from Workflows")
+	n = showArchived(t, n) // show again while Workflows is active
+	ref, _ = sendRune(n, '2').cronSelection()
+	require.Equal(t, archiveJobUID, ref.uid, "Jobs selection after showing from Workflows")
 }
 
 // Each hint is drawn exactly when its key would act.
