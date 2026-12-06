@@ -272,6 +272,38 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 		}
 		return cronJobControlResponse(ctx, cfg, in.ProjectID, in.UID, nil)
 	})
+	huma.Register(h, huma.Operation{OperationID: "getCronJobInputs", Method: http.MethodGet, Path: path + "/{cron_uid}/inputs"}, func(ctx context.Context, in *api.CronDefinitionRequest) (*api.CronJobInputsResponse, error) {
+		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+			return nil, err
+		}
+		job, err := cfg.DB.CronJob(ctx, in.ProjectID, in.UID)
+		if err != nil {
+			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, true)
+		}
+		var workflow *cron.WorkflowDefinition
+		out := &api.CronJobInputsResponse{}
+		out.Body.JobUID = job.UID
+		out.Body.DefinitionEventUID = job.DefinitionEventUID
+		if job.Definition.Action.WorkflowUID != "" {
+			w, live, err := cronInputWorkflow(ctx, cfg, in.ProjectID, job.Definition.Action.WorkflowUID)
+			if err != nil {
+				return nil, cronAPIError(ctx, cfg, err, in.ProjectID, job.Definition.Action.WorkflowUID, false)
+			}
+			out.Body.WorkflowUID = job.Definition.Action.WorkflowUID
+			if w != nil {
+				out.Body.WorkflowDefinitionEventUID = w.DefinitionEventUID
+			}
+			workflow = live
+		}
+		result := cron.ResolveInputs(job.Definition, workflow)
+		out.Body.DeclaredBy = result.DeclaredBy
+		out.Body.Inputs = make([]api.CronResolvedInput, 0, len(result.Inputs))
+		for _, input := range result.Inputs {
+			out.Body.Inputs = append(out.Body.Inputs, api.CronResolvedInput(input))
+		}
+		out.Body.Errors = result.Errors
+		return out, nil
+	})
 	huma.Register(h, huma.Operation{OperationID: "listCronJobs", Method: http.MethodGet, Path: path}, func(ctx context.Context, in *api.ListCronDefinitionsRequest) (*api.ListCronJobsResponse, error) {
 		project, err := activeProjectByID(ctx, cfg.DB, in.ProjectID)
 		if err != nil {
@@ -329,13 +361,18 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 
 func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 	path := "/api/v1/projects/{project_id}/cron/workflows"
-	put := func(ctx context.Context, projectID int64, id string, body api.PutCronWorkflowBody, deleted bool, features string) (*api.CronWorkflowResponse, error) {
+	put := func(ctx context.Context, projectID int64, id string, body api.PutCronWorkflowBody, deleted bool, features string, validate bool) (*api.CronWorkflowResponse, error) {
 		ctx, actor, err := cronWriteContext(ctx, body.Actor)
 		if err != nil {
 			return nil, err
 		}
 		if _, err := activeProjectByID(ctx, cfg.DB, projectID); err != nil {
 			return nil, err
+		}
+		if validate {
+			if err := cron.ValidateWorkflowInputs(body.Definition.Native().Options); err != nil {
+				return nil, cronAPIError(ctx, cfg, err, projectID, id, false, features)
+			}
 		}
 		value, event, err := cfg.DB.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: projectID, UID: id, ExpectedEventUID: body.ExpectedEventUID, Name: body.Name, Definition: body.Definition.Native(), Actor: actor, Deleted: deleted})
 		if err != nil {
@@ -355,7 +392,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		if err := decodeCronWorkflowBody(in.RawBody, &in.Body); err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, "", false)
 		}
-		return put(ctx, in.ProjectID, "", in.Body, false, in.EventFeatures)
+		return put(ctx, in.ProjectID, "", in.Body, false, in.EventFeatures, true)
 	})
 	huma.Register(h, huma.Operation{OperationID: "replaceCronWorkflow", Method: http.MethodPut, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.ReplaceCronWorkflowRequest) (*api.CronWorkflowResponse, error) {
 		if err := ensureAttributedWriteAllowed(ctx); err != nil {
@@ -364,7 +401,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 		if err := decodeCronWorkflowBody(in.RawBody, &in.Body); err != nil {
 			return nil, cronAPIError(ctx, cfg, err, in.ProjectID, in.UID, false, in.EventFeatures)
 		}
-		return put(ctx, in.ProjectID, in.UID, in.Body, false, in.EventFeatures)
+		return put(ctx, in.ProjectID, in.UID, in.Body, false, in.EventFeatures, true)
 	})
 	huma.Register(h, huma.Operation{OperationID: "showCronWorkflow", Method: http.MethodGet, Path: path + "/{cron_uid}"}, func(ctx context.Context, in *api.CronWorkflowReadRequest) (*api.CronWorkflowResponse, error) {
 		if _, err := activeProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
@@ -420,7 +457,7 @@ func registerCronWorkflowHandlers(h huma.API, cfg ServerConfig) {
 			if err := requireWorkflowReadFeatures(in.EventFeatures, value.Definition); err != nil {
 				return nil, err
 			}
-			return put(ctx, in.ProjectID, in.UID, api.PutCronWorkflowBody{Actor: in.Body.Actor, Name: value.Name, Definition: api.CronWorkflowDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, in.EventFeatures)
+			return put(ctx, in.ProjectID, in.UID, api.PutCronWorkflowBody{Actor: in.Body.Actor, Name: value.Name, Definition: api.CronWorkflowDefinitionFrom(value.Definition), ExpectedEventUID: in.Body.ExpectedEventUID}, action.deleted, in.EventFeatures, false)
 		})
 	}
 }
