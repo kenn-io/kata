@@ -5,9 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
+	"go.kenn.io/kata/internal/lazyre"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -21,7 +21,7 @@ var ErrFederationSpokeNameValidation = errors.New("invalid federation spoke name
 // ErrFederationSpokeNameConflict identifies a live write of a well-formed
 // label that another instance already holds.
 var ErrFederationSpokeNameConflict = errors.New("federation spoke name already held")
-var spokeNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+var spokeNamePattern = lazyre.New(`^[a-z][a-z0-9-]{0,31}$`)
 
 // ValidateFederationSpokeName is shared by live writes and backup replay.
 func ValidateFederationSpokeName(uid, name string) error {

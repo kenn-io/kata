@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -16,6 +15,7 @@ import (
 	gitremote "go.kenn.io/kit/git/remote"
 	gitrepo "go.kenn.io/kit/git/repo"
 
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kit/pathresolve"
 )
 
@@ -300,7 +300,7 @@ func NormalizeRemoteURL(raw string) (string, error) {
 	return result, nil
 }
 
-var identityCharsetRE = regexp.MustCompile(`^[A-Za-z0-9._:/\-]+$`)
+var identityCharsetRE = lazyre.New(`^[A-Za-z0-9._:/\-]+$`)
 
 // ValidateIdentity enforces the spec §2.4 charset and forbids whitespace and
 // embedded URL credentials.

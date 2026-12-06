@@ -2,8 +2,9 @@ package config
 
 import (
 	"errors"
-	"regexp"
 	"strings"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // NotionSyncConfig holds the daemon-owned credential environment selector.
@@ -11,7 +12,7 @@ type NotionSyncConfig struct {
 	TokenEnv string `toml:"token_env"`
 }
 
-var notionTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var notionTokenEnvPattern = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // NormalizeNotionSyncConfig defaults and validates without resolving secrets.
 func NormalizeNotionSyncConfig(cfg NotionSyncConfig) (NotionSyncConfig, error) {

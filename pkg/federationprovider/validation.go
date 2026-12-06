@@ -5,16 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"regexp"
 	"strings"
 	"uuid"
 
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kata/internal/tokenactor"
 	"go.kenn.io/kata/internal/uid"
 )
 
-var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var canonicalUUID = lazyre.New(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 var authorizationFields = []string{"hub_url", "project", "spoke_instance_uid", "local_project_uid", "intent", "candidate_token"}
 var readyFields = []string{"hub_url", "project_id", "project_uid", "enrollment_id", "actor", "capabilities"}

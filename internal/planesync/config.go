@@ -4,16 +4,16 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
-var uuidPattern = regexp.MustCompile(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
-var workspacePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var uuidPattern = lazyre.New(`^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+var workspacePattern = lazyre.New(`^[a-zA-Z0-9_-]+$`)
 
 // CanonicalID accepts only plain UUIDs, keeping path segments unambiguous.
 func CanonicalID(value string) (string, error) {

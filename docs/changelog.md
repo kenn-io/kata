@@ -13,6 +13,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Flag stale running cron runs with advisory `staleness` on list and show reads
   in the CLI, HTTP API, MCP, and TUI (daemon API 0.95.0). See
   [stale running runs](reference/cron.md#stale-running-runs).
+- Each `kata` CLI call now uses about half the CPU (for example,
+  `kata show --json` drops from ~20 ms to ~10 ms on Linux), because package
+  initialisation no longer triggers garbage collection or compiles regular
+  expressions the command never uses. Output is unchanged. Until its first
+  garbage collection, a `kata` process, the daemon included, lets its heap grow
+  to at least 16 MB instead of its `GOGC` goal (4 MB by default): a `GOGC` below
+  400 takes effect after that first collection, 400 or more applies at once, and
+  `GOGC=off` and `GOMEMLIMIT` still apply.
 - Validate unsaved cron jobs and workflows through the CLI, HTTP API, or MCP
   before saving. See normalized definitions, staged errors, hypothetical next
   fires, and bounded job collision previews. Requires daemon API 0.94.0 or later.

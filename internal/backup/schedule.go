@@ -8,17 +8,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kit/safefileio"
 )
 
 const timestampLayout = "20060102T150405.000000000Z"
 
-var storageIDPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
-var ownedFilename = regexp.MustCompile(`^kata-backup-([0-9]{8}T[0-9]{6}\.[0-9]{9}Z)-[0-9a-f]{6}\.jsonl$`)
+var storageIDPattern = lazyre.New(`^[0-9a-f]{12}$`)
+var ownedFilename = lazyre.New(`^kata-backup-([0-9]{8}T[0-9]{6}\.[0-9]{9}Z)-[0-9a-f]{6}\.jsonl$`)
 
 // Settings owns one database's destination. Export must atomically publish a
 // complete snapshot at the supplied filename and return only after it commits.

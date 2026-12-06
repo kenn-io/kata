@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kata/internal/gctune"
 )
 
 // globalFlags carries the universal flags applied on every command. Sel is the
@@ -179,6 +180,12 @@ func newRootCmd() *cobra.Command {
 	applyRootHelp(cmd)
 	return cmd
 }
+
+// init restores the collector that internal/gctune switched off for package
+// initialisation. Package main initialises after every dependency, and unlike
+// main it also runs in this package's test binary, which would otherwise
+// never collect garbage.
+func init() { gctune.Restore() }
 
 func main() {
 	var cmd *cobra.Command

@@ -3,13 +3,14 @@ package importlabels
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"regexp"
 	"strings"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 var (
-	invalidChar  = regexp.MustCompile(`[^a-z0-9._:-]+`)
-	repeatedDash = regexp.MustCompile(`-+`)
+	invalidChar  = lazyre.New(`[^a-z0-9._:-]+`)
+	repeatedDash = lazyre.New(`-+`)
 )
 
 // Normalize converts an external label into kata's import label alphabet.
