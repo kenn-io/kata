@@ -202,7 +202,7 @@ func CheckWorkflowSupported(workflow WorkflowDefinition) error {
 	if workflow.Version != 1 {
 		return invalid("workflow version is not supported")
 	}
-	for _, step := range workflow.Steps {
+	for i, step := range workflow.Steps {
 		if step.Kind != "argv" {
 			if step.Argv != nil {
 				return invalid("argv member requires argv kind")
