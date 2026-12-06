@@ -770,3 +770,17 @@ func (a *cronReadTestAPI) readCronProjectState(_ context.Context, id int64) (cro
 func (a *cronReadTestAPI) ListCronRequests(context.Context, int64) ([]db.CronRequest, error) {
 	return a.data.requests, a.data.requestsErr
 }
+
+func TestCronRunDetailSessions(t *testing.T) {
+	m := cronFixture(t)
+	summary := &m.cron.data.runs[0].Summary
+	summary.Sessions = []generated.SessionResponse{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001", Step: new("main")}}
+	summary.SessionsIncomplete = new(true)
+	_, _, lines := cronDetail(m, cronRef{cronRuns, m.cron.data.runs[0].UID})
+	var out []string
+	for _, line := range lines {
+		out = append(out, line.text)
+	}
+	require.Contains(t, out, "Sessions:   claude 00000000 · main")
+	require.Contains(t, out, "            incomplete")
+}

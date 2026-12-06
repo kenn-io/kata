@@ -164,6 +164,9 @@ func (s *Store) IngestFederationEvents(
 			if !errors.Is(err, db.ErrNotFound) {
 				return err
 			}
+			if err := db.RequireCurrentRunSessionFeature(ctx, tx, params.ProjectID, params.EventFeatures, event); err != nil {
+				return err
+			}
 			// Exact retained history may predate an actor rebind. It is already
 			// admitted and must not be rewritten or projected again; fresh intent
 			// still requires the current enrollment's actor.

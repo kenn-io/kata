@@ -63,7 +63,8 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 	runUID, err := uid.New()
 	require.NoError(t, err)
 	occurrence := "manual:2026-10-06"
-	observed, err := root.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, OccurrenceKey: &occurrence, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}})
+	sessions := []cron.Session{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001"}}
+	observed, err := root.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, OccurrenceKey: &occurrence, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1, Sessions: &sessions}})
 	require.NoError(t, err)
 	requestID, err := uid.New()
 	require.NoError(t, err)
@@ -90,8 +91,27 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 	grant, err := root.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: downstream.InstanceUID(), ProtocolVersion: db.RelayProtocolVersion, Token: "cron-reset-child-test-token"})
 	require.NoError(t, err)
 	bindingUID := grant.Enrollment.RelayBindingUID
-	checkpoint, err := resetter.CreateRelayReset(ctx, bindingUID, signer)
+	relayState := func() []db.ImportRecord {
+		var records []db.ImportRecord
+		for record, err := range root.ExportRelayState(ctx) {
+			require.NoError(t, err)
+			records = append(records, record)
+		}
+		return records
+	}
+	older := db.WithRelayPeerEventFeatures(ctx, db.CronEventFeature)
+	capable := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
+	before := relayState()
+	_, err = resetter.CreateRelayReset(older, bindingUID, signer)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.Equal(t, before, relayState(), "refusal must not advance the relay epoch")
+	checkpoint, err := resetter.CreateRelayReset(capable, bindingUID, signer)
 	require.NoError(t, err, "a project with cron definitions must still produce a signed checkpoint")
+	_, err = resetter.CreateRelayReset(older, bindingUID, signer)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	retry, err := resetter.CreateRelayReset(capable, bindingUID, signer)
+	require.NoError(t, err)
+	require.Equal(t, checkpoint, retry, "supported retry discloses the identical retained checkpoint")
 	require.NoError(t, db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot))
 	decoded, _, err := db.DecodeRootResetPayload(pin, checkpoint.Snapshot)
 	require.NoError(t, err)
@@ -233,6 +253,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 	installedRun, err := downstream.CronRun(ctx, replica.ID, runUID)
 	require.NoError(t, err)
 	require.Equal(t, observed.Run.Status, installedRun.Status)
+	require.Equal(t, observed.Run.Summary, installedRun.Summary)
 	require.Equal(t, &job.UID, installedRun.JobUID)
 	require.Equal(t, &occurrence, installedRun.OccurrenceKey)
 	runs, err := downstream.ListCronRuns(ctx, db.CronRunList{ProjectID: replica.ID})

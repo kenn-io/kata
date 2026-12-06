@@ -103,7 +103,7 @@ func RelayBatchRequiredFeatures(batch RelayBatch) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
+		features, err := relayTransportFeatures(event)
 		if err != nil {
 			return "", err
 		}
@@ -129,7 +129,7 @@ func RelayResetRequiredFeatures(snapshot RootResetSnapshot) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			features, err := relayPayloadFeatures(event.Type, string(event.Payload))
+			features, err := relayTransportFeatures(event)
 			if err != nil {
 				return "", err
 			}
@@ -137,4 +137,21 @@ func RelayResetRequiredFeatures(snapshot RootResetSnapshot) (string, error) {
 		}
 	}
 	return required, nil
+}
+
+// Relay transport negotiates only features whose historical relay behavior
+// needs explicit receiver support.
+func relayTransportFeatures(event RemoteEvent) (string, error) {
+	origin, err := payloadHasDocbankOrigin(event.Type, string(event.Payload))
+	if err != nil {
+		return "", err
+	}
+	sessions, err := runSessionFeature(event.Type, string(event.Payload))
+	if err != nil {
+		return "", err
+	}
+	if origin {
+		return MergeEventFeatures(DocbankOriginEventFeature, sessions), nil
+	}
+	return sessions, nil
 }

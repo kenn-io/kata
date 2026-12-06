@@ -34,7 +34,7 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		out := &api.CronCapabilitiesResponse{EventFeatures: db.SupportedEventFeatures}
 		out.Body.ProjectUID = project.UID
 		out.Body.ProjectRevision = project.Revision
-		out.Body.EventFeatures = []string{db.CronEventFeature, db.CronRunSkippedEventFeature}
+		out.Body.EventFeatures = []string{db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature}
 		execution, err := cronExecutionPolicy(ctx, cfg, project)
 		if err != nil {
 			return nil, err
@@ -57,6 +57,13 @@ func registerCronRunHandlers(h huma.API, cfg ServerConfig) {
 		}
 		if err := checkCronExecution(ctx, cfg, project, in); err != nil {
 			return nil, err
+		}
+		if in.Body.Summary.HasSessions() {
+			release, err := admitCronSessions(ctx, cfg, in.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			defer release()
 		}
 		result, err := cfg.DB.ObserveCronRun(ctx, in.Body.Native(in.ProjectID, in.RunUID, actor))
 		if err != nil {

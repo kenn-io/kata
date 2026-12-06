@@ -424,6 +424,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | `0.90.0` | Adds `GET /api/v1/projects/{project_id}/notifications/actor` so project readers can resolve the effective notification actor for a project. |
 | `0.89.0` | Adds `GET /projects/{project_id}/cron/runs/stats` for bounded retained-run statistics. |
 | `0.88.0` | Import GitHub issues from the browser. |
+| `0.89.0` | Cron run summaries can carry bounded agent session evidence and an incomplete marker. |
 | `0.86.0` | Read locally retained cron job and workflow definition history. |
 | `0.85.0` | Local embeddings status reports the configured endpoint, model, and dimensions. |
 | `0.84.0` | Close events can include the host principal subject. |

@@ -7681,6 +7681,32 @@ components:
         - complete
         - truncated
       type: object
+    Session:
+      additionalProperties: false
+      properties:
+        agent:
+          type: string
+        session_id:
+          type: string
+        step:
+          type: string
+      required:
+        - agent
+        - session_id
+      type: object
+    SessionResponse:
+      additionalProperties: true
+      properties:
+        agent:
+          type: string
+        session_id:
+          type: string
+        step:
+          type: string
+      required:
+        - agent
+        - session_id
+      type: object
     SetFederationSpokeNameRequestBody:
       additionalProperties: false
       properties:
@@ -7932,6 +7958,15 @@ components:
         output_tokens:
           format: int64
           type: integer
+        sessions:
+          items:
+            $ref: "#/components/schemas/Session"
+          maxItems: 64
+          minItems: 1
+          type: array
+        sessions_incomplete:
+          const: true
+          type: boolean
         version:
           format: int64
           type: integer
@@ -7949,6 +7984,15 @@ components:
         output_tokens:
           format: int64
           type: integer
+        sessions:
+          items:
+            $ref: "#/components/schemas/SessionResponse"
+          maxItems: 64
+          minItems: 1
+          type: array
+        sessions_incomplete:
+          const: true
+          type: boolean
         version:
           format: int64
           type: integer

@@ -287,6 +287,7 @@ func TestCronCLICapabilitiesEmptyProject(t *testing.T) {
 	out, _, err := executeCronCLI(t, env.URL, nil, "capabilities")
 	require.NoError(t, err)
 	require.Contains(t, out, `"cron_v1"`)
+	require.Contains(t, out, `"cli_features":["cron_run_sessions_v1"]`)
 	require.Contains(t, out, project.UID)
 	var capabilities map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &capabilities))
@@ -860,6 +861,7 @@ func TestCronCLIJobInputsRequiresAPI076(t *testing.T) {
 }
 
 func TestCronCLIRunListStatus(t *testing.T) {
+
 	env := testenv.New(t)
 	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
@@ -917,6 +919,7 @@ func TestCronCLIRunListStatusRequiresAPI092(t *testing.T) {
 	t.Cleanup(server.Close)
 	_, _, err := executeCronCLI(t, server.URL, nil, "run", "list", "--status", "skipped")
 	require.ErrorContains(t, err, "requires daemon API 0.92.0 or newer")
+
 }
 
 func TestCronRunStatsCLI(t *testing.T) {
