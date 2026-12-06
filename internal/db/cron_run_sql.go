@@ -331,9 +331,18 @@ func (a CronSQL) checkFreshRunReferences(ctx context.Context, tx *sql.Tx, projec
 			if err != nil {
 				return fmt.Errorf("%w: job revision is unsupported: %v", cron.ErrInvalid, err)
 			}
-			if job.Action.WorkflowUID != "" && (value.WorkflowUID == nil || *value.WorkflowUID != job.Action.WorkflowUID) {
-				if _, err := cronDependency(ctx, tx, a.Postgres, project.ID, "cron_workflows", "workflow", job.Action.WorkflowUID); err != nil {
+			if job.Action.WorkflowUID != "" {
+				var workflowDocument string
+				if err := tx.QueryRowContext(ctx, `SELECT definition_json FROM cron_workflows WHERE project_id=$1 AND uid=$2`, project.ID, job.Action.WorkflowUID).Scan(&workflowDocument); err != nil {
 					return err
+				}
+				if err := checkRunWorkflowDocument(workflowDocument, features); err != nil {
+					return err
+				}
+				if value.WorkflowUID == nil || *value.WorkflowUID != job.Action.WorkflowUID {
+					if _, err := cronDependency(ctx, tx, a.Postgres, project.ID, "cron_workflows", "workflow", job.Action.WorkflowUID); err != nil {
+						return err
+					}
 				}
 			}
 		} else {
