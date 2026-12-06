@@ -56,5 +56,5 @@ func Restore() {
 		return
 	}
 	debug.SetGCPercent(startupGCPercent)
-	runtime.SetFinalizer(new(sentinel), func(*sentinel) { debug.SetGCPercent(prev) })
+	runtime.AddCleanup(new(sentinel), func(percent int) { debug.SetGCPercent(percent) }, prev)
 }

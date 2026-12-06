@@ -52,34 +52,61 @@ func runChild() {
 	r := report{BeforeRestore: gcPercent(), ProcsBeforeRestore: runtime.GOMAXPROCS(0)}
 	gctune.Restore()
 	r.AfterRestore = gcPercent()
-	// Finalizers run asynchronously after a collection, so collect until the
-	// expected percent appears or a deadline passes. Without an expectation,
-	// one collection is enough.
+	// gctune reinstates the percent from a cleanup, which runs after a
+	// collection. Collect until the expected percent appears, each time
+	// waiting for a probe cleanup queued by the same collection to have run.
+	// Without an expectation, one collection is enough.
 	want, wait := r.AfterRestore, false
 	if v := os.Getenv("WANT_AFTER_GC"); v != "" {
 		_, _ = fmt.Sscan(v, &want)
 		wait = true
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	giveUp := time.After(5 * time.Second)
+collect:
 	for {
+		cleaned := make(chan struct{})
+		runtime.AddCleanup(new(probe), func(done chan struct{}) { close(done) }, cleaned)
 		runtime.GC()
+		select {
+		case <-cleaned:
+		case <-giveUp:
+			break collect
+		}
 		r.AfterFirstGC = gcPercent()
-		if !wait || r.AfterFirstGC == want || time.Now().After(deadline) {
+		if !wait || r.AfterFirstGC == want {
 			break
 		}
-		time.Sleep(time.Millisecond)
 	}
-	// Restore puts the scheduler width back after a short delay.
-	time.Sleep(200 * time.Millisecond)
-	r.ProcsAfterDelay = runtime.GOMAXPROCS(0)
+	r.ProcsAfterDelay = waitForSchedulerWidth()
 	_ = json.NewEncoder(os.Stdout).Encode(r)
+}
+
+type probe struct{ _ [16]byte }
+
+// waitForSchedulerWidth returns the scheduler width once Restore's delayed
+// reset has moved it off the single P that init ran on, or the width after a
+// generous deadline when it never moves.
+func waitForSchedulerWidth() int {
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	giveUp := time.After(5 * time.Second)
+	for {
+		if n := runtime.GOMAXPROCS(0); n != 1 {
+			return n
+		}
+		select {
+		case <-tick.C:
+		case <-giveUp:
+			return runtime.GOMAXPROCS(0)
+		}
+	}
 }
 
 // runScenario runs a child with GOGC and GOMAXPROCS taken only from env, so the
 // caller's own settings cannot leak into the scenario.
 func runScenario(t *testing.T, env ...string) report {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$") //nolint:gosec // G204: re-executes the current test binary with fixed arguments.
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GOGC=") && !strings.HasPrefix(kv, "GOMAXPROCS=") {
 			cmd.Env = append(cmd.Env, kv)
