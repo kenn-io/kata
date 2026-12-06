@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-05
+last_edited: 2026-12-06
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Each `kata` CLI call now uses about half the CPU before it does any work
+  (for example `kata show --json` drops from ~20 ms to ~9 ms on Linux), because
+  package initialisation no longer triggers garbage collection or compiles
+  regular expressions the command never uses. Output and behaviour are unchanged.
 - Validate unsaved cron jobs and workflows through the CLI, HTTP API, or MCP
   before saving. See normalized definitions, staged errors, hypothetical next
   fires, and bounded job collision previews. Requires daemon API 0.94.0 or later.
