@@ -97,6 +97,10 @@ func TestLocalEmbeddingsStatusDiscovery(t *testing.T) {
 }
 
 func TestLocalEmbeddingsRestart(t *testing.T) {
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 	previous := localEmbeddingsInspect
 	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	t.Cleanup(func() { localEmbeddingsInspect = previous })
@@ -116,6 +120,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		{name: "helper exit", callback: true, attempts: 1, calls: 1, exitErr: exitErr, canRestart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
 			calls := 0
 			setup := &localEmbeddingsSetup{job: &api.LocalEmbeddingsJob{State: "restart"}}
 			if tc.callback {
@@ -137,6 +142,12 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			require.Equal(t, tc.calls, calls)
 			if tc.startErr != nil || tc.exitErr != nil {
 				require.Equal(t, "The restart helper failed. Check the server logs for details.", status.Job.Error)
+				rawErr := tc.startErr
+				if rawErr == nil {
+					rawErr = tc.exitErr
+				}
+				require.Contains(t, logs.String(), rawErr.Error())
+				require.NotContains(t, status.Job.Error, rawErr.Error())
 			}
 		})
 	}
@@ -162,35 +173,6 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		}
 	})
 }
-
-func TestLocalEmbeddingsRestartFailureDetails(t *testing.T) {
-	for _, helperExit := range []bool{false, true} {
-		t.Run(fmt.Sprintf("helperExit=%t", helperExit), func(t *testing.T) {
-			var logs bytes.Buffer
-			old := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(old) })
-			raw := errors.New("private helper failure")
-			setup := &localEmbeddingsSetup{job: &api.LocalEmbeddingsJob{State: "restart"}, restart: func() error {
-				if helperExit {
-					return nil
-				}
-				return raw
-			}}
-			err := setup.Restart(t.Context())
-			if helperExit {
-				require.NoError(t, err)
-				setup.restartExited(raw)
-			} else {
-				require.ErrorIs(t, err, raw)
-			}
-			require.Contains(t, logs.String(), raw.Error())
-			require.Equal(t, "The restart helper failed. Check the server logs for details.", setup.job.Error)
-			require.NotContains(t, setup.job.Error, raw.Error())
-		})
-	}
-}
-
 func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -361,6 +343,7 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, baseURL, config, want string
+		failure                     error
 		prepare                     func(*testing.T, *localEmbeddingsSetup, string)
 	}{
 		{name: "provider override", baseURL: "http://example.test", want: "An administrator must unset KATA_SEARCH_EMBEDDINGS_BASE_URL before turning on built-in search."},
@@ -397,25 +380,13 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 				return embedlocal.Installation{}, fmt.Errorf("download model: %w", &url.Error{Op: "Get", URL: "https://example.com/model", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}})
 			}
 		}},
-		{name: "unwritable config", want: "Couldn't save search settings. Check the configuration directory permissions, then try again.", prepare: func(t *testing.T, _ *localEmbeddingsSetup, home string) {
-			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-				if opts.SkipOllama {
-					return "http://localhost:1235/v1", nil
-				}
-				return "http://localhost:1234/v1", nil
-			}
-			require.NoError(t, os.Chmod(home, 0o500))                       //nolint:gosec // G302: make the test-owned home unwritable.
-			t.Cleanup(func() { require.NoError(t, os.Chmod(home, 0o700)) }) //nolint:gosec // G302: restore access for cleanup.
-			probe := filepath.Join(home, "write-probe")
-			if err := os.WriteFile(probe, nil, 0o600); err == nil {
-				require.NoError(t, os.Remove(probe))
-				t.Skip("directory permissions are not enforced")
-			} else {
-				require.ErrorIs(t, err, os.ErrPermission)
-			}
-		}},
+		{name: "config write permission", failure: configWriteError{os.ErrPermission}, want: "Couldn't save search settings. Check the configuration directory permissions, then try again."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.failure != nil {
+				require.Equal(t, tc.want, localEmbeddingsFailureMessage(tc.failure, false))
+				return
+			}
 			clearLocalEmbeddingsEnv(t)
 			home := setupKataEnv(t)
 			t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", tc.baseURL)

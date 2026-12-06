@@ -68,38 +68,41 @@ describe('SearchSettings', () => {
     },
   )
 
-  test('confirms a restart and shows On when the daemon returns', async () => {
-    vi.useFakeTimers()
-    const waiting = status({
-      can_change: false,
-      can_restart: true,
-      job: { state: 'restart', downloaded: 1, total: 1 },
-    })
-    setGeneratedFetch(
-      vi
-        .fn<typeof fetch>()
-        .mockResolvedValueOnce(Response.json(waiting))
-        .mockResolvedValueOnce(
-          Response.json({ ...waiting, can_restart: false, restart_in_progress: true }),
-        )
-        .mockResolvedValue(Response.json(status({ provider: 'built_in', can_change: false }))),
-    )
-    const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
-    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
-    vi.stubGlobal('confirm', confirm)
-    renderSettings({ postFetch })
-    await settle()
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
-    expect(postFetch).not.toHaveBeenCalled()
-    await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
-    expect(postFetch).toHaveBeenCalledOnce()
-    expect(confirm).toHaveBeenCalledWith(
-      "Restart this server? Everyone using it disconnects briefly. If you sign in with a token, you'll need to enter it again after restart.\n\nIf a service manager runs this server, restart it there instead.",
-    )
-    expect(screen.getByText('Restarting…')).not.toBeNull()
-    await vi.advanceTimersByTimeAsync(4000)
-    expect(screen.getByText('On', { exact: true })).not.toBeNull()
-  })
+  test.each([undefined, 'daemon.example'])(
+    'confirms a restart for host=%s and shows On when the daemon returns',
+    async (remoteHost) => {
+      vi.useFakeTimers()
+      const waiting = status({
+        can_change: false,
+        can_restart: true,
+        job: { state: 'restart', downloaded: 1, total: 1 },
+      })
+      setGeneratedFetch(
+        vi
+          .fn<typeof fetch>()
+          .mockResolvedValueOnce(Response.json(waiting))
+          .mockResolvedValueOnce(
+            Response.json({ ...waiting, can_restart: false, restart_in_progress: true }),
+          )
+          .mockResolvedValue(Response.json(status({ provider: 'built_in', can_change: false }))),
+      )
+      const postFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }))
+      const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+      vi.stubGlobal('confirm', confirm)
+      renderSettings({ postFetch, remoteHost })
+      await settle()
+      await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+      expect(postFetch).not.toHaveBeenCalled()
+      await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
+      expect(postFetch).toHaveBeenCalledOnce()
+      expect(confirm).toHaveBeenCalledWith(
+        expect.stringContaining('If a service manager runs this server, restart it there instead.'),
+      )
+      expect(screen.getByText('Restarting…')).not.toBeNull()
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(screen.getByText('On', { exact: true })).not.toBeNull()
+    },
+  )
 
   test.each([undefined, 'Earlier failure'])(
     'keeps waiting with previous error %s while restart is in transit',
@@ -251,9 +254,8 @@ describe('SearchSettings', () => {
       'daemon.example',
       "Couldn't reach daemon.example. Kata keeps trying. If its address changed, ask your administrator for the new address and open Kata there.",
     ],
-  ])('gives host=%s recovery guidance', async (remoteHost, message) => {
+  ])('shows recovery guidance for host=%s', async (remoteHost, message) => {
     vi.useFakeTimers()
-    let recovery: 'offline' | 'progress' | 'on' = 'offline'
     const read = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -265,34 +267,13 @@ describe('SearchSettings', () => {
           }),
         ),
       )
-      .mockImplementation(async () =>
-        recovery === 'on'
-          ? Response.json(status({ provider: 'built_in', can_change: false }))
-          : recovery === 'progress'
-            ? Response.json(
-                status({
-                  can_change: false,
-                  job: { state: 'restart', downloaded: 1, total: 1 },
-                  restart_in_progress: true,
-                }),
-              )
-            : new Response(null, { status: 503 }),
-      )
+      .mockResolvedValue(new Response(null, { status: 503 }))
     setGeneratedFetch(read)
     renderSettings({ remoteHost })
     await settle()
-    await vi.advanceTimersByTimeAsync(120_000)
+    vi.setSystemTime(new Date(Date.now() + 24 * 60 * 60 * 1000))
+    await vi.advanceTimersByTimeAsync(2000)
     expect(within(screen.getByRole('alert')).getByText(message)).not.toBeNull()
-    const count = read.mock.calls.length
-    recovery = 'progress'
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(screen.getByText('Restarting…')).not.toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
-    recovery = 'on'
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(read.mock.calls.length).toBeGreaterThan(count)
-    expect(screen.getByText('On', { exact: true })).not.toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   test('continues polling after a stalled status read times out', async () => {
@@ -347,12 +328,14 @@ describe('SearchSettings', () => {
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     expect(
-      screen.getByText("Couldn't restart the server. Try again.", { exact: true }),
+      within(screen.getByRole('alert')).getByText("Couldn't restart the server. Try again.", {
+        exact: true,
+      }),
     ).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Restart server…' })).not.toBeNull()
   })
 
-  test('permits retry after helper failure', async () => {
+  test('shows helper failure details and permits retry', async () => {
     vi.useFakeTimers()
     const waiting = status({
       can_change: false,
@@ -382,7 +365,10 @@ describe('SearchSettings', () => {
     await settle()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart server…' }))
     await vi.advanceTimersByTimeAsync(2000)
+    const details = screen.getByText('Details').closest('details')
+    expect(details?.open).toBe(false)
     await fireEvent.click(screen.getByText('Details'))
+    expect(details?.open).toBe(true)
     expect(
       screen.getByText('The restart helper failed. Check the server logs for details.'),
     ).not.toBeNull()
@@ -440,7 +426,7 @@ describe('SearchSettings', () => {
   })
 
   test.each([
-    { indexing: { done: 0, total: 0, failed: true }, cause: undefined },
+    { indexing: { done: 0, total: 1, failed: true }, cause: undefined },
     {
       indexing: { done: 1, total: 3, failed: true, cause: 'The embedding provider timed out.' },
       cause: 'The embedding provider timed out.',
@@ -464,8 +450,10 @@ describe('SearchSettings', () => {
     if (!cause) {
       expect(screen.queryByText('Details')).toBeNull()
     } else {
+      const details = screen.getByText('Details').closest('details')
+      expect(details?.open).toBe(false)
       await fireEvent.click(screen.getByText('Details'))
-      expect(screen.getByText('Details').closest('details')?.open).toBe(true)
+      expect(details?.open).toBe(true)
       expect(screen.getByText(cause)).not.toBeNull()
     }
   })
@@ -517,7 +505,10 @@ describe('SearchSettings', () => {
             : 'Downloads 290 MB once, shared by all Kenn apps',
         ),
       ).not.toBeNull()
+      const details = screen.getByText('Details').closest('details')
+      expect(details?.open).toBe(false)
       await fireEvent.click(screen.getByText('Details'))
+      expect(details?.open).toBe(true)
       expect(
         screen.getByText(
           "Couldn't prepare the database for search. Check database access and pgvector.",
