@@ -283,7 +283,9 @@ func TestAttachmentUnlinkAsksThenPatchesWithIfMatch(t *testing.T) {
 	assert.Nil(t, cmd)
 	assert.Empty(t, rec.all(), "declining sends nothing")
 
-	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
+	// Backspace also opens unlink while an attachment row has focus (macOS delete key).
+	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	require.Equal(t, modalUnlinkAttachment, m.modal)
 	m, cmd = updateModel(m, keyRune('y'))
 	m = runTransfer(t, m, cmd)
 
@@ -303,23 +305,50 @@ func TestAttachmentUnlinkAsksThenPatchesWithIfMatch(t *testing.T) {
 	assert.Contains(t, stripANSI(m.detail.status), "unlinked attachment from #abc4")
 }
 
-func TestIssueScopedCredentialsBlockAddAndUnlinkButAllowSave(t *testing.T) {
-	scoped := AuthInfo{
-		Kind:           "db_token",
-		Scope:          &api.TokenScopeOut{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"},
-		AllowedActions: []string{"issue.read", "issue.edit"},
-	}
-	m := attachmentModel(t, nil, 2048, true, scoped)
-	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
-	require.Equal(t, focusAttachments, m.detail.detailFocus)
+func TestBackspaceStillNavigatesBackOutsideAttachmentsFocus(t *testing.T) {
+	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+	require.NotEqual(t, focusAttachments, m.detail.detailFocus)
 
-	blocked, _ := updateModel(m, keyRune('U'))
-	assert.Equal(t, inputNone, blocked.input.kind)
-	blocked, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
-	assert.Equal(t, modalNone, blocked.modal)
+	next, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	assert.Equal(t, modalNone, next.modal)
+	require.NotNil(t, cmd)
+	next, _ = updateModel(next, cmd())
+	assert.Equal(t, viewList, next.view)
+}
 
-	saving, _ := updateModel(m, keyRune('w'))
-	assert.Equal(t, inputAttachmentSavePrompt, saving.input.kind)
+func TestIssueScopedCredentialsHonorWritablePermissionForAttachments(t *testing.T) {
+	scope := &api.TokenScopeOut{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"}
+
+	t.Run("read-only scoped credential blocks add and unlink but allows save", func(t *testing.T) {
+		readOnly := AuthInfo{Kind: "db_token", Scope: scope, AllowedActions: []string{"issue.read"}}
+		m := attachmentModel(t, nil, 2048, true, readOnly)
+		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
+		require.Equal(t, focusAttachments, m.detail.detailFocus)
+
+		blocked, _ := updateModel(m, keyRune('U'))
+		assert.Equal(t, inputNone, blocked.input.kind)
+		blocked, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
+		assert.Equal(t, modalNone, blocked.modal)
+		blocked, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+		assert.Equal(t, modalNone, blocked.modal)
+
+		saving, _ := updateModel(m, keyRune('w'))
+		assert.Equal(t, inputAttachmentSavePrompt, saving.input.kind)
+	})
+
+	t.Run("writable scoped credential allows add, unlink, and save", func(t *testing.T) {
+		writable := AuthInfo{Kind: "db_token", Scope: scope, AllowedActions: []string{"issue.read", "issue.edit"}}
+		m := attachmentModel(t, nil, 2048, true, writable)
+		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
+		require.Equal(t, focusAttachments, m.detail.detailFocus)
+
+		uploading, _ := updateModel(m, keyRune('U'))
+		assert.Equal(t, inputAttachmentUploadPrompt, uploading.input.kind)
+		unlinking, _ := updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
+		assert.Equal(t, modalUnlinkAttachment, unlinking.modal)
+		saving, _ := updateModel(m, keyRune('w'))
+		assert.Equal(t, inputAttachmentSavePrompt, saving.input.kind)
+	})
 }
 
 // setHome points os.UserHomeDir at a fresh directory on every platform: it

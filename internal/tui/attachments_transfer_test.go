@@ -141,7 +141,7 @@ func TestEscCancelsARunningSaveAndRemovesItsTempFile(t *testing.T) {
 	assert.Empty(t, entries, "the temp file is removed")
 }
 
-func TestQuitKeysStayReachableAndCancelARunningTransfer(t *testing.T) {
+func TestQuitKeysStayReachableDuringARunningTransfer(t *testing.T) {
 	tests := []struct {
 		name string
 		keys []tea.KeyPressMsg
@@ -151,7 +151,13 @@ func TestQuitKeysStayReachableAndCancelARunningTransfer(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m, dir, _ := startStalledSave(t)
+			m, _, finished := startStalledSave(t)
+			t.Cleanup(func() {
+				if m.transfer != nil {
+					m.transfer.cancel()
+				}
+				<-finished
+			})
 
 			var cmd tea.Cmd
 			for _, key := range tt.keys {
@@ -160,9 +166,6 @@ func TestQuitKeysStayReachableAndCancelARunningTransfer(t *testing.T) {
 			require.NotNil(t, cmd, "the key quits")
 			_, quit := cmd().(tea.QuitMsg)
 			assert.True(t, quit)
-			entries, err := os.ReadDir(dir)
-			require.NoError(t, err)
-			assert.Empty(t, entries, "quitting waits for the cancelled save to clean up")
 		})
 	}
 }
@@ -406,14 +409,17 @@ func (a heldCleanupAPI) SaveAttachment(ctx context.Context, _ int64, _, _ string
 	return errors.Join(ctx.Err(), os.Remove(part))
 }
 
-func TestQuitDoesNotBlockUpdateAndWaitsForCleanupInItsCommand(t *testing.T) {
+func TestTransferTrackerShutdownWaitsForCleanup(t *testing.T) {
 	// Everything runs in a synctest bubble: the clock never advances while
-	// goroutines can still run, so the quit command's two-second bound cannot
-	// be what lets it return, and synctest.Wait settles every goroutine
-	// without a sleep.
+	// goroutines can still run, so shutdown's two-second bound cannot be what
+	// lets it return, and synctest.Wait settles every goroutine without a sleep.
 	synctest.Test(t, func(t *testing.T) {
+		lifeCtx, cancelLife := context.WithCancel(t.Context())
+		defer cancelLife()
+		tracker := newTransferTracker(lifeCtx)
 		api := heldCleanupAPI{started: make(chan struct{}), release: make(chan struct{})}
 		m := attachmentModel(t, api, 2048, true, AuthInfo{})
+		m.transfers = tracker
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		dir := t.TempDir()
 		m, transfer := enterPath(t, m, 'w', filepath.Join(dir, "saved"))
@@ -423,15 +429,22 @@ func TestQuitDoesNotBlockUpdateAndWaitsForCleanupInItsCommand(t *testing.T) {
 
 		start := time.Now()
 		_, quit := updateModel(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-		assert.Zero(t, time.Since(start), "Update waited for the transfer instead of returning a command")
+		assert.Zero(t, time.Since(start), "Update returned without waiting for the transfer")
 		require.NotNil(t, quit)
+		_, isQuit := quit().(tea.QuitMsg)
+		assert.True(t, isQuit)
 
-		quitMsg := make(chan tea.Msg, 1)
-		go func() { quitMsg <- quit() }()
+		// runProgram cancels lifeCtx and waits on tracker.shutdown after Run returns.
+		cancelLife()
+		shutDone := make(chan struct{})
+		go func() {
+			tracker.shutdown(transferQuitWait)
+			close(shutDone)
+		}()
 		synctest.Wait()
 		select {
-		case <-quitMsg:
-			t.Fatal("the quit command returned while the transfer's cleanup was still held")
+		case <-shutDone:
+			t.Fatal("shutdown returned while the transfer's cleanup was still held")
 		default:
 		}
 		entries, err := os.ReadDir(dir)
@@ -439,12 +452,11 @@ func TestQuitDoesNotBlockUpdateAndWaitsForCleanupInItsCommand(t *testing.T) {
 		assert.Len(t, entries, 1, "the temp file is still there while cleanup is held")
 
 		close(api.release)
-		_, isQuit := (<-quitMsg).(tea.QuitMsg)
-		assert.True(t, isQuit)
+		<-shutDone
 		entries, err = os.ReadDir(dir)
 		require.NoError(t, err)
-		assert.Empty(t, entries, "the quit command waited for the temp file's removal")
-		assert.Zero(t, time.Since(start), "quit returned through its timeout, not the transfer finishing")
+		assert.Empty(t, entries, "shutdown waited for the temp file's removal")
+		assert.Zero(t, time.Since(start), "shutdown returned through its timeout, not the transfer finishing")
 	})
 }
 
@@ -583,10 +595,10 @@ func TestTabVisitsAttachmentsBeforeChildrenWithoutActivity(t *testing.T) {
 }
 
 func TestUnlinkConfirmClosesWhenPermissionIsLost(t *testing.T) {
-	scoped := AuthInfo{
+	readOnlyScoped := AuthInfo{
 		Kind:           "db_token",
 		Scope:          &api.TokenScopeOut{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"},
-		AllowedActions: []string{"issue.read", "issue.edit"},
+		AllowedActions: []string{"issue.read"},
 	}
 	open := func(t *testing.T, rec *recorder) Model {
 		c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -600,9 +612,9 @@ func TestUnlinkConfirmClosesWhenPermissionIsLost(t *testing.T) {
 		return m
 	}
 
-	t.Run("scoped credentials", func(t *testing.T) {
+	t.Run("read-only scoped credentials", func(t *testing.T) {
 		m := open(t, &recorder{})
-		m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, auth: scoped, attachments: true})
+		m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, auth: readOnlyScoped, attachments: true})
 		assert.Equal(t, modalNone, m.modal)
 		assert.Nil(t, m.unlinkPrompt)
 	})

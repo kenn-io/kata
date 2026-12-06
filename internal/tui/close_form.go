@@ -96,7 +96,7 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 	if !m.mutationAllowed(false) {
 		m = m.closeMoveForm()
 	}
-	if !m.mutationAllowed(false) || !m.attachmentsEnabled {
+	if !m.mutationAllowed(true) || !m.attachmentsEnabled {
 		m = m.closeUnlinkConfirm()
 	}
 	var viewCmd tea.Cmd
@@ -125,7 +125,7 @@ func (m Model) inputMutationAllowed() bool {
 	case inputParentPrompt, inputDeleteForm:
 		return m.mutationAllowed(false)
 	case inputAttachmentUploadPrompt:
-		return m.attachmentsEnabled && m.mutationAllowed(false)
+		return m.attachmentsEnabled && m.mutationAllowed(true)
 	case inputAttachmentSavePrompt:
 		return m.attachmentsEnabled
 	default:

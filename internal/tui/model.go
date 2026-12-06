@@ -1164,9 +1164,9 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 	case m.keymap.SetRecurrence.matches(msg):
 		return true, true
 	case m.attachmentsEnabled && m.keymap.UploadAttachment.matches(msg):
-		return false, true
+		return true, true
 	case m.attachmentsEnabled && m.keymap.UnlinkAttachment.matches(msg) && m.detail.detailFocus == focusAttachments:
-		return false, true
+		return true, true
 	case m.keymap.SetParent.matches(msg):
 		return false, true
 	default:

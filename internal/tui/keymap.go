@@ -122,7 +122,7 @@ func newKeymap() keymap {
 		SetPriority:       key{Keys: []string{"!"}, Help: "set priority"},
 		UploadAttachment:  key{Keys: []string{"U"}, Help: "upload attachment"},
 		SaveAttachment:    key{Keys: []string{"w"}, Help: "save attachment to a file"},
-		UnlinkAttachment:  key{Keys: []string{"delete"}, Help: "unlink attachment"},
+		UnlinkAttachment:  key{Keys: []string{"delete", "backspace"}, Help: "unlink attachment"},
 	}
 }
 

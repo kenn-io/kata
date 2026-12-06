@@ -269,7 +269,7 @@ cursor.
 |---|---|---|
 | `U` | Anywhere in the issue detail | Opens a path prompt, then uploads that file. The attachment takes the file's base name. |
 | `w` | An attachment focused | Opens a path prompt, then saves the attachment's content to that path. |
-| `delete` | An attachment focused | Asks for `y` or `n`, then unlinks the attachment. |
+| `delete` / `backspace` | An attachment focused | Asks for `y` or `n`, then unlinks the attachment. |
 
 Paths accept a leading `~/`; a relative path starts from the directory where you
 ran `kata tui`. Uploads and saves stream the file, so size is limited only by
@@ -289,8 +289,8 @@ size matches the reference, and only then moves it into place.
 
 Unlinking clears the issue's reference, as `kata docbank attachments rm` does;
 the stored file stays in Docbank. It is guarded by the issue revision, so it
-fails if the issue changed since the detail loaded. Issue-scoped credentials
-cannot upload or unlink, but can save.
+fails if the issue changed since the detail loaded. Read-only issue-scoped
+credentials can save attachments, but cannot upload or unlink.
 
 ## Read references as metadata
 

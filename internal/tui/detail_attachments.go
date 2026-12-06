@@ -266,7 +266,7 @@ func (m Model) confirmUnlinkAttachment() (Model, tea.Cmd) {
 	if prompt == nil {
 		return m, nil
 	}
-	if !m.attachmentsEnabled || !m.mutationAllowed(false) {
+	if !m.attachmentsEnabled || !m.mutationAllowed(true) {
 		m.detail.status = errorStyle.Render("attachment.unlink failed: not permitted for this credential")
 		return m, nil
 	}
@@ -316,13 +316,10 @@ func renderUnlinkAttachmentModal(prompt *unlinkPrompt) string {
 }
 
 // attachmentTransfer is the upload or save a path prompt started. The model
-// keeps it until the result arrives, so esc and quit can cancel it.
+// keeps it until the result arrives, so esc and prompt closes can cancel it.
 type attachmentTransfer struct {
 	formGen int64
 	cancel  context.CancelFunc
-	// done closes once the transfer's command has returned, deferred cleanup
-	// such as a save's temp-file removal included.
-	done chan struct{}
 }
 
 // transferQuitWait bounds how long quitting waits for a cancelled transfer to
@@ -391,13 +388,12 @@ func (m Model) commitAttachmentPrompt(path string) (Model, tea.Cmd) {
 		return m, nil
 	}
 	formGen := m.input.formGen
-	transfer := &attachmentTransfer{formGen: formGen, cancel: cancel, done: make(chan struct{})}
+	transfer := &attachmentTransfer{formGen: formGen, cancel: cancel}
 	m.transfer = transfer
 	m.input.saving = true
 	m.input.err = ""
 	return m, withConnGen(func() tea.Msg {
 		defer release()
-		defer close(transfer.done)
 		defer cancel()
 		mut := cmd().(mutationDoneMsg)
 		mut.origin = "form"
@@ -426,31 +422,17 @@ func (m Model) routeTransferKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	return m, nil
 }
 
-// quitCmd cancels a running transfer and quits once its cleanup is done:
-// Bubble Tea does not wait for command goroutines, and Update must not block.
-// The wait inside the command is bounded so a stuck transfer cannot keep the
-// program open. When the program ends without a quit key (SIGTERM cancels
-// Run's context), Run cancels and waits through the transferTracker instead.
+// quitCmd cancels detail reads and quits the program. When the program returns
+// (by quit key or SIGTERM), runProgram cancels any running attachment transfer
+// and waits, bounded, for its cleanup through the transferTracker.
 func (m Model) quitCmd() tea.Cmd {
 	m.detail.cancelReads()
-	t := m.transfer
-	if t == nil {
-		return tea.Quit
-	}
-	t.cancel()
-	return func() tea.Msg {
-		select {
-		case <-t.done:
-		case <-time.After(transferQuitWait):
-		}
-		return tea.Quit()
-	}
+	return tea.Quit
 }
 
 // cancelOrphanedTransfer ties a transfer to its prompt: whichever way the
 // prompt closed (esc, credential expiry, capability change, scope change), the
-// transfer stops. The model keeps the handle until the result arrives so quit
-// can still wait on the cleanup.
+// transfer stops.
 func (m Model) cancelOrphanedTransfer() {
 	t := m.transfer
 	if t != nil && (!isAttachmentPrompt(m.input.kind) || m.input.formGen != t.formGen) {

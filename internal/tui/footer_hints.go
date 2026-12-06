@@ -274,7 +274,7 @@ func (dm detailModel) detailHelpRows(hideDelete bool) [][]helplayout.HelpItem {
 			{Key: "↑↓", Description: "scroll"},
 			{Key: "j/k", Description: "attachment"},
 			{Key: "w", Description: "save"},
-			{Key: "del", Description: "unlink"},
+			{Key: "del/⌫", Description: "unlink"},
 			{Key: "↹", Description: "section"},
 			{Key: "pgup/pgdn", Description: "page"},
 		}
