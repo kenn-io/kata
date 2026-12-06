@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.96.0` | `GET /api/v1/ui/snapshot` accepts `closed_limit` and returns `closed_total`, so a board can page closed issues; collection issues carry `comment_count`. |
 | `0.95.0` | Adds advisory `staleness` to running cron runs returned by list and show reads. |
 | `0.94.0` | Adds read-only `POST /projects/{project_id}/cron/jobs/validate` and `/projects/{project_id}/cron/workflows/validate` for unsaved definitions and hypothetical next fires. CLI and MCP job/workflow validation require this version; older daemons produce an upgrade message. See [Validate before saving](cron.md#validate-before-saving) for stages and write-authority limits. |
 | `0.93.0` | Federation status carries `reconciliation` for a configured mapping that is pending or conflicted. The reconciliation error categories add `provider_failed`. |
@@ -974,7 +975,12 @@ endpoint there:
 
 - `GET /api/v1/ui/snapshot` returns one coherent catalog, collection, optional
   selected detail/history/graph projection, capability envelope, durable event
-  cursor, and strong ETag.
+  cursor, and strong ETag. `closed_limit` (1-1000) keeps every matching open
+  issue but returns only that many of the most recently closed matching issues,
+  newest close first, and adds `closed_total` with the number of matching
+  closed issues. The today, upcoming, deadlines, and delegated views reject
+  `closed_limit` with a `validation` error. Each collection issue carries
+  `comment_count`, omitted when the issue has no comments.
 - `GET /api/v1/ui/references` returns bounded projects, owners, labels, and
   qualified issue references for pickers and typeahead. Passing `q` returns
   only issue references, with empty projects, owners, and labels. Repeating
