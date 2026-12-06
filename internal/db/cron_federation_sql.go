@@ -249,6 +249,7 @@ func RequireAdoptionEventFeatures(advertised string, events []CronEvent) error {
 // local-origin unresolved cron.run.* event carrying session evidence, including
 // history from before a later clear.
 func ProjectHasPendingCronRunSessions(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string) (bool, error) {
+	//nolint:gosec // Only fixed federation SQL is concatenated; project and origin UID are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT e.type, e.payload FROM events e
 WHERE e.project_id=$1
   AND e.origin_instance_uid=$2

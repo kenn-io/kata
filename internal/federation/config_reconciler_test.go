@@ -3467,7 +3467,7 @@ func TestReconcileMappingSessionAdoptionMissingFeatureReturnsBindingConflict(t *
 	})
 	require.NoError(t, err)
 
-	hubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
 		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, hubProjectUID)
