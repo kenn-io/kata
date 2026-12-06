@@ -74,6 +74,60 @@ func TestProviderStatusReadsOneSnapshotAndKeepsProjectIdentity(t *testing.T) {
 	assert.Zero(t, credentials.readCalls, "bound providers use the same snapshot as pending ones")
 }
 
+func TestFederationStatusIncludesPerProjectReconciliation(t *testing.T) {
+	attemptedAt := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
+	credentials := newReplicaCredentialStore()
+	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+		cfg.FederationCredentials = credentials
+		cfg.FederationConfigProjectStatus = func(spokeProject string) (api.FederationConfigReconciliationStatus, bool) {
+			if spokeProject != "drafts" && spokeProject != "requested" {
+				return api.FederationConfigReconciliationStatus{}, false
+			}
+			return api.FederationConfigReconciliationStatus{
+				State:             "pending",
+				LastErrorCategory: "provider_failed",
+				LastAttemptAt:     &attemptedAt,
+			}, true
+		}
+	})
+	// A mapping Kata has not saved a credential for yet.
+	_, err := env.DB.CreateProject(t.Context(), "drafts")
+	require.NoError(t, err)
+	// A mapping whose request is saved, which status already lists.
+	requested, err := env.DB.CreateProject(t.Context(), "requested")
+	require.NoError(t, err)
+	credentials.credentials[requested.UID] = config.FederationCredential{
+		ManagedByConfig: true, SpokeProjectName: "requested", Token: "synthetic-token",
+		Provider: &config.FederationProviderCredential{LocalProjectUID: requested.UID, Status: "pending"},
+	}
+	_, err = env.DB.CreateProject(t.Context(), "unrelated")
+	require.NoError(t, err)
+
+	var body api.FederationStatusBody
+	envGetJSON(t, env, "/api/v1/federation/status", &body)
+	require.Len(t, body.Statuses, 2)
+	for _, status := range body.Statuses {
+		assert.Contains(t, []string{"drafts", "requested"}, status.ProjectName)
+		require.NotNil(t, status.Reconciliation, status.ProjectName)
+		assert.Equal(t, "pending", status.Reconciliation.State)
+		assert.Equal(t, "provider_failed", status.Reconciliation.LastErrorCategory)
+		require.NotNil(t, status.Reconciliation.LastAttemptAt)
+		assert.True(t, attemptedAt.Equal(*status.Reconciliation.LastAttemptAt))
+	}
+
+	var single api.FederationStatusBody
+	envGetJSON(t, env, fmt.Sprintf("/api/v1/projects/%d/federation/status", requested.ID), &single)
+	require.Len(t, single.Statuses, 1)
+	assert.Equal(t, requested.ID, single.Statuses[0].ProjectID)
+	assert.Equal(t, requested.UID, single.Statuses[0].ProjectUID)
+	assert.Equal(t, "requested", single.Statuses[0].ProjectName)
+	require.NotNil(t, single.Statuses[0].Reconciliation)
+	assert.Equal(t, "pending", single.Statuses[0].Reconciliation.State)
+	assert.Equal(t, "provider_failed", single.Statuses[0].Reconciliation.LastErrorCategory)
+	require.NotNil(t, single.Statuses[0].Reconciliation.LastAttemptAt)
+	assert.True(t, attemptedAt.Equal(*single.Statuses[0].Reconciliation.LastAttemptAt))
+}
+
 type recordingEnrollmentHostAccess struct {
 	requests []daemon.HostAccessRequest
 }

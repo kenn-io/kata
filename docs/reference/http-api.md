@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.93.0` | Federation status carries `reconciliation` for a configured mapping that is pending or conflicted. The reconciliation error categories add `provider_failed`. |
 | `0.92.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |
 | `0.91.0` | Pause and resume cron jobs and projects, discard missed runs on resume, and submit runtime run and cancel requests. Cron capabilities and job lists include `controls` and `project_pause`; job reads include `passover`. |
 | `0.90.0` | Adds `GET /api/v1/projects/{project_id}/notifications/actor` so project readers can resolve the effective notification actor for a project. |
@@ -1240,9 +1241,9 @@ optional `federation_config` object:
 | `last_error_status` | Remote HTTP status for that failure when one is available; omitted otherwise. |
 
 Error categories are `configuration_conflict`, `binding_conflict`,
-`credential_io`, `hub_unavailable`, `hub_authentication`, `hub_validation`,
-`local_storage`, and `internal`, where `internal` marks an unexpected sanitized
-reconciler failure.
+`credential_io`, `provider_failed`, `hub_unavailable`, `hub_authentication`,
+`hub_validation`, `local_storage`, and `internal`, where `internal` marks an
+unexpected sanitized reconciler failure.
 
 The block is absent when no mappings are configured, and it never exposes
 tokens, hashes, headers, URLs, project names, actors, or raw remote response
