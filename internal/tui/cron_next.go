@@ -41,6 +41,13 @@ func cronNextRuns(p cronData, j generated.CronJob, now time.Time) (label string,
 	if err != nil || decodeErr != nil {
 		return label, []string{"unavailable"}
 	}
+	controls := cron.PreviewControls{ProjectPaused: p.project.pause != nil}
+	if passover := p.passovers[j.UID]; passover != nil {
+		controls.PassoverInvalid = passover.Invalid
+		if !passover.Invalid {
+			controls.Passover = &passover.Through
+		}
+	}
 	var parent *cron.PreviewParent
 	if open, known := p.parentOpen[cronNativeParent(j)]; native && known {
 		parent = &cron.PreviewParent{Open: open}
@@ -48,13 +55,15 @@ func cronNextRuns(p cronData, j generated.CronJob, now time.Time) (label string,
 			parent.Progress = &progress
 		}
 	}
-	preview, err := cron.PreviewJob(def, parent, now, cronNextCount)
+	preview, err := cron.PreviewControlledJob(def, parent, controls, now, cronNextCount)
 	if err != nil {
 		return label, []string{"unavailable"}
 	}
 	switch preview.Status {
 	case "paused":
 		return label, []string{"none while paused"}
+	case "project_paused":
+		return label, []string{"none while the project is paused"}
 	case "parent_closed":
 		return label, []string{"none while the parent is closed"}
 	case "unavailable":

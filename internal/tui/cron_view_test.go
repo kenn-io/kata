@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -22,7 +23,7 @@ func cronFixture(t *testing.T) Model {
 	m := newTestModel()
 	m.width, m.height = 80, 24
 	m.scope.projectName = "example-project"
-	p := cronData{}
+	p := cronData{project: cronProjectState{controls: []string{"job_pause"}}}
 	clock := generated.HLC{
 		Version: 1, PhysicalMs: snapshotFixedNow.UnixMilli(),
 		OriginInstanceUID: "01ARZ3NDEKTSV4RRFFQ69G5FB4",
@@ -364,12 +365,16 @@ type cronReadTestAPI struct {
 	calls int
 }
 
-func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) ([]generated.CronJob, error) {
+func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64) (CronJobsRead, error) {
 	if id != 7 {
-		return nil, fmt.Errorf("unexpected project %d", id)
+		return CronJobsRead{}, fmt.Errorf("unexpected project %d", id)
 	}
 	a.calls++
-	return slices.Clone(a.data.jobs), a.data.jobsErr
+	if a.data.jobsErr != nil {
+		// Like the real client, a failed read returns no jobs or cutoffs.
+		return CronJobsRead{}, a.data.jobsErr
+	}
+	return CronJobsRead{slices.Clone(a.data.jobs), a.data.passovers}, nil
 }
 func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64) ([]generated.CronWorkflow, error) {
 	if id != 7 {
@@ -560,10 +565,12 @@ func TestCronFilterAndTabState(t *testing.T) {
 
 func TestSnapshot_Cron(t *testing.T) {
 	defer snapshotInit(t)()
-	for _, name := range []string{"jobs", "jobs-filter", "jobs-unavailable", "runs", "job-detail", "run-detail", "workflow-detail", "help", "all-projects"} {
+	for _, name := range []string{"jobs", "jobs-paused", "jobs-filter", "jobs-unavailable", "runs", "job-detail", "run-detail", "workflow-detail", "help", "all-projects"} {
 		t.Run(name, func(t *testing.T) {
 			m := cronFixture(t)
 			switch name {
+			case "jobs-paused":
+				m.cron.data.jobs[0].Definition.Enabled = false
 			case "jobs-filter":
 				m = sendRune(m, '/')
 				m, _ = updateModel(m, tea.PasteMsg{Content: "daily"})
@@ -581,6 +588,7 @@ func TestSnapshot_Cron(t *testing.T) {
 				m = sendRune(m, '4')
 				m = sendKey(m, tea.KeyEnter)
 			case "help":
+				m.cron.data.project.controls = []string{"job_pause", "run_request", "cancel_request"}
 				m = sendRune(m, '?')
 			case "all-projects":
 				m.scope.allProjects = true
@@ -719,4 +727,15 @@ func TestCronRunDetailNamesDeletedDefinitionsAndDisplaysActor(t *testing.T) {
 	require.Contains(t, body, "Job: Daily summary · no longer defined")
 	require.Contains(t, body, "Workflow: Summary flow · no longer defined")
 	require.NotContains(t, body, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+}
+
+func (a *cronReadTestAPI) readCronProjectState(_ context.Context, id int64) (cronProjectState, error) {
+	if id != 7 {
+		return cronProjectState{}, fmt.Errorf("unexpected project %d", id)
+	}
+	return a.data.project, a.data.projectErr
+}
+
+func (a *cronReadTestAPI) ListCronRequests(context.Context, int64) ([]db.CronRequest, error) {
+	return a.data.requests, a.data.requestsErr
 }

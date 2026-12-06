@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -310,8 +312,9 @@ func TestCronClientReportsClosedParent(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, 201, created.HTTPResponse.StatusCode, string(created.Body))
-			jobs, err := c.ListCronJobs(ctx, project.ID)
+			list, err := c.ListCronJobs(ctx, project.ID)
 			require.NoError(t, err)
+			jobs := list.Jobs
 			require.Len(t, jobs, 1)
 
 			state, err := c.readCronParent(ctx, project.ID, parent.Issue.UID)
@@ -469,4 +472,88 @@ func TestCronReloadsWhenNativeParentChanges(t *testing.T) {
 			require.Len(t, api.parents, tc.want)
 		})
 	}
+}
+
+// cronFlakyParentAPI fails reads of the parents in failing.
+type cronFlakyParentAPI struct {
+	cronReadTestAPI
+	failing map[string]bool
+	reads   int
+}
+
+func (a *cronFlakyParentAPI) readCronParent(_ context.Context, _ int64, parent string) (cronParent, error) {
+	a.reads++
+	if a.failing[parent] {
+		return cronParent{}, errors.New("parent read failed")
+	}
+	return cronParent{open: true, progress: map[string]cron.RecurringProgress{}}, nil
+}
+
+// One failed parent read leaves only that parent unknown, and the next refresh
+// reads parents again instead of keeping the gap.
+func TestCronParentReadFailureIsPartialAndRetried(t *testing.T) {
+	m := cronFixture(t)
+	m.sseCh = nil
+	healthy := m.cron.data.jobs[0]
+	nativeNotify(generated.TriggerResponse{Kind: "cron", Cron: new("0 7 * * *")})(&healthy.Definition)
+	broken := healthy
+	broken.UID = "01ARZ3NDEKTSV4RRFFQ69G5FBA"
+	broken.Definition.Issue = &generated.IssuePolicyResponse{Kind: "per-run", ParentUID: new("01ARZ3NDEKTSV4RRFFQ69G5FBC"), Title: new("Other")}
+	api := &cronFlakyParentAPI{failing: map[string]bool{"01ARZ3NDEKTSV4RRFFQ69G5FBC": true}}
+	api.data = *m.cron.data
+	api.data.jobs = []generated.CronJob{healthy, broken}
+	m.api = api
+	m, _ = updateModel(m, m.fetchCron()())
+	require.Equal(t, map[string]bool{nextParentUID: true}, m.cron.data.parentOpen, "the healthy parent stays known")
+	require.True(t, m.cron.data.parentsIncomplete)
+
+	api.failing = nil
+	api.reads = 0
+	m, _ = updateModel(m, m.fetchCron()())
+	require.Equal(t, 2, api.reads, "an incomplete cache is read again")
+	require.False(t, m.cron.data.parentsIncomplete)
+}
+
+// A failed job read keeps the old jobs and cutoffs on screen, and the next
+// successful refresh rebuilds the parents it could not read.
+func TestCronJobsReadFailureRetriesParents(t *testing.T) {
+	m := cronFixture(t)
+	m.sseCh = nil
+	job := m.cron.data.jobs[0]
+	nativeNotify(generated.TriggerResponse{Kind: "cron", Cron: new("0 7 * * *")})(&job.Definition)
+	api := &cronFlakyParentAPI{}
+	api.data = *m.cron.data
+	api.data.jobs = []generated.CronJob{job}
+	api.data.passovers = map[string]*db.CronPassoverState{job.UID: {Through: snapshotFixedNow}}
+	m.api = api
+	m, _ = updateModel(m, m.fetchCron()())
+	require.Equal(t, map[string]bool{nextParentUID: true}, m.cron.data.parentOpen)
+
+	api.data.jobsErr = errors.New("jobs unavailable")
+	m.cron.events++
+	m, _ = updateModel(m, m.fetchCron()())
+	require.Len(t, m.cron.data.jobs, 1)
+	require.Contains(t, m.cron.data.passovers, job.UID, "cutoffs stay with the jobs they belong to")
+	require.True(t, m.cron.data.parentsIncomplete)
+
+	api.data.jobsErr = nil
+	api.reads = 0
+	m, _ = updateModel(m, m.fetchCron()())
+	require.Equal(t, 1, api.reads)
+	require.Equal(t, map[string]bool{nextParentUID: true}, m.cron.data.parentOpen)
+}
+
+// A cron change that arrives while the first load is in flight still marks
+// the data stale, and unrelated project events do not.
+func TestCronEventsCountBeforeFirstLoad(t *testing.T) {
+	m := newTestModel()
+	m.sseCh = nil
+	m.scope.projectID = 7
+	before := m.cron.events
+	m, _ = updateModel(m, eventReceivedMsg{eventType: "comment.created", projectID: 7})
+	require.Equal(t, before, m.cron.events)
+	for _, eventType := range []string{"cron.job.updated", "project.metadata_updated"} {
+		m, _ = updateModel(m, eventReceivedMsg{eventType: eventType, projectID: 7})
+	}
+	require.Equal(t, before+2, m.cron.events)
 }

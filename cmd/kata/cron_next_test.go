@@ -280,3 +280,47 @@ func TestCronNextRequiresCapability(t *testing.T) {
 		})
 	}
 }
+
+// The preview follows delivery: nothing while the project is paused, and
+// after a discard it starts past the cutoff instead of listing discarded times.
+func TestCronNextFollowsProjectPauseAndDiscard(t *testing.T) {
+	env := testenv.New(t)
+	ctx := t.Context()
+	project, err := env.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Adapter target", Author: "tester"})
+	require.NoError(t, err)
+	def := cron.JobDefinition{Version: 1, Kind: "job", Enabled: true, Trigger: cron.Trigger{Kind: "cron", Cron: "0 * * * *", Timezone: "UTC"}, Action: cron.Action{Kind: "notify", Recipient: "operator", Message: "Review"}, Issue: &cron.IssuePolicy{Kind: "existing", UID: issue.UID}, Overlap: "allow", Catchup: "latest"}
+	job, _, err := env.DB.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "Hourly", Actor: "tester", Definition: def})
+	require.NoError(t, err)
+	next := func() (status string, first time.Time) {
+		t.Helper()
+		out, _, err := executeCronCLI(t, env.URL, nil, "job", "next", job.UID, "--count", "1", "--from", "2020-01-01T00:00:00Z")
+		require.NoError(t, err)
+		var result struct {
+			Status      string `json:"status"`
+			Occurrences []struct {
+				At time.Time `json:"at"`
+			} `json:"occurrences"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(out), &result))
+		if len(result.Occurrences) > 0 {
+			first = result.Occurrences[0].At
+		}
+		return result.Status, first
+	}
+	status, first := next()
+	require.Equal(t, "ready", status)
+	require.Equal(t, time.Date(2020, 1, 1, 1, 0, 0, 0, time.UTC), first)
+
+	paused, err := env.DB.SetCronProjectPause(ctx, db.SetCronProjectPauseIn{ProjectID: project.ID, Actor: "tester", Paused: true})
+	require.NoError(t, err)
+	status, _ = next()
+	require.Equal(t, "project_paused", status)
+
+	_, err = env.DB.SetCronProjectPause(ctx, db.SetCronProjectPauseIn{ProjectID: project.ID, Actor: "tester", DiscardMissed: true, ExpectedRevision: &paused.NewRevision})
+	require.NoError(t, err)
+	status, first = next()
+	require.Equal(t, "ready", status)
+	require.True(t, first.After(time.Now().Add(-time.Hour)), "discarded hours are not listed: %s", first)
+}

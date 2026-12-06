@@ -361,6 +361,15 @@ func TestUndoCloseWithoutBacklogReopensDirectly(t *testing.T) {
 	}
 }
 
+func TestReopenBacklogModalFooterShowsChoices(t *testing.T) {
+	spy := &reopenSpyAPI{Client: backlogDaemon(t, nil, backlogJob{uid: "job-a", catchup: "all", missed: 3})}
+	m, _ := updateModel(listReopenModel(t, spy), tea.WindowSizeMsg{Width: 120, Height: 40})
+	m, _ = pressReopen(t, m)
+	footer := stripANSI(m.View().Content)
+	require.Contains(t, footer, "reopen")
+	require.Contains(t, footer, "cancel")
+}
+
 // Without a backlog reader the key still reopens, with the row's project, ref and actor.
 func TestReopenDispatchesRowAndActor(t *testing.T) {
 	for name, model := range map[string]func(*testing.T, *reopenSpyAPI) Model{"list": listReopenModel, "detail": detailReopenModel} {
@@ -890,6 +899,31 @@ func TestReopenBacklogConfirmationFitsSupportedSizes(t *testing.T) {
 			require.Contains(t, text, fmt.Sprintf("%d recurring child issues", tc.count))
 			require.Contains(t, lines[len(lines)-1], "y reopen")
 			require.Contains(t, lines[len(lines)-1], "n/esc cancel")
+		})
+	}
+}
+
+// A passover cutoff past the missed occurrences leaves nothing to deliver,
+// and an invalid cutoff fails the lookup instead of counting discarded work.
+func TestReopenBacklogPassover(t *testing.T) {
+	for _, invalid := range []bool{false, true} {
+		t.Run(fmt.Sprint(invalid), func(t *testing.T) {
+			job := backlogJob{uid: backlogParentUID, catchup: "all", missed: 5}
+			cutoff := time.Now().UTC().Add(time.Hour)
+			client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/metadata") {
+					respondJSON(t, w, map[string]any{"issue": map[string]any{"metadata": map[string]any{cronProgressPrefix + job.uid: job.progress()}}})
+					return
+				}
+				respondJSON(t, w, map[string]any{"job": job.definition(), "passover": db.CronPassoverState{Through: cutoff, Invalid: invalid}})
+			})
+			count, err := client.ReopenBacklog(t.Context(), 7, "abcd")
+			require.Zero(t, count)
+			if invalid {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
 		})
 	}
 }

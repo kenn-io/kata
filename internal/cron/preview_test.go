@@ -73,3 +73,43 @@ func TestPreviewJobAdapterStates(t *testing.T) {
 		})
 	}
 }
+
+// A preview matches delivery: a paused project delivers nothing, an unreadable
+// cutoff blocks the job, and a cutoff skips the instants it discarded.
+func TestPreviewControlledJob(t *testing.T) {
+	now := at(t, "2026-06-01T01:00:00Z")
+	progress := RecurringProgress{Version: 1, Anchor: at(t, "2026-06-01T00:00:00Z"), Through: at(t, "2026-06-01T06:00:00Z")}
+	parent := &PreviewParent{Open: true, Progress: &progress}
+	cutoff := at(t, "2026-06-01T12:30:00Z")
+	adapter := adapterJob(t, Trigger{Kind: "cron", Cron: "0 * * * *", Timezone: "UTC"})
+	for _, tc := range []struct {
+		name     string
+		job      JobDefinition
+		controls PreviewControls
+		status   string
+		first    string
+	}{
+		{"native without controls", nativeJob(t), PreviewControls{}, "ready", "2026-06-01T08:00:00Z"},
+		{"native cutoff", nativeJob(t), PreviewControls{Passover: &cutoff}, "ready", "2026-06-01T14:00:00Z"},
+		{"adapter cutoff", adapter, PreviewControls{Passover: &cutoff}, "ready", "2026-06-01T13:00:00Z"},
+		{"project paused", nativeJob(t), PreviewControls{ProjectPaused: true, Passover: &cutoff}, "project_paused", ""},
+		{"invalid cutoff", adapter, PreviewControls{PassoverInvalid: true}, "unavailable", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := PreviewControlledJob(tc.job, parent, tc.controls, now, 1)
+			require.NoError(t, err)
+			require.Equal(t, tc.status, got.Status)
+			if tc.first == "" {
+				require.Empty(t, got.Times)
+				return
+			}
+			require.Equal(t, times(t, tc.first), got.Times)
+		})
+	}
+	require.Equal(t, at(t, "2026-06-01T06:00:00Z"), parent.Progress.Through, "the caller's progress is unchanged")
+	disabled := nativeJob(t)
+	disabled.Enabled = false
+	got, err := PreviewControlledJob(disabled, parent, PreviewControls{ProjectPaused: true}, now, 1)
+	require.NoError(t, err)
+	require.Equal(t, "paused", got.Status, "a paused job reads as paused under a paused project")
+}

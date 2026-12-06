@@ -384,11 +384,21 @@ func registerProjectsHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"merge would widen the source project's team-restricted visibility",
 				"give the target the same teams-only access policy as the source, then merge", nil)
 		}
+		if passover, ok := errors.AsType[*db.CronPassoverMergeError](err); ok {
+			hint := fmt.Sprintf("repair it with kata cron job resume %s --discard-missed --project %s, then merge; this also resumes the job if it is paused", passover.JobUID, passover.SourceProject)
+			if passover.ProjectWide {
+				hint = fmt.Sprintf("repair it with kata cron resume --discard-missed --project %s, then merge; this resumes the project if it is paused and discards missed runs for every job in it", passover.SourceProject)
+			}
+			return nil, api.NewError(409, "project_merge_cron_passover", err.Error(), hint, nil)
+		}
 		if errors.Is(err, db.ErrNotFound) {
 			return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 		}
 		if err != nil {
 			return nil, internalAPIError(err)
+		}
+		if merged.CronEvent != nil {
+			deliverProjectMutation(cfg, merged.CronEvent)
 		}
 		deliverProjectMutation(cfg, &merged.Event)
 		cfg.Publish().Reset(in.Body.SourceProjectID, merged.Event.ID)

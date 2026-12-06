@@ -37,7 +37,8 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 		return cronNextResult{}, err
 	}
 	var capabilities struct {
-		EventFeatures []string `json:"event_features"`
+		EventFeatures []string        `json:"event_features"`
+		ProjectPause  *jsontext.Value `json:"project_pause"`
 	}
 	if err := json.Unmarshal(raw, &capabilities); err != nil {
 		return cronNextResult{}, fmt.Errorf("decode cron capabilities: %w", err)
@@ -56,6 +57,7 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 			DeletedAt          *time.Time     `json:"deleted_at"`
 			Definition         jsontext.Value `json:"definition"`
 		} `json:"job"`
+		Passover *db.CronPassoverState `json:"passover"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return cronNextResult{}, fmt.Errorf("decode cron job: %w", err)
@@ -94,7 +96,14 @@ func readCronNext(a daemonAPI, c *kataclient.Client, projectID int64, id string,
 			}
 		}
 	}
-	preview, err := cron.PreviewJob(def, parent, from, count)
+	controls := cron.PreviewControls{ProjectPaused: capabilities.ProjectPause != nil && capabilities.ProjectPause.Kind() != jsontext.KindNull}
+	if envelope.Passover != nil {
+		controls.PassoverInvalid = envelope.Passover.Invalid
+		if !envelope.Passover.Invalid {
+			controls.Passover = &envelope.Passover.Through
+		}
+	}
+	preview, err := cron.PreviewControlledJob(def, parent, controls, from, count)
 	if err != nil {
 		return result, fmt.Errorf("cannot preview saved job with this kata: %w", err)
 	}

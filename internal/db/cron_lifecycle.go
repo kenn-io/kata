@@ -6,6 +6,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+
+	"go.kenn.io/kata/internal/cron"
 )
 
 type cronLifecycleQuery interface {
@@ -28,18 +30,97 @@ func DeleteCronProject(ctx context.Context, q cronLifecycleQuery, projectID int6
 	return nil
 }
 
-// MergeCronProjects moves cron projections in the project merge transaction.
-func MergeCronProjects(ctx context.Context, tx *sql.Tx, source, target Project) error {
+// MergeProjects moves cron projections in the project merge transaction. Each
+// moved job keeps its effective discard cutoff as a target job cutoff, so a
+// merge never delivers occurrences an operator discarded on the source.
+// It returns the target's metadata event when it carried any cutoff.
+func (a CronSQL) MergeProjects(ctx context.Context, tx *sql.Tx, source, target Project, actor string) (*Event, error) {
+	for _, project := range []*Project{&source, &target} {
+		if err := LockCronProject(ctx, tx, project.ID); err != nil {
+			return nil, err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT metadata,revision FROM projects WHERE id=$1`, project.ID).Scan(&project.Metadata, &project.Revision); err != nil {
+			return nil, err
+		}
+	}
+	patch, err := mergedCronPassovers(ctx, tx, source, target)
+	if err != nil {
+		return nil, err
+	}
 	if err := rebindCronEventProjectUIDs(ctx, tx, source, target); err != nil {
-		return err
+		return nil, err
 	}
 	for _, table := range []string{"cron_jobs", "cron_workflows", "cron_runs"} {
 		//nolint:gosec // Table identifier comes from the fixed three-table list; values are bound.
 		if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET project_id=$1 WHERE project_id=$2", target.ID, source.ID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	if len(patch) == 0 {
+		return nil, nil
+	}
+	out, err := a.writeCronProjectMetadataTx(ctx, tx, target, actor, patch)
+	if err != nil || !out.Changed {
+		return nil, err
+	}
+	return &out.Event, nil
+}
+
+// mergedCronPassovers returns target job cutoffs for every source job whose
+// effective source cutoff is later than the one the target already applies.
+func mergedCronPassovers(ctx context.Context, tx *sql.Tx, source, target Project) (map[string]jsontext.Value, error) {
+	sourceValues, err := cronMetadataValues(source.Metadata)
+	if err != nil {
+		sourceValues = nil
+	}
+	targetValues, err := cronMetadataValues(target.Metadata)
+	if err != nil {
+		return nil, fmt.Errorf("%w: target project metadata is invalid", cron.ErrInvalid)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT uid FROM cron_jobs WHERE project_id=$1 ORDER BY uid`, source.ID)
+	if err != nil {
+		return nil, err
+	}
+	var jobs []string
+	for rows.Next() {
+		var uid string
+		if err := rows.Scan(&uid); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		jobs = append(jobs, uid)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	patch := map[string]jsontext.Value{}
+	for _, uid := range jobs {
+		state := CronPassoverFromMetadata(source.Metadata, uid)
+		if state == nil {
+			continue
+		}
+		if state.Invalid {
+			return nil, &CronPassoverMergeError{SourceProject: source.Name, JobUID: uid, ProjectWide: !cronPassoverMalformed(sourceValues, CronPassoverMetadataPrefix+uid)}
+		}
+		if current := CronPassoverFromMetadata(target.Metadata, uid); current != nil && !current.Invalid && !current.Through.Before(state.Through) {
+			continue
+		}
+		raw := sourceValues[CronPassoverMetadataKey]
+		if state.Scope == "job" {
+			raw = sourceValues[CronPassoverMetadataPrefix+uid]
+		}
+		key := CronPassoverMetadataPrefix + uid
+		folded, err := FoldCronPassover(targetValues[key], raw)
+		if err != nil {
+			return nil, err
+		}
+		patch[key] = folded
+	}
+	return patch, nil
 }
 
 func rebindCronEventProjectUIDs(ctx context.Context, q cronEventQuery, source, target Project) error {
