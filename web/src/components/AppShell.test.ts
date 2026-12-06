@@ -3248,60 +3248,74 @@ describe('AppShell', () => {
     ).toBe(true)
   })
 
-  test('opens a linked project and shows the link warning as status', async () => {
-    const empty = snapshot()
-    empty.catalog = []
-    empty.collection = []
-    Object.assign(empty.capabilities, { auth_kind: 'web_local' })
-    const warning = 'Add .kata.local.toml to .gitignore manually.'
-    const onNavigate = vi.fn()
-    const onLinkRepository = vi.fn(async () => ({ projectUID: 'project-linked', warning }))
-    const view = render(AppShell, {
-      props: {
+  test.each([
+    { layout: 'list', board: false },
+    { layout: 'board', board: true },
+  ])(
+    'opens a linked project and shows the link warning as status in $layout view',
+    async ({ board }) => {
+      const empty = snapshot()
+      empty.catalog = []
+      empty.collection = []
+      Object.assign(empty.capabilities, { auth_kind: 'web_local' })
+      const warning = 'Add .kata.local.toml to .gitignore manually.'
+      const onNavigate = vi.fn()
+      const onLinkRepository = vi.fn(async () => ({ projectUID: 'project-linked', warning }))
+      const view = render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            view: 'all-open',
+            graph: false,
+            ...(board ? { board: true as const } : {}),
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+          snapshot: empty,
+          loading: false,
+          repositoryLinkingAllowed: true,
+          ...mutationProps(),
+          onNavigate,
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onListFolders: vi.fn(async (path?: string) =>
+            path
+              ? { path, folders: [] }
+              : {
+                  path: '/example',
+                  folders: [{ name: 'example-repo', path: '/example/example-repo' }],
+                },
+          ),
+          onLinkRepository,
+        },
+      })
+      await fireEvent.click(screen.getAllByRole('button', { name: 'Add repository' })[0]!)
+      const dialog = screen.getByRole('dialog', { name: 'Add repository' })
+      await fireEvent.click(await within(dialog).findByRole('button', { name: 'example-repo' }))
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Add repository' })).toBeNull(),
+      )
+      expect(onLinkRepository).toHaveBeenCalledWith('/example/example-repo', undefined)
+      expect(onNavigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'kata',
+          projectUID: 'project-linked',
+          ...(board ? { board: true } : {}),
+        }),
+      )
+      expect(screen.queryByText(warning)).toBeNull()
+      await view.rerender({
         route: {
           kind: 'kata',
-          view: 'all-open',
+          projectUID: 'project-linked',
           graph: false,
+          ...(board ? { board: true as const } : {}),
           filters: { status: [], owner: [], label: [], relationship: [] },
         },
-        snapshot: empty,
-        loading: false,
-        repositoryLinkingAllowed: true,
-        ...mutationProps(),
-        onNavigate,
-        onCreateProject: vi.fn(async () => ({ changed: true })),
-        onListFolders: vi.fn(async (path?: string) =>
-          path
-            ? { path, folders: [] }
-            : {
-                path: '/example',
-                folders: [{ name: 'example-repo', path: '/example/example-repo' }],
-              },
-        ),
-        onLinkRepository,
-      },
-    })
-    await fireEvent.click(screen.getAllByRole('button', { name: 'Add repository' })[0]!)
-    const dialog = screen.getByRole('dialog', { name: 'Add repository' })
-    await fireEvent.click(await within(dialog).findByRole('button', { name: 'example-repo' }))
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add repository' })).toBeNull())
-    expect(onLinkRepository).toHaveBeenCalledWith('/example/example-repo', undefined)
-    expect(onNavigate).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'kata', projectUID: 'project-linked' }),
-    )
-    expect(screen.queryByText(warning)).toBeNull()
-    await view.rerender({
-      route: {
-        kind: 'kata',
-        projectUID: 'project-linked',
-        graph: false,
-        filters: { status: [], owner: [], label: [], relationship: [] },
-      },
-    })
-    expect(screen.getByText(warning).getAttribute('role')).toBe('status')
-    expect(screen.queryByRole('alert')).toBeNull()
-  })
+      })
+      expect(screen.getByText(warning).getAttribute('role')).toBe('status')
+      expect(screen.queryByRole('alert')).toBeNull()
+    },
+  )
 
   test.each(['close', 'fence'])(
     'cancels pending first-project capture after %s',

@@ -1362,11 +1362,15 @@
   {/if}
 {/snippet}
 
+{#snippet linkWarningBanner()}
+  {#if linkWarning && linkWarning.projectUID === route.projectUID}
+    <p class="link-warning" role="status">{linkWarning.message}</p>
+  {/if}
+{/snippet}
+
 {#snippet listPane()}
   <div class="list-column kata-list">
-    {#if linkWarning && linkWarning.projectUID === route.projectUID}
-      <p class="link-warning" role="status">{linkWarning.message}</p>
-    {/if}
+    {@render linkWarningBanner()}
     {#if route.issueUID && route.graph}
       {#if projection.selected_graph && projection.selected_detail}
         {#snippet graphActions()}
@@ -1492,6 +1496,7 @@
 
 {#snippet boardPane()}
   <div class="list-column board-pane">
+    {@render linkWarningBanner()}
     <!-- The same header as the list, so switching layouts keeps every control in place. -->
     <div class="board-header">
       <PageHeader level={2} title={scopeLabel()}>
