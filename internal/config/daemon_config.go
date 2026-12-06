@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,12 +110,28 @@ func (c DaemonConfig) AutostartEnabled() bool {
 // ReadAutostartEnabled reads only the home startup policy, without resolving
 // daemon credentials or applying the caller's deployment environment.
 func ReadAutostartEnabled() (bool, string, error) {
+	path, err := DaemonConfigPath()
+	if err != nil {
+		return false, "", err
+	}
+	data, err := os.ReadFile(path) // #nosec G304 -- path is derived from KATA_HOME, not user input
+	if errors.Is(err, os.ErrNotExist) {
+		return true, path, nil
+	}
+	if err != nil {
+		return false, path, fmt.Errorf("read %s: %w", path, err)
+	}
+	if parsed := parseDaemonConfigCached(data); parsed.err == nil {
+		if err := checkUndecodedSection(parsed.undecoded, "autostart"); err != nil {
+			return false, path, fmt.Errorf("parse %s: %w", path, err)
+		}
+		return (DaemonConfig{Autostart: parsed.cfg.Autostart}).AutostartEnabled(), path, nil
+	}
 	var file struct {
 		Autostart *bool `toml:"autostart"`
 	}
-	path, err := decodeConfigSection("autostart", &file)
-	if err != nil {
-		return false, path, err
+	if err := decodeSectionData(data, "autostart", &file); err != nil {
+		return false, path, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return (DaemonConfig{Autostart: file.Autostart}).AutostartEnabled(), path, nil
 }
@@ -478,17 +495,34 @@ func ReadDaemonCatalogAndAuthPolicy() (*DaemonConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	var file struct {
-		ActiveDaemon string                `toml:"active_daemon"`
-		Auth         AuthConfig            `toml:"auth"`
-		Daemons      []CatalogDaemonConfig `toml:"daemon"`
-	}
-	meta, err := toml.Decode(string(data), &file)
-	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
+	var (
+		activeDaemon        string
+		trustPrivateNetwork bool
+		daemons             []CatalogDaemonConfig
+		undecoded           []toml.Key
+	)
+	if parsed := parseDaemonConfigCached(data); parsed.err == nil {
+		activeDaemon = parsed.cfg.ActiveDaemon
+		trustPrivateNetwork = parsed.cfg.Auth.TrustPrivateNetwork
+		daemons = slices.Clone(parsed.cfg.Daemons)
+		undecoded = parsed.undecoded
+	} else {
+		var file struct {
+			ActiveDaemon string                `toml:"active_daemon"`
+			Auth         AuthConfig            `toml:"auth"`
+			Daemons      []CatalogDaemonConfig `toml:"daemon"`
+		}
+		meta, err := toml.Decode(string(data), &file)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		activeDaemon = file.ActiveDaemon
+		trustPrivateNetwork = file.Auth.TrustPrivateNetwork
+		daemons = file.Daemons
+		undecoded = meta.Undecoded()
 	}
 	var unknown []string
-	for _, key := range meta.Undecoded() {
+	for _, key := range undecoded {
 		name := key.String()
 		if strings.HasPrefix(name, "auth.") || strings.HasPrefix(name, "daemon.") {
 			unknown = append(unknown, name)
@@ -498,9 +532,9 @@ func ReadDaemonCatalogAndAuthPolicy() (*DaemonConfig, error) {
 		return nil, fmt.Errorf("parse %s: unknown key(s): %s", path, strings.Join(unknown, ", "))
 	}
 	cfg := &DaemonConfig{
-		ActiveDaemon: file.ActiveDaemon,
-		Auth:         AuthConfig{TrustPrivateNetwork: file.Auth.TrustPrivateNetwork || EnvTruthy("KATA_TRUST_PRIVATE_NETWORK")},
-		Daemons:      file.Daemons,
+		ActiveDaemon: activeDaemon,
+		Auth:         AuthConfig{TrustPrivateNetwork: trustPrivateNetwork || EnvTruthy("KATA_TRUST_PRIVATE_NETWORK")},
+		Daemons:      daemons,
 	}
 	trimDaemonCatalog(cfg)
 	if err := normalizeDaemonCatalog(cfg); err != nil {
@@ -761,8 +795,12 @@ func decodeSectionData(data []byte, name string, dst any) error {
 	if err != nil {
 		return err
 	}
+	return checkUndecodedSection(meta.Undecoded(), name)
+}
+
+func checkUndecodedSection(undecoded []toml.Key, name string) error {
 	var unknown []string
-	for _, key := range meta.Undecoded() {
+	for _, key := range undecoded {
 		if len(key) > 0 && key[0] == name {
 			unknown = append(unknown, key.String())
 		}
@@ -863,13 +901,13 @@ func readAuthConfig(resolveCredential bool) (AuthConfig, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- path is derived from KATA_HOME, not user input
 	switch {
 	case err == nil:
-		meta, err := toml.Decode(string(data), &cfg)
-		if err != nil {
-			return AuthConfig{}, fmt.Errorf("parse %s: %w", path, err)
+		parsed := parseDaemonConfigCached(data)
+		if parsed.err != nil {
+			return AuthConfig{}, fmt.Errorf("parse %s: %w", path, parsed.err)
 		}
-		if u := meta.Undecoded(); len(u) > 0 {
-			keys := make([]string, 0, len(u))
-			for _, k := range u {
+		if len(parsed.undecoded) > 0 {
+			keys := make([]string, 0, len(parsed.undecoded))
+			for _, k := range parsed.undecoded {
 				if !isClientConfigKey(k) {
 					keys = append(keys, k.String())
 				}
@@ -878,6 +916,7 @@ func readAuthConfig(resolveCredential bool) (AuthConfig, error) {
 				return AuthConfig{}, fmt.Errorf("parse %s: unknown key(s): %s", path, strings.Join(keys, ", "))
 			}
 		}
+		cfg.Auth = cloneAuthConfig(parsed.cfg.Auth)
 		cfg.Auth.Token = strings.TrimSpace(cfg.Auth.Token)
 		cfg.Auth.Proxy.TrustedActorHeader = strings.TrimSpace(cfg.Auth.Proxy.TrustedActorHeader)
 	case errors.Is(err, os.ErrNotExist):
