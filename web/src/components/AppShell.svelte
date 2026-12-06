@@ -301,7 +301,11 @@
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
-    return host && !loopbackHost(host) ? host : undefined
+    const stableLocalOrigin =
+      (!activeConnection || activeConnection.local) &&
+      snapshot.origin_stable &&
+      loopbackHost(new URL(snapshot.origin).hostname)
+    return host && !loopbackHost(host) && !stableLocalOrigin ? host : undefined
   })
   let accessAdministrationAvailable = $derived(
     snapshot.capabilities.access_admin === true &&
@@ -1093,7 +1097,6 @@
               <SearchSettings
                 postFetch={searchSettingsPostFetch}
                 {canAdministerDaemon}
-                originStable={snapshot.origin_stable}
                 remoteHost={settingsHost}
               />
             {/key}

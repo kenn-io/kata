@@ -30,6 +30,10 @@ func readDaemonConfig(path string) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
+type configWriteError struct{ error }
+
+func (e configWriteError) Unwrap() error { return e.error }
+
 // writeConfigSnapshot refuses a changed config before atomically replacing it.
 func writeConfigSnapshot(path string, original []byte, existed bool, proposed []byte) error {
 	latest, latestExists, err := readDaemonConfig(path)
@@ -43,9 +47,12 @@ func writeConfigSnapshot(path string, original []byte, existed bool, proposed []
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return configWriteError{err}
 	}
-	return atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink())
+	if err := atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink()); err != nil {
+		return configWriteError{err}
+	}
+	return nil
 }
 
 // restoreConfigSnapshot preserves changes made after the proposed config was written.

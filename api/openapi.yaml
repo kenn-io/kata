@@ -5136,6 +5136,8 @@ components:
     LocalEmbeddingsIndexing:
       additionalProperties: true
       properties:
+        cause:
+          type: string
         done:
           format: int64
           type: integer
@@ -8418,7 +8420,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.91.0
+  version: 0.92.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
