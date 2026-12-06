@@ -144,10 +144,10 @@ func formatAttachmentSize(n int64) string {
 }
 
 // expandPromptPath turns the text typed into a path prompt into a filesystem
-// path: a leading ~/ is the home directory, and a relative path stays relative
-// to the TUI's working directory.
+// path: a leading ~/ (or ~\ on Windows) is the home directory, and a relative
+// path stays relative to the TUI's working directory.
 func expandPromptPath(raw string) (string, error) {
-	if raw != "~" && !strings.HasPrefix(raw, "~/") {
+	if raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, "~"+string(filepath.Separator)) {
 		return raw, nil
 	}
 	home, err := os.UserHomeDir()

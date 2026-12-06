@@ -240,21 +240,31 @@ func TestAttachmentSaveWritesContentAndRefusesExistingFile(t *testing.T) {
 }
 
 func TestAttachmentSaveRejectsContentOfWrongSize(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("short")) })
-	m := attachmentModel(t, c, 2048, true, AuthInfo{})
-	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "saved.pdf")
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "too short", body: "short"},
+		{name: "too long", body: "twelve bytes plus extra"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) })
+			m := attachmentModel(t, c, 2048, true, AuthInfo{})
+			m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
+			dir := t.TempDir()
+			dest := filepath.Join(dir, "saved.pdf")
 
-	m, _ = updateModel(m, keyRune('w'))
-	m = typePath(t, m, dest)
-	m, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = runTransfer(t, m, cmd)
+			m, _ = updateModel(m, keyRune('w'))
+			m = typePath(t, m, dest)
+			m, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			m = runTransfer(t, m, cmd)
 
-	assert.Contains(t, m.input.err, "integrity")
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	assert.Empty(t, entries)
+			assert.Contains(t, m.input.err, "integrity")
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			assert.Empty(t, entries)
+		})
+	}
 }
 
 func TestAttachmentUnlinkAsksThenPatchesWithIfMatch(t *testing.T) {
@@ -324,7 +334,13 @@ func setHome(t *testing.T) string {
 
 func TestExpandPromptPath(t *testing.T) {
 	home := setHome(t)
-	got, err := expandPromptPath("~/files/a.txt")
+	got, err := expandPromptPath("~")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Clean(home), got)
+	got, err = expandPromptPath("~/files/a.txt")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, "files", "a.txt"), got)
+	got, err = expandPromptPath(filepath.Join("~", "files", "a.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(home, "files", "a.txt"), got)
 	got, err = expandPromptPath("relative/a.txt")

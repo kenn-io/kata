@@ -122,10 +122,12 @@ func (m Model) inputMutationAllowed() bool {
 		return true
 	case inputNewIssueForm:
 		return m.mutationAllowed(strings.TrimSpace(m.input.fieldValue(fieldParent)) != "")
-	case inputParentPrompt, inputDeleteForm, inputAttachmentUploadPrompt:
+	case inputParentPrompt, inputDeleteForm:
 		return m.mutationAllowed(false)
+	case inputAttachmentUploadPrompt:
+		return m.attachmentsEnabled && m.mutationAllowed(false)
 	case inputAttachmentSavePrompt:
-		return true
+		return m.attachmentsEnabled
 	default:
 		return m.mutationAllowed(true)
 	}

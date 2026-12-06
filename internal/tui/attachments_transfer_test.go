@@ -250,6 +250,35 @@ func TestCapabilityErrorMidTransferCancelsIt(t *testing.T) {
 		require.NoError(t, err, "the next edit does not wait on the cancelled upload")
 		attempt.complete()
 	})
+	t.Run("capability disabled cancels save and removes its temp file", func(t *testing.T) {
+		m, dir, finished := startStalledSave(t)
+		m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, attachments: false})
+		require.Equal(t, inputNone, m.input.kind)
+
+		msg := awaitMsg(t, finished, "disabling the capability did not stop the save")
+		m, _ = updateModel(m, msg)
+
+		assert.Nil(t, m.transfer)
+		assert.Contains(t, stripANSI(m.detail.status), "cancelled")
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "the temp file is removed")
+	})
+	t.Run("capability disabled cancels upload, frees the undo slot and refetches", func(t *testing.T) {
+		m, finished := startStalledUpload(t)
+		m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, attachments: false})
+		require.Equal(t, inputNone, m.input.kind)
+
+		msg := awaitMsg(t, finished, "disabling the capability did not stop the upload")
+		m, refetch := updateModel(m, msg)
+
+		assert.Nil(t, m.transfer)
+		assert.Contains(t, stripANSI(m.detail.status), "the file may already be attached")
+		assert.NotNil(t, refetch, "the unknown outcome is refetched")
+		assert.Empty(t, m.undoHistory.entries, "an upload cancelled after sending is an unknown outcome")
+		undo := m.api.(*undoClient)
+		assert.Empty(t, undo.pending, "the cancelled upload gave up its slot")
+	})
 }
 
 func TestEscAfterAnUploadBodyWasSentReportsAnUnknownOutcome(t *testing.T) {
