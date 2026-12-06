@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "web/src/components/IssueCollection.svelte"
+        ],
+        "createdAt": "2026-12-05T18:48:43.361Z",
+        "reason": "Agent: the selected-row stripe marks the active table row, which already has a full-row background tint."
+      }
+    ]
+  }
+}

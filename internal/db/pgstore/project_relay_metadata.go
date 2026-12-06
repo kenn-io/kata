@@ -31,7 +31,10 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 		   OR left(key, length($8)) = $8
 		   OR left(key, length($9)) = $9`,
 		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix)
-	return mapSQLError(err, nil)
+	if err != nil {
+		return mapSQLError(err, nil)
+	}
+	return db.ClearDisplacedRelayReceipts(ctx, tx, projectUID)
 }
 
 func retireProjectFederationUIDStateTx(ctx context.Context, tx *sql.Tx, projectUID string) error {

@@ -297,12 +297,16 @@ func (c *Client) projectFederationFeatures(ctx context.Context, hubProjectID int
 
 // RelayReset retrieves a retained root-signed checkpoint through the same
 // origin-pinned enrollment credential as ordinary relay delivery.
-func (c *Client) RelayReset(ctx context.Context, projectID int64) (db.RelayResetCheckpoint, error) {
+func (c *Client) RelayReset(ctx context.Context, projectID int64, epoch int64) (db.RelayResetCheckpoint, error) {
 	apiClient, err := generated.NewDefaultClient(c.baseURL, runtime.WithHTTPClient(replicationDoer{c.client}))
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	response, callErr := apiClient.GetRelayResetWithResponse(ctx, &generated.GetRelayResetRequestOptions{PathParams: &generated.GetRelayResetPath{ProjectID: projectID}})
+	options := &generated.GetRelayResetRequestOptions{PathParams: &generated.GetRelayResetPath{ProjectID: projectID}}
+	if epoch > 0 {
+		options.Query = &generated.GetRelayResetQuery{Epoch: &epoch}
+	}
+	response, callErr := apiClient.GetRelayResetWithResponse(ctx, options)
 	var checkpoint db.RelayResetCheckpoint
 	if response == nil {
 		return checkpoint, callErr

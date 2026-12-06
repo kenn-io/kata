@@ -32,7 +32,7 @@ func TestRelayResetRefusalAttribution(t *testing.T) {
 			client := &Client{baseURL: "https://hub.example", client: &http.Client{Transport: pushOnlyTestTransport(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: tc.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body)), Request: req}, nil
 			})}}
-			_, err := client.RelayReset(t.Context(), 42)
+			_, err := client.RelayReset(t.Context(), 42, 0)
 			var status *HubStatusError
 			require.ErrorAs(t, err, &status)
 			require.Equal(t, tc.status, status.HTTPStatus())

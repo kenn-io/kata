@@ -38,8 +38,11 @@ const RepeatedAdoptionEventFeature = "repeated_adoption_v1"
 // RelayCrossLinksEventFeature identifies support for cross-project relay links.
 const RelayCrossLinksEventFeature = "relay_cross_links_v1"
 
+// RelayReceiptRevisionFeature identifies support for revised receipt identities.
+const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronEventFeature + "," + CronRunSessionsEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature
+const SupportedEventFeatures = CronEventFeature + "," + CronRunSessionsEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.

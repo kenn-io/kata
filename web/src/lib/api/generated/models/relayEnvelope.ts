@@ -14,6 +14,7 @@ export interface RelayEnvelope {
   sender_instance_uid: string
   sequence: number
   source_hash: string
+  /** A receipt uses its event UID; a revised receipt appends a colon and the SHA-256 digest of the signed receipt and requires relay_receipt_revision_v1. */
   source_uid: string
   stream: string
   version: number
