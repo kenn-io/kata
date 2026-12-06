@@ -320,7 +320,8 @@ lease. After a successful temporary `kata claim`, you see `hold=assigned` and
 `hold=expired` until cleanup records the expiry, then becomes `hold=unassigned`
 until another hold applies. `actor_source` is `daemon` when the daemon
 authenticated the actor, and otherwise matches the client-side source from
-`kata whoami`. If you need the body, comments, metadata, links, or lease
+`kata whoami`, which also reports `source=daemon` and `auth` when the daemon
+supplies the actor. If you need the body, comments, metadata, links, or lease
 violations, run `kata show <ref> --agent`.
 
 ### Events
