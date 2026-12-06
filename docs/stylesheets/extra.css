@@ -228,3 +228,26 @@
     gap: 0.45rem 1rem;
   }
 }
+
+/* The site name is "kata"; カタ is drawn from outlines after it so the
+   header and drawer show it without a Japanese font installed. */
+.md-header__topic:first-child .md-ellipsis::after,
+.md-nav--primary > .md-nav__title::after {
+  content: "";
+  display: inline-block;
+  width: 2em;
+  height: 1.448em;
+  margin-left: 0.3em;
+  vertical-align: -0.288em;
+  background-color: currentColor;
+  -webkit-mask: url("../assets/images/kana-bold.svg") center / contain no-repeat;
+  mask: url("../assets/images/kana-bold.svg") center / contain no-repeat;
+}
+
+@media (forced-colors: active) {
+  .md-header__topic:first-child .md-ellipsis::after,
+  .md-nav--primary > .md-nav__title::after {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+}
