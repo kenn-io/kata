@@ -201,7 +201,7 @@ func TestCronValidateRevisionConflictIsResult(t *testing.T) {
 func TestCronValidateRequiresDaemonVersion(t *testing.T) {
 	_, wrapped, session, _, _, _, _ := mcpFixedScopeFixture(t)
 	wrapped.requestsMu.Lock()
-	wrapped.healthAPIVersion = "0.91.0"
+	wrapped.healthAPIVersion = "0.92.0"
 	wrapped.requestsMu.Unlock()
 	for _, tc := range []struct {
 		tool string
@@ -212,6 +212,6 @@ func TestCronValidateRequiresDaemonVersion(t *testing.T) {
 	} {
 		result := cronCall(t, session, tc.tool, map[string]any{"name": "Review", "definition": tc.def})
 		require.True(t, result.IsError)
-		require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.92.0 or newer")
+		require.Contains(t, string(mustJSON(t, result)), "requires daemon API 0.93.0 or newer")
 	}
 }

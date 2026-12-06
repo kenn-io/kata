@@ -10,7 +10,7 @@ import (
 )
 
 // CronValidateAPIVersion is the first daemon API supporting unsaved cron validation.
-const CronValidateAPIVersion = "0.92.0"
+const CronValidateAPIVersion = "0.93.0"
 
 // CronValidationBody documents the raw preflight envelope. Definition remains
 // unrestricted so malformed documents can be reported as validation results.
