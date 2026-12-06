@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"testing"
 	"time"
@@ -24,11 +24,9 @@ const childEnv = "GCTUNE_TEST_CHILD"
 
 // report is what a child observes, in order.
 type report struct {
-	BeforeRestore      int // GC percent left by package init
-	AfterRestore       int // GC percent right after Restore
-	AfterFirstGC       int // GC percent once the first collection's finalizers ran
-	ProcsBeforeRestore int
-	ProcsAfterDelay    int
+	BeforeRestore int64 // GC percent left by package init
+	AfterRestore  int64 // GC percent right after Restore
+	AfterFirstGC  int64 // GC percent once the first collection's cleanups ran
 }
 
 func TestMain(m *testing.M) {
@@ -41,74 +39,47 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// gcPercent reads the current setting; the runtime only exposes it through Set.
-func gcPercent() int {
-	p := debug.SetGCPercent(-1)
-	debug.SetGCPercent(p)
-	return p
+// gcPercent reads the configured percent without writing it, so it cannot
+// race with gctune's cleanup setting it; -1 means off.
+func gcPercent() int64 {
+	s := []metrics.Sample{{Name: "/gc/gogc:percent"}}
+	metrics.Read(s)
+	return int64(s[0].Value.Uint64()) //nolint:gosec // G115: the runtime reports off (-1) as its uint64 bit pattern.
 }
 
 func runChild() {
-	r := report{BeforeRestore: gcPercent(), ProcsBeforeRestore: runtime.GOMAXPROCS(0)}
+	r := report{BeforeRestore: gcPercent()}
 	gctune.Restore()
 	r.AfterRestore = gcPercent()
-	// gctune reinstates the percent from a cleanup, which runs after a
-	// collection. Collect until the expected percent appears, each time
-	// waiting for a probe cleanup queued by the same collection to have run.
-	// Without an expectation, one collection is enough.
-	want, wait := r.AfterRestore, false
+	want := r.AfterRestore
 	if v := os.Getenv("WANT_AFTER_GC"); v != "" {
 		_, _ = fmt.Sscan(v, &want)
-		wait = true
 	}
-	giveUp := time.After(5 * time.Second)
-collect:
-	for {
-		cleaned := make(chan struct{})
-		runtime.AddCleanup(new(probe), func(done chan struct{}) { close(done) }, cleaned)
-		runtime.GC()
-		select {
-		case <-cleaned:
-		case <-giveUp:
-			break collect
-		}
-		r.AfterFirstGC = gcPercent()
-		if !wait || r.AfterFirstGC == want {
-			break
-		}
-	}
-	r.ProcsAfterDelay = waitForSchedulerWidth()
-	_ = json.NewEncoder(os.Stdout).Encode(r)
-}
-
-type probe struct{ _ [16]byte }
-
-// waitForSchedulerWidth returns the scheduler width once Restore's delayed
-// reset has moved it off the single P that init ran on, or the width after a
-// generous deadline when it never moves.
-func waitForSchedulerWidth() int {
+	// Exactly one collection. gctune's cleanup runs asynchronously after it,
+	// so watch the setting until the expected value appears or a generous
+	// deadline passes.
+	runtime.GC()
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
 	giveUp := time.After(5 * time.Second)
-	for {
-		if n := runtime.GOMAXPROCS(0); n != 1 {
-			return n
-		}
+watch:
+	for r.AfterFirstGC = gcPercent(); r.AfterFirstGC != want; r.AfterFirstGC = gcPercent() {
 		select {
 		case <-tick.C:
 		case <-giveUp:
-			return runtime.GOMAXPROCS(0)
+			break watch
 		}
 	}
+	_ = json.NewEncoder(os.Stdout).Encode(r)
 }
 
-// runScenario runs a child with GOGC and GOMAXPROCS taken only from env, so the
-// caller's own settings cannot leak into the scenario.
+// runScenario runs a child with GOGC taken only from env, so the caller's own
+// setting cannot leak into the scenario.
 func runScenario(t *testing.T, env ...string) report {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$") //nolint:gosec // G204: re-executes the current test binary with fixed arguments.
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GOGC=") && !strings.HasPrefix(kv, "GOMAXPROCS=") {
+		if !strings.HasPrefix(kv, "GOGC=") {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
@@ -129,7 +100,6 @@ func TestInitDisablesTheCollectorAndRestoreReinstatesTheConfiguredPercent(t *tes
 	}{
 		{
 			name: "default GOGC keeps a loose goal until the first collection",
-			gogc: "",
 			want: report{BeforeRestore: -1, AfterRestore: 400, AfterFirstGC: 100},
 		},
 		{
@@ -160,19 +130,4 @@ func TestInitDisablesTheCollectorAndRestoreReinstatesTheConfiguredPercent(t *tes
 			assert.Equal(t, tt.want.AfterFirstGC, got.AfterFirstGC, "GC percent after the first collection")
 		})
 	}
-}
-
-func TestRestoreReturnsTheSchedulerWidthFromTheEnvironment(t *testing.T) {
-	got := runScenario(t, "GOMAXPROCS=3")
-	assert.Equal(t, 1, got.ProcsBeforeRestore, "package init runs on one P")
-	assert.Equal(t, 3, got.ProcsAfterDelay)
-}
-
-func TestRestoreReturnsTheDefaultSchedulerWidth(t *testing.T) {
-	if runtime.NumCPU() < 2 {
-		t.Skip("needs at least 2 CPUs to tell the default width from the init width")
-	}
-	got := runScenario(t)
-	assert.Equal(t, 1, got.ProcsBeforeRestore, "package init runs on one P")
-	assert.Greater(t, got.ProcsAfterDelay, 1, "the default width, not the init width, after the delay")
 }

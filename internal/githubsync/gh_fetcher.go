@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kit/consolewindow"
@@ -172,16 +173,18 @@ func repositoryCommentsEndpoint(binding Binding, since *time.Time) string {
 	return repositoryEndpoint(binding) + "/issues/comments?" + query.Encode()
 }
 
-var tokenRedactions = []*regexp.Regexp{
-	regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`),
-	regexp.MustCompile(`github_pat_[A-Za-z0-9_]+`),
-	regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+`),
-	regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token)\s+)\S+`),
-	regexp.MustCompile(`(?i)((?:bearer|token)\s+)\S+`),
-}
+var tokenRedactions = sync.OnceValue(func() []*regexp.Regexp {
+	return []*regexp.Regexp{
+		regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----`),
+		regexp.MustCompile(`github_pat_[A-Za-z0-9_]+`),
+		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9_]+`),
+		regexp.MustCompile(`(?i)(authorization:\s*(?:bearer|token)\s+)\S+`),
+		regexp.MustCompile(`(?i)((?:bearer|token)\s+)\S+`),
+	}
+})
 
 func redactTokenMaterial(s string) string {
-	for _, pattern := range tokenRedactions {
+	for _, pattern := range tokenRedactions() {
 		s = pattern.ReplaceAllString(s, "${1}[redacted]")
 	}
 	return s

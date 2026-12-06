@@ -1,56 +1,34 @@
-// Package gctune disables the garbage collector while package initialisers
-// run. Kata's dependency graph allocates about 5 MB during init, which
-// crosses the runtime's 4 MB first-GC goal and triggers several collections
-// of data that is live for the whole process. The importing program must call
-// Restore from its main package's init (not main, which test binaries skip),
-// or the collector stays off for the life of the process.
+// Package gctune turns the garbage collector off from its own package init
+// until the importing program's main package initialises. Kata's dependency
+// graph allocates about 5 MB during init, which crosses the runtime's 4 MB
+// first-GC goal and triggers collections of data that is live for the whole
+// process. Packages whose import paths sort before this one (and that do not
+// depend on it) may initialise first, with the collector still on.
+//
+// The importing program must call Restore from its main package's init (not
+// main, which test binaries skip), or the collector stays off for the life of
+// the process.
 package gctune
 
 import (
-	"os"
 	"runtime"
 	"runtime/debug"
-	"time"
 )
 
-// startupGCPercent raises the GC goal until the first collection so the
-// init-time heap (live for the whole process) is not scanned by a GC that
-// would run right after Restore on a short-lived CLI invocation. This is a
-// GC-tuning lever only; it has no behavioural effect.
+// startupGCPercent loosens the GC goal until the first collection, so a
+// typical short CLI call that stays under about four times the init-time heap
+// never scans that heap. It changes no behaviour, only when collections run.
 const startupGCPercent = 400
 
 var prev = debug.SetGCPercent(-1)
 
-// procs is the scheduler width in effect before init; init runs on a single
-// P so the runtime does not wake and spin up idle threads for the short
-// goroutines that package initialisers start. This is a scheduler-tuning lever
-// only; Restore puts the original width back once the process has outlived
-// procsRestoreDelay, so short CLI calls never pay for resizing the scheduler.
-var procs = runtime.GOMAXPROCS(1)
-
-const procsRestoreDelay = 20 * time.Millisecond
-
-// restoreProcs puts the scheduler width back. Without a GOMAXPROCS environment
-// override it returns to the runtime default, which also re-enables the
-// runtime's automatic (CPU-limit-aware) GOMAXPROCS updates that the explicit
-// GOMAXPROCS(1) call above turned off.
-func restoreProcs() {
-	time.AfterFunc(procsRestoreDelay, func() {
-		if os.Getenv("GOMAXPROCS") != "" {
-			runtime.GOMAXPROCS(procs)
-			return
-		}
-		runtime.SetDefaultGOMAXPROCS()
-	})
-}
-
 type sentinel struct{ _ [16]byte }
 
 // Restore re-enables the collector. The goal stays loose until the first
-// collection finishes, then the percentage in effect before this package was
-// initialised is reinstated.
+// collection, then the percentage in effect before this package initialised
+// (GOGC, or 100) is reinstated. GOGC=off and values at or above the startup
+// goal apply at once.
 func Restore() {
-	restoreProcs()
 	if prev < 0 || prev >= startupGCPercent {
 		debug.SetGCPercent(prev)
 		return

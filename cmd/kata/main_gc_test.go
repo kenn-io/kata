@@ -2,7 +2,7 @@ package main
 
 import (
 	"os"
-	"runtime/debug"
+	"runtime/metrics"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,7 +16,8 @@ func TestPackageInitRestoresTheCollector(t *testing.T) {
 	if os.Getenv("GOGC") == "off" {
 		t.Skip("GOGC=off keeps the collector off by request")
 	}
-	p := debug.SetGCPercent(-1)
-	debug.SetGCPercent(p)
-	assert.Positive(t, p, "GC percent in a kata process after package init")
+	s := []metrics.Sample{{Name: "/gc/gogc:percent"}}
+	metrics.Read(s)
+	percent := int64(s[0].Value.Uint64()) //nolint:gosec // G115: the runtime reports off (-1) as its uint64 bit pattern.
+	assert.Positive(t, percent, "GC percent in a kata process after package init")
 }
