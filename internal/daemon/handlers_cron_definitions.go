@@ -173,6 +173,22 @@ func checkEnrollmentCronJob(ctx context.Context, cfg ServerConfig, projectID int
 	return nil
 }
 
+// cronInputWorkflow returns the retained row for event identity and a live
+// definition only when it can supply input declarations.
+func cronInputWorkflow(ctx context.Context, cfg ServerConfig, projectID int64, uid string) (*db.CronWorkflow, *cron.WorkflowDefinition, error) {
+	w, err := cfg.DB.CronWorkflow(ctx, projectID, uid)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if w.DeletedAt != nil {
+		return &w, nil, nil
+	}
+	return &w, &w.Definition, nil
+}
+
 func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 	path := "/api/v1/projects/{project_id}/cron/jobs"
 	put := func(ctx context.Context, projectID int64, id string, body api.PutCronJobBody, deleted, enrollment, validate bool) (*api.CronJobResponse, error) {
