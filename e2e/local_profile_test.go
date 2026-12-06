@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -17,9 +18,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestLocalProfileTwoHomeRecovery(t *testing.T) {
@@ -40,9 +43,8 @@ func TestLocalProfileTwoHomeRecovery(t *testing.T) {
 	personalHub, personalProject := hub()
 	workHub, workProject := hub()
 	personalHome, workHome, workspace := t.TempDir(), t.TempDir(), t.TempDir()
-	personalAddr, workAddr := fmt.Sprintf("127.0.0.1:%d", freeTCPPort(t)), fmt.Sprintf("127.0.0.1:%d", freeTCPPort(t))
-	seed := func(home, addr, token, hubURL string, project db.Project) (string, string) {
-		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf("listen = %q\n[auth]\ntoken = %q\n", addr, token)), 0600))
+	seed := func(home, token, hubURL string, project db.Project) (string, string) {
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(fmt.Sprintf("listen = \"127.0.0.1:0\"\n[auth]\ntoken = %q\n", token)), 0600))
 		store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
 		require.NoError(t, err)
 		local, err := store.CreateProjectWithUID(t.Context(), project.Name, project.UID)
@@ -55,8 +57,8 @@ func TestLocalProfileTwoHomeRecovery(t *testing.T) {
 		require.NoError(t, store.Close())
 		return uid, issue.ShortID
 	}
-	personalUID, _ := seed(personalHome, personalAddr, "personal-token", personalHub.URL, personalProject)
-	workUID, shortID := seed(workHome, workAddr, "work-token", workHub.URL, workProject)
+	personalUID, _ := seed(personalHome, "personal-token", personalHub.URL, personalProject)
+	workUID, shortID := seed(workHome, "work-token", workHub.URL, workProject)
 	require.NotEqual(t, personalUID, workUID)
 	require.NotEqual(t, personalProject.UID, workProject.UID)
 	file, err := os.OpenFile(filepath.Join(personalHome, "config.toml"), os.O_APPEND|os.O_WRONLY, 0600) //nolint:gosec // Created temporary test home.
@@ -95,12 +97,50 @@ func TestLocalProfileTwoHomeRecovery(t *testing.T) {
 		require.ErrorAs(t, err, &exit, stderr.String())
 		return stdout.String() + stderr.String(), exit.ExitCode()
 	}
+	runtimeDir := func(home string) string {
+		return filepath.Join(home, "runtime", config.DBHash(filepath.Join(home, "kata.db")))
+	}
+	readDaemonLog := func(home string) string {
+		data, err := os.ReadFile(filepath.Join(runtimeDir(home), "daemon.log")) //nolint:gosec // Test-owned temporary runtime directory.
+		if err != nil {
+			return ""
+		}
+		return string(data)
+	}
+	waitForTCPAddr := func(home string, pid int, logs *safeBuffer) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		tick := time.NewTicker(25 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			records, err := (kitdaemon.RuntimeStore{Dir: runtimeDir(home)}).List()
+			if err == nil {
+				for _, rec := range records {
+					if rec.PID != pid || rec.Endpoint().Network != kitdaemon.NetworkTCP {
+						continue
+					}
+					_, port, splitErr := net.SplitHostPort(rec.Address)
+					if splitErr == nil && port != "" && port != "0" {
+						waitForPing(t, "http://"+rec.Address, 10*time.Second)
+						return rec.Address
+					}
+				}
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("daemon pid=%d never published TCP runtime record:\nstderr: %s\ndaemon.log: %s", pid, logs.String(), readDaemonLog(home))
+			case <-tick.C:
+			}
+		}
+	}
 	personalProcess, personalLog := startDaemonCmd(t, bin, env(personalHome))
-	waitForPing(t, "http://"+personalAddr, 10*time.Second)
+	personalAddr := waitForTCPAddr(personalHome, personalProcess.Process.Pid, personalLog)
 	// Start then stop the work process: this models an existing stopped spoke,
 	// not a new profile requiring bootstrap or enrollment.
 	workProcess, workLog := startDaemonCmd(t, bin, env(workHome))
-	waitForPing(t, "http://"+workAddr, 10*time.Second)
+	workAddr := waitForTCPAddr(workHome, workProcess.Process.Pid, workLog)
+	require.NotEqual(t, personalAddr, workAddr)
 	stopDaemon(workProcess)
 	workProcess.Process = nil // startDaemonCmd cleanup must not wait twice.
 	bind := func(root string) {
@@ -163,15 +203,22 @@ func TestLocalProfileTwoHomeRecovery(t *testing.T) {
 	assert.Contains(t, out, "wrong_project")
 	t.Cleanup(func() { _, _ = run(workHome, external, nil, "daemon", "stop") })
 	out, code = run(personalHome, workspace, []string{"KATA_AUTH_TOKEN=personal-token", "PORT=8888"}, "daemon", "recover", "--expect-project-uid", workProject.UID, "--json")
-	require.Zero(t, code, out+"\n"+workLog.String())
+	require.Zero(t, code, out+"\n"+workLog.String()+"\n"+readDaemonLog(workHome))
 	var recovered map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &recovered))
 	assert.Equal(t, "ready", recovered["state"])
 	assert.Equal(t, workUID, recovered["observed_instance_uid"])
 	assert.Equal(t, workProject.UID, recovered["project_uid"])
+	recoveredEndpoint, _ := recovered["endpoint"].(string)
+	assert.NotEmpty(t, recoveredEndpoint)
+	assert.NotEqual(t, personalAddr, recoveredEndpoint)
+	recoveredHost, recoveredPort, err := net.SplitHostPort(recoveredEndpoint)
+	require.NoError(t, err, recoveredEndpoint)
+	assert.Equal(t, "127.0.0.1", recoveredHost)
+	assert.NotEqual(t, "8888", recoveredPort)
 	workHub.Close()
 	out, code = run(personalHome, workspace, []string{"KATA_AUTH_TOKEN=personal-token"}, "show", shortID, "--json")
-	require.Zero(t, code, out+"\n"+workLog.String())
+	require.Zero(t, code, out+"\n"+workLog.String()+"\n"+readDaemonLog(workHome))
 	assert.Contains(t, out, "existing replica issue")
 	// A selected tunnel URL stays pinned and cannot be recovered as a profile.
 	out, code = run(personalHome, workspace, []string{"KATA_SERVER=http://127.0.0.1:1"}, "daemon", "diagnose", "--json")
