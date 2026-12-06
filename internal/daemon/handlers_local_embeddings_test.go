@@ -131,7 +131,9 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := &localEmbeddingsFixture{}
 			mux := http.NewServeMux()
-			cfg := ServerConfig{LocalEmbeddings: fixture, InsecureReadonly: tc.readonly, ReconcilerHealth: func() ReconcilerHealth { return ReconcilerHealth{Configured: true, Backlog: 2} }}
+			cfg := ServerConfig{LocalEmbeddings: fixture, InsecureReadonly: tc.readonly, ReconcilerHealth: func() ReconcilerHealth {
+				return ReconcilerHealth{Configured: true, Backlog: 2, LastError: "private detail", FailureCause: "Preparation failed."}
+			}}
 			if tc.sessions {
 				manager := newDeterministicSessionManager(t, "http://127.0.0.1:27123", "readonly")
 				manager.writable = false
@@ -161,6 +163,7 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 					require.Equal(t, "setup provider detail", got.Job.Error)
 				} else {
 					require.Zero(t, got.Indexing.Total)
+					require.Empty(t, got.Indexing.Cause)
 					require.NotContains(t, got.Job.Error, "setup provider detail")
 				}
 				if method == http.MethodPost {
@@ -225,8 +228,8 @@ func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 		{name: "coverage not read", health: ReconcilerHealth{Configured: true}},
 		{name: "backfill", health: ReconcilerHealth{Configured: true, Embedded: 40, Skipped: 3, Backlog: 172}, done: 43, total: 215},
 		{name: "shared issues deferred", health: ReconcilerHealth{Configured: true, LastSuccessAt: new(time.Time), Embedded: 1, Backlog: 1}, done: 1, total: 2},
-		{name: "failed first pass", health: ReconcilerHealth{Configured: true, LastError: "provider reflected example issue text", Backlog: 3}, total: 3, failed: true},
-		{name: "refresh failed after success", health: ReconcilerHealth{Configured: true, LastSuccessAt: new(time.Time), LastError: "provider reflected example issue text", Embedded: 1}, done: 1, total: 1, failed: true},
+		{name: "failed first pass", health: ReconcilerHealth{Configured: true, LastError: "provider reflected example issue text", FailureCause: "Preparation failed.", Backlog: 3}, total: 3, failed: true},
+		{name: "refresh failed after success", health: ReconcilerHealth{Configured: true, LastSuccessAt: new(time.Time), LastError: "provider reflected example issue text", FailureCause: "Preparation failed.", Embedded: 1}, done: 1, total: 1, failed: true},
 		{name: "recovered", health: ReconcilerHealth{Configured: true, LastSuccessAt: new(time.Time)}, complete: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,6 +246,7 @@ func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 			}
 			require.NotNil(t, status.Indexing)
 			require.Equal(t, tc.failed, status.Indexing.Failed)
+			require.Equal(t, tc.health.FailureCause, status.Indexing.Cause)
 			require.Equal(t, tc.done, status.Indexing.Done)
 			require.Equal(t, tc.total, status.Indexing.Total)
 		})
