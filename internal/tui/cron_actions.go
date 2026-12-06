@@ -202,18 +202,6 @@ func (m Model) cronRunRequestAvailable() bool {
 	return ok
 }
 
-// cronRestoreHint names the keys that restore an archived row: x when archived
-// rows are listed, a then x when the row has left the list.
-func (m Model) cronRestoreHint() string {
-	switch {
-	case m.cron.showArchived:
-		return "press x"
-	case len(m.cron.stack) > 0:
-		return "press h to go back, then a, then x"
-	}
-	return "press a, then x"
-}
-
 // cronArchivedToggleAvailable is whether a acts now: the Jobs or Workflows list.
 func (m Model) cronArchivedToggleAvailable() bool {
 	return len(m.cron.stack) == 0 && !m.cron.filtering && (m.cronScope(cronJobs) || m.cronScope(cronWorkflows))
@@ -613,7 +601,7 @@ func (m Model) overlayCronAction(body string) string {
 // compactCronAction keeps the target, the backlog count, and what discard
 // does within the available rows.
 func compactCronAction(a *cronPending, width, rows int) string {
-	name := sanitizeForLine(a.name)
+	name := truncate(sanitizeForLine(a.name), 36)
 	var lines []string
 	switch {
 	case a.request() && a.err != nil:

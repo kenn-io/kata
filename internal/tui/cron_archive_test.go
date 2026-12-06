@@ -222,28 +222,6 @@ func TestCronArchivedDefinitionsAreNotLive(t *testing.T) {
 	require.Equal(t, []string{"Summary flow"}, offered)
 }
 
-func TestCronEditRefusalPointsAtRestoreKey(t *testing.T) {
-	m, api := archiveFixture(t)
-	archived := api.data.jobs[1]
-	api.shown.UID, api.shown.Name, api.shown.DeletedAt = archived.UID, archived.Name, archived.DeletedAt
-	api.workflowShown.UID, api.workflowShown.Name, api.workflowShown.DeletedAt = archivedFlowUID, "Old flow", archived.DeletedAt
-	for _, tc := range []struct {
-		tab  rune
-		want string
-	}{
-		{'2', "The job was archived; press x to restore it before editing"},
-		{'4', "The workflow was archived; press x to restore it before editing"},
-	} {
-		n := sendRune(m, tc.tab)
-		n = showArchived(t, n)
-		n = sendRune(n, 'j')
-		n, cmd := press(n, keyRune('e'))
-		n = settle(t, n, cmd)
-		require.Nil(t, n.cron.form)
-		require.Equal(t, tc.want, n.toast.text)
-	}
-}
-
 func TestCronArchiveKeysBelongToJobsAndWorkflows(t *testing.T) {
 	m, api := archiveFixture(t)
 	runs := sendRune(m, '3')
@@ -308,20 +286,28 @@ func TestCronArchiveDialogTerminalSizes(t *testing.T) {
 	}
 }
 
-// A catch-up restore keeps its consequence on a short terminal, beside a toast
-// and the status row.
+// A catch-up restore, opened with the real keys, keeps its consequence on a
+// short terminal beside a toast and the status row, even for a very long name.
 func TestCronRestoreCatchUpSurvivesShortTerminal(t *testing.T) {
-	for _, size := range [][2]int{{100, 8}, {80, 12}} {
-		m, _ := archiveFixture(t)
-		m.width, m.height = size[0], size[1]
-		m.modal, m.cron.action = modalCronAction, &cronPending{kind: cronRestore, name: "Weekly report", catchUp: true}
-		m = withToast(m, "Could not open the job")
-		m.sseStatus = sseReconnecting
-		view := stripANSI(m.View().Content)
-		require.Contains(t, view, "Restore Weekly report?", "%dx%d", size[0], size[1])
-		require.Contains(t, view, "Missed runs follow its catch-up policy.", "%dx%d\n%s", size[0], size[1], view)
-		require.Contains(t, view, "Could not open the job")
-		require.LessOrEqual(t, len(strings.Split(view, "\n")), size[1], view)
+	for _, name := range []string{"Weekly report", strings.Repeat("quarterly-report-", 40)} {
+		for _, size := range [][2]int{{100, 8}, {80, 12}} {
+			m, api := archiveFixture(t)
+			job := &api.data.jobs[1]
+			job.Name = name
+			job.Definition.Action = generated.ActionResponse{Kind: "notify"}
+			job.Definition.Issue = &generated.IssuePolicyResponse{Kind: "per-run", ParentUID: new(cronTestParent)}
+			m = sendRune(showArchived(t, m), 'j')
+			m, _ = press(m, keyRune('x'))
+			m.width, m.height = size[0], size[1]
+			m = withToast(m, "Could not open the job")
+			m.sseStatus = sseReconnecting
+			view := stripANSI(m.View().Content)
+			require.Contains(t, view, "Restore "+name[:10], "%dx%d", size[0], size[1])
+			require.Contains(t, view, "Missed runs follow its catch-up policy.", "%dx%d %q\n%s", size[0], size[1], name, view)
+			require.Contains(t, view, "Could not open the job")
+			require.Contains(t, view, "kata: reconnecting")
+			require.LessOrEqual(t, len(strings.Split(view, "\n")), size[1], view)
+		}
 	}
 }
 
@@ -398,42 +384,6 @@ func TestCronRestoreDialogNamesCatchUp(t *testing.T) {
 			require.Contains(t, view, tc.want)
 			require.Equal(t, strings.Contains(tc.want, "catch-up"), strings.Contains(view, "catch-up"))
 		})
-	}
-}
-
-func TestCronEditRefusalWhileArchivedHidden(t *testing.T) {
-	m, api := archiveFixture(t)
-	api.shown.UID, api.shown.DeletedAt = archiveJobUID, api.data.jobs[1].DeletedAt
-	api.workflowShown.UID, api.workflowShown.DeletedAt = archiveWorkflowUID, api.data.jobs[1].DeletedAt
-	for _, tc := range []struct {
-		tab  rune
-		want string
-	}{
-		{'2', "The job was archived; press a, then x to restore it before editing"},
-		{'4', "The workflow was archived; press a, then x to restore it before editing"},
-	} {
-		n, cmd := press(sendRune(m, tc.tab), keyRune('e'))
-		n = settle(t, n, cmd)
-		require.Equal(t, tc.want, n.toast.text)
-	}
-}
-
-// On a record's page a does nothing, so the refusal says to go back first.
-func TestCronEditRefusalOnPageWhileArchivedHidden(t *testing.T) {
-	m, api := archiveFixture(t)
-	api.shown.UID, api.shown.DeletedAt = archiveJobUID, api.data.jobs[1].DeletedAt
-	api.workflowShown.UID, api.workflowShown.DeletedAt = archiveWorkflowUID, api.data.jobs[1].DeletedAt
-	for _, tc := range []struct {
-		tab  rune
-		want string
-	}{
-		{'2', "The job was archived; press h to go back, then a, then x to restore it before editing"},
-		{'4', "The workflow was archived; press h to go back, then a, then x to restore it before editing"},
-	} {
-		n := sendKey(sendRune(m, tc.tab), tea.KeyEnter)
-		n, cmd := press(n, keyRune('e'))
-		n = settle(t, n, cmd)
-		require.Equal(t, tc.want, n.toast.text)
 	}
 }
 
@@ -740,6 +690,42 @@ func TestCronArchiveAnswerFailureToast(t *testing.T) {
 			m, write := m.routeModalKey(keyRune('y'))
 			m, _ = deliverEnabled(t, m, write)
 			require.Equal(t, tc.want, m.toast.text)
+		})
+	}
+}
+
+// The refusal is one sentence, true from any list or page and whatever
+// archived rows are showing.
+func TestCronEditRefusalNamesTheRestoreRoute(t *testing.T) {
+	const job = "The job was archived; to edit it, restore it with x on the Jobs list (press a there to show archived jobs)"
+	const workflow = "The workflow was archived; to edit it, restore it with x on the Workflows list (press a there to show archived workflows)"
+	for _, tc := range []struct {
+		name  string
+		tab   rune
+		stack []cronFrame // pages opened above the list
+		shown bool
+		want  string
+	}{
+		{"job list", '2', nil, false, job},
+		{"job list archived shown", '2', nil, true, job},
+		{"workflow list", '4', nil, false, workflow},
+		{"job two deep", '4', []cronFrame{{ref: cronRef{cronWorkflows, archiveWorkflowUID}}, {ref: cronRef{cronJobs, archiveJobUID}}}, false, job},
+		{"workflow two deep", '2', []cronFrame{{ref: cronRef{cronJobs, archiveJobUID}}, {ref: cronRef{cronWorkflows, archiveWorkflowUID}}}, false, workflow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, api := archiveFixture(t)
+			archivedAt := api.data.jobs[1].DeletedAt
+			api.shown.UID, api.shown.DeletedAt = archiveJobUID, archivedAt
+			api.workflowShown.UID, api.workflowShown.DeletedAt = archiveWorkflowUID, archivedAt
+			m = sendRune(m, tc.tab)
+			if tc.shown {
+				m = showArchived(t, m)
+			}
+			m.cron.stack = tc.stack
+			n, cmd := press(m, keyRune('e'))
+			n = settle(t, n, cmd)
+			require.Nil(t, n.cron.form)
+			require.Equal(t, tc.want, n.toast.text)
 		})
 	}
 }
