@@ -87,10 +87,7 @@ func TestReadGitRemoteFromConfig_FallbacksPreserveGitBehavior(t *testing.T) {
 		dir := initTestGitRepo(t)
 		extra := filepath.Join(t.TempDir(), "extra.gitconfig")
 		require.NoError(t, os.WriteFile(extra, []byte("[remote \"origin\"]\n\turl = https://example.org/org/included.git\n"), 0o600))
-		cfgPath := filepath.Join(dir, ".git", "config")
-		existing, err := os.ReadFile(cfgPath) //nolint:gosec // test fixture
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(cfgPath, append(existing, []byte("\n[include]\n\tpath = "+extra+"\n")...), 0o600)) //nolint:gosec // G703: writes to test-owned temporary git config.
+		runTestGit(t, dir, "config", "include.path", filepath.ToSlash(extra))
 
 		_, ok := readGitRemoteFromConfig(dir)
 		assert.False(t, ok)
