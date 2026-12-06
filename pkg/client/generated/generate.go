@@ -5,9 +5,10 @@ package generated
 
 import (
 	"fmt"
-	"regexp"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // ReadyGlobalIssue is the pre-0.10 name of the cross-project ready row,
@@ -29,7 +30,7 @@ const (
 	Codex  TranscriptAgent = "codex"
 )
 
-var transcriptAgentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var transcriptAgentPattern = lazyre.New(`^[a-z0-9][a-z0-9-]*$`)
 
 // Validate checks the API's agent token rule.
 func (t TranscriptAgent) Validate() error {

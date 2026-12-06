@@ -4,10 +4,11 @@ package teammate
 import (
 	"errors"
 	"maps"
-	"regexp"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
-var handlePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+var handlePattern = lazyre.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // Validate accepts an absent teammate or one portable teammate handle.
 func Validate(value string) error {

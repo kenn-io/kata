@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kata/internal/processtree"
 	protocol "go.kenn.io/kata/pkg/connector"
 	"go.kenn.io/kit/consolewindow"
@@ -40,7 +41,7 @@ var (
 	errConnectorChildTimeout = errors.New("connector child timeout")
 	errConnectorCleanupWait  = errors.New("connector process cleanup timed out")
 	errConnectorOutputHeld   = errors.New("connector descendant kept stdout open after exit")
-	protocolErrorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	protocolErrorCodePattern = lazyre.New(`^[a-z][a-z0-9_]{0,63}$`)
 
 	// ErrProcessFailure marks connector executable startup, transport, or exit
 	// failure without rendering child paths, stderr, or configuration.

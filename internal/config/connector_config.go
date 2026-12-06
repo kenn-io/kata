@@ -4,9 +4,10 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 const (
@@ -16,8 +17,8 @@ const (
 )
 
 var (
-	connectorIDPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	environmentNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	connectorIDPattern     = lazyre.New(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	environmentNamePattern = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // ConnectorConfig is one operator-configured connector process.

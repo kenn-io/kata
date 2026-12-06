@@ -5,9 +5,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"regexp"
 	"time"
 	_ "time/tzdata" // embed IANA tz database so LoadLocation works without system tzdata
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // ErrInvalidValue is returned when a value fails type-specific validation
@@ -15,7 +16,7 @@ import (
 var ErrInvalidValue = errors.New("invalid value")
 
 // reULID matches a 26-character Crockford base32 ULID.
-var reULID = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
+var reULID = lazyre.New(`^[0-9A-HJKMNP-TV-Z]{26}$`)
 
 // ValidateCreateValue validates raw as a metadata value supplied at creation
 // time. Unlike Validate — which accepts a JSON null as "clear this key" — an

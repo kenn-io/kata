@@ -6,11 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 const (
@@ -20,7 +21,7 @@ const (
 
 // Integer literals are generated internally; matching the complete reconstructed
 // query keeps the credential guard restricted to this read-only operation.
-var parentIssueAlias = regexp.MustCompile(`i[0-9]+:issue\(number:([0-9]+)\)`)
+var parentIssueAlias = lazyre.New(`i[0-9]+:issue\(number:([0-9]+)\)`)
 
 func targetedParentGraphQLQuery(numbers []int) string {
 	return targetedIssueGraphQLQuery(numbers, "number fullDatabaseId parent { number fullDatabaseId }")

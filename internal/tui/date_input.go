@@ -3,12 +3,12 @@ package tui
 import (
 	"encoding/json/v2"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/lazyre"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -16,7 +16,7 @@ import (
 // refuses anything else.
 const dateInputHint = "YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], YYYY-MM-DDTHH:MM:SSZ, today, tomorrow, +Nd or +Nw"
 
-var relativeDate = regexp.MustCompile(`^\+(\d{1,4})([dw])$`)
+var relativeDate = lazyre.New(`^\+(\d{1,4})([dw])$`)
 
 // resolveDateInput reads one Dates form field. Blank input returns "", which
 // means no date. today, tomorrow, +Nd and +Nw count from the calendar day of

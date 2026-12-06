@@ -4,15 +4,15 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
-var identityPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var identityPattern = lazyre.New(`^[A-Za-z0-9_-]{1,128}$`)
 
 // ValidateID restricts TickTick identities to one plain URL path segment.
 func ValidateID(id string) error {

@@ -5,13 +5,13 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"go.kenn.io/kata/internal/jsonutil"
+	"go.kenn.io/kata/internal/lazyre"
 )
 
 // APIVersionJobInputs is the first daemon API with input resolution.
@@ -21,7 +21,7 @@ const APIVersionJobInputs = "0.76.0"
 // status filter and whose runs may be skipped.
 const APIVersionRunStatusFilter = "0.92.0"
 
-var inputName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+var inputName = lazyre.New(`^[a-z][a-z0-9_]{0,31}$`)
 
 type inputDeclaration struct {
 	Type        string   `json:"type"`

@@ -5,19 +5,20 @@ package transcript
 import (
 	"errors"
 	"net/url"
-	"regexp"
 	"strings"
+
+	"go.kenn.io/kata/internal/lazyre"
 )
 
-var agentPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var agentPattern = lazyre.New(`^[a-z0-9][a-z0-9-]*$`)
 
-var sessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+var sessionIDPattern = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
-var nativeSessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var nativeSessionIDPattern = lazyre.New(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // sessionIDRule keeps Claude Code and Codex on their native session UUIDs;
 // other agents' IDs are a bounded URL-safe token.
-func sessionIDRule(agent string) *regexp.Regexp {
+func sessionIDRule(agent string) *lazyre.Regexp {
 	if agent == "claude" || agent == "codex" {
 		return nativeSessionIDPattern
 	}
