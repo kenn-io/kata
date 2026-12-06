@@ -1111,6 +1111,8 @@ components:
           type: integer
         project_uid:
           type: string
+        usage:
+          $ref: "#/components/schemas/CronUsageSource"
       required:
         - project_revision
         - project_uid
@@ -1672,6 +1674,16 @@ components:
       required:
         - runs
       type: object
+    CronUsageSource:
+      properties:
+        source:
+          enum:
+            - none
+            - agentsview
+          type: string
+      required:
+        - source
+      type: object
     CronValidationBody:
       additionalProperties: false
       properties:
@@ -2174,8 +2186,23 @@ components:
         - project_uid
         - origin
       type: object
+    DoctorAgentsView:
+      properties:
+        state:
+          enum:
+            - "off"
+            - ok
+            - unreachable
+            - unauthorized
+            - not_agentsview
+          type: string
+      required:
+        - state
+      type: object
     DoctorResponseBody:
       properties:
+        agentsview:
+          $ref: "#/components/schemas/DoctorAgentsView"
         hooks:
           $ref: "#/components/schemas/Hooks"
       required:
@@ -7321,6 +7348,56 @@ components:
         - status
         - import
       type: object
+    RunSession:
+      properties:
+        agent:
+          type: string
+        candidates:
+          items:
+            type: string
+          type: array
+        canonical_session_id:
+          type: string
+        cost_microdollars:
+          format: int64
+          type: integer
+        cost_source:
+          type: string
+        models:
+          items:
+            type: string
+          type: array
+        session_id:
+          type: string
+        state:
+          enum:
+            - priced
+            - unpriced
+            - no_usage
+            - not_found
+            - ambiguous
+            - unauthorized
+            - unavailable
+            - agent_mismatch
+            - unsupported_version
+            - budget_exhausted
+          type: string
+        step:
+          type: string
+        total_output_tokens:
+          format: int64
+          type: integer
+        unpriced_models:
+          items:
+            type: string
+          type: array
+        url:
+          type: string
+      required:
+        - agent
+        - session_id
+        - state
+      type: object
     RunStaleness:
       properties:
         basis:
@@ -7355,6 +7432,39 @@ components:
         - date
         - by_status
         - median_duration_seconds
+      type: object
+    RunUsage:
+      properties:
+        cost_microdollars:
+          format: int64
+          type: integer
+        estimated:
+          type: boolean
+        fetched_at:
+          format: date-time
+          type: string
+        run_uid:
+          type: string
+        sessions:
+          items:
+            $ref: "#/components/schemas/RunSession"
+          type: array
+        sessions_incomplete:
+          type: boolean
+        state:
+          enum:
+            - complete
+            - partial
+            - unknown
+            - no_sessions
+          type: string
+      required:
+        - run_uid
+        - sessions_incomplete
+        - fetched_at
+        - sessions
+        - state
+        - estimated
       type: object
     ScheduleFire:
       properties:
@@ -8439,7 +8549,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.99.0
+  version: 0.100.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -10741,6 +10851,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CronRequestResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/projects/{project_id}/cron/runs/{run_uid}/usage:
+    get:
+      operationId: getCronRunUsage
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            format: int64
+            type: integer
+        - in: path
+          name: run_uid
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunUsage"
           description: OK
         default:
           content:

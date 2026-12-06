@@ -333,6 +333,10 @@ type RequestCronRunCancelResponse = CronRequestResponseBody
 
 type RequestCronRunCancelErrorResponse = ErrorEnvelope
 
+type GetCronRunUsageResponse = RunUsage
+
+type GetCronRunUsageErrorResponse = ErrorEnvelope
+
 type ListCronWorkflowsResponse = ListCronWorkflowsResponseBody
 
 type ListCronWorkflowsErrorResponse = ErrorEnvelope
@@ -1386,6 +1390,14 @@ type RequestCronRunCancelResp struct {
 	StatusCode   int
 	JSON200      *RequestCronRunCancelResponse
 	JSONDefault  *RequestCronRunCancelErrorResponse
+}
+
+type GetCronRunUsageResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *GetCronRunUsageResponse
+	JSONDefault  *GetCronRunUsageErrorResponse
 }
 
 type ListCronWorkflowsResp struct {
