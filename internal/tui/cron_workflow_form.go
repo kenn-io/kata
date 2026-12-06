@@ -130,7 +130,7 @@ func (m Model) workflowOpened(msg workflowOpenedMsg) (Model, tea.Cmd) {
 		return m.undoNotice("Could not open the workflow: "+msg.err.Error(), toastError)
 	}
 	if msg.record.DeletedAt != nil {
-		return m.undoNotice("The workflow was archived; to edit it, restore it with x on the Workflows list (press a there to show archived workflows)", toastInfo)
+		return m.undoNotice("Workflow archived; restore it with x on the Workflows list (a shows archived)", toastInfo)
 	}
 	f, err := workflowFormFor(msg.record)
 	if err != nil {

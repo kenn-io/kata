@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -695,10 +696,12 @@ func TestCronArchiveAnswerFailureToast(t *testing.T) {
 }
 
 // The refusal is one sentence, true from any list or page and whatever
-// archived rows are showing.
+// archived rows are showing. It is the user's only route back to an archived
+// definition, and the toast line is not wrapped, so it must fit whole at the
+// narrowest terminals.
 func TestCronEditRefusalNamesTheRestoreRoute(t *testing.T) {
-	const job = "The job was archived; to edit it, restore it with x on the Jobs list (press a there to show archived jobs)"
-	const workflow = "The workflow was archived; to edit it, restore it with x on the Workflows list (press a there to show archived workflows)"
+	const job = "Job archived; restore it with x on the Jobs list (a shows archived)"
+	const workflow = "Workflow archived; restore it with x on the Workflows list (a shows archived)"
 	for _, tc := range []struct {
 		name  string
 		tab   rune
@@ -722,10 +725,18 @@ func TestCronEditRefusalNamesTheRestoreRoute(t *testing.T) {
 				m = showArchived(t, m)
 			}
 			m.cron.stack = tc.stack
-			n, cmd := press(m, keyRune('e'))
-			n = settle(t, n, cmd)
-			require.Nil(t, n.cron.form)
-			require.Equal(t, tc.want, n.toast.text)
+			for _, size := range [][2]int{{80, 24}, {100, 8}} {
+				m.width, m.height = size[0], size[1]
+				n, cmd := press(m, keyRune('e'))
+				n = settle(t, n, cmd)
+				require.Nil(t, n.cron.form)
+				require.Equal(t, tc.want, n.toast.text)
+				view := stripANSI(n.View().Content)
+				require.Contains(t, view, tc.want, "%dx%d", size[0], size[1])
+				for line := range strings.Lines(view) {
+					require.LessOrEqual(t, runewidth.StringWidth(strings.TrimRight(line, "\n")), size[0], "%dx%d: %q", size[0], size[1], line)
+				}
+			}
 		})
 	}
 }
