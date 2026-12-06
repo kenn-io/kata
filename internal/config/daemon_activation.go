@@ -35,6 +35,9 @@ func ReadSocketActivationForHome(ctx context.Context, home string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	if parsed := parseDaemonConfigCached(data); parsed.err == nil {
+		return parsed.cfg.SocketActivation, ValidateSocketActivation(parsed.cfg.SocketActivation)
+	}
 	var policy struct {
 		Mode string `toml:"socket_activation"`
 	}
