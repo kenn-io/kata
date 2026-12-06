@@ -31,6 +31,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   entry to `hints` with `message` and `next`. `kata events --help` and
   `kata quickstart` now state that `reset_required` returns no events.
 - List, upload, save, and unlink an issue's attachments in `kata tui` when the daemon offers attachments: press `U` to attach a file, and `w` or `delete`/`backspace` on a focused attachment to save or unlink it. See [attachments in the TUI](guide/attachments.md#use-attachments-in-kata-tui).
+- The Web UI's new **Needs attention** view lists open tasks marked `stuck` or
+  `needs-human`, tasks with `kata notify` requests for you, and tasks labelled
+  `needs-review`, grouped by urgency. See
+  [Navigate projects and collections](guide/web-ui.md#navigate-projects-and-collections).
+- Switch a Web UI project or **All open** to **Board** to see its tasks in Open, In progress,
+  Needs attention, and Done columns. Moving a card by drag, its menu, or
+  **Alt+←**/**Alt+→** runs the matching Kata action: claim, release, mark
+  handled, reopen, or close through the completion form. **Ask…** sends the
+  owner a `kata notify` request. Done loads closed issues 30 at a time (daemon
+  API 0.96.0). See [Work on a board](guide/web-ui.md#work-on-a-board).
 
 ## 0.25.0
 <small>2026-12-04</small>

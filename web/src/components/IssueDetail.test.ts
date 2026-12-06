@@ -111,6 +111,39 @@ describe('IssueDetail', () => {
     vi.useRealTimers()
   })
 
+  it('lists every reason the task needs attention, so it can be read before it is cleared', () => {
+    const issue = makeIssue({
+      metadata: {
+        'work.attention': 'needs-human',
+        'work.attention_msg': 'Pick one of two release dates',
+        [`notify.${btoa('coordinator').replace(/=+$/, '')}`]: {
+          from: 'agent-a',
+          message: 'Is the changelog ready?',
+        },
+      },
+    })
+    issue.labels = [
+      { issue_id: 1, label: 'needs-review', author: 'agent-a', created_at: '2026-06-01T12:00:00Z' },
+    ]
+    renderDetail({ issue, attentionViewer: { actor: 'kata-web' } })
+
+    const note = screen
+      .getAllByRole('note')
+      .find((candidate) => within(candidate).queryByText('Needs attention'))!
+    expect(note).toBeTruthy()
+    expect(within(note).getByText('Needs a human: Pick one of two release dates')).toBeTruthy()
+    expect(
+      within(note).getByText('Request to coordinator from agent-a: Is the changelog ready?'),
+    ).toBeTruthy()
+    expect(within(note).getByText(/Needs review/)).toBeTruthy()
+  })
+
+  it('shows no attention note on a task nobody is waiting on', () => {
+    renderDetail({ attentionViewer: { actor: 'kata-web' } })
+
+    expect(screen.queryByText('Needs attention')).toBeNull()
+  })
+
   it('keeps an empty description as a one-line section with its Edit action', async () => {
     renderDetail({ issue: makeIssue({ body: '' }) })
     const section = screen.getByRole('region', { name: 'Description' })

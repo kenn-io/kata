@@ -1,6 +1,7 @@
 import type { TypeaheadOption } from '@kenn-io/kit-ui'
 
 import type { UIIssueReference } from '../lib/api/generated'
+import type { AttentionViewer } from '../lib/kata/attention'
 import type { KataLinkFilters } from '../lib/kata/linkFilters'
 import type {
   KataCommentReplyIntent,
@@ -30,6 +31,8 @@ export interface IssueEditorProps {
   navigationActive?: boolean | undefined
   // The latest failed mutation's message, shown where it was attempted.
   mutationError?: string | undefined
+  /** Whose attention the note reads; see AttentionViewer. */
+  attentionViewer?: AttentionViewer | undefined
   issue: KataTaskDetail
   today?: string | undefined
   events?: readonly KataTaskEvent[] | undefined
