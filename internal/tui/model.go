@@ -1163,7 +1163,7 @@ func (m Model) mutationForKey(msg tea.KeyPressMsg) (withinSubtree, mutation bool
 		return false, false
 	case m.keymap.SetRecurrence.matches(msg):
 		return true, true
-	case m.attachmentsEnabled && m.keymap.UploadAttachment.matches(msg):
+	case (m.attachmentsEnabled || (m.authCapabilitiesRequired && !m.authCapabilitiesReady)) && m.keymap.UploadAttachment.matches(msg):
 		return true, true
 	case m.attachmentsEnabled && m.keymap.UnlinkAttachment.matches(msg) && m.detail.detailFocus == focusAttachments:
 		return true, true

@@ -727,3 +727,57 @@ func TestUnlinkRevisionConflictShowsOnTheStatusLine(t *testing.T) {
 	assert.Contains(t, stripANSI(m.detail.status), "attachment.unlink failed")
 	assert.Contains(t, stripANSI(m.detail.status), "revision_conflict")
 }
+
+func TestUploadKeyRetriesCapabilityDiscoveryWhenUnknown(t *testing.T) {
+	rec := &recorder{}
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		rec.record(r)
+		respondJSON(t, w, map[string]any{
+			"instance_uid":        "01INST00000000000000000001",
+			"web_ui_capabilities": map[string]any{"attachments": true, "writable": true, "updates": "sse", "actor_policy": "x"},
+		})
+	})
+	m := attachmentModel(t, c, 2048, false, AuthInfo{})
+	// Simulate a timed-out startup capability probe: capabilities are required
+	// but not yet known.
+	m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, err: errors.New("timeout")})
+	require.True(t, m.authCapabilitiesRequired)
+	require.False(t, m.authCapabilitiesReady)
+	require.False(t, m.attachmentsEnabled)
+
+	m, cmd := updateModel(m, keyRune('U'))
+	require.NotNil(t, cmd, "pressing U while permissions are unknown should retry capability discovery")
+	require.NotNil(t, m.toast)
+	assert.Contains(t, m.toast.text, "Checking daemon permissions")
+
+	// Run the batched fetch command and deliver the refreshed capabilities.
+	batch, ok := cmd().(tea.BatchMsg)
+	require.True(t, ok)
+	var capMsg tea.Msg
+	for _, sub := range batch {
+		if sub == nil {
+			continue
+		}
+		if msg, isCap := sub().(authCapabilitiesMsg); isCap {
+			capMsg = msg
+			break
+		}
+	}
+	require.NotNil(t, capMsg, "capability retry should invoke GetInstance")
+	require.Len(t, rec.all(), 1)
+	assert.Equal(t, "/api/v1/instance", rec.all()[0].path)
+
+	m, _ = updateModel(m, capMsg)
+	assert.True(t, m.attachmentsEnabled)
+	m, _ = updateModel(m, keyRune('U'))
+	assert.Equal(t, inputAttachmentUploadPrompt, m.input.kind)
+
+	// Once capabilities explicitly disable attachments, U stays inert and does
+	// not trigger another capability probe.
+	m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, attachments: false})
+	m.toast = nil
+	m, cmd = updateModel(m, keyRune('U'))
+	assert.Nil(t, cmd)
+	assert.Nil(t, m.toast)
+	assert.Equal(t, inputNone, m.input.kind)
+}
