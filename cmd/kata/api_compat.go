@@ -8,12 +8,14 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 const (
+	apiVersionCronValidate              = api.CronValidateAPIVersion
 	apiVersionSearchStatus              = "0.20.0"
 	apiVersionListSort                  = "0.21.0"
 	apiVersionDiscoveryPagination       = "0.27.0"

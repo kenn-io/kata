@@ -18,6 +18,20 @@ type JobPreview struct {
 	Times  []time.Time
 }
 
+// adapterCronKnownSchedule returns the parsed schedule and whether Kata knows
+// its timezone. Expressions using time.Local depend on the adapter's host
+// timezone, so neither saved previews nor unsaved validation invent instants.
+func adapterCronKnownSchedule(trigger Trigger) (schedule cronparser.Schedule, knownZone bool, err error) {
+	schedule, err = adapterCronSchedule(trigger)
+	if err != nil || schedule == nil {
+		return schedule, false, err
+	}
+	if parsed, ok := schedule.(*cronparser.SpecSchedule); ok && parsed.Location == time.Local {
+		return schedule, false, nil
+	}
+	return schedule, true, nil
+}
+
 // PreviewJob applies the same availability rules to every saved-job preview.
 func PreviewJob(def JobDefinition, parent *PreviewParent, after time.Time, count int) (JobPreview, error) {
 	status := ""
@@ -35,10 +49,10 @@ func PreviewJob(def JobDefinition, parent *PreviewParent, after time.Time, count
 	} else if def.Trigger.Kind != "once" {
 		if def.Trigger.Kind != "cron" {
 			status = "unsupported"
-		} else if schedule, err := adapterCronSchedule(def.Trigger); err == nil {
+		} else if schedule, knownZone, err := adapterCronKnownSchedule(def.Trigger); err == nil {
 			if schedule == nil {
 				status = "unsupported"
-			} else if parsed, ok := schedule.(*cronparser.SpecSchedule); ok && parsed.Location == time.Local {
+			} else if !knownZone {
 				status = "unavailable"
 			}
 		}
@@ -59,7 +73,6 @@ func PreviewJob(def JobDefinition, parent *PreviewParent, after time.Time, count
 	}
 	return JobPreview{Status: status, Times: occurrences}, nil
 }
-
 // PreviewControls carries root policy outside a job definition that changes
 // when the job delivers: a project pause and the job's effective discard
 // cutoff.
@@ -96,4 +109,72 @@ func PreviewControlledJob(def JobDefinition, parent *PreviewParent, controls Pre
 		}
 	}
 	return PreviewJob(def, parent, after, count)
+}
+
+// ScheduleFire gives one instant and its representation in the trigger zone.
+type ScheduleFire struct {
+	At    time.Time `json:"at"`
+	Local string    `json:"local"`
+}
+
+// SchedulePreview describes hypothetical trigger times, not dispatch promises.
+type SchedulePreview struct {
+	Delivery   string                `json:"delivery"`
+	Basis      string                `json:"basis"`
+	Zone       string                `json:"zone"`
+	From       time.Time             `json:"from"`
+	Next       []ScheduleFire        `json:"next"`
+	Collisions *ValidationCollisions `json:"collisions,omitempty"`
+}
+
+// PreviewSchedule uses native progress when supplied, otherwise models creation
+// at from. Callers bound count and validate the job and retained progress before previewing.
+// Paused jobs show the same hypothetical instants as enabled jobs.
+func PreviewSchedule(job JobDefinition, stored *RecurringProgress, from time.Time, count int) (SchedulePreview, error) {
+	if _, err := from.UTC().MarshalText(); err != nil {
+		return SchedulePreview{}, invalid("from must represent an RFC3339 UTC instant")
+	}
+	zone := TriggerLocation(job.Trigger)
+	out := SchedulePreview{Delivery: "adapter", Basis: "none", Zone: zone.String(), From: from.UTC(), Next: []ScheduleFire{}}
+	var progress RecurringProgress
+	switch {
+	case IsRecurringIssueJob(job):
+		out.Delivery, out.Basis = "daemon", "fresh_anchor"
+		progress = NewRecurringProgress(from)
+		if stored != nil {
+			progress, out.Basis = *stored, "stored_progress"
+		}
+	case job.Trigger.Kind == "interval":
+		out.Basis = "adapter_defined"
+	case job.Trigger.Kind == "cron":
+		out.Basis = "adapter_trigger"
+		schedule, knownZone, err := adapterCronKnownSchedule(job.Trigger)
+		if err != nil {
+			return out, err
+		}
+		if schedule == nil || !knownZone {
+			out.Basis = "adapter_defined"
+			return out, nil
+		}
+	case job.Trigger.Kind == "once":
+		out.Basis = "adapter_trigger"
+	}
+	job.Enabled = true
+	times, err := recurringOccurrences(job, progress, from, count)
+	if err != nil {
+		return out, err
+	}
+	for _, at := range times {
+		if _, err := at.UTC().MarshalText(); err != nil {
+			continue
+		}
+		local, err := at.In(zone).MarshalText()
+		if err != nil {
+			// A UTC instant near a year boundary may fall outside RFC3339's
+			// representable years in the trigger zone.
+			continue
+		}
+		out.Next = append(out.Next, ScheduleFire{At: at, Local: string(local)})
+	}
+	return out, nil
 }

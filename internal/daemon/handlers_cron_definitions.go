@@ -1,9 +1,7 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,10 +10,10 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/metadata"
 )
 
 func registerCronDefinitionHandlers(h huma.API, cfg ServerConfig) {
+	registerCronValidationHandlers(h, cfg)
 	registerCronJobHandlers(h, cfg)
 	registerCronWorkflowHandlers(h, cfg)
 	registerCronVersionHandlers(h, cfg)
@@ -206,12 +204,8 @@ func registerCronJobHandlers(h huma.API, cfg ServerConfig) {
 				if err != nil && !errors.Is(err, db.ErrNotFound) {
 					return nil, cronAPIError(ctx, cfg, err, projectID, id, true)
 				}
-				if err == nil && current.DeletedAt == nil && current.Name == body.Name {
-					previous := current.Definition
-					previous.Enabled = false
-					before, beforeErr := json.Marshal(previous)
-					after, afterErr := json.Marshal(definition)
-					disableOnly = beforeErr == nil && afterErr == nil && bytes.Equal(metadata.NormalizeJSON(before), metadata.NormalizeJSON(after))
+				if err == nil && current.DeletedAt == nil {
+					disableOnly = db.IsDisableOnlyCronJobUpdate(current.Name, body.Name, current.Definition, definition)
 					// This candidate stores the existing definition with Enabled false.
 					// The store checks the expected event atomically, including stale retries.
 				}

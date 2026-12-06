@@ -50,6 +50,8 @@ type RewriteAuthorIdentityBody = RewriteAuthorIdentityRequestBody
 
 type CreateCronJobBody = PutCronJobBody
 
+type ValidateCronJobBody = CronValidationBody
+
 type ArchiveCronJobBody = CronDefinitionActionBody
 
 type ReplaceCronJobBody = PutCronJobBody
@@ -69,6 +71,8 @@ type PauseCronProjectBody = CronProjectPauseBody
 type RequestCronRunCancelBody = CronRequestBody
 
 type CreateCronWorkflowBody = PutCronWorkflowBody
+
+type ValidateCronWorkflowBody = CronValidationBody
 
 type ArchiveCronWorkflowBody = CronDefinitionActionBody
 

@@ -26,6 +26,7 @@ type CronSQL struct {
 		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 	}
+	ReadTransact   func(context.Context, func(*sql.Tx) error) error
 	Transact       func(context.Context, func(*sql.Tx) error) error
 	WriteGate      func(context.Context, *sql.Tx, int64) error
 	EffectiveActor func(context.Context, *sql.Tx, int64, string) (string, error)
@@ -291,15 +292,23 @@ type cronPutRequest struct {
 	document   []byte
 }
 
+func validCronName(name string) bool { return name != "" && len(name) <= 256 }
+func checkCronUID(id string) error {
+	if id != "" && !uid.Valid(id) {
+		return fmt.Errorf("%w: invalid UID", cron.ErrInvalid)
+	}
+	return nil
+}
+
 func (a CronSQL) put(ctx context.Context, req cronPutRequest) (cronRow, []Event, error) {
 	req.id = strings.ToUpper(req.id)
 	req.name = strings.TrimSpace(req.name)
 	req.actor = strings.TrimSpace(req.actor)
-	if req.name == "" || len(req.name) > 256 || req.actor == "" {
+	if !validCronName(req.name) || req.actor == "" {
 		return cronRow{}, nil, fmt.Errorf("%w: name and actor required", cron.ErrInvalid)
 	}
-	if req.id != "" && !uid.Valid(req.id) {
-		return cronRow{}, nil, fmt.Errorf("%w: invalid UID", cron.ErrInvalid)
+	if err := checkCronUID(req.id); err != nil {
+		return cronRow{}, nil, err
 	}
 	var err error
 	if req.document, err = json.Marshal(req.definition); err != nil {
@@ -395,6 +404,15 @@ func (a CronSQL) openCronProject(ctx context.Context, tx *sql.Tx, projectID int6
 	return project, nil
 }
 
+func readCronProject(ctx context.Context, tx *sql.Tx, projectID int64) (Project, error) {
+	project := Project{ID: projectID}
+	err := tx.QueryRowContext(ctx, `SELECT uid,name FROM projects WHERE id=$1 AND deleted_at IS NULL AND name<>$2`, projectID, SystemProjectName).Scan(&project.UID, &project.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	return project, err
+}
+
 // checkCronPutState enforces whole-document compare-and-swap: a create names
 // no expected event, and every other write names the current winning event.
 func checkCronPutState(req cronPutRequest, current cronRow, fresh bool) error {
@@ -422,28 +440,34 @@ func (a CronSQL) checkCronPutDependencies(ctx context.Context, tx *sql.Tx, req c
 		}
 	}
 	if req.job && !req.deleted {
-		// Existing native progress and ownership were checked above. Pausing
-		// retains same-project tombstones; native resume retains its gated
-		// parent, while adapter resume requires live dependencies.
-		if current.DeletedAt == nil && len(current.document) > 0 {
-			definition := req.definition.(cron.JobDefinition)
-			enabledChanged := old.Enabled != definition.Enabled
-			old.Enabled = definition.Enabled
-			if enabledChanged && reflect.DeepEqual(old, definition) {
-				if cron.IsRecurringIssueJob(definition) {
-					return nil
-				}
-				if !definition.Enabled {
-					return checkPausedCronDependencies(ctx, tx, req.projectID, definition)
-				}
-			}
-		}
-		return CheckCronDependencies(ctx, tx, a.Postgres, req.projectID, req.definition.(cron.JobDefinition))
+		return a.checkCronJobDependenciesTx(ctx, tx, req.projectID, current, old, req.definition.(cron.JobDefinition))
 	}
 	if !req.job && req.deleted && current.DeletedAt == nil {
 		return checkWorkflowUnused(ctx, tx, a.Postgres, req.projectID, req.id)
 	}
 	return nil
+}
+
+// checkCronJobDependenciesTx applies the same dependency rules for writes and
+// preflight validation using non-locking reads: existing native progress and
+// ownership are checked before this call, pausing retains same-project
+// tombstones, native enable/disable-only changes retain their gated parent,
+// and all other writes require live supported dependencies.
+func (a CronSQL) checkCronJobDependenciesTx(ctx context.Context, tx *sql.Tx, projectID int64, current cronRow, old, definition cron.JobDefinition) error {
+	if current.DeletedAt == nil && len(current.document) > 0 {
+		enabledChanged := old.Enabled != definition.Enabled
+		previous := old
+		previous.Enabled = definition.Enabled
+		if enabledChanged && reflect.DeepEqual(previous, definition) {
+			if cron.IsRecurringIssueJob(definition) {
+				return nil
+			}
+			if !definition.Enabled {
+				return checkPausedCronDependencies(ctx, tx, projectID, definition)
+			}
+		}
+	}
+	return CheckCronDependencies(ctx, tx, a.Postgres, projectID, definition)
 }
 
 func cronPutOperation(req cronPutRequest, current cronRow, fresh bool) string {

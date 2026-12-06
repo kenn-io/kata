@@ -15,6 +15,13 @@ const recurringJSON = `{"version":1,"kind":"job","enabled":true,"trigger":{"kind
 
 // The native shape must be accepted without accepting adapter/execution fields.
 func TestRecurringDefinition(t *testing.T) {
+	t.Run("null options", func(t *testing.T) {
+		raw := []byte(strings.Replace(recurringJSON, `"version":1`, `"version":1,"options":null`, 1))
+		_, err := ParseJob(raw)
+		require.ErrorContains(t, err, "native recurring issues cannot carry adapter options")
+		_, _, err = Normalize(raw, DecodeJobRequest)
+		require.ErrorContains(t, err, "native recurring issues cannot carry adapter options")
+	})
 	job, err := ParseJob([]byte(recurringJSON))
 	require.NoError(t, err)
 	require.Equal(t, "per-run", job.Issue.Kind)

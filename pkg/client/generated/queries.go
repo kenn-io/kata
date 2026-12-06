@@ -162,6 +162,18 @@ type ListCronJobsQuery struct {
 	IncludeDeleted *bool `json:"include_deleted,omitempty"`
 }
 
+type ValidateCronJobQuery struct {
+	// From RFC3339 preview start; defaults to daemon now.
+	From *string `json:"from,omitempty"`
+
+	// Count Number of next fires, from 1 through 100; defaults to 5.
+	Count *int64 `json:"count,omitempty" validate:"omitempty,gte=1,lte=100"`
+}
+
+func (v ValidateCronJobQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(v))
+}
+
 type ListCronJobVersionsQuery struct {
 	Limit          *int64  `json:"limit,omitempty" validate:"omitempty,gte=0,lte=100"`
 	BeforeEventUID *string `json:"before_event_uid,omitempty"`
