@@ -1379,6 +1379,85 @@ describe('AppShell', () => {
     expect(screen.queryByRole('button', { name: /layout/ })).toBeNull()
   })
 
+  test.each([
+    {
+      name: 'a local daemon in the roster',
+      location: 'https://desktop-proxy.example/settings',
+      origin: 'http://127.0.0.1:7777',
+      daemons: [
+        {
+          id: 'local',
+          url: 'http://127.0.0.1:7777',
+          default: true,
+          local: true,
+          auth: 'none' as const,
+          health: 'connected' as const,
+        },
+      ],
+      activeDaemonID: 'local',
+      expected: 'Restart the server to finish.',
+    },
+    {
+      name: 'Kenn Desktop local host',
+      location: 'https://kata.kenn.invalid/settings',
+      origin: 'https://kata.kenn.invalid',
+      daemons: [],
+      activeDaemonID: undefined,
+      expected: 'Restart the server to finish.',
+    },
+    {
+      name: 'no selected daemon',
+      location: 'https://desktop-proxy.example/settings',
+      origin: 'http://127.0.0.1:7777',
+      daemons: [],
+      activeDaemonID: undefined,
+      expected: 'Restart the server to finish.',
+    },
+    {
+      name: 'a direct remote server',
+      location: 'https://daemon.example/settings',
+      origin: 'https://daemon.example',
+      daemons: [],
+      activeDaemonID: undefined,
+      expected: 'Restart the server on daemon.example to finish.',
+    },
+  ])(
+    'formats restart guidance for $name',
+    async ({ location, origin, daemons, activeDaemonID, expected }) => {
+      vi.stubGlobal('location', new URL(location))
+      const current = snapshot()
+      current.origin = origin
+      setGeneratedFetch(async () =>
+        Response.json({
+          provider: 'none',
+          download_bytes: 290_000_000,
+          ollama_available: false,
+          rebuild: false,
+          can_change: false,
+          can_restart: false,
+          job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+        }),
+      )
+      render(AppShell, {
+        props: {
+          route: settingsRoute(),
+          snapshot: current,
+          loading: false,
+          daemons,
+          activeDaemonID,
+          canAdministerDaemon: true,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(await screen.findByText(expected)).not.toBeNull()
+      if (location.includes('desktop-proxy'))
+        expect(screen.queryByText(/desktop-proxy\.example/)).toBeNull()
+    },
+  )
+
   describe('Settings', () => {
     function renderSettings(
       route: ReturnType<typeof settingsRoute> | ReturnType<typeof credentialsRoute>,

@@ -9,6 +9,8 @@ import (
 	_ "modernc.org/sqlite/vec" // registers the sqlite-vec extension for every modernc connection at init
 )
 
+func sidecarDiskFull(error) bool { return false }
+
 // sidecarDriver selects the database/sql driver the vector sidecar opens
 // with. The cgo sqlite-vec bindings do not build on Windows, so Windows and
 // no-cgo builds use modernc's "sqlite" driver with the pure-Go

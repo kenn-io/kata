@@ -415,6 +415,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.96.0` | `GET /api/v1/embeddings/local` can report `indexing.cause` while indexing fails. |
 | `0.94.0` | Adds read-only `POST /projects/{project_id}/cron/jobs/validate` and `/projects/{project_id}/cron/workflows/validate` for unsaved definitions and hypothetical next fires. CLI and MCP job/workflow validation require this version; older daemons produce an upgrade message. See [Validate before saving](cron.md#validate-before-saving) for stages and write-authority limits. |
 | `0.93.0` | Federation status carries `reconciliation` for a configured mapping that is pending or conflicted. The reconciliation error categories add `provider_failed`. |
 | `0.92.0` | Cron run lists accept a repeatable `status` filter, and cron runs can have the `skipped` status. |

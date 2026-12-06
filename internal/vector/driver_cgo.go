@@ -3,11 +3,17 @@
 package vector
 
 import (
+	"errors"
 	"sync"
 
 	vecext "github.com/asg017/sqlite-vec-go-bindings/cgo"
-	_ "github.com/mattn/go-sqlite3" // cgo SQLite driver registered as "sqlite3"; provides the C sqlite symbols the sqlite-vec cgo binding links against
+	"github.com/mattn/go-sqlite3" // cgo SQLite driver registered as "sqlite3"; provides the C sqlite symbols the sqlite-vec cgo binding links against
 )
+
+func sidecarDiskFull(err error) bool {
+	var sqliteErr sqlite3.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrFull
+}
 
 // sidecarDriver selects the database/sql driver the vector sidecar opens
 // with. On Unix with cgo it is mattn/go-sqlite3, with the sqlite-vec

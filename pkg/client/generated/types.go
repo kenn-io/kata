@@ -5524,10 +5524,11 @@ func (l ListTokensResponseBody) Validate() error {
 }
 
 type LocalEmbeddingsIndexing struct {
-	Done       int64  `json:"done"`
-	EtaSeconds *int64 `json:"eta_seconds,omitempty"`
-	Failed     bool   `json:"failed"`
-	Total      int64  `json:"total"`
+	Cause      *string `json:"cause,omitempty"`
+	Done       int64   `json:"done"`
+	EtaSeconds *int64  `json:"eta_seconds,omitempty"`
+	Failed     bool    `json:"failed"`
+	Total      int64   `json:"total"`
 }
 
 type LocalEmbeddingsJob struct {

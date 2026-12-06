@@ -35,7 +35,7 @@ func redactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
 	}
 	if snapshot.Indexing != nil {
-		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds = 0, 0, nil
+		snapshot.Indexing.Done, snapshot.Indexing.Total, snapshot.Indexing.ETASeconds, snapshot.Indexing.Cause = 0, 0, nil, ""
 	}
 }
 
@@ -70,7 +70,7 @@ func registerLocalEmbeddingsHandlers(humaAPI huma.API, cfg ServerConfig) {
 			if h.LastSuccessAt == nil || h.Backlog > 0 || h.LastError != "" {
 				snapshot.Indexing = &api.LocalEmbeddingsIndexing{
 					Done: h.Embedded + h.Skipped, Total: h.Embedded + h.Skipped + h.Backlog,
-					ETASeconds: h.ETASeconds, Failed: h.LastError != "",
+					ETASeconds: h.ETASeconds, Failed: h.LastError != "", Cause: h.FailureCause,
 				}
 			}
 		}

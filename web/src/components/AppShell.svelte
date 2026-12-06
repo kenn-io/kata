@@ -301,7 +301,11 @@
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
-    return host && !loopbackHost(host) ? host : undefined
+    const stableLocalOrigin =
+      (!activeConnection || activeConnection.local) &&
+      snapshot.origin_stable &&
+      localDaemonHost(new URL(snapshot.origin).hostname)
+    return host && !localDaemonHost(host) && !stableLocalOrigin ? host : undefined
   })
   let accessAdministrationAvailable = $derived(
     snapshot.capabilities.access_admin === true &&
@@ -485,8 +489,14 @@
     })
   }
 
-  function loopbackHost(host: string): boolean {
-    return host === 'localhost' || host === '[::1]' || /^127\./.test(host)
+  function localDaemonHost(host: string): boolean {
+    // Kenn Desktop routes local apps through this reserved hostname.
+    return (
+      host === 'localhost' ||
+      host === '[::1]' ||
+      /^127\./.test(host) ||
+      host.endsWith('.kenn.invalid')
+    )
   }
 
   // The landing route has no view and means Inbox, but adding a scope or issue
@@ -1093,7 +1103,6 @@
               <SearchSettings
                 postFetch={searchSettingsPostFetch}
                 {canAdministerDaemon}
-                originStable={snapshot.origin_stable}
                 remoteHost={settingsHost}
               />
             {/key}
