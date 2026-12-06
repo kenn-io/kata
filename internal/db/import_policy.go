@@ -147,6 +147,26 @@ func ImportOwnsSameSourceVersionStatus(params ImportBatchParams, mapping ImportM
 	return item.Status != existing.Status || !equalImportOptionalString(item.ClosedReason, existing.ClosedReason)
 }
 
+// ImportOwnsNewerSourceVersionOwner reports whether a source-owned owner
+// changed in a source version newer than the mapping's last observation while
+// a later local write keeps the row newer than that version.
+func ImportOwnsNewerSourceVersionOwner(params ImportBatchParams, mapping ImportMapping, existing Issue, item ImportItem) bool {
+	if !params.SourceOwnsOwner || mapping.SourceUpdatedAt == nil || !item.UpdatedAt.After(*mapping.SourceUpdatedAt) {
+		return false
+	}
+	return !equalImportOptionalString(NormalizeImportOwner(item.Owner), NormalizeImportOwner(existing.Owner))
+}
+
+// ImportedOwnerOnlyItem applies only the source owner and keeps the other
+// local scalars, including status and the newer local updated_at.
+func ImportedOwnerOnlyItem(existing Issue, item ImportItem) ImportItem {
+	owner := item.Owner
+	item = ImportedStatusOnlyItem(existing, item)
+	item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
+	item.Owner = owner
+	return item
+}
+
 // ImportedStatusOnlyItem preserves unrelated scalars when the provider's
 // workflow schema changes without advancing its item version.
 func ImportedStatusOnlyItem(existing Issue, item ImportItem) ImportItem {

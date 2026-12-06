@@ -1292,6 +1292,14 @@ var storageScenarios = []scenario{
 		run: checkExternalImportAssignmentExpiry,
 	},
 	{
+		name: "external import source owns owner",
+		methods: []string{
+			"ClaimOwner", "CreateComment", "CreateProject", "EventsAfter",
+			"ImportBatch", "ImportMappingBySource", "IssueByID",
+		},
+		run: checkImportSourceOwnsOwner,
+	},
+	{
 		name: "snapshot replay core",
 		methods: []string{
 			"AddLabel", "AttachAlias", "CommentsByIssue", "CreateAPIToken", "CreateComment",
